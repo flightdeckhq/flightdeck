@@ -34,6 +34,8 @@ PLACEHOLDERS = {
     "os.version": "6.6.0",
     "wsl.version": "2",
     "host.name": "host",
+    # The machine id, which Claude Code sends beside the host name.
+    "host.id": "0" * 32,
     # The account a provider SDK records on its own spans (the Anthropic
     # Python SDK's anthropic.messages.create).
     "anthropic.organization.id": "00000000-0000-4000-8000-000000000003",

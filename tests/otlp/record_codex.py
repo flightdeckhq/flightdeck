@@ -63,9 +63,8 @@ from fixture_checks import FIXTURES  # noqa: E402
 from recorder import (  # noqa: E402
     ATTRIBUTES_HEADER,
     REPO,
-    SIGNALS,
     Recorder,
-    json_value,
+    log_records,
     scrubber,
     without_provider_ids,
     write_scenario,
@@ -455,32 +454,6 @@ def _config(
     return "\n".join(lines) + "\n"
 
 
-def _records(requests: Sequence[Record]) -> list[Record]:
-    """The attributes of every recorded log record, by time."""
-    found: list[tuple[int, Record]] = []
-    for request in requests:
-        if request["content_type"] == "application/json":
-            for resource in json.loads(request["body"]).get("resourceLogs", []):
-                for scope in resource.get("scopeLogs", []):
-                    for r in scope.get("logRecords", []):
-                        attrs = {
-                            a["key"]: json_value(a.get("value"))
-                            for a in r.get("attributes", [])
-                        }
-                        found.append((int(r.get("observedTimeUnixNano") or 0), attrs))
-            continue
-        export = SIGNALS[request["path"]][1].FromString(request["body"])
-        for resource in export.resource_logs:
-            for scope in resource.scope_logs:
-                for r in scope.log_records:
-                    attrs = {
-                        a.key: getattr(a.value, a.value.WhichOneof("value") or "", None)
-                        for a in r.attributes
-                    }
-                    found.append((r.observed_time_unix_nano, attrs))
-    return [attrs for _, attrs in sorted(found, key=lambda f: f[0])]
-
-
 def _outcome(stdout: str) -> Record:
     """What Codex itself said about a run (``--json``): the session and,
     when the turn finished, its token counts."""
@@ -569,7 +542,7 @@ def record(
                 commands.append(command)
             requests = list(receiver.requests)
             read = read_hooks(hooks)
-            missing = scenario.expect(Seen(_records(requests), read, runs))
+            missing = scenario.expect(Seen(log_records(requests), read, runs))
             if missing:
                 raise SystemExit(
                     f"scenario {scenario.name} not written: {missing}. If the model "
@@ -604,7 +577,7 @@ def record(
                 scrub,
                 hooks=read,
             )
-            return Counter(str(r.get("event.name")) for r in _records(requests))
+            return Counter(str(r.get("event.name")) for r in log_records(requests))
     finally:
         receiver.shutdown()
 

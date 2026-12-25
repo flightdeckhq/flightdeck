@@ -351,6 +351,36 @@ def clean_json(
     return cleaned
 
 
+def log_records(requests: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The attributes of every log record in what a ``Recorder`` received,
+    by the time the agent observed it."""
+    found: list[tuple[int, dict[str, Any]]] = []
+    for request in requests:
+        if request["path"] != "/v1/logs":
+            continue
+        if request["content_type"] == "application/json":
+            for resource in json.loads(request["body"]).get("resourceLogs", []):
+                for scope in resource.get("scopeLogs", []):
+                    for r in scope.get("logRecords", []):
+                        attrs = {
+                            a["key"]: json_value(a.get("value"))
+                            for a in r.get("attributes", [])
+                        }
+                        found.append((int(r.get("observedTimeUnixNano") or 0), attrs))
+            continue
+        for resource in ExportLogsServiceRequest.FromString(
+            request["body"]
+        ).resource_logs:
+            for scope in resource.scope_logs:
+                for r in scope.log_records:
+                    attrs = {
+                        a.key: getattr(a.value, a.value.WhichOneof("value") or "", None)
+                        for a in r.attributes
+                    }
+                    found.append((r.observed_time_unix_nano, attrs))
+    return [attrs for _, attrs in sorted(found, key=lambda f: f[0])]
+
+
 # -- protobuf requests -------------------------------------------------------
 
 

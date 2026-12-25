@@ -3,6 +3,7 @@ import { useState } from "react";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { SessionDrawer, tabContentView } from "@/components/session/SessionDrawer";
 import type { CustomDirective } from "@/lib/types";
+import { TEXT_SAFE_FLOOR, THEMES, labelRatio, readThemeTokens } from "./support/theme-contrast";
 
 // Base session data
 const baseSession = {
@@ -749,6 +750,24 @@ describe("SessionDrawer", () => {
     expect(screen.getByTestId("session-drawer-state")).toHaveAttribute("data-state", "active");
     expect(screen.getByTestId("session-drawer-stop-agent")).toBeInTheDocument();
   });
+
+  // The badge sits on the drawer's own surface.
+  const DRAWER_SURFACE = { name: "--surface", layers: ["var(--surface)"] };
+
+  it.each(["active", "idle", "stale", "closed", "lost", "a state this build does not know"])(
+    "the state badge's label reads over its tint in both themes: %s",
+    (state) => {
+      mockSessionOverride = { state };
+      render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+      const { color, background } = screen.getByTestId("session-drawer-state").style;
+      const tokens = readThemeTokens();
+      for (const theme of THEMES) {
+        expect(labelRatio(tokens[theme], color, background, DRAWER_SURFACE), theme).toBeGreaterThanOrEqual(
+          TEXT_SAFE_FLOOR,
+        );
+      }
+    },
+  );
 
   it("says in the state badge that a closed run was interrupted", () => {
     mockSessionOverride = { state: "closed", client_type: "claude_code" };

@@ -16064,10 +16064,10 @@ runs on Linux and macOS.
 - Every run has a time limit, and its whole process group is stopped at
   the end.
 
-`tests/agents/stub_model.py` answers as a model provider does, from a
-script of replies (OpenAI's Responses and Chat Completions APIs, and the
-Gemini API), so an agent can run a whole turn without a key. A reply can be held in the
-middle, and requests that offer the model no tool, such as the one for a
+`tests/agents/stub_model.py` answers as a model provider does, from a script
+of replies (OpenAI's Responses and Chat Completions APIs, and the Gemini
+API), so an agent can run a whole turn without a key. A reply can be held in
+the middle, and requests that offer the model no tool, such as the one for a
 session's title, are answered outside the script.
 
 ### Image and compose smoke

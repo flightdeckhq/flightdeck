@@ -1,6 +1,7 @@
 // claude_code/control.mjs: how a directive becomes a stopped session, a
 // budget notice and the events it owes, and the gate's decision.
 
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

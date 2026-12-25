@@ -3,6 +3,7 @@
 // and PowerShell 7. A command that is an error in one of them blocks every
 // tool call there, so what each does is pinned: when Node.js starts, with
 // which arguments and input, and what the hook prints when it does not.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

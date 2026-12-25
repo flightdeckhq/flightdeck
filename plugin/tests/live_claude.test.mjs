@@ -12,6 +12,7 @@
 //
 // User settings are not loaded (`--setting-sources project`), so
 // no other plugin runs beside this one.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

@@ -3,6 +3,7 @@
 // port (ingestion/identity) asserts the same file, so the three
 // implementations cannot drift apart unnoticed.
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

@@ -9,6 +9,7 @@
 //     that never ran is not;
 //   * the signal carries the time of the interrupt, and is sent when the
 //     flush fails.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -19,6 +19,7 @@
 //   * a subagent that hands its report back ends after its last call, or
 //     stays open when it was resumed meanwhile, and a stop for a subagent
 //     that never existed sends nothing.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

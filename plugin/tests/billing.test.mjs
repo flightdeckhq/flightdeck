@@ -2,6 +2,7 @@
 // plugin (hooks/scripts/billing.mjs and the post_call fields built from
 // them in observe_cli.mjs).
 
+import "./clean_env.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

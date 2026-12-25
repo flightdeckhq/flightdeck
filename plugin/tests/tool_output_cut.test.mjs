@@ -11,6 +11,7 @@
 // fixtures/claude-code-2.1.316/hooks.jsonl; Read, Grep, Glob, Edit and
 // WebFetch follow the output shapes Claude Code gives those tools.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

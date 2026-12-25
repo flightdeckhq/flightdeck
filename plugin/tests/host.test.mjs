@@ -3,6 +3,7 @@
 // case runs the entry script itself against a server that records what it
 // is sent, and the cases at the end prove that Claude Code is still
 // reported where its environment or payload only resembles another host.
+import "./clean_env.mjs";
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

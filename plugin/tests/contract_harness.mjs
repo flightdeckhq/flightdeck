@@ -13,6 +13,7 @@ import { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CI_PROVIDER_ENV } from "../hooks/scripts/observe_cli.mjs";
+import { NO_SERVER } from "./clean_env.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "hooks", "scripts", "observe_cli.mjs");
 
@@ -326,6 +327,7 @@ export function hookEnv(recordEnv, overrides) {
   return {
     ...base,
     ...recordEnv,
+    FLIGHTDECK_SERVER: NO_SERVER,
     FLIGHTDECK_QUIET: "1",
     TMPDIR: privateTmp,
     TEMP: privateTmp,

@@ -42,6 +42,17 @@ describe("what a recorded transcript keeps", () => {
     assert.equal(fixtureTranscript(text("EvkBCkYIBxgC+/="), same), text(""));
   });
 
+  it("empties a signature in JSON inside a string, however deep, and nothing after it", () => {
+    const quoted = (signature, depth) => {
+      let content = JSON.stringify([{ signature, text: "kept" }, { signature }], null, 1);
+      for (let i = 1; i < depth; i++) content = JSON.stringify({ stdout: content });
+      return jsonl([{ type: "user", uuid: "1", message: { content } }]);
+    };
+    for (const depth of [1, 2, 3]) {
+      assert.equal(fixtureTranscript(quoted("EvkBCkYIBxgC+/=", depth), same), quoted("", depth), `depth ${depth}`);
+    }
+  });
+
   it("cuts every other record down to its place in the chain", () => {
     const secret = "the user's connectors";
     const text = jsonl([

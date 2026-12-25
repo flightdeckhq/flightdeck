@@ -1007,6 +1007,33 @@ def test_a_resource_that_cannot_be_copied_is_metered_without_content(
     assert sensor.events[1]["has_content"] is False
 
 
+@each_client
+@pytest.mark.parametrize("view", [False, True], ids=["plain", "view"])
+def test_a_stream_the_sensor_cannot_read_still_reaches_the_caller(
+    sensor: Sensor, gemini: Gemini, monkeypatch: pytest.MonkeyPatch, is_async: bool, view: bool
+) -> None:
+    sensor.start()
+    unreadable = MagicMock(side_effect=AttributeError("generator"))
+    monkeypatch.setattr(interceptor, "_AsyncEvents" if is_async else "_Events", unreadable)
+    client = _client(gemini)
+    form = _plain_form(stream=True)
+    if not view:
+        _got, events = _create(client, is_async, **form)
+    elif is_async:
+
+        async def _run() -> list[Any]:
+            async with client.aio.interactions.with_streaming_response.create(**form) as response:
+                return [event async for event in await response.parse()]
+
+        events = asyncio.run(_run())
+    else:
+        with client.interactions.with_streaming_response.create(**form) as response:
+            events = list(response.parse())
+    assert len(events) == 6
+    assert sensor.types()[0] == "pre_call"
+    assert "llm_error" not in sensor.types()
+
+
 def test_unpatch_restores_the_sdk_s_methods() -> None:
     classes = (gaos.Interactions, gaos.AsyncInteractions)
     originals = [vars(cls)["create"] for cls in classes]

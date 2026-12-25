@@ -266,8 +266,17 @@ class _AsyncEvents:
         await self._response.aclose()
 
 
-def _events_of(stream: Any) -> Any:
-    return _AsyncEvents(stream) if hasattr(stream, "__aiter__") else _Events(stream)
+def _events_of(answer: Any) -> Any:
+    """What the guard reads of ``answer`` when it is an SDK stream; ``None``
+    for a whole answer, and for a stream this release builds in a way the
+    sensor does not know, which the caller then gets as it is."""
+    if not _is_stream(answer):
+        return None
+    try:
+        return _AsyncEvents(answer) if hasattr(answer, "__aiter__") else _Events(answer)
+    except AttributeError:
+        _log.warning("an interaction's stream could not be read: it is not metered")
+        return None
 
 
 # Neither generator settles the guard as it is closed: the collector closes
@@ -322,6 +331,17 @@ def _attach(stream: Any, guard: Any) -> None:
     stream.close = _close
 
 
+def _handed_over(guard: Any, opened: list[Any]) -> Any:
+    """What the caller of a streamed call gets: the SDK's stream
+    (``opened``), read through ``guard``, else the answer as it came."""
+    if opened:
+        stream = opened.pop()
+        _attach(stream, guard)
+        return stream
+    whole = guard.whole_response()
+    return whole if whole is not None else guard._stream
+
+
 # ----- views whose body is unread -------------------------------------------
 
 
@@ -351,7 +371,9 @@ class _ViewCall(raw_views.DeferredCall):
 
     def guard_stream(self, stream: Any) -> Any:
         if self._guard is None and not self._settled:
-            _attach(stream, super().guard_stream(_events_of(stream)))
+            events = _events_of(stream)
+            if events is not None:
+                _attach(stream, super().guard_stream(events))
         return stream
 
 
@@ -440,17 +462,14 @@ def _patched_sync(original: Callable[..., Any]) -> Callable[..., Any]:
 
         def _open(**sent_kwargs: Any) -> Any:
             answer = call.send(**sent_kwargs)
-            if not _is_stream(answer):
+            events = _events_of(answer)
+            if events is None:
                 return answer
             opened.append(answer)
-            return _events_of(answer)
+            return events
 
         guard = base.call_stream(_open, call.kwargs, session, call.provider).open()
-        if not opened:
-            return guard.whole_response()
-        stream = opened.pop()
-        _attach(stream, guard)
-        return stream
+        return _handed_over(guard, opened)
 
     return create
 
@@ -498,17 +517,14 @@ def _patched_async(original: Callable[..., Any]) -> Callable[..., Any]:
 
         async def _open(**sent_kwargs: Any) -> Any:
             answer = await call.send(**sent_kwargs)
-            if not _is_stream(answer):
+            events = _events_of(answer)
+            if events is None:
                 return answer
             opened.append(answer)
-            return _events_of(answer)
+            return events
 
         guard = await base.call_stream_async(_open, call.kwargs, session, call.provider).open()
-        if not opened:
-            return guard.whole_response()
-        stream = opened.pop()
-        _attach(stream, guard)
-        return stream
+        return _handed_over(guard, opened)
 
     return create
 

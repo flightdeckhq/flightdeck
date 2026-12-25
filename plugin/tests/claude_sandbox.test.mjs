@@ -102,6 +102,19 @@ describe("claude-sandbox.sh", { skip: unsupported }, () => {
     assert.equal(existsSync(scratch), false, "the scratch directory is deleted at the end");
   });
 
+  it("keeps the developer's shell startup file out of the shells the command starts", async () => {
+    const startup = join(root, "startup.sh");
+    writeFileSync(startup, "export FLIGHTDECK_SERVER=http://localhost:4000\n");
+    const { status, stderr, seen } = await sandbox(
+      [binary, "--", "bash", "-c", '"$@"', "bash", process.execPath, "-e", REPORT, report],
+      { BASH_ENV: startup, ENV: startup },
+    );
+    assert.equal(status, 0, stderr);
+    assert.notEqual(new URL(seen.env.FLIGHTDECK_SERVER).port, "4000");
+    assert.equal(seen.env.BASH_ENV, undefined);
+    assert.equal(seen.env.ENV, undefined);
+  });
+
   it("points the plugin at a port nothing listens on when no server is named", async () => {
     const { seen } = await sandbox([binary, ...reporting()]);
     const { hostname, port } = new URL(seen.env.FLIGHTDECK_SERVER);
@@ -111,6 +124,19 @@ describe("claude-sandbox.sh", { skip: unsupported }, () => {
     const socket = connect(Number(port), hostname);
     const [error] = await once(socket, "error");
     assert.equal(error.code, "ECONNREFUSED");
+  });
+
+  it("refuses to start when it cannot find a free port", async () => {
+    // A Node.js that fails only at opening the port.
+    const bin = join(root, "no-port");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "node"),
+      `#!/bin/sh\ncase "$*" in\n-p*) echo "$0" ;;\n*createServer*) exit 1 ;;\n*) exec "${process.execPath}" "$@" ;;\nesac\n`,
+      { mode: 0o755 },
+    );
+    const run = await sandbox([binary, ...reporting()], { PATH: [bin, process.env.PATH].join(delimiter) });
+    assertRefused(run, /no free port/);
   });
 
   it("points the plugin at the server and token it is given", async () => {

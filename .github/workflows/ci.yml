@@ -1471,7 +1471,8 @@ jobs:
           shellcheck -s sh install.sh
           shellcheck scripts/install-gate.sh scripts/test-install-gate.sh scripts/test-install-sh.sh \
             scripts/check-script-modes.sh scripts/test-check-script-modes.sh scripts/fake-claude.sh \
-            scripts/service-gate.sh scripts/installer-service-gate.sh
+            scripts/service-gate.sh scripts/installer-service-gate.sh \
+            plugin/tests/tools/claude-sandbox.sh
           shellcheck scripts/check-installer-copies.sh scripts/test-check-installer-copies.sh
 
       # A script the Makefile or a workflow runs by its path must be

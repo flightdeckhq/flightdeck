@@ -21,8 +21,9 @@ The command runs in an empty directory, with
 - `HOME` and `CLAUDE_CONFIG_DIR` in a scratch directory, so no login,
   setting, plugin or history of yours is read or written;
 - none of the `CLAUDE*`, `FLIGHTDECK_*`, `OTEL_*` and `XDG_*_HOME` variables
-  of your shell. `ANTHROPIC_API_KEY` is kept, and is what `claude -p`
-  uses, so model calls are billed to it.
+  of your shell, and no `BASH_ENV` or `ENV`, whose startup file could set
+  them again. `ANTHROPIC_API_KEY` is kept, and is what `claude -p` uses, so
+  model calls are billed to it.
 
 Name files in the command by absolute path. The script exits with the
 command's status, or with 2 when it refused to start. It deletes the

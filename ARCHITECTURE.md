@@ -4317,9 +4317,11 @@ every prompt applies the session's control state. Two hooks registered
 for this run only when enforcement is on: `PreToolUse` for every tool
 but MCP tools (the MCP `PreToolUse` hook gates as well) and a second,
 synchronous `UserPromptSubmit`. Their command first checks the option in
-the shell, POSIX or PowerShell (see Hook configuration), so with enforcement off Node is never started and the cost is
-a few milliseconds per tool call; with it on, each gated call pays one
-hook process (about 0.2 s).
+the shell, POSIX or PowerShell (see Hook configuration), so with
+enforcement off Node is never started and the cost is that of starting
+the shell: a few milliseconds per tool call for a POSIX shell, more for
+PowerShell. With it on, each gated call pays one hook process (about
+0.2 s).
 
 **Directives.** The ingestion API returns a session's pending directive
 in the response to any of its event POSTs or to `POST /v1/heartbeat`.

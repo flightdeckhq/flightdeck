@@ -84,7 +84,7 @@ function shellArgs(shell, command) {
 
 /**
  * The environment of a hook process: this one's without any Claude Code,
- * Flightdeck or CI setting, plus ``extra``. PATH holds this Node.js and
+ * Anthropic, Flightdeck or Node.js setting, plus ``extra``. PATH holds this Node.js and
  * the system directories only, so a hook that asks `claude` for its login
  * never runs the developer's own. ``binDir`` is a directory to put the
  * link to Node.js in.

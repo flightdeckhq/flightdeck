@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
     *) [ -z "$binary" ] || refuse "$usage"; binary=$1; shift ;;
   esac
 done
-[ -n "$binary" ] && [ $# -gt 0 ] || refuse "$usage"
+if [ -z "$binary" ] || [ $# -eq 0 ]; then refuse "$usage"; fi
 [ -f "$binary" ] || refuse "no such file: $binary"
 # A Windows executable started from WSL runs under the Windows user's own
 # account and settings, whatever HOME says here.
@@ -54,7 +54,7 @@ node=$(node -p process.execPath) || refuse "Node.js is needed on PATH"
 # prompt capture on. So there is always one: by default a port that was
 # just opened and closed again, where nothing listens.
 if [ -z "$server" ]; then
-  port=$("$node" -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
+  port=$("$node" -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })') || refuse "no free port found"
   server="http://127.0.0.1:$port"
   token="sandbox-no-server"
 fi
@@ -66,7 +66,8 @@ port=$("$node" -e '
 ' -- "$server" 2>/dev/null) || refuse "the server is not an http(s) URL"
 [ "$port" != "$REAL_FLIGHTDECK_PORT" ] || refuse "port $REAL_FLIGHTDECK_PORT is your real Flightdeck; name another server"
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/claude-sandbox.XXXXXX") && scratch=$(cd "$scratch" && pwd -P) || refuse "cannot create a scratch directory"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/claude-sandbox.XXXXXX") || refuse "cannot create a scratch directory"
+scratch=$(cd "$scratch" && pwd -P) || refuse "cannot open the scratch directory"
 
 # Whether a process started inside the sandbox is still running: each has
 # the scratch directory as HOME in its environment, which `ps e` prints.
@@ -102,10 +103,12 @@ ln -s "$node" "$scratch/bin/node"
 (
   # XDG_*_HOME and ANTHROPIC_CLAUDE_SESSION_ID would lead back out too:
   # the first name directories of the real home, the last one is a session
-  # id the plugin adopts. ANTHROPIC_API_KEY stays; `claude -p` uses it.
+  # id the plugin adopts. BASH_ENV and ENV name a file that a shell started
+  # in here would run, which can set any of these again.
+  # ANTHROPIC_API_KEY stays; `claude -p` uses it.
   for name in $(compgen -e); do
     case "$name" in
-      CLAUDE* | FLIGHTDECK_* | OTEL_* | XDG_*_HOME | ANTHROPIC_CLAUDE_SESSION_ID) unset "$name" ;;
+      CLAUDE* | FLIGHTDECK_* | OTEL_* | XDG_*_HOME | ANTHROPIC_CLAUDE_SESSION_ID | BASH_ENV | ENV) unset "$name" ;;
     esac
   done
   export HOME="$scratch/home"

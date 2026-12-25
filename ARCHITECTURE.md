@@ -5137,7 +5137,10 @@ message in its reason. A failed publish to NATS is 503, which OTLP
 exporters retry; the deterministic event ids make the retry safe. So is a
 failed session read (below): the request publishes nothing, is charged
 nothing, and is answered 503.
-A request whose records are all used carries no `partial_success`.
+A request whose records are all used carries no `partial_success`,
+unless content it declared was withheld (Content, below): the message
+then says so, with a rejected count of 0, the form OTLP gives a warning
+(an exporter does not resend because of it).
 A request carrying GenAI records is answered 200 only once they are
 staged, and 503 with `Retry-After: 1` when staging fails (see GenAI
 dialect > Staging); a GenAI record counts as used once it is staged.
@@ -5175,8 +5178,9 @@ the media type is not supported. OTLP JSON is decoded as protojson after
 a streaming pass rewrites its hex trace and span ids as base64 in place;
 an id must be empty, 8 bytes or 16 bytes (16 or 32 hex characters), and
 unknown fields are ignored. Every export, answered or refused, is logged
-with its signal, status and counts or reason, since an exporter seldom
-reports what the receiver answered: at info level, except a missing or
+with its signal, status and counts (events published, units staged,
+records rejected, records whose content was withheld) or reason, since an
+exporter seldom reports what the receiver answered: at info level, except a missing or
 invalid token (401), which is logged at debug so a flood of
 unauthenticated requests cannot flood the log.
 
@@ -5229,6 +5233,75 @@ span usage`; a Claude Code resource's spans and metrics keep the Claude
 Code dialect's `source "claude-code" is not mapped`), and so is every
 record of any other resource, with a message naming its scope (`scope
 "<name>" is not mapped`).
+
+**Content.** Content that arrives over OTLP is kept only when two things
+hold. The exporter declares it: the resource carries
+`flightdeck.capture_prompts=true`. And the server allows it: ingestion
+runs with `FLIGHTDECK_OTLP_CONTENT` unset or `declared`. With
+`FLIGHTDECK_OTLP_CONTENT=off` the receiver removes the attribute, every
+occurrence of it, from every resource of a logs or traces request before
+a dialect reads the request. Everything after that runs as for an
+exporter that never declared capture: each session a request starts says
+`capture_prompts=false`, its events carry no content or error text, and
+GenAI records are staged as metadata only, which also turns off a trace
+that was being staged with content and deletes what it had staged. The
+setting belongs to the server's operator: no request, resource attribute,
+token or API call changes it, and it can only withhold content, never
+turn capture on. Any other value refuses the start, naming the two, so a
+typo cannot leave content on. It covers the OTLP routes; the sensor and
+the plugin declare capture on `POST /v1/events`. Ingestion logs the
+setting once at start (`otlp content capture`).
+
+An exporter whose declaration is not honoured is told in
+`partial_success`: `content not stored: content capture is off on this
+server (3 log records asked for it)`, counting the records of the
+resources that declared capture, after the reasons for any rejected
+records (joined with `; `). The export's log line has the same count as
+`content_withheld`. Both are counts; neither quotes an attribute.
+
+What the setting does not reach: it is applied to a request as it
+arrives, by the replica that receives it, so it holds for all traffic
+once every replica has restarted with it. Content already in
+`event_content` stays, and content staged or published to the message bus
+before the restart is still assembled and stored. A session that began
+with capture on keeps `capture_prompts=true` on its row, which is written
+once; its later events carry no content. A session that began under `off`
+stays without content after the server goes back to `declared`; new
+sessions capture again.
+
+Many agents send content whatever their own switches say, so what arrives
+never counts as a declaration. Every dialect follows these rules:
+
+1. Only the resource attribute declares capture. That a record carries
+   content, or that the agent has a content switch of its own and it is
+   on, is never a declaration.
+2. A dialect reads by allowlist: it names every attribute it reads and
+   treats each as metadata or as content. An attribute it does not name is
+   not copied, stored, echoed in a response or logged.
+3. Content goes through one accessor per dialect, which yields nothing
+   while the resource's capture is off. This is what keeps content out
+   when capture was not declared, and under `off` too: the router removes
+   the declaration, not the content.
+4. Three reads of content are allowed with capture off, in memory only:
+   error text, to choose one of the fixed error types; Claude Code's
+   `tool_parameters`, for the MCP server and tool names alone; and
+   whether a Google ADK log record carries messages at all. Nothing else
+   of them reaches an event, a staged record or a log.
+5. A record that is only content is counted as rejected
+   (`claude_code.assistant_response`).
+6. A tool, agent or server name is metadata, and an event carries at most
+   its first 256 bytes, cut at a UTF-8 boundary. A field called a name
+   that holds a command line, a path or a URL is content.
+7. Where an `llm_error` carries the provider's text, the text follows a
+   summary and `: `, and the summary alone (`Claude Code API error (HTTP
+   529)`) is what is left with capture off.
+8. Every synthetic `session_start` carries `context.telemetry`: `otlp`, or
+   a value that begins with `otlp+` for a source that adds another channel
+   to its telemetry.
+9. Every source the router maps has a case, from its own recordings, in
+   the test that sends declared content to a server set to `off` and looks
+   for it in every event, staged record, answer and log line. The test
+   takes the sources from the router and fails for one without a case.
 
 The rest of this section up to GenAI dialect describes the Claude Code
 dialect. Attribute values are read whatever their OTLP type: Claude Code sends
@@ -5392,26 +5465,26 @@ own default; any other value fails validation, so the session's
 `cost_reported` therefore counts toward
 `estimated_cost` only on a session the operator declares metered.
 
-**Capture.** OTLP content is off unless the exporter declares it: a
-session captures prompts when its resource carries
-`flightdeck.capture_prompts=true`. With capture off, ingestion sends no
-prompt text, response text, `tool_input`, MCP arguments or results, or
-error text: only names, ids, counts, durations and success. With capture
-on, the prompt goes on the `pre_call` as a `PromptContent`
-(`provider=anthropic`, the prompt as one user message, the shape the
-plugin's `pre_call` uses; Claude Code names no model on a prompt, so
-the `pre_call` has none), `tool_input` goes on the `tool_call` or
-`mcp_tool_call` as the record carries it (the JSON document it encodes,
-else the string), in the `event_content.tool_input` column through the
-tool-capture envelope the sensor and plugin use (`provider` `anthropic`,
-or `mcp` with `model` the server name), and error text on its error
-block; content is cut to
-fit the 768 KiB event body limit as the plugin cuts it. Claude Code sends
-the prompt only when `OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a
-failed tool's error text only when `OTEL_LOG_TOOL_DETAILS=1`. A
-repository's project settings can set `OTEL_RESOURCE_ATTRIBUTES` (and
-with it `flightdeck.capture_prompts`) and `OTEL_SERVICE_NAME` through
-their `env`, which Claude Code applies over the shell, but not the
+**Capture.** OTLP content is off unless the exporter declares it and the
+server allows it (Content, above): a session captures prompts when its
+resource carries `flightdeck.capture_prompts=true`. With capture off,
+ingestion sends no prompt text, response text, `tool_input`, MCP
+arguments or results, or error text: only names, ids, counts, durations
+and success. With capture on, the prompt goes on the `pre_call` as a
+`PromptContent` (`provider=anthropic`, the prompt as one user message,
+the shape the plugin's `pre_call` uses; Claude Code names no model on a
+prompt, so the `pre_call` has none), `tool_input` goes on the
+`tool_call` or `mcp_tool_call` as the record carries it (the JSON
+document it encodes, else the string), in the `event_content.tool_input`
+column through the tool-capture envelope the sensor and plugin use
+(`provider` `anthropic`, or `mcp` with `model` the server name), and
+error text on its error block; content is cut to fit the 768 KiB event
+body limit as the plugin cuts it. Claude Code sends the prompt only when
+`OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a failed tool's error
+text only when `OTEL_LOG_TOOL_DETAILS=1`. A repository's project
+settings can set `OTEL_RESOURCE_ATTRIBUTES` (and with it
+`flightdeck.capture_prompts`) and `OTEL_SERVICE_NAME` through their
+`env`, which Claude Code applies over the shell, but not the
 `OTEL_LOG_*` switches, which Claude Code ignores there; only managed
 settings, or `--settings`, outrank a repository's settings.
 
@@ -5772,7 +5845,8 @@ until each sets
 default, `metered`.
 
 **Capture.** A GenAI record's content is kept only when its own
-resource declares `flightdeck.capture_prompts=true`, and a trace's
+resource declares `flightdeck.capture_prompts=true` on a server that
+keeps OTLP content (Content, above), and a trace's
 posture is the AND of every resource that contributed to it: once one
 record of a trace comes without capture, the trace's staged content is
 deleted and none is staged after it. A record is read only for the
@@ -14175,8 +14249,9 @@ domain to find the running instance.
 The three tables below list what each of the three services reads.
 The `flightdeck` binary runs them in one process: the tuning variables
 among them (stream limits, rate limit, pool size, reconciler and orphan
-timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path)
-keep their names and defaults under it, and the rest it decides itself.
+timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path) and
+`FLIGHTDECK_OTLP_CONTENT` keep their names and defaults under it, and
+the rest it decides itself.
 It sets `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever database its
 flags select, the default SQLite file included) and
 `FLIGHTDECK_JWT_SECRET`, sets `ENVIRONMENT` to `dev` when it serves on
@@ -14199,6 +14274,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_POSTGRES_URL` | Postgres DSN, required by the standalone service; percent-encode reserved characters in the password (`@` as `%40`), since the URL's `user:password` part ends at the first `@` |
 | `FLIGHTDECK_NATS_URL` | NATS connection URL (default `nats://nats:4222`). A token goes in the URL's user slot (`nats://<token>@nats:4222`; a lone user is sent as the auth token, so the token is limited to URL-unreserved characters), as the Helm chart does for its NATS cluster |
 | `ENVIRONMENT` | `dev` enables `tok_dev` token; any other value rejects it with 401 |
+| `FLIGHTDECK_OTLP_CONTENT` | Whether content from OTLP sources may be kept: `declared` (the default) keeps it when the exporter declares `flightdeck.capture_prompts=true`; `off` never does, whatever an exporter declares. The service refuses to start on any other value. See OTLP ingest > Content |
 | `FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS` | Age limit of the `FLIGHTDECK` stream in hours (default 72, at least 1); see Worker / Event Processing > The FLIGHTDECK stream |
 | `FLIGHTDECK_NATS_STREAM_MAX_SIZE_MIB` | Size limit of the stream on each NATS server in MiB (default 5120, at least 64) |
 | `FLIGHTDECK_NATS_STREAM_REPLICAS` | NATS servers holding a copy of the stream, 1 to 5 (default 1). One server, the embedded one included, accepts a higher count without placing any further copy |

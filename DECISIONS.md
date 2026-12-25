@@ -1482,3 +1482,23 @@ adapter would still have to patch the client class to reach the user's.
 would rest on a public hook instead of private modules, but it drops users
 on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
 release breaks the layout in a way the patch cannot follow.
+
+## D-M18a -- An operator can turn OTLP content off for the whole server; an exporter's declaration can only ask
+
+**Date:** 2026-12-25
+**Decision:** supersedes D224's rejection of a server-side capture policy.
+`FLIGHTDECK_OTLP_CONTENT=off` (`--otlp-content off`) makes ingestion drop
+`flightdeck.capture_prompts` from every OTLP resource before a dialect
+reads it, so nothing but metadata is staged or published; what was staged
+or queued before the change is stripped too. The default, `declared`,
+keeps the exporter's declaration as the only condition. The exporter is
+told through `partial_success`.
+**Why:** the declaration is not the operator's. A repository's settings
+file can set it for Claude Code, and agents such as Codex send tool
+arguments and output with no switch of their own.
+**Rejected alternative:** a property of an access token (every token can
+change every token, so it is no boundary); `off` as the default (it would
+silently end capture for users who declare it); a check in each dialect
+(the next one can forget it); the receiver alone (queued events would
+still be stored with content for up to three days); one flag over the
+sensor and the plugin too (their events carry content in many fields).

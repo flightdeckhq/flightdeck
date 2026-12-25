@@ -10,7 +10,9 @@ import type { EventContent } from "@/lib/types";
 // as it did before the Prompts tab showed embeddings inputs through the
 // same component, every byte of its markup and in every state its
 // buttons reach: fixtures/embeddings-viewer-pinned-before-prompts-input.json
-// holds the markup from main's viewer (dc712bff). Set
+// holds the markup from main's viewer (dc712bff), with the Database
+// icon's two paths as lucide-react 1.90 writes them (the same curves in
+// relative commands; no pixel moves). Set
 // CAPTURE_PINNED_MARKUP=1 to write that file again from the component
 // in place, only for a change meant to alter this markup, and check its
 // diff.

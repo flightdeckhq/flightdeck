@@ -13,7 +13,9 @@ import type { EventContent, OutputDimensions } from "@/lib/types";
 // holds the markup from the view's first version, its entries with
 // output_dimensions captured again when that section was titled Output
 // (its toggle naming the event's output_dimensions; the entries without
-// did not move). Set
+// did not move), and with the Database icon's two paths as lucide-react
+// 1.90 writes them (the same curves in relative commands; no pixel
+// moves). Set
 // CAPTURE_PINNED_MARKUP=1 to write that file again from the component in
 // place, only for a change meant to alter this markup, and check its
 // diff.

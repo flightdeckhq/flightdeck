@@ -262,6 +262,27 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A slow dashboard request has the documented 30 seconds.** The
+  `flightdeck` binary cut every request to `/api` after 15 seconds and
+  answered 503 with an empty body, which is what the Fleet and Analytics
+  pages of a very large database ran into. A request now gets 30
+  seconds, and one that takes longer the documented
+  `{"error":"request timeout"}`.
+- **A Postgres URL with `options=-c%20...` works.** The binary rewrote
+  the URL with `+` for each space, which Postgres refused
+  (`unrecognized configuration parameter "+work_mem"`), and never
+  started. The URL is now used as written, and a `jit` or `lock_timeout`
+  set inside `options` is kept.
+- **Flightdeck connects through PgBouncer with no special settings
+  there.** Its own two settings, `jit` and `lock_timeout`, are set once
+  connected instead of being sent at startup, which PgBouncer refuses
+  (`unsupported startup parameter: jit`). guides/self-hosting.md says
+  what a pooler does need: session mode and a pool of 80 per instance.
+- **"Try it out" in the Swagger UI calls the server that shows the
+  page.** Both specifications named ports of the old separate services
+  (`localhost:8081`, `localhost:8080`), and neither said how to send the
+  token, which the Authorize button now takes. `GET /v1/stream`
+  documents its 400 and 426 answers.
 - **litellm streams on OpenAI are metered with the provider's counts on
   litellm 1.113.** That release sends the chat requests of its OpenAI
   route (OpenAI and the OpenAI-compatible providers it serves with the

@@ -6601,9 +6601,9 @@ engines, not of the worker: JSON key order (Postgres
 documents compare as decoded values) and timestamp precision (Postgres
 keeps microseconds, SQLite milliseconds, so timestamps compare at the
 millisecond). The Postgres connections
-carry `lock_timeout` as a URL runtime parameter (`writer.DatabaseURL`,
-8 s, under the lane's 10 s processing deadline); SQLite has no row
-locks. The worker applies the embedded migrations of its backend at
+run with `lock_timeout` at 8 s, under the lane's 10 s processing
+deadline (`writer.DatabaseURL` puts it in the URL; Storage > Postgres
+connection settings); SQLite has no row locks. The worker applies the embedded migrations of its backend at
 start (`storage.Migrate`), and `FLIGHTDECK_MIGRATE_ONLY=true` exits
 after them.
 
@@ -6735,6 +6735,30 @@ aggregate; `ARRAY(SELECT DISTINCT …)` becomes a JSON array
 becomes the buckets computed in Go; `array_agg` / `unnest` /
 `jsonb_set` / `split_part` / `jsonb_each` get a SQLite query of their
 own (`json_group_array`, `json_each`, `json_set`, string functions).
+
+### Postgres connection settings
+
+The query API runs with `jit=off` and the workers with `lock_timeout`.
+Each service adds its setting to the database URL with
+`storage.WithPostgresSetting`, which leaves the rest of the URL byte for
+byte as the operator wrote it and adds nothing when the URL already sets
+it, as a parameter (`lock_timeout=100`) or inside `options`
+(`options=-c%20lock_timeout%3D100`). The URL is never rebuilt with a URL
+library's query encoder: pgx decodes a URL as libpq does, where `+` is a
+plus sign and a space is only `%20`, so `-c%20work_mem%3D64MB`
+re-encoded as `-c+work_mem%3D64MB` ends every connection with
+`unrecognized configuration parameter "+work_mem"`.
+
+Every Postgres connection the `storage` module opens (the pools, the
+bus's `LISTEN` connections, the migrator and its lock) goes through
+`postgresConfig`, which takes `jit` and `lock_timeout` out of the
+startup packet and sets them with `set_config` as soon as the connection
+is up. PgBouncer refuses a connection whose startup packet names a
+parameter it does not track (`unsupported startup parameter: jit`), so
+sent at startup they would keep Flightdeck from connecting through one
+with its default settings. A setting that Postgres refuses fails the
+connection. The other parameters of the URL, `options` included, are the
+operator's and stay in the startup packet.
 
 ### SQLite semantics
 
@@ -6970,7 +6994,8 @@ drops a session's advisory locks with its connection, the kernel drops
 a file lock with its process.
 
 The Postgres lock is a session's, so the URL the binary migrates with
-must reach the server directly or through a pooler in session mode: a
+must reach the server directly or through a pooler in session mode, which
+the bus's `LISTEN` connections need too: a
 transaction pooler (PgBouncer with `pool_mode = transaction`) hands the
 session's statements to different server connections, so the lock is
 not held by the session that asked for it and the instances are not
@@ -8620,6 +8645,17 @@ the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
 7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
 endpoint).
 
+### Swagger specifications
+
+The specs name no host: the query API's (Swagger 2.0) has the base path
+`/api` and the ingestion API's (OpenAPI 3.1) the server `/ingest`, so
+"Try it out" in the Swagger UI calls the origin that served the page,
+under the path every deployment publishes the service at. Both declare
+the bearer token as the `BearerAuth` scheme, applied to every operation,
+so the UI's Authorize button sends it: as `Bearer <token>` typed in full
+for the query API, whose format has no bearer scheme, and as the token
+alone for ingestion.
+
 ### Server timeouts
 
 `withRESTTimeout` middleware wraps every REST handler in
@@ -8630,6 +8666,16 @@ this wrapper — the WebSocket pump runs for the lifetime of a client
 connection and applies its own per-message write deadline. The HTTP
 server's `WriteTimeout` is intentionally not set so the long-lived
 WebSocket stream is not killed by a global write deadline.
+
+A read deadline of 15 seconds bounds reading a request, so a client that
+stalls in the middle of a body does not hold its connection: the
+service's own listener sets it as `ReadTimeout`, and in the `flightdeck`
+binary the router sets it per request, only on a request that has a body
+(`internal/router` `withDeadlines`). It never shortens the 30 seconds a
+handler has. `net/http` keeps a read pending on the connection while a
+handler runs and cancels the request when that read fails, so a deadline
+left on a request with nothing to read would answer a slow query with a
+503 and no body when it passed.
 
 ### Context facets
 
@@ -13225,11 +13271,15 @@ bus holds 3 `LISTEN` connections. A Postgres server accepts 100
 connections by default and keeps 3 for superusers, so the budget
 leaves 17 for a psql session, a backup or a migration; several
 instances on one database need `max_connections` raised by 80 each,
-or a connection pooler in front. Every
-pool's connections carry the
-workers' `lock_timeout` (8 s) and the query API's `jit=off` as URL
-runtime parameters, the settings each service puts on its pool when
-it runs alone: a statement that waits longer than that for a row lock would
+or a connection pooler in session mode in front (guides/self-hosting.md
+has the PgBouncer settings; in session mode a client connection keeps a
+server connection for as long as it is open, so the pooler's own pool
+needs the 80 as well, and Postgres sees only the connections that are
+open). Every
+pool's connections run with the
+workers' `lock_timeout` (8 s) and the query API's `jit=off`
+(Storage > Postgres connection settings), the settings each service puts
+on its pool when it runs alone: a statement that waits longer than that for a row lock would
 outlast its caller's deadline in any of the three services, and
 Postgres only considers the JIT for the query API's analytics queries.
 The migrations run without the lock timeout.
@@ -13658,7 +13708,8 @@ the replica count. Each pod opens at most 80 Postgres connections
 `max_connections` at 80 for every pod it may run (the HPA's maximum
 when it is on) plus 20 for everything else, and refuses a
 `postgres.maxConnections` set below that; a Postgres outside the chart
-needs the same room, or a pooler, which the chart cannot check. With
+needs the same room, or a pooler in session mode, which the chart cannot
+check. With
 `flightdeck.dashboardTokenSecret` (a Secret's name and key) every pod
 serves one supplied dashboard token: the chart mounts the key
 read-only as a file at `/etc/flightdeck/dashboard-token/token` and

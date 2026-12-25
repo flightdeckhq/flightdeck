@@ -1,4 +1,4 @@
-basePath: /
+basePath: /api
 definitions:
   handlers.CreateAccessTokenRequest:
     properties:
@@ -1252,7 +1252,6 @@ definitions:
       total:
         type: integer
     type: object
-host: localhost:8081
 info:
   contact: {}
   description: Fleet visibility, session history, and control plane for AI agent fleets
@@ -3173,15 +3172,27 @@ paths:
         in: query
         name: token
         type: string
+      produces:
+      - application/json
+      - text/plain
       responses:
         "101":
-          description: Switching Protocols
+          description: 'Switching Protocols: the connection is a WebSocket'
+          schema:
+            type: string
+        "400":
+          description: 'Not a WebSocket handshake: no Connection: Upgrade header,
+            a Sec-WebSocket-Version other than 13, or no valid Sec-WebSocket-Key (text)'
           schema:
             type: string
         "401":
-          description: Unauthorized
+          description: No token, or not a valid one
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
+        "426":
+          description: 'Connection: Upgrade without Upgrade: websocket (text)'
+          schema:
+            type: string
         "500":
           description: Internal Server Error
           schema:
@@ -3189,4 +3200,13 @@ paths:
       summary: Real-time fleet stream
       tags:
       - stream
+security:
+- BearerAuth: []
+securityDefinitions:
+  BearerAuth:
+    description: 'An access token, sent as "Bearer <token>": type the word Bearer,
+      a space and the token.'
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"

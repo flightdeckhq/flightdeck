@@ -30,8 +30,11 @@ var upgrader = websocket.Upgrader{
 // @Description  WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR `?token=` query parameter (browsers cannot set headers on the WS upgrade).
 // @Tags         stream
 // @Param        token  query  string  false  "Bearer token, alternative to Authorization header"
-// @Success      101  {string}  string
-// @Failure      401  {object}  ErrorResponse
+// @Produce      json,plain
+// @Success      101  {string}  string  "Switching Protocols: the connection is a WebSocket"
+// @Failure      400  {string}  string  "Not a WebSocket handshake: no Connection: Upgrade header, a Sec-WebSocket-Version other than 13, or no valid Sec-WebSocket-Key (text)"
+// @Failure      401  {object}  ErrorResponse  "No token, or not a valid one"
+// @Failure      426  {string}  string  "Connection: Upgrade without Upgrade: websocket (text)"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/stream [get]
 func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {

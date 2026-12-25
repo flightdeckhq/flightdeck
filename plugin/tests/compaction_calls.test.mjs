@@ -3,6 +3,7 @@
 // calls it makes for itself, sent once on the session that was compacted.
 // The real hook script runs against a capture server that can fail chosen
 // requests. hook_contract_recorded.test.mjs has the recorded sessions.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

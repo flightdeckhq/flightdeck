@@ -2,6 +2,7 @@
 // refuses with, against contracts/directive_events.json, which any other
 // implementation asserts too.
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

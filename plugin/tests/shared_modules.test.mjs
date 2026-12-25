@@ -2,6 +2,7 @@
 // another agent's integration runs holds no part of the Claude Code
 // binding, and every message goes where the integration's log is.
 
+import "./clean_env.mjs";
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";

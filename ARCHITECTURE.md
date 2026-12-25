@@ -14503,8 +14503,8 @@ directory that may be gone at the next login (the temporary directory; a
 `$XDG_CACHE_HOME/uv`, `~/.cache/uv`, `~/Library/Caches/uv` or
 `%LOCALAPPDATA%\uv\cache`, as `uvx` runs it; the cache of `pipx run`,
 `.cache` under `PIPX_HOME` or its default homes, or `pipx` in the user's
-cache directory), exit 4; when a file not written by `flightdeck service install` is at the service's
-path (the unit's first line and the plist's first comment say who wrote
+cache directory), exit 4; when a file not written by
+`flightdeck service install` is at the service's path (the unit's first line and the plist's first comment say who wrote
 it, and a file that does not open with that line is never changed or
 removed), exit 1; when another `flightdeck`, not this service, holds the
 data dir's lock (its PID is named), exit 1; and when another process

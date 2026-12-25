@@ -1660,3 +1660,23 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-M13a -- A tool's outcome in an Agent SDK run comes from the stream, its time and that it ran from hook callbacks
+
+**Date:** 2026-12-25
+**Decision:** extends D221 and D222. The result and whether it is an error
+are read from the message stream; `PostToolUse` and `PostToolUseFailure`
+callbacks give the time and confirm a failure; MCP calls are sent as
+`mcp_tool_call`. A call is a refusal, with a `permission_denied` signal
+and no `error`, only on positive evidence. `max_buffer_size` is raised
+when unset, and the callbacks are left out when the application set it or
+passed a custom transport.
+**Why:** the stream has a result for every call, refused ones included;
+only the callbacks say how long it ran. A tool's output on the callback's
+line can pass the SDK's line limit, which ends the application's run.
+**Rejected alternative:** callbacks alone (they miss refused and rejected
+calls); the stream alone (a time measured there includes permission
+prompts, and a failure looks like a refusal); overriding a limit the
+application set, or registering the callbacks on a transport whose limit
+cannot be raised; reading a missing failure callback as a refusal (a late
+one would hide a failure); counting refusals as errors.

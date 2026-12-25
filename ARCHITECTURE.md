@@ -2240,7 +2240,7 @@ the run going to both (see Sub-agent framework coverage).
 | LangChain | yes | yes, for an agent run inside another graph run | no | Native: the `ChatAnthropic`, `ChatOpenAI`, `ChatGoogleGenerativeAI` and `OpenAIEmbeddings` calls (see LLM call paths below). An agent built with `create_agent` runs on LangGraph; its model, tool and middleware nodes are the agent's own steps, which the LangGraph wrap leaves alone, so a top-level agent run is the sensor's session alone. An agent run started inside another graph run or a child (an agent used as a tool, an agent used as a node) is one child session, named after the agent (see LangGraph graphs) |
 | LangGraph | yes | yes, for the nodes of a graph built by hand and for graph runs inside another | no | Native: a child session per run of each node of a graph the application builds (a function or a Runnable, its own `ToolNode` included), role from the node name, and per graph run started inside another graph run or a child (a compiled graph used as a node, a graph invoked from a node or a tool), role from the run's name; each nested under the child it runs in. `create_agent`'s steps and generator nodes open none, and a top-level graph run opens none (see LangGraph graphs) |
 | CrewAI 1.14+ | yes on its OpenAI, Anthropic and Gemini (`google.genai`; verified live on 1.15) providers and the litellm fallback; no on its Azure (`azure-ai-inference`) and Bedrock (boto3) providers | yes | no | Native: a child session per `Agent.execute_task`, role from `Agent.role` |
-| Claude Agent SDK (Python) | yes | its own session per run | no | Native: a `claude_agent_sdk` session per run, read from the SDK's message stream, with directives and the MCP policy applied through its hooks (see Claude Agent SDK). The TypeScript SDK reports through Claude Code's own OpenTelemetry (OTLP ingest > Dialects) |
+| Claude Agent SDK (Python) | yes | its own session per run | no | Native: a `claude_agent_sdk` session per run, read from the SDK's message stream and its tool callbacks, with directives and the MCP policy applied through its hooks (see Claude Agent SDK). The TypeScript SDK reports through Claude Code's own OpenTelemetry (OTLP ingest > Dialects) |
 | Google ADK 2.13+ | yes on its default `Gemini` model (google-genai), on `LiteLlm` and on its `Claude` / `AnthropicLlm` models (Anthropic SDK) | yes | yes | Native: a child session per sub-agent run (an agent reached by transfer, a workflow agent's sub-agent, an `AgentTool`'s agent), with its hand-offs, enforced per session; the root agent is the sensor's session (see Google ADK). OTLP: agents, model calls and tool calls, observe only |
 | OpenAI Agents SDK 0.6+ | yes (Responses tool items become `tool_call` events); not over the Responses WebSocket transport | yes | yes, through `opentelemetry-instrumentation-openai-agents-v2` | Native: a child session per agent and per agent used as a tool, hand-offs and guardrail tripwires, enforced per session (see Sub-agent framework coverage). OTLP: agents, hand-offs, model and tool calls, observe only |
 | Microsoft Agent Framework | yes through its OpenAI and Azure OpenAI chat clients (`agent-framework-openai`), its Foundry chat clients (`FoundryChatClient`, `FoundryAgentChatClient`, `AzureAIClient`, on the OpenAI client `azure-ai-projects` returns) and its Anthropic client (`agent-framework-anthropic`); not on `AzureAIAgentClient`, whose model calls the Azure AI Agent Service makes server-side, or on the `azure-ai-inference` embedding clients | planned | no: its GenAI spans are not mapped | Native (planned): a child session per agent run and workflow hand-off |
@@ -3032,9 +3032,11 @@ From the stream:
 
 | SDK message | Event |
 |---|---|
-| `SystemMessage` with subtype `init` | `session_start`: `context` carries the Claude Code version, the model, the permission mode, the working directory, the API key source and the configured MCP servers' names |
-| `AssistantMessage` | one `post_call` per message id: the model, token counts from its `usage` (the cache split included), `stop_reason`, the billing mode, `provider_metadata.platform`, and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response); plus one `tool_call` per `tool_use` block, its input under `capture_prompts`. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
-| end of the run | `session_end` (`close_reason=normal_exit`, or `state=error` with the error of the run's last `ResultMessage` when it failed) |
+| `SystemMessage` with subtype `init` | `session_start`: `context` carries the Claude Code version, the entrypoint, the model, the permission mode, the working directory, the API key source and the configured MCP servers, each in the object shape of `context.mcp_servers` (see MCP event types) with its name; the message states none of the other fields, so they are null or empty |
+| `AssistantMessage` | one `post_call` per message id: the model, token counts from its `usage` (the cache split included), `stop_reason`, the billing mode, `provider_metadata.platform`, and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response), dated when the message's last block arrived. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
+| `ToolResultBlock` in a `UserMessage` | one `tool_call` per tool the model asked for, or an `mcp_tool_call` for an `mcp__<server>__<tool>` name, sent after its `post_call` once the outcome is known, or at the end of the run without one, dated when the result arrived |
+| `SystemMessage` with subtype `permission_denied`, and a `ResultMessage`'s `permission_denials` | `session_signal` `permission_denied`, once per call |
+| end of the run | `session_end` (`close_reason=normal_exit`, or `state=error` when the run's last `ResultMessage` failed) |
 
 Every event of the run carries the bare `framework=claude_agent_sdk`;
 the `session_start`'s `context.frameworks[]` lists `claude_agent_sdk/<version>`
@@ -3043,7 +3045,18 @@ first, then the process's other frameworks.
 A `ResultMessage` ends one turn; a run can have several (a prompt
 stream, or a background task waking the run). The session ends when
 the run does: the `query()` stream is exhausted or closed, or the
-`ClaudeSDKClient` disconnects.
+`ClaudeSDKClient` disconnects. The `session_end` of a failed run carries
+an `error` with `type` (the result's `terminal_reason`, else its
+`subtype`), `http_status` when an API call failed with one, and, only
+under `capture_prompts`, `message`: the result's `errors`, or its text
+when an API error is what it holds. The result's text is otherwise the
+model's own words (a refusal, for one), which the run's last `post_call`
+already carries under capture.
+
+A client's messages are read from `receive_messages()` and from
+`receive_response()`, both wrapped: with the SDK's
+`wait_for_background_agents` option the second does not go through the
+first. A message that passes both is reported once.
 
 The CLI streams an assistant message as one `AssistantMessage` per
 content block under one message id. A subagent's messages (those with a
@@ -3052,7 +3065,68 @@ with the run's own, so blocks are collected per chain (the run's own,
 and each `parent_tool_use_id`): a message is reported when its chain
 moves to another message id, at a result, or at the end of the run, and
 each message id once. A tool result does not complete a message, since
-the CLI runs tools while the message is still streaming.
+the CLI runs tools while the message is still streaming. A `tool_use`
+block that arrives after its message was reported (a background
+sub-agent still streaming when a turn's result closes every chain) is
+reported against that `post_call`, whose tokens are not counted again.
+
+**Times.** A call is dated when its message's last block arrived and a
+tool when its result did, never before its `post_call`, not when the
+event is sent: a message is reported only when its chain moves on, which
+is after the tools it asked for have run.
+
+**Tools.** The result, as the model received it, and whether it is an
+error come from the stream, which has one for every tool the model asked
+for, a refused one included. `PostToolUse` and `PostToolUseFailure`
+callbacks, added after the caller's own, give Claude Code's measured time
+(`duration_ms` and, on a `tool_call`, `latency_ms`; permission prompts
+and hooks are not in it) and confirm that a tool ran and failed. They
+store a few values and answer `{}`. They fire inside sub-agents too, and
+there as in the run's own chain Claude Code waits for them before it
+passes the tool's result on, so both are known when the result is read.
+
+A call counts as refused only on positive evidence: a
+`permission_denied` message or a result's `permission_denials` names it,
+or Flightdeck itself denied it (the MCP policy, or a stopped run). A
+result lists the refusals of its own turn, those by the application's
+`PreToolUse` hooks included, which no `permission_denied` message covers. A
+refusal is a decision, not a fault, so the event has no `error`, and the
+`permission_denied` signal reports it, except for a call Flightdeck
+denied, which `policy_mcp_block` or `directive_result` already reports. A
+call that came back as an error with neither that evidence nor the
+failure callback waits for the turn's result, or a late callback, and is
+then reported as failed, so a mistake shows a refusal as a failure and
+never hides one. The tool's text is not used to recognise a refusal,
+because a tool's own output could imitate it.
+
+A failure carries `error`: `error_type=other`, `error_class`
+(`AgentSdkToolError`, or `AgentSdkToolRejected` for a call Claude Code
+rejected before it ran, such as an unknown tool or invalid input, which
+fires no `PreToolUse`), `message` (the callback's error text, else the
+result's, cut at 1000 characters plus an ellipsis; `<redacted>` with
+capture off) and `interrupted` when it is known: from the failure
+callback, or true when the turn was interrupted while its tools ran or
+the model was replying (its result's `terminal_reason`), which fires no
+callback.
+
+A `PostToolUse` request repeats the tool's input and its structured
+output on one line of the CLI's output. The SDK ends the run when a line
+passes `max_buffer_size`, 1 MiB by default, so the interceptor raises it
+to 256 MiB when the application did not set it: nothing documents an
+upper bound on a tool's output, and a finite cap still stops a CLI that
+writes one endless line. It registers neither callback when the
+application set its own limit, or passed a custom transport, whose limit
+the options cannot change; tool times are then absent and a failure is
+known only at the turn's result.
+
+An `mcp_tool_call` names its server from the callbacks' `mcp_server`, else
+the longest name in the `init` message's server list whose tool-name form
+prefixes the call, else the text before the first `__`. Its `transport`
+comes from the server's definition when the sensor can read one (see
+Control), else it is null.
+
+A tool's result and error text are held in memory only until its event is
+sent.
 
 The billing mode follows the plugin's precedence, over the CLI's
 environment (the process's, overlaid by the options' `env`): an explicit
@@ -4171,7 +4245,8 @@ and an MCP call that errored thus land as the same row shape as a
 success with one extra field.
 
 A failed `tool_call` (one whose `payload.error` is an object, from the
-plugin's hook or from Claude Code's OTLP `tool_result`) counts as an
+plugin's hook, from the Claude Agent SDK interceptor or from Claude
+Code's OTLP `tool_result`) counts as an
 error on every per-session and per-agent error count: in the session
 listing's `error_types[]` aggregate and its `error_type` filter, in the
 agent summary's `errors` count, and in the dashboard's live patch of
@@ -4863,8 +4938,11 @@ open string, not a vocabulary: the client drops a value longer than 64
 bytes or containing control characters rather than truncating it, and
 ingestion stores it as sent like any context field. The plugin passes
 `CLAUDE_CODE_ENTRYPOINT` through (`cli` for an interactive terminal,
-`sdk-cli` for `claude -p`), the Claude Agent SDK interceptor sends
-`sdk-py`, and the sensor omits it.
+`sdk-cli` for `claude -p`), and the sensor omits it. The Claude Agent SDK
+interceptor sends the value the SDK gives the CLI: `sdk-py`, unless the
+application's options set another in `env`. The process's own variable is
+not read, because the SDK overrides it. It is left out for a run on a
+custom transport, whose environment the sensor does not know.
 
 `agent_id` is stable across process restarts: same identity tuple →
 same UUID. When `agent_role` is null or empty (after `.strip`), the
@@ -12151,6 +12229,12 @@ The Claude Code plugin emits one `tool_call` per `PostToolUse` and per
   reached it as an abort). Stored in `payload.error`, where `llm_error`
   and MCP failures keep theirs.
 
+The Claude Agent SDK interceptor sends the same three fields on its
+`tool_call`, and the tool's output under capture. It cuts `tool_use_id`
+at 256 bytes, its `error_class` is `AgentSdkToolError` or
+`AgentSdkToolRejected`, and `error.message` is `<redacted>` with
+`capture_prompts` off (see Sensor > Claude Agent SDK).
+
 ### `embeddings`
 
 Emitted by `client.embeddings.create` (OpenAI), `litellm.embedding` /
@@ -12591,7 +12675,8 @@ slash command, a task, a directory or settings change, an interrupted
 turn, an MCP server's request for input. One event type carries
 all of them, named by `signal`, so a client that reports a new kind of
 change adds a signal name rather than an event type. The Claude Code
-plugin emits it from its hooks.
+plugin emits it from its hooks, and the Claude Agent SDK interceptor
+emits `permission_denied`.
 
 - `signal` (required): a lowercase identifier, `^[a-z][a-z0-9_]{0,63}$`.
   The vocabulary is open; ingestion checks the form only, and the
@@ -12605,14 +12690,14 @@ plugin emits it from its hooks.
   and the text under `content.response` keyed by its name, and lands in
   `event_content` like any captured content.
 
-| `signal` | Claude Code hook | `signal_data` | Content (capture on) |
+| `signal` | Source (a Claude Code hook unless named otherwise) | `signal_data` | Content (capture on) |
 |---|---|---|---|
 | `context_compaction_started` | `PreCompact` | `trigger` (`manual`, `auto`) | `custom_instructions` |
 | `context_compacted` | `PostCompact` | `trigger` | `compact_summary` |
 | `model_switched` | `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source` (`command`, `picker`, `sdk`, `auto`, `resume`), `context_tokens`, `prompt_cache_warm`, `cache_ttl`, `estimated_cache_write_usd`, `pricing` | none |
 | `notification` | `Notification` | `notification_type` (`permission_prompt`, `idle_prompt`, `auth_success`, `elicitation_dialog`, `agent_needs_input`, `quota_auto_resume_fired`, and the rest Claude Code sends) | `title`, `message` |
 | `permission_requested` | `PermissionRequest` | `tool_name`, `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
-| `permission_denied` | `PermissionDenied` (auto mode) | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`), `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
+| `permission_denied` | `PermissionDenied` (auto mode); the Claude Agent SDK's `permission_denied` message and a result's `permission_denials` | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`; from the SDK, the message's `decision_reason_type`), `mcp_server` for an MCP tool, and, from the plugin only, the tool's sanitised input fields | none |
 | `command_expanded` | `UserPromptExpansion` | `expansion_type` (`slash_command`, `mcp_prompt`), `command_name`, `command_source` | `command_args` |
 | `skill_command_requested` | `PreSkillShellCommand` (a shell command embedded in a skill or command file is about to run; it fires no other tool hook) | `tool_name`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`, `other`), and the command as a sanitised input field | none |
 | `task_created` | `TaskCreated` | `task_id`, `teammate_name` | `task_subject`, `task_description` |
@@ -12708,9 +12793,12 @@ for tool calls so the dashboard renders identically across origin.
 The plugin's `server_name` is the resolved server key (the hook's
 `mcp_server.name` when Claude Code sent it, else the tool-name segment
 rebuilt to `plugin:<plugin>:<server>`; see Tool calls and failures), and
-it adds two fields the sensor never sends: `tool_use_id`, and
+it adds two fields the sensor's MCP interceptor never sends: `tool_use_id`, and
 `mcp_server` (`{name, source}` exactly as Claude Code sent it, present
-only when the hook carried it, stored in `payload.mcp_server`).
+only when the hook carried it, stored in `payload.mcp_server`). The
+Claude Agent SDK interceptor reports a run's MCP calls the same way, with
+both fields: the server's process belongs to the CLI, so the
+`ClientSession` patch sees none of them.
 
 **Lean payload**. Sensor MCP events drop the LLM-baseline fields
 (`tokens_input`, `tokens_output`, `tokens_total`, `tokens_cache_*`,
@@ -12726,8 +12814,8 @@ fields, which the workers service does not read for MCP rows:
 | `duration_ms` | ✓ | ✓ | ✓ | ✓ |
 | `count` | ✓ | — | — | — |
 | `tool_name` (top-level) | — | ✓ | — | — |
-| `tool_use_id` (plugin only) | — | ✓ | — | — |
-| `mcp_server` (plugin only) | — | ✓ | — | — |
+| `tool_use_id` (plugin and Agent SDK runs) | — | ✓ | — | — |
+| `mcp_server` (plugin and Agent SDK runs) | — | ✓ | — | — |
 | `arguments` | — | gated | — | gated |
 | `result` | — | gated | — | — |
 | `resource_uri` | — | — | ✓ | — |

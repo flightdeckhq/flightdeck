@@ -44,7 +44,7 @@ interface DirectiveCardProps {
   agentId?: string | null;
   /**
    * With neither of the above, the Run button reaches every live run
-   * of this flavor. Defaults to the directive's own registered flavor.
+   * of this flavor that is not a sub-agent. Defaults to the directive's own registered flavor.
    */
   flavor?: string | null;
 }
@@ -82,7 +82,7 @@ export function DirectiveCard({
     setSubmitting(true);
     setSubmitError(null);
     // One run; else the agent's live runs of the directive's own flavor;
-    // else every live run of a flavor.
+    // else every live run of a flavor that is not a sub-agent.
     const target = sessionId
       ? { session_id: sessionId }
       : agentId

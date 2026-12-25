@@ -257,6 +257,10 @@ All notable changes to Flightdeck are documented here.
   not counted as calls. Totals can step up when you update Claude Code to
   2.1.349 or later: it then also reports stopped and retried replies and
   background requests, which were billed before and never reported.
+  2.1.332. In the dashboard they are lines of the run's Timeline, of the
+  Live feed and of the Events page, such as `turn interrupted · by user`,
+  `skill command · /pr-summary · Bash` and `directory added ·
+  /work/other-repo`.
 
 ### Changed
 
@@ -279,10 +283,11 @@ All notable changes to Flightdeck are documented here.
   other daily charts take about a third less on SQLite.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
-  (the Directives page's "All … runs") reaches the flavor's live sessions
+  (a send to the whole flavor from the Directives page) reaches the flavor's live sessions
   that are not sub-agents, which run in their parent's process, and
   answers 404 when there are none. Name a sub-agent's `session_id` to
-  reach it. Stopping a flavor still stops its sub-agents.
+  reach it. The Directives page says so where it offers the target, and
+  names how many runs a send reached. Stopping a flavor still stops its sub-agents.
 - **The response to an event says which session a directive is for**, in
   `directive.session_id`, and an event may ask for the directives of up to
   16 other sessions in `directive_session_ids`, so a client that runs
@@ -968,7 +973,9 @@ All notable changes to Flightdeck are documented here.
   before it, as does any other tool event sent late. A sub-agent cut off by
   an interrupt, or stopped with `TaskStop`, stayed active until it went
   stale, because Claude Code reports no stop for it; the plugin now ends
-  its session, with `end_reason` `interrupted`.
+  its session, with `end_reason` `interrupted`, and the dashboard shows
+  it: `closed · interrupted` in the run drawer and in its parent's
+  Sub-agents tab, `run ended · interrupted` in the Timeline.
 
 ## v0.11.0 — 2026-11-15
 

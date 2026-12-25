@@ -10804,7 +10804,8 @@ it shows what it last read of the run, without the state badge, the
 Stop Agent control and the duration of a run last read as open: the run
 may have ended since. If that read fails, they stay hidden. Two drawers
 open on the same run share their reads: one read answers every opening
-made before it started. While a drawer is open, the
+and every live change asked for before it started. While a drawer is
+open, the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
 the store's `lastSessionChange` reports the run in a `state` or with
@@ -10817,6 +10818,20 @@ reads the run after the change it was started for, so a quick revival
 that arrives while a stale refetch is in flight refetches again even
 though the screen still shows the run active. The state badge carries
 `data-testid="session-drawer-state"` and the state in `data-state`.
+
+A closed run whose latest `session_end` has `end_reason=interrupted` (a
+Claude Code subagent someone cut off) reads `closed · interrupted` in the
+state badge, whose `data-state` stays `closed`, and in the Sub-agents
+tab: on the run's row under its parent, and on the parent's card when
+the parent is such a run. Its end row reads `run ended · interrupted`
+wherever an event's feed line shows, unless a `close_reason` other than
+`normal_exit` is there to show instead. No other `end_reason` changes
+these: they are ways a user leaves Claude Code, and any of them is listed
+as "End reason" in the end event's details. Only the latest end counts,
+since a subagent can be interrupted, resumed and then finish. The
+sessions listing the tab reads does not carry the reason, so each closed
+Claude Code row asks `GET /v1/events` for its run's newest `session_end`;
+until the answer arrives, or when it fails, the row reads `closed`.
 
 Operator-facing prose calls a session a **run**; the drawer is the
 run drawer. It opens from five entry points: (1) an event circle on
@@ -11740,7 +11755,12 @@ failures are swallowed.
 `Select` + search input. Renders one card per known custom directive
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
-flavor that is not a sub-agent, or one run picked by id.
+flavor that is not a sub-agent, or one run picked by id. The target and
+the note under it say that sub-agent runs are not included and how to
+reach one (its run id, or its agent's row in Fleet); after a send to the
+flavor the confirmation names how many runs it reached. When the API
+refuses the send, its message is shown, so a flavor with only sub-agents
+live reads as such.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -12037,8 +12057,9 @@ Operator-actionable enrichment:
   `other`), carried next to `close_reason`, which stays `normal_exit`
   for all of them. On the child session of a subagent that was
   interrupted it is `interrupted`, the plugin's own word, and there is no
-  `close_reason`, as on every child end the plugin sends. Ingestion
-  rejects a non-string. Stored in `payload.end_reason`.
+  `close_reason`, as on every child end the plugin sends. The dashboard
+  shows such a run as `closed · interrupted` (see Session drawer).
+  Ingestion rejects a non-string. Stored in `payload.end_reason`.
 
 ### `pre_call`
 
@@ -12943,7 +12964,13 @@ plugin emits it from its hooks.
 A source sends `turn_ended` when it can say more about a turn's end than
 the turn's calls do, and `outcome` is `interrupted` for a turn someone
 stopped, whatever the source; other values are the source's own words. The
-Claude Code plugin sends it only for an interrupt.
+Claude Code plugin sends it only for an interrupt. The dashboard's feed
+line reads `turn interrupted`, then who stopped it when `interrupted_by`
+says so (`by user`, `by another session`, `by a hook or service`) and the
+reason unless it is `stop` or `other` (`turn interrupted · by user ·
+permission denied`); for any other outcome it reads `turn ended ·
+<outcome>`. The other two read `skill command · /<command_name> ·
+<tool_name>` and `directory added · <directory>`.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the

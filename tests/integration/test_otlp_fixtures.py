@@ -155,6 +155,8 @@ def _agent_scenario(root: Path, **changes: Any) -> Path:
         ({"agent": "aider"}, "no known agent"),
         ({"source": "third-party capture", "project": "someone/x"}, "licence"),
         ({"source": "written from source"}, "written_from"),
+        ({"source": "edited recording", "edits": ["x"]}, "edited_from"),
+        ({"source": "edited recording", "edited_from": ["ok"]}, "edits"),
     ],
 )
 def test_an_incomplete_manifest_is_caught(
@@ -165,7 +167,13 @@ def test_an_incomplete_manifest_is_caught(
 
 
 def test_a_complete_manifest_of_each_source_passes(tmp_path: Path) -> None:
-    stated = {"project": "someone/x", "licence": "MIT", "written_from": "x.ts at v1"}
+    stated = {
+        "project": "someone/x",
+        "licence": "MIT",
+        "written_from": "x.ts at v1",
+        "edited_from": ["ok"],
+        "edits": ["one record's status"],
+    }
     for i, source in enumerate(SOURCES):
         scenario = _agent_scenario(tmp_path / str(i), source=source, **stated)
         assert manifest_problems(scenario) == []

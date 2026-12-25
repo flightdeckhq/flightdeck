@@ -396,7 +396,14 @@ SPOILED: dict[str, list[Callable[[rec.Seen], None]]] = {
 def test_every_scenario_is_recorded_and_its_check_tested() -> None:
     names = {s.name for s in rec.SCENARIOS}
     assert names == SPOILED.keys()
-    assert names == {p.parent.name for p in RECORDED.glob("*/manifest.json")}
+    # An edited recording is written by hand, from recorded ones.
+    committed = {
+        p.parent.name: json.loads(p.read_text())
+        for p in RECORDED.glob("*/manifest.json")
+    }
+    assert names == {n for n, m in committed.items() if m["source"] == "recorded"}
+    for manifest in committed.values():
+        assert names.issuperset(manifest.get("edited_from", []))
 
 
 @pytest.mark.parametrize("scenario", rec.SCENARIOS, ids=lambda s: s.name)
@@ -701,7 +708,8 @@ def test_a_version_compared_with_itself_shows_no_difference() -> None:
     """Over the real recordings, whose logs, spans and metrics are read in
     both encodings."""
     lines = compare_recordings.compare(RECORDED, RECORDED)
-    assert lines.count("  no difference") == len(rec.SCENARIOS)
+    scenarios = list(RECORDED.glob("*/manifest.json"))
+    assert lines.count("  no difference") == len(scenarios)
     assert len(lines) == 1 + 3 * len(rec.SCENARIOS)
     for scenario in ("bash-json-prompts", "bash-protobuf-gzip"):
         items = compare_recordings.shape(RECORDED / scenario)

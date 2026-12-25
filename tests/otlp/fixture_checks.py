@@ -87,6 +87,9 @@ AGENTS = {"claude-code", "codex", "opencode", "gemini-cli", "copilot", "cursor"}
 SOURCES: dict[str, tuple[str, ...]] = {
     # This repository's recorder ran the real program.
     "recorded": (),
+    # A copy of recorded requests changed by hand, for what no recording
+    # shows.
+    "edited recording": ("edited_from", "edits"),
     "third-party capture": ("project", "licence"),
     "written from source": ("written_from",),
 }

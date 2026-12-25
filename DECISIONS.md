@@ -1694,3 +1694,21 @@ it); adding up the named token fields (loses that 57%); refusing an agent
 under a degrade (the policy asks for a cheaper model, not a refusal); a
 child session per managed agent (Google runs it, and it is one request
 here).
+
+
+## D-M23b -- A Gemini background run is counted when its result is read
+
+**Date:** 2026-12-25
+**Decision:** extends D-M23a2. A background `create` posts its `pre_call`;
+its `post_call` comes from the first `get`, or a `cancel` with usage, that
+returns the run finished, else from the session's end (or a 257th pending
+run) on the pre-call estimate. `latency_ms` is the run's `updated` less the
+`created` its `create` answered with, and null when that is not believable.
+**Why:** `create` returns before there is any usage, and Deep Research runs,
+which must be background runs, are the dearest calls there are. Live, a
+finished answer's `created` equals its `updated`, and a cancelled run never
+has usage.
+**Rejected alternative:** reporting at `create` on the estimate; polling
+from the sensor (no background work of its own); the time until the result
+was read as latency (it measures the application's polling, and a deferred
+run can queue for a day).

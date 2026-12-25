@@ -1374,8 +1374,9 @@ different levels:
 - **google-genai** — the request methods of the `Models` and
   `AsyncModels` resource classes in `google.genai.models`, which every
   `genai.Client` hands out (`client.models`, `client.aio.models`, the
-  chats, Vertex AI mode), and `create` of the generated `Interactions`
-  and `AsyncInteractions` classes behind `client.interactions`: see
+  chats, Vertex AI mode), and `create`, `get` and `cancel` of the
+  generated `Interactions` and `AsyncInteractions` classes behind
+  `client.interactions`: see
   google-genai (Gemini) below.
 
 Three descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
@@ -2100,8 +2101,8 @@ and its adapter (`InteractionsProvider` in
 
 *The seam.* The public method is written over a generated class in
 `google.genai._gaos.interactions`, whose `create` is one HTTP request.
-The patch replaces `create` on the generated `Interactions` and
-`AsyncInteractions`, which the SDK's raw and streaming views and the
+The patch replaces `create` (and `get` and `cancel`, for background runs)
+on the generated `Interactions` and `AsyncInteractions`, which the SDK's raw and streaming views and the
 frameworks that build their own client reach too. An answer that stops at
 the per-request decode limit (`status` `requires_continuation`) makes the
 public method send another request, and Google bills each, so each is its
@@ -2141,11 +2142,55 @@ pre-call estimate.
 `do_request` keeps the response's headers and, with content capture on
 only, the request's bytes and the body of an answer that is not streamed.
 
-*Limits.* A run with `background=True` is reported at its `create`, which
-returns before there is any usage: on the pre-call estimate, with
-`stop_reason` `in_progress`. Search queries, which Google bills one by
-one, are not in the estimated cost, and an agent the price catalogue does
-not list shows tokens and no cost. In the first releases with this API
+*Background runs.* A `create` with `background=True` returns before there
+is an outcome (`status` `in_progress` or `queued`, no usage). It has been
+policed and has its `pre_call`; its `post_call` waits until the
+application reads the result. So the patch also covers `get` and `cancel`
+of the generated classes. The sensor polls nothing itself, and neither
+method is a call: no policy check, no `pre_call`. The session keeps the
+unfinished runs it started by interaction id
+(`Session.pending_interactions`, at most 256), and a `get` or `cancel` of
+any other id reports nothing, so reading an old interaction counts
+nothing.
+
+- The first `get` that returns the run finished (any status but those two;
+  `requires_action` is finished, because the next turn is a new `create`)
+  reports the `post_call`, with its usage, content, tool calls and, for a
+  failed run, its `llm_error`. A `get` with `stream=True` reports as its
+  `interaction.completed` event is read, a view of either as the response
+  is parsed.
+- A `cancel` reports the same way when its answer is finished and carries
+  usage. Google says that the state after a cancel can lag, so a finished
+  answer without usage only updates the run's last status. The Gemini API
+  gives a cancelled run no usage, on `cancel` or on a later `get`: the
+  next `get`, or the session's end, reports it on the pre-call estimate
+  with `stop_reason` `cancelled`.
+- A run still pending when the session ends, or pushed out by a 257th, is
+  reported on the pre-call estimate, with its last status as
+  `stop_reason`. The session's end takes the pending runs with the open
+  streams, under the same lock, and so does a signal's shutdown (see
+  Shutdown and signals).
+- The report is made in the child scope the `create` ran in, whichever
+  code reads the result, and carries the service tier the `create`
+  answered with when the later answer names none.
+- `latency_ms` is the run's `updated` less the `created` of the answer to
+  `create` (the finished answer's own `created` is rewritten to the moment
+  it finished), whole seconds as the API gives them. It is null when
+  either is missing, when the difference is not above zero or is more than
+  the time since the `create`, for a run that was ever `queued` or is on
+  the `deferred` tier, whose queue can last a day, and for a report on the
+  estimate at the session's end. The time until the result was read is
+  never used: it measures how often the application polls.
+
+*Limits.* A background run that finishes after its session's end, or whose
+result another process or a webhook receives, is reported on the
+estimate. One created with `stream=True` is reported from that stream:
+when it drops and the application resumes it by `get`, as the stream that
+dropped. A `get` stream resumed with `last_event_id` stores only the steps
+it carried. A pending run's tokens count towards a budget once they are
+reported, not before. Search queries, which Google bills one by one, are not in the
+estimated cost, and an agent the price catalogue does not list shows
+tokens and no cost. In the first releases with this API
 (2.9 and 2.10; no longer in 2.20) the raw and streaming views do not raise
 for a refused request: such a call is reported on the estimate instead of
 as an `llm_error`. Vertex AI is covered by unit tests only.
@@ -2234,8 +2279,8 @@ call; the sensor's estimate is local); the image, video and other
 generation methods of `client.models` (`generate_images`, `edit_image`,
 `upscale_image`, `recontext_image`, `segment_image`, `generate_videos`);
 `client.agents`, which manages agent definitions and makes no model call
-(an agent runs through `interactions.create`); the `get`, `cancel` and
-`delete` of an interaction and the WebSocket of a live one
+(an agent runs through `interactions.create`); the `delete` of an
+interaction and the WebSocket of a live one
 (`client.aio.interactions.connect`); the rest of the next generation API
 the client exposes (`decisions`, `webhooks`, `triggers`,
 `environments`, `credentials`, `voices`); the Live API
@@ -3022,6 +3067,9 @@ the same plugin callbacks.
   interactions mode ADK continues a conversation by
   `previous_interaction_id` and sends the new turn only, so that is what
   such a call's content holds (see google-genai (Gemini), Interactions).
+  With `RunConfig(service_tier="deferred")` it creates a background run
+  and polls it, which is one call, reported by the poll that finds it
+  finished, with no `latency_ms`.
 - **Enforcement** is per session. A model call's `pre_call` raises
   `DirectiveError` or `BudgetExceededError` through ADK unchanged, out of
   `run_async` (or `run`); once a shutdown directive has arrived, a run
@@ -3056,11 +3104,6 @@ the unpatched run.
 
 Known limits:
 
-- **The deferred tier in ADK's interactions mode**
-  (`RunConfig(service_tier="deferred")`) sends its request with
-  `background=True` and polls for the answer, so the call is reported as
-  every background interaction is: at its `create`, on the pre-call
-  estimate.
 - **A runner built before `patch()`** has no plugin and its runs open no
   children; its model calls are still metered.
 - **A `LiteLlm` call made before `patch()`** leaves that process's
@@ -3493,7 +3536,8 @@ untouched.
 
 `Session.start` registers `Session.end` with `atexit` and, when `init` runs
 on the main thread, a SIGTERM handler and (except on Windows) a SIGINT
-handler. `end` settles the streams still open, flushes the event queue,
+handler. `end` settles the streams still open and the Gemini background
+runs still pending, flushes the event queue,
 posts `session_end` (`close_reason=normal_exit`, or `directive_shutdown`
 after a shutdown directive), flushes again and closes the queue; a second
 call does nothing. `teardown()` calls it too.
@@ -3587,7 +3631,8 @@ may hold lasts half a second at most (`SHUTDOWN_LOCK_WAIT_SECS`), and none
 is made past the deadline: on Python 3.13 an exception a signal handler
 raises while the interrupted code is at a loop's back-edge can skip that
 code's `with` and `finally` exits, leaving the lock held for good. The
-open streams are settled, and the events that queues posted, only when
+open streams and pending background runs are settled, and the events that
+queues posted, only when
 the session's, the open-stream registry's, the policy cache's and the
 event queue's locks are all free within that wait; otherwise they are
 left as they are. `session_end`'s token total, framework, model and close
@@ -11856,6 +11901,9 @@ one-hour share of Anthropic's cache writes
 is used).
 Operator-actionable enrichment additionally carries:
 
+- `latency_ms` is null on a Gemini background run whose duration is not
+  known (see google-genai (Gemini), Interactions); the latency metrics
+  skip such a call.
 - `estimated_via`: passthrough from the pre-call estimator so a row
   scanner sees the attribution without fetching the sibling pre_call.
 - `provider_metadata`: `{platform, ratelimit_remaining_tokens,

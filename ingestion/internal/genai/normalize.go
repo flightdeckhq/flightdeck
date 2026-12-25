@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/otlpstage"
 )
 

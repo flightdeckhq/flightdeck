@@ -1,10 +1,11 @@
 // The tools that record the contract fixtures: what a recording keeps, the
 // check that it names nobody, the watch on a transcript, the driver of a
 // streamed run, and the comparison of the hook types. No Claude Code runs.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,6 +41,25 @@ describe("what a recorded transcript keeps", () => {
     const text = (signature) =>
       jsonl([{ type: "assistant", uuid: "1", message: { content: [{ type: "thinking", thinking: "", signature }] } }]);
     assert.equal(fixtureTranscript(text("EvkBCkYIBxgC+/="), same), text(""));
+  });
+
+  it("empties a signature in JSON inside a string, however deep, and nothing after it", () => {
+    const quoted = (signature, depth) => {
+      let content = JSON.stringify([{ signature, text: "kept" }, { signature }], null, 1);
+      for (let i = 1; i < depth; i++) content = JSON.stringify({ stdout: content });
+      return jsonl([{ type: "user", uuid: "1", message: { content } }]);
+    };
+    for (const depth of [1, 2, 3]) {
+      assert.equal(fixtureTranscript(quoted("EvkBCkYIBxgC+/=", depth), same), quoted("", depth), `depth ${depth}`);
+    }
+  });
+
+  it("empties a signature the string around it cuts off, and keeps the fields after that string", () => {
+    const record = (signature) => {
+      const content = `[{"type":"thinking","signature":"${signature}`;
+      return jsonl([{ type: "user", uuid: "1", message: { content }, toolUseResult: { stdout: "kept" } }]);
+    };
+    assert.equal(fixtureTranscript(record("EvkBCkYIBxgC+/"), same), record(""));
   });
 
   it("cuts every other record down to its place in the chain", () => {
@@ -133,16 +153,26 @@ describe("what names the recording machine", () => {
     assert.deepEqual(identityLeaks(text, identity), []);
   });
 
-  it("finds nothing in the committed 2.1.358 recording", () => {
-    const fixture = join(RECORDER, "..", "..", "fixtures", "claude-code-2.1.358");
-    const files = readdirSync(fixture, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-    assert.ok(files.length > 0);
-    for (const { parentPath, name } of files) {
-      const text = readFileSync(join(parentPath, name), "utf8");
-      assert.deepEqual(identityLeaks(text, {}), [], name);
-      assert.doesNotMatch(text, /"signature":"[^"]/, name);
-    }
-  });
+  // Every recording, so that a new one is checked without being named here.
+  const fixtures = join(RECORDER, "..", "..", "fixtures");
+  for (const recording of readdirSync(fixtures)) {
+    it(`finds nothing in the committed ${recording}, and no signature`, () => {
+      const path = join(fixtures, recording);
+      const files = statSync(path).isFile()
+        ? [path]
+        : readdirSync(path, { recursive: true, withFileTypes: true })
+            .filter((entry) => entry.isFile())
+            .map((entry) => join(entry.parentPath, entry.name));
+      assert.ok(files.length > 0);
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        assert.deepEqual(identityLeaks(text, {}), [], file);
+        // Also one in JSON inside a string. Not assert.doesNotMatch, which
+        // would print the text, and with it the signature.
+        assert.ok(!/\\*"signature\\*":\s*\\*"[^"\\]/.test(text), `${file} holds the signature of a thinking block`);
+      }
+    });
+  }
 });
 
 describe("the recorder", () => {
@@ -179,7 +209,13 @@ describe("the recorder", () => {
     writeFileSync(transcript, jsonl([{ type: "assistant", message: { id: "m1", stop_reason: "tool_use", content: [call] } }]));
     const input = { hook_event_name: "SubagentStop", session_id: "s", agent_id: "a", agent_transcript_path: transcript };
     const run = spawnSync(process.execPath, [join(RECORDER, "record.mjs")], {
-      env: { ...process.env, FD_HOOK_RECORD: out, CLAUDE_CODE_ENTRYPOINT: "sdk-cli", ANTHROPIC_API_KEY: "a-key" },
+      env: {
+        ...process.env,
+        FD_HOOK_RECORD: out,
+        CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+        NEW_PLUGIN_ROOT: "/a/plugin",
+        ANTHROPIC_API_KEY: "a-key",
+      },
       input: JSON.stringify(input),
       encoding: "utf8",
     });
@@ -187,6 +223,7 @@ describe("the recorder", () => {
     const hook = JSON.parse(readFileSync(out, "utf8"));
     assert.deepEqual(hook.input, input);
     assert.equal(hook.env.CLAUDE_CODE_ENTRYPOINT, "sdk-cli");
+    assert.equal(hook.env.NEW_PLUGIN_ROOT, "/a/plugin");
     assert.equal(hook.env.ANTHROPIC_API_KEY, undefined);
 
     appendFileSync(transcript, jsonl([{ type: "user", message: { content: "[Request interrupted by user]" } }]));

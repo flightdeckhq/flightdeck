@@ -1,0 +1,115 @@
+{
+ "scenario": "switch-model",
+ "about": "a plugin that switches the model in the middle of a run: the next step uses it",
+ "agent": "opencode",
+ "version": "2.6.7",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--standalone",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "Read the file notes.txt and tell me its second line, nothing else."
+  ]
+ ],
+ "config": {
+  "update": "disable",
+  "share": "disabled",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "deny"
+   },
+   {
+    "action": "read",
+    "resource": "notes.txt",
+    "effect": "allow"
+   }
+  ],
+  "mcp": {
+   "servers": {}
+  },
+  "providers": {
+   "stub": {
+    "name": "Stub",
+    "package": "@opencode/ai/providers/openai-compatible",
+    "settings": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     },
+     "small": {
+      "name": "small",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "acts": [
+  {
+   "on": "event session.tool.called",
+   "do": "switchModel",
+   "model": {
+    "providerID": "stub",
+    "id": "small"
+   }
+  }
+ ],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

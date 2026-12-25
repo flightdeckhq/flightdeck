@@ -3,6 +3,7 @@
 // fork's copied history left to the parent. Fixtures follow the layout
 // and record shapes Claude Code 2.1.316 writes.
 
+import "./clean_env.mjs";
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 )
 
 // The fixed identity of a GenAI session.

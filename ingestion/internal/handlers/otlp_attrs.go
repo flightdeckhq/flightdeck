@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/genai"
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
 	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"
 )
 

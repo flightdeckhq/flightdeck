@@ -77,6 +77,7 @@ type Querier interface {
 	CreateDirectives(ctx context.Context, tmpl Directive, sessionIDs []string) ([]Directive, error)
 	GetDirectiveTargetsForAgent(ctx context.Context, q AgentDirectiveTargetQuery) ([]string, error)
 	GetActiveSessionIDsByFlavor(ctx context.Context, flavor string) ([]string, error)
+	GetCustomDirectiveTargetsForFlavor(ctx context.Context, flavor string) ([]string, error)
 	SyncDirectives(ctx context.Context, flavor string, fingerprints []string) ([]string, error)
 	RegisterDirectives(ctx context.Context, directives []CustomDirective) error
 	GetCustomDirectives(ctx context.Context, flavor string) ([]CustomDirective, error)
@@ -290,7 +291,10 @@ type Session struct {
 	DegradeTo        *string `json:"degrade_to"`
 	BlockAtPct       *int    `json:"block_at_pct"`
 
-	// HasPendingDirective is true when an undelivered shutdown directive exists.
+	// HasPendingDirective is true when an undelivered shutdown will reach
+	// this session: one addressed to it, or to its flavor with no
+	// session. One addressed to another session of the flavor does not
+	// count.
 	HasPendingDirective bool `json:"has_pending_directive"`
 
 	// CaptureEnabled is true when at least one event in this session
@@ -902,13 +906,16 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (*Session, err
 		}
 	}
 
-	// Check for pending shutdown directive.
+	// Check for a pending shutdown directive, by the rule ingestion
+	// delivers with (LookupPending in ingestion/internal/directive): a row
+	// that names a session is that session's alone, though a flavor or
+	// budget stop stores the flavor on it too.
 	// Log but do not fail the request on error -- default to false
 	// so the kill switch button remains usable.
 	if pdErr := s.reader().QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM directives
-			WHERE (session_id = $1 OR flavor = $2)
+			WHERE (session_id = $1 OR (session_id IS NULL AND flavor = $2))
 			AND delivered_at IS NULL
 			AND action IN ('shutdown', 'shutdown_flavor')
 		)
@@ -1267,12 +1274,29 @@ type CustomDirective struct {
 	LastSeenAt   time.Time `json:"last_seen_at"`
 }
 
-// GetActiveSessionIDsByFlavor returns session IDs for active/idle sessions of a flavor.
+// GetActiveSessionIDsByFlavor returns the ids of a flavor's live (active
+// or idle) sessions, sub-agents included: the sessions a flavor stop
+// reaches.
 func (s *Store) GetActiveSessionIDsByFlavor(ctx context.Context, flavor string) ([]string, error) {
+	return s.liveSessionIDsByFlavor(ctx, flavor, true)
+}
+
+// GetCustomDirectiveTargetsForFlavor returns the ids of a flavor's live
+// sessions that are not sub-agents: the sessions a custom directive
+// addressed to the flavor reaches. A sub-agent runs in its parent's
+// process, so reaching it too would run the handler there once more.
+func (s *Store) GetCustomDirectiveTargetsForFlavor(ctx context.Context, flavor string) ([]string, error) {
+	return s.liveSessionIDsByFlavor(ctx, flavor, false)
+}
+
+// liveSessionIDsByFlavor returns the ids of a flavor's live sessions, with
+// or without its sub-agents (the sessions that have a parent).
+func (s *Store) liveSessionIDsByFlavor(ctx context.Context, flavor string, subAgents bool) ([]string, error) {
 	rows, err := s.reader().QueryContext(ctx, `
 		SELECT CAST(session_id AS TEXT) FROM sessions
 		WHERE flavor = $1 AND state IN ('active', 'idle')
-	`, flavor)
+		  AND ($2 OR parent_session_id IS NULL)
+	`, flavor, subAgents)
 	if err != nil {
 		return nil, fmt.Errorf("get active sessions for %s: %w", flavor, err)
 	}

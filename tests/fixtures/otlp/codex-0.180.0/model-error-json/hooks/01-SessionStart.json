@@ -1,0 +1,9 @@
+{
+ "session_id": "01a2aca4-b82d-74f0-91c0-3b09cda4e2ab",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T12-00-06-01a2aca4-b82d-74f0-91c0-3b09cda4e2ab.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "SessionStart",
+ "model": "gpt-no-such-model",
+ "permission_mode": "bypassPermissions",
+ "source": "startup"
+}

@@ -6,7 +6,7 @@ the requests in the order they arrived (`NNN-<signal>.json` or `.pb`)
 and a `manifest.json` that names each file's route, content type and the
 encoding it was sent in (protobuf requests are stored uncompressed).
 
-Both recorders run the agent with its exporters pointed at a local
+The recorders run the agent with its exporters pointed at a local
 recorder on the loopback interface (`tests/otlp/recorder.py`), never at a
 Flightdeck stack, and write a scenario only when it passes
 `tests/otlp/fixture_checks.py`. They make real model calls, so they are
@@ -16,19 +16,125 @@ run by hand, never in CI.
 
 `claude-code-<version>/` is recorded by `tests/otlp/record_claude_code.py`
 from `claude -p` runs with Claude Code's telemetry pointed at the
-recorder:
+recorder. It never runs your own Claude Code: name a copy, for example
+the version's npm package unpacked into a folder of its own.
+
+```
+mkdir -p ~/.cache/fd-claude && cd ~/.cache/fd-claude
+npm pack @anthropic-ai/claude-code-linux-x64@<version>
+tar xzf anthropic-ai-claude-code-linux-x64-<version>.tgz
+python tests/otlp/record_claude_code.py --claude ~/.cache/fd-claude/package/claude
+```
+
+It needs `ANTHROPIC_API_KEY`, `opentelemetry-proto` and `mcp`. Every
+scenario gets a throwaway home and configuration folder and an environment
+built from nothing, so your login, settings, plugins and memory files stay
+out of it. A scenario is written only when the recording shows what its
+row says.
 
 | Scenario | What it exercises |
 |---|---|
-| `bash-json-prompts` | Bash calls, one failing, over `http/json`, prompts and responses logged |
-| `bash-protobuf-gzip` | the same over `http/protobuf` with gzip, prompts not logged |
+| `bash-json-prompts` | Bash calls over `http/json`, prompts and responses logged: one refused (it reads outside the working directory), one that succeeds and, since 2.1.358, one that fails |
+| `bash-protobuf-gzip` | the same over `http/protobuf` with gzip, prompts not logged; since 2.1.358 on `claude-haiku-4-5`, which has no effort levels, so no `effort` is sent |
 | `subagent-json` | a general-purpose sub-agent that runs a Bash call |
 | `subagent-resume-json` | a sub-agent that completes, is resumed with `SendMessage` under the same `agent_id`, and completes again: one `subagent_completed` per run |
 | `subagent-wake-json` | a sub-agent that stops with its own background Bash task running and is woken when it finishes: no `subagent_completed` at the stop, one at the end |
 | `mcp-json` | an MCP tool call to the in-tree reference server |
 | `api-error-json` | a request for a model that does not exist |
+| `effort-json` | a Bash call at `--effort high` |
+| `call-overloaded-json` | a request answered with HTTP 529 twice and then normally: one `api_request`, and no `api_error` for the two refusals |
+| `call-gives-up-json` | HTTP 529 until Claude Code gives up, on `claude-sonnet-4-6[1m]`: one `api_error`, whose `attempt` is the number of attempts made and whose `model` keeps the `[1m]` tag |
+| `stream-broken-json` | a streamed reply whose connection is lost: an `api_request` with `request_status=failed`, then one without for the next attempt |
+| `stream-cancelled-json` | a streamed reply interrupted with SIGINT: an `api_request` with `request_status=cancelled` |
+| `tool-names-json` | an MCP call with `OTEL_LOG_TOOL_NAMES=1` in place of `OTEL_LOG_TOOL_DETAILS=1` (the server and tool names arrive in `tool_parameters`, the input does not), and `OTEL_RESOURCE_INCLUDE_HOST=1` (`host.name` and `host.id` in the resource) |
+| `auto-mode-json` | `--permission-mode auto`: a judged tool call has a `classifier_verdict` on its `tool_decision` |
 
+2.1.316 has the first seven. The four `call-` and `stream-` scenarios run
+behind `tests/otlp/anthropic_fault_proxy.py`, which makes the failure
+happen and forwards everything else to Anthropic; their records say
+`anthropic.custom_base_url=true`.
+
+Beside the keys of `tests/fixtures/agents/README.md`, the manifests of
+2.1.358 have `env` (the telemetry settings of the run) and `runs`: the exit
+status, and the session, cost and token counts Claude Code itself printed.
+
+### What changed from 2.1.316 to 2.1.358
+
+`python tests/otlp/compare_recordings.py <old> <new>` prints this for any
+two versions, by key and without values. In short:
+
+- `api_request` gains `canonical_model`, `context_window_size`,
+  `cache_outcome`, `cache_ttl` and, when a reply was cut short,
+  `request_status`. `api_error` and the other records that name a model
+  gain `canonical_model` too. On `claude-haiku-4-5`, `model` is the dated
+  id and `canonical_model` is not.
+- `tool_decision` gains `model`, and every record gains
+  `anthropic.provider` and `anthropic.custom_base_url`. `retention_sweep`
+  is a new record. The failed `tool_result` (`success=false`, `error`,
+  `error_type`) is new in the recordings, not known to be new in Claude
+  Code: no tool failed in those of 2.1.316.
+- No record lost a key, except those of a signed-in user (`user.email`,
+  `user.account_uuid`, `user.account_id`, `organization.id`): 2.1.358 is
+  recorded on an API key, 2.1.316 on a login. Tests that need a signed-in
+  user keep to 2.1.316.
+- In every scenario the token and cost metrics equal the sums over the
+  `api_request` records, as in 2.1.316.
+- The only `query_source` values are `sdk` (the conversation) and
+  `agent:builtin:general-purpose` (a sub-agent). No start-up check and no
+  background request of its own is in any recording, and auto mode's
+  verdicts came with the conversation's own requests.
+
+Old versions stay: clients in the field still send what they show.
 Re-record when a new Claude Code version changes its telemetry.
+
+## Codex CLI
+
+`codex-<version>/` is recorded by `tests/otlp/record_codex.py`: the real
+CLI, in the agent sandbox (`tests/agents/README.md`), with its log export
+pointed at the recorder and `record_hook.py` registered for its hooks.
+
+```
+npm install --prefix ~/.cache/fd-codex --ignore-scripts @openai/codex@<version>
+python tests/otlp/record_codex.py --codex ~/.cache/fd-codex/node_modules/.bin/codex
+```
+
+It needs `opentelemetry-proto` and `mcp`, which the sensor's dev
+dependencies bring. The first seven scenarios make short calls to OpenAI
+(`gpt-5.6-luna`) with `OPENAI_API_KEY`. The others run against
+`tests/agents/stub_model.py`, and `--stub-only` records just those.
+
+| Scenario | What it exercises |
+|---|---|
+| `bash-no-content-protobuf` | a shell command with every content switch off; the tool's arguments and output are sent all the same |
+| `bash-content-json` | the same with prompts and answers logged, over JSON |
+| `subagent-content-protobuf` | a session that starts one sub-agent, with its `SubagentStart` and `SubagentStop` hooks |
+| `mcp-json` | three calls of an MCP tool, the second refused by a `PreToolUse` hook: two results |
+| `resume-json` | a session that ends and is resumed by a second process, under the same id |
+| `model-error-json` | a model that does not exist: over its WebSocket, Codex logs the refusal without an HTTP status |
+| `auth-error-json` | a refused key: failed connections before and after the prompt, then failed HTTP requests |
+| `http-stream-json` | one call over plain HTTP streaming: `response.completed` is logged twice, once with token counts |
+| `stream-failed-json` | `response.failed` on every attempt, each followed by a `response.completed` with an error |
+| `http-500-json` | HTTP 500 on every attempt |
+| `websocket-426-json` | a refused WebSocket upgrade, after which Codex uses HTTP and the run succeeds |
+| `hook-exit-2-json` | a hook program that exits 2 with text on stderr, as a `flightdeck` without `agent-hook` does. `runs` in the manifest has the number of model requests: 0 for the blocked prompt, and one after another without end for the `Stop` hook (the recorder stops it at 5). The same command behind `2>/dev/null \|\| exit 0` changes nothing |
+
+`codex-0.150.0/` holds `bash-no-content-protobuf` only, for what that
+older version does differently: it logs a warm-up as a completed call with
+9,072 input tokens and no output.
+
+Beside the keys of `tests/fixtures/agents/README.md`, a manifest has
+`provider`, `config` (what was in `config.toml`), and `runs`: per process
+the session id, the exit code and the token counts Codex itself printed.
+Each request has the `X-Flightdeck-Attributes` header it carried and the
+time it arrived, and each hook the time it started. The last export of a
+run can arrive after its `SessionEnd` hook has started.
+
+A `codex exec` that fails exits without sending its last second of
+telemetry. In the runs that fail, the `SessionEnd` hook was therefore held
+for 1.5 seconds (`session_end_hook_held_secs`), so that the failure is in
+the recording.
+
+Not recorded: a permission request, a compaction, a ChatGPT login.
 
 ## Agent frameworks (GenAI semantic conventions)
 
@@ -94,22 +200,27 @@ by span kind, and whether one normalizer can map them.
 
 Identity and account attributes hold placeholders: Claude Code's
 `user.email`, `user.account_uuid`, `user.account_id`, `user.id` and
-`organization.id`, `host.name`, and the `anthropic.organization.id` and
+`organization.id`, `host.name`, `host.id`, and the `anthropic.organization.id` and
 `anthropic.workspace.id` the Anthropic Python SDK records on its own
 spans. The placeholder goes by key, whoever sent it: Google ADK's
 content log records carry `user.id` too (the runner's `user`), which
 reads as Claude Code's 64-zero placeholder. Records that describe the
 recording machine (managed settings, bundled plugins, the user's
-claude.ai connectors) are dropped. Machine paths are replaced by
-`/home/user` stand-ins: the scenario's working directory, the
-repository's checkouts and the home directory, each also in the dashed
-form Claude Code names a project directory by.
+claude.ai connectors) are dropped. In a Codex recording, OpenAI's
+request, response and message ids are replaced by numbers (equal ids
+stay equal), and Cloudflare's ray ids, which name the nearest data
+centre, by zeros. Codex's own session, turn and call ids are kept: they
+join the files. Machine paths are replaced by `/home/user` stand-ins:
+the scenario's working directory, the repository's checkouts and the
+home directory, each also in the dashed form Claude Code names a project
+directory by.
 
 A recorder refuses to write a scenario that still holds the value of a
 credential in its environment, the machine's host name or the user name
 running it (as a whole word, in any case), or anything the checks in
 `tests/otlp/fixture_checks.py` find. `tests/integration/test_otlp_fixtures.py`
-runs those checks over the committed files, protobuf included:
+runs those checks over the committed files, protobuf and hook payloads
+included:
 - no other email address
 - no home directory, plain, dashed or `~name/`
 - no machine path (`/mnt/`, `/Users/`, `C:\`, `/root/`, `/var/folders/`)
@@ -117,6 +228,8 @@ runs those checks over the committed files, protobuf included:
   OpenAI organization and project ids, AWS access key ids, Google OAuth
   tokens, GitHub tokens and Flightdeck tokens, in string and bytes values
   alike
+- no request id of OpenAI's and no Cloudflare ray id
+- a complete manifest for a coding agent (`tests/fixtures/agents/README.md`)
 
 It also checks that each file decodes as the export of the signal its
 manifest names, down to the field types of its records.

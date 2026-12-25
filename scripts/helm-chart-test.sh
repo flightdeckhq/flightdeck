@@ -22,11 +22,14 @@
 # Every successful render is also checked against the Kubernetes
 # schemas with kubeconform when it is installed (CI installs it and
 # sets REQUIRE_KUBECONFORM=1, which makes its absence a failure).
+# scripts/helm-schema-check.sh does it, and tries a failed schema
+# download again.
 #
 # Usage: scripts/helm-chart-test.sh [chart dir]   (default: helm/)
 # Environment:
 #   REQUIRE_KUBECONFORM   1: fail when kubeconform is not on PATH
-#   KUBECONFORM_CACHE     a directory for the downloaded schemas
+#   KUBECONFORM_CACHE     a directory that keeps the downloaded schemas
+#                         for the next run (default: a temporary one)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -651,8 +654,8 @@ if command -v kubeconform >/dev/null 2>&1; then
   mkdir -p "$cache"
   while read -r name version; do
     checks=$((checks + 1))
-    kubeconform -strict -summary -cache "$cache" -kubernetes-version "$version" "$OUT/$name.yaml" \
-      >"$OUT/kubeconform.out" 2>&1 || { cat "$OUT/kubeconform.out" >&2; fail "$name: kubeconform (Kubernetes $version)"; }
+    "$ROOT/scripts/helm-schema-check.sh" "$version" "$cache" "$OUT/$name.yaml" ||
+      fail "$name: kubeconform (Kubernetes $version)"
   done <"$OUT/renders.list"
   echo "kubeconform: $(wc -l <"$OUT/renders.list") renders valid ($(kubeconform -v))"
 elif [ "${REQUIRE_KUBECONFORM:-0}" = 1 ]; then

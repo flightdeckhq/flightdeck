@@ -1,0 +1,11 @@
+{
+ "session_id": "01a2aca2-d243-7920-a821-774615716b84",
+ "turn_id": "01a2aca2-d26a-7442-b7ca-adaed6a82753",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T11-58-01-01a2aca2-d243-7920-a821-774615716b84.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "Stop",
+ "model": "stub-model",
+ "permission_mode": "bypassPermissions",
+ "stop_hook_active": false,
+ "last_assistant_message": "ok"
+}

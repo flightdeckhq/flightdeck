@@ -56,7 +56,11 @@ All notable changes to Flightdeck are documented here.
   or a launchd agent (`~/Library/LaunchAgents/com.flightdeck-hq.flightdeck.plist`,
   its log in the data dir) that runs this `flightdeck` with the flags
   given to `install` (`--port`, `--public`, `--data-dir`, …), waits for
-  it to answer and prints the dashboard's address. Running it again
+  it to answer and prints the dashboard's address. The wait is 90
+  seconds, longer for a large database, whose first start after an
+  upgrade copies it, and 300 seconds on Postgres. The log on macOS stays
+  small: above 10 MiB the server moves it to `flightdeck.log.1`, over
+  the one before. Running it again
   applies new flags or a new binary; `flightdeck service status` shows
   whether it runs and answers, `restart` restarts it, and `remove`
   removes it and leaves the data. A `flightdeck` started while the
@@ -204,9 +208,44 @@ All notable changes to Flightdeck are documented here.
   interactions mode, `use_interactions_api`), on `LiteLlm` and on ADK's
   Anthropic models. Call `patch()` before building runners and before
   the first `LiteLlm` call.
+- `flightdeck connect claude-code` says so when the shell finds no
+  Node.js, or one older than 22, which the plugin's hooks run on: a line
+  with the plan and after the closing line. It connects all the same.
 
 ### Changed
 
+- The Docker image's health check gives a start 300 seconds before a
+  failed check counts, up from 60: the first start after an upgrade
+  copies a SQLite database before it migrates it, which a large one on a
+  slow disk does not finish in a minute.
+- **Claude Code sessions show interrupted turns and who stopped them,
+  shell commands run by skills, and directories added.** An interrupt is
+  a `turn_ended` signal with `outcome=interrupted`; the cut-off call is
+  sent with it instead of at the next hook, and a tool call that was
+  stopped while it ran, which was not recorded before, is a failed tool
+  call marked interrupted. A shell command embedded in a skill or command
+  file is a `skill_command_requested` signal, its text only while tool
+  inputs are captured, and a directory that joins the ones Claude may work
+  in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
+  or later, skill commands 2.1.332.
+
+### Changed
+
+- **A custom directive sent to a flavor no longer goes to its
+  sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
+  (the Directives page's "All … runs") reaches the flavor's live sessions
+  that are not sub-agents, which run in their parent's process, and
+  answers 404 when there are none. Name a sub-agent's `session_id` to
+  reach it. Stopping a flavor still stops its sub-agents.
+- **The response to an event says which session a directive is for**, in
+  `directive.session_id`, and an event may ask for the directives of up to
+  16 other sessions in `directive_session_ids`, so a client that runs
+  sub-agents can receive a Stop on the run while only they make calls.
+  `features` on every response lists `child_directives` when the server
+  does this. Sensors and plugins up to 0.11 work as before. A
+  `parent_session_id` equal to the event's own `session_id`, which the
+  Claude Code plugin sent on the call of a tool named `Task`, is now stored
+  as no parent, and the plugin no longer sends it.
 - **The sensor's `mcp` extra needs mcp 1.30 or later** (`mcp>=1.30,<3`,
   was 1.28): mcp 1.28 carries five published advisories fixed in 1.30.0.
   The floor sat at 1.28 because CrewAI pinned `mcp~=1.28.1`; CrewAI
@@ -262,6 +301,24 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- A run no longer shows "Shutdown in progress" because a stop is still
+  pending for another run of the same flavor: `has_pending_directive` on
+  `GET /v1/sessions/{id}` now counts only stops that will reach that
+  session.
+- **Current models have prices again.** The built-in price list dated
+  from 2026-10-25, so metered calls on claude-opus-5-6,
+  claude-sonnet-5-6, claude-fable-5-2, gpt-6.1-terra, gpt-6.2-sol,
+  gpt-6.3-astra and the other models released since showed no estimated
+  cost, and a token policy could not degrade to them. The list is
+  refreshed to 2026-12-25, price changes and retirement dates included;
+  the cost of past sessions follows it, because cost is computed when it
+  is read. A model whose retirement date has passed, such as gpt-5,
+  gpt-5-mini or gemini-2.5-flash, is no longer accepted as a new
+  `degrade_to`. A refresh now keeps the models litellm has stopped
+  listing, so sessions recorded on a retired model keep their cost, and
+  the fast-mode premium of a model that no longer offers fast mode, such
+  as claude-opus-4-8, so its recorded fast-mode calls keep theirs.
+  Refreshing the list is a required step of every release.
 - **The Fleet page no longer misses events stored while it opens.** An
   event stored after the page had loaded its time window and before its
   live stream connected appeared only after a reload or a range change.
@@ -326,6 +383,11 @@ All notable changes to Flightdeck are documented here.
   Claude Code; Grok Build does so as soon as Claude Code has it. Their runs
   could appear as Claude Code sessions with no tokens. VS Code's deprecated
   Local harness cannot be told apart and is still recorded.
+- A Claude Code sub-agent that hands its report back and is resumed at once
+  stays open, instead of being shown as ended while it runs on. One that
+  Claude Code tells to hand its report back after it had stopped stays open
+  too, so its last call counts toward its tokens. And a Claude Code call
+  shows the model that was asked for when a fallback model answered.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

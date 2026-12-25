@@ -367,10 +367,11 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 	if err := writeFile(m.path(), content); err != nil {
 		return fail(rt, "install", ExitFailed, "%v", err)
 	}
+	allowance := announceWait(rt, c)
 	err = m.load(ctx)
 	var pid int
 	if err == nil {
-		pid, err = waitReady(ctx, rt, m, c)
+		pid, err = waitReady(ctx, rt, m, c, allowance)
 	}
 	if err != nil {
 		// An interrupt (Ctrl+C, SIGTERM) cancels ctx, and the manager's
@@ -500,12 +501,53 @@ func loopback(listen string) bool {
 	return err == nil && ip != nil && ip.IsLoopback()
 }
 
-// waitReady waits until the service answers from the process the manager
+// readyAllowance is how long the service running c may take to answer,
+// at least base, and the size of its SQLite database, 0 when it has none
+// yet or runs on a database URL file. A start that migrates the database
+// copies it first, which takes as long as the file is large.
+func readyAllowance(base time.Duration, c Config) (allowance time.Duration, databaseBytes int64) {
+	if c.DatabaseURLFile != "" {
+		return max(base, databaseURLReadyTimeout), 0
+	}
+	database := filepath.Join(c.DataDir, datadir.DatabaseFile)
+	for _, path := range []string{database, database + "-wal"} {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			databaseBytes += info.Size()
+		}
+	}
+	return base + time.Duration(databaseBytes/databaseBytesPerSecond)*time.Second, databaseBytes
+}
+
+// announceWait returns the wait's allowance for the service running c,
+// and says so first when it is longer than usual, so that a start that
+// copies a large database is not taken for one that hangs.
+func announceWait(rt IO, c Config) time.Duration {
+	allowance, size := readyAllowance(rt.ReadyTimeout, c)
+	if allowance > rt.ReadyTimeout {
+		what := "migrates the database"
+		if size > 0 {
+			what = "copies and migrates the database (" + decimalSize(size) + ")"
+		}
+		_, _ = fmt.Fprintf(rt.Stdout, "Waiting up to %.0f s for it to answer: the first start after an upgrade %s.\n", allowance.Seconds(), what)
+	}
+	return allowance
+}
+
+// decimalSize spells a file size of at least a megabyte.
+func decimalSize(n int64) string {
+	const mb, gb = 1_000_000, 1_000_000_000
+	if n < gb {
+		return fmt.Sprintf("%d MB", n/mb)
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/gb)
+}
+
+// waitReady waits up to allowance until the service answers from the process the manager
 // started: its health routes answer, and the data dir's lock file names
 // the manager's PID, so another flightdeck on the port does not pass for
 // it. A service the manager reports exited fails at once.
-func waitReady(ctx context.Context, rt IO, m manager, c Config) (int, error) {
-	deadline := time.Now().Add(rt.ReadyTimeout)
+func waitReady(ctx context.Context, rt IO, m manager, c Config, allowance time.Duration) (int, error) {
+	deadline := time.Now().Add(allowance)
 	// Why the latest look found it not up: every pass sets it.
 	var last error
 	for {
@@ -527,7 +569,7 @@ func waitReady(ctx context.Context, rt IO, m manager, c Config) (int, error) {
 			last = fmt.Errorf("it is not running (%s)", st.detail)
 		}
 		if !time.Now().Before(deadline) {
-			return 0, fmt.Errorf("no answer within %s: %v", rt.ReadyTimeout, last)
+			return 0, fmt.Errorf("no answer within %s: %v", allowance, last)
 		}
 		select {
 		case <-ctx.Done():
@@ -676,10 +718,11 @@ func restart(ctx context.Context, rt IO, args []string) int {
 		return fail(rt, "restart", ExitFailed, "%v; flightdeck service install rewrites it", err)
 	}
 	since := time.Now()
+	allowance := announceWait(rt, c)
 	if err := m.restart(ctx); err != nil {
 		return fail(rt, "restart", ExitFailed, "%v", err)
 	}
-	pid, err := waitReady(ctx, rt, m, c)
+	pid, err := waitReady(ctx, rt, m, c, allowance)
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()

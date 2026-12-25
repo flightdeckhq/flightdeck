@@ -89,10 +89,10 @@ function endpointOf(record) {
 /**
  * The token, model and cost fields of one transcript turn's post_call
  * (ARCHITECTURE.md, POST /v1/events): the vendor, the session's billing
- * mode and platform, the model id (Claude Code exposes no separate
- * served id, so requested and served are the same), the API request id
- * and reasoning effort, and what the turn's usage and stop reason
- * report.
+ * mode and platform, the model asked for (``model`` on a Claude Code
+ * version that does not record it) and the one that answered
+ * (``model``), the API request id and reasoning effort, and what the
+ * turn's usage and stop reason report.
  */
 export function turnTokenCostFields(turn, model, endpoint) {
   const providerMetadata = { platform: endpoint.platform };
@@ -103,10 +103,9 @@ export function turnTokenCostFields(turn, model, endpoint) {
     provider_metadata: providerMetadata,
     ...usageDetailFields(turn.usage || {}),
   };
-  if (fitsDetailString(model)) {
-    fields.model_requested = model;
-    fields.model_served = model;
-  }
+  const requested = turn.requestedModel || model;
+  if (fitsDetailString(requested)) fields.model_requested = requested;
+  if (fitsDetailString(model)) fields.model_served = model;
   if (endpoint.inferenceScope) fields.inference_scope = endpoint.inferenceScope;
   if (fitsDetailString(turn.stopReason)) fields.stop_reason = turn.stopReason;
   if (fitsDetailString(turn.effort)) fields.effort = turn.effort;

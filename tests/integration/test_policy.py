@@ -224,7 +224,7 @@ def test_policy_degrades_model() -> None:
             scope_value=flavor,
             token_limit=100,
             degrade_at_pct=80,
-            degrade_to="gpt-4o-mini",
+            degrade_to="claude-haiku-4-5",
         )
 
         post_event(make_event(sid, flavor, "session_start"))
@@ -238,7 +238,7 @@ def test_policy_degrades_model() -> None:
 
         degrade = _wait_for_directive_action(sid, "degrade", timeout=10)
         assert degrade["reason"] == "token_budget_degrade"
-        assert degrade.get("degrade_to") == "gpt-4o-mini"
+        assert degrade.get("degrade_to") == "claude-haiku-4-5"
     finally:
         if policy:
             delete_policy(policy["id"])

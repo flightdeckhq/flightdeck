@@ -241,6 +241,12 @@ type metricSpec struct {
 	// whereClause is a pre-existing WHERE fragment appended with AND.
 	// Empty for metrics with no extra filter.
 	whereClause string
+	// additive says that the values of a window's buckets add up to the
+	// aggregate over the whole window, so the window before the chart's,
+	// of which only the total is needed, is read without grouping it. An
+	// average, a percentile and a distinct count are not: their total is
+	// the sum of the bucket values.
+	additive bool
 }
 
 // subagentMetricNames is the set of sub-agent metrics that operate over
@@ -295,6 +301,7 @@ func (s *Store) metricSpecs() map[string]metricSpec {
 			agg:         "COALESCE(SUM(e.tokens_total), 0)",
 			timeCol:     "e.occurred_at",
 			whereClause: tokenEventFilter,
+			additive:    true,
 		},
 		"sessions": {
 			baseTable: "sessions", alias: "s",
@@ -326,6 +333,7 @@ func (s *Store) metricSpecs() map[string]metricSpec {
 			agg:         "COUNT(*)",
 			timeCol:     "e.occurred_at",
 			whereClause: "e.event_type IN ('policy_warn', 'policy_block', 'policy_degrade')",
+			additive:    true,
 		},
 		"estimated_cost": {
 			baseTable: "events", alias: "e",
@@ -333,6 +341,7 @@ func (s *Store) metricSpecs() map[string]metricSpec {
 			fromExtras:  s.q.priceJoin(),
 			timeCol:     "e.occurred_at",
 			whereClause: costEventFilter,
+			additive:    true,
 		},
 	}
 }
@@ -768,13 +777,21 @@ func (s *Store) QueryAnalytics(ctx context.Context, params AnalyticsParams) (*An
 		return nil, fmt.Errorf("analytics query: %w", err)
 	}
 
-	// Previous-period grand total for period_change_pct: the same
-	// series query over the window immediately before this one,
-	// summed per dimension and bucket exactly like grand_total, so
-	// the two numbers are comparable for every aggregate (SUM and
-	// COUNT as well as AVG and percentiles).
+	// Previous-period grand total for period_change_pct, over the window
+	// immediately before this one. An additive metric needs one
+	// aggregate over the same rows (the same joins, so an event counts
+	// once per framework there too); any other runs the series query
+	// again and sums its values per dimension and bucket exactly like
+	// grand_total, so the two numbers are comparable.
 	prevArgs := append([]any{prevStart, start}, filterArgs[2:]...)
-	prevTotal, err := s.sumSeriesValues(ctx, seriesSQL, prevArgs, hasSecondary)
+	var prevTotal float64
+	if spec.additive {
+		totalSQL := fmt.Sprintf("SELECT %s FROM %s WHERE %s%s >= $1 AND %s < $2 %s",
+			spec.agg, fromClause, whereAnd, spec.timeCol, spec.timeCol, filterSQL)
+		err = s.reader().QueryRowContext(ctx, totalSQL, prevArgs...).Scan(&prevTotal)
+	} else {
+		prevTotal, err = s.sumSeriesValues(ctx, seriesSQL, prevArgs, hasSecondary)
+	}
 	if err != nil {
 		slog.Warn("analytics previous-period total query failed; reporting 0% change", "err", err)
 		prevTotal = 0
@@ -882,9 +899,9 @@ const subagentRecursiveCTE = `
 // sumSeriesValues runs a series-shaped query (the SELECT list used by
 // the main and sub-agent series queries) over an alternate window and
 // returns the sum of its per-bucket values. The previous-period total
-// is computed this way so it has the same shape as grand_total for
-// every aggregate: a single whole-window AVG or percentile is not
-// comparable to a sum of per-bucket values.
+// of a metric that is not additive (metricSpec) is computed this way so
+// it has the same shape as grand_total: a single whole-window AVG or
+// percentile is not comparable to a sum of per-bucket values.
 func (s *Store) sumSeriesValues(
 	ctx context.Context, query string, args []any, hasSecondary bool,
 ) (float64, error) {

@@ -30,12 +30,14 @@ const sqliteFrameworkLabel = `NULLIF(CASE WHEN instr(fw.value, '/') > 0
 // frameworkLabels: json_each over the array is a table-valued function
 // that may reference the preceding sessions row; the ON clause keeps
 // the first entry of each label so a session counts once per label, and
-// keeps the NULL row json_each yields for an empty array.
+// keeps the NULL row json_each yields for an empty array. The array's
+// first entry (key 0) is the first of its label, so it is kept without
+// reading the array again; most sessions have only that one.
 func (sqliteQueries) frameworkLabels() string {
 	arr := `(CASE WHEN json_type(s.context, '$.frameworks') = 'array'
 		THEN json_extract(s.context, '$.frameworks') ELSE '[]' END)`
 	return `LEFT JOIN json_each(` + arr + `) AS fw
-		ON fw.key IS NULL OR NOT EXISTS (
+		ON fw.key IS NULL OR fw.key = 0 OR NOT EXISTS (
 			SELECT 1 FROM json_each(` + arr + `) AS f2
 			WHERE f2.key < fw.key
 			  AND ` + sqliteFrameworkLabelFor("f2") + ` IS ` + sqliteFrameworkLabel + `

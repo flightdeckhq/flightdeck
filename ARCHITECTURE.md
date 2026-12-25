@@ -12787,9 +12787,9 @@ form feed and carriage return; lowercasing changes `A` to `Z` only. Both
 are spelled out because the languages' own versions differ.
 
 1. Trim. An `entry` that starts with `named://` goes to step 6; from any
-   other `entry` drop a leading `stdio://`, before expanding, so that an
-   entry stored as `stdio://${API_BASE_URL:-https://...}/mcp` still reads
-   as a URL.
+   other `entry` drop every leading `stdio://`, before expanding, so that
+   an entry stored as `stdio://${API_BASE_URL:-https://...}/mcp` still
+   reads as a URL.
 2. Expand the references from the agent's environment. A variable that is
    not set and has no default stays as written; one set to empty is empty.
 3. The text is a URL when the input is `url`, or when an `entry` now starts
@@ -12811,14 +12811,17 @@ are spelled out because the languages' own versions differ.
    - The path is taken as UTF-8 bytes. An escape of a letter, a digit or one
      of `-._~` is decoded, any other escape gets uppercase hex, and every
      byte that a URL path may not hold (RFC 3986: a space, a non-ASCII byte,
-     `"<>[]^{|}` and the backquote) is escaped; a `%` that starts no escape
-     stays. Then `.` and `..` segments are resolved. A path that is only `/` becomes empty. Repeated slashes and any
-     other trailing slash stay.
+     `"<>[]^{|}` and the backquote) is escaped. A `%` that starts no escape
+     is written `%25`: kept, it could form a new escape with what follows
+     it, and the path would read as another one the second time. Then `.`
+     and `..` segments are resolved. A path that is only `/` becomes empty.
+     Repeated slashes and any other trailing slash stay.
    - Anything else is an **unreadable URL**: a backslash, a missing or extra
      slash, an encoded or non-ASCII host, `127.1`, a bad port.
 5. A command: a bare `$NAME` is expanded too, in the same pass as the
-   references, runs of whitespace collapse to one space, and the result is
-   trimmed and prefixed `stdio://`. Its case is kept.
+   references, every leading `stdio://` is dropped, runs of whitespace
+   collapse to one space, and the result is trimmed and prefixed
+   `stdio://`. Its case is kept.
 6. `named://<authority>/<name>`: the authority is lowercased, whitespace in
    the name collapses and the name's case is kept. Nothing is expanded.
 
@@ -12872,8 +12875,16 @@ resolved; the sensor and the plugin do not produce these addresses.
 **Matching.** `/resolve` compares the shown form of the query with the
 shown form of each entry, so an entry with a reference matches a query with
 the same reference, and an entry stored in an older spelling matches
-without being rewritten. The sensor and the plugin compare the match form
-of the server, read as an `entry`, with the entry's stored text. An address
+without being rewritten. The query does not say what kind of text it is, and
+a shown form has lost the defaults that can tell a URL from a command:
+`${API_BASE_URL}/mcp`, shown for `${API_BASE_URL:-https://...}/mcp`, reads
+as a command. So both shown forms are read once more, as an `entry`, before
+they are compared. An entry then always matches its own shown form, and a
+command `${API_BASE_URL}/mcp` matches that URL entry too.
+
+The sensor and the plugin compare the match form of the server, read as an
+`entry`, with the entry's stored text. An entry stored in an older spelling
+(`stdio://wss://...`) therefore matches nothing in them. An address
 they cannot read is `named://unreadable/unnamed` to them, which no entry
 can have, so it gets the mode default there, and an entry with references
 matches only through `/resolve`.

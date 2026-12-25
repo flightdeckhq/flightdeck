@@ -556,10 +556,9 @@ export function FleetPanel({
 }
 
 /**
- * Curated CONTEXT whitelist for the Fleet sidebar. The
- * server returns many context keys -- pid, frameworks, git_commit,
- * working_dir, supports_directives -- that are noise as fleet
- * filters (every session has a unique pid, etc.). The Investigate
+ * Curated CONTEXT whitelist for the Fleet sidebar. The server
+ * counts nine runtime-context keys; arch, git_branch, python_version
+ * and process_name are left out here. The Investigate
  * page exports a broader CONTEXT_FACET_KEYS covering its own
  * richer filter model; the sidebar's five keys are intentionally
  * narrower because it's a glanceable fleet-level view, not a
@@ -576,15 +575,13 @@ const FLEET_SIDEBAR_CONTEXT_KEYS = [
 
 /**
  * CONTEXT sidebar section. Renders every curated whitelist key that
- * the backend returned with at least one value. Noise keys the server
- * returns (pid, working_dir, frameworks, ...) are dropped by the
- * whitelist itself. Single-value curated keys still render -- they
- * are informational today and become clickable filters the moment a
- * second value lands in the fleet. The prior ``length >= 2`` gate
- * hid the whole section on a one-host / one-user fleet which broke
- * the "CONTEXT is where I learn what axes exist" glanceability the
- * sidebar is supposed to provide (Supervisor regression after the
- * curated-whitelist rollout).
+ * the backend returned with at least one value. Single-value curated
+ * keys still render -- they are informational today and become
+ * clickable filters the moment a second value lands in the fleet. The
+ * prior ``length >= 2`` gate hid the whole section on a one-host /
+ * one-user fleet which broke the "CONTEXT is where I learn what axes
+ * exist" glanceability the sidebar is supposed to provide (Supervisor
+ * regression after the curated-whitelist rollout).
  */
 function ContextFacetSection({
   facets,

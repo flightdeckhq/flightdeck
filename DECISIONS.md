@@ -1731,6 +1731,58 @@ did not choose, once per start.
 sends (prices cache reads as input and counts the failure twice); mapping
 the checks (a session per start, with a wrong model on it); `terminal` on
 every `api_error` (a failed background request would mark the session).
+## D-S1 -- The Fleet's context facets are the nine runtime-context keys, fifty values each
+
+**Date:** 2026-12-25
+**Decision:** supersedes the "every key" part of D097; sessions of every
+state still count. `context_facets` on `GET /v1/fleet` holds `os`, `arch`,
+`hostname`, `user`, `git_branch`, `git_repo`, `orchestration`,
+`python_version` and `process_name`, the keys `/events` filters by, the 50
+highest counts of each. `frameworks`, which D097 gives as an example, goes
+too: Analytics answers it (`sessions` by `framework`), and no page showed
+it here.
+**Why:** a context also holds a process id, a commit and a client's session
+id, so the answer grew with every run ever recorded, and the count took
+more than half of the Fleet request at 1,000,000 events. The dashboard
+shows five of the nine.
+**Rejected alternative:** a cache in the API (a slow first load, old
+counts, the same size); counting recent runs only (the panel is about
+composition, not live agents).
+
+## D-S2 -- Estimated cost finds a price once per model and platform, inside the query
+
+**Date:** 2026-12-25
+**Decision:** extends D211. The formula is still summed per event at query
+time, but the price row is resolved once per model and platform: on
+Postgres by a cached lateral lookup whose only inputs are the two, on
+SQLite by a short list joined to the events. Unpriced models and billing
+modes come from the same rows. A request's statements run one after another.
+**Why:** at 1,000,000 events a 90-day chart took 2.4 to 3.4 s. The
+failed-stream filter had put the token count into Postgres' cache key, so
+half the lookups missed.
+**Rejected alternative:** a price key stored per event (a column, and a
+backfill on every alias or override change, to save about 150 ms); a daily
+rollup (nine dimensions, the filters and repricing need a key close to one
+row per run and model); a cost stored per event (prices freeze, see D208);
+a request's statements side by side (faster for one chart, slower for the
+Analytics page on SQLite, 3.3-3.9 s against 2.3-3.4 s).
+
+## D-S3 -- A page asks for its rows' data once, never once per row
+
+**Date:** 2026-12-25
+**Decision:** the run rows of `/v1/fleet` and `/v1/sessions` carry
+`attachments` (the newest 100), and the swimlane draws from them, the
+window's events and the live stream. `GET /v1/agents/summaries` answers
+for up to 100 named agents. The Fleet loads its window's events, and
+nothing else, once more when the live stream first opens, for the events
+stored between the load and the open.
+**Why:** the Fleet sent about 320 requests per load and the Agents page
+61. The Fleet's went to runs with nothing in view, and the runs in view
+got no attachment times, so a re-attached start was not marked.
+**Rejected alternative:** a cap on the per-run fetch (as many requests); a
+batched events endpoint (the window load has those events); summaries
+inside `/v1/fleet` (every Fleet load pays for them); a full resync on the
+first open (it sends the roster, the run list and the directives twice).
 ## D-R1 -- A committed Claude Code recording holds structure and usage, not the text of a session
 
 **Date:** 2026-12-25

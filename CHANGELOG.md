@@ -97,6 +97,11 @@ All notable changes to Flightdeck are documented here.
 - `--database-url-file` (`FLIGHTDECK_DATABASE_URL_FILE`) reads the
   database URL from a file at every start, so a Postgres password stays
   off the command line; the service takes its database this way.
+- The run rows of `GET /v1/fleet` (`recent_sessions`) and
+  `GET /v1/sessions` carry `attachments`, the times the run was
+  re-attached, oldest first: always an array, the newest 100.
+  `attachment_count` still counts all of them, and
+  `GET /v1/sessions/{id}` still returns all of them.
 - The agent drawer's **Open in swimlane** reads `Open in swimlane ·
   3 runs`, in the accent of the Fleet row's runs chip, when the agent
   has two or more runs at once in the window the swimlane opens on, so
@@ -255,6 +260,23 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
+  `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
+  `orchestration`, `python_version` and `process_name`, the most common
+  values first. The keys that differ for every run (`pid`, `git_commit`,
+  `claude_code_session_id`) made the answer grow with every run ever
+  recorded; they, `frameworks` and every other context key are gone from
+  it. The dashboard showed none of them there, `GET /v1/sessions` still
+  returns each run's whole `context`, and Analytics counts sessions by
+  framework.
+- The Fleet page and the Events page's filter counts load faster on a
+  long history: the counts of a filtered window come from one read of its
+  events instead of twenty.
+- Analytics charts over a long window load faster, with the same numbers.
+  An estimated-cost chart finds the price of a model once instead of once
+  per call: over 90 days of a history of 1,000,000 events it took 3.1 s
+  on SQLite and 2.6 s on Postgres and now takes 1.4 s and 0.8 s. The
+  other daily charts take about a third less on SQLite.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
   (the Directives page's "All … runs") reaches the flavor's live sessions
@@ -286,7 +308,7 @@ All notable changes to Flightdeck are documented here.
 - The dashboard stays fast on a large SQLite database. SQLite now keeps
   statistics for its query planner, and without them a page read the
   wrong index: on a year of 1,000,000 events the Fleet took 30 s (the
-  API's timeout) and now takes 1.4 s, the run listing (`/v1/sessions`)
+  API's timeout) and now takes 0.7 s, the run listing (`/v1/sessions`)
   3.6 s and now a few milliseconds, and a deep page of it went from the
   30 s timeout to 73 ms. The statistics are gathered when Flightdeck
   starts, after its migrations: a moment when they are current, and
@@ -296,7 +318,7 @@ All notable changes to Flightdeck are documented here.
   then reports in a `Statistics` line). While Flightdeck runs they are
   refreshed hourly, in steps that never hold up writes for more than
   750 ms. The Events page's sidebar counts over 7 days went from 3.3 s
-  to 0.7 s on SQLite, and the Fleet's recent runs no longer compute
+  to 0.1 s on SQLite, and the Fleet's recent runs no longer compute
   their columns for every run of an agent.
 - A release started on a database that a newer release has migrated
   now says so, with the two schema versions and what to do (install

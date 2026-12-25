@@ -493,7 +493,7 @@ flightdeck/
 │   │   │   ├── store.go            # Store on storage.DB; fleet, session detail, session events, token policies,
 │   │   │   │                       # directives, custom directives, event content, context facets (database/sql)
 │   │   │   ├── queries_postgres.go # The SQL fragments that differ per backend beyond the Dialect (price lookup,
-│   │   │   ├── queries_sqlite.go   # framework unnest, context facets, row lock), one implementation each
+│   │   │   ├── queries_sqlite.go   # framework unnest, row lock), one implementation each
 │   │   │   ├── sessions.go         # Listing + filters (framework, error_type)
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
@@ -5533,7 +5533,9 @@ control plane honours end-to-end:
    guard so subsequent envelopes do not duplicate the log.
 5. **Dashboard — an attachment badge per recorded attachment.**
    `GET /v1/sessions/:id` returns an `attachments: []time` array, each
-   entry the time ingestion recorded the attach. The run drawer shows
+   entry the time ingestion recorded the attach; the run rows of
+   `GET /v1/fleet` and `GET /v1/sessions` carry the newest 100 of them
+   (see `AgentSummary.recent_sessions`). The run drawer shows
    each re-attaching `session_start` with an ATTACH badge in place of
    its event-type pill (tooltip "Agent re-attached with the same
    session ID"), and the timeline draws that start's node in the
@@ -7489,7 +7491,7 @@ the same result:
 | `Placeholder(n)` | `$n` | `$n` |
 | `Now()` | `NOW()` | `strftime('%Y-%m-%dT%H:%M:%fZ','now')` |
 | `AddInterval(ts, secs)` | `ts + (secs) * INTERVAL '1 second'` | `strftime(…, ts, (secs) \|\| ' seconds')` |
-| `DateTrunc(unit, ts)` (hour, day, week, month; weeks start Monday; always UTC) | `date_trunc('unit', ts, 'UTC')` | `strftime` with the unit's fields zeroed; week via `'-6 days', 'weekday 1'` |
+| `DateTrunc(unit, ts)` (hour, day, week, month; weeks start Monday; always UTC) | `date_trunc('unit', ts, 'UTC')` | hour and day: `substr(ts, 1, 13)` / `substr(ts, 1, 10)` with the rest of the timestamp appended as zeros; week and month: `strftime` with the unit's fields zeroed, week via `'-6 days', 'weekday 1'` |
 | `ILike(expr, pattern)` | `lower(CAST(expr AS TEXT) COLLATE "C") LIKE lower(CAST(pattern AS TEXT) COLLATE "C") ESCAPE '\'` | `lower(expr) LIKE lower(pattern) ESCAPE '\'` |
 | `InArray(expr, param)` + `ArrayArg(values)` | `expr = ANY($n)` with a `[]string` (`text[]`) | `expr IN (SELECT value FROM json_each($n))` with the JSON array text |
 | `InUUIDArray(expr, param)` | `expr = ANY(CAST($n AS uuid[]))`, so the uuid column's index is used | same as `InArray` (UUIDs are text) |
@@ -7499,7 +7501,7 @@ the same result:
 | `InsertionOrder(alias, idCol)` (an `ORDER BY` tie-break after a server-stamped timestamp) | `alias.idCol` | `alias.rowid` |
 | `Percentile(fraction, expr)` | `PERCENTILE_CONT(f) WITHIN GROUP (ORDER BY expr)` | `percentile_cont(expr, f)`, the registered aggregate below |
 | `SecondsBetween(a, b)` | `EXTRACT(EPOCH FROM (a - b))` | `ROUND((julianday(a) - julianday(b)) * 86400, 3)` (exact to the millisecond both carry) |
-| `DateOf(ts)` | `CAST(ts AS DATE)` | `date(ts)` |
+| `DateOf(ts)` (always UTC) | `CAST((ts) AT TIME ZONE 'UTC' AS DATE)` | `substr(ts, 1, 10)` |
 | `JSONTypeOf(col, keys…)` | `jsonb_typeof(col->'a'->'b')` | `json_type(col, '$.a.b')`, mapped onto Postgres' names (`boolean`, `number`, `string`) |
 | `JSONIsTrue(col, keys…)` | `(col->>'k') = 'true'` (a JSON `true` or the string `"true"`) | `json_type(…) = 'true' OR json_extract(…) = 'true'` |
 | `JSONBoolText(col, keys…)` | `col->>'k'` | a `CASE` rendering a JSON boolean as `'true'` / `'false'` (`json_extract` yields 1 / 0) |
@@ -7516,8 +7518,12 @@ cannot make `'ÉCOLE'` match `'école'` on one engine and not the other.
 A plain `LIKE` is case-sensitive on both (SQLite connections set
 `case_sensitive_like`), so a store that wants case folding says so with
 `ILike`. `DateTrunc` truncates to UTC boundaries whatever the session
-time zone; its argument is a column or function, since a bare
-placeholder has no type on Postgres (`CAST($n AS TIMESTAMPTZ)`).
+time zone. The argument of `DateTrunc` and `DateOf` is a stored
+timestamp column or another `Dialect` timestamp expression, nothing
+else: SQLite cuts the text at a fixed position, which is right only for
+the one shape every stored timestamp has (`YYYY-MM-DDTHH:MM:SS.mmmZ`),
+and text of another shape is cut wrongly without an error. A bare
+placeholder has no type on Postgres either (`CAST($n AS TIMESTAMPTZ)`).
 `JSONText` is for string-valued keys: Postgres `->>` yields text for
 every scalar, SQLite `json_extract` yields the JSON value's own type.
 
@@ -8001,7 +8007,8 @@ CREATE INDEX sessions_parent_session_id_idx ON sessions (parent_session_id)
 -- key (os, arch, hostname, user, git_branch, git_repo, orchestration,
 -- python_version, process_name), each named sessions_context_<key>_idx
 -- ON ((context->>'<key>')) WHERE (context->>'<key>') IS NOT NULL. They
--- back the /events runtime-context facet filters and counts; the GIN
+-- back the /events runtime-context filters and, on SQLite, the counts
+-- of the Fleet's context facets; the GIN
 -- index does not serve ->> equality predicates.
 ```
 
@@ -8140,7 +8147,7 @@ CREATE INDEX events_session_idx ON events (session_id, occurred_at);
 CREATE INDEX events_flavor_idx  ON events (flavor, occurred_at);
 CREATE INDEX events_type_idx    ON events (event_type, occurred_at);
 -- Plus partial expression indexes backing the /events event-grain
--- facet filters and counts: one on `model`, one per payload-JSONB
+-- filters: one on `model`, one per payload-JSONB
 -- facet key, each `WHERE (<expr>) IS NOT NULL` so the index stays
 -- small (only the minority of events carrying the field is indexed).
 CREATE INDEX events_held_content_idx ON events (occurred_at, has_content)
@@ -8608,8 +8615,8 @@ schema this history reaches at 000036.
 | 000020 | Drop `mcp_policy_versions` table + `mcp_policies.version` column |
 | 000021 | `event_content.tool_input` + `tool_output` JSONB columns for tool / prompt capture |
 | 000022 | `event_content.embedding_output` JSONB column for embeddings vector capture |
-| 000023 | `events` partial expression indexes (`model` + payload-JSONB facet keys) for `/events` event-grain facet filtering and counts |
-| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for `/events` runtime-context facet filtering and counts |
+| 000023 | `events` partial expression indexes (`model` + payload-JSONB facet keys) for the `/events` event-grain filters |
+| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for the `/events` runtime-context filters and the Fleet's context facets |
 | 000025 | `sessions (agent_id, started_at DESC)` composite index backing the per-agent latest-session lookup |
 | 000026 | `sessions.capture_prompts` nullable BOOLEAN: server-authoritative capture posture written once from `session_start` |
 | 000027 | `sessions.start_seq` and `sessions.closed_seq` nullable BIGINT: NATS stream sequence of the `session_start` that opened the current run and of the `session_end` that closed it, so the worker orders a session's start and end without holding events back |
@@ -8639,8 +8646,8 @@ authoritative parameter-level reference.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
-| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
+| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
+| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), and `attachments` (their times, oldest first, the newest 100, always an array) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
@@ -8996,15 +9003,24 @@ At that size:
 
 | Requests | SQLite | Postgres |
 |---|---|---|
-| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.9 s | up to 1.2 s |
-| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 1.1-1.9 s | 0.5-0.8 s |
+| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.7 s | up to 0.8 s |
+| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 0.7-1.3 s | 0.4-1.0 s |
 | the sub-agent metrics, any window | 0.5-0.8 s | under 0.3 s |
-| `estimated_cost`, 7 / 30 / 90 days | 0.3 / 1.2 / 2.9-3.4 s | 0.3 / 1.0 / 2.4-2.5 s |
+| `estimated_cost` by event dimensions, 7 / 30 / 90 days | 0.1 / 0.5 / 1.2-1.4 s | 0.1 / 0.3 / 0.8 s |
+| `estimated_cost` by `framework`, 90 days | 2.2 s | 1.5 s |
 
-At 100,000 events every analytics request takes under 0.35 s on both.
-`estimated_cost` grows with the number of metered calls in the window
-because each call looks up its price row (`queries.priceJoin`). The
-Postgres figures are as the `flightdeck` binary connects: every pool
+At 100,000 events every analytics request takes under 0.25 s on both.
+These are requests sent alone. The Analytics page sends thirteen, six
+at a time, and on SQLite queries that run at the same time slow each
+other down, so its last chart is there later than its slowest request
+alone would be. A request runs its window and then the
+window before it (for `period_change_pct`), one statement after the
+other. The previous window of `tokens`, `policy_events` and
+`estimated_cost` is a single total; the averages, the percentiles and
+`sessions` need it per bucket, because their total is a sum of bucket
+values. `estimated_cost` by `framework` is the slowest request: each
+call is joined to its run, counted under each of the run's frameworks,
+and priced. The Postgres figures are as the `flightdeck` binary connects: every pool
 of its process carries the query API's `jit=off` and the workers' lock
 timeout (`cmd/flightdeck` `connectionURL`), and the scale check opens
 its database the same way.
@@ -9392,17 +9408,27 @@ The cost is computed at query time rather than stored per event, so a
 price correction, a new override or a new alias applies to past events
 as well as new ones. Each LLM event is joined to its `model_pricing`
 row (exact id, then the undated id; the platform family's row, then
-`direct`) through a lateral lookup that Postgres memoises per distinct
-model and platform, and the formula is summed over the events. The
-multipliers and server-tool fees from `pricing.yaml` are written into
-the query as constants (numbers and quoted literals from the API's own
-configuration, never request input). The `models_unpriced` probe
-collects the window's distinct model and platform pairs first and
-checks only those against the table. The API's database connections
+`direct`), and the formula is summed over the events. The price row is
+found once per model and platform, not once per event. On Postgres the
+lookup is a lateral join whose only inputs are the event's model and
+platform, so Postgres caches it; a further column in it (an event's
+token count, for example) becomes part of the cache key and defeats the
+cache. On SQLite, which caches no correlated subquery, the query first
+lists the models `events` holds by stepping through `events_model_idx`,
+resolves each against `model_pricing` for each platform family, and
+joins the events to that short list. A chart works out each event's cost
+before it groups the rows, so the payload is not carried through the
+sort. `models_unpriced` and `billing_modes` come from the same rows when
+the chart has no filter, and from one more read of the whole window when
+it has one; the per-agent summary always takes that second form,
+narrowed to the agent. The multipliers and server-tool fees from
+`pricing.yaml` are written into the query as constants (numbers and
+quoted literals from the API's own configuration, never request input).
+The API's database connections
 run with Postgres's JIT disabled: compiling the long cost expression
 costs more than it saves for interactive queries. An estimated-cost
-query over 100,000 LLM calls in its window answers in about half a
-second.
+chart over 90 days that hold 170,000 LLM calls, with as long a window
+before them, answers in about 1.4 s on SQLite and 0.8 s on Postgres.
 
 Every response that carries a cost also says what the number leaves
 out, with three keys: `partial_estimate` is true when `models_unpriced`
@@ -9554,14 +9580,13 @@ session-level `agent_name` and `framework` resolved through a
 facet-count path, `q` narrows the `facets=true` chip counts as well
 as the row list.
 
-`facets=true` runs one grouped count per dimension over the filtered
-events. A dimension that lives on the run (the agent, the framework,
-the runtime-context keys) counts the filtered events per run first
-and joins each run's `sessions` row once, so a context key is read
-once per run, not once per event. Over 30 days of 1,000,000 events
-the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
-7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
-endpoint).
+`facets=true` is one statement: the filtered window is read once and
+grouped by run and by the values of the event-level dimensions; the
+run-level dimensions (the agent, the framework, the runtime-context
+keys) join the runs of that result to `sessions` once. Each dimension
+then returns its 50 highest counts. Over 30 days of 1,000,000 events the
+facets take about 0.8 s on SQLite and 0.2 s on Postgres, over 7 days
+about 0.1 s on both (the scale check, see Analytics endpoint).
 
 ### Swagger specifications
 
@@ -9597,20 +9622,31 @@ left on a request with nothing to read would answer a slow query with a
 
 ### Context facets
 
-`api/internal/store/store.go::GetContextFacets(ctx)` runs the
-per-backend `contextFacets` query (`queries_postgres.go`,
-`queries_sqlite.go`): every key of every session's `context`, one row
-per element for an array-valued key (`jsonb_array_elements_text` /
-`json_each`), the scalar's text otherwise (a boolean renders as `true`
-/ `false` on both engines), counted and ordered by key, then count
-descending, then value:
+`api/internal/store/store.go::GetContextFacets(ctx)` counts the
+sessions per value of the nine runtime-context keys
+(`runtimeContextKeys`: `os`, `arch`, `hostname`, `user`, `git_branch`,
+`git_repo`, `orchestration`, `python_version`, `process_name`), the same
+keys `/events` filters and counts by, and returns the 50 highest counts
+of each (`facetTopN`), then by value. A key no session has is absent. A
+session's `context` holds more: a process id, a commit, a client's own
+session id. Those differ for almost every run, so counting them would
+send a list as long as the history. The frameworks a fleet uses are
+counted by the Analytics page (`sessions` by `framework`).
+
+It is one statement on both engines, one member per key:
 
 ```sql
-SELECT key, value, COUNT(*) AS count
-FROM <one row per (key, element or scalar) over sessions.context>
-GROUP BY key, value
-ORDER BY key ASC, count DESC, value ASC
+SELECT * FROM (
+  SELECT 'os' AS key, <context key as text> AS value, COUNT(*) AS count
+  FROM sessions s WHERE <context key as text> IS NOT NULL
+  GROUP BY <context key as text>
+  ORDER BY count DESC, value ASC LIMIT 50
+) x_os
+UNION ALL ...
 ```
+
+On SQLite each member walks the key's partial index
+(`sessions_context_<key>_idx`).
 
 Returns `map[string][]ContextFacetValue` keyed by context field name.
 Sessions of every state count: the panel describes the fleet's
@@ -9644,7 +9680,18 @@ the run's `session_end` events (always an array): a run the
 orphan-timeout reaper closed has been silent for at least the orphan
 timeout (24 h by default), so it is older than the Fleet's 24 h
 sessions page and this rollup is where the swimlane learns it was
-reaped. The array, `capture_enabled` and the parent's agent id are
+reaped. And it carries `attachments`, the times the run was
+re-attached, oldest first (always an array), so a client can mark a
+re-attached start (see Session attachment flow) without asking for the
+run. One further query reads them for all the runs of the page
+(`store.attachmentsBySession`, on `session_attachments_session_idx`),
+and `GET /v1/sessions` fills the same field of its rows, the parents
+`include_parents` adds included, through it. A row holds the newest
+`store.MaxListedAttachments` (100) of them: a scheduled job re-attaches
+one session id for months, and both listings are read on every page
+load. `attachment_count` counts all of them, and
+`GET /v1/sessions/:id` returns all of them. `close_reasons`,
+`capture_enabled` and the parent's agent id are
 computed in the outer query, for the kept rows only: the inner query
 ranks every run of the page's agents and carries only the columns
 the rank and the row need. The other heavy correlated-subquery columns of
@@ -11648,9 +11695,9 @@ section headers (uppercase tracked), fleet overview, session states
 (large counts), flavor list (active border), policy events, directive
 activity, and CONTEXT facets.
 
-CONTEXT facets render one filterable group per `context_facets` key
-with 2+ values (single-value facets are skipped); click-to-toggle with
-`onContextFilter`; clear-all `X` in the header when filters are
+The CONTEXT section shows `os`, `hostname`, `user`, `git_repo` and
+`orchestration`, each with at least one value; click-to-toggle with
+`onContextFilter`; a clear button in the header while filters are
 active.
 
 Each sidebar row is an agent, keyed by its `agent_id`, while a sensor

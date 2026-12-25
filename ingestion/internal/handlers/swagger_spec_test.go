@@ -152,6 +152,28 @@ func TestSwaggerOTLPContentEncodingDocumented(t *testing.T) {
 	}
 }
 
+// Each OTLP route documents the attributes header with every key it reads
+// and its limit.
+func TestSwaggerOTLPAttributesHeaderDocumented(t *testing.T) {
+	if maxOTLPAttributesHeaderBytes != 2<<10 {
+		t.Error("the docs give the header's limit as 2 KiB")
+	}
+	ops := loadSpecOperations(t)
+	for _, key := range []string{"POST /v1/logs", "POST /v1/traces", "POST /v1/metrics"} {
+		var desc string
+		for _, p := range ops[key].Parameters {
+			if p.In == "header" && p.Name == otlpAttributesHeader {
+				desc = p.Description
+			}
+		}
+		for _, want := range append([]string{"2 KiB"}, otlpDeclarableAttributes...) {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s: the description of %s, %q, does not name %q", key, otlpAttributesHeader, desc, want)
+			}
+		}
+	}
+}
+
 // The 415 messages name exactly the accepted sets.
 func TestOTLPRefusalMessagesNameAcceptedSets(t *testing.T) {
 	if want := "content type must be application/x-protobuf or application/json"; otlpMediaTypeRefusal != want {

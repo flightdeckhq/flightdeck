@@ -40,11 +40,13 @@ const (
 	otlpUnknownIdentity      = "unknown"
 
 	// The resource attributes an operator sets with
-	// OTEL_RESOURCE_ATTRIBUTES to tell Flightdeck what the exporter
-	// itself cannot.
+	// OTEL_RESOURCE_ATTRIBUTES, or in the X-Flightdeck-Attributes header,
+	// to tell Flightdeck what the exporter itself cannot.
 	otlpAttrFlavor         = "flightdeck.flavor"
 	otlpAttrBillingMode    = "flightdeck.billing_mode"
 	otlpAttrCapturePrompts = "flightdeck.capture_prompts"
+	otlpAttrUser           = "flightdeck.user"
+	otlpAttrHostName       = "host.name"
 
 	// claudeCodeToolErrorClass is the error_class of a failed tool a
 	// Claude Code session reports over OTLP.
@@ -110,6 +112,7 @@ func (d *ClaudeCodeDialect) MapMetrics(ctx context.Context, req *colmetrics.Expo
 type ccResource struct {
 	version  string // service.version
 	host     string
+	user     string // flightdeck.user; "" leaves the record's own
 	os, arch string
 	flavor   string
 	billing  string
@@ -119,7 +122,8 @@ type ccResource struct {
 func newCCResource(attrs otlpAttrs) *ccResource {
 	r := &ccResource{
 		version: attrs.text("service.version"),
-		host:    attrs.text("host.name"),
+		host:    attrs.text(otlpAttrHostName),
+		user:    attrs.text(otlpAttrUser),
 		os:      attrs.text("os.type"),
 		arch:    attrs.text("host.arch"),
 		flavor:  attrs.text(otlpAttrFlavor),
@@ -228,7 +232,10 @@ func parseCCRecord(res *ccResource, lr *logspb.LogRecord, now time.Time) (*ccRec
 	if rec.agentID == "" {
 		rec.role = "" // a root session has no role
 	}
-	rec.user = attrs.text("user.email")
+	rec.user = res.user
+	if rec.user == "" {
+		rec.user = attrs.text("user.email")
+	}
 	if rec.user == "" {
 		rec.user = attrs.text("user.account_id")
 	}

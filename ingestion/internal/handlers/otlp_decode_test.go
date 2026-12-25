@@ -280,6 +280,15 @@ func gzipped(t *testing.T, b []byte) []byte {
 	return buf.Bytes()
 }
 
+// postOTLPDeclaring is postOTLP with the lines of an
+// X-Flightdeck-Attributes header.
+func postOTLPDeclaring(h http.Handler, contentType string, header []string, body []byte) *httptest.ResponseRecorder {
+	return postOTLP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header[otlpAttributesHeader] = header
+		h.ServeHTTP(w, r)
+	}), contentType, false, body)
+}
+
 func postOTLP(h http.Handler, contentType string, gz bool, body []byte) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/v1/logs", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer tok")

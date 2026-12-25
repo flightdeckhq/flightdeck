@@ -14,6 +14,7 @@ import (
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	colmetrics "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
 	coltrace "go.opentelemetry.io/proto/slim/otlp/collector/trace/v1"
+	resourcepb "go.opentelemetry.io/proto/slim/otlp/resource/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -96,13 +97,21 @@ const (
 type otlpSignal struct {
 	name       string
 	newRequest func() proto.Message
-	mapRequest func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping
-	response   func(m OTLPMapping) proto.Message
+	// foldResources replaces each resource of the request by what fold
+	// makes of it (nil for one the exporter left out).
+	foldResources func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource)
+	mapRequest    func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping
+	response      func(m OTLPMapping) proto.Message
 }
 
 var otlpLogsSignal = otlpSignal{
 	name:       "logs",
 	newRequest: func() proto.Message { return &collogs.ExportLogsServiceRequest{} },
+	foldResources: func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource) {
+		for _, rl := range req.(*collogs.ExportLogsServiceRequest).GetResourceLogs() {
+			rl.Resource = fold(rl.GetResource())
+		}
+	},
 	mapRequest: func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping {
 		return d.MapLogs(ctx, req.(*collogs.ExportLogsServiceRequest))
 	},
@@ -121,6 +130,11 @@ var otlpLogsSignal = otlpSignal{
 var otlpTracesSignal = otlpSignal{
 	name:       "traces",
 	newRequest: func() proto.Message { return &coltrace.ExportTraceServiceRequest{} },
+	foldResources: func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource) {
+		for _, rs := range req.(*coltrace.ExportTraceServiceRequest).GetResourceSpans() {
+			rs.Resource = fold(rs.GetResource())
+		}
+	},
 	mapRequest: func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping {
 		return d.MapTraces(ctx, req.(*coltrace.ExportTraceServiceRequest))
 	},
@@ -139,6 +153,11 @@ var otlpTracesSignal = otlpSignal{
 var otlpMetricsSignal = otlpSignal{
 	name:       "metrics",
 	newRequest: func() proto.Message { return &colmetrics.ExportMetricsServiceRequest{} },
+	foldResources: func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource) {
+		for _, rm := range req.(*colmetrics.ExportMetricsServiceRequest).GetResourceMetrics() {
+			rm.Resource = fold(rm.GetResource())
+		}
+	},
 	mapRequest: func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping {
 		return d.MapMetrics(ctx, req.(*colmetrics.ExportMetricsServiceRequest))
 	},
@@ -234,6 +253,7 @@ type OTLPMetricsPartialSuccess struct {
 // @Produce      json,application/x-protobuf
 // @Param        Authorization     header    string  true   "Bearer token"
 // @Param        Content-Encoding  header    string  false  "gzip, identity or none (absent) for an uncompressed body"
+// @Param        X-Flightdeck-Attributes  header  string  false  "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why"
 // @Param        request           body      OTLPExportLogsRequest  true   "OTLP ExportLogsServiceRequest"
 // @Success      200  {object}  OTLPExportLogsResponse
 // @Failure      400  {object}  OTLPStatus  "body does not decode"
@@ -259,6 +279,7 @@ func OTLPLogsHandler(validator TokenValidator, publisher EventPublisher, attache
 // @Produce      json,application/x-protobuf
 // @Param        Authorization     header    string  true   "Bearer token"
 // @Param        Content-Encoding  header    string  false  "gzip, identity or none (absent) for an uncompressed body"
+// @Param        X-Flightdeck-Attributes  header  string  false  "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why"
 // @Param        request           body      OTLPExportTraceRequest  true   "OTLP ExportTraceServiceRequest"
 // @Success      200  {object}  OTLPExportTraceResponse
 // @Failure      400  {object}  OTLPStatus  "body does not decode"
@@ -284,6 +305,7 @@ func OTLPTracesHandler(validator TokenValidator, publisher EventPublisher, attac
 // @Produce      json,application/x-protobuf
 // @Param        Authorization     header    string  true   "Bearer token"
 // @Param        Content-Encoding  header    string  false  "gzip, identity or none (absent) for an uncompressed body"
+// @Param        X-Flightdeck-Attributes  header  string  false  "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why"
 // @Param        request           body      OTLPExportMetricsRequest  true   "OTLP ExportMetricsServiceRequest"
 // @Success      200  {object}  OTLPExportMetricsResponse
 // @Failure      400  {object}  OTLPStatus  "body does not decode"
@@ -311,7 +333,8 @@ func OTLPMetricsHandler(validator TokenValidator, publisher EventPublisher, atta
 // minute budget, 429 when they do not fit in what is left of it. A
 // failed publish is 503, which OTLP exporters retry. Otherwise the
 // answer is 200 with partial_success counting the records the dialect
-// did not use, and warning of content the server does not keep.
+// did not use, and warning of content the server does not keep and of an
+// attributes header it ignored.
 func otlpHandler(
 	sig otlpSignal,
 	validator TokenValidator,
@@ -375,6 +398,7 @@ func otlpHandler(
 			return
 		}
 
+		declared := parseOTLPDeclared(r.Header.Values(otlpAttributesHeader))
 		raw, status, msg := readOTLPBody(r)
 		if status != 0 {
 			fail(status, grpcCodeForStatus(status), msg)
@@ -385,7 +409,7 @@ func otlpHandler(
 		if limiter != nil {
 			mapCtx = withOTLPBudget(mapCtx, otlpBudget(limiter, token))
 		}
-		mapping, acquired, status, msg := decodeInSlot(mapCtx, sig, dialect, enc, gzipped, raw)
+		mapping, acquired, status, msg := decodeInSlot(mapCtx, sig, dialect, declared, enc, gzipped, raw)
 		if !acquired {
 			w.Header().Set("Retry-After", strconv.Itoa(otlpDecodeRetryAfterSeconds))
 			fail(http.StatusServiceUnavailable, grpcCodeUnavailable,
@@ -460,10 +484,15 @@ func otlpHandler(
 			mapping.Published()
 		}
 		writeOTLPMessage(w, enc, http.StatusOK, sig.response(mapping))
-		slog.Info("otlp export",
+		line := []any{
 			"signal", sig.name, "status", http.StatusOK,
 			"published", published, "staged_units", staged, "rejected", mapping.Rejected,
-			"content_withheld", mapping.ContentWithheld)
+			"content_withheld", mapping.ContentWithheld,
+		}
+		if declared.problem != "" {
+			line = append(line, "attributes_ignored", declared.problem)
+		}
+		slog.Info("otlp export", line...)
 	}
 }
 
@@ -496,6 +525,7 @@ func decodeInSlot(
 	ctx context.Context,
 	sig otlpSignal,
 	dialect OTLPDialect,
+	declared otlpDeclared,
 	enc otlpEncoding,
 	gzipped bool,
 	body []byte,
@@ -505,17 +535,19 @@ func decodeInSlot(
 		return OTLPMapping{}, false, 0, ""
 	}
 	defer gate.release()
-	mapping, status, msg = decodeAndMapOTLP(ctx, sig, dialect, enc, gzipped, body)
+	mapping, status, msg = decodeAndMapOTLP(ctx, sig, dialect, declared, enc, gzipped, body)
 	return mapping, true, status, msg
 }
 
-// decodeAndMapOTLP inflates, decodes and maps one request body; the
-// caller holds a decode slot. It returns the mapping, or a non-zero
+// decodeAndMapOTLP inflates and decodes one request body, folds the
+// attributes the request's header declared into its resources and maps
+// it; the caller holds a decode slot. It returns the mapping, or a non-zero
 // HTTP status and a message.
 func decodeAndMapOTLP(
 	ctx context.Context,
 	sig otlpSignal,
 	dialect OTLPDialect,
+	declared otlpDeclared,
 	enc otlpEncoding,
 	gzipped bool,
 	body []byte,
@@ -536,7 +568,14 @@ func decodeAndMapOTLP(
 		}
 		return OTLPMapping{}, status, msg
 	}
-	return sig.mapRequest(ctx, dialect, req), 0, ""
+	// Before the dialect sees the request, and so before the router
+	// applies the server's content setting and picks a source.
+	if declared.changesResources() {
+		sig.foldResources(req, declared.fold)
+	}
+	mapping := sig.mapRequest(ctx, dialect, req)
+	mapping.Message = joinOTLPMessages(mapping.Message, declared.warning())
+	return mapping, 0, ""
 }
 
 // grpcCodeForStatus is the gRPC code an OTLP error response carries

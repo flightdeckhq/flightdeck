@@ -8,6 +8,20 @@ export. Both observe only: no Stop, no token budget, no directive reaches
 such a session. The sensor and the plugin are the live, enforcing paths;
 report a run one way, since a run reported twice counts twice.
 
+## Attributes in a request header
+
+Needs a Flightdeck release after v0.11.0. An exporter that lets you set request headers but no resource attributes can declare Flightdeck's keys in one:
+
+```
+X-Flightdeck-Attributes: flightdeck.capture_prompts=true,flightdeck.user=ana,host.name=ana-laptop
+```
+
+- The keys are `flightdeck.capture_prompts`, `flightdeck.flavor`, `flightdeck.billing_mode`, `flightdeck.user` (the user of the agent, instead of the one the telemetry names) and `host.name`; others are ignored. The syntax is that of `OTEL_RESOURCE_ATTRIBUTES`: commas between items, values percent-encoded, at most 2 KiB. All five also work as resource attributes.
+- A key in the header replaces the resource's. Capture is the exception: `flightdeck.capture_prompts=false` on either side keeps content out.
+- A header Flightdeck cannot read is ignored whole and capture is then off; the export response (`partial_success`) says why.
+- The header speaks for everything in the request. Do not set it on a collector that forwards for several machines or users: they would all show as one agent.
+- In `OTEL_EXPORTER_OTLP_HEADERS`, percent-encode the value, commas and equals signs included: `Authorization=Bearer%20ftd_...,X-Flightdeck-Attributes=flightdeck.capture_prompts%3Dtrue%2Cflightdeck.user%3Dana`.
+
 ## Claude Code over OpenTelemetry
 
 Claude Code exports OpenTelemetry of its own, and Flightdeck's ingestion API receives it. This reaches runs the plugin does not see: `claude --bare` (it runs no hooks, a plugin's included), CI jobs and cloud sessions without the plugin, the TypeScript Agent SDK (the sensor covers the Python one), and any Claude Code whose telemetry is pointed at Flightdeck. Set these in the environment Claude Code starts in:

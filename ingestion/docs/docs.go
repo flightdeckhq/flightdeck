@@ -398,6 +398,14 @@ const docTemplate = `{
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "description": "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why",
+                        "in": "header",
+                        "name": "X-Flightdeck-Attributes",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "requestBody": {
@@ -582,6 +590,14 @@ const docTemplate = `{
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "description": "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why",
+                        "in": "header",
+                        "name": "X-Flightdeck-Attributes",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 ],
                 "requestBody": {
@@ -763,6 +779,14 @@ const docTemplate = `{
                         "description": "gzip, identity or none (absent) for an uncompressed body",
                         "in": "header",
                         "name": "Content-Encoding",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why",
+                        "in": "header",
+                        "name": "X-Flightdeck-Attributes",
                         "schema": {
                             "type": "string"
                         }

@@ -34,6 +34,14 @@ All notable changes to Flightdeck are documented here.
 
 ### Added
 
+- An OpenTelemetry exporter that can set request headers but no resource
+  attributes can declare them in `X-Flightdeck-Attributes`:
+  `flightdeck.capture_prompts`, `flightdeck.flavor`,
+  `flightdeck.billing_mode`, `flightdeck.user` and `host.name`, in the
+  syntax of `OTEL_RESOURCE_ATTRIBUTES`. The header wins over the resource,
+  except that `flightdeck.capture_prompts=false` on either side keeps
+  content out. `flightdeck.user`, new as a resource attribute too, names
+  the user of the agent instead of the one the telemetry carries.
 - `flightdeck backup` copies the SQLite database while Flightdeck runs,
   with nothing else installed (no `sqlite3`, on Windows too), to
   `~/.flightdeck/backups/` or the file you name, checks the copy and

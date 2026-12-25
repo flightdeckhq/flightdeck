@@ -153,6 +153,8 @@ class _Endpoint:
         self.lock = threading.Lock()
         # The interaction requests, in the order they came.
         self.interactions: list[dict[str, Any]] = []
+        # The answers of the background runs, each read by its id.
+        self.runs: dict[str, dict[str, Any]] = {}
         endpoint = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -173,6 +175,11 @@ class _Endpoint:
                 if is_interaction:
                     endpoint.interactions.append(body)
                     interaction = _interaction(step, body)
+                    if body.get("background"):
+                        endpoint.runs[interaction["id"]] = interaction
+                        interaction = {
+                            name: interaction[name] for name in ("id", "object", "model")
+                        } | {"status": "queued"}
                     payload = json.dumps(interaction).encode()
                     if body.get("stream"):
                         content_type, payload = "text/event-stream", _event_stream(interaction)
@@ -180,6 +187,15 @@ class _Endpoint:
                     payload = json.dumps(_answer(step)).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_GET(self) -> None:
+                run = endpoint.runs.get(self.path.partition("?")[0].rsplit("/", 1)[1])
+                payload = json.dumps(run or {}).encode()
+                self.send_response(200 if run else 404)
+                self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
@@ -403,7 +419,8 @@ def test_sub_agents_hand_off_and_error_land_as_designed(flavor: str) -> None:
 
 
 def test_interactions_mode_is_metered(flavor: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADK's ``Gemini(use_interactions_api=True)``, whole and streamed."""
+    """ADK's ``Gemini(use_interactions_api=True)``: whole, streamed, and on
+    the deferred tier, whose requests are background runs ADK polls."""
     root = str(uuid.uuid4())
     # A key for the client ADK builds, and nothing that sends it elsewhere.
     monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
@@ -422,10 +439,17 @@ def test_interactions_mode_is_metered(flavor: str, monkeypatch: pytest.MonkeyPat
         quiet=True,
     )
     from google.adk.agents.run_config import RunConfig, StreamingMode
+    from google.adk.models import interactions_utils
     from google.adk.models.google_llm import Gemini
     from google.adk.tools.agent_tool import AgentTool
 
-    modes = (StreamingMode.NONE, StreamingMode.SSE)
+    # ADK waits 5 s before its first poll.
+    monkeypatch.setattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS", 0)
+    modes = (
+        RunConfig(streaming_mode=StreamingMode.NONE),
+        RunConfig(streaming_mode=StreamingMode.SSE),
+        RunConfig(service_tier="deferred"),
+    )
     scripts = {
         "triage_agent": [("expert_agent", {"request": "why?"}), "so it is"] * len(modes),
         "expert_agent": ["because"] * len(modes),
@@ -438,25 +462,26 @@ def test_interactions_mode_is_metered(flavor: str, monkeypatch: pytest.MonkeyPat
 
         triage = agent("triage_agent", tools=[AgentTool(agent("expert_agent"))])
         for mode in modes:
-            events = asyncio.run(_run(triage, "why?", RunConfig(streaming_mode=mode)))
+            events = asyncio.run(_run(triage, "why?", mode))
             assert events[-1].content.parts[0].text == "so it is"
         sent = endpoint.interactions
     flightdeck_sensor.teardown()
     # Each run: the root's call to the expert, the expert's answer, and the
     # root's answer, which continues its first interaction.
-    assert len(sent) == 6
-    assert [bool(body.get("stream")) for body in sent[::3]] == [False, True]
-    assert ["previous_interaction_id" in body for body in sent] == [False, False, True] * 2
+    assert len(sent) == 9
+    assert [bool(body.get("stream")) for body in sent[::3]] == [False, True, False]
+    assert [bool(body.get("background")) for body in sent[::3]] == [False, False, True]
+    assert ["previous_interaction_id" in body for body in sent] == [False, False, True] * 3
 
     def landed() -> bool:
         rows = _sessions(flavor)
         return (
-            len(rows) >= 3
+            len(rows) >= 1 + len(modes)
             and all(r["ended"] for r in rows)
             and sum(e["event_type"] == "post_call" for e in _events(flavor)) >= len(sent)
         )
 
-    wait_until(landed, timeout=STORED_TIMEOUT_SECS, msg=f"{flavor}: 3 sessions and 6 calls")
+    wait_until(landed, timeout=STORED_TIMEOUT_SECS, msg=f"{flavor}: 4 sessions and 9 calls")
     children = [r for r in _sessions(flavor) if r["session_id"] != root]
     assert [(r["agent_role"], r["parent_session_id"]) for r in children] == [
         ("expert_agent", root)

@@ -7,7 +7,9 @@ for real. An interaction lands with its tokens (the ones Google names only
 in its total included), cost, status and tool calls; its content, as sent
 and received, is served by ``GET /v1/events/:id/content``, and 404 with
 capture off; an answer that took two requests is two calls; an agent's run
-is priced under the agent's id; a failed one has its ``llm_error``.
+is priced under the agent's id; a failed one has its ``llm_error``; a
+background run is one call, reported when its result is read, or by the
+session's end when nobody read it.
 """
 
 from __future__ import annotations
@@ -69,6 +71,11 @@ EXPECTED_COST = (338 * 0.25 + 800 * 0.025 + 151 * 1.5) / 1e6
 # that fails after the HTTP 200.
 LONG_INPUT = "a long answer, please"
 FAILING_INPUT = "fail after the 200"
+# A run's times: accepted, and finished 10 ms later, less than the test takes
+# to read it. The finished answer's own ``created`` is rewritten.
+ACCEPTED = "2026-12-25T10:00:00.000Z"
+FINISHED = "2026-12-25T10:00:00.010Z"
+RUN_MS = 10
 # How long an event takes to reach the database through the stack.
 LANDED_S = 20.0
 
@@ -99,6 +106,9 @@ def _interaction(body: dict[str, Any]) -> dict[str, Any]:
         "service_tier": "standard",
         **{name: body[name] for name in ("model", "agent") if name in body},
     }
+    if body.get("background"):
+        answer |= {"created": ACCEPTED, "updated": ACCEPTED, "status": "in_progress"}
+        del answer["steps"], answer["usage"]
     if body.get("input") == LONG_INPUT:
         answer |= {"status": "requires_continuation", "continuation_token": "token-1"}
     if body.get("input") == FAILING_INPUT:
@@ -127,6 +137,18 @@ class Gemini:
         self.sent: list[dict[str, Any]] = []
         self.answers: list[dict[str, Any]] = []
 
+    def finished(self, _request: httpx.Request) -> httpx.Response:
+        """The last run accepted, read once it has finished."""
+        times = {"created": FINISHED, "updated": FINISHED}
+        answer = self.answers[-1] | {"status": "completed", "steps": _steps({}), "usage": USAGE}
+        self.answers.append(answer | times)
+        return httpx.Response(200, json=self.answers[-1])
+
+    def cancelled(self, _request: httpx.Request) -> httpx.Response:
+        """As the Gemini API answers a cancel: no usage, times or tier."""
+        kept = {name: self.answers[-1][name] for name in ("id", "object", "model")}
+        return httpx.Response(200, json=kept | {"status": "cancelled"})
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         answer = _interaction(body)
@@ -146,6 +168,9 @@ def gemini() -> Iterator[Gemini]:
         router.post(
             url__regex=r"https://generativelanguage\.googleapis\.com/.*/interactions$"
         ).mock(side_effect=api)
+        run = r"https://generativelanguage\.googleapis\.com/.*/interactions/int_\w+"
+        router.get(url__regex=run + r"(\?.*)?$").mock(side_effect=api.finished)
+        router.post(url__regex=run + "/cancel$").mock(side_effect=api.cancelled)
         yield api
 
 
@@ -187,6 +212,15 @@ def _events(flavor: str, event_type: str, least: int = 1) -> list[dict[str, Any]
 
     wait_until(_landed, timeout=LANDED_S, msg=f"fewer than {least} {event_type} for {flavor}")
     return found
+
+
+def _landed_now(flavor: str, event_type: str) -> int:
+    rows = query_rows(
+        "SELECT id FROM events WHERE flavor = :'flavor' AND event_type = :'kind'",
+        flavor=flavor,
+        kind=event_type,
+    )
+    return len(rows)
 
 
 def _content(event_id: Any) -> dict[str, Any] | None:
@@ -332,3 +366,44 @@ def test_an_interaction_that_failed_has_its_error(gemini: Gemini, flavor: str) -
         "RESOURCE_EXHAUSTED",
         200,
     )
+
+
+def test_a_background_run_lands_once_when_its_result_is_read(gemini: Gemini, flavor: str) -> None:
+    client = _start(capture=True)
+    run = client.interactions.create(model=MODEL, input=PROMPT_MARKER, background=True)
+    assert run.status == "in_progress"
+    _events(flavor, "pre_call")
+    assert _landed_now(flavor, "post_call") == 0
+    for _ in range(2):
+        assert client.interactions.get(run.id).status == "completed"
+    flightdeck_sensor.teardown()
+    _events(flavor, "session_end")
+    (post_call,) = _events(flavor, "post_call")
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (1138, 151)
+    assert post_call["latency_ms"] == RUN_MS
+    assert post_call["payload"]["stop_reason"] == "completed"
+    assert _estimated_cost(flavor) == pytest.approx(EXPECTED_COST)
+    assert _landed_now(flavor, "pre_call") == 1
+    content = _content(post_call["id"])
+    assert content is not None
+    assert (content["input"], content["response"]) == (PROMPT_MARKER, gemini.answers[-1])
+
+
+def test_background_runs_nobody_read_land_at_the_session_s_end(gemini: Gemini, flavor: str) -> None:
+    client = _start(capture=False)
+    stopped = client.interactions.create(model=MODEL, input=PROMPT_MARKER, background=True)
+    assert client.interactions.cancel(stopped.id).status == "cancelled"
+    client.interactions.create(model=MODEL, input=PROMPT_MARKER, background=True)
+    flightdeck_sensor.teardown()
+    post_calls = _events(flavor, "post_call", least=2)
+    assert [p["payload"]["stop_reason"] for p in post_calls] == ["cancelled", "in_progress"]
+    estimate = len(PROMPT_MARKER) // 4
+    assert [(p["tokens_input"], p["tokens_output"]) for p in post_calls] == [(estimate, 0)] * 2
+    assert [p["latency_ms"] for p in post_calls] == [None, None]
+    assert [p["payload"]["service_tier"] for p in post_calls] == ["standard"] * 2
+    assert _content(post_calls[0]["id"]) is None
+    (session,) = query_rows(
+        "SELECT tokens_used, state FROM sessions WHERE flavor = :'flavor'", flavor=flavor
+    )
+    _events(flavor, "session_end")
+    assert session["tokens_used"] == 2 * estimate

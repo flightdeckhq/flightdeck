@@ -148,6 +148,12 @@ Every event carries `flavor=claude-code`, `agent_type=coding`, and `framework=cl
 
 Sub-agent tracking: `SubagentStart` / `SubagentStop` emit the sub-agent's own `session_start` / `session_end` (see the table above), linked to the outer session through `parent_session_id` and labelled with `agent_role`, and the sub-agent's interior hooks are emitted under that child session id. The child session id is derived from the outer Flightdeck session and Claude Code's `agent_id`, so a sub-agent keeps one child session however often it is resumed, until the outer session ends; resumed after a `claude --resume`, it is a new child of the new session. On the legacy `Task` tool path the parent's `tool_call` event additionally sets `is_subagent_call=true` and `parent_session_id=<current session id>` as an informational hint.
 
+## Under another coding agent
+
+Codex, GitHub Copilot CLI, Grok Build, Factory Droid and Cursor can load plugins made for Claude Code, and Grok Build picks up the ones Claude Code has installed. When one of them runs this plugin, the plugin does nothing: it sends no event, applies no policy and writes no file, because what those programs pass to a hook is not what Claude Code passes, and their runs would show up as Claude Code sessions with no tokens. Versions up to 0.11.0 do not have this check.
+
+The plugin recognises another program by its payload (Cursor, Grok Build) or by a second variable, `PLUGIN_ROOT` or `<NAME>_PLUGIN_ROOT`, that holds the same path as `CLAUDE_PLUGIN_ROOT`. VS Code's deprecated Local harness sets no such variable and is still recorded as Claude Code.
+
 ## MCP coverage
 
 The plugin sees MCP traffic as `mcp__<server>__<tool>` tool invocations on `PostToolUse` and `PostToolUseFailure`. These are routed to the dedicated `mcp_tool_call` event_type with `server_name`, `tool_name`, `transport`, `mcp_server`, `tool_use_id`, `arguments`, `result`, `duration_ms`, and (on failure) `error`. Server fingerprints (transport, command/args, env) are loaded from the project-local `.mcp.json` plus `~/.claude.json` and stamped on `session_start.context.mcp_servers`.
@@ -287,6 +293,14 @@ LLM calls made while the server was unreachable are recovered: each call's `post
 
 A line `N transcript turn(s) older than this session were not sent` means the transcript holds calls from before the current session began that the plugin has no record of sending, typically after its state directory was lost (a reboot in the `$TMPDIR` fallback) or for a conversation copied from another machine. They belong to an earlier session and are not reported under this one.
 
+### `says another program runs this plugin; nothing is recorded`
+
+```
+flightdeck: MY_PLUGIN_ROOT says another program runs this plugin; nothing is recorded
+```
+
+Every hook writes this line to Claude Code's debug log when a variable the plugin does not know, named `<NAME>_PLUGIN_ROOT`, holds the plugin's own path (see *Under another coding agent*). If you exported it yourself, for example to run `claude --plugin-dir "$MY_PLUGIN_ROOT"`, give it another name or unset it for that run.
+
 ### Prompts aren't being captured
 
 Check `FLIGHTDECK_CAPTURE_PROMPTS`. If it's `false` or `0` or `off`, prompt content is stripped even though events still ship. The dashboard Prompts tab shows "Prompt capture is not enabled for this deployment" in that case. Set the var to `true` (or unset it) and start a new Claude Code session; old sessions won't retroactively grow content.
@@ -375,20 +389,9 @@ cd plugin
 node --test tests/*.test.mjs
 ```
 
-Or via the top-level Makefile: `make test-plugin`. The suite covers the uuid5 helper (Python-canonical vectors), the session-identity resolution chain, the end-to-end hook flow against an in-process capture server, and replays of hook payloads recorded from real Claude Code sessions in which every emitted event is checked against the ingestion validator's rules -- a stub server accepts anything, so without that check a payload the real API rejects with 400 would pass the suite while the plugin fails open and drops it. The newest recording (`tests/fixtures/claude-code-2.1.316/`) also carries the sessions' transcripts, so the replay checks each model call's tokens against the transcript: a Bash call that needs permission, an MCP tool call, a sub-agent and a slash command.
+Or via the top-level Makefile: `make test-plugin`. The suite covers the uuid5 helper (Python-canonical vectors), the session-identity resolution chain, the end-to-end hook flow against an in-process capture server, and replays of hook payloads recorded from real Claude Code sessions in which every emitted event is checked against the ingestion validator's rules -- a stub server accepts anything, so without that check a payload the real API rejects with 400 would pass the suite while the plugin fails open and drops it. The recordings of 2.1.316 and 2.1.358 (`tests/fixtures/claude-code-<version>/`) also carry the sessions' transcripts, so the replay checks each model call's tokens against the transcript: a Bash call that needs permission, an MCP tool call, a sub-agent and a slash command, and on 2.1.358 also interrupts, a command moved to the background, an added directory, an attached image, a model id with a context-window tag, a sub-agent's hand-back and a compaction.
 
-**Recording a new Claude Code version.** `tests/tools/hook-recorder/` is a plugin that writes every hook payload it receives to a file, and `record-scenarios.mjs` runs the scenarios above through a real `claude -p` with only that plugin loaded, then writes `tests/fixtures/claude-code-<version>/` with machine paths scrubbed (only the Claude Code variables the plugin reads are kept from each hook's environment). It makes real model calls, so run it by hand:
-
-```bash
-env -u ANTHROPIC_API_KEY FD_RECORD_PYTHON=/path/to/python-with-mcp \
-  node plugin/tests/tools/hook-recorder/record-scenarios.mjs
-```
-
-**Live suite.** `tests/live_claude.test.mjs` loads the plugin into a real `claude -p` run against a capture server that applies the ingestion validator's rules, and checks the session, its model calls (with tokens) and its tool call. It is skipped unless asked for, since it calls the model:
-
-```bash
-FLIGHTDECK_LIVE_CLAUDE=1 node --test plugin/tests/live_claude.test.mjs
-```
+**A new Claude Code version.** [`tests/tools/README.md`](tests/tools/README.md) has the steps: compare the hook types, record the fixtures, and run the live suite (`tests/live_claude.test.mjs`), which loads the plugin into real `claude -p` runs against a capture server that applies the ingestion validator's rules. The last two make real model calls, and run on a copy of Claude Code that cannot reach your own setup. The live suite is skipped unless asked for.
 
 ## Updating
 

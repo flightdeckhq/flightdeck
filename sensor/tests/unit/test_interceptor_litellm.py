@@ -565,17 +565,18 @@ def _litellm_async_http_handler(transport: _LitellmHttpTransport) -> AsyncHTTPHa
 def _litellm_responses_unavailable() -> str | None:
     """Why ``litellm.responses`` cannot run in this environment, or None.
 
-    Recent litellm releases import their MCP gateway handler inside
+    Some litellm releases import their MCP gateway handler inside
     ``responses()``, and that handler needs a type that only mcp 2.x
     ships. Where mcp 1.x is installed (the framework lane, held there by
-    CrewAI and langchain-mcp-adapters), every ``responses()`` call fails
-    inside litellm before any patch is reached; the sensor has nothing
-    to report and the routing below cannot be observed."""
-    import importlib
+    CrewAI and langchain-mcp-adapters), every ``responses()`` call then
+    fails inside litellm before any patch is reached; the sensor has
+    nothing to report and the routing below cannot be observed. Other
+    releases (1.113.2) import it only for a call that names MCP tools. So
+    a call is made, which litellm answers itself (``mock_response``)."""
     import importlib.metadata
 
     try:
-        importlib.import_module("litellm.responses.mcp.litellm_proxy_mcp_handler")
+        litellm.responses(model="gpt-4o-mini", input="hi", mock_response="hi")
     except ModuleNotFoundError:
         return None
     except ImportError as exc:

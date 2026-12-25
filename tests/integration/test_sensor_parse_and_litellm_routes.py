@@ -34,6 +34,7 @@ import openai
 import pydantic
 import pytest
 import respx
+from litellm.responses.streaming_iterator import SyncResponsesAPIStreamingIterator
 
 import flightdeck_sensor
 
@@ -313,10 +314,10 @@ def test_litellm_responses_stream_left_early_stores_the_in_progress_response(
         for event in stream:
             if event.type == "response.output_text.delta":
                 break
-        # litellm's Responses streams have no close(), with the sensor as
-        # without it: the caller leaves the stream, and the session's end
-        # settles it.
-        assert not hasattr(stream, "close")
+        # The stream has close() where litellm's own has it (from 1.113).
+        # Either way the caller just leaves the stream here, and the
+        # session's end settles it.
+        assert hasattr(stream, "close") is hasattr(SyncResponsesAPIStreamingIterator, "close")
         post_call = _teardown_and_expect_one(flavor, "post_call")
     assert post_call["payload"]["streaming"]["final_outcome"] == "aborted"
     assert post_call["has_content"] is capture

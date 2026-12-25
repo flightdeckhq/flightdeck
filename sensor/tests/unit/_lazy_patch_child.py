@@ -22,8 +22,11 @@ report line:
   connect to (every such attempt is refused);
 - ``network_at_patch``: those it tried before <sdk> was used (through
   the imports, ``init()`` and ``patch()``);
-- ``price_fetch_at_patch``: whether anything tried to reach litellm's
-  price list before <sdk> was imported.
+- ``price_fetch_at_patch``: whether anything had fetched litellm's price
+  list from the capture server before <sdk> was imported;
+- ``price_fetch``: whether anything had by the end (when litellm is told
+  to fetch it, the child waits for the fetch, which litellm 1.113 makes
+  in the background).
 
 <sdk> ``none`` imports nothing after ``patch()``.
 """
@@ -34,10 +37,14 @@ import asyncio
 import importlib
 import json
 import logging
+import os
 import sys
+import time
+import urllib.request
 from typing import TypedDict
 
 from tests.network_guard import install_in_child
+from tests.unit._child_process import GETS_PATH, PRICE_LIST_PATH
 
 # Every SDK patch() can patch, by the module whose import triggers it.
 PATCHABLE = (
@@ -54,8 +61,9 @@ PATCHABLE = (
     "google.genai.models",
     "google.adk.runners",
 )
-# The host litellm downloads its price list from when it is imported.
-LITELLM_PRICE_LIST_HOST = "raw.githubusercontent.com"
+# Bound for the wait for litellm's price-list fetch, and its polling step.
+PRICE_FETCH_WAIT_SECS = 20.0
+PRICE_FETCH_POLL_SECS = 0.02
 
 network: list[str] = []
 
@@ -84,6 +92,18 @@ def _record_network(_kind: str, host: object) -> None:
     """The network guard's recorder: a child must only ever reach the
     capture server, and every host it tried is reported."""
     network.append(str(host))
+
+
+def _price_list_fetched(server: str) -> bool:
+    with urllib.request.urlopen(f"{server}{GETS_PATH}") as response:
+        return PRICE_LIST_PATH in json.load(response)
+
+
+def _price_list_fetched_in_time(server: str) -> bool:
+    deadline = time.monotonic() + PRICE_FETCH_WAIT_SECS
+    while not (fetched := _price_list_fetched(server)) and time.monotonic() < deadline:
+        time.sleep(PRICE_FETCH_POLL_SECS)
+    return fetched
 
 
 def _loaded() -> list[str]:
@@ -299,7 +319,7 @@ def main() -> None:
     flightdeck_sensor.patch(quiet=True)
     loaded_after_patch = _loaded()
     network_at_patch = list(network)
-    price_fetch_at_patch = LITELLM_PRICE_LIST_HOST in network
+    price_fetch_at_patch = _price_list_fetched(server)
 
     patched = False
     if sdk != "none":
@@ -311,6 +331,8 @@ def main() -> None:
             target = next(t for t in flightdeck_sensor._SDK_TARGETS if t.module == sdk)
             importlib.import_module(target.interceptor_module)
         patched = _tool_call(server) if order == "tool_call" else _use(sdk, server)
+    told_to_fetch = "LITELLM_MODEL_COST_MAP_URL" in os.environ
+    price_fetch = (_price_list_fetched_in_time if told_to_fetch else _price_list_fetched)(server)
     session = flightdeck_sensor._session
     assert session is not None
     session_id = session.config.session_id
@@ -324,6 +346,7 @@ def main() -> None:
         "network": network,
         "network_at_patch": network_at_patch,
         "price_fetch_at_patch": price_fetch_at_patch,
+        "price_fetch": price_fetch,
     }
     print(json.dumps(report), flush=True)
 

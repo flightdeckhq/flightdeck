@@ -504,6 +504,15 @@ def mcp_server_params(module: str) -> Any:
 # ---------------------------------------------------------------------
 
 
+# The Claude Sonnet model the scripts call: the MCP policy agents (23, 24),
+# the gateway route (15) and the two degrade demos, which start on it and
+# are moved to Haiku. Named once, because a retired id is answered 404:
+# Anthropic lists retirement dates at
+# https://platform.claude.com/docs/en/about-claude/model-deprecations
+# (this one: not before 2027-09-28). The pricing catalogue has it, so the
+# calls are priced.
+ANTHROPIC_SONNET_MODEL = "claude-sonnet-5-5"
+
 # The newest llama-index-llms-anthropic release known to fail on current
 # anthropic SDKs whatever the model: releases through 0.12.3 send
 # ``temperature``, which anthropic 1.x's Messages.create rejects, and

@@ -112,7 +112,7 @@ def test_the_caller_s_instructions_and_repository_are_out_of_reach(
         (made.root / "AGENTS.md").write_text("beside the project\n")
         assert made.run(["codex"], timeout=TIMEOUT_SECS).stdout == "the run's\n"
         ask = ["git", "rev-parse", "--show-toplevel"]
-        for cwd in (made.work, below, made.home):
+        for cwd in (made.work, below, made.home, made.root):
             asked = made.run(ask, timeout=TIMEOUT_SECS, cwd=cwd)
             assert (asked.returncode, asked.stdout) == (128, "")
         # A run that needs a repository of its own can still make one.

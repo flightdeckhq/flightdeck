@@ -249,8 +249,9 @@ class Sandbox:
             "LOCALAPPDATA": str(self.home / "AppData" / "Local"),
             "TMPDIR": str(temp),
             "PATH": os.pathsep.join([str(self.bin), *SYSTEM_PATH]),
-            # git passes over an empty .git and goes on upwards.
-            "GIT_CEILING_DIRECTORIES": str(self.root),
+            # git passes over an empty .git and goes on upwards. It ignores a
+            # ceiling that is the folder it starts in, so this is one above.
+            "GIT_CEILING_DIRECTORIES": str(self.root.parent),
             "LANG": "C.UTF-8",
             # Local times in a recording tell where it was made.
             "TZ": "UTC",

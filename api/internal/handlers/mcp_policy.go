@@ -212,7 +212,7 @@ func GetMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // CreateMCPPolicyHandler handles POST /v1/mcp-policies/{flavor}.
 //
 // @Summary      Create flavor MCP protection policy
-// @Description  Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.
+// @Description  Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json
@@ -264,7 +264,7 @@ func CreateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // UpdateGlobalMCPPolicyHandler handles PUT /v1/mcp-policies/global.
 //
 // @Summary      Update global MCP protection policy
-// @Description  Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.
+// @Description  Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json
@@ -309,7 +309,7 @@ func UpdateGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // UpdateMCPPolicyHandler handles PUT /v1/mcp-policies/{flavor}.
 //
 // @Summary      Update flavor MCP protection policy
-// @Description  Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.
+// @Description  Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json

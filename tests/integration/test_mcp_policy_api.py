@@ -245,6 +245,17 @@ def test_entry_addresses_are_stored_read_back_and_resolved() -> None:
             "https://${MCP_HOST:-mcp.example.com}/mcp",
             "https://${MCP_HOST}/mcp",
         ),
+        # The spelling is the entry's own shown form.
+        (
+            "${API_BASE_URL:-https://api.example.com}/mcp?key=1",
+            "${API_BASE_URL:-https://api.example.com}/mcp",
+            "${API_BASE_URL}/mcp",
+        ),
+        (
+            "https://h.example.com/a/%%32e%%32e/mcp",
+            "https://h.example.com/a/%252e%252e/mcp",
+            "https://h.example.com/a/%%32e%%32e/mcp",
+        ),
         (
             "https://Enc.example.com:443/a%20b/%6dcp",
             "https://enc.example.com/a%20b/mcp",

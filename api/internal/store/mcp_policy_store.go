@@ -368,8 +368,9 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 	}
 
 	unreadable := mcpidentity.IsUnreadable(shownForm)
+	server := shownAsEntry(shownForm)
 	applies := func(e MCPPolicyEntry) bool {
-		return mcpidentity.ShownForm(e.ServerURLCanonical, mcpidentity.KindEntry, e.ServerName) == shownForm
+		return shownAsEntry(mcpidentity.ShownForm(e.ServerURLCanonical, mcpidentity.KindEntry, e.ServerName)) == server
 	}
 	if unreadable {
 		// Nobody can say which server this is, so it may be any server a
@@ -398,6 +399,14 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 		}
 	}
 	return strictest, nil
+}
+
+// shownAsEntry reads a shown form once more, as an entry. The shown form of
+// ${BASE:-https://h.example}/mcp has lost the default that made it a URL, so
+// a caller that sends it back asks about the command stdio://${BASE}/mcp.
+// Reading both sides again makes an entry match its own shown form.
+func shownAsEntry(shownForm string) string {
+	return mcpidentity.ShownForm(shownForm, mcpidentity.KindEntry, "")
 }
 
 // strictestEntry is the result of the strictest of a policy's entries that

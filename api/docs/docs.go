@@ -1313,7 +1313,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.",
+                "description": "Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1444,7 +1444,7 @@ const docTemplate = `{
         },
         "/v1/mcp-policies/resolve": {
             "get": {
-                "description": "Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the server's address alone (the server name is display metadata); when a scope holds several entries for one address the most restrictive wins. The address is read by the identity algorithm the sensor and the plugin use; ${VAR} references are never expanded, and an entry with a reference matches a query with the same one. A URL that cannot be read for certain matches no entry: it gets the strictest of the mode default and what the policies' URL entries decide, allow entries counting for nothing.",
+                "description": "Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the server's address alone (the server name is display metadata); when a scope holds several entries for one address the most restrictive wins. The address is read by the identity algorithm the sensor and the plugin use; ${VAR} references are never expanded, and an entry with a reference matches a query with the same one, whether or not either gives the reference a default (${BASE}/mcp also matches the entry ${BASE:-https://h.example}/mcp). A URL that cannot be read for certain matches no entry: it gets the strictest of the mode default and what the policies' URL entries decide, allow entries counting for nothing.",
                 "produces": [
                     "application/json"
                 ],
@@ -1583,7 +1583,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.",
+                "description": "Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1646,7 +1646,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.",
+                "description": "Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
                 "consumes": [
                     "application/json"
                 ],

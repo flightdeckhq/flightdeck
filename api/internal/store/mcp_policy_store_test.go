@@ -634,6 +634,8 @@ func TestResolveMCPPolicyComparesShownForms(t *testing.T) {
 			policyEntry("https://old.example.com/a b/mcp", "deny", ""),
 			policyEntry("stdio://wss://ws.example.com/mcp?x=1", "deny", ""),
 			policyEntry("named://claude.ai/My Docs", "deny", ""),
+			policyEntry("${API_BASE_URL:-https://api.example.com}/mcp", "deny", ""),
+			policyEntry("${TOOLS}/server", "deny", ""),
 		}, nil); err != nil {
 			t.Fatalf("create flavor: %v", err)
 		}
@@ -642,9 +644,16 @@ func TestResolveMCPPolicyComparesShownForms(t *testing.T) {
 			"https://old.example.com/a%20b/mcp": "flavor_entry",
 			"wss://ws.example.com/mcp":          "flavor_entry",
 			"named://claude.ai/My Docs":         "flavor_entry",
-			"https://${OTHER_HOST}/mcp":         "mode_default",
-			"https://mcp.example.com/mcp":       "mode_default",
-			"named://claude.ai/my docs":         "mode_default",
+			// The entry's own shown form, and what a caller that does not
+			// know it for a URL makes of it.
+			"${API_BASE_URL}/mcp":         "flavor_entry",
+			"stdio://${API_BASE_URL}/mcp": "flavor_entry",
+			// The other way round: only the query had a URL as its default.
+			"${TOOLS}/server":             "flavor_entry",
+			"stdio://${API_BASE_URL}/sse": "mode_default",
+			"https://${OTHER_HOST}/mcp":   "mode_default",
+			"https://mcp.example.com/mcp": "mode_default",
+			"named://claude.ai/my docs":   "mode_default",
 		} {
 			r, err := store.ResolveMCPPolicy(ctx, flavor, shown, "fp")
 			if err != nil {

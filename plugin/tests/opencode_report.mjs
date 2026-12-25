@@ -25,17 +25,15 @@ export function reportServer() {
 /**
  * A recording about to be played to an installed plugin that reports to
  * `server`. The clock is the recording's. `recording` is a name, or one that
- * `load` returned and the test changed; `asked` replaces what OpenCode
- * answers a session.get with.
+ * `load` returned and the test changed; `given` changes the ctx the plugin
+ * gets.
  */
-export async function reporting(t, server, recording, { saved = {}, asked } = {}) {
+export async function reporting(t, server, recording, { saved = {}, given = (ctx) => ctx } = {}) {
   const box = opencodeHome(t);
   const save = (settings = {}) => box.save({ server: server.url, ...saved, ...settings });
   save();
   const installed = await box.load();
-  const plugin = asked
-    ? { ...installed, setup: (ctx) => installed.setup({ ...ctx, session: { ...ctx.session, get: asked } }) }
-    : installed;
+  const plugin = { ...installed, setup: (ctx) => installed.setup(ctx.session ? given(ctx) : ctx) };
   const replay = new Replay(typeof recording === "string" ? load(recording) : recording, plugin);
   t.mock.method(Date, "now", () => replay.now);
   // What the last instance left for a next one is not the next test's.

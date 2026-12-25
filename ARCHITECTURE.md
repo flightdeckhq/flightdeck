@@ -4702,9 +4702,11 @@ when the server may have closed it. A `session_start` re-opens a closed
 session; without one, the tokens of later calls would not count. Its
 `context` has `telemetry=plugin`, `opencode_version`, the same version in
 `frameworks` (`opencode/2.6.7`), `entrypoint` (OpenCode's name for the
-program: `cli`), the folder as `working_dir` and
-its Git commit, branch and repository. It says nothing of
-`supports_directives`, so the default of the client type, `false`, holds.
+program: `cli`), the folder as `working_dir` and its Git commit, branch and
+repository. It says nothing of `supports_directives`, so the default of the
+client type, `false`, holds. A session whose run began while there were no
+settings is seen again with its next hook, and what it used until then is
+not reported.
 
 **End.** `session_end` has `close_reason=normal_exit` and an `end_reason`:
 `deleted` or `archived` when OpenCode says so, `unloaded` when OpenCode
@@ -4759,10 +4761,10 @@ moves first. So the tokens reported equal OpenCode's own total. An event of
 a step the plugin did not see begin is passed over and counted this way.
 
 **A call's other fields.** `latency_ms` runs from the request to the end of
-the stream, `streaming.ttft_ms` to its first token (OpenCode 2.0
-reports none, and a completed call then has no `streaming`). `effort` is the model's
-variant unless it is `default`. `provider` is OpenCode's provider id where it
-names a vendor, else left to the server's rule for model ids; `platform` is
+the stream, `streaming.ttft_ms` to its first token (OpenCode 2.0 reports
+none, and a completed call then has no `streaming`). `effort` is the
+model's variant unless it is `default`. `provider` is OpenCode's provider id
+where it names a vendor, else left to the server's rule for model ids; `platform` is
 the provider id, with `amazon-bedrock` as `bedrock`, `google-vertex` as
 `vertex` and `google` as `gemini-api`. `billing_mode` is the saved one, else
 `subscription` for GitHub Copilot, the Claude Agent provider, and an OAuth

@@ -260,13 +260,24 @@ describe("OpenCode", () => {
 
 describe("closing", () => {
   it("does not wait for an answer OpenCode never gives", async (t) => {
-    const { replay } = await reporting(t, server, "2.6.7/prompt", { asked: () => new Promise(() => {}) });
+    const given = (ctx) => ({ ...ctx, session: { ...ctx.session, get: () => new Promise(() => {}) } });
+    const { replay } = await reporting(t, server, "2.6.7/prompt", { given });
     await replay.until("hook session.prompt");
     replay.recording.records = replay.recording.records.filter((r) => r.n < 5 || r.kind === "cleanup");
     const began = performance.now();
     await replay.run();
     const took = performance.now() - began;
     assert.ok(took >= SETTLE_LIMIT_MS - 50 && took < CLOSE_LIMIT_MS, `${took} ms`);
+  });
+
+  it("ends the subscription to OpenCode's events", async (t) => {
+    const signals = [];
+    const subscribe = (ctx) => (options) => {
+      signals.push(options.signal);
+      return ctx.event.subscribe(options);
+    };
+    await report(t, server, "2.6.7/prompt", { given: (ctx) => ({ ...ctx, event: { subscribe: subscribe(ctx) } }) });
+    assert.deepEqual(signals.map(({ aborted }) => aborted), [true]);
   });
 
   it("does not hold on to a session whose settings are gone", async (t) => {
@@ -285,7 +296,36 @@ describe("closing", () => {
   });
 });
 
+describe("a run that began while nobody listened", () => {
+  it("is not reported in part, nor its tokens later", async (t) => {
+    const { box, replay, save, sent } = await reporting(t, server, twice("2.6.7/prompt", 60_000));
+    await replay.until("event session.execution.succeeded");
+    await until(() => ofType(sent(), "post_call").length === 2, "the calls");
+    box.forget();
+    const before = sent().length;
+    await replay.until("event session.step.started");
+    save();
+    await replay.run();
+    assert.deepEqual(types(sent().slice(before)), []);
+    assert.equal(box.log(), "");
+  });
+});
+
 describe("another server", () => {
+  it("gets no end of a session it never had", async (t) => {
+    const other = await startFaultyServer();
+    t.after(() => {
+      other.server.closeAllConnections();
+      other.server.close();
+    });
+    const { replay, save, sent } = await reporting(t, server, "2.6.7/prompt");
+    await replay.until("event session.execution.succeeded");
+    await until(() => ofType(sent(), "post_call").length === 2, "the calls");
+    save({ server: `http://127.0.0.1:${other.port}` });
+    await replay.run();
+    assert.deepEqual(other.attempts(), []);
+  });
+
   it("gets a start of its own with the session's next activity, and only what comes after", async (t) => {
     const other = await startFaultyServer();
     t.after(() => {

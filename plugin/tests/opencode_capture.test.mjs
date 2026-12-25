@@ -141,4 +141,26 @@ describe("capture turned off in the middle of a run", () => {
     // The first of them was on its way already.
     assert.deepEqual(found(after.slice(1)), []);
   });
+
+  it("nothing of a step that ran while it was off, though it is on again at its end", async (t) => {
+    const { replay, save, sent } = await reporting(t, server, marked("2.6.7/prompt"));
+    await replay.until("event session.step.started");
+    save({ capture_prompts: false });
+    await replay.until("event session.step.first-token");
+    save();
+    await replay.run();
+    const call = ofType(sent(), "post_call").at(-1);
+    assert.deepEqual([call.tokens_total, call.content], [107, null]);
+  });
+
+  it("nothing is left for the next instance of an answer that had begun", async (t) => {
+    const { replay, save } = await reporting(t, server, marked("2.6.7/reload-in-answer"));
+    await replay.until("event session.text.started");
+    save({ capture_prompts: false });
+    await replay.until("cleanup end");
+    const left = globalThis[Symbol.for("flightdeck.opencode")];
+    assert.equal(Object.keys(left).length, 1);
+    assert.deepEqual(found(left), []);
+    await replay.run();
+  });
 });

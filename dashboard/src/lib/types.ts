@@ -90,8 +90,9 @@ export interface LLMErrorPayload {
  *  field is omitted on non-streaming calls to keep the wire shape
  *  identical to the legacy behaviour. Only ``ttft_ms`` is always sent:
  *  a Claude Code session reported over OTLP sends ``ttft_ms`` and
- *  ``final_outcome`` alone, since Claude Code reports neither chunk
- *  counts nor gaps, so every other field may be absent. */
+ *  ``final_outcome`` (and ``abort_reason`` on an aborted call), since
+ *  Claude Code reports neither chunk counts nor gaps, so every other
+ *  field may be absent. */
 export interface StreamingMetrics {
   ttft_ms: number | null;
   chunk_count?: number;

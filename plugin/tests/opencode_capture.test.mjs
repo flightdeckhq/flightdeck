@@ -153,6 +153,22 @@ describe("capture turned off in the middle of a run", () => {
     assert.deepEqual([call.tokens_total, call.content], [107, null]);
   });
 
+  it("nothing a hook showed while it was off, though it is on again when the step begins", async (t) => {
+    const recording = marked("2.6.7/prompt");
+    const context = recording.records.find((r) => r.name === "session.context");
+    // Asked about once the plugin has taken the hook in, which nothing else shows.
+    context.data.event.model.providerID = "other";
+    const { replay, save, sent } = await reporting(t, server, recording);
+    await replay.until("event session.inbox.delivered");
+    save({ capture_prompts: false });
+    await replay.until("hook session.context");
+    await until(() => replay.calls.some(({ input }) => input === "other"), "the hook");
+    save();
+    await replay.run();
+    assert.equal(found(sent()).includes("system"), false);
+    assert.equal(ofType(sent(), "post_call").at(-1).tokens_total, 107);
+  });
+
   it("nothing is left for the next instance of an answer that had begun", async (t) => {
     const { replay, save } = await reporting(t, server, marked("2.6.7/reload-in-answer"));
     await replay.until("event session.text.started");

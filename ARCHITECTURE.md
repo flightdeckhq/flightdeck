@@ -4699,14 +4699,15 @@ it. An event of a session no hook has fired for is passed over.
 
 **Start.** The first thing an instance sees of a session sends its
 `session_start`, and so does the next thing after its `session_end`, after
-a change of server, and a new run after 30 minutes without an event, by
-when the server may have closed it. A `session_start` re-opens a closed
-session; without one, the tokens of later calls would not count. Its
-`context` has `telemetry=plugin`, `opencode_version`, the same version in
+a change of server, and after 30 minutes in which the plugin sent nothing of
+it, whatever comes first then: the server may have closed it by now. A
+`session_start` re-opens a closed session; without one, the tokens of later
+calls would not count. Its `context` has `telemetry=plugin`, `opencode_version`, the same version in
 `frameworks` (`opencode/2.6.7`), `entrypoint` (OpenCode's name for the
 program: `cli`), the folder as `working_dir` and its Git commit, branch and
-repository. It says nothing of `supports_directives`, so the default of the
-client type, `false`, holds. A session whose run began while there were no
+repository. After a move these are the new folder's. It says nothing of
+`supports_directives`, so the default of the client type, `false`, holds. A
+session whose run began while there were no
 settings is seen again with its next hook, and what it used until then is
 not reported.
 
@@ -4734,7 +4735,7 @@ began. The queue takes the field off the three types that never carry it
 | `session.step.failed`, any other error | `llm_error`, `terminal` true, with the tokens OpenCode gives, as `partial_tokens_*` |
 | `session.retry.scheduled` | `llm_error`, `terminal` false, with `retry_attempt` |
 | `session.execution.failed`, when no failed step of the run was reported | `llm_error`, `terminal` true: a model that does not exist ends a run before its first step |
-| `session.compaction.ended`, `.failed` with tokens | `post_call`, `query_source` `compaction`, no content |
+| `session.compaction.ended`, `.failed` with tokens | `post_call`, `query_source` `compaction`, no content; nothing for tokens that are reported already (below) |
 | `session.usage.updated`, the part nothing above explains | `post_call` (below) |
 | `session.tool.success`, `.failed` | `tool_call`; `is_subagent_call` for the tool `subagent` |
 | `session.model.selected`, `session.moved` | `session_signal` `model_switched`, `cwd_changed` |
@@ -4754,13 +4755,21 @@ event of its own, but its tokens are in the session's running total, which
 every `session.usage.updated` carries. The plugin keeps the total of what it
 has reported, from the session's own total when it first sees the session,
 and reports a difference as a `post_call` without content or times. Its
-model and `query_source` (`title`, or `generate` for a plugin's own call)
-are those of the last hook for such a call. With no such hook, the
+model and `query_source` (`title`, `compaction`, or `generate` for a
+plugin's own call) are those of the last hook for such a call. With no such hook, the
 difference is what the plugin missed while it was reloaded, and is counted
 under the session's model. A total that went down is taken as the new base.
 While a compaction runs, the difference waits for its end, because the total
 moves first. So the tokens reported equal OpenCode's own total. An event of
 a step the plugin did not see begin is passed over and counted this way.
+
+**Compactions made in the background.** By default OpenCode writes the
+summary ahead of time, when the context is nearly full, and compacts with it
+later. Its total moves when the summary is written, and
+`session.compaction.ended` names the same tokens again. The plugin reports
+the call when the total moves, as a difference with `query_source`
+`compaction`, and of a compaction that ends only what the total has moved
+beyond what is reported. A summary OpenCode never uses is counted too.
 
 **A call's other fields.** `latency_ms` runs from the request to the end of
 the stream, `streaming.ttft_ms` to its first token (OpenCode 2.0 reports

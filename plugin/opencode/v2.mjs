@@ -145,7 +145,7 @@ export class Reporter {
     const texts = settings.last?.capturePrompts && Array.isArray(system) ? system.map(({ type, text }) => ({ type, text })) : null;
     const note = { model: model && { ...model }, system: texts };
     const at = Date.now();
-    void this.#later(name, () => this.#hook(id, name, note, { unique: messageID ?? `${name}/${at}`, at, newRun: name === "prompt" }));
+    void this.#later(name, () => this.#hook(id, name, note, { unique: messageID ?? `${name}/${at}`, at }));
   }
 
   /**
@@ -175,7 +175,8 @@ export class Reporter {
     const known = await this.#known(id);
     if (!known) return;
     const { run, settings } = known;
-    takeHook(run, name, note);
+    // The note was taken under the settings of the last look.
+    takeHook(run, name, settings.capturePrompts ? note : { ...note, system: null });
     const provider = note.model?.providerID;
     if (provider && !(provider in run.oauth)) {
       const connection = await answerTo(() => this.#ctx.integration.connection.active(provider));
@@ -196,7 +197,7 @@ export class Reporter {
         if (!this.#instance.queue.started(sessionIdOf(id))) continue;
       } else {
         // A millisecond before the event, so that a list by time has it first.
-        await this.#ensureStarted(run, settings, { unique: event.id, at: report.at - 1, newRun: false });
+        await this.#ensureStarted(run, settings, { unique: event.id, at: report.at - 1 });
       }
       run.lastAt = report.at;
       this.#instance.push({ event: { ...baseEvent(run, settings, report), ...fields }, content, toolInput });
@@ -205,8 +206,8 @@ export class Reporter {
   }
 
   /** Send a session_start when the server needs one before `unique`. */
-  async #ensureStarted(run, settings, { unique, at, newRun }) {
-    const lost = newRun && run.lastAt !== null && at - run.lastAt > LOST_AFTER_MS;
+  async #ensureStarted(run, settings, { unique, at }) {
+    const lost = run.lastAt !== null && at - run.lastAt > LOST_AFTER_MS;
     if (this.#instance.queue.started(sessionIdOf(run.id)) && !lost) return;
     run.git ??= await gitFields(run.folder);
     run.started = unique;

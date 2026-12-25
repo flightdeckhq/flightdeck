@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { billingMode, errorTypeOf, messageOf } from "../opencode/payloads.mjs";
-import { newRun, take } from "../opencode/runs.mjs";
+import { newRun, take, takeHook } from "../opencode/runs.mjs";
 import { load, recordings } from "./opencode_replay.mjs";
 import { bySession, ofType, report, reportServer } from "./opencode_report.mjs";
 
@@ -169,6 +169,15 @@ describe("a model call", () => {
     const sources = ofType(events, "post_call").map((call) => call.provider_metadata.query_source);
     assert.deepEqual(sources, ["title", undefined, "compaction"]);
   });
+
+  it("of a compaction made in the background is reported when it is made, and not again when it is used", async (t) => {
+    const name = "2.6.7/background-compaction";
+    const { events } = await report(t, server, name);
+    const calls = ofType(events, "post_call").map((e) => [e.provider_metadata.query_source, e.tokens_total]);
+    assert.deepEqual(calls, [["title", 107], [undefined, 45_107], ["compaction", 107], [undefined, 107]]);
+    const prompts = recorded(name, "session.inbox.enqueued").map(({ inboxID }) => inboxID);
+    assert.equal(ofType(events, "post_call")[2].turn_id, prompts[0], "the turn it was made in");
+  });
 });
 
 describe("the tokens OpenCode does not announce", () => {
@@ -197,6 +206,37 @@ describe("the tokens OpenCode does not announce", () => {
     seen(run, "session.compaction.started");
     seen(run, "session.usage.updated", usage(160));
     assert.deepEqual(tokens(seen(run, "session.compaction.failed")), [[10, undefined]], "a failed one without tokens");
+  });
+
+  it("of a compaction made in the background are counted once", () => {
+    const run = begun();
+    takeHook(run, "compaction", { model: { id: "c", providerID: "p" }, system: null });
+    const ahead = seen(run, "session.usage.updated", usage(500, 4));
+    assert.deepEqual(tokens(ahead), [[400, "compaction"]]);
+    assert.deepEqual([ahead[0].fields.model, ahead[0].fields.cost_reported], ["c", 4]);
+    seen(run, "session.compaction.started");
+    assert.deepEqual(seen(run, "session.compaction.ended", usage(400, 4)), []);
+    assert.deepEqual(tokens(seen(run, "session.usage.updated", usage(550, 5))), [[50, undefined]]);
+    assert.equal(run.totals.input, 550);
+  });
+
+  it("of a compaction made partly in the background are counted once", () => {
+    const run = begun();
+    assert.deepEqual(tokens(seen(run, "session.usage.updated", usage(400))), [[300, undefined]]);
+    seen(run, "session.compaction.started");
+    seen(run, "session.usage.updated", usage(500));
+    assert.deepEqual(tokens(seen(run, "session.compaction.ended", usage(400))), [[100, "compaction"]]);
+  });
+
+  it("are not called a compaction's when the compaction is over", () => {
+    const run = begun();
+    for (const [type, data] of [["ended", usage(40)], ["failed", {}]]) {
+      takeHook(run, "compaction", { model: { id: "c", providerID: "p" }, system: null });
+      seen(run, "session.compaction.started");
+      seen(run, `session.compaction.${type}`, data);
+      const { input } = run.totals;
+      assert.deepEqual(tokens(seen(run, "session.usage.updated", usage(input + 60))), [[60, undefined]], type);
+    }
   });
 
   it("hold what a step or a compaction used that the plugin did not see begin", () => {

@@ -7,6 +7,7 @@
 import {
   callFields,
   errorFields,
+  least,
   messageOf,
   minus,
   plus,
@@ -35,7 +36,8 @@ export function newRun(id, info, folder) {
     running: false,
     failed: false,
     // When the open compaction began, and the last hook for a call that
-    // OpenCode does not announce: { source, model }.
+    // OpenCode does not announce, or makes before it announces a compaction:
+    // { source, model }.
     compacting: null,
     aside: null,
     // Per provider id, whether OpenCode is signed in there with OAuth.
@@ -81,7 +83,7 @@ export function takeHook(run, name, { model, system }) {
   if (name === "context") {
     run.model = model;
     run.system = system;
-  } else if (name === "title" || name === "generate") {
+  } else if (name === "title" || name === "generate" || name === "compaction") {
     run.aside = { source: name, model };
   }
 }
@@ -99,6 +101,17 @@ function unexplained(run, settings) {
   const { source, model } = run.aside ?? { model: run.model };
   run.aside = null;
   return [{ type: "post_call", unique, at, turn: run.turn, fields: callFields(run, settings, { model, usage: rest, querySource: source }) }];
+}
+
+/**
+ * The part of a compaction's `usage` that is not reported yet. OpenCode moves
+ * the total before it says that a compaction is over, and names the tokens of
+ * a summary made in the background again when it uses it.
+ */
+function unreported(run, usage) {
+  if (!run.totals) return usage;
+  const moved = minus(run.total?.usage ?? run.totals, run.totals);
+  return moved ? least(usage, moved) : usage;
 }
 
 /** Count tokens that are about to be reported. */
@@ -264,6 +277,7 @@ const TAKE = {
   "session.moved": (run, { data, unique, at }) => {
     const from = run.folder;
     run.folder = data.location.directory;
+    run.git = null;
     const fields = signalFields("cwd_changed", { old_cwd: from, new_cwd: run.folder });
     return [{ type: "session_signal", unique, at, turn: run.turn, fields }];
   },
@@ -287,9 +301,10 @@ function answered(run, { assistantMessageID, text }, type) {
 function compacted(run, { data, unique, at, settings }) {
   const open = run.compacting;
   run.compacting = null;
+  if (run.aside?.source === "compaction") run.aside = null;
   // One the plugin did not see begin is in the running total by now.
   if (!open) return [];
-  const usage = usageOf(data);
+  const usage = unreported(run, usageOf(data));
   if (tokensIn(usage) === 0) return unexplained(run, settings);
   spend(run, usage);
   const call = { model: data.model ?? run.model, usage, querySource: "compaction", latency: Math.max(0, at - open.at) };

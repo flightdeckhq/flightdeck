@@ -94,6 +94,8 @@ def _content(event_id: str) -> dict[str, Any] | None:
         # Closed and opened again in the middle of an answer.
         ("2.6.7-reload-in-answer", 214),
         ("2.6.7-compaction-and-delete", 321),
+        # The summary's tokens are named twice and counted once.
+        ("2.6.7-background-compaction", 45428),
         ("2.6.7-read-file", 3350),
     ],
 )

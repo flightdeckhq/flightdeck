@@ -30,6 +30,28 @@ function changed(name, change) {
   return recording;
 }
 
+/** `recording` with the records from the first that `match` is true for `later` ms on. */
+function delayed(name, match, later) {
+  const recording = load(name);
+  const from = recording.records.findIndex(match);
+  for (const record of recording.records.slice(from)) {
+    record.t += later;
+    if (record.kind === "event") record.data.created += later;
+  }
+  return recording;
+}
+
+/** A new repository on the branch `topic`, cloned from `remote`. */
+function repository(t, remote) {
+  const folder = mkdtempSync(join(tmpdir(), "fd-repo-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", folder, "-c", "user.name=ana", "-c", "user.email=ana@localhost", ...args]);
+  git("init", "-q", "-b", "topic");
+  git("commit", "-q", "--allow-empty", "-m", "one");
+  git("remote", "add", "origin", remote);
+  return folder;
+}
+
 /**
  * The recording, then once more from its first prompt, `later` ms on and with
  * other ids: a second prompt of the same session. With `reopened`, OpenCode
@@ -87,12 +109,7 @@ describe("a session", () => {
   });
 
   it("names the folder's repository, without the password in its address", async (t) => {
-    const folder = mkdtempSync(join(tmpdir(), "fd-repo-"));
-    t.after(() => rmSync(folder, { recursive: true, force: true }));
-    const git = (...args) => execFileSync("git", ["-C", folder, "-c", "user.name=ana", "-c", "user.email=ana@localhost", ...args]);
-    git("init", "-q", "-b", "topic");
-    git("commit", "-q", "--allow-empty", "-m", "one");
-    git("remote", "add", "origin", "https://ana:hunter2@example.com/team/tool.git");
+    const folder = repository(t, "https://ana:hunter2@example.com/team/tool.git");
     const recording = changed("2.6.7/prompt", ({ data }) => {
       if (data.result?.location) data.result.location.directory = folder;
     });
@@ -116,6 +133,39 @@ describe("a session", () => {
     assert.equal(starts.length, 2);
     assert.notEqual(starts[0].id, starts[1].id);
     assert.equal(types(events).lastIndexOf("session_start") < types(events).lastIndexOf("pre_call"), true);
+  });
+
+  it("starts again after the silence whatever comes first: a switch of the model", async (t) => {
+    const later = LOST_AFTER_MS + 60_000;
+    const recording = twice("2.6.7/prompt", later);
+    const second = recording.records.findLastIndex((r) => r.name === "session.prompt");
+    const { t: at, data } = recording.records[second];
+    const switched = structuredClone(load("2.6.7/switch-model").records.find((r) => r.name === "session.model.selected"));
+    Object.assign(switched, { inst: 0, t: at - 2000 });
+    switched.data.created = switched.t;
+    switched.data.data.sessionID = data.event.sessionID;
+    recording.records.splice(second, 0, switched);
+    const { events } = await report(t, server, recording);
+    assert.deepEqual(types(events), [
+      "session_start", "pre_call", "post_call", "post_call",
+      "session_start", "session_signal", "pre_call", "post_call", "post_call", "session_end",
+    ]);
+  });
+
+  it("starts again after the silence whatever comes first: a compaction", async (t) => {
+    const recording = delayed("2.6.7/compaction-and-delete", (r) => r.name === "session.compact", LOST_AFTER_MS + 60_000);
+    const { events } = await report(t, server, recording);
+    assert.deepEqual(types(events), [
+      "session_start", "pre_call", "post_call", "post_call", "session_start", "post_call", "session_end",
+    ]);
+    assert.equal(ofType(events, "post_call").at(-1).provider_metadata.query_source, "compaction");
+  });
+
+  it("starts again after a silence in the middle of a run: a question that waited", async (t) => {
+    const recording = delayed("2.6.7/permission-asked-rejected", (r) => r.name === "permission.replied", LOST_AFTER_MS + 60_000);
+    const { events } = await report(t, server, recording);
+    assert.equal(ofType(events, "session_start").length, 2);
+    assert.ok(types(events).lastIndexOf("session_start") < types(events).indexOf("tool_call"));
   });
 
   it("ends when it is archived, and the next prompt starts it again with the tokens it had", async (t) => {
@@ -180,6 +230,27 @@ describe("several instances", () => {
     const [signal] = ofType(events, "session_signal");
     assert.deepEqual([signal.signal, signal.signal_data], ["cwd_changed", { old_cwd: "/home/user/project", new_cwd: "/home/user/other" }]);
     assert.equal(tokens(events), 321);
+  });
+
+  it("name the repository of the new folder when a session starts again after its move", async (t) => {
+    const other = await startFaultyServer();
+    t.after(() => {
+      other.server.closeAllConnections();
+      other.server.close();
+    });
+    const [from, to] = ["a", "b"].map((name) => repository(t, `https://example.com/team/repo-${name}.git`));
+    const recording = load("2.6.7/moved");
+    recording.records = JSON.parse(
+      JSON.stringify(recording.records).replaceAll("/home/user/project", from).replaceAll("/home/user/other", to),
+    );
+    const { replay, save, sent } = await reporting(t, server, recording);
+    await replay.until("event session.moved");
+    await until(() => types(sent()).includes("session_signal"), "the move");
+    save({ server: `http://127.0.0.1:${other.port}` });
+    await replay.run();
+    const repo = ([start]) => [start.context.working_dir, start.context.git_repo];
+    assert.deepEqual(repo(sent()), [from, "repo-a"]);
+    assert.deepEqual(repo(other.accepted()), [to, "repo-b"]);
   });
 
   it("end a session that was moved and not used there", async (t) => {

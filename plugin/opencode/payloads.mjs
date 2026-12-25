@@ -84,6 +84,9 @@ export function minus(a, b) {
   return TOKEN_KINDS.some((kind) => rest[kind] < 0) ? null : rest;
 }
 
+/** The smaller of `a` and `b`, count by count. */
+export const least = (a, b) => Object.fromEntries(Object.keys(a).map((key) => [key, Math.min(a[key], b[key])]));
+
 const costFields = ({ cost }) => (cost > 0 ? { cost_reported: cost, cost_source: "agent" } : {});
 
 // ---------------------------------------------------------------------

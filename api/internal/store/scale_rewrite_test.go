@@ -125,6 +125,24 @@ func TestRecentSessionsRewrite_ReturnsTheSameRows(t *testing.T) {
 				if n == 0 {
 					t.Fatal("the old query returned no rows")
 				}
+				// The old query had no attachments: each run's own history,
+				// one read per run, is what the batched read must equal.
+				reattached := 0
+				for _, runs := range want {
+					for i := range runs {
+						all, err := s.GetSessionAttachments(ctx, runs[i].SessionID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if len(all) > 0 {
+							reattached++
+						}
+						runs[i].Attachments = append([]time.Time{}, all[max(0, len(all)-MaxListedAttachments):]...)
+					}
+				}
+				if reattached == 0 {
+					t.Fatal("no seeded run was re-attached")
+				}
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("perAgent=%d: the rewritten query returns other rows than the old one", perAgent)
 				}
@@ -133,66 +151,220 @@ func TestRecentSessionsRewrite_ReturnsTheSameRows(t *testing.T) {
 	}
 }
 
-// sessionFacetBeforeRewrite is a session-level facet as it was: every
-// event of the window joined to its run.
-func sessionFacetBeforeRewrite(col, filtered string) string {
+// facetBeforeRewrite is a facet as it was: a grouped scan of the window
+// of its own, every event joined to its run when the value is the run's.
+func facetBeforeRewrite(expr, filtered string, ofRun bool) string {
+	join := ""
+	if ofRun {
+		join = "JOIN sessions s ON s.session_id = f.session_id"
+	}
 	return fmt.Sprintf(`
 		SELECT v, COUNT(*) AS c FROM (
 			SELECT %s AS v
-			FROM %s f
-			JOIN sessions s ON s.session_id = f.session_id
+			FROM %s f %s
 		) d
 		WHERE v IS NOT NULL AND v <> ''
 		GROUP BY v
 		ORDER BY c DESC, v ASC
 		LIMIT %d
-	`, col, filtered, facetTopN)
+	`, expr, filtered, join, facetTopN)
 }
 
-func TestSessionFacetsRewrite_ReturnsTheSameCounts(t *testing.T) {
+func scanFacet(t *testing.T, s *Store, query string, args []any) []EventFacetValue {
+	t.Helper()
+	rows, err := s.reader().QueryContext(context.Background(), query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := []EventFacetValue{}
+	for rows.Next() {
+		var fv EventFacetValue
+		if err := rows.Scan(&fv.Value, &fv.Count); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fv)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// roughenSeed gives a seeded history what SeedScale does not write:
+// events without a model or a billing mode, calls on cloud platforms, a
+// server name in the plugin's old spelling, and empty and null values.
+func roughenSeed(t *testing.T, s *Store) {
+	t.Helper()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		res, err := s.db.ExecContext(context.Background(), query, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			t.Fatalf("%s: changed no rows", query)
+		}
+	}
+	id := "CAST(id AS TEXT)"
+	exec(`UPDATE events SET model = NULL WHERE event_type = 'post_call' AND ` + id + ` LIKE '1%'`)
+	exec(`UPDATE events SET billing_mode = NULL WHERE ` + id + ` LIKE '2%'`)
+	exec(`UPDATE events SET platform = 'bedrock' WHERE event_type = 'post_call' AND ` + id + ` LIKE '3%'`)
+	exec(`UPDATE events SET platform = 'vertex' WHERE event_type = 'post_call' AND ` + id + ` LIKE '4%'`)
+	exec(`UPDATE events SET model = '' WHERE event_type = 'post_call' AND ` + id + ` LIKE '5%'`)
+	exec(`UPDATE events SET payload = '{"server_name":"plugin_acme_fs"}' WHERE event_type = 'mcp_tool_call' AND ` + id + ` < '8'`)
+	exec(`UPDATE events SET payload = '{"error":null,"terminal":null,"server_name":""}' WHERE event_type = 'tool_call' AND ` + id + ` LIKE '7%'`)
+	sid := "CAST(session_id AS TEXT)"
+	exec(`UPDATE sessions SET context = '{"os":null,"arch":"","user":"root"}' WHERE ` + sid + ` LIKE '1%'`)
+	exec(`UPDATE sessions SET context = NULL WHERE ` + sid + ` LIKE '2%'`)
+}
+
+func TestEventFacetsRewrite_ReturnsTheSameCounts(t *testing.T) {
 	end := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	year := end.Add(-365 * 24 * time.Hour)
+	// How many facets have values, at least, so that a comparison of
+	// empty lists cannot pass for one of counts.
+	const most, some = 17, 6
 	for _, b := range storagetest.Backends(t) {
 		t.Run(string(b), func(t *testing.T) {
 			s, _ := seededStore(t, b)
-			ctx := context.Background()
-			for _, params := range []EventsParams{
-				{From: end.Add(-365 * 24 * time.Hour), To: end},
-				{From: end.Add(-30 * 24 * time.Hour), To: end},
-				{From: end.Add(-365 * 24 * time.Hour), To: end, Flavor: "claude-code"},
-				{From: end.Add(-365 * 24 * time.Hour), To: end, EventTypes: []string{"post_call", "tool_call"}},
+			roughenSeed(t, s)
+			for _, c := range []struct {
+				name     string
+				params   EventsParams
+				nonEmpty int
+			}{
+				{"year", EventsParams{From: year, To: end}, most},
+				{"30 days", EventsParams{From: end.Add(-30 * 24 * time.Hour), To: end}, some},
+				{"flavor", EventsParams{From: year, To: end, Flavor: "claude-code"}, some},
+				{"event types", EventsParams{From: year, To: end, EventTypes: []string{"post_call", "tool_call"}}, some},
+				{"query", EventsParams{From: year, To: end, Query: "claude"}, some},
+				{"context filter", EventsParams{From: year, To: end, OSValues: []string{"Linux"}, Users: []string{"root", "svc-agents"}}, some},
+				{"framework filter", EventsParams{From: year, To: end, Frameworks: []string{"crewai"}}, some},
+				{"empty window", EventsParams{From: end.Add(time.Hour), To: end.Add(2 * time.Hour)}, 0},
 			} {
-				got, err := s.GetEventFacets(ctx, params)
-				if err != nil {
-					t.Fatal(err)
-				}
-				conditions, args := s.buildEventsWhere(params)
-				filtered := fmt.Sprintf("(SELECT * FROM events WHERE %s)", strings.Join(conditions, " AND "))
-				exprs := s.eventFacetExprs()
-				tx, err := s.readTx(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				nonEmpty := 0
-				for name, gotValues := range map[string][]EventFacetValue{
-					"agent_id": got.AgentID, "framework": got.Framework, "os": got.OS, "arch": got.Arch,
-					"hostname": got.Hostname, "user": got.User, "git_branch": got.GitBranch, "git_repo": got.GitRepo,
-					"orchestration": got.Orchestration, "python_version": got.PythonVersion, "process_name": got.ProcessName,
-				} {
-					want, err := scanFacet(ctx, tx, sessionFacetBeforeRewrite(exprs[name], filtered), args)
+				t.Run(c.name, func(t *testing.T) {
+					got, err := s.GetEventFacets(context.Background(), c.params)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if len(want) > 0 {
-						nonEmpty++
+					conditions, args := s.buildEventsWhere(c.params)
+					filtered := fmt.Sprintf("(SELECT * FROM events WHERE %s)", strings.Join(conditions, " AND "))
+					exprs := s.eventFacetExprs()
+					if len(exprs) != len(eventFacetDims) {
+						t.Errorf("%d facet expressions for %d facets", len(exprs), len(eventFacetDims))
 					}
-					if !reflect.DeepEqual(gotValues, want) {
-						t.Errorf("%+v: facet %s = %v, the old query gives %v", params, name, gotValues, want)
+					nonEmpty := 0
+					for _, dim := range eventFacetDims {
+						values := *dim.dest(got)
+						want := scanFacet(t, s, facetBeforeRewrite(exprs[dim.name], filtered, dim.ofRun), args)
+						if len(want) > 0 {
+							nonEmpty++
+						}
+						if !reflect.DeepEqual(values, want) {
+							t.Errorf("facet %s = %v, the old query gives %v", dim.name, values, want)
+						}
 					}
+					if nonEmpty < c.nonEmpty || (c.nonEmpty == 0 && nonEmpty > 0) {
+						t.Errorf("%d facets have values, want %d", nonEmpty, c.nonEmpty)
+					}
+				})
+			}
+		})
+	}
+}
+
+// contextFacetsBeforeRewrite is GetContextFacets' query as it was: every
+// key of every session's context, uncapped.
+func contextFacetsBeforeRewrite(b storage.Backend) string {
+	if b == storage.SQLite {
+		return `
+		WITH context_pairs AS (
+			SELECT kv.key AS key, kv.value AS value, kv.type AS type
+			FROM sessions, json_each(sessions.context) AS kv
+			WHERE sessions.context IS NOT NULL
+		),
+		expanded AS (
+			SELECT cp.key AS key, el.value AS val
+			FROM context_pairs cp, json_each(cp.value) AS el
+			WHERE cp.type = 'array'
+			UNION ALL
+			SELECT cp.key AS key,
+			       CASE cp.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+			            ELSE CAST(cp.value AS TEXT) END AS val
+			FROM context_pairs cp
+			WHERE cp.type <> 'array'
+		)
+		SELECT key, val AS value, COUNT(*) AS count
+		FROM expanded
+		WHERE val IS NOT NULL
+		GROUP BY key, val
+		ORDER BY key ASC, count DESC, val ASC`
+	}
+	return `
+		WITH context_pairs AS (
+			SELECT key, value
+			FROM sessions, jsonb_each(context)
+			WHERE context IS NOT NULL
+		)
+		SELECT key, val AS value, COUNT(*) AS count
+		FROM context_pairs,
+		     LATERAL (
+		         SELECT jsonb_array_elements_text(value) AS val
+		         WHERE jsonb_typeof(value) = 'array'
+		         UNION ALL
+		         SELECT value #>> '{}' AS val
+		         WHERE jsonb_typeof(value) <> 'array'
+		     ) expanded
+		WHERE val IS NOT NULL
+		GROUP BY key, val
+		ORDER BY key ASC, count DESC, val ASC`
+}
+
+// The nine keys' counts are the old query's, which also listed the
+// per-run keys.
+func TestContextFacetsRewrite_ReturnsTheSameCounts(t *testing.T) {
+	for _, b := range storagetest.Backends(t) {
+		t.Run(string(b), func(t *testing.T) {
+			s, _ := seededStore(t, b)
+			roughenSeed(t, s)
+			ctx := context.Background()
+			got, err := s.GetContextFacets(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.reader().QueryContext(ctx, contextFacetsBeforeRewrite(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = rows.Close() }()
+			old := map[string][]ContextFacetValue{}
+			for rows.Next() {
+				var key string
+				var v ContextFacetValue
+				if err := rows.Scan(&key, &v.Value, &v.Count); err != nil {
+					t.Fatal(err)
 				}
-				_ = tx.Rollback()
-				if nonEmpty < 6 {
-					t.Errorf("%+v: only %d session facets have values; the comparison proves little", params, nonEmpty)
+				old[key] = append(old[key], v)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if len(old["pid"]) < 20 || len(old["frameworks"]) == 0 {
+				t.Errorf("the old query lists %d process ids and %d frameworks; the seed lacks what clients send",
+					len(old["pid"]), len(old["frameworks"]))
+			}
+			want := map[string][]ContextFacetValue{}
+			for _, key := range runtimeContextKeys {
+				values := old[key]
+				if len(values) == 0 {
+					t.Errorf("no seeded run has %s", key)
+					continue
 				}
+				want[key] = values[:min(len(values), facetTopN)]
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("context facets = %v, the old query gives %v", got, want)
 			}
 		})
 	}

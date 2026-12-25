@@ -23,6 +23,7 @@ Every scenario of a coding agent, in either tree, has a `manifest.json`:
 | `source` | Meaning | Also needs |
 |---|---|---|
 | `recorded` | this repository's recorder ran the real program | |
+| `edited recording` | recorded requests changed by hand, for what no recording shows | `edited_from` (the scenarios), `edits` |
 | `third-party capture` | somebody else recorded it | `project`, `licence` |
 | `written from source` | nobody recorded it; it was written from the agent's code or documentation | `written_from` |
 

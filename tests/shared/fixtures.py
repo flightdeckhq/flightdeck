@@ -34,10 +34,13 @@ from typing import Any, Callable, Literal
 from flightdeck_sensor.core.agent_id import derive_agent_id
 
 # The stack under test. The default is the dev stack `make dev` starts:
-# the flightdeck binary on :4000, on Postgres or on SQLite. Which of
-# the two, and where its log is, comes from the state file the dev
-# stack writes (scripts/dev-stack.sh, DEV_STACK_STATE_FILE), so the SQL
-# helpers always reach the database the running stack uses.
+# the flightdeck binary on :4000 (or on FLIGHTDECK_DEV_PORT), on Postgres
+# or on SQLite. Which of the two, and where its log is, comes from the
+# state file the dev stack writes (scripts/dev-stack.sh,
+# DEV_STACK_STATE_FILE), so the SQL helpers always reach the database the
+# running stack uses. The default is used only when this checkout started
+# it: another checkout's stack on that address may be the Flightdeck
+# someone works with, so default_stack_state stops the run instead.
 #
 # Any other stack (a binary on a port of its own, the split test stack)
 # is named with FLIGHTDECK_TEST_BASE_URL, and describes itself through
@@ -65,11 +68,6 @@ from flightdeck_sensor.core.agent_id import derive_agent_id
 # A stack must name its database with one of the first two:
 # stack_configuration_error refuses to run otherwise, because the SQL
 # helpers have no safe default to write to.
-BASE_URL = os.environ.get("FLIGHTDECK_TEST_BASE_URL", "http://localhost:4000").rstrip(
-    "/"
-)
-INGESTION_URL = f"{BASE_URL}/ingest"
-API_URL = f"{BASE_URL}/api"
 # The addresses the dev stack answers on.
 DEV_STACK_BASE_URLS = frozenset(
     {"http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000"}
@@ -78,30 +76,62 @@ DEV_STACK_BASE_URLS = frozenset(
 # container that holds it.
 DEV_STACK_DATABASE = "flightdeck"
 DEV_STACK_POSTGRES_CONTAINER = "docker-postgres-1"
-# tests/shared/fixtures.py -> tests/ -> repo root. The dev stack writes
-# this file when it starts and removes it when it stops.
-DEV_STACK_STATE_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    ".dev",
-    "stack.env",
+# tests/shared/fixtures.py -> tests/ -> repo root.
+_REPO_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
+# The dev stack writes this file when it starts and removes it when it
+# stops.
+DEV_STACK_STATE_FILE = os.path.join(_REPO_ROOT, ".dev", "stack.env")
 _SETTING_PREFIX = "FLIGHTDECK_TEST_"
+# The check reads two files and the process list, well under a second; the
+# bound only keeps a hung `ps` from stalling the run forever.
+_STACK_CHECK_TIMEOUT_SECS = 30
 
 
-def read_stack_state(path: str) -> dict[str, str]:
-    """The ``FLIGHTDECK_TEST_*`` settings in a dev stack state file
-    (``KEY=VALUE`` lines), or an empty mapping when there is no file."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except FileNotFoundError:
-        return {}
+def parse_stack_state(text: str) -> dict[str, str]:
+    """The ``FLIGHTDECK_TEST_*`` settings among the ``KEY=VALUE`` lines of
+    a dev stack state file."""
     settings: dict[str, str] = {}
-    for line in lines:
+    for line in text.splitlines():
         key, sep, value = line.partition("=")
         if sep and key.startswith(_SETTING_PREFIX):
             settings[key] = value
     return settings
+
+
+def read_stack_state(path: str) -> dict[str, str]:
+    """The settings in a dev stack state file, or an empty mapping when
+    there is no file."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return parse_stack_state(fh.read())
+    except FileNotFoundError:
+        return {}
+
+
+def default_stack_state() -> dict[str, str]:
+    """The settings of the stack on the default address, for a run that
+    names none, or ``RuntimeError`` when this checkout did not start it.
+    ``scripts/dev-stack.sh check`` holds the rule and the message, and
+    sends the address nothing."""
+    script = os.path.join(_REPO_ROOT, "scripts", "dev-stack.sh")
+    try:
+        check = subprocess.run(
+            ["bash", script, "check"],
+            capture_output=True,
+            text=True,
+            timeout=_STACK_CHECK_TIMEOUT_SECS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(
+            "no stack is named (FLIGHTDECK_TEST_BASE_URL), and whether this checkout "
+            f"started the default one could not be checked: {exc}"
+        ) from exc
+    if check.returncode != 0:
+        raise RuntimeError(check.stderr.strip() or f"{script} check failed")
+    return parse_stack_state(check.stdout)
 
 
 def stack_settings(
@@ -174,7 +204,18 @@ def stack_configuration_error(
     )
 
 
-_settings = stack_settings(BASE_URL, os.environ, read_stack_state(DEV_STACK_STATE_FILE))
+_named_stack = os.environ.get("FLIGHTDECK_TEST_BASE_URL", "")
+if _named_stack:
+    BASE_URL = _named_stack.rstrip("/")
+    _settings = stack_settings(
+        BASE_URL, os.environ, read_stack_state(DEV_STACK_STATE_FILE)
+    )
+else:
+    _default_stack = default_stack_state()
+    BASE_URL = _default_stack["FLIGHTDECK_TEST_BASE_URL"]
+    _settings = {**_default_stack, **stack_settings("", os.environ, {})}
+INGESTION_URL = f"{BASE_URL}/ingest"
+API_URL = f"{BASE_URL}/api"
 SQLITE_DB = _settings.get("FLIGHTDECK_TEST_SQLITE_DB", "")
 _configuration_error = stack_configuration_error(
     BASE_URL,

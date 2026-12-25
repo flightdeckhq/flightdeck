@@ -73,7 +73,7 @@ vi.mock("@/store/fleet", () => ({
 vi.mock("@/lib/api", () => ({
   fetchCustomDirectives: vi.fn(() => Promise.resolve([])),
   fetchFlavors: vi.fn(() => Promise.resolve(["research-agent", "coding-agent"])),
-  triggerCustomDirective: vi.fn(() => Promise.resolve()),
+  triggerCustomDirective: vi.fn(() => Promise.resolve({ directive: {}, count: 2 })),
 }));
 
 import {
@@ -89,7 +89,15 @@ const mockTriggerCustomDirective = triggerCustomDirective as ReturnType<typeof v
 beforeEach(() => {
   vi.clearAllMocks();
   mockFetchFlavors.mockResolvedValue(["research-agent", "coding-agent"]);
+  mockTriggerCustomDirective.mockResolvedValue({ directive: {}, count: 2 });
 });
+
+/** Open the trigger form of flush-cache, a directive with no parameters. */
+async function openFlushCacheTrigger() {
+  mockFetchCustomDirectives.mockResolvedValue([mockDirectives[1]]);
+  render(<Directives />);
+  fireEvent.click(await screen.findByText("Trigger"));
+}
 
 describe("Directives page", () => {
   it("renders directive cards from API", async () => {
@@ -176,8 +184,40 @@ describe("Directives page", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/Directive sent to all research-agent runs/)).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Directive sent to 2 research-agent runs, sub-agent runs not included.",
+      );
     });
+  });
+
+  it.each([
+    [1, "Directive sent to 1 research-agent run, sub-agent runs not included."],
+    [null, "Directive sent to the live research-agent runs, sub-agent runs not included."],
+  ])("confirms a send to the flavor when the API counts %s", async (count, message) => {
+    mockTriggerCustomDirective.mockResolvedValue({ directive: {}, count });
+    await openFlushCacheTrigger();
+    fireEvent.click(screen.getByText("Send Directive"));
+    expect(await screen.findByRole("status")).toHaveTextContent(message);
+  });
+
+  it("the flavor target says that sub-agent runs are left out, and how to reach one", async () => {
+    await openFlushCacheTrigger();
+    expect(screen.getByRole("combobox", { name: "Target" })).toHaveTextContent(
+      "All research-agent runs except sub-agents",
+    );
+    expect(screen.getByTestId("flavor-disclaimer")).toHaveTextContent(
+      "Sub-agent runs are not included. To reach one, choose Specific run and enter its run ID, or send the directive from its agent's row on the Fleet page.",
+    );
+  });
+
+  it("shows the API's reason when only sub-agents of the flavor are live", async () => {
+    const reason =
+      "no active sessions found for flavor (a custom directive by flavor skips sub-agents)";
+    mockTriggerCustomDirective.mockRejectedValue(new Error(reason));
+    await openFlushCacheTrigger();
+    fireEvent.click(screen.getByText("Send Directive"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("shows flavor disclaimer when targeting all sessions", async () => {

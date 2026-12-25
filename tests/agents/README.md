@@ -20,7 +20,8 @@ Flightdeck listens, and both use a throwaway home.
 
 This one knows Claude Code by its name and by the paths its installers
 use, links followed, whether it is the program or an argument
-(`node <folder>/cli.js`). It does not know a copy under another name in
+(`node <folder>/cli.js`, `node <folder>/cli`, `--require=<path>`). It does
+not know a copy under another name in
 another folder, so never hand it one.
 
 ## Use
@@ -59,7 +60,8 @@ wire_api = "responses"
   down finds none of yours. The sandbox is no file system jail: an agent
   that ignores that marker and looks in every folder above, or opens a path
   outside, still can. For such an agent give `base=` a folder outside your
-  home.
+  home. Copilot CLI is one: it offers the model the agents of every
+  `.claude/agents` above the folder it works in, `~/.claude/agents` included.
 - `Sandbox(..., home_name="a home")` gives a home whose path has a space,
   and `keep=True` leaves the folder behind
   (`~/.cache/flightdeck-agent-sandbox/run-*`).
@@ -70,13 +72,24 @@ The module's docstring lists what it guarantees.
 ## The other files
 
 - `stub_model.py`: a model provider that answers from a script of replies,
-  over OpenAI's Responses API (`message`, `function_call`) or its Chat
-  Completions API (`chat_message`, `chat_calls`). Another provider's API is
-  added here, not in a second stub.
+  over OpenAI's Responses API (`message`, `function_call`), its Chat
+  Completions API (`chat_message`, `chat_calls`) or the Gemini API
+  (`gemini_message`, `gemini_calls`, `gemini_error`; Gemini CLI finds it with
+  `GOOGLE_GEMINI_BASE_URL` set to `root_url`). With `agents`, an agent and
+  its sub-agents each follow a script. Another provider's API is added here,
+  not in a second stub.
+- `terminal.py`: runs an agent in a pseudo-terminal, types, and waits for
+  what it draws.
 - `record_opencode.py`: records what OpenCode gives a plugin
   (`tests/fixtures/agents/README.md`).
+- `record_copilot.py`: records Copilot CLI's OpenTelemetry export and its
+  hooks (`tests/fixtures/otlp/README.md`) and, into a folder outside the
+  checkout, its session log.
 - `record_hook.py`: the hook command a recording registers with an agent.
-  It writes down what the hook read, and can answer with a refusal.
+  It writes down what the hook read and how much of the agent's own log was
+  there, and can answer with a refusal or a stop, or fail.
+- `probe_hook.py`: a hook that writes down what it can reach and whether a
+  process it starts outlives it.
 
 The recorded payloads are described in `tests/fixtures/otlp/README.md` and
 `tests/fixtures/agents/README.md`.

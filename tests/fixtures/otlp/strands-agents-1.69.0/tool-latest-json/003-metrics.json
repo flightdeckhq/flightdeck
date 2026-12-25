@@ -1,0 +1,642 @@
+{
+ "resourceMetrics": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.1"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "3db8a345-b18b-4d5d-8685-650110bb6fe9"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "strands-agents"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "1.69.0"
+      }
+     }
+    ]
+   },
+   "scopeMetrics": [
+    {
+     "scope": {
+      "name": "strands.telemetry.metrics"
+     },
+     "metrics": [
+      {
+       "name": "strands.event_loop.cycle_count",
+       "unit": "Count",
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "3a8efe54-5369-40ca-b6cd-69b70229b433"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215132909737438",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         },
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "a6b0191a-bed0-48e3-9b90-4c423771c59c"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215134333267875",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "strands.event_loop.start_cycle",
+       "unit": "Count",
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "3a8efe54-5369-40ca-b6cd-69b70229b433"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215132909840604",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         },
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "a6b0191a-bed0-48e3-9b90-4c423771c59c"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215134333291504",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "strands.event_loop.input.tokens",
+       "unit": "token",
+       "histogram": {
+        "dataPoints": [
+         {
+          "startTimeUnixNano": "1798215134329593943",
+          "timeUnixNano": "1798215135391830619",
+          "count": "2",
+          "sum": 185,
+          "bucketCounts": [
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "1",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 78,
+          "max": 107
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "strands.event_loop.output.tokens",
+       "unit": "token",
+       "histogram": {
+        "dataPoints": [
+         {
+          "startTimeUnixNano": "1798215134329695867",
+          "timeUnixNano": "1798215135391830619",
+          "count": "2",
+          "sum": 29,
+          "bucketCounts": [
+           "0",
+           "0",
+           "0",
+           "2",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 14,
+          "max": 15
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "strands.event_loop.cache_read.input.tokens",
+       "unit": "token",
+       "histogram": {
+        "dataPoints": [
+         {
+          "startTimeUnixNano": "1798215134329757890",
+          "timeUnixNano": "1798215135391830619",
+          "count": "2",
+          "sum": 0,
+          "bucketCounts": [
+           "2",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 0,
+          "max": 0
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "strands.event_loop.latency",
+       "unit": "ms",
+       "histogram": {
+        "dataPoints": [
+         {
+          "startTimeUnixNano": "1798215134329868860",
+          "timeUnixNano": "1798215135391830619",
+          "count": "2",
+          "sum": 0,
+          "bucketCounts": [
+           "2",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 0,
+          "max": 0
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "strands.model.time_to_first_token",
+       "unit": "ms",
+       "histogram": {
+        "dataPoints": [
+         {
+          "startTimeUnixNano": "1798215134329911017",
+          "timeUnixNano": "1798215135391830619",
+          "count": "2",
+          "sum": 2465,
+          "bucketCounts": [
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "2",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 1048,
+          "max": 1417
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "strands.tool.call_count",
+       "unit": "Count",
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "tool_name",
+            "value": {
+             "stringValue": "get_weather"
+            }
+           },
+           {
+            "key": "tool_use_id",
+            "value": {
+             "stringValue": "call_CpHpQHe972wPmJOfMduDMOij"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215134332360368",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "strands.tool.duration",
+       "unit": "s",
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "tool_name",
+            "value": {
+             "stringValue": "get_weather"
+            }
+           },
+           {
+            "key": "tool_use_id",
+            "value": {
+             "stringValue": "call_CpHpQHe972wPmJOfMduDMOij"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215134332407816",
+          "timeUnixNano": "1798215135391830619",
+          "count": "1",
+          "sum": 0.0011058930031140335,
+          "bucketCounts": [
+           "0",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 0.0011058930031140335,
+          "max": 0.0011058930031140335
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "strands.tool.success_count",
+       "unit": "Count",
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "tool_name",
+            "value": {
+             "stringValue": "get_weather"
+            }
+           },
+           {
+            "key": "tool_use_id",
+            "value": {
+             "stringValue": "call_CpHpQHe972wPmJOfMduDMOij"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215134332440397",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "strands.event_loop.end_cycle",
+       "unit": "Count",
+       "sum": {
+        "dataPoints": [
+         {
+          "startTimeUnixNano": "1798215134333037089",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         },
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "a6b0191a-bed0-48e3-9b90-4c423771c59c"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215135384526917",
+          "timeUnixNano": "1798215135391830619",
+          "asInt": "1"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "strands.event_loop.cycle_duration",
+       "unit": "s",
+       "histogram": {
+        "dataPoints": [
+         {
+          "startTimeUnixNano": "1798215134333072941",
+          "timeUnixNano": "1798215135391830619",
+          "count": "1",
+          "sum": 1.4231903553009033,
+          "bucketCounts": [
+           "0",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 1.4231903553009033,
+          "max": 1.4231903553009033
+         },
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "a6b0191a-bed0-48e3-9b90-4c423771c59c"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215135384559071",
+          "timeUnixNano": "1798215135391830619",
+          "count": "1",
+          "sum": 1.051246166229248,
+          "bucketCounts": [
+           "0",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "min": 1.051246166229248,
+          "max": 1.051246166229248
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -8,8 +8,10 @@
 //
 // Four scenarios are recorded from both versions: a Bash call that needs
 // permission and one that runs, an MCP tool call, a sub-agent, and a slash
-// command. 2.1.358 adds eleven, whose raw payloads and transcripts are
-// pinned too: what a hook carries that the plugin does not read yet.
+// command. 2.1.358 adds eleven, whose payloads and transcripts are pinned
+// too. A recording holds structure and usage: but for the texts
+// tools/hook-recorder/contract.mjs lists, a placeholder that states its
+// length stands where each text was.
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -27,6 +29,7 @@ import {
   runScript,
   startCaptureServer,
 } from "./contract_harness.mjs";
+import { SCENARIO_NAMES } from "./tools/hook-recorder/contract.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // The scenario of each session of the recording made before the recorder
@@ -304,23 +307,7 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
   };
 
   it("holds every scenario the recorder runs", () => {
-    assert.deepEqual([...recording.scenarios.keys()], [
-      "bash failure and success",
-      "MCP tool call",
-      "sub-agent",
-      "slash command",
-      "interrupted command",
-      "interrupted answer",
-      "background move",
-      "directory added",
-      "attachment",
-      "tagged model",
-      "hand-back",
-      "compaction",
-      "sub-agent compaction",
-      "resumed after a hand-back",
-      "interrupted sub-agent",
-    ]);
+    assert.deepEqual([...recording.scenarios.keys()], SCENARIO_NAMES);
   });
 
   it("a shell command embedded in a command file fires PreSkillShellCommand and no PreToolUse", async () => {
@@ -508,6 +495,7 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     const recs = recording.hooks("resumed after a hand-back");
     const [first, second] = recs.filter((r) => r.input.hook_event_name === "SubagentStop").map((r) => r.input);
     assert.equal(first.agent_id, second.agent_id);
+    assert.notEqual(first.last_assistant_message, second.last_assistant_message, "two reports the checks below can tell apart");
     const records = readJsonLines(second.agent_transcript_path).filter((r) => !r.omitted);
     const handbacks = records.flatMap((r) => (Array.isArray(r.message.content) ? r.message.content : [])).filter((b) => b.name === "SubagentHandback");
     assert.deepEqual(handbacks.map((b) => b.input.message), [first.last_assistant_message], "one hand-back, of the first run");

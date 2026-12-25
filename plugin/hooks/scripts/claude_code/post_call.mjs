@@ -10,7 +10,7 @@ import {
   readAuthStatus,
   usageDetailFields,
 } from "../billing.mjs";
-import { sendEvent } from "../core/poster.mjs";
+import { INGESTION_MAX_PAST_MS, refusedForGood, sendEvent } from "../core/poster.mjs";
 import {
   cacheSessionModel,
   isTurnEmitted,
@@ -26,6 +26,8 @@ import {
 } from "../core/state.mjs";
 import { uuid5 } from "../uuid5.mjs";
 import { computeLatencyMs, isRealModel, readLatestTurn, tokensFromUsage } from "./transcript.mjs";
+
+export { INGESTION_MAX_PAST_MS, refusedForGood };
 
 // ---------------------------------------------------------------------
 // Session endpoint -- the billing mode, platform and Vertex AI scope
@@ -236,25 +238,6 @@ export function readTurnsBounded(read, laterMint = null) {
   const after = laterMint ? laterMint() : null;
   const found = [before, after].filter((t) => t != null);
   return { turns, notAfter: found.length > 0 ? Math.min(...found) : null };
-}
-
-// How far in the past ingestion accepts an event's timestamp (its
-// maxClockSkewPast). Ingestion answers an event outside its clock-skew
-// window with one error, too old or too far in the future alike: an event
-// younger than this was refused because the clocks disagree, and is
-// accepted once they agree, so it is retried; an older one never will be.
-export const INGESTION_MAX_PAST_MS = 48 * 60 * 60 * 1000;
-
-/**
- * Whether the server refused an event (``sent``, from sendEvent) dated
- * ``timestamp`` for good: ingestion refused it as invalid, and not for a
- * clock-skew window the event is still inside of on this clock.
- */
-export function refusedForGood(sent, timestamp, now = Date.now()) {
-  if (sent.accepted || sent.retryable) return false;
-  if (!sent.clockSkew) return true;
-  const at = Date.parse(timestamp);
-  return Number.isFinite(at) && now - at > INGESTION_MAX_PAST_MS;
 }
 
 /**

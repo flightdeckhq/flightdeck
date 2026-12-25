@@ -2,14 +2,16 @@
 cannot clean.
 
 tests/otlp/recorder.py writes every recorded fixture (record_claude_code.py,
-record_codex.py, record_genai.py). These tests run its cleaning and its refusals on
-requests built here: no exporter, model or network is involved. The
-recorder needs opentelemetry-proto, which the sensor's dev dependencies
-bring; where it is missing this module is skipped.
+record_codex.py, record_gemini_cli.py, record_genai.py). These tests run
+its cleaning and its refusals on requests built here: no exporter, model
+or network is involved. The recorder needs opentelemetry-proto, which the
+sensor's dev dependencies bring; where it is missing this module is
+skipped.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
 import subprocess
 import sys
@@ -272,6 +274,27 @@ def test_a_codex_scenario_is_scrubbed_with_its_hooks(tmp_path: Path) -> None:
     ]
     hook = json.loads((out / "hooks" / "01-Stop.json").read_text())
     assert hook == {"cwd": "/home/user/project", "id": second}
+
+
+def test_a_request_without_a_length_is_kept_whole() -> None:
+    """Node's exporter sends its requests in chunks."""
+    parts = [b'{"resourceLogs"', b": []", b"}"]
+    server = recorder.Recorder()
+    server.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        connection.request(
+            "POST",
+            "/v1/logs",
+            iter(parts),
+            {"Content-Type": "application/json", "Transfer-Encoding": "chunked"},
+            encode_chunked=True,
+        )
+        assert connection.getresponse().status == 200
+        connection.close()
+    finally:
+        server.shutdown()
+    assert [r["body"] for r in server.requests] == [b"".join(parts)]
 
 
 def test_a_codex_request_that_was_not_scrubbed_is_refused(tmp_path: Path) -> None:

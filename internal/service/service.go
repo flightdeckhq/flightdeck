@@ -85,10 +85,11 @@ const readyTimeout = 90 * time.Second
 const databaseBytesPerSecond = 50_000_000
 
 // databaseURLReadyTimeout is the wait for a service on a database URL
-// file, whose database this command does not open and so cannot size: the
-// Helm chart's allowance for a start. It is long because giving up stops
-// the server, and an interrupted CREATE INDEX CONCURRENTLY leaves a
-// schema that every later start refuses.
+// file whose database this command cannot size: one that names a
+// Postgres, which it does not open, or a relative SQLite path, or that
+// cannot be read. It is the Helm chart's allowance for a start, and long
+// because giving up stops the server, and an interrupted CREATE INDEX
+// CONCURRENTLY leaves a schema that every later start refuses.
 const databaseURLReadyTimeout = 300 * time.Second
 
 // pollInterval is how often the wait asks the manager and the health

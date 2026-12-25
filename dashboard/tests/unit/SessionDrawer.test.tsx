@@ -750,6 +750,23 @@ describe("SessionDrawer", () => {
     expect(screen.getByTestId("session-drawer-stop-agent")).toBeInTheDocument();
   });
 
+  it("says in the state badge that a closed run was interrupted", () => {
+    mockSessionOverride = { state: "closed", client_type: "claude_code" };
+    const end = { ...baseEvents[0]!, id: "e9", event_type: "session_end", occurred_at: "2026-04-07T10:05:00Z" };
+    mockEventsOverride = [
+      ...baseEvents,
+      { ...end, payload: { end_reason: "interrupted" } },
+    ] as unknown as typeof baseEvents;
+    const { unmount } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("session-drawer-state")).toHaveTextContent("closed · interrupted");
+    expect(screen.getByTestId("session-drawer-state")).toHaveAttribute("data-state", "closed");
+    unmount();
+
+    mockEventsOverride = [...baseEvents, end] as unknown as typeof baseEvents;
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("session-drawer-state")).toHaveTextContent(/^closed$/);
+  });
+
   it("opens confirmation dialog on Stop Agent click", () => {
     mockSessionOverride = { state: "active", has_pending_directive: false };
     render(<SessionDrawer sessionId="s1" onClose={() => {}} />);

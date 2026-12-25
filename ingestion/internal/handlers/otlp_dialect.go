@@ -290,8 +290,9 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
-// serviceName is a resource's service.name attribute, the key a
-// source's dialect is detected by.
+// serviceName is a resource's service.name attribute, which names a
+// refused source in the answer to its exporter. No dialect is chosen by
+// it.
 func serviceName(attrs []*commonpb.KeyValue) string {
 	for _, kv := range attrs {
 		if kv.GetKey() == "service.name" {

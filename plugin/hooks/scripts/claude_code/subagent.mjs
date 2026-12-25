@@ -13,6 +13,7 @@ import { PLUGIN_VERSION } from "../core/config.mjs";
 import { sendEvent } from "../core/poster.mjs";
 import {
   claimSessionStart,
+  claimSubagentEnded,
   clearPendingSessionStart,
   clearSessionStarted,
   clearSubagentEnded,
@@ -559,7 +560,9 @@ function lastAssistantText(records) {
  * ``last_assistant_message``, else the text of that execution's last
  * assistant message. The execution starts at the last prompt before the
  * subagent's last turn: what an earlier one reported is not repeated. A
- * fork's copied history is not the subagent's.
+ * prompt after that turn means the turn that answered it is not on disk
+ * yet, so what is there is an earlier execution's and the hook's text is
+ * taken. A fork's copied history is not the subagent's.
  */
 export function subagentOutgoingMessage({ hookEvent, subagentTranscript, parentTranscript, role }) {
   if (hookEvent?.tool_response != null) return hookEvent.tool_response;
@@ -569,15 +572,16 @@ export function subagentOutgoingMessage({ hookEvent, subagentTranscript, parentT
     : new Set();
   const isOwn = (record) => record.type === "assistant" && !copied.has(record.message?.id);
   const lastOwn = records.findLastIndex(isOwn);
+  const last = hookEvent?.last_assistant_message;
+  const hookText = typeof last === "string" && last.trim() !== "" ? last : null;
+  if (hookText !== null && records.slice(lastOwn + 1).some((record) => promptText(record) !== null)) return hookText;
   const start = records.slice(0, Math.max(lastOwn, 0)).findLastIndex((record) => promptText(record) !== null);
   const own = records.slice(start + 1).filter(isOwn);
   for (let i = own.length - 1; i >= 0; i--) {
     const message = handbackMessage(own[i]);
     if (message !== null) return message;
   }
-  const last = hookEvent?.last_assistant_message;
-  if (typeof last === "string" && last.trim() !== "") return last;
-  return lastAssistantText(own);
+  return hookText ?? lastAssistantText(own);
 }
 
 /**
@@ -983,9 +987,10 @@ async function handbackDemandedSoon(run) {
 /**
  * The records of a subagent transcript's tail after its last assistant
  * record of its own; null when it has none. With ``since`` (epoch
- * milliseconds), after the last such record from before that time and up
- * to the next one, when there is one from before it: a subagent that was
- * resumed may have answered already.
+ * milliseconds), after the last such record from before that time, when
+ * there is one, and up to the first one that follows a prompt: a subagent
+ * that was resumed may have answered already, and the closing message of
+ * the execution before can carry a later time than ``since``.
  */
 function recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role, since = null }) {
   if (!subagentTranscript) return null;
@@ -997,8 +1002,9 @@ function recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role, sinc
   const earlier = since === null ? -1 : records.findLastIndex((r) => isOwn(r) && Date.parse(r.timestamp) < since);
   if (earlier >= 0) {
     const after = records.slice(earlier + 1);
-    const next = after.findIndex(isOwn);
-    return next < 0 ? after : after.slice(0, next);
+    const prompt = after.findIndex((record) => promptText(record) !== null);
+    const answer = prompt < 0 ? -1 : after.findIndex((record, i) => i > prompt && isOwn(record));
+    return answer < 0 ? after : after.slice(0, answer);
   }
   const last = records.findLastIndex(isOwn);
   return last < 0 ? null : records.slice(last + 1);
@@ -1234,8 +1240,10 @@ export async function oweInterruptedSubagentEnds({ outerSessionId, parentTranscr
       // The child's agent id joins the subagent's type, which only the meta
       // file gives outside its hooks; without it the child cannot be named.
       const meta = readSubagentMeta(transcript);
-      // Without the marker the next Stop would end the child again.
-      if (!meta || !markSubagentEnded(child, at)) return false;
+      // Another hook of the session can find the same child at the same
+      // moment: only the one that leaves the marker owes the end. Without
+      // the marker the next Stop would end the child again.
+      if (!meta || !claimSubagentEnded(child, at)) return false;
       const role = typeof meta.agentType === "string" ? meta.agentType : "";
       oweSubagentEnd(outerSessionId, child, { agent, role, transcript, parentTranscript, at, ended: true, interrupted: true });
       // Not held: the flush that follows, or any later one, sends it.

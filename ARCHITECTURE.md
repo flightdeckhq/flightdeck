@@ -221,7 +221,11 @@ flightdeck/
 │                               # natsembed (in-process nats-server), router (dashboard, /api, /ingest, runtime-config),
 │                               # connect (`flightdeck connect`: the coding-agent connectors, Claude Code first;
 │                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows),
+│                               # channel (where this binary was installed from: the path that survives an upgrade, or why it has none),
 │                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
+│                               # agentfiles (what connect saved for an agent whose integration has no options of its own),
+│                               # agenthook (`flightdeck agent-hook`: what the hooks of all coding agents share;
+│                               # agenthook/hookcmd builds the command strings an agent's settings hold),
 │                               # service (`flightdeck service`: the per-user systemd unit or launchd agent),
 │                               # backup (`flightdeck backup` / `restore`, the copy before a migration)
 ├── webui/                      # go:embed of the dashboard bundle; dist/ is filled by `make build-webui` (gitignored)
@@ -399,6 +403,7 @@ flightdeck/
 │   │   │   ├── otlp_json.go    # OTLP JSON decoding (streaming in-place hex id rewrite)
 │   │   │   ├── otlp_dialect.go # OTLPDialect: decoded export request → events to publish + rejected count
 │   │   │   ├── otlp_attrs.go   # OTLP attribute reads whatever the value's sent type
+│   │   │   ├── otlp_declared.go # X-Flightdeck-Attributes: resource attributes declared in a request header, folded into every resource
 │   │   │   ├── otlp_claude_code.go # Claude Code dialect: log records → events, content bounds, event ids
 │   │   │   ├── otlp_claude_code_session.go # Session reads the Claude Code dialect makes before it publishes
 │   │   │   ├── otlp_publish.go # The receiver's publish path (token stamp, attachment check, start sequence), shared with the GenAI assembler
@@ -496,7 +501,7 @@ flightdeck/
 │   │   │   ├── store.go            # Store on storage.DB; fleet, session detail, session events, token policies,
 │   │   │   │                       # directives, custom directives, event content, context facets (database/sql)
 │   │   │   ├── queries_postgres.go # The SQL fragments that differ per backend beyond the Dialect (price lookup,
-│   │   │   ├── queries_sqlite.go   # framework unnest, context facets, row lock), one implementation each
+│   │   │   ├── queries_sqlite.go   # framework unnest, row lock), one implementation each
 │   │   │   ├── sessions.go         # Listing + filters (framework, error_type)
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
@@ -568,7 +573,7 @@ flightdeck/
 │   │   └── styles/             # globals.css (Tailwind import, @theme colour tokens), themes.css
 │   └── tests/                  # unit (Vitest + RTL), e2e (Playwright), setup.ts
 │
-├── plugin/                     # Claude Code hook plugin
+├── plugin/                     # The Claude Code hook plugin, and the plugin for OpenCode that shares its modules
 │   ├── README.md               # Install, configuration, what gets reported
 │   ├── package.json            # Zero runtime dependencies
 │   ├── .claude-plugin/plugin.json  # Plugin manifest (name, version, author)
@@ -615,17 +620,23 @@ flightdeck/
 │   │       ├── mcp_identity.mjs          # MCP server identity (Node twin of sensor interceptor/mcp_identity.py)
 │   │       ├── mcp_policy.mjs            # MCP policy fetch, per-session policy cache, per-server classification
 │   │       └── remembered_decisions.mjs  # Per-token cache of the user's approvals for unknown MCP servers, in a folder per agent
+│   ├── opencode/               # The plugin that runs inside OpenCode
+│   │   ├── index.mjs           # What OpenCode loads: setup() for OpenCode 2, server() for OpenCode 1
+│   │   ├── instance.mjs        # One instance per folder: its files, its log, what its sessions share, closing
+│   │   ├── settings.mjs        # The saved settings, read again when the file changes
+│   │   └── queue.mjs           # Ordered delivery with retries, bounds and the last flush
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract* (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
-│       │                       # mcp_identity, mcp_policy, remembered_decisions
+│       │                       # mcp_identity, mcp_policy, remembered_decisions, opencode_* (the OpenCode plugin)
+│       ├── opencode_home.mjs   # installs the OpenCode plugin in a throwaway data dir for a test
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
-│       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
-│       │                       # organization's id); 2.1.358 also times the transcript around two hooks
+│       │                       # with their transcripts, reduced to structure and usage (Recorded payloads, below);
+│       │                       # 2.1.358 also times the transcript around two hooks
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
 │                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run),
@@ -659,8 +670,8 @@ flightdeck/
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
 │   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
-│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
-│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
+│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder, a pseudo-terminal, the drivers for OpenCode and GitHub Copilot CLI
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
 ```
@@ -3821,8 +3832,8 @@ two endpoints by the same rule (see Sensor, Public API).
 `sensor/tests/unit/test_init_defaults.py` through the sensor and
 through the playground's copy (`playground/_helpers.py`, loaded by
 path), so both CI suites check all three. `flightdeck connect` compares
-server values by the same rule, and `internal/connect/server_url_test.go`
-runs the cases through it too.
+server values and an agent's hook finds the server by the same rule, and
+`internal/agentfiles/server_url_test.go` runs the cases through it too.
 `FLIGHTDECK_CAPTURE_PROMPTS` and `FLIGHTDECK_CAPTURE_TOOL_INPUTS` stay
 environment variables (see Content Capture). A repository's project
 settings (`.claude/settings.json`, `.claude/settings.local.json`) can
@@ -3908,7 +3919,10 @@ else differs between agents is passed in:
 
 - **Messages.** The shared modules write through `core/log.mjs`: one line
   each, to stderr unless the integration sets another place with
-  `setLog`. A log that cannot be written is ignored.
+  `setLog`. A log that cannot be written is ignored. What a failed POST
+  writes is the caller's: `sendEvent` takes a function for it, and by
+  default writes Claude Code's line, which says that the events are
+  dropped. OpenCode's plugin keeps them and says so.
 - **Directives.** `core/directives.mjs` builds the events a directive owes
   from the agent's words: its name, the name of its integration, what a
   stop does to the session, what a budget warning told the user, and what
@@ -4373,8 +4387,9 @@ that count. The api defines the predicate once (`errorEventFilter` in
 swimlane's red `llm_error` node colour, and `has_terminal_error`. A
 failed `mcp_tool_call` keeps its own `mcp_error_types[]` indicator and
 is not an `errors` count: MCP failures carry the JSON-RPC taxonomy, not
-the LLM one. Without `OTEL_LOG_TOOL_DETAILS=1`, though, an MCP failure
-reported over OTLP is stored as a `tool_call` named `mcp_tool`, so it
+the LLM one. Without `OTEL_LOG_TOOL_NAMES=1` or
+`OTEL_LOG_TOOL_DETAILS=1`, though, an MCP failure Claude Code reports over
+OTLP is stored as a `tool_call` named `mcp_tool`, so it
 does count in `errors`. In the session drawer a
 failed `tool_call` row carries the same red error indicator as a failed
 MCP row, its detail reads `<tool> · failed`, and the expanded row lists
@@ -4500,7 +4515,9 @@ the parent's `Agent` tool call. Both exist by the time the asynchronous
   ends, else the hook's `last_assistant_message`, else the text of that
   execution's last assistant turn. An execution starts at the last prompt
   before the subagent's last turn, so a resumed subagent that answers in
-  plain text does not repeat the report of an earlier execution.
+  plain text does not repeat the report of an earlier execution. When a
+  prompt follows that last turn, its answer is not on disk yet, and the
+  hook's `last_assistant_message` is the message.
 - A hook that carries `tool_input.prompt` or `tool_response` itself
   (older Claude Code versions) uses those.
 
@@ -4636,11 +4653,15 @@ started and not ended, and one whose transcript ends in that marker is ended as 
 have ended it: its unsent turns, the tool events it owes, then a child
 `session_end`, dated when the marker was written, with `end_reason`
 `interrupted` and no `outgoing_message`, since it reported nothing.
-`Interrupt` waits up to a second for the marker while a subagent is still
-running. A background subagent the interrupt left alone gets no marker
+When two of them find the same subagent at once, the one that creates the
+ended marker owes the end. `Interrupt` waits up to a second for the marker
+while a subagent is still running. A background subagent the interrupt left alone gets no marker
 and stays open for its own `SubagentStop`. An interrupted subagent that
 is resumed later is a resume like any other. The end is owed like any
-other too, so a failed POST is sent by a later hook.
+other too, so a failed POST is sent by a later hook. A subagent stopped
+with `TaskStop` and sent a message in the same turn, before any `Stop`, has
+no ended marker yet: its two executions stay one, with neither an
+`interrupted` end nor an `incoming_message` between them.
 
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child
@@ -4848,6 +4869,356 @@ reaper path like any other whose end never arrived.
 
 ---
 
+## Plugin (OpenCode)
+
+`plugin/opencode/` is a plugin that runs inside OpenCode's own process,
+for OpenCode 1 and OpenCode 2. It loads, reads its settings, delivers
+events to the server and closes. It maps nothing of what OpenCode does to
+events, so it reports no session.
+
+### Loading
+
+The default export of `index.mjs` is one object for both majors: OpenCode
+2 calls `setup(ctx)` and, when it closes the folder, the function `setup`
+returned; OpenCode 1 calls `server(input)` and later the returned
+`dispose`. OpenCode 1.19 calls `setup` of the same object as well, with a
+context that has no sessions, and `setup` does nothing then. Both lead to
+one instance (`instance.mjs`) for the folder.
+
+An installed plugin is a copy of `plugin/opencode/`, the shared modules
+(see Shared modules) and `package.json`, in their places under
+`plugin/`, in `<data dir>/agents/opencode/code/<hash>/`. It finds its
+other files from its own place on disk and not from a variable:
+
+| File | Content |
+|---|---|
+| `<data dir>/agents/opencode.json` | the saved settings |
+| `<data dir>/agents/opencode/state/flightdeck.log` | the plugin's log, 0600, at most 256 KiB |
+
+A copy anywhere else, such as a checkout, has no settings and stays quiet.
+OpenCode shows nobody what a plugin writes to stderr, so every message
+goes to that log: a line when the server stops answering, refuses the
+token or answers again, when events are dropped, when the settings cannot
+be read, and the first time a part of the plugin fails. No line holds
+content, the token or an error's own text, which can quote content.
+
+OpenCode 2 runs one process for all folders with an instance for each. The
+settings and the queue are the process's, shared by its instances; a
+session belongs to one instance.
+
+No failure of the plugin reaches OpenCode: every function OpenCode calls
+is wrapped (`guarded`). The plugin starts no process and waits for the
+network nowhere but in the last flush.
+
+### Settings
+
+The settings file holds a `version`, the `server`, `api`, `token`, `user`,
+`hostname`, `flavor`, `capture_prompts`, `capture_tool_inputs`,
+`enforcement` and `billing_mode`. An empty `token` with a loopback server
+is the development token; an empty `api` is `<server>/api`. Content is
+sent only when the file says `true`, and tool inputs only when prompts are
+captured too. The environment can only take away:
+`FLIGHTDECK_CAPTURE_PROMPTS=false`, `FLIGHTDECK_CAPTURE_TOOL_INPUTS=false`
+and `FLIGHTDECK_ENFORCEMENT=0` turn theirs off, and no other variable is
+read, because `FLIGHTDECK_SERVER` and the others are often exported for
+the Python sensor.
+
+An OpenCode process lives for days and nothing reloads a plugin whose
+settings changed. So the file is looked at again (one `stat`, and a read
+when its time, size or inode differs) before every POST, and by whoever
+asks for the current settings:
+
+| Change | Effect in a running OpenCode |
+|---|---|
+| capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again |
+| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, also when it has ended and is started again, as the server keeps a session's first posture |
+| another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
+| enforcement turned on or off | the next decision follows it; waiting events are sent |
+| the file is gone | the plugin is quiet: waiting events are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
+| the file has a newer `version` | quiet in the same way |
+| the file cannot be read, or names no server, user or host | the last good settings stay, with one line in the log |
+
+### Delivery
+
+Events wait in memory, in one queue per session, sent in order; at most
+four sessions send at the same time. An event's content waits apart from
+the event, whose own fields hold none, and is laid over it when it is
+sent, if the settings and the session's own posture then allow it. The
+queue sets `capture_prompts` of a `session_start` in the same moment.
+
+A POST that failed and can succeed later (see Hook configuration for which
+those are) is made again after 1, 2, 5, 15 and then every 30 seconds, and
+the session's later events wait behind it. An event the server refuses for
+good is dropped. The queue holds at most 2,000 events and 16 MiB. Over
+that it drops content first, the oldest first, then the oldest events, and
+never a `session_start`; the log says how many when the server answers
+again, or nothing when the settings name another by then. No timer runs
+while the queue is empty.
+
+### Closing
+
+An instance closes in one way, whether OpenCode shuts down, closes an idle
+folder or reloads the plugin:
+
+1. A `session_end` for every session the instance still has open goes into
+   the queue, children before their parents.
+2. What is known of the sessions with a model call still running goes into
+   `globalThis[Symbol.for("flightdeck.opencode")]`, under the folder, as
+   plain data with a version number. A reload keeps `globalThis`, and the
+   next instance of the folder takes the data out, so a call cut by the
+   reload keeps its tokens. The data never leaves the process, and holds
+   content only while capture is on.
+3. The instance's queue is flushed, for at most two seconds, because
+   OpenCode waits for it; not at all while the last request failed. What
+   is left is dropped.
+
+---
+
+## Coding agents
+
+`flightdeck connect` connects the coding agents on a machine to a
+Flightdeck (see Operational Concerns > Connecting coding agents). Each is
+one connector in the registry of `internal/connect`. Claude Code is the
+one in it; the five other coding client types have no connector and no
+emitter yet, and `flightdeck connect` does not list them. Their names,
+their ids and what an integration of each one can do are fixed here, so
+that every part of the system that names an agent uses one scheme.
+
+### Names
+
+| Connector id = flavor = framework | `client_type` | Name in the command line and the guides | Label in the dashboard |
+|---|---|---|---|
+| `claude-code` | `claude_code` | Claude Code | Claude Code |
+| `codex` | `codex` | Codex CLI | Codex CLI |
+| `opencode` | `opencode` | OpenCode | OpenCode |
+| `gemini-cli` | `gemini_cli` | Gemini CLI | Gemini CLI |
+| `copilot` | `copilot` | GitHub Copilot | GitHub Copilot |
+| `cursor` | `cursor` | Cursor (Grok Build) | Cursor |
+
+A connector's id with `_` for `-` is a client type of
+`contracts/client_types.json` whose `agent_type` is `coding`, and its name
+starts with that type's label; a test in `internal/connect` checks every
+connector against the file. The MCP policy scope of an agent is its
+flavor (`/v1/mcp-policies/gemini-cli`). How the ids of its sessions and
+events are made is in Identity model > Client type registry.
+
+### What each integration can do
+
+| | Claude Code | Codex CLI | OpenCode 2 | OpenCode 1 | Gemini CLI | GitHub Copilot | Cursor |
+|---|---|---|---|---|---|---|---|
+| Numbers come from | its transcript | its own OpenTelemetry logs | a plugin inside it | the same | its own OpenTelemetry logs | its session log | its hooks |
+| Tokens | per call | per call | per call | per call, the title call missing | per call | per call | per turn |
+| Reasoning tokens | yes | yes | yes | yes | yes | yes | no |
+| Cost | estimated, or plan | estimated, or plan | reported by OpenCode, or plan | the same | estimated, or plan | plan; AI credits on the call | plan, no amount |
+| Call latency | yes | no | yes | yes | yes | yes | no |
+| Sub-agents under their parent | yes | once its hooks are approved | yes | yes | yes | yes | yes, without tokens |
+| MCP policy | yes | once its hooks are approved | yes | yes | yes, not in an untrusted folder | yes | yes |
+| An MCP server not on an allow list | asks | denies | asks | denies | denies | asks | denies |
+| A stop | ends the turn | no more tools or prompts | interrupts the answer | ends at the next call | ends the run | no more tools | no more tools |
+| `degrade` changes the model | no | no | yes | no | yes | no | no |
+| Clean end of a session | yes | once its hooks are approved | yes | yes | yes, when its hooks run | yes | `cursor-agent` only |
+
+Stops and token budgets are off until the user turns them on, for every
+agent. "Asks" holds only where the question reaches a person with
+Flightdeck's words; elsewhere the call is denied. The dashboard derives
+what it says of an agent from what a session carries, not from this
+table.
+
+### Saved choices
+
+`flightdeck connect` decides, and what it installed obeys. For every agent
+but Claude Code, whose plugin has options of its own, connect saves one
+file, and the agent's hooks or plugin read the server, the token, who the
+agent is, what may be stored and whether stops are on from that file and
+from nowhere else. The package is `internal/agentfiles`.
+
+**Where.** `agents/<connector id>.json` in the built-in data dir
+(`~/.flightdeck`, `%LOCALAPPDATA%\flightdeck` on Windows), never the one
+`--data-dir` or `FLIGHTDECK_DATA_DIR` names: the shell that connects, the
+server and the desktop that starts the agent often have different
+variables. What an integration keeps between runs is in the folder of the
+same name beside it (`agents/codex/`). An agent whose configuration was
+moved (`CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`) has files of its
+own, named `<id>-<first 12 hex digits of the SHA-256 of that folder's
+absolute path>`, so connecting one home never touches another. An
+installed hook names its file in its command (`--config <absolute path>`),
+and that path decides which file counts.
+
+```json
+{
+  "version": 1,
+  "server": "http://localhost:4100", "api": "", "token": "",
+  "user": "ana", "hostname": "ana-laptop", "flavor": "codex",
+  "capture_prompts": true, "capture_tool_inputs": true,
+  "enforcement": false, "billing_mode": "",
+  "written_by": "v0.12.0",
+  "agent": {}
+}
+```
+
+- `token` is empty for a server on this machine that takes the development
+  token. `api` is empty when the query API is at `<server>/api`, which is
+  everywhere but in a deployment that gives it a host of its own.
+- `user` is the operating system's user name without a Windows domain,
+  `hostname` the machine's name or `FLIGHTDECK_HOSTNAME`. Connect finds
+  them once; connecting again keeps them, apart from a
+  `FLIGHTDECK_HOSTNAME` that is set then and from one saved as `unknown`
+  because the system could not say, which is looked up again. A home
+  directory that several machines share shows as one host.
+- `billing_mode` is empty when the integration detects it.
+- `agent` holds what one connector needs, such as the settings it replaced.
+- The file is 0600 and its folder 0700 (on Windows the profile folder's
+  access list keeps other users out). It is written to a temporary file in
+  the same folder and renamed, so a crash leaves the old file whole; what a
+  crash left behind goes with the next save or removal. The token is in no
+  output, log line or error.
+- A file whose `version` is newer than the binary knows is left alone:
+  connect refuses to write it, and a hook that reads it does nothing.
+
+**Variables.** Connect reads the environment once, and a hook or plugin
+reads the file:
+
+| Variable | `flightdeck connect` | During a run of the agent |
+|---|---|---|
+| `FLIGHTDECK_TOKEN` | read with `--server` (Operational Concerns > Connecting coding agents) | ignored |
+| `FLIGHTDECK_API_URL` | read with `--server` only, under the same rules as that value (an address on another machine needs an access token, and over plain `http://` it is warned about): saved as `api`, and the plan says where MCP policies are read from. A connect to another server without it clears the saved one; one to the same server keeps it, and is refused when it would leave the development token beside an address on another machine | ignored |
+| `FLIGHTDECK_SERVER`, `FLIGHTDECK_AGENT_NAME`, `FLIGHTDECK_BILLING_MODE` | ignored | ignored |
+| `FLIGHTDECK_HOSTNAME` | saved | ignored |
+| `FLIGHTDECK_CAPTURE_PROMPTS`, `FLIGHTDECK_CAPTURE_TOOL_INPUTS` turned off (`false`, `0`, `no`, `off`) | at a first connect without `--capture`, saved as off, and the plan says so. Prompts off turns tool inputs off too | off for that run. No effect on an agent whose content travels in its own telemetry (Codex CLI, Gemini CLI): connect warns of it while content is on for it |
+| either one turned on | ignored | ignored |
+| `FLIGHTDECK_ENFORCEMENT` turned off | ignored | stops are off for that run |
+| `FLIGHTDECK_ENFORCEMENT` turned on | ignored | ignored |
+
+Connect's two warnings, a variable that has no effect and an API address
+that is plain `http://` on another machine, go to stderr on every run, as
+the one about `--server` does: with `--dry-run`, with `--yes`, without a
+terminal, and for an agent that is already connected as asked. What the
+plan says is shown only with its steps, before the question and by
+`--dry-run`.
+
+So a variable can only make a run report less or enforce less, and never
+sends it to another server: `FLIGHTDECK_SERVER` and
+`FLIGHTDECK_CAPTURE_PROMPTS=true` are normal exports for the Python sensor.
+Claude Code's plugin keeps its own rule, where a variable wins over the
+saved option (Plugin (Claude Code) > Configuration).
+
+### The hook command
+
+Codex CLI, Gemini CLI, GitHub Copilot and Cursor run a hook as a command.
+Theirs is a subcommand of the `flightdeck` binary, which is on every
+machine that ran `flightdeck connect`:
+
+```
+flightdeck agent-hook <connector id> [<event>] --config <absolute path of the saved file>
+```
+
+It is not in the help. The hook's input is one JSON object on stdin; its
+`hook_event_name` names the event when the command does not. The package
+`internal/agenthook` is what every agent's hooks share, and an agent adds
+the handler that reads its payloads. No agent has a handler yet, so the
+command reads its input and decides nothing.
+
+**A hook that fails, for any reason, decides nothing.** Each of these
+agents reads some exit status of a hook as a refusal, so the runner keeps
+these rules for all of them:
+
+- The exit status is always 0, also for an agent this binary does not
+  know, a missing or newer saved file, a bad flag and a panic. The usage
+  error of the ordinary command line (exit 2) never reaches an agent.
+- stdout gets one write at the end, an answer or the agent's "no
+  decision" (nothing, or `{}` for Cursor). stderr gets nothing.
+- A timer set before anything is read ends the process with "no
+  decision": after 2.5 seconds, or 5 for an event whose hook can only
+  report. An agent's package may set another limit for an event. A
+  quarter of a second before it, requests in flight are given up, so that
+  their events can still be kept.
+- A refusal is an answer with exit status 0.
+
+**The command string.** What an agent's settings hold is built in one
+place, `internal/agenthook/hookcmd`, and turns a missing, older, crashed
+or unstartable binary into "no decision" too. An older `flightdeck`
+answers `agent-hook` with its usage on stderr and exit 2, which Codex
+reads as a block.
+
+| Agent | Linux, macOS | Windows |
+|---|---|---|
+| Codex CLI | `'<bin>' agent-hook codex --config '<file>' 2>/dev/null \|\| exit 0` | `cmd /d /c "<bin> agent-hook codex --config <file> 2>nul \|\| exit /b 0"` |
+| Gemini CLI | the same with its event | `try { & '<bin>' agent-hook gemini-cli <event> --config '<file>' 2>$null } catch {}; exit 0` |
+| GitHub Copilot, a hook that can refuse | the same with its event, as `bash` | the same as Gemini CLI's, as `powershell` |
+| GitHub Copilot, a hook that only reports | the program and its arguments, no shell: a failure is a warning there | the same |
+| Cursor | `{ '<bin>' agent-hook cursor --config '<file>' 2>/dev/null \|\| echo '{}'; }` | `& '<bin>' agent-hook cursor --config '<file>'; if (-not $?) { '{}' }; exit 0` |
+
+Codex picks PowerShell or `cmd.exe` by itself, so one string has to work in
+both, and it holds no quotes around the paths. A folder in a path that has
+a space or a character either shell treats as special is written in its
+short 8.3 form; where Windows keeps no such name there is no command, and
+connect leaves the hooks out and says so. A binary that hangs is ended by
+its own timer, since no string can do that. A table test runs every
+string in every shell its agent uses, on Linux, macOS and Windows, with a
+binary that works, refuses, is missing, cannot be started, answers as an
+older one does, crashes and hangs.
+
+**Requests.** Events go to `<server>/ingest/v1/events` with the saved
+token (the development token when none is saved), by the address rule all
+clients share. A connection may take 1 second and a request 1.5 in all.
+Redirects are not followed, so an event reaches the saved server or none.
+A proxy is used when `HTTP_PROXY` or `HTTPS_PROXY` in the agent's
+environment names one and `NO_PROXY` does not exempt the server; the proxy
+settings of Windows and macOS are not read. After a request that got no
+answer, no hook of that agent sends anything for 30 seconds, except the
+first hook of a new session, whether that hook stores its state or sends
+its event first. The pause stops requests, never a decision already stored.
+
+The runner writes the fields every event has, so no handler can report
+under another name: the ids (see Identity model), `<user>@<host>` with
+`/<role>` for a sub-agent, `client_type`, `flavor`, `framework`,
+`agent_type` (`coding`), `capture_prompts`, `timestamp`, and the binary's
+version as the `sensor_version` of a `session_start`. It leaves `turn_id`
+out where the contract gives none (the `session_start` of a root session,
+`session_end` and `directive_result`) and where the value does not have
+the contract's form. It is also the one place that decides about content:
+a handler gives what a person, a model or a tool wrote apart from the
+event's other fields, and it is sent only while content is on. In an
+event's `error`, `message`, `error_message` and `data` count as such text.
+`tool_input`, `arguments` and the error text of a tool or MCP event, which
+can quote the input, also need tool inputs on. The runner does not look
+inside other fields: a handler that puts a tool's input into `content` or
+`signal_data` checks the switch for tool inputs itself. A body over 768 KiB
+is sent without any of this text.
+
+**Events that could not be sent** are kept, without their content, at most
+200 per agent and 47 hours (ingestion refuses an event older than 48), and
+the next hook sends them, oldest first, before its own. Past 200 the
+oldest goes. Kept is what a later attempt can deliver: after no answer, a
+refused token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a
+400 with its error, a 413) is dropped, and so is one kept for another
+server than the saved one.
+
+**State** is in the agent's folder beside the saved file, with mode 0700
+and 0600 for its files:
+
+| Path | Holds |
+|---|---|
+| `agent.json` | until when requests pause, when the server last refused the token, when the folder was last cleaned |
+| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, and what the agent's handler keeps |
+| `owed/` | one file per event that could not be sent |
+| `stops/<the same SHA-256>` | the session was stopped; created once and never rewritten |
+| `state.lock`, `owed.lock` | locks: a change to a JSON file is made under the first and by a rename, and one hook at a time sends the kept events |
+
+Files nobody touched for 30 days are deleted, at most once a day, and a
+stop after 365 days. No prompt, tool argument, tool output, answer or
+error text is written to disk or to a log. The server is not asked about a
+session (`POST /v1/heartbeat`) before it accepted that session's start,
+because it creates a row for an id it does not know. A token the server
+refused is what a connector's status shows ("its token was refused at
+14:02") until the server accepts a request or connect saves the agent
+again.
+
+A hook costs the start of one process per event. The CI jobs that run on
+Windows and macOS print that time for each shell.
+
+---
+
 ## Identity model
 
 Every event payload carries a 5-tuple identity. Sub-agent
@@ -4980,7 +5351,9 @@ carries a display label and the defaults below:
   on to withhold it. For these types the worker replaces `error.message`
   with `<redacted>` on a session whose stored capture posture is off,
   whatever the event says. The sensor and the Agent SDK interceptor run
-  inside the agent's own process and apply capture before sending.
+  inside the agent's own process and apply capture before sending. The
+  tool input of a permission or skill-command signal is dropped on such a
+  session for every client type (see `session_signal`).
 
 An unknown `client_type` never reaches storage (ingestion rejects it).
 A session row with a NULL `client_type` (a parent stub written before
@@ -5096,7 +5469,8 @@ it, and each asserts the same vector: `coding`, `omria`, `Omri-PC`,
 `contracts/identity_vectors.json`. A new emitter's tests assert them too.
 The Go package is the only Go implementation: it sits outside ingestion's
 `internal/` so that the `flightdeck` binary, which is another module,
-derives its ids with the same code as the receiver.
+derives its ids with the same code as the receiver. It also builds
+the names below (`SessionName`, `SubAgentName`, `EventName`).
 
 **Session and event ids of the other coding agents.** The five coding
 agents in the client type registry beside Claude Code have no emitter
@@ -5325,9 +5699,12 @@ Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
 write-once onto `sessions.capture_prompts` (the first authoritative
 `session_start` pins it and no later event can flip an established
-session's posture). Every content sink — the `event_content` table and
-the inline MCP `content` projection into `events.payload` — is gated on
-that stored session value, not on the per-event `has_content` flag.
+session's posture). Every content sink — the `event_content` table,
+the inline MCP `content` projection into `events.payload` and the tool
+input in a permission or skill-command signal's `signal_data` (see
+`session_signal`) — is
+gated on that stored session value, not on the per-event `has_content`
+flag.
 Content whose session posture is off, or still not known on the last
 delivery the retry budget allows (an event carrying content waits for
 its session's posture first; see Worker > NATS consumer), is dropped
@@ -5720,7 +6097,9 @@ control plane honours end-to-end:
    guard so subsequent envelopes do not duplicate the log.
 5. **Dashboard — an attachment badge per recorded attachment.**
    `GET /v1/sessions/:id` returns an `attachments: []time` array, each
-   entry the time ingestion recorded the attach. The run drawer shows
+   entry the time ingestion recorded the attach; the run rows of
+   `GET /v1/fleet` and `GET /v1/sessions` carry the newest 100 of them
+   (see `AgentSummary.recent_sessions`). The run drawer shows
    each re-attaching `session_start` with an ATTACH badge in place of
    its event-type pill (tooltip "Agent re-attached with the same
    session ID"), and the timeline draws that start's node in the
@@ -5826,35 +6205,50 @@ uncompressed body). Authentication is the bearer token every
 ingestion route takes; an exporter sends it with
 `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ftd_..."`.
 
-**Limits and responses.** A request body over 4 MiB, or one that
-decompresses past 16 MiB, is refused with 413 before it is parsed (the
-edge proxy must allow 4 MiB on `/ingest/`). A gzip body is inflated
-into a buffer sized from its size trailer: a trailer declaring more than
-16 MiB is a 413 before anything is inflated, and a stream that inflates
-to anything but what its trailer declares is not valid gzip (400).
-Decoding can take far more memory than the body (a two-byte protobuf
-message decodes to a few hundred bytes), so before decoding, a single
-allocation-free pass over the body estimates what decoding will
-allocate: the body plus a fixed cost per message and per scalar
-element, the costs measured over the OTLP message types and rounded
-up. A request whose estimate passes 48 MiB is refused with 413; real
-exports estimate well under that (a full 512-record batch of Claude
+**Limits and responses.** A request body may be 16 MiB uncompressed. A
+gzip body may be 4 MiB as sent and inflate to 16 MiB. A larger one is
+refused with 413 before it is parsed, and unread when its
+`Content-Length` says so. The edge proxy must allow 16 MiB on `/ingest/`.
+The uncompressed limit is the higher one because some agents (Gemini CLI)
+can neither compress nor split an export, and one of their model calls
+repeats the whole conversation, images included.
+
+The first 4 MiB of any body are read at once. Reading further takes one
+of two places, held until the body has been decoded and mapped, so bodies
+over 4 MiB add at most 32 MiB of buffers whatever the traffic, and
+exports up to 4 MiB never wait for them, however slowly the large ones
+arrive. A request that finds no place free within 2 seconds is answered
+503 with `Retry-After: 1`. The place is asked for only once 4 MiB have
+arrived, so declaring a large body and sending nothing holds none. The
+whole body must arrive within the server's 10-second read timeout,
+whatever its size: 16 MiB takes a link of about 14 Mbit/s.
+
+A gzip body is inflated into a buffer sized from its size trailer: a
+trailer declaring more than 16 MiB is a 413 before anything is inflated,
+and a stream that inflates to anything but what its trailer declares is
+not valid gzip (400). Decoding can take far more memory than the body (a
+two-byte protobuf message decodes to a few hundred bytes), so before
+decoding, a single allocation-free pass over the body estimates what
+decoding will allocate: the body plus a fixed cost per message and per
+scalar element, the costs measured over the OTLP message types and
+rounded up. A request whose estimate passes 48 MiB is refused with 413;
+real exports estimate well under that (a full 512-record batch of Claude
 Code log records at about 20 MiB). A request nested more than 128
 objects, arrays or messages deep is 400. Inflating, decoding and mapping
-run under a global limit of concurrent decodes, sized so that the
-worst admitted requests together stay within 256 MiB (half the Helm
-chart's default 512 MiB ingestion memory limit, which gives 3 at once;
-decoding is CPU-bound and a pod runs on at most one CPU, so more would
-not add throughput). The budget covers inflating, decoding and mapping
-only: the body as sent (up to 4 MiB) is read before a slot is taken, so
-requests being read or waiting for a slot are outside it, bounded like
-`POST /v1/events` bodies by the server's read timeout and the number of
-connections (taking the slot first would let slow uploads hold every
-slot). A slot is given back however its request ends, a panic
-included. A request that finds none free within 2 seconds is
-answered 503 with `Retry-After: 1`, which OTLP exporters honour. A body
-that does not decode is 400; any other media type is 415. A body that
-decodes is answered 200
+run under a global limit of concurrent decodes, sized so that the worst
+admitted requests together stay within 256 MiB (half the Helm chart's
+default 512 MiB ingestion memory limit, which gives 3 at once; decoding
+is CPU-bound and a pod runs on at most one CPU, so more would not add
+throughput). The budget covers inflating, decoding and mapping only: the
+body as sent is read before a slot is taken, so requests being read or
+waiting for a slot are outside it. Their first 4 MiB are bounded like
+`POST /v1/events` bodies, by the server's read timeout and the number of
+connections, and what is past that by the two places above (taking the
+slot first would let slow uploads hold every slot). A slot is given back
+however its request ends, a panic included. A request that finds none
+free within 2 seconds is answered 503 with `Retry-After: 1`, which OTLP
+exporters honour. A body that does not decode is 400; any other media
+type is 415. A body that decodes is answered 200
 with the OTLP export response, in the request's encoding, even when some
 of its records are not used: `partial_success` counts the records
 Flightdeck did not map (`rejected_log_records`, `rejected_spans` or
@@ -5873,8 +6267,10 @@ exporters retry; the deterministic event ids make the retry safe. So is a
 failed session read (below): the request publishes nothing, is charged
 nothing, and is answered 503.
 A request whose records are all used carries no `partial_success`,
-unless content it declared was withheld (Content, below): the message
-then says so, with a rejected count of 0, the form OTLP gives a warning
+unless content it declared was withheld (Content, below) or its
+`X-Flightdeck-Attributes` header was ignored (Declared attributes, below):
+the message then says so, with a rejected count of 0, the form OTLP
+gives a warning
 (an exporter does not resend because of it).
 A request carrying GenAI records is answered 200 only once they are
 staged, and 503 with `Retry-After: 1` when staging fails (see GenAI
@@ -5900,7 +6296,8 @@ happens for a request whose records cannot fit the token's budget
 
 A request is checked in this order: bearer token (401), the token's
 minute budget (429), media type and `Content-Encoding` (415 for anything
-but `gzip`, `identity` or none), the size as sent (413), then, holding a decode slot
+but `gzip`, `identity` or none), the size as sent (413) and, past 4 MiB,
+a place for a large body (503), then, holding a decode slot
 (503), the inflated size and the decode estimate (413) and decoding
 (400), the budget check before any session read (413 or 429, below), a
 failed or late session read (503), then the charge for its events (413
@@ -5914,7 +6311,8 @@ a streaming pass rewrites its hex trace and span ids as base64 in place;
 an id must be empty, 8 bytes or 16 bytes (16 or 32 hex characters), and
 unknown fields are ignored. Every export, answered or refused, is logged
 with its signal, status and counts (events published, units staged,
-records rejected, records whose content was withheld) or reason, since an
+records rejected, records whose content was withheld, and why an
+`X-Flightdeck-Attributes` header was ignored) or reason, since an
 exporter seldom reports what the receiver answered: at info level, except a missing or
 invalid token (401), which is logged at debug so a flood of
 unauthenticated requests cannot flood the log.
@@ -5945,13 +6343,74 @@ whose publish then fails (503) is not refunded, so an exporter that
 retries it is charged again for the same events. The budget is the one
 `POST /v1/events` draws on, one per token.
 
+**Declared attributes.** What Flightdeck cannot learn from the telemetry
+itself, the exporter declares in resource attributes, which an
+OpenTelemetry SDK takes from `OTEL_RESOURCE_ATTRIBUTES`:
+
+| Attribute | Declares |
+|---|---|
+| `flightdeck.capture_prompts` | `true` lets content be kept (Content, below) |
+| `flightdeck.flavor` | the agent's flavor |
+| `flightdeck.billing_mode` | `metered`, `subscription` or `local` |
+| `flightdeck.user` | the user of the agent's identity, before any user the telemetry names; trimmed, cut to 256 bytes, and a blank one names nobody |
+| `host.name` | the host of the agent's identity |
+
+Some agents let a user configure the headers of their export and no
+resource attribute, or send a `host.name` of their own. For them the same
+five attributes can be sent in a request header, on all three routes:
+
+```
+X-Flightdeck-Attributes: flightdeck.capture_prompts=true,flightdeck.user=ana
+```
+
+(`flightdeck.agent_type`, which the GenAI dialect alone reads, is taken
+from the resource only.) The syntax is that of
+`OTEL_RESOURCE_ATTRIBUTES`: `key=value` items separated by commas, spaces
+around a key or a value ignored, keys and values percent-encoded UTF-8, so a `,` or a `%` in a value is written
+`%2C` or `%25`. Empty items are skipped, a header sent more than once is
+read as one list, and an empty header is no header. It may be 2 KiB long
+in all. Any other key is ignored.
+
+The receiver folds the attributes into every resource of the request, one
+that has none included, before the server's content setting is applied and
+before a dialect is chosen, so everything after it reads them as if the
+exporter had put them on the resource. A key in the header replaces the
+resource's, because the header is set by whoever configured the export,
+while a resource can be set by a repository or by an
+`OTEL_RESOURCE_ATTRIBUTES` meant for another program. One with an empty
+value replaces it too, and the dialect's default then applies, as if
+neither side had named the key. Capture is the exception, and can only be
+narrowed: a header that names it turns capture on only when it says
+`true` and the resource says `true` or nothing. So
+`flightdeck.capture_prompts=false` wins from either side, and `--otlp-content off` wins over both.
+
+A header that is longer, has an item without `=` or without a key, is not
+valid percent-encoded UTF-8, or names one of the five keys twice is
+ignored whole. It may have said `false`, so the request is then mapped
+without capture, whatever its resources declare, and `partial_success`
+says why (`X-Flightdeck-Attributes ignored, so this request is read
+without capture: an item is not key=value`), as does the export's log line
+in `attributes_ignored`. The request is not refused: an exporter would
+drop its records. Neither message quotes the header.
+
+The header speaks for every resource of its request, so it does not
+belong on a collector that forwards the telemetry of several machines or
+users: they would all become one agent.
+
 **Dialects.** A resource is mapped by the dialect its instrumentation
-scope names. Claude Code (`service.name=claude-code`, or a scope under
-`com.anthropic.claude_code`) is mapped from its log records; its spans
+scope names. Claude Code (a scope under `com.anthropic.claude_code`) is
+mapped from its log records; its spans
 and metrics are counted as rejected. Claude Code is matched first,
 because its own `claude_code.tool` spans carry the GenAI operation name
-`execute_tool` and would otherwise be mapped a second time. A resource
-carrying one of the GenAI scopes `pydantic-ai`,
+`execute_tool` and would otherwise be mapped a second time. Its
+`service.name` does not matter: Claude Desktop's Code tab sends
+`claude-code-desktop`, and an Agent SDK app or a user can choose any name
+with `OTEL_SERVICE_NAME`. The one exception is `service.name=cowork`,
+Anthropic's Cowork, which is no coding agent: under a Claude Code scope
+its records are counted as rejected (`source "cowork" is not mapped`).
+Under any other scope it is treated as any other resource: mapped when
+the scope is a GenAI one, otherwise rejected with the scope named. A
+resource carrying one of the GenAI scopes `pydantic-ai`,
 `strands.telemetry.tracer`, `opentelemetry.instrumentation.openai_agents`
 or `gcp.vertex.agent` is mapped by the GenAI dialect (below) from its
 spans and, for Google ADK, its `gen_ai.client.inference.operation.details`
@@ -5964,24 +6423,26 @@ never selects the GenAI dialect: two of the frameworks send
 does a `gen_ai.*` operation name on its own: a framework is mapped only
 once a recording of its telemetry has fixed what its spans mean. Metric
 data points of every source are counted as rejected (`metrics repeat
-span usage`; a Claude Code resource's spans and metrics keep the Claude
-Code dialect's `source "claude-code" is not mapped`), and so is every
-record of any other resource, with a message naming its scope (`scope
-"<name>" is not mapped`).
+span usage`; a Claude Code resource's spans and metrics are answered
+`source "<service.name>" is not mapped`), and so is every
+record of any other resource, one named `claude-code` included, with a
+message naming its scope (`scope "<name>" is not mapped`).
 
 **Content.** Content that arrives over OTLP is kept only when two things
 hold. The exporter declares it: the resource carries
-`flightdeck.capture_prompts=true`. And the server allows it: it runs
+`flightdeck.capture_prompts=true`, sent on it or in the request header
+(Declared attributes, above). And the server allows it: it runs
 with `--otlp-content declared` (`FLIGHTDECK_OTLP_CONTENT`), the default.
 With `--otlp-content off` the receiver removes the attribute, every
 occurrence of it, from every resource of a logs or traces request before
-a dialect reads the request. Everything after that runs as for an
+a dialect reads the request. A declaration in the request header (Declared
+attributes, above) has been folded into the resources by then, so it goes with the rest. Everything after that runs as for an
 exporter that never declared capture: each session a request starts says
 `capture_prompts=false`, its events carry no content or error text, and
 GenAI records are staged as metadata only, which also turns off a trace
 that was being staged with content and deletes what it had staged. The
-setting belongs to the server's operator: no request, resource attribute,
-token or API call changes it, and it can only withhold content, never
+setting belongs to the server's operator: no request, header, resource
+attribute, token or API call changes it, and it can only withhold content, never
 turn capture on. Any other value refuses the start, naming the two, so a
 typo cannot leave content on. It covers the OTLP routes; the sensor and
 the plugin declare capture on `POST /v1/events`. The binary hands what
@@ -6001,9 +6462,9 @@ Content that was staged before the setting changed is not stored either.
 With `off` the assembler takes every trace as one without capture,
 whatever posture its row has, so its sessions say `capture_prompts=false`
 and its events, whose ids do not change, carry no content, sub-agent
-message or error text. The content sweep deletes staged content of any
-age instead of waiting a day, once when the assembler starts and then
-every minute (GenAI dialect, below).
+message or error text. The content sweep deletes all staged content,
+whatever its timestamp, instead of waiting a day, once when the
+assembler starts and then every minute (GenAI dialect, below).
 
 Nor is content that was published to the message bus before the restart,
 which can wait there for days while no worker runs. With `off` the
@@ -6015,6 +6476,7 @@ right after the duplicate check and before anything else reads the event:
 | `content`, `has_content` | nothing, `false` |
 | `incoming_message`, `outgoing_message` | nothing |
 | `arguments`, `rendered`, and `result` on every event but a `directive_result` | nothing |
+| `signal_data` of a signal that can hold a tool's input (see `session_signal`) | the keys the capture gate keeps |
 | `error.message` of a `tool_call` or `mcp_tool_call` | `<redacted>` |
 | `error.message` of a `session_end` | nothing |
 | `error.error_message` of an `llm_error` | the summary in front of the first `: ` |
@@ -6059,7 +6521,8 @@ again.
 Many agents send content whatever their own switches say, so what arrives
 never counts as a declaration. Every dialect follows these rules:
 
-1. Only the resource attribute declares capture. That a record carries
+1. Only the resource attribute declares capture, sent on the resource or
+   in `X-Flightdeck-Attributes`. That a record carries
    content, or that the agent has a content switch of its own and it is
    on, is never a declaration.
 2. A dialect reads by allowlist: it names every attribute it reads and
@@ -6099,9 +6562,10 @@ counts as no content, as does the `[REDACTED]` other exporters send.
 | Claude Code log record | Event |
 |---|---|
 | `claude_code.user_prompt` | `pre_call` |
-| `claude_code.api_request` | `post_call`: `model`, `model_requested` and `model_served`, `provider=anthropic`, `tokens_input` (`input_tokens` + `cache_read_tokens` + `cache_creation_tokens`), `tokens_output`, `tokens_cache_read`, `tokens_cache_creation`, `tokens_cache_creation_1h` (`cache_creation_1h_tokens`), `latency_ms` (`duration_ms`), a `streaming` block holding only `ttft_ms` and `final_outcome=completed` (Claude Code reports neither chunk counts nor gaps, and the dashboard renders a block without them), `cost_usd` as `cost_reported` with `cost_source=agent`, `provider_metadata.request_id` and `provider_metadata.query_source` |
-| `claude_code.api_error` | `llm_error`: `model`, `error.http_status` (`status_code`), `error.request_id`, `retry_attempt` (`attempt`), `provider=anthropic`, classified from the status code and message as the sensor classifies Anthropic's errors (400 `invalid_request`, or `context_overflow` / `quota_exceeded` when the text says so; 401 `authentication`, 402 `quota_exceeded`, 403 `permission`, 404 `not_found`, 408 and 504 `timeout`, 413 `request_too_large`, 429 `rate_limit` or `quota_exceeded`, 529 `overloaded`, other 5xx `api_error`); `error.error_message` is `Claude Code API error (HTTP <status>)`, with the record's text cut to 200 characters appended only when capture is on; `terminal` is not set, since Claude Code reports each failed attempt |
-| `claude_code.tool_result` | `tool_call` with `tool_name`, `tool_use_id`, `duration_ms` (also as `latency_ms`, as the plugin sends it) and, when `success=false`, the error block `{error_type: other, error_class: ClaudeCodeToolError, message}`. With capture on, the message is the record's `error` text, line breaks kept, cut to its first 1000 characters with `…` appended when longer (enough for a multi-line shell error; `tool failed (Claude Code reported no error detail)` when the record carries none); while capture is off it is `<redacted>`. A record with `tool_name=mcp_tool` is an `mcp_tool_call` whose `server_name` and `tool_name` are its `tool_parameters.mcp_server_name` and `mcp_tool_name` (present only when the exporter sets Claude Code's `OTEL_LOG_TOOL_DETAILS=1`; without them it stays a `tool_call` named `mcp_tool`). Nothing else of `tool_parameters` is read: for other tools it holds their input |
+| `claude_code.api_request` | `post_call`: `model`, `model_requested` and `model_served`, `provider=anthropic`, `tokens_input` (`input_tokens` + `cache_read_tokens` + `cache_creation_tokens`), `tokens_output`, `tokens_cache_read`, `tokens_cache_creation`, `tokens_cache_creation_1h` (`cache_creation_1h_tokens`), `latency_ms` (`duration_ms`), `speed` (`normal` becomes `standard`, any other value as sent) and `effort` as sent (absent for a model without effort levels), each cut to 256 bytes, a `streaming` block holding only `ttft_ms`, `final_outcome` and `abort_reason` (Replies cut short, below; Claude Code reports neither chunk counts nor gaps, and the dashboard renders a block without them), `cost_usd` as `cost_reported` with `cost_source=agent`, `provider_metadata.request_id` and `provider_metadata.query_source`. `model_served` is the record's `model`, or its `canonical_model` (cut to 256 bytes) when `model` names no Claude model (no `claude` in it, in any case), such as a Foundry deployment or a Bedrock application profile, which the price table does not know |
+| `claude_code.api_error` | `llm_error`: `model`, `error.http_status` (`status_code`), `error.request_id`, `retry_attempt` (`attempt`), `provider=anthropic`, classified from the status code and message as the sensor classifies Anthropic's errors (400 `invalid_request`, or `context_overflow` / `quota_exceeded` when the text says so; 401 `authentication`, 402 `quota_exceeded`, 403 `permission`, 404 `not_found`, 408 and 504 `timeout`, 413 `request_too_large`, 429 `rate_limit` or `quota_exceeded`, 529 `overloaded`, other 5xx `api_error`); `error.error_message` is `Claude Code API error (HTTP <status>)`, with the record's text cut to 200 characters appended only when capture is on; `provider_metadata.query_source`; and `terminal=true` on a request of the session's own conversation (Conversation requests, below) |
+| `claude_code.api_request` or `claude_code.api_error` of a start-up check | counted as rejected (Start-up checks, below) |
+| `claude_code.tool_result` | `tool_call` with `tool_name`, `tool_use_id`, `duration_ms` (also as `latency_ms`, as the plugin sends it) and, when `success=false`, the error block `{error_type: other, error_class: ClaudeCodeToolError, message}`. With capture on, the message is the record's `error` text, line breaks kept, cut to its first 1000 characters with `…` appended when longer (enough for a multi-line shell error; `tool failed (Claude Code reported no error detail)` when the record carries none); while capture is off it is `<redacted>`. A record with `tool_name=mcp_tool` is an `mcp_tool_call` whose `server_name` and `tool_name` are its `tool_parameters.mcp_server_name` and `mcp_tool_name` (present only when the exporter sets Claude Code's `OTEL_LOG_TOOL_NAMES=1`, which sends names without inputs, or `OTEL_LOG_TOOL_DETAILS=1`; without them it stays a `tool_call` named `mcp_tool`). Nothing else of `tool_parameters` is read: for other tools it holds their input |
 | `claude_code.tool_decision` with `decision=reject` | `session_signal` `permission_denied`, as the plugin reports a denied tool; its `signal_data` is `tool_name`, `tool_use_id`, `reason` (the record's `source`, such as `config`) and, for an MCP tool, `mcp_server` (with `tool_name` the MCP tool's name), and never the tool's input |
 | `claude_code.subagent_completed` | the sub-agent's `session_end` (`close_reason=normal_exit`), one per run of the sub-agent (Sub-agent resumes, below) |
 | any other record | counted as rejected; `claude_code.assistant_response` among them, since it can only be joined to its `post_call` by state kept across requests |
@@ -6109,6 +6573,42 @@ counts as no content, as does the `[REDACTED]` other exporters send.
 An event's id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/event/<session.id>/<event.name>/<event.sequence>/<time_unix_nano>")`,
 so an exporter retrying a request stores nothing twice.
+
+**Replies cut short.** Claude Code sends one `api_request` per attempt,
+with `request_status` when the reply did not arrive whole:
+
+| `request_status` | `streaming.final_outcome` | `streaming.abort_reason` |
+|---|---|---|
+| absent | `completed` | absent |
+| `cancelled` (Claude Code stopped reading) | `aborted` | `client_aborted` |
+| `failed` (the stream broke) | `aborted` | `error_mid_stream` |
+| any other value | `other` | absent |
+
+Each stays a `post_call`, unlike a broken stream the sensor sees, which is
+an `llm_error` alone: the record carries the cache split and Claude Code's
+own cost, which an `llm_error` cannot, and when Claude Code gives up on the
+request it sends an `api_error` of its own, without tokens. So a billed
+token is on one event and a failure is counted once. On an aborted call
+`tokens_output` can be Claude Code's estimate.
+
+**Start-up checks.** When it starts, Claude Code may check its key, its
+quota or a model with a request of a few tokens. The `api_request` or
+`api_error` of such a check, one whose `query_source` is
+`model_validation`, `quota_check` or `verify_api_key`, is counted as
+rejected (`"claude_code.api_error" of a start-up check ("verify_api_key")
+is not mapped`) before its session is looked at, so a check neither opens
+a session nor puts a model the user did not choose on one. A failure that
+matters fails the user's own request too, which has its own `api_error`.
+
+**Conversation requests.** `query_source` tells the requests of a
+session's conversation from those Claude Code makes in the background
+(`compact`, and others it does not list). In a root session it is `sdk`
+under `claude -p` and the Agent SDK, or starts with `repl_main_thread` in
+a terminal; in a sub-agent's session it starts with `agent:`. Claude Code
+sends one `api_error` per request, after its last attempt (`attempt`
+counts them), so the `api_error` of a conversation request ended a turn
+and is `terminal`. That of any other request leaves the field out: the
+conversation went on.
 
 **Sessions.** The Flightdeck session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>")`, never the Claude
@@ -6152,10 +6652,12 @@ started before the child, so the child's parent row carries the
 session's context and capture posture rather than being a stub. A read
 that fails fails the request (503). The synthetic `session_start` is
 dated one microsecond before the record it precedes, so it sorts first at
-the database's microsecond precision, and sets `sensor_version` to the
-resource's `service.version`, `capture_prompts` to the session's
+the database's microsecond precision, and sets `sensor_version` and
+`context.claude_code_version` to the version of the record's
+instrumentation scope, else the resource's `service.version` (which is the
+Desktop app's version in a Claude Desktop session), `capture_prompts` to the session's
 posture (below), and `context` to `claude_code_session_id`
-(`session.id`), `claude_code_version`, `os`, `arch`, `terminal_type`,
+(`session.id`), that version, `os`, `arch`, `terminal_type`,
 `telemetry=otlp` and `supports_directives=false`.
 
 A Claude Code session another Flightdeck client already reports is not
@@ -6231,13 +6733,18 @@ closes, and their tokens are never added. The run's next record mapped
 after the worker has processed the end re-attaches the row; a resumed
 run that also ends before then is never re-attached.
 
-**Identity and billing.** `agent_type` is `coding`; the flavor is
-`claude-code` unless the resource sets `flightdeck.flavor`; the user is
-the record's `user.email`, else `user.account_id`, else `unknown` (an
+**Identity and billing.** `agent_type` is `coding`; the flavor is the
+resource's `flightdeck.flavor`, else the `service.name` its user chose
+(anything but `claude-code`, `claude-code-desktop` and
+`unknown_service*`), cut to 256 bytes at a UTF-8 boundary, else
+`claude-code`; the user is
+the resource's `flightdeck.user`, else the record's `user.email`, else
+`user.account_id`, else `unknown` (an
 email address, unlike the plugin's OS user, so it is personal data in
 `agents.user_name`); the host is the resource's `host.name`, else
-`unknown` (Claude Code sends none; operators set one with
-`OTEL_RESOURCE_ATTRIBUTES`); `agent_name` is `{user}@{host}`; the agent id
+`unknown` (Claude Code sends none unless `OTEL_RESOURCE_INCLUDE_HOST=1`
+is set; operators can also set one with
+`OTEL_RESOURCE_ATTRIBUTES` or the request header); `agent_name` is `{user}@{host}`; the agent id
 is derived from them as for every client, by the Go port of the
 derivation (`ingestion/identity`).
 `contracts/identity_vectors.json`, generated from the sensor by
@@ -6270,9 +6777,10 @@ column through the tool-capture envelope the sensor and plugin use
 error text on its error block; content is cut to fit the 768 KiB event
 body limit as the plugin cuts it. Claude Code sends the prompt only when
 `OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a failed tool's error
-text only when `OTEL_LOG_TOOL_DETAILS=1`. A repository's project
+text only when `OTEL_LOG_TOOL_DETAILS=1`; `OTEL_LOG_TOOL_NAMES=1` sends
+the names of MCP servers and tools alone. A repository's project
 settings can set `OTEL_RESOURCE_ATTRIBUTES` (and with it
-`flightdeck.capture_prompts`) and `OTEL_SERVICE_NAME` through their
+`flightdeck.capture_prompts`) through their
 `env`, which Claude Code applies over the shell, but not the
 `OTEL_LOG_*` switches, which Claude Code ignores there; only managed
 settings, or `--settings`, outrank a repository's settings.
@@ -6477,10 +6985,10 @@ assembly and 24 hours after any other, so late ancestry can still be
 used while its session can still be re-attached; a sweep every 10
 minutes deletes expired traces, and one every minute deletes staged
 content more than 24 hours and 30 seconds after it was staged. On a
-server that keeps no OTLP content the second sweep deletes staged content
-of any age and also runs when the assembler starts. A record that
-arrives after its trace's rows were deleted starts a new trace row with
-no ancestry: it is assembled as a trace whose root never arrived, its
+server that keeps no OTLP content the second sweep deletes all staged
+content, reading no timestamp, and also runs when the assembler starts.
+A record that arrives after its trace's rows were deleted starts a new
+trace row with no ancestry: it is assembled as a trace whose root never arrived, its
 calls going to the unattributed session, and a record already assembled
 before is published under the same ids again, which the worker drops as
 copies.
@@ -6619,8 +7127,9 @@ is `coding` or `production`, else `production`. The flavor is
 agent's `agent_name` is `<flavor>/<agent name>`, a child's is `<root
 agent_name>/<role>`, and the unattributed session's is the flavor, so
 agents of the same name in different frameworks or apps stay apart when
-the flavor differs. User and host come from the resource's `user.id`
-(else `user.name`) and `host.name`, else `unknown`; ADK's per-record
+the flavor differs. User and host come from the resource's
+`flightdeck.user` (else `user.id`, else `user.name`) and `host.name`,
+else `unknown`; ADK's per-record
 `user.id` names the application's user and is not read. The agent id is
 derived from them as for every client (see Identity model), every part
 cut to 256 bytes at a UTF-8 boundary first, a child's from its root's `agent_name` and
@@ -6675,9 +7184,9 @@ Captured content is the one content Flightdeck writes outside
 `otlp_span_content` while its trace is assembled, is written only when
 the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
-seconds (at any age when the server keeps no OTLP content). With capture
-off nothing is staged, and no content reaches any table. Assembled
-content lands in `event_content` like any other, stored as the framework
+seconds (all of it at every sweep when the server keeps no OTLP
+content). With capture off nothing is staged, and no content reaches any
+table. Assembled content lands in `event_content` like any other, stored as the framework
 sent it, never converted to a provider's format, with
 `provider=otel_genai`. A `post_call` carries content when its call has
 input messages, output messages or system instructions (tool definitions
@@ -6926,7 +7435,7 @@ after two:
 - an event carrying content whose row is missing or has no capture
   posture, before the worker falls back to lazy creation. With
   `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message, an
-  MCP call's input or output, or error text waits the same way, since the
+  MCP call's input or output, a signal's tool input, or error text waits the same way, since the
   row also says whether the session came over OTLP (OTLP ingest >
   Content);
 - a token-bearing event (a `post_call`, `embeddings`, or an `llm_error`
@@ -7230,7 +7739,8 @@ event's agent and counted toward its `total_sessions`.
 The event's normal side effects then proceed, and the event row is
 inserted, unless the event carries a client-supplied id that is already
 stored: such a copy is dropped before any handler runs (see
-`originating_event_id` chain).
+`originating_event_id` chain). The insert records in `holds_content`
+whether the row holds captured content (see Database, `events`).
 
 SIGKILL bypasses all handlers. Affected sessions transition to stale
 after 2 minutes and lost after 30 minutes via the background reconciler;
@@ -7335,7 +7845,8 @@ event's assumption. Three scenarios, three code paths:
 post_call event:
 
 - Look up the active policy in scope precedence: session → flavor → org →
-  no-limit.
+  no-limit. The most specific policy that exists wins (see the cache
+  below).
 - Compare cumulative `tokens_used` against `warn_at_pct`,
   `degrade_at_pct`, `block_at_pct`.
 - When a threshold is crossed, write a directive row to `directives`
@@ -7345,6 +7856,22 @@ post_call event:
 - Platform engineers cannot POST `degrade` / `warn` / `policy_update`
   directly; only `shutdown`, `shutdown_flavor`, and `custom` are
   user-creatable.
+
+The evaluator reads each scope through an in-memory cache, so a run's
+calls do not each query `token_policies`. The cache holds one entry per
+scope and scope value, and an entry records either the policy or that
+the scope has none. A lookup walks session, flavor, org and stops at the
+first scope with a policy; a scope with no fresh entry is read from the
+database before a wider one is considered, so a cached org policy never
+stands in for a flavor or session policy the worker has not read yet. A
+policy is kept for five minutes (`policyCacheTTL`): an edited or deleted
+policy stays in force that long at most. "None" is kept for 30 seconds
+(`absentPolicyTTL`): a policy created for a running agent applies to its
+next call after that at the latest. A failed read caches nothing and
+ends the evaluation of that call, logged: applying a wider scope's
+policy instead could stop a run its own policy allows. A session's entry
+goes when the session closes, and expired entries are swept as new ones
+are added, so the cache stays bounded.
 
 Bias: dedup on `(action, scope_value)` before writing so a single
 threshold crossing in a flavor with N sessions does not write N
@@ -7451,9 +7978,9 @@ engines, not of the worker: JSON key order (Postgres
 documents compare as decoded values) and timestamp precision (Postgres
 keeps microseconds, SQLite milliseconds, so timestamps compare at the
 millisecond). The Postgres connections
-carry `lock_timeout` as a URL runtime parameter (`writer.DatabaseURL`,
-8 s, under the lane's 10 s processing deadline); SQLite has no row
-locks. The worker applies the embedded migrations of its backend at
+run with `lock_timeout` at 8 s, under the lane's 10 s processing
+deadline (`writer.DatabaseURL` puts it in the URL; Storage > Postgres
+connection settings); SQLite has no row locks. The worker applies the embedded migrations of its backend at
 start (`storage.Migrate`), and `FLIGHTDECK_MIGRATE_ONLY=true` exits
 after them.
 
@@ -7528,7 +8055,7 @@ the same result:
 | `Placeholder(n)` | `$n` | `$n` |
 | `Now()` | `NOW()` | `strftime('%Y-%m-%dT%H:%M:%fZ','now')` |
 | `AddInterval(ts, secs)` | `ts + (secs) * INTERVAL '1 second'` | `strftime(…, ts, (secs) \|\| ' seconds')` |
-| `DateTrunc(unit, ts)` (hour, day, week, month; weeks start Monday; always UTC) | `date_trunc('unit', ts, 'UTC')` | `strftime` with the unit's fields zeroed; week via `'-6 days', 'weekday 1'` |
+| `DateTrunc(unit, ts)` (hour, day, week, month; weeks start Monday; always UTC) | `date_trunc('unit', ts, 'UTC')` | hour and day: `substr(ts, 1, 13)` / `substr(ts, 1, 10)` with the rest of the timestamp appended as zeros; week and month: `strftime` with the unit's fields zeroed, week via `'-6 days', 'weekday 1'` |
 | `ILike(expr, pattern)` | `lower(CAST(expr AS TEXT) COLLATE "C") LIKE lower(CAST(pattern AS TEXT) COLLATE "C") ESCAPE '\'` | `lower(expr) LIKE lower(pattern) ESCAPE '\'` |
 | `InArray(expr, param)` + `ArrayArg(values)` | `expr = ANY($n)` with a `[]string` (`text[]`) | `expr IN (SELECT value FROM json_each($n))` with the JSON array text |
 | `InUUIDArray(expr, param)` | `expr = ANY(CAST($n AS uuid[]))`, so the uuid column's index is used | same as `InArray` (UUIDs are text) |
@@ -7538,7 +8065,7 @@ the same result:
 | `InsertionOrder(alias, idCol)` (an `ORDER BY` tie-break after a server-stamped timestamp) | `alias.idCol` | `alias.rowid` |
 | `Percentile(fraction, expr)` | `PERCENTILE_CONT(f) WITHIN GROUP (ORDER BY expr)` | `percentile_cont(expr, f)`, the registered aggregate below |
 | `SecondsBetween(a, b)` | `EXTRACT(EPOCH FROM (a - b))` | `ROUND((julianday(a) - julianday(b)) * 86400, 3)` (exact to the millisecond both carry) |
-| `DateOf(ts)` | `CAST(ts AS DATE)` | `date(ts)` |
+| `DateOf(ts)` (always UTC) | `CAST((ts) AT TIME ZONE 'UTC' AS DATE)` | `substr(ts, 1, 10)` |
 | `JSONTypeOf(col, keys…)` | `jsonb_typeof(col->'a'->'b')` | `json_type(col, '$.a.b')`, mapped onto Postgres' names (`boolean`, `number`, `string`) |
 | `JSONIsTrue(col, keys…)` | `(col->>'k') = 'true'` (a JSON `true` or the string `"true"`) | `json_type(…) = 'true' OR json_extract(…) = 'true'` |
 | `JSONBoolText(col, keys…)` | `col->>'k'` | a `CASE` rendering a JSON boolean as `'true'` / `'false'` (`json_extract` yields 1 / 0) |
@@ -7555,8 +8082,12 @@ cannot make `'ÉCOLE'` match `'école'` on one engine and not the other.
 A plain `LIKE` is case-sensitive on both (SQLite connections set
 `case_sensitive_like`), so a store that wants case folding says so with
 `ILike`. `DateTrunc` truncates to UTC boundaries whatever the session
-time zone; its argument is a column or function, since a bare
-placeholder has no type on Postgres (`CAST($n AS TIMESTAMPTZ)`).
+time zone. The argument of `DateTrunc` and `DateOf` is a stored
+timestamp column or another `Dialect` timestamp expression, nothing
+else: SQLite cuts the text at a fixed position, which is right only for
+the one shape every stored timestamp has (`YYYY-MM-DDTHH:MM:SS.mmmZ`),
+and text of another shape is cut wrongly without an error. A bare
+placeholder has no type on Postgres either (`CAST($n AS TIMESTAMPTZ)`).
 `JSONText` is for string-valued keys: Postgres `->>` yields text for
 every scalar, SQLite `json_extract` yields the JSON value's own type.
 
@@ -7585,6 +8116,33 @@ aggregate; `ARRAY(SELECT DISTINCT …)` becomes a JSON array
 becomes the buckets computed in Go; `array_agg` / `unnest` /
 `jsonb_set` / `split_part` / `jsonb_each` get a SQLite query of their
 own (`json_group_array`, `json_each`, `json_set`, string functions).
+
+### Postgres connection settings
+
+The query API runs with `jit=off` and the workers with `lock_timeout`.
+Each service adds its setting to the database URL with
+`storage.WithPostgresSetting`, which leaves the rest of the URL byte for
+byte as the operator wrote it and adds nothing when the URL already sets
+it, as a parameter (`lock_timeout=100`) or inside `options`
+(`options=-c%20lock_timeout%3D100`). The URL is never rebuilt with a URL
+library's query encoder: pgx decodes a URL as libpq does, where `+` is a
+plus sign and a space is only `%20`, so `-c%20work_mem%3D64MB`
+re-encoded as `-c+work_mem%3D64MB` ends every connection with
+`unrecognized configuration parameter "+work_mem"`.
+
+Every Postgres connection the `storage` module opens (the pools, the
+bus's `LISTEN` connections, the migrator and its lock) goes through
+`postgresConfig`, which takes `jit` and `lock_timeout` out of the
+startup packet and sets them with `set_config` as soon as the connection
+is up. PgBouncer refuses a connection whose startup packet names a
+parameter it does not track (`unsupported startup parameter: jit`), so
+sent at startup they would keep Flightdeck from connecting through one
+with its default settings. A setting that Postgres refuses fails the
+connection. The other parameters of the URL, `options` included, are the
+operator's and stay in the startup packet. The URL is parsed again for
+each connection, so a password or certificate rotated in a file it or
+the environment names (`passfile`, `PGPASSFILE`, `sslrootcert`) is used
+by the next connection without a restart.
 
 ### SQLite semantics
 
@@ -7820,7 +8378,8 @@ drops a session's advisory locks with its connection, the kernel drops
 a file lock with its process.
 
 The Postgres lock is a session's, so the URL the binary migrates with
-must reach the server directly or through a pooler in session mode: a
+must reach the server directly or through a pooler in session mode, which
+the bus's `LISTEN` connections need too: a
 transaction pooler (PgBouncer with `pool_mode = transaction`) hands the
 session's statements to different server connections, so the lock is
 not held by the session that asked for it and the instances are not
@@ -8012,7 +8571,8 @@ CREATE INDEX sessions_parent_session_id_idx ON sessions (parent_session_id)
 -- key (os, arch, hostname, user, git_branch, git_repo, orchestration,
 -- python_version, process_name), each named sessions_context_<key>_idx
 -- ON ((context->>'<key>')) WHERE (context->>'<key>') IS NOT NULL. They
--- back the /events runtime-context facet filters and counts; the GIN
+-- back the /events runtime-context filters and, on SQLite, the counts
+-- of the Fleet's context facets; the GIN
 -- index does not serve ->> equality predicates.
 ```
 
@@ -8115,7 +8675,7 @@ worker creates the session row. Rows older than 50 hours are deleted by
 `Attach`, the age past which no copy of the start passes ingestion's
 clock-skew check.
 
-### `events` (metadata only — no prompt content inline)
+### `events` (metadata; prompt content is in `event_content`)
 
 ```sql
 CREATE TABLE events (
@@ -8143,6 +8703,7 @@ CREATE TABLE events (
     cost_source           TEXT,                        -- provider / agent; set exactly when cost_reported is
     model_requested       TEXT,                        -- verbatim request model id
     model_served          TEXT,                        -- verbatim response model id
+    holds_content         BOOLEAN,                     -- captured content anywhere in the row; NULL: nobody has looked
     PRIMARY KEY (id, occurred_at)
 );
 
@@ -8150,10 +8711,32 @@ CREATE INDEX events_session_idx ON events (session_id, occurred_at);
 CREATE INDEX events_flavor_idx  ON events (flavor, occurred_at);
 CREATE INDEX events_type_idx    ON events (event_type, occurred_at);
 -- Plus partial expression indexes backing the /events event-grain
--- facet filters and counts: one on `model`, one per payload-JSONB
+-- filters: one on `model`, one per payload-JSONB
 -- facet key, each `WHERE (<expr>) IS NOT NULL` so the index stays
 -- small (only the minority of events carrying the field is indexed).
+CREATE INDEX events_held_content_idx ON events (occurred_at, has_content)
+    WHERE holds_content IS NOT FALSE;
 ```
+
+`holds_content` says whether the event still has captured content
+anywhere, in `event_content` or inline in `payload` (see Content
+Capture > Content kept inline). It is wider than `has_content`, which
+only says that `GET /v1/events/:id/content` has something to serve, and
+it is internal: no API returns it.
+
+| Value | Meaning | Written by |
+|---|---|---|
+| NULL | nobody has looked | nothing: the rows from before the column, and any writer that leaves it out |
+| true | content was stored with the event | the worker, when it inserts the event |
+| false | the row holds none | the worker, when it inserts the event, the reconciler's synthetic `session_end` included |
+
+NULL is the safe default: a row nobody looked at counts as one that may
+hold content. The partial index holds exactly the rows that may, oldest
+first, so finding old events with content does not read the others. A
+query uses it only when its condition is written as the index has it,
+`holds_content IS NOT FALSE`, capitals included: SQLite compares the
+word `FALSE` with its letter case, and `is not false` silently reads
+another index.
 
 The token columns other than the cache pair are nullable so that "not
 reported" stays distinct from zero. On an `llm_error` row they hold the
@@ -8176,6 +8759,23 @@ call links), error taxonomy fields on `llm_error`, `directive_name` /
 `fingerprint` / `parameters` on `directive`, `tool_use_id` /
 `duration_ms` / `error` (and `mcp_server` on MCP calls) on the Claude
 Code plugin's tool events, `end_reason` on a plugin `session_end`, etc.
+
+### `retention_state` (when removing old data may start)
+
+```sql
+CREATE TABLE retention_state (
+    singleton         BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    removal_starts_at TIMESTAMPTZ NOT NULL
+);
+```
+
+One row, written by the migration that creates the table: the time
+before which no stored data may be removed for its age. It is seven days
+after the migration on a database that already holds an event, so that
+whoever runs it has time to learn of the removal and to turn it off, and
+the time of the migration on an empty one. The date is in the database
+so that it survives restarts and is the same for every pod. Nothing
+changes it afterwards.
 
 ### `event_content` (prompt storage — separate table, fetched on demand)
 
@@ -8201,8 +8801,17 @@ CREATE INDEX event_content_session_idx ON event_content (session_id);
 ```
 
 `event_content` is fetched on demand via `GET /v1/events/:id/content`,
-which returns 404 when capture was off for that session. The events table
-never carries content inline.
+which returns 404 when capture was off for that session. A few small
+pieces of captured content are kept inline in `events.payload` instead
+(see Content Capture > Content kept inline).
+
+`event_content` is written in the transaction that inserts its event. A
+copy of an event that is already stored (a redelivery that raced the
+first copy; every later copy is dropped before it is written, see
+`originating_event_id` chain) writes content only when the stored event
+still has `has_content = true`. Otherwise the copy's content is left
+out: it would sit beside an event that says it has none, where nothing
+would serve it or remove it.
 
 **Per-column semantics by event family:**
 
@@ -8235,7 +8844,8 @@ column-name overload semantics. `mcp_resource_read` body
 overflow uses the `response` column path because resource
 bodies are blobs, not request/response shapes.
 
-`event_content` is where captured content is stored. The one other
+`event_content` is where captured content is stored, beside the inline
+pieces in `events.payload`. The one other
 table that holds content is `otlp_span_content`, and only transiently:
 captured GenAI content waits there while its trace is assembled (see
 OTLP GenAI staging, below).
@@ -8334,8 +8944,10 @@ in. The partial indexes keep the due-trace claim and the retention sweep
 on the rows they need: `pending` traces by `resolve_at`, finished ones
 by `assembled_at`; `otlp_span_content_staged_idx` serves the content
 backstop sweep, which deletes rows whose `staged_at` is more than 24
-hours and 30 seconds old, or every row staged before the sweep when
-ingestion runs with `FLIGHTDECK_OTLP_CONTENT=off`. Deleting a trace row
+hours and 30 seconds old. When ingestion runs with
+`FLIGHTDECK_OTLP_CONTENT=off` the sweep deletes every row and compares no
+timestamp: a row staged in the same clock tick as the sweep, or by a
+process whose clock is ahead, goes too. Deleting a trace row
 removes its records and their content by cascade.
 
 ### `model_pricing` (prices for estimated cost, written by the API)
@@ -8567,8 +9179,8 @@ schema this history reaches at 000036.
 | 000020 | Drop `mcp_policy_versions` table + `mcp_policies.version` column |
 | 000021 | `event_content.tool_input` + `tool_output` JSONB columns for tool / prompt capture |
 | 000022 | `event_content.embedding_output` JSONB column for embeddings vector capture |
-| 000023 | `events` partial expression indexes (`model` + payload-JSONB facet keys) for `/events` event-grain facet filtering and counts |
-| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for `/events` runtime-context facet filtering and counts |
+| 000023 | `events` partial expression indexes (`model` + payload-JSONB facet keys) for the `/events` event-grain filters |
+| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for the `/events` runtime-context filters and the Fleet's context facets |
 | 000025 | `sessions (agent_id, started_at DESC)` composite index backing the per-agent latest-session lookup |
 | 000026 | `sessions.capture_prompts` nullable BOOLEAN: server-authoritative capture posture written once from `session_start` |
 | 000027 | `sessions.start_seq` and `sessions.closed_seq` nullable BIGINT: NATS stream sequence of the `session_start` that opened the current run and of the `session_end` that closed it, so the worker orders a session's start and end without holding events back |
@@ -8583,6 +9195,8 @@ schema this history reaches at 000036.
 | 000036 | `otlp_spans.assembled_in`: the assembly that marked a record, with a check that it is set exactly when `assembled` is (records marked before it get their trace's `assembly_count`); the down file drops the column |
 | 000037 | `session_start_receipts` and its `received_at` index: one row per attached `session_start` event id, so a resent copy is not attached again; the down file drops the table |
 | 000038 | `event_content.system_blocks` JSONB: a system prompt given as a list of content blocks, stored as the list, with a check (added `NOT VALID`, as every existing row holds NULL there) that it is a list and that a row sets at most one of it and `system_prompt`; the down file drops the check and the column, so a row that stored a list loses its system prompt (the row itself stays) |
+| 000039 | `events.holds_content` nullable BOOLEAN, and `retention_state` with its one row: seven days ahead on a database that holds an event, now on an empty one; the down file drops both |
+| 000040 | `events_held_content_idx`: partial index on `events (occurred_at, has_content) WHERE holds_content IS NOT FALSE`, the events that may hold captured content, oldest first |
 
 ---
 
@@ -8596,8 +9210,8 @@ authoritative parameter-level reference.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
-| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
+| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
+| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), and `attachments` (their times, oldest first, the newest 100, always an array) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
@@ -8956,15 +9570,24 @@ At that size:
 
 | Requests | SQLite | Postgres |
 |---|---|---|
-| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.9 s | up to 1.2 s |
-| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 1.1-1.9 s | 0.5-0.8 s |
+| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.7 s | up to 0.8 s |
+| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 0.7-1.3 s | 0.4-1.0 s |
 | the sub-agent metrics, any window | 0.5-0.8 s | under 0.3 s |
-| `estimated_cost`, 7 / 30 / 90 days | 0.3 / 1.2 / 2.9-3.4 s | 0.3 / 1.0 / 2.4-2.5 s |
+| `estimated_cost` by event dimensions, 7 / 30 / 90 days | 0.1 / 0.5 / 1.2-1.4 s | 0.1 / 0.3 / 0.8 s |
+| `estimated_cost` by `framework`, 90 days | 2.2 s | 1.5 s |
 
-At 100,000 events every analytics request takes under 0.35 s on both.
-`estimated_cost` grows with the number of metered calls in the window
-because each call looks up its price row (`queries.priceJoin`). The
-Postgres figures are as the `flightdeck` binary connects: every pool
+At 100,000 events every analytics request takes under 0.25 s on both.
+These are requests sent alone. The Analytics page sends thirteen, six
+at a time, and on SQLite queries that run at the same time slow each
+other down, so its last chart is there later than its slowest request
+alone would be. A request runs its window and then the
+window before it (for `period_change_pct`), one statement after the
+other. The previous window of `tokens`, `policy_events` and
+`estimated_cost` is a single total; the averages, the percentiles and
+`sessions` need it per bucket, because their total is a sum of bucket
+values. `estimated_cost` by `framework` is the slowest request: each
+call is joined to its run, counted under each of the run's frameworks,
+and priced. The Postgres figures are as the `flightdeck` binary connects: every pool
 of its process carries the query API's `jit=off` and the workers' lock
 timeout (`cmd/flightdeck` `connectionURL`), and the scale check opens
 its database the same way.
@@ -9359,17 +9982,27 @@ The cost is computed at query time rather than stored per event, so a
 price correction, a new override or a new alias applies to past events
 as well as new ones. Each LLM event is joined to its `model_pricing`
 row (exact id, then the undated id; the platform family's row, then
-`direct`) through a lateral lookup that Postgres memoises per distinct
-model and platform, and the formula is summed over the events. The
-multipliers and server-tool fees from `pricing.yaml` are written into
-the query as constants (numbers and quoted literals from the API's own
-configuration, never request input). The `models_unpriced` probe
-collects the window's distinct model and platform pairs first and
-checks only those against the table. The API's database connections
+`direct`), and the formula is summed over the events. The price row is
+found once per model and platform, not once per event. On Postgres the
+lookup is a lateral join whose only inputs are the event's model and
+platform, so Postgres caches it; a further column in it (an event's
+token count, for example) becomes part of the cache key and defeats the
+cache. On SQLite, which caches no correlated subquery, the query first
+lists the models `events` holds by stepping through `events_model_idx`,
+resolves each against `model_pricing` for each platform family, and
+joins the events to that short list. A chart works out each event's cost
+before it groups the rows, so the payload is not carried through the
+sort. `models_unpriced` and `billing_modes` come from the same rows when
+the chart has no filter, and from one more read of the whole window when
+it has one; the per-agent summary always takes that second form,
+narrowed to the agent. The multipliers and server-tool fees from
+`pricing.yaml` are written into the query as constants (numbers and
+quoted literals from the API's own configuration, never request input).
+The API's database connections
 run with Postgres's JIT disabled: compiling the long cost expression
 costs more than it saves for interactive queries. An estimated-cost
-query over 100,000 LLM calls in its window answers in about half a
-second.
+chart over 90 days that hold 170,000 LLM calls, with as long a window
+before them, answers in about 1.4 s on SQLite and 0.8 s on Postgres.
 
 Every response that carries a cost also says what the number leaves
 out, with three keys: `partial_estimate` is true when `models_unpriced`
@@ -9521,14 +10154,24 @@ session-level `agent_name` and `framework` resolved through a
 facet-count path, `q` narrows the `facets=true` chip counts as well
 as the row list.
 
-`facets=true` runs one grouped count per dimension over the filtered
-events. A dimension that lives on the run (the agent, the framework,
-the runtime-context keys) counts the filtered events per run first
-and joins each run's `sessions` row once, so a context key is read
-once per run, not once per event. Over 30 days of 1,000,000 events
-the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
-7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
-endpoint).
+`facets=true` is one statement: the filtered window is read once and
+grouped by run and by the values of the event-level dimensions; the
+run-level dimensions (the agent, the framework, the runtime-context
+keys) join the runs of that result to `sessions` once. Each dimension
+then returns its 50 highest counts. Over 30 days of 1,000,000 events the
+facets take about 0.8 s on SQLite and 0.2 s on Postgres, over 7 days
+about 0.1 s on both (the scale check, see Analytics endpoint).
+
+### Swagger specifications
+
+The specs name no host: the query API's (Swagger 2.0) has the base path
+`/api` and the ingestion API's (OpenAPI 3.1) the server `/ingest`, so
+"Try it out" in the Swagger UI calls the origin that served the page,
+under the path every deployment publishes the service at. Both declare
+the bearer token as the `BearerAuth` scheme, applied to every operation,
+so the UI's Authorize button sends it: as `Bearer <token>` typed in full
+for the query API, whose format has no bearer scheme, and as the token
+alone for ingestion.
 
 ### Server timeouts
 
@@ -9541,22 +10184,43 @@ connection and applies its own per-message write deadline. The HTTP
 server's `WriteTimeout` is intentionally not set so the long-lived
 WebSocket stream is not killed by a global write deadline.
 
+A read deadline of 15 seconds bounds reading a request, so a client that
+stalls in the middle of a body does not hold its connection: the
+service's own listener sets it as `ReadTimeout`, and in the `flightdeck`
+binary the router sets it per request, only on a request that has a body
+(`internal/router` `withDeadlines`). It never shortens the 30 seconds a
+handler has. `net/http` keeps a read pending on the connection while a
+handler runs and cancels the request when that read fails, so a deadline
+left on a request with nothing to read would answer a slow query with a
+503 and no body when it passed.
+
 ### Context facets
 
-`api/internal/store/store.go::GetContextFacets(ctx)` runs the
-per-backend `contextFacets` query (`queries_postgres.go`,
-`queries_sqlite.go`): every key of every session's `context`, one row
-per element for an array-valued key (`jsonb_array_elements_text` /
-`json_each`), the scalar's text otherwise (a boolean renders as `true`
-/ `false` on both engines), counted and ordered by key, then count
-descending, then value:
+`api/internal/store/store.go::GetContextFacets(ctx)` counts the
+sessions per value of the nine runtime-context keys
+(`runtimeContextKeys`: `os`, `arch`, `hostname`, `user`, `git_branch`,
+`git_repo`, `orchestration`, `python_version`, `process_name`), the same
+keys `/events` filters and counts by, and returns the 50 highest counts
+of each (`facetTopN`), then by value. A key no session has is absent. A
+session's `context` holds more: a process id, a commit, a client's own
+session id. Those differ for almost every run, so counting them would
+send a list as long as the history. The frameworks a fleet uses are
+counted by the Analytics page (`sessions` by `framework`).
+
+It is one statement on both engines, one member per key:
 
 ```sql
-SELECT key, value, COUNT(*) AS count
-FROM <one row per (key, element or scalar) over sessions.context>
-GROUP BY key, value
-ORDER BY key ASC, count DESC, value ASC
+SELECT * FROM (
+  SELECT 'os' AS key, <context key as text> AS value, COUNT(*) AS count
+  FROM sessions s WHERE <context key as text> IS NOT NULL
+  GROUP BY <context key as text>
+  ORDER BY count DESC, value ASC LIMIT 50
+) x_os
+UNION ALL ...
 ```
+
+On SQLite each member walks the key's partial index
+(`sessions_context_<key>_idx`).
 
 Returns `map[string][]ContextFacetValue` keyed by context field name.
 Sessions of every state count: the panel describes the fleet's
@@ -9590,7 +10254,18 @@ the run's `session_end` events (always an array): a run the
 orphan-timeout reaper closed has been silent for at least the orphan
 timeout (24 h by default), so it is older than the Fleet's 24 h
 sessions page and this rollup is where the swimlane learns it was
-reaped. The array, `capture_enabled` and the parent's agent id are
+reaped. And it carries `attachments`, the times the run was
+re-attached, oldest first (always an array), so a client can mark a
+re-attached start (see Session attachment flow) without asking for the
+run. One further query reads them for all the runs of the page
+(`store.attachmentsBySession`, on `session_attachments_session_idx`),
+and `GET /v1/sessions` fills the same field of its rows, the parents
+`include_parents` adds included, through it. A row holds the newest
+`store.MaxListedAttachments` (100) of them: a scheduled job re-attaches
+one session id for months, and both listings are read on every page
+load. `attachment_count` counts all of them, and
+`GET /v1/sessions/:id` returns all of them. `close_reasons`,
+`capture_enabled` and the parent's agent id are
 computed in the outer query, for the kept rows only: the inner query
 ranks every run of the page's agents and carries only the columns
 the rank and the row need. The other heavy correlated-subquery columns of
@@ -10703,7 +11378,8 @@ it shows what it last read of the run, without the state badge, the
 Stop Agent control and the duration of a run last read as open: the run
 may have ended since. If that read fails, they stay hidden. Two drawers
 open on the same run share their reads: one read answers every opening
-made before it started. While a drawer is open, the
+and every live change asked for before it started. While a drawer is
+open, the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
 the store's `lastSessionChange` reports the run in a `state` or with
@@ -10716,6 +11392,20 @@ reads the run after the change it was started for, so a quick revival
 that arrives while a stale refetch is in flight refetches again even
 though the screen still shows the run active. The state badge carries
 `data-testid="session-drawer-state"` and the state in `data-state`.
+
+A closed run whose latest `session_end` has `end_reason=interrupted` (a
+Claude Code subagent someone cut off) reads `closed · interrupted` in the
+state badge, whose `data-state` stays `closed`, and in the Sub-agents
+tab: on the run's row under its parent, and on the parent's card when
+the parent is such a run. Its end row reads `run ended · interrupted`
+wherever an event's feed line shows, unless a `close_reason` other than
+`normal_exit` is there to show instead. No other `end_reason` changes
+these: they are ways a user leaves Claude Code, and any of them is listed
+as "End reason" in the end event's details. Only the latest end counts,
+since a subagent can be interrupted, resumed and then finish. The
+sessions listing the tab reads does not carry the reason, so each closed
+Claude Code row asks `GET /v1/events` for its run's newest `session_end`;
+until the answer arrives, or when it fails, the row reads `closed`.
 
 Operator-facing prose calls a session a **run**; the drawer is the
 run drawer. It opens from five entry points: (1) an event circle on
@@ -11594,9 +12284,9 @@ section headers (uppercase tracked), fleet overview, session states
 (large counts), flavor list (active border), policy events, directive
 activity, and CONTEXT facets.
 
-CONTEXT facets render one filterable group per `context_facets` key
-with 2+ values (single-value facets are skipped); click-to-toggle with
-`onContextFilter`; clear-all `X` in the header when filters are
+The CONTEXT section shows `os`, `hostname`, `user`, `git_repo` and
+`orchestration`, each with at least one value; click-to-toggle with
+`onContextFilter`; a clear button in the header while filters are
 active.
 
 Each sidebar row is an agent, keyed by its `agent_id`, while a sensor
@@ -11639,7 +12329,12 @@ failures are swallowed.
 `Select` + search input. Renders one card per known custom directive
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
-flavor that is not a sub-agent, or one run picked by id.
+flavor that is not a sub-agent, or one run picked by id. The target and
+the note under it say that sub-agent runs are not included and how to
+reach one (its run id, or its agent's row in Fleet); after a send to the
+flavor the confirmation names how many runs it reached. When the API
+refuses the send, its message is shown, so a flavor with only sub-agents
+live reads as such.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -11936,8 +12631,9 @@ Operator-actionable enrichment:
   `other`), carried next to `close_reason`, which stays `normal_exit`
   for all of them. On the child session of a subagent that was
   interrupted it is `interrupted`, the plugin's own word, and there is no
-  `close_reason`, as on every child end the plugin sends. Ingestion
-  rejects a non-string. Stored in `payload.end_reason`.
+  `close_reason`, as on every child end the plugin sends. The dashboard
+  shows such a run as `closed · interrupted` (see Session drawer).
+  Ingestion rejects a non-string. Stored in `payload.end_reason`.
 
 ### `pre_call`
 
@@ -12001,11 +12697,11 @@ Operator-actionable enrichment additionally carries:
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
   a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
-  ingest). The plugin sets it only on the call that compacted a
-  conversation, to `compact` (see Plugin > Per-turn flush), and the
-  Claude Agent SDK interceptor only on the calls the SDK's stream did not
-  show, to `unlisted`: one event per model for a turn, so it can stand for
-  several calls.
+  ingest), where a Claude Code `llm_error` carries it too. The plugin sets
+  it only on the call that compacted a conversation, to `compact` (see
+  Plugin > Per-turn flush), and the Claude Agent SDK interceptor only on
+  the calls the SDK's stream did not show, to `unlisted`: one event per
+  model for a turn, so it can stand for several calls.
   `output_tokens_source` marks an Agent SDK call whose `tokens_output` is
   not Claude Code's own count: `estimated` from its text, or `split`, the
   rest of the turn's stated output after estimated calls (see Sensor >
@@ -12045,9 +12741,11 @@ When `stream=true` on the underlying request, the payload also carries:
 ```
 
 A `post_call` reported over OTLP carries a `streaming` block with only
-`ttft_ms` and `final_outcome` (`completed`): Claude Code reports no chunk
-counts or inter-chunk timings, so `chunk_count`, `inter_chunk_ms` and
-`abort_reason` are absent and readers treat them as optional.
+`ttft_ms`, `final_outcome` and, on an aborted Claude Code call,
+`abort_reason`: Claude Code reports no chunk counts or inter-chunk
+timings, so `chunk_count` and `inter_chunk_ms` are absent and readers
+treat them as optional. On such an aborted call `tokens_output` can be
+Claude Code's estimate (see Ingestion API > OTLP ingest).
 
 `final_outcome` is `"completed"` when the response was read in full: the
 stream reached its end, the caller stopped at the event that ends the
@@ -12063,7 +12761,8 @@ response opened. A stream obtained by parsing an Anthropic raw or
 streaming view (`with_raw_response.create(stream=True)`) is timed from
 the `parse()` call, where the guard opens, not from the request. A stream
 that fails emits `llm_error` instead (`abort_reason` `error_before_stream`,
-`error_mid_stream` or `timeout`). The streaming sub-object is omitted
+`error_mid_stream` or `timeout`); only Claude Code's, over OTLP, stays an
+aborted `post_call` with `error_mid_stream`. The streaming sub-object is omitted
 entirely for non-streaming calls. Ingestion stores a `final_outcome` or
 `abort_reason` outside these values as `other` (see Validation rules).
 
@@ -12461,8 +13160,9 @@ totals, the `tokens` metric, `estimated_cost` and the per-agent summary
 as a completed call's tokens do. Each billed token is reported by one
 event: a stream that completes, or that the caller leaves early, is
 reported by its `post_call` and never by an `llm_error`; a stream that
-fails is reported by the `llm_error` alone (the guard settles a stream
-once, so no `post_call` follows); a retry is a new call with its own
+fails under the sensor is reported by the `llm_error` alone (the guard
+settles a stream once, so no `post_call` follows), and one that fails in a
+Claude Code session reported over OTLP by its aborted `post_call`; a retry is a new call with its own
 event; and the `llm_error` that accompanies a billed `post_call` (an
 HTTP 200 refusal, a `parse()` failure) carries no `partial_tokens_*`.
 
@@ -12613,7 +13313,10 @@ Operator-actionable retry-chain context:
 - `terminal`: bool. `True` when the classifier marks the error
   non-retryable (best-effort signal for "did the retry chain
   finally give up"). `False` for transient classes the caller is
-  expected to retry.
+  expected to retry. A Claude Code session reported over OTLP sets it by
+  another rule: `true`, whatever the class, when Claude Code gave up on a
+  request of the conversation, and absent otherwise (see Ingestion API >
+  OTLP ingest).
 
 ### Shared `policy_decision` payload block
 
@@ -12818,7 +13521,10 @@ emits `permission_denied`, `context_compacted` and `turn_ended`.
   dashboard labels the signals it knows and shows any other by name.
 - `signal_data` (optional): an object of at most 32 keys whose values
   are strings of at most 256 bytes, numbers, booleans or null. It
-  carries metadata only, never content.
+  carries metadata, with one exception: the tool input of
+  `permission_requested`, `permission_denied` and
+  `skill_command_requested`, which is content and is stored only for a
+  run whose capture is on (below).
 - A signal's text (a compaction summary, the instructions given to
   `/compact`) is content: it is sent only while `capturePrompts` is on,
   as `has_content=true` with `content.provider = "flightdeck-signal"`
@@ -12849,7 +13555,13 @@ A source sends `turn_ended` when it can say more about a turn's end than
 the turn's calls do, and `outcome` is `interrupted` for a turn someone
 stopped, whatever the source; other values are the source's own words. The
 Claude Code plugin sends it only for an interrupt, and the Claude Agent
-SDK interceptor for every turn.
+SDK interceptor for every turn. The dashboard's feed line reads `turn
+interrupted`, then who stopped it when `interrupted_by` says so (`by
+user`, `by another session`, `by a hook or service`) and the reason
+unless it is `stop` or `other` (`turn interrupted · by user · permission
+denied`); for any other outcome it reads `turn ended · <outcome>`. The
+other two read `skill command · /<command_name> · <tool_name>` and
+`directory added · <directory>`.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the
@@ -12875,10 +13587,17 @@ The sanitised input fields are the whitelist `tool_call` events use
 Capture), with line breaks and tabs turned into spaces and each cut
 to 256 bytes, sent only while `captureToolInputs` is on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
-content. The directory paths and the settings-file path are metadata,
-like the session's `working_dir`, and are cut to 256 bytes rather than
-dropped. The expansion hook's `prompt` is not repeated in the signal:
-the turn's own events carry it (its `pre_call`, and the user message in
+content. When the run's capture is off the worker drops them, as it
+drops a `tool_call`'s input: of these three signals' `signal_data` it
+keeps `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`,
+`command_source` and `invoked_by`, and removes every other key,
+`truncated` included. The gate is the session's stored capture posture,
+whatever client sent the event, and such a signal that carries another
+key waits for its session's posture as any event
+with content does. The directory paths and the settings-file path are
+metadata, like the session's `working_dir`, and are cut to 256 bytes
+rather than dropped. The expansion hook's `prompt` is not repeated in the
+signal: the turn's own events carry it (its `pre_call`, and the user message in
 its `post_call` content).
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
@@ -13086,11 +13805,12 @@ emits the framework label (`pydantic_ai`, `strands`, `openai_agents`,
 
 ## Content Capture
 
-Event payloads carry two classes of captured content, each gated by an
-independent knob. The two-knob split is deliberate: the
-privacy calculus and the safe handling differ per class, and a single
-knob would either strip too much or too little for the developer use case
-the plugin targets.
+Event payloads carry two classes of captured content, each with its own
+knob in the plugin. The knobs are not equals: `capturePrompts` is the
+run's capture setting, and capture off wins. With it off no content of
+either class is stored, whatever `captureToolInputs` says; with it on,
+`captureToolInputs` decides whether tool-call arguments are captured
+too.
 
 ### `captureToolInputs` — tool-call arguments
 
@@ -13112,6 +13832,11 @@ sanitiser is a strict whitelist implemented in
 - Raw file bodies written by `Write` / `Edit` are never forwarded. Those
   tools carry their body as the `content` key, which is not on the
   whitelist.
+
+The knob narrows what a run with capture on records. On a run whose
+capture is off the worker stores no tool input: a `tool_call`'s and an
+`mcp_tool_call`'s content is dropped, and so are the input fields of a
+permission or skill-command signal (see `session_signal`).
 
 Plugin default: ON. The Python sensor has no direct equivalent because it
 captures tool use via the LLM message array when `capture_prompts=true`.
@@ -13199,12 +13924,60 @@ posture.
 
 ### Why two knobs
 
-A developer who wants tool-call visibility but not LLM response bodies
-sets `capturePrompts=false` and keeps `captureToolInputs=true`. That
-configuration matters for tools whose outputs are sensitive (internal
-search indexes, fetched documents) even though their inputs are narrow
-strings. A single knob would either strip tool visibility entirely or
-leak response bodies alongside safe tool args.
+A developer who wants the conversation but not the arguments tools were
+called with (commands, file paths, search strings) sets
+`captureToolInputs=false` and keeps `capturePrompts=true`. The reverse,
+`capturePrompts=false` with `captureToolInputs=true`, stores no tool
+input: a run whose capture is off holds tool names, durations, token
+counts and model names, and no tool inputs or outputs.
+
+### Content kept inline
+
+Captured content is stored in `event_content`, except these small pieces,
+which the clients send as fields of the event and the worker stores in
+`events.payload`:
+
+| Payload field | Event types | What it holds |
+|---|---|---|
+| `content`, `arguments`, `result`, `rendered` | the six `mcp_*` call and list types | a resource's body up to 8 KiB; the arguments and results of rows from before the tool columns of `event_content` |
+| `incoming_message`, `outgoing_message` | any | a sub-agent message's `body` up to 8 KiB, or, for a larger one, `has_content` pointing at `event_content` |
+| `error.message` | `tool_call`, the `mcp_*` types, `session_end` | the text of a failed tool, MCP request, sub-agent or run |
+| `error.data` | the `mcp_*` types | the MCP server's own error data |
+| `error.error_message` | `llm_error` | the provider's text, after a beginning the client wrote |
+| `signal_data`, every key but `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`, `command_source` and `invoked_by` | `session_signal` with `signal` `permission_requested`, `permission_denied` or `skill_command_requested` | the tool's sanitised input |
+
+`RemoveInlineContent` (`workers/internal/writer/inline_content.go`) is
+the one list of them in code: it returns a payload without that content
+and says whether it held any. The worker calls it on each event it
+inserts without an `event_content` row, after the capture gate, to set
+`holds_content`. What it takes out and what it leaves:
+
+- `content`, `arguments`, `result`, `rendered` and `error.data` go; a
+  JSON null in any of these fields is no content.
+- A sub-agent message loses `body` and `has_content` and keeps
+  `captured_at` and `content_bytes`.
+- `error.message` becomes `<removed>`. `<redacted>`, which stands for
+  text that was never stored, is no content and stays.
+- `error.error_message` keeps its beginning and gets `<removed>` for the
+  rest: `BadRequestError: <removed>`. The beginnings are one word of
+  letters, digits, `_` and `.` (an exception class), `StopFailure:
+  <code>`, `Claude Code API error` with or without `(HTTP <n>)`, `model
+  call failed` and `stop_reason=<reason>`; a message that is only that is
+  no content. Any other text is replaced whole.
+- Those signals keep the seven keys the capture gate keeps (see
+  `session_signal`), from the same list. On other signals the same key
+  names are metadata: `config_changed` has the settings file's path in
+  `file_path`.
+- Everything else keeps its bytes. `result` and `error` of a
+  `directive_result` are a custom directive's return value, not captured
+  content, and `mime_type` names a type.
+
+**A new field.** A client field that can hold captured content and is
+stored in `events.payload` is added to `RemoveInlineContent`, and to its
+marker test, in the same change. It needs no migration. Rows stored
+before that change say `holds_content = false` and are not looked at
+again, so the field has to be in the function when the first such event
+is stored.
 
 ### Modality parity principle
 
@@ -14009,9 +14782,10 @@ sent (the services strip their own prefix; see Public path prefixes).
 A bare `/v1/...` is answered 404 with a hint naming the two prefixes, so
 a sensor pointed at the origin without `/ingest` learns why. When the
 ingestion handler answers without reading the request body (a body
-over the receivers' 4 MiB cap is refused with 413 unread), the router
-drains up to 16 MiB of it, the receivers' inflated-body cap, so the
-client receives the status rather than a connection reset. The
+over the receivers' cap is refused with 413 unread), the router
+drains up to 64 MiB of it, four times the largest body a receiver
+accepts, so the client receives the status rather than a connection
+reset, which an exporter would take for a network fault and retry. The
 dashboard responses carry browser security headers (`X-Frame-Options:
 DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, a
 same-origin `Content-Security-Policy`). The server has a 15-second header read
@@ -14270,11 +15044,15 @@ bus holds 3 `LISTEN` connections. A Postgres server accepts 100
 connections by default and keeps 3 for superusers, so the budget
 leaves 17 for a psql session, a backup or a migration; several
 instances on one database need `max_connections` raised by 80 each,
-or a connection pooler in front. Every
-pool's connections carry the
-workers' `lock_timeout` (8 s) and the query API's `jit=off` as URL
-runtime parameters, the settings each service puts on its pool when
-it runs alone: a statement that waits longer than that for a row lock would
+or a connection pooler in session mode in front (guides/self-hosting.md
+has the PgBouncer settings; in session mode a client connection keeps a
+server connection for as long as it is open, so the pooler's own pool
+needs the 80 as well, and Postgres sees only the connections that are
+open). Every
+pool's connections run with the
+workers' `lock_timeout` (8 s) and the query API's `jit=off`
+(Storage > Postgres connection settings), the settings each service puts
+on its pool when it runs alone: a statement that waits longer than that for a row lock would
 outlast its caller's deadline in any of the three services, and
 Postgres only considers the JIT for the query API's analytics queries.
 The migrations run without the lock timeout.
@@ -14493,10 +15271,9 @@ instance therefore says so at start. It asks, once its start-up block
 is printed, where the coding agents on this machine report: a
 goroutine started just before the listener serves asks each connector
 (see Connecting coding agents) whether its agent is found and
-connected and to which server, with the connectors' own commands and
-timeouts, and logs one warning per agent whose integration reports to
-an `http://` address on this machine (`localhost`, `127.0.0.0/8`,
-`::1`) that is not this instance's:
+connected and to which server, and logs a warning for each agent whose
+integration reports to an `http://` address on this machine
+(`localhost`, `127.0.0.0/8`, `::1`) that is not this instance's:
 
 ```
 WARN Claude Code reports to http://localhost:4000, not to this server at http://localhost:4100: its sessions are not recorded here. To report here, run: flightdeck connect claude-code --port 4100
@@ -14527,20 +15304,33 @@ deliberate choice: a remote server, a TLS proxy); for one too old to
 show its integration's options (an outdated agent, Connecting coding
 agents), whose options are not asked for: where it reports cannot be
 known, and a line on every start that might be wrong would be noise;
-or when a command fails, which is logged at debug level. The check never delays or fails
-the start: it runs beside serving, each command is bounded by its
-connector's timeout, and the stop cancels it at the first signal,
-ending a command still running, and waits for it before anything is
-closed. The agents' commands run in the environment the binary was
-started with, read before it sets its services' variables and without
-any `FLIGHTDECK_` variable: the JWT secret and the database URL (with
-its password) the binary sets, a supplied dashboard token and an agent
-token stay out of the agent's CLI and of whatever it starts. In
-`--public` and `--domain` mode it does not run and no
-agent's command is started: such an instance serves other machines.
-There is no switch to turn it off: where no agent is installed (a
-container, a CI runner) it costs one failed `PATH` lookup, and where
-one is, it logs at most one line per agent and start.
+or when a command fails, which is logged at debug level. A command is
+run only for a connector that needs one to tell (`Traits.StatusRunsCLI`:
+Claude Code), with the connector's own timeouts. For one that reads its
+status from files the check reads those files and starts nothing, not
+even the agent's `--version`, and there are two more warnings: that what
+is installed is older than what this binary writes, with the command
+that updates it, and that the integration is installed and turned off,
+with what turns it on. One that is turned off has that line alone; one
+that is out of date and also reports elsewhere has both lines, the
+update first, because each names something else to put right. Claude
+Code's plugin turned off has none: that is its user's own switch. An
+agent that is gone from the machine has no line, whatever it left
+behind, because nothing reports. The check never delays or fails the
+start: it runs beside serving, each command is bounded by its
+connector's timeout, and the stop cancels it at the first signal, ending
+a command still running, and waits for it before anything is closed. The
+agents' commands run in the environment the binary was started with,
+read before it sets its services' variables and without any
+`FLIGHTDECK_` variable: the JWT secret and the database URL (with its
+password) the binary sets, a supplied dashboard token and an agent token
+stay out of the agent's CLI and of whatever it starts. In `--public` and
+`--domain` mode it does not run and no agent's command is started: such
+an instance serves other machines. There is no switch to turn it off:
+where no agent is installed (a container, a CI runner) it costs one
+failed `PATH` lookup, and where one is, it logs one line per agent and
+start at most, or two for an integration that is both out of date and
+reporting elsewhere.
 
 **Tuning.** The services' tuning variables keep their names and
 defaults under the binary (`FLIGHTDECK_RATE_LIMIT_PER_MINUTE`,
@@ -14703,7 +15493,8 @@ the replica count. Each pod opens at most 80 Postgres connections
 `max_connections` at 80 for every pod it may run (the HPA's maximum
 when it is on) plus 20 for everything else, and refuses a
 `postgres.maxConnections` set below that; a Postgres outside the chart
-needs the same room, or a pooler, which the chart cannot check. With
+needs the same room, or a pooler in session mode, which the chart cannot
+check. With
 `flightdeck.dashboardTokenSecret` (a Secret's name and key) every pod
 serves one supplied dashboard token: the chart mounts the key
 read-only as a file at `/etc/flightdeck/dashboard-token/token` and
@@ -14999,31 +15790,35 @@ install` says so and exits 4).
 The file is 0644 and holds no secret. It runs the absolute path of the
 binary that ran `install`, symbolic links resolved (on a Homebrew
 install `<prefix>/opt/flightdeck/bin/flightdeck`, the path Homebrew
-keeps across upgrades), with the server flags `install` was given, read
-as the server reads them, a flag or else its variable in the shell
-`install` runs in: `--port`, `--public`, `--listen`, `--data-dir`,
-`--allowed-hosts`, `--metrics`, `--otlp-content` and
-`--database-url-file`. The data dir is always written out, made
-absolute; the listen address is written as `--port <port>`, `--public
---port <port>` or `--listen <address>`. `--otlp-content off` is written
-as the flag, not as a variable of the service, and only when it is
-`off`: an older binary put in its place then refuses to start on a flag
-it does not know, where it would ignore a variable and store content.
-Nothing else of the shell reaches the service: the manager starts it in
-its own environment. A Postgres URL holds a password, so it is never
-written into the file: `install` refuses `--database-url` and
-`FLIGHTDECK_DATABASE_URL` and names `--database-url-file`, checks that
-the file holds a URL the server accepts, warns when other users can
-read it, and the service runs with `--database-url-file <that file>`,
-read at every start (Database, above). It refuses `--domain` too (ports
-80 and 443 need privileges a user's service does not have) and
-`--nats-url` (its URL can carry a token). Each value is written escaped
-for the file's format: in the unit every argument is in double quotes,
-with `\` and `"` escaped and `%` and `$` doubled, since systemd reads
-them as specifiers and variables; in the plist every value is XML-escaped.
-A value with a control character, or one that is not UTF-8, is refused:
-neither format carries it intact. A data dir with spaces, quotes, `%`
-or `$` in its name is written as it is.
+keeps across upgrades; `internal/channel` finds it, for whatever else
+writes this binary's path into another program's file), with the server
+flags `install` was given, read as the server reads them, a flag or else
+its variable in the shell `install` runs in: `--port`, `--public`,
+`--listen`, `--data-dir`, `--allowed-hosts`, `--metrics`,
+`--otlp-content` and `--database-url-file`. The data dir is always
+written out, made absolute; the listen address is written as `--port
+<port>`, `--public --port <port>` or `--listen <address>`.
+`--otlp-content off` is written as the flag, not as a variable of the
+service, and only when it is `off`: an older binary put in its place
+then refuses to start on a flag it does not know, where it would ignore
+a variable and store content. Installing again without it turns content
+back on, as every flag left out is dropped, and `install` then says so
+on stderr. Nothing else of the shell reaches the
+service: the manager starts it in its own environment. A Postgres URL
+holds a password, so it is never written into the file: `install`
+refuses `--database-url` and `FLIGHTDECK_DATABASE_URL` and names
+`--database-url-file`, checks that the file holds a URL the server
+accepts, warns when other users can read it, and the service runs with
+`--database-url-file <that file>`, read at every start (Database,
+above). It refuses `--domain` too (ports 80 and 443 need privileges a
+user's service does not have) and `--nats-url` (its URL can carry a
+token). Each value is written escaped for the file's format: in the unit
+every argument is in double quotes, with `\` and `"` escaped and `%` and
+`$` doubled, since systemd reads them as specifiers and variables; in
+the plist every value is XML-escaped. A value with a control character,
+or one that is not UTF-8, is refused: neither format carries it intact.
+A data dir with spaces, quotes, `%` or `$` in its name is written as it
+is.
 
 | Command | What it does |
 |---|---|
@@ -15051,31 +15846,33 @@ over SSH alone), exit 4; when the binary runs from a temporary or a cache
 directory that may be gone at the next login (the temporary directory; a
 `go-build` directory of `go run`; uv's cache, an `archive-v<n>` or
 `environments-v<n>` bucket or anywhere under `UV_CACHE_DIR`,
-`$XDG_CACHE_HOME/uv`, `~/.cache/uv` or `~/Library/Caches/uv`, as `uvx`
-runs it; the cache of `pipx run`, under `PIPX_HOME` or its default
-homes), exit 4; when a file not written by `flightdeck service install`
-is at the service's path (the unit's first line and the plist's first
-comment say who wrote it, and a file that does not open with that line
-is never changed or removed), exit 1; when
+`$XDG_CACHE_HOME/uv`, `~/.cache/uv`, `~/Library/Caches/uv` or
+`%LOCALAPPDATA%\uv\cache`, as `uvx` runs it; the cache of `pipx run`,
+`.cache` under `PIPX_HOME` or its default homes, or `pipx` in the user's
+cache directory), exit 4; when a file not written by
+`flightdeck service install` is at the service's path (the unit's first
+line and the plist's first comment say who wrote it, and a file that
+does not open with that line is never changed or removed), exit 1; when
 another `flightdeck`, not this service, holds the data dir's lock (its
 PID is named), exit 1; and when another process listens on the port,
-unless it is this service on the same address, exit 1. Once the manager has started the service,
-`install` waits for it: it is up when its health routes answer and the
-PID in the data dir's lock file is the one the manager started, so a
-`flightdeck` that took the port in between does not pass for it. A
-service that does not come up within its allowance, and one whose wait is
-interrupted (Ctrl+C, SIGTERM), is rolled back: the last lines of its
-log are printed, and the file it replaced is written back and started
-again, or, on a first install, the service is removed, the link that
-enables it included; exit 1. The rollback's manager commands run on a
-context of their own, bounded by two manager commands' time (180 s), so
-an interrupt that ends the wait does not also cancel them, and the
-closing line says what the manager reports afterwards: the earlier
-service back and running, nothing installed, or what is left and the
-command that clears it. A loopback service is then asked where the coding agents on this
-machine report, as a loopback start does (Agents that report elsewhere,
-above), and each line is printed, with the `flightdeck connect` command
-that points the agent at the service.
+unless it is this service on the same address, exit 1.
+Once the manager has started the service, `install` waits for it: it
+is up when its health routes answer and the PID in the data dir's lock
+file is the one the manager started, so a `flightdeck` that took the
+port in between does not pass for it. A service that does not come up
+within its allowance, and one whose wait is interrupted (Ctrl+C,
+SIGTERM), is rolled back: the last lines of its log are printed, and the
+file it replaced is written back and started again, or, on a first
+install, the service is removed, the link that enables it included; exit 1.
+The rollback's manager commands run on a context of their own,
+bounded by two manager commands' time (180 s), so an interrupt that ends
+the wait does not also cancel them, and the closing line says what the
+manager reports afterwards: the earlier service back and running,
+nothing installed, or what is left and the command that clears it. A
+loopback service is then asked where the coding agents on this machine
+report, as a loopback start does (Agents that report elsewhere, above),
+and each line is printed, with the `flightdeck connect` command that
+points the agent at the service.
 
 **How long the wait is.** `install` and `restart` give the service 90 s
 to answer: the binary's own minute for a database that does not answer
@@ -15084,15 +15881,16 @@ it first (A copy before each migration, above), and a large file takes a
 while to copy (about 7 s per GB on a laptop's disk), so the allowance
 grows by one second for every 50 MB of `flightdeck.db` and its
 write-ahead log in the service's data dir, less than half the slowest
-rate measured: 139 s for 2.45 GB. A service on `--database-url-file`
+rate measured: 139 s for 2.45 GB. A `--database-url-file` whose URL is a
+SQLite file with an absolute path gets that file's allowance. Any other
 gets 300 s, the Helm chart's start-up allowance: the command does not
-open that database, so it does not know its size, and an `install` that gave up would stop the server
-inside a migration, where an interrupted `CREATE INDEX CONCURRENTLY`
-leaves a schema every later start refuses. When the allowance is above
-90 s the command says so in one line before it starts the service, with
-the database's size when it knows it. The allowance is only a limit: the
-wait ends as soon as the service answers, and a process that exited is
-reported at once.
+open a Postgres, so it does not know its size, and an `install` that
+gave up would stop the server inside a migration, where an interrupted
+`CREATE INDEX CONCURRENTLY` leaves a schema every later start refuses.
+When the allowance is above 90 s the command says so in one line before
+it starts the service, with the database's size when it knows it. The
+allowance is only a limit: the wait ends as soon as the service answers,
+and a process that exited is reported at once.
 
 **The log on macOS.** launchd appends the server's output to
 `<data dir>/flightdeck.log` and never cuts it, so the server does. At
@@ -15771,8 +16569,8 @@ saves the server's address and token in the plugin's options. It is a
 subcommand of the binary, so every install channel has it (the shell and
 PowerShell installers, Homebrew, PyPI); the installers offer it and never
 run it unasked (below). Each agent is a **connector** in
-`internal/connect`: a stable id (`claude-code`), a display name and four
-operations. The command, the installers and the documentation reach
+`internal/connect`: a stable id (`claude-code`), a display name, its
+traits and four operations. The command, the installers and the documentation reach
 agents only through the registry of connectors, so connecting another
 agent is one more connector and nothing else: no installer, flag or
 output format changes.
@@ -15781,13 +16579,27 @@ output format changes.
 
 | Command | What it does |
 |---|---|
-| `flightdeck connect` | Lists every connector: whether its agent is found on this machine (where, which version), whether it is connected (the integration's version, the server it reports to, whether a token is saved) and the command that connects it, or, for an agent too old to connect (below), what to do instead. For a connected agent that reports to an address on this machine where no Flightdeck answers, a line says so, with the command that points it at the Flightdeck running on this machine when one is found, or the command that starts one there. Changes nothing. |
+| `flightdeck connect` | Lists every connector: whether its agent is found on this machine (where, which version), whether it is connected (the integration's version, the server it reports to, whether a token is saved) and the command that connects it, or, for an agent too old to connect (below), what to do instead. For a connected agent that reports to an address on this machine where no Flightdeck answers, a line says so, with the command that points it at the Flightdeck running on this machine when one is found, or the command that starts one there. Agents that are not on this machine share the last line (The listing, below). Changes nothing. |
 | `flightdeck connect <agent>` | Connects the agent. Without `--server` or `--port` it reports to the Flightdeck running on this machine (Finding the running server, below): a new connection to the one found, else to the local server (`http://localhost:4000` with the development token, the plugin's own defaults, so nothing is saved); an existing one keeps the server it has, unless that is an address on this machine where nothing answers while a Flightdeck runs here at another, which the plan then saves instead. |
 | `flightdeck connect <agent> --server <url>` | Connects it to that server. The token is read from `--token-file <path>`, else from `FLIGHTDECK_TOKEN`; there is no flag that takes the token itself, since a command line is visible to every user of the machine (`ps`, `/proc/<pid>/cmdline`). A server whose host is not this machine's loopback (`localhost`, `127.0.0.0/8`, `::1`) needs a token, as the development token is refused there; one already saved for the same server is kept. |
 | `flightdeck connect <agent> --port <N>` | Short for `--server http://localhost:<N>`, with the same token rules: the Flightdeck `flightdeck --port <N>` runs. Given with `--server` it is a usage error. |
+| `flightdeck connect <agent> --enforce`, `--no-enforce` | Saves whether Flightdeck may stop the agent and hold it to token budgets. Off until turned on. |
+| `flightdeck connect <agent> --capture`, `--no-capture` | Saves whether content (prompts, answers, tool inputs and results) is recorded. On until turned off; `--no-capture` turns tool inputs off as well. |
+| `flightdeck connect <agent> --billing-mode metered\|subscription\|local\|auto` | Saves how the agent's calls are paid for, where the agent cannot tell. `auto` goes back to detecting it. |
 | `flightdeck connect <agent> --remove` | Disconnects it. Without a terminal it needs `--yes`, and refuses otherwise with a line saying so: removing is not something a script should do by default. |
 | `flightdeck connect <agent> --dry-run` | Prints what connecting (or with `--remove`, disconnecting) would change and what the integration records and where it sends it, and changes nothing. The installers print it before their question. |
 | `flightdeck connect --detected` | The installers' query (below). |
+
+A choice that is not given keeps its saved value, so `flightdeck connect
+<agent> --enforce` on a connected agent changes no other choice. A
+connector that cannot save a choice (its traits say so, below) makes it a
+usage error that names the agent and the variable to set instead, before
+anything is read or changed. For Claude Code that is `--no-capture`
+(`FLIGHTDECK_CAPTURE_PROMPTS=false`) and `--billing-mode`
+(`FLIGHTDECK_BILLING_MODE`): its plugin has no option for them, and a
+command that says `--no-capture` must not connect it with content on.
+`--capture` asks for what its plugin does anyway, so it is accepted and
+changes nothing. The choices do not go with `--remove`.
 
 `--yes` (`-y`) skips the confirmation. When stdin and stdout are both a
 terminal and `--yes` is not given, connecting and removing first list
@@ -15814,10 +16626,10 @@ with 4; 5 when the agent is found but too old for the command (an
 outdated agent, below): a connect, with or without `--dry-run` or
 `--yes`, changes nothing and prints one line saying to update the
 agent and the other way to install its integration (one already
-connected from inside the agent, with no `--server` or `--port`, has
-nothing to do and exits 0, below), and a step that
-the agent's CLI refuses as an unknown command or option says so too,
-with 5 rather than 1, since running it again fails the same way until
+connected from inside the agent, with no `--server`, `--port`,
+`--enforce` or `--no-enforce`, has nothing to do and exits 0, below),
+and a step that the agent's CLI refuses as an unknown command or option
+says so too, with 5 rather than 1, since running it again fails the same way until
 the agent is updated. The installers read 0, 4 and 5 by number, and a
 Go test pins them.
 
@@ -15875,8 +16687,8 @@ the default. It so finds the instance that the same user's
 `flightdeck` (or `flightdeck --port 4100`) runs; an instance on a data
 dir of its own is found with that `--data-dir`, and of two instances on
 two data dirs the one in the data dir connect reads is the one found.
-It never creates the data dir and never scans ports, and it reads the
-data dir only when the answer can matter: not for an agent whose
+Finding it never creates the data dir and never scans ports, and it
+reads the data dir only when the answer can matter: not for an agent whose
 server is kept as it is (below). The record counts only when every
 check holds:
 
@@ -15960,30 +16772,78 @@ address saves no token other than the development token (which, by the
 rule above, replaces a token saved for another server), and the probe
 sends none.
 
+**The listing.** The connectors are asked side by side, each finding its
+agent and then reading its status, and printed in the registry's order,
+so an agent whose command hangs costs its own timeout and not the sum;
+`--detected` asks them the same way. An agent that is found has a block:
+
+```
+  Claude Code (claude-code)
+    found          2.1.358 (Claude Code) at /home/ana/.local/bin/claude
+    connected      plugin 0.11.0, reporting to http://localhost:4100, no token saved
+```
+
+The block's words come from the status: what is installed (`plugin`, or
+`telemetry and hooks`), its version when it has one, the server, whether
+a token is saved, and, for an integration that says so, `stops on` or
+`stops off` and `content kept back`. Lines that follow say that no
+Flightdeck answers there (`no answer`), what is incomplete and what to do
+(`to do`), and that this binary would write something else than what is
+installed (`update due`). An integration that is installed and off is
+`turned off`, with what turns it on.
+
+Agents that are not found and left nothing share one line at the end,
+`Not found here: ` and each name with its id in brackets, and `, preview`
+after the id of one that is a preview. An agent that is gone while
+Flightdeck's files remain keeps a block of its own, so that somebody can
+see what is left and take it out:
+
+```
+  Codex CLI (codex)
+    not found      no codex command on PATH
+    left behind    Flightdeck's telemetry and hooks are still in /home/ana/.codex/config.toml; take them out with: flightdeck connect codex --remove
+```
+
+An agent whose only command belongs to another system on this machine (a
+program on a Windows drive, seen from WSL) is not found; its block has
+the line `elsewhere`, in place of `not found`, that says where it is and
+what to run there. When Flightdeck's files remain on this side,
+`left behind` follows it, and `status unknown` when they cannot be read,
+as for any agent that is gone.
+
 **The connector contract.** What every connector guarantees, so a new
 one behaves as the first does:
 
+- **Traits** say what never changes while the binary runs: which choices
+  connect can save for the agent (stops, content, billing mode), whether
+  reading its status starts the agent's command (true for Claude Code
+  alone), and why the integration is a preview, when it is one.
 - **Detect** finds the agent's command on `PATH`, reads its version
   and checks that it has the commands and options the connector runs.
-  The check asks the CLI itself (its own help), never compares a
-  version number, and caches nothing between runs. An agent that lacks
-  them is found but **outdated**: the listing shows the version and
+  The check asks the CLI itself (its own help) and caches nothing
+  between runs. It compares a version number only when no help text shows
+  the need and the agent's documentation names the version. An agent that
+  lacks them is found but **outdated**: the listing shows the version and
   what to do (update the agent, or install the integration from inside
   it), the installers' query reports it as `outdated` (`connected` once
   its integration is installed and turned on from inside it), and a
-  connect answers
-  or refuses before reading anything else (exit status 5 when it
-  refuses; an agent connected from inside it with nothing asked is
-  already connected, exit 0). A check
-  that cannot answer (the help command fails or prints no help) is an
-  error naming that command, never a guess either way. Detect changes
-  nothing and starts nothing else.
+  connect answers or refuses before reading anything else (exit status 5
+  when it refuses; an agent connected from inside it with nothing asked
+  is already connected, exit 0). A check that cannot answer (the help
+  command fails or prints no help) is an error naming that command, never
+  a guess either way. Detect changes nothing and starts nothing else.
 - **Status** reads the agent's configuration and never writes it. An
   agent is connected only when Flightdeck's integration is installed
   for the user and enabled; a saved token is reported as present, and
   its value is never read back. For an outdated agent it reads what
   that agent's CLI can show: an integration installed and enabled from
   inside the agent is connected, with its server reported as unknown.
+  A connector whose status starts no command reads files only, also when
+  its agent is gone, and reports that the agent is gone from a lookup on
+  `PATH`: the listing, `--remove` and the start-up check work after the
+  agent was uninstalled. Claude Code is the exception: only its own
+  command can say what it has and remove the plugin, and without that
+  command nothing runs the plugin.
 - **Connect** is planned before it runs: the connector returns the
   steps still missing (reading only), the command shows them, asks when
   it may, and runs them in order. Connecting an agent that is
@@ -15995,15 +16855,32 @@ one behaves as the first does:
   calls it with the status it read, once the agent is one it can
   connect, and plans for the server it returns (Finding the running
   server), so the status is read once and nothing is chosen or probed
-  for an agent it refuses.
+  for an agent it refuses. The target also carries the choices the user
+  gave, what the command read from its environment and this binary's
+  version; a connector that keeps a file turns them, with the file saved
+  before, into the file to write with one shared function, so the rules of
+  Coding agents > Saved choices are the same for all of them.
 - **Disconnect** is planned the same way. It removes what Connect
   installed and leaves what other integrations may share (Claude Code's
-  marketplace entry); an agent that is not connected plans no step.
+  marketplace entry); an agent that is not connected plans no step. A
+  connector that wrote files plans it without the agent's command, and
+  puts back what connecting replaced.
+- **Files.** Where an agent has no command that installs an integration,
+  the connector writes files: its own, in the `agents` folder of the data
+  dir, which is the only thing connect creates there, and the agent's
+  settings through `internal/jsonfile` (below) or an editor with the same
+  guarantees. It saves what it replaces. A token other than the
+  development token that would go into a file inside a git work tree is a
+  caution that names the repository. A hook gets this binary's lasting
+  path (`internal/channel`); when the binary has none, what works without
+  it is set up and the rest is left out and said, or, with nothing left,
+  the connect refuses.
 - **No secret on a command line.** A token reaches the agent's CLI on
   stdin (or in a file only the user can read), never as an argument.
 - **Bounded.** Every external command runs under a timeout named for
-  its step. It runs in a process group of its own (on Windows, its
-  process tree), and the timeout, or Ctrl+C on the command, kills the
+  its step, in the command's environment plus the variables the connector
+  gives for that one call. It runs in a process group of its own (on
+  Windows, its process tree), and the timeout, or Ctrl+C on the command, kills the
   whole group, so a child it started (a `git` clone) does not outlive
   the step; the command then waits at most five seconds for anything
   still holding the output. A failed or timed-out step is one line on stderr that
@@ -16078,10 +16955,11 @@ as npm installs Claude Code, from a directory with and without a space
 in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
 `cmd.exe`, the CLI and the CLI's child together. CI runs them on
-Windows in the `connect-windows` job: `internal/connect` and
-`internal/jsonfile` under the race detector, the command-line tests of
-`cmd/flightdeck` without it. `internal/jsonfile` also runs on macOS, in
-the `service-macos` job.
+Windows in the `connect-windows` job: `internal/connect`,
+`internal/agenthook`, `internal/channel`, `internal/jsonfile` and
+`internal/agentfiles` under the race detector, the command-line tests of
+`cmd/flightdeck` without it. The same packages run on macOS, in the
+`service-macos` job.
 
 **Claude Code.** The connector drives the `claude` CLI (`claude.exe` or
 `claude.cmd` on Windows, found through `PATHEXT`) in the environment the
@@ -16119,13 +16997,13 @@ installed and enabled that way is connected: the listing shows
 `connected` with the plugin's version and that this version cannot
 show the server it reports to, and `--detected` prints `connected`.
 `flightdeck connect claude-code` with nothing asked of it (no
-`--server`, no `--port`) then has nothing to do: a plan with no step,
-exit status 0, whose line says it is already connected from inside
+`--server`, `--port`, `--enforce` or `--no-enforce`) then has nothing to
+do: a plan with no step, exit status 0, whose line says it is already connected from inside
 Claude Code and that seeing or changing its server needs `claude
 update` (so an installer told `FLIGHTDECK_CONNECT=claude-code` prints
-that it is already connected); with `--server` or `--port` it is
-refused with exit status 5 and that line, since changing the server
-needs the command it lacks. One with the plugin installed that way and
+that it is already connected); with any of the four it is refused with
+exit status 5 and that line, since changing the server or the plugin's
+options needs the command it lacks. One with the plugin installed that way and
 turned off is listed as `turned off`, with turning it on from inside
 Claude Code (`/plugin`) or updating it, and a connect refuses with exit
 status 5 and the same advice, not the advice to install what is
@@ -16142,6 +17020,15 @@ then, for the message) and the same `claude update` (for `--remove`,
 `flightdeck connect claude-code --remove` again, or `/plugin` inside
 Claude Code), with exit status 5. The version and Claude Code's own
 messages are printed without their control characters.
+
+`--enforce` and `--no-enforce` save the plugin's `enforcement` option
+through `claude plugin configure`, as `"true"` or `"false"`, in a step of
+their own and only when the saved value differs. The listing does not show
+it for Claude Code. A plugin too old to have
+the option (its options' schema does not name it) makes `--enforce` a
+failure that says how to update the plugin, before anything changes; on an
+outdated Claude Code both flags are refused with exit status 5, as
+`--server` is.
 
 Claude Code keeps the server in the user's `settings.json` and the
 token in its credential store (see Plugin (Claude Code) >
@@ -16178,8 +17065,9 @@ line per connector whose agent is found: `<id>`, a tab, `connected`,
 `not-connected` or `outdated`, a tab, the display name (for Claude
 Code not yet connected: `claude-code`, `not-connected` and `Claude
 Code`). Nothing is printed when no agent is found, and the exit status is 0.
-Fields may be added at the end of a line, never reordered, so an
-installer reads the first three. An agent whose status cannot be read
+The line of an agent whose connector is a preview has a fourth field,
+`preview`. Fields may be added at the end of a line, never reordered, so
+an installer reads the first three. An agent whose status cannot be read
 counts as `not-connected`, and the connect that follows reports why;
 an outdated agent is `connected` when its status (what its CLI can
 show) says so, and `outdated` otherwise. An installer is fetched fresh
@@ -16517,10 +17405,11 @@ test-integration`: the binary built from the checkout, on the database
 the stack was started with. CI runs it on Postgres 16, on Postgres 18
 and on SQLite. The helpers that read and write the database directly
 (`tests/shared/fixtures.py`) learn the stack's database and log file
-from the state file the dev stack writes (`.dev/stack.env`) and use
-`psql` in the Postgres container or, on SQLite, Python's `sqlite3` on
-the stack's `flightdeck.db`; a stack at any other address describes
-itself through `FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_DB` or
+from the state file the dev stack writes (`.dev/stack.env`; `Which stack
+a test run writes to` below has the rule) and use `psql` in the Postgres
+container or, on SQLite, Python's `sqlite3` on the stack's
+`flightdeck.db`; a stack at any other address describes itself through
+`FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_DB` or
 `FLIGHTDECK_TEST_SQLITE_DB`, and the fixtures refuse to run when
 nothing names the database. A test that needs something only Postgres
 has (a row lock held from a second database session) is marked
@@ -16528,7 +17417,28 @@ has (a row lock held from a second database session) is marked
 pauses the worker container skips against the binary, which has none,
 and runs against the split test stack (`make test-split`, a CI leg of
 its own, which runs the `exclusive` phase those tests belong to).
-CONTRIBUTING.md has the commands. The suite covers:
+CONTRIBUTING.md has the commands.
+
+**Which stack a test run writes to.** The integration suite, the seed
+scripts (`tests/e2e-fixtures/`) and the browser suite write sessions
+into the stack they run against. A stack named with
+`FLIGHTDECK_TEST_BASE_URL` is the caller's decision and is used as it
+is; the `make` targets name the checkout's own stack that way. A run
+that names none asks `scripts/dev-stack.sh check` about the default
+address (`http://localhost:4000`, or the port in `FLIGHTDECK_DEV_PORT`)
+and goes ahead only when the binary that serves there was started from
+its own checkout: the dev dir's state file records that address, and the
+process in its pid file is a `flightdeck` listening there on the data dir
+the state file records. Otherwise the run stops before its first request,
+and the message names the `flightdeck` that listens there, if there is
+one, and the ways to start or name another stack. The check sends nothing
+to the address. A run is never moved to the checkout's own stack on
+another port: it stops and says how to name it, so that a run always
+writes to the default address or to a named one. The reason for the
+rule: with several checkouts on one machine, the default address may be
+the Flightdeck someone works with.
+
+The suite covers:
 
 - `test_pipeline.py` — POST event → fleet → session detail → events
 - `test_session_states.py` — active → idle → stale → lost → revive
@@ -16566,21 +17476,43 @@ those files:
   requests of the agents and frameworks that export OpenTelemetry, with
   the payloads their hooks received in the same run under `hooks/`;
 - `tests/fixtures/agents/<agent>-<version>/<scenario>/` holds the
-  payloads of the coding agents that report another way.
+  payloads of the coding agents that report another way;
+- `plugin/tests/fixtures/claude-code-<version>/` holds the hook payloads and
+  transcripts of Claude Code that the plugin's tests replay.
+
+The Claude Code recordings under `plugin/` hold structure and usage, not the
+text of a session, because a transcript carries Claude Code's own
+instructions, the model's prose, the output of tools, and at times an account
+id. `plugin/tests/tools/hook-recorder/contract.mjs` lists the fields the plugin
+reads and the few a test asserts on beside them; the recorder drops every
+other. Where a text was, a placeholder says what it was and how long
+(`[model text: 33 characters]`). Only three kinds of text stay: the prompts
+the recorder sends, the exact texts a test asserts on, and the starts the
+plugin knows a text by, such as `[Request interrupted`. The recorder writes
+only this form. The raw hook payloads are in a temporary directory of its own,
+which it deletes after each scenario. The raw transcripts, most of a session's
+text, are in the configuration directory of the sandbox Claude Code runs in.
+`claude-sandbox.sh` deletes that when the whole run ends; if a process of the
+sandbox is still running 30 seconds later, it leaves the directory in place
+and prints its path. `plugin/tests/hook_recorder.test.mjs` fails on a committed
+recording that holds anything else. `plugin/tests/tools/README.md` lists the fields and
+has the steps. The rest of this section is about the other two trees.
 
 Each scenario has one `manifest.json` that lists its files. For a coding
 agent it also states the agent, the version, the system, the commands,
 whether content was on, and `source`: `recorded` (this repository's
-recorder ran the real program), `third-party capture` (with the project
-and its licence) or `written from source` (with what it was written
-from). A guide or a changelog calls a behaviour supported only when a
+recorder ran the real program), `edited recording` (with the scenarios
+it was `edited_from` and what the `edits` are), `third-party capture`
+(with the project and its licence) or `written from source` (with what it
+was written from). A guide or a changelog calls a behaviour supported only when a
 scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 
-`tests/otlp/fixture_checks.py` walks both trees, in the recorder before
+`tests/otlp/fixture_checks.py` walks those two trees, in the recorder before
 it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
 the committed files. It refuses an unlisted file, an incomplete
-manifest, a home path, an email address, a provider's request id and
+manifest, a home path, an email address, a provider's request id, a Google
+Cloud project's number, a command line the manifest does not state and
 anything shaped like a credential. The recorder also refuses the host
 name and the user name of its own machine, and the value of any
 credential in its environment.
@@ -16590,7 +17522,7 @@ Recording runs by hand, never in CI.
 `tests/otlp/record_claude_code.py` runs the real Claude Code, which the
 agent sandbox below refuses, so it has an isolation of its own. The
 program is named by its path and has to be a copy: the recorder refuses
-the `claude` on `PATH`, one in a folder Claude Code's installers use, and
+every `claude` on `PATH`, one in a folder of the native installer, and
 a Windows executable. Each scenario starts with an environment built from
 scratch, a throwaway home and configuration folder outside the
 developer's home, updates off, an API key, and its telemetry pointed at
@@ -16613,6 +17545,18 @@ added, removed or changed in type. It prints keys and never a value.
 Recordings of older versions stay in the tree, since clients in the field
 still send what they show.
 
+`tests/otlp/record_gemini_cli.py` records Gemini CLI, headless and in a
+terminal, with the folder it works in trusted by its own
+`trustedFolders.json`, as a user's is. It needs more cleaning than the
+others, because Gemini CLI puts the user, the installation and its whole
+command line into every request. The user, the installation and Google's
+ids of its answers become placeholders, a base64 run (a thought's
+signature, which only Google can read) is replaced, and its own system
+prompt and list of tools, which it sends with every call whether prompts are
+logged or not, are cut to their beginning. The command line is kept, because
+a prompt given with `-p` is in it even when prompts are not logged; the
+fixture checks accept there only the words of a command the manifest states.
+
 `tests/agents/record_opencode.py` records OpenCode, whose adapter is code
 that runs inside it. A recorder plugin
 (`plugin/tests/tools/opencode-recorder/recorder.js`) runs in the real
@@ -16625,6 +17569,34 @@ encrypted reasoning) is replaced, because it can hold an account's id.
 of OpenCode: in the recorded order, on the recorded instances, reloads
 included, with OpenCode's recorded answers to what the plugin asks. It can
 move the times of a recording, because ingestion refuses old events.
+
+`tests/agents/record_copilot.py` records GitHub Copilot CLI, which exports
+OpenTelemetry, runs hooks and writes a log of each session
+(`session-state/<session>/events.jsonl` and the archives it is rotated
+into). A run that exports is in `tests/fixtures/otlp/`, with the requests and
+what each hook read. The log is a transcript and no fixture: the scenarios
+that show it are recorded only with `--session-logs <folder>`, which refuses
+a folder inside a git checkout. Either kind states the token counts of the
+log and of Copilot's own totals, for a mapping to be checked against, and
+with each hook the number of log records that were on the disk when it
+started, because Copilot writes the log about 100 ms late and a reader has
+to know what it can find there. Copilot runs on a
+provider's key or the stub model, offline and without a GitHub account.
+Each record is checked against the fields that the schema shipped inside
+the recorded Copilot requires. Replaced beside what every recorder
+replaces: a provider's opaque reasoning and signatures, by key and whatever
+their length, and its ids of requests and answers. In an export and what its
+hooks read, `[dropped by the recorder]` stands for Copilot's system prompt
+and its descriptions of tools and sub-agents, and for a real model's own
+words (reasoning, tool arguments), except the one answer a prompt asks for.
+Three short texts that Copilot puts around a prompt or a tool result, and
+that a model reads too, are kept, because a reader of the export has to
+recognise them: the `<current_datetime>` line before each prompt,
+`<shellId: 0 completed with exit code 0>` in a shell result, and
+`Denied by preToolUse hook: ` before a hook's reason. Copilot reads agent
+definitions (`.claude/agents`) in every folder above the one it works in, so
+this recorder keeps its sandboxes outside the home folder and refuses a place
+that has such a folder above it.
 
 ### The agent sandbox
 
@@ -16645,7 +17617,8 @@ runs on Linux and macOS.
   home (an agent there is named by its path), one on a Windows drive and a
   Windows executable.
 - It refuses the real Claude Code, as the program and as any argument that
-  names an existing file or folder (`node <folder>/cli.js`). It knows
+  names an existing file or folder (`node <folder>/cli.js`), also without
+  its `.js` or as a flag's value (`--require=<path>`). It knows
   Claude Code by its name and by the paths its installers use, links
   followed. It does not know a copy under another name in another folder,
   nor what a program starts by itself.
@@ -16665,11 +17638,17 @@ runs on Linux and macOS.
 - Every run has a time limit, and its whole process group is stopped at
   the end.
 
-`tests/agents/stub_model.py` answers as a model provider does, from a
-script of replies (OpenAI's Responses and Chat Completions APIs), so an
-agent can run a whole turn without a key. A reply can be held in the
-middle, and requests that offer the model no tool, such as the one for a
-session's title, are answered outside the script.
+`tests/agents/stub_model.py` answers as a model provider does, from a script
+of replies (OpenAI's Responses and Chat Completions APIs, and the Gemini
+API), so an agent can run a whole turn without a key. A reply can be held in
+the middle, and requests that offer the model no tool, such as the one for a
+session's title, are answered outside the script. An agent and its
+sub-agents, whose requests come in no fixed order, can each have a script,
+told apart by their first prompt.
+
+`tests/agents/terminal.py` runs an agent of the sandbox in a
+pseudo-terminal, types and waits for what it draws, for what an agent does
+only for a person.
 
 ### Image and compose smoke
 
@@ -16750,13 +17729,15 @@ theme-specific selectors or computed colour values.
 
 The specs take the stack's origin, its Postgres container and its
 database from `_stack.ts`, which follows the integration fixtures'
-rules: on the dev stack's address they come from the state file the
-dev stack writes, and a stack at any other address names them in
+rules, the check of a run that names no stack included: on the dev
+stack's address they come from the state file the dev stack writes, and
+a stack at any other address names them in
 `FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_POSTGRES_CONTAINER` and
 `FLIGHTDECK_TEST_DB`, which `make test-e2e` sets from the dev stack's
 state. So the suite of a second stack reads and writes that stack
-only. `globalSetup` stops the run, with the reason, when the stack is
-on SQLite or when another address comes without both names; nothing
+only. `globalSetup` stops the run, with the reason, when the default
+stack is not the checkout's own, when the stack is on SQLite or when
+another address comes without both names; nothing
 then falls back to the dev stack's container.
 
 `globalSetup` seeds every fixture before a spec starts, the long-run

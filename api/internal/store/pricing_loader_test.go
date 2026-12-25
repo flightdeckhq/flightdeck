@@ -431,7 +431,7 @@ func TestSyncPricingTable_WritesOnceThenSkips(t *testing.T) {
 // so a hook that starts right after the server waits for it. Many rows to
 // an INSERT look cheaper and are not: SQLite's time for a statement grows
 // with the square of its parameters, and 500 rows an INSERT made the
-// rebuild sixteen to twenty-two times slower than one row an INSERT. The two are
+// rebuild about twenty times slower than one row an INSERT. The two are
 // timed on the same machine in the same run, the fastest of a few each,
 // so a loaded host slows both.
 func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
@@ -439,8 +439,8 @@ func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
 		// attempts smooths out a pause of the host in one of them.
 		attempts = 3
 		// slowest is how many times the row-by-row write the rebuild may
-		// take. It measured 1.5 to 2.4; 500 rows an INSERT measured 16
-		// to 22.
+		// take. It measured 1.5 to 2.4; 500 rows an INSERT measured about
+		// twenty.
 		slowest = 8
 	)
 	ctx := context.Background()

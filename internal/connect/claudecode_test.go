@@ -186,8 +186,9 @@ func (f *fakeClaude) resetLog(t *testing.T) {
 func newConnector() *ClaudeCode { return NewClaudeCode(exec.LookPath, Exec) }
 
 // shortTimeouts runs every step with testStepTimeout in place of its own.
-func shortTimeouts(ctx context.Context, _ time.Duration, stdin []byte, path string, args ...string) ([]byte, []byte, error) {
-	return Exec(ctx, testStepTimeout, stdin, path, args...)
+func shortTimeouts(ctx context.Context, call Call, path string, args ...string) ([]byte, []byte, error) {
+	call.Timeout = testStepTimeout
+	return Exec(ctx, call, path, args...)
 }
 
 func applyConnect(t *testing.T, c Connector, target Target) ([]string, error) {
@@ -474,11 +475,11 @@ func TestClaudeCode_AStepThatHangsIsStopped(t *testing.T) {
 func TestClaudeCode_UnreadableOutput(t *testing.T) {
 	newFakeClaude(t)
 	// A claude that answers the list with something other than JSON.
-	c := NewClaudeCode(exec.LookPath, func(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, []byte, error) {
+	c := NewClaudeCode(exec.LookPath, func(ctx context.Context, call Call, path string, args ...string) ([]byte, []byte, error) {
 		if len(args) > 1 && args[1] == "list" {
 			return []byte("Installed plugins:\n  none\n"), nil, nil
 		}
-		return Exec(ctx, timeout, stdin, path, args...)
+		return Exec(ctx, call, path, args...)
 	})
 	if _, err := c.Status(context.Background()); err == nil || !strings.Contains(err.Error(), "printed no plugin list") {
 		t.Fatalf("Status = %v; want an error saying the list could not be read", err)
@@ -588,7 +589,7 @@ type answer struct {
 // by their arguments joined with spaces) itself and runs every other one
 // on the stand-in: a CLI the stand-in has no mode for.
 func answering(answers map[string]answer) RunFunc {
-	return func(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, []byte, error) {
+	return func(ctx context.Context, call Call, path string, args ...string) ([]byte, []byte, error) {
 		if a, ok := answers[strings.Join(args, " ")]; ok {
 			var err error
 			if a.fail {
@@ -596,7 +597,7 @@ func answering(answers map[string]answer) RunFunc {
 			}
 			return []byte(a.stdout), []byte(a.stderr), err
 		}
-		return Exec(ctx, timeout, stdin, path, args...)
+		return Exec(ctx, call, path, args...)
 	}
 }
 

@@ -133,6 +133,82 @@ func TestDialect_DateTrunc(t *testing.T) {
 	})
 }
 
+// The truncations and the date at the edges of a day, an hour, a week, a
+// month and a year, to the millisecond, and over NULL. SQLite cuts them
+// out of the stored text, so each has to be what Postgres computes.
+func TestDialect_DateTruncAndDateOfAtTheEdges(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		createTable(t, db, "storagetest_dialect_edges",
+			"(id INTEGER PRIMARY KEY, ts TIMESTAMPTZ)", "(id INTEGER PRIMARY KEY, ts TIMESTAMP)")
+		d := db.Dialect
+		ctx := context.Background()
+		date := func(y int, m time.Month, day, h int) time.Time { return time.Date(y, m, day, h, 0, 0, 0, time.UTC) }
+		last := 59*time.Minute + 59*time.Second + 999*time.Millisecond
+		for i, c := range []struct {
+			ts                          time.Time
+			hour, day, week, month, dat time.Time
+		}{
+			// Sunday midnight, and the last millisecond before it.
+			{date(2026, 11, 8, 0), date(2026, 11, 8, 0), date(2026, 11, 8, 0), date(2026, 11, 2, 0), date(2026, 11, 1, 0), date(2026, 11, 8, 0)},
+			{date(2026, 11, 7, 23).Add(last), date(2026, 11, 7, 23), date(2026, 11, 7, 0), date(2026, 11, 2, 0), date(2026, 11, 1, 0), date(2026, 11, 7, 0)},
+			// Sunday night and the Monday that starts the next week.
+			{date(2026, 11, 8, 23).Add(last), date(2026, 11, 8, 23), date(2026, 11, 8, 0), date(2026, 11, 2, 0), date(2026, 11, 1, 0), date(2026, 11, 8, 0)},
+			{date(2026, 11, 9, 0), date(2026, 11, 9, 0), date(2026, 11, 9, 0), date(2026, 11, 9, 0), date(2026, 11, 1, 0), date(2026, 11, 9, 0)},
+			// A year ends on a Thursday, so its week spans two years.
+			{date(2026, 12, 31, 23).Add(last), date(2026, 12, 31, 23), date(2026, 12, 31, 0), date(2026, 12, 28, 0), date(2026, 12, 1, 0), date(2026, 12, 31, 0)},
+			{date(2027, 1, 1, 0), date(2027, 1, 1, 0), date(2027, 1, 1, 0), date(2026, 12, 28, 0), date(2027, 1, 1, 0), date(2027, 1, 1, 0)},
+			// The leap day.
+			{date(2028, 2, 29, 9).Add(time.Millisecond), date(2028, 2, 29, 9), date(2028, 2, 29, 0), date(2028, 2, 28, 0), date(2028, 2, 1, 0), date(2028, 2, 29, 0)},
+		} {
+			mustExec(t, db, "INSERT INTO storagetest_dialect_edges (id, ts) VALUES ($1, $2)", i, c.ts)
+			for _, e := range []struct {
+				name, expr string
+				want       time.Time
+			}{
+				{"hour", d.DateTrunc(storage.TruncHour, "ts"), c.hour},
+				{"day", d.DateTrunc(storage.TruncDay, "ts"), c.day},
+				{"week", d.DateTrunc(storage.TruncWeek, "ts"), c.week},
+				{"month", d.DateTrunc(storage.TruncMonth, "ts"), c.month},
+				{"DateOf", d.DateOf("ts"), c.dat},
+				{"DateOf(day)", d.DateOf(d.DateTrunc(storage.TruncDay, "ts")), c.dat},
+				{"DateOf(week)", d.DateOf(d.DateTrunc(storage.TruncWeek, "ts")), c.week},
+			} {
+				var got storage.Time
+				if err := db.QueryRowContext(ctx, "SELECT "+e.expr+" FROM storagetest_dialect_edges WHERE id = $1", i).Scan(&got); err != nil {
+					t.Fatalf("%s of %s: %v", e.name, c.ts, err)
+				}
+				if !got.Valid || !got.Time.Equal(e.want) {
+					t.Errorf("%s of %s = %s, want %s", e.name, c.ts, got.Time.UTC(), e.want)
+				}
+			}
+		}
+		if db.Backend == storage.SQLite {
+			// The text itself: it is grouped and compared as text.
+			var hour, day, dat string
+			if err := db.QueryRowContext(ctx, "SELECT "+d.DateTrunc(storage.TruncHour, "ts")+", "+
+				d.DateTrunc(storage.TruncDay, "ts")+", "+d.DateOf("ts")+" FROM storagetest_dialect_edges WHERE id = 1").Scan(&hour, &day, &dat); err != nil {
+				t.Fatal(err)
+			}
+			if hour != "2026-11-07T23:00:00.000Z" || day != "2026-11-07T00:00:00.000Z" || dat != "2026-11-07" {
+				t.Errorf("text = %q, %q, %q", hour, day, dat)
+			}
+		}
+		mustExec(t, db, "INSERT INTO storagetest_dialect_edges (id, ts) VALUES (100, NULL)")
+		for _, expr := range []string{
+			d.DateTrunc(storage.TruncHour, "ts"), d.DateTrunc(storage.TruncDay, "ts"),
+			d.DateTrunc(storage.TruncWeek, "ts"), d.DateTrunc(storage.TruncMonth, "ts"), d.DateOf("ts"),
+		} {
+			var got storage.Time
+			if err := db.QueryRowContext(ctx, "SELECT "+expr+" FROM storagetest_dialect_edges WHERE id = 100").Scan(&got); err != nil {
+				t.Fatalf("%s over NULL: %v", expr, err)
+			}
+			if got.Valid {
+				t.Errorf("%s over NULL = %s, want NULL", expr, got.Time)
+			}
+		}
+	})
+}
+
 func TestDialect_ILike(t *testing.T) {
 	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
 		createTable(t, db, "storagetest_names",

@@ -2,7 +2,11 @@
  * The stack the browser suite runs against.
  *
  * The default is the dev stack `make dev` starts: the dashboard, /api
- * and /ingest on http://localhost:4000. Which database it runs on, and
+ * and /ingest on http://localhost:4000 (or on FLIGHTDECK_DEV_PORT),
+ * and only when this checkout started it: `scripts/dev-stack.sh check`
+ * says so, and without that the run stops before its first request,
+ * since another checkout's stack there may be the Flightdeck someone
+ * works with. Which database it runs on, and
  * in which Postgres container, comes from the state file the dev stack
  * writes (`.dev/stack.env`, scripts/dev-stack.sh), as it does for the
  * integration fixtures (tests/shared/fixtures.py): this module follows
@@ -33,6 +37,7 @@
  * literal `localhost:4000` or `docker-postgres-1` in a spec talks to
  * the default dev stack whatever stack the run was pointed at.
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,27 +52,49 @@ export const DEV_STACK_BASE_URLS: readonly string[] = [
  *  container that holds it. */
 export const DEV_STACK_DATABASE = "flightdeck";
 export const DEV_STACK_POSTGRES_CONTAINER = "docker-postgres-1";
-/** dashboard/tests/e2e/_stack.ts -> the repo root. The dev stack writes
- *  this file when it starts and removes it when it stops. */
-export const DEV_STACK_STATE_FILE = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "..",
-  ".dev",
-  "stack.env",
-);
+/** dashboard/tests/e2e/_stack.ts -> the repo root. */
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+/** The dev stack writes this file when it starts and removes it when it
+ *  stops. */
+export const DEV_STACK_STATE_FILE = resolve(REPO_ROOT, ".dev", "stack.env");
+export const DEV_STACK_SCRIPT = resolve(REPO_ROOT, "scripts", "dev-stack.sh");
 const SETTING_PREFIX = "FLIGHTDECK_TEST_";
+// The check reads two files and the process list, well under a second;
+// the bound only keeps a hung `ps` from stalling the run forever.
+const STACK_CHECK_TIMEOUT_MS = 30_000;
+/** The origin of a run that must not go ahead: a name that never
+ *  resolves (RFC 6761), so a request that got past globalSetup reaches
+ *  no stack. */
+export const REFUSED_BASE_URL = "http://no-stack.invalid";
 
-/** The FLIGHTDECK_TEST_* settings in a dev stack state file (KEY=VALUE
- *  lines), or none when there is no file. */
+/** The settings in a dev stack state file, or none when there is no
+ *  file. */
 export function readStackState(path: string): Record<string, string> {
-  let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    return parseStackState(readFileSync(path, "utf8"));
   } catch {
     return {};
   }
+}
+
+/** The settings of the stack on the default address, for a run that
+ *  names none, or why this run must not use it. `dev-stack.sh check`
+ *  holds the rule and the message, and sends the address nothing. */
+export function defaultStackState(
+  script: string = DEV_STACK_SCRIPT,
+): { state: Record<string, string>; refusal: null } | { state: null; refusal: string } {
+  const check = spawnSync("bash", [script, "check"], {
+    encoding: "utf8",
+    timeout: STACK_CHECK_TIMEOUT_MS,
+  });
+  if (check.status === 0) return { state: parseStackState(check.stdout), refusal: null };
+  const why = check.error?.message ?? (check.stderr.trim() || `${script} check failed`);
+  return { state: null, refusal: why };
+}
+
+/** The FLIGHTDECK_TEST_* settings among the KEY=VALUE lines of a dev
+ *  stack state file. */
+function parseStackState(text: string): Record<string, string> {
   const settings: Record<string, string> = {};
   for (const line of text.split("\n")) {
     const at = line.indexOf("=");
@@ -152,22 +179,28 @@ export function stackConfigurationError(
   return null;
 }
 
-export const BASE_URL = (process.env.FLIGHTDECK_TEST_BASE_URL ?? "http://localhost:4000").replace(
-  /\/+$/,
-  "",
-);
+const namedStack = process.env.FLIGHTDECK_TEST_BASE_URL ?? "";
+const defaultStack = namedStack ? null : defaultStackState();
+
+export const BASE_URL = namedStack
+  ? namedStack.replace(/\/+$/, "")
+  : (defaultStack?.state?.FLIGHTDECK_TEST_BASE_URL ?? REFUSED_BASE_URL);
 export const API_URL = `${BASE_URL}/api`;
 export const INGEST_URL = `${BASE_URL}/ingest`;
 
-const settings = stackSettings(BASE_URL, process.env, readStackState(DEV_STACK_STATE_FILE));
+const settings = defaultStack
+  ? { ...defaultStack.state, ...stackSettings("", process.env, {}) }
+  : stackSettings(BASE_URL, process.env, readStackState(DEV_STACK_STATE_FILE));
 
 /** Why this run must not go ahead, or null. globalSetup throws it. */
-export const STACK_CONFIGURATION_ERROR = stackConfigurationError(
-  BASE_URL,
-  settings.FLIGHTDECK_TEST_DB ?? "",
-  settings.FLIGHTDECK_TEST_SQLITE_DB ?? "",
-  settings.FLIGHTDECK_TEST_POSTGRES_CONTAINER,
-);
+export const STACK_CONFIGURATION_ERROR =
+  defaultStack?.refusal ??
+  stackConfigurationError(
+    BASE_URL,
+    settings.FLIGHTDECK_TEST_DB ?? "",
+    settings.FLIGHTDECK_TEST_SQLITE_DB ?? "",
+    settings.FLIGHTDECK_TEST_POSTGRES_CONTAINER,
+  );
 /** The container and the database the psql helpers use; blank when the
  *  run must not go ahead (see the header). */
 export const POSTGRES_CONTAINER = STACK_CONFIGURATION_ERROR

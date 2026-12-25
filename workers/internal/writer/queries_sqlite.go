@@ -179,6 +179,11 @@ var sqliteQueries = queries{
 		WHERE e.model IS NOT NULL AND e.model_requested IS NULL
 		ORDER BY e.occurred_at
 		LIMIT $1`,
+
+	// No row lock, for the same reason.
+	storedHasContent: `
+		SELECT has_content FROM events
+		WHERE id = $1 AND occurred_at = $2`,
 }
 
 // bumpParentSQLite is BumpParentLastSeen's write on SQLite: the prior
@@ -305,8 +310,8 @@ func (w *Writer) reapOrphansSQLite(ctx context.Context, cutoffSecs int64) ([]fle
 		}
 		p := fleetNotifyPayload{SessionID: e.sessionID, EventType: orphanCloseEventType}
 		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO events (session_id, flavor, event_type, payload)
-			VALUES ($1, $2, $3, json_object('close_reason', 'orphan_timeout'))
+			INSERT INTO events (session_id, flavor, event_type, payload, holds_content)
+			VALUES ($1, $2, $3, json_object('close_reason', 'orphan_timeout'), FALSE)
 			RETURNING CAST(id AS TEXT)`, e.sessionID, e.flavor, orphanCloseEventType).Scan(&p.EventID); err != nil {
 			return nil, err
 		}

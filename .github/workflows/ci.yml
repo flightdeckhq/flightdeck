@@ -1125,8 +1125,11 @@ jobs:
         timeout-minutes: 5
         run: |
           if [ "${{ matrix.stack }}" = split ]; then
-            docker compose -p flightdeck-split -f docker/docker-compose.split.yml ps -a || true
-            docker compose -p flightdeck-split -f docker/docker-compose.split.yml logs --tail=300 || true
+            # Bounded and cut as scripts/dev-stack.sh dump does it: the
+            # runner takes minutes over one line of a megabyte, and
+            # Postgres quotes a failed statement's values whole.
+            timeout -k 2 10 docker compose -p flightdeck-split -f docker/docker-compose.split.yml ps -a || true
+            timeout -k 2 10 docker compose -p flightdeck-split -f docker/docker-compose.split.yml logs --tail=300 2>&1 | cut -c 1-2000 || true
           else
             scripts/dev-stack.sh dump || true
           fi
@@ -1726,16 +1729,17 @@ jobs:
   # stand-in, scripts/fake-claude.sh; here they drive the Go stand-in
   # (internal/connect/fakeclaude) and a real claude.cmd. internal/connect
   # runs under the race detector (cgo, with the runner's MinGW gcc); the
-  # two command-line tests of cmd/flightdeck run without it, since a race
+  # command-line tests of cmd/flightdeck run without it, since a race
   # build of the whole binary with its pure-Go SQLite takes minutes on a
-  # Windows runner for two tests whose subject is the command line.
+  # Windows runner for tests whose subject is the command line.
   connect-windows:
     name: flightdeck connect on Windows
     runs-on: windows-2022
-    # The connect tests take under a minute; the time is the module
-    # download and the build of the cmd/flightdeck test binary. Twenty
-    # fails a hung test long before the six-hour default.
-    timeout-minutes: 20
+    # The connect tests take under a minute and the start-up times of a
+    # hook two; the rest is the module download and the build of the
+    # binary and of the cmd/flightdeck test binary. Twenty-five fails a
+    # hung test long before the six-hour default.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1752,17 +1756,32 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/connect and internal/jsonfile, race detector
+      # internal/agenthook/hookcmd runs every command string a coding
+      # agent's settings hold through cmd.exe and both PowerShells.
+      - name: internal/connect, internal/agenthook, internal/channel, internal/jsonfile and internal/agentfiles, race detector
         shell: pwsh
         env:
           CGO_ENABLED: "1"
         run: |
           gcc --version | Select-Object -First 1
-          go test -race -count=1 ./internal/connect/... ./internal/jsonfile/...
+          go test -race -count=1 ./internal/connect/... ./internal/agenthook/... ./internal/channel/... ./internal/jsonfile/... ./internal/agentfiles/...
 
-      - name: The connect command through the binary
+      - name: The connect command and a coding agent's hooks through the binary
         shell: pwsh
-        run: go test -count=1 -run '^TestBinary_(ConnectCommand|HelpNamesConnect)$' ./cmd/flightdeck/
+        run: go test -count=1 -run '^TestBinary_(ConnectCommand|HelpNamesConnect|AgentHook.*)$' ./cmd/flightdeck/
+
+      # What a hook costs an agent on Windows, where each starts a shell: the
+      # log has one line per shell, "agent-hook start-up on windows, ...".
+      # The numbers are for a person to judge; no limit fails the job.
+      - name: The start-up time of a coding agent's hook
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -trimpath -ldflags "-s -w" -o bin/flightdeck.exe ./cmd/flightdeck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:FLIGHTDECK_HOOK_BINARY = "$PWD\bin\flightdeck.exe"
+          go test -count=1 -v -run '^TestStartUpTime$' ./internal/agenthook/hookcmd/
 
       # flightdeck backup and restore on Windows, which ships no sqlite3
       # and refuses to rename a file another handle holds open: the
@@ -1816,11 +1835,22 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/service, internal/cli, internal/datadir and internal/jsonfile on macOS
-        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/...
+      - name: internal/service, internal/channel, internal/cli, internal/datadir, internal/jsonfile and internal/agentfiles on macOS
+        run: go test -count=1 ./internal/service/... ./internal/channel/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/... ./internal/agentfiles/...
+
+      # flightdeck connect and the hooks it installs, with macOS's own sh,
+      # bash and zsh: every command string an agent's settings hold runs in
+      # each of them.
+      - name: internal/connect and internal/agenthook on macOS
+        run: go test -count=1 ./internal/connect/... ./internal/agenthook/...
 
       - name: Build bin/flightdeck
         run: CGO_ENABLED=0 go build -trimpath -o bin/flightdeck ./cmd/flightdeck
+
+      # What a hook costs an agent on macOS: the log has one line per shell,
+      # "agent-hook start-up on darwin, ...". No limit fails the job.
+      - name: The start-up time of a coding agent's hook
+        run: FLIGHTDECK_HOOK_BINARY="$PWD/bin/flightdeck" go test -count=1 -v -run '^TestStartUpTime$' ./internal/agenthook/hookcmd/
 
       - name: flightdeck service against launchd
         run: scripts/service-gate.sh ./bin/flightdeck 4100 4101

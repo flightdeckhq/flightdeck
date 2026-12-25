@@ -205,11 +205,11 @@ configs:
               proxy_set_header Connection "upgrade";
               proxy_read_timeout 86400s;
           }
-          # The OTLP receiver accepts request bodies up to 4 MiB;
+          # The OTLP receiver accepts request bodies up to 16 MiB;
           # nginx's 1m default would answer 413 before ingestion saw
           # them.
           location /ingest/ {
-              client_max_body_size 4m;
+              client_max_body_size 16m;
               proxy_pass http://ingestion;
               proxy_http_version 1.1;
               proxy_set_header Host $$host;

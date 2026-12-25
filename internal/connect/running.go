@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/internal/agentfiles"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
 	"github.com/flightdeckhq/flightdeck/internal/health"
 )
@@ -48,7 +49,7 @@ type localServer struct {
 	// port is the port in decimal, 80 when the value names none.
 	port string
 	// path is what follows the address, "" for none, after the one
-	// server address rule (serverBase) dropped a final /ingest.
+	// server address rule (agentfiles.ServerBase) dropped a final /ingest.
 	path string
 }
 
@@ -60,7 +61,7 @@ func parseLocal(server string) (localServer, bool) {
 	if strings.TrimSpace(server) == "" {
 		server = DefaultServer
 	}
-	u, err := url.Parse(serverBase(server))
+	u, err := url.Parse(agentfiles.ServerBase(server))
 	if err != nil || u.Scheme != "http" || u.Opaque != "" {
 		return localServer{}, false
 	}
@@ -275,7 +276,7 @@ func chooseServer(ctx context.Context, c Connector, st Status, dataDir string, a
 	inst, found := findRunning(ctx, dataDir, answers)
 	where := fmt.Sprintf("%s is the Flightdeck running on this machine (data dir %s).", inst.Server, inst.DataDir)
 	switch {
-	case !st.Installed && found && sameServer(inst.Server, DefaultServer):
+	case !st.Installed && found && agentfiles.SameServer(inst.Server, DefaultServer):
 		// The integration's default: nothing to save.
 		return serverChoice{}
 	case !st.Installed && found:
@@ -330,7 +331,13 @@ func joinLines(lines ...string) string {
 // listen, one line that names both and the command that connects it
 // here. An agent that is not found, not connected, connected here, or
 // connected to a server beyond this machine or an https:// one has no
-// line. The errors of the agents' commands are returned apart, for a
+// line. A connector that reads files (Traits.StatusRunsCLI false) is
+// asked for its status alone, so nothing is started for it, and can have
+// two more lines: an update that is due, which comes before the line on
+// where it reports when both apply, and an integration that is off, which
+// stands alone, since it is off only when something it needs is gone.
+// Claude Code's plugin is off because its user turned it off, and has
+// none. The errors of the agents' commands are returned apart, for a
 // debug log; a cancelled ctx ends the check, and its commands with it.
 func CheckReporting(ctx context.Context, reg Registry, listen string) (lines []string, errs []error) {
 	here, ok := serverFor(listen)
@@ -341,24 +348,38 @@ func CheckReporting(ctx context.Context, reg Registry, listen string) (lines []s
 		if ctx.Err() != nil {
 			break
 		}
-		det, err := c.Detect(ctx)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", c.ID(), err))
-			continue
-		}
-		if !det.Found || det.Outdated != "" {
-			// An agent too old to show its integration's options is not
-			// asked them: where it reports cannot be known, and a line on
-			// every start that might be wrong would be noise.
-			continue
+		readsFiles := !c.Traits().StatusRunsCLI
+		if !readsFiles {
+			det, err := c.Detect(ctx)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", c.ID(), err))
+				continue
+			}
+			if !det.Found || det.Outdated != "" {
+				// An agent too old to show its integration's options is not
+				// asked them: where it reports cannot be known, and a line on
+				// every start that might be wrong would be noise.
+				continue
+			}
 		}
 		st, err := c.Status(ctx)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.ID(), err))
 			continue
 		}
-		if !st.Connected() {
+		if !st.Installed || st.Gone {
+			// Not connected, or nothing left that would report.
 			continue
+		}
+		if !st.Enabled {
+			if readsFiles {
+				lines = append(lines, fmt.Sprintf("%s does not report to Flightdeck: %s", c.Name(), st.TurnOn))
+			}
+			continue
+		}
+		if readsFiles && st.Update != "" {
+			lines = append(lines, fmt.Sprintf("Flightdeck's integration for %s is out of date (%s). To update it, run: flightdeck connect %s",
+				c.Name(), st.Update, c.ID()))
 		}
 		if _, local := parseLocal(st.Server); !local || reportsHere(st.Server, listen) {
 			continue

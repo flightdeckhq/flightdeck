@@ -15285,20 +15285,32 @@ runs on Linux and macOS.
 - Before every start it resolves `claude` in that environment and stops
   unless the answer is the stand-in.
 - It refuses an agent found on the caller's `PATH` inside the caller's
-  home (an agent there is named by its path), one on a Windows drive, a
-  Windows executable, and the real Claude Code under any name.
+  home (an agent there is named by its path), one on a Windows drive and a
+  Windows executable.
+- It refuses the real Claude Code, as the program and as any argument that
+  names an existing file or folder (`node <folder>/cli.js`). It knows
+  Claude Code by its name and by the paths its installers use, links
+  followed. It does not know a copy under another name in another folder,
+  nor what a program starts by itself.
+- The working directory is a project of its own: the sandbox's folder and
+  the working directory each hold an empty `.git`, and git is told not to
+  look above them (`GIT_CEILING_DIRECTORIES`). The sandbox is below the
+  caller's home, and an agent such as Codex reads instruction files
+  (`AGENTS.md`) from the nearest `.git` down. An agent that looks further
+  up whatever it finds, or opens a path outside, is not stopped: the
+  sandbox is no file system jail.
 - It refuses port 4000, the developer's own Flightdeck, in a variable, an
   argument or a configuration file of the sandbox's home, and
-  `flightdeck connect <agent>` without `--server`, which could fall back
-  to it.
+  `flightdeck connect <agent>` without `--server` or `--port`, which could
+  fall back to it.
 - It refuses a home or a configuration folder outside its own, and a
   credential in an argument, where other processes can read it.
 - Every run has a time limit, and its whole process group is stopped at
   the end.
 
-A real Claude Code never runs here. `tests/agents/stub_model.py` answers
-as a model provider does, from a script of replies (OpenAI's Responses
-API), so an agent can run a whole turn without a key.
+`tests/agents/stub_model.py` answers as a model provider does, from a
+script of replies (OpenAI's Responses API), so an agent can run a whole
+turn without a key.
 
 ### Image and compose smoke
 

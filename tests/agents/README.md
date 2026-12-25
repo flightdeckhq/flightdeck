@@ -1,8 +1,9 @@
 # Running real coding agents
 
-`sandbox.py` starts a coding agent, or `flightdeck connect`, with nothing
-of yours in reach. The recorders, the checks that run the real agents and
-the playground scripts for them all go through it. Linux and macOS.
+`sandbox.py` starts a coding agent, or `flightdeck connect`, with none
+of your settings, credentials or instructions. The recorders, the checks
+that run the real agents and the playground scripts for them all go
+through it. Linux and macOS.
 
 ## Which sandbox
 
@@ -12,9 +13,14 @@ the playground scripts for them all go through it. Linux and macOS.
 | `flightdeck connect`, for any agent | `sandbox.py`, here. It runs `claude`, which is the stand-in (`scripts/fake-claude.sh`) here |
 | A real Claude Code, with or without the plugin | `plugin/tests/tools/claude-sandbox.sh`, which runs a copy of a Claude Code binary you name |
 
-The two do not overlap: this one refuses the real Claude Code under any
-name, and the shell script knows no other agent. Both refuse port 4000,
-where your own Flightdeck listens, and both use a throwaway home.
+The two do not overlap: this one refuses the real Claude Code, and the
+shell script knows no other agent. Both refuse port 4000, where your own
+Flightdeck listens, and both use a throwaway home.
+
+This one knows Claude Code by its name and by the paths its installers
+use, links followed, whether it is the program or an argument
+(`node <folder>/cli.js`). It does not know a copy under another name in
+another folder, so never hand it one.
 
 ## Use
 
@@ -45,8 +51,14 @@ wire_api = "responses"
   `npm install --prefix <folder> --ignore-scripts @openai/codex@<version>`.
 - A provider key goes into `env` of the one run that needs it, never into
   an argument, which the sandbox refuses.
-- `flightdeck connect <agent>` needs `--server`. Without it, connect may
-  fall back to port 4000.
+- `flightdeck connect <agent>` needs `--server` or `--port`. Without one,
+  connect may fall back to port 4000.
+- The working directory is a project root (an empty `.git`), so an agent
+  that reads instruction files such as `AGENTS.md` from its project's root
+  down finds none of yours. The sandbox is no file system jail: an agent
+  that ignores that marker and looks in every folder above, or opens a path
+  outside, still can. For such an agent give `base=` a folder outside your
+  home.
 - `Sandbox(..., home_name="a home")` gives a home whose path has a space,
   and `keep=True` leaves the folder behind
   (`~/.cache/flightdeck-agent-sandbox/run-*`).

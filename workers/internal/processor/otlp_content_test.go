@@ -32,6 +32,7 @@ var otlpCases = []otlpCase{
 	{"an MCP tool", `{"event_type":"mcp_tool_call","tool_name":"read","server_name":"fs","arguments":{"path":"s3cret"},"result":{"content":["s3cret"]},"error":{"error_type":"other","message":"s3cret"}}`,
 		`{"error_type":"other","message":"<redacted>"}`},
 	{"an MCP prompt", `{"event_type":"mcp_prompt_get","server_name":"fs","prompt_name":"p","arguments":{"a":"s3cret"},"rendered":["s3cret"]}`, ""},
+	{"a tool with MCP fields", `{"event_type":"tool_call","tool_name":"Bash","arguments":{"command":"s3cret"},"result":"s3cret","rendered":"s3cret"}`, ""},
 	{"inline MCP content", `{"event_type":"mcp_resource_read","server_name":"fs","content":{"text":"s3cret"}}`, ""},
 	{"sub-agent messages", `{"event_type":"tool_call","tool_name":"Task","incoming_message":{"body":"s3cret","captured_at":"2026-12-25T00:00:00Z"},"outgoing_message":{"body":{"x":"s3cret"},"captured_at":"2026-12-25T00:00:00Z"}}`, ""},
 	{"an overflowed sub-agent message", `{"event_type":"tool_call","tool_name":"Task","has_content":true,"content":{"provider":"anthropic","model":"m","system":null,"messages":[{"role":"user","content":"s3cret"}],"tools":null,"response":{}},"outgoing_message":{"has_content":true,"content_bytes":9000}}`, ""},

@@ -104,10 +104,15 @@ func stripOTLPContent(e consumer.EventPayload) (stripped consumer.EventPayload, 
 		e.IncomingMessage, e.OutgoingMessage = nil, nil
 		changed = true
 	}
-	// On an MCP event these are the call's input and output; a
+	// A call's input and output, which MCP events carry: removed from any
+	// event, since BuildEventExtra stores them whatever the type. Only a
 	// directive_result's result is not content.
-	if isMCPEventType(e.EventType) && (!isAbsent(e.Arguments) || !isAbsent(e.Result) || !isAbsent(e.Rendered)) {
-		e.Arguments, e.Result, e.Rendered = nil, nil, nil
+	if !isAbsent(e.Arguments) || !isAbsent(e.Rendered) {
+		e.Arguments, e.Rendered = nil, nil
+		changed = true
+	}
+	if e.EventType != "directive_result" && !isAbsent(e.Result) {
+		e.Result = nil
 		changed = true
 	}
 	if e.EventType == "session_start" && e.CapturePrompts {

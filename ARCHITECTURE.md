@@ -5373,7 +5373,7 @@ right after the duplicate check and before anything else reads the event:
 |---|---|
 | `content`, `has_content` | nothing, `false` |
 | `incoming_message`, `outgoing_message` | nothing |
-| `arguments`, `result`, `rendered` of an MCP event | nothing |
+| `arguments`, `rendered`, and `result` on every event but a `directive_result` | nothing |
 | `error.message` of a `tool_call` or `mcp_tool_call` | `<redacted>` |
 | `error.message` of a `session_end` | nothing |
 | `error.error_message` of an `llm_error` | the summary in front of the first `: ` |
@@ -6281,9 +6281,10 @@ after two:
 
 - an event carrying content whose row is missing or has no capture
   posture, before the worker falls back to lazy creation. With
-  `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message or
-  error text waits the same way, since the row also says whether the
-  session came over OTLP (OTLP ingest > Content);
+  `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message, an
+  MCP call's input or output, or error text waits the same way, since the
+  row also says whether the session came over OTLP (OTLP ingest >
+  Content);
 - a token-bearing event (a `post_call`, `embeddings`, or an `llm_error`
   carrying partial tokens, with `tokens_total` above zero) that finds
   its row closed with its stream sequence above a known `closed_seq`,

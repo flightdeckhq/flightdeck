@@ -860,7 +860,7 @@ func finishOTLPEvent(payload map[string]any, now time.Time) ([]byte, string) {
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		return nil, "it does not encode"
 	}
-	if msg := validateEventPayload(decoded, now); msg != "" {
+	if msg := validateEventPayload(body, decoded, now); msg != "" {
 		return nil, msg
 	}
 	return body, ""

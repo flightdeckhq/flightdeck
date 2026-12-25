@@ -76,6 +76,12 @@ func HeartbeatHandler(
 		// Ensure event_type is set so workers can route the message.
 		payload["event_type"] = "heartbeat"
 		body, _ = json.Marshal(payload)
+		// Checked as published: the worker decodes a heartbeat as an event
+		// and would drop one with a field of the wrong type.
+		if msg := checkFieldTypes(body); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
 
 		subject := inats.SubjectForEventType("heartbeat")
 		if _, err := publisher.Publish(subject, body); err != nil {

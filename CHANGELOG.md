@@ -243,6 +243,15 @@ All notable changes to Flightdeck are documented here.
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
   2.1.332.
+- **Claude Code over OpenTelemetry says more about each call.** A reply
+  that was interrupted or whose stream broke is marked `ABORTED` instead
+  of completed, with its tokens and cost (Claude Code reports these since
+  2.1.349); a call has its speed and its reasoning effort; an API error
+  Claude Code gave up on in the conversation is `terminal`; and the
+  requests it makes to check a key, a quota or a model when it starts are
+  not counted as calls. Totals can step up when you update Claude Code to
+  2.1.349 or later: it then also reports stopped and retried replies and
+  background requests, which were billed before and never reported.
 
 ### Changed
 
@@ -316,6 +325,13 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **Claude Desktop's Code tab, and Claude Code under a service name of
+  your own, are accepted over OpenTelemetry.** Flightdeck knew Claude Code
+  by `service.name=claude-code` and rejected every session with another
+  name, which Claude Desktop sends since 2.1.332 and Anthropic's Agent SDK
+  guide recommends. It now goes by the instrumentation scope. A name you
+  set with `OTEL_SERVICE_NAME` is the flavor unless `flightdeck.flavor` is
+  set.
 - **A coding agent's first event right after a start no longer waits for
   the price list.** The first start after an install or an upgrade
   writes the built-in prices into the database, and on SQLite every

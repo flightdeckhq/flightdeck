@@ -1451,20 +1451,20 @@ stream's report to the cyclic collector); patching `Router`.
 ## D299 -- The GenAI receiver maps a source only from a recording of its export; OpenInference and OpenLLMetry are not built until a user asks
 
 **Date:** 2026-12-25
-**Decision:** extends D246 and D256. The GenAI dialect maps the four
-instrumentation scopes whose telemetry was recorded (Pydantic AI, Strands,
-OpenAI Agents, Google ADK); Claude Code has a dialect of its own. Spans and
-log records of any other emitter, OpenInference and OpenLLMetry included,
-are accepted and counted as rejected, naming the scope. One is added when
-a user asks for it, from a recording.
-**Why:** the four recorded exports already differ in what a span means,
-where the version is and whether the provider is the model's, so an
-unrecorded mapping is a guess that could store wrong tokens. Agno, Haystack
-and smolagents, the frameworks in view, are already metered and enforced
-through their SDK calls; only their structure is missing.
-**Rejected alternative:** an OpenInference dialect as one mapping for Agno,
-Haystack and smolagents (observe-only; #278 tracks them by demand); mapping
-any `gen_ai.*` span by operation name (D246 rejected it).
+**Decision:** extends D246 and D256. The GenAI dialect maps four recorded
+scopes (Pydantic AI, Strands, OpenAI Agents, Google ADK); Claude Code has
+its own dialect. Spans and log records under any other scope, OpenInference's
+and OpenLLMetry's included, are accepted and counted as rejected, naming the
+scope. OpenLLMetry's OpenAI Agents package shares the mapped scope's name, so
+its spans are read as that source without a recording of their own. A source
+is added when a user asks for it, from a recording.
+**Why:** the four exports already differ in what a span means and where the
+version is, so an unrecorded mapping is a guess that could store wrong
+tokens. Agno, Haystack and smolagents, the frameworks in view, are already
+metered and enforced through their SDK calls; only structure is missing.
+**Rejected alternative:** an OpenInference dialect for those three
+(observe-only; #278 tracks them by demand); mapping any `gen_ai.*` span by
+operation name (D246 rejected it).
 
 ## D300 -- The sensor's SDK floors stay low, and the Anthropic Middleware adapter is not built
 

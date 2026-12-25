@@ -56,7 +56,11 @@ All notable changes to Flightdeck are documented here.
   or a launchd agent (`~/Library/LaunchAgents/com.flightdeck-hq.flightdeck.plist`,
   its log in the data dir) that runs this `flightdeck` with the flags
   given to `install` (`--port`, `--public`, `--data-dir`, …), waits for
-  it to answer and prints the dashboard's address. Running it again
+  it to answer and prints the dashboard's address. The wait is 90
+  seconds, longer for a large database, whose first start after an
+  upgrade copies it, and 300 seconds on Postgres. The log on macOS stays
+  small: above 10 MiB the server moves it to `flightdeck.log.1`, over
+  the one before. Running it again
   applies new flags or a new binary; `flightdeck service status` shows
   whether it runs and answers, `restart` restarts it, and `remove`
   removes it and leaves the data. A `flightdeck` started while the
@@ -210,6 +214,10 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- The Docker image's health check gives a start 300 seconds before a
+  failed check counts, up from 60: the first start after an upgrade
+  copies a SQLite database before it migrates it, which a large one on a
+  slow disk does not finish in a minute.
 - **The sensor's `mcp` extra needs mcp 1.30 or later** (`mcp>=1.30,<3`,
   was 1.28): mcp 1.28 carries five published advisories fixed in 1.30.0.
   The floor sat at 1.28 because CrewAI pinned `mcp~=1.28.1`; CrewAI

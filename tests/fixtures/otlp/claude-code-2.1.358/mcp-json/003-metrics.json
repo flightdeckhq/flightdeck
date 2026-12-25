@@ -1,0 +1,408 @@
+{
+ "resourceMetrics": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeMetrics": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code",
+      "version": "2.1.358"
+     },
+     "metrics": [
+      {
+       "name": "claude_code.cost.usage",
+       "description": "Cost of the Claude Code session",
+       "unit": "USD",
+       "sum": {
+        "aggregationTemporality": 1,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "user.id",
+            "value": {
+             "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+           },
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "b35ab783-2bcc-4c38-a4bd-d73992bf58a4"
+            }
+           },
+           {
+            "key": "anthropic.provider",
+            "value": {
+             "stringValue": "firstParty"
+            }
+           },
+           {
+            "key": "anthropic.custom_base_url",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "terminal.type",
+            "value": {
+             "stringValue": "dumb"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "canonical_model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "query_source",
+            "value": {
+             "stringValue": "main"
+            }
+           },
+           {
+            "key": "effort",
+            "value": {
+             "stringValue": "medium"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798197617037000000",
+          "timeUnixNano": "1798197617796000000",
+          "asDouble": 0.000995335
+         }
+        ]
+       }
+      },
+      {
+       "name": "claude_code.token.usage",
+       "description": "Number of tokens used",
+       "unit": "tokens",
+       "sum": {
+        "aggregationTemporality": 1,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "user.id",
+            "value": {
+             "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+           },
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "b35ab783-2bcc-4c38-a4bd-d73992bf58a4"
+            }
+           },
+           {
+            "key": "anthropic.provider",
+            "value": {
+             "stringValue": "firstParty"
+            }
+           },
+           {
+            "key": "anthropic.custom_base_url",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "terminal.type",
+            "value": {
+             "stringValue": "dumb"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "canonical_model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "query_source",
+            "value": {
+             "stringValue": "main"
+            }
+           },
+           {
+            "key": "effort",
+            "value": {
+             "stringValue": "medium"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "input"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798197617037000000",
+          "timeUnixNano": "1798197617796000000",
+          "asDouble": 2
+         },
+         {
+          "attributes": [
+           {
+            "key": "user.id",
+            "value": {
+             "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+           },
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "b35ab783-2bcc-4c38-a4bd-d73992bf58a4"
+            }
+           },
+           {
+            "key": "anthropic.provider",
+            "value": {
+             "stringValue": "firstParty"
+            }
+           },
+           {
+            "key": "anthropic.custom_base_url",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "terminal.type",
+            "value": {
+             "stringValue": "dumb"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "canonical_model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "query_source",
+            "value": {
+             "stringValue": "main"
+            }
+           },
+           {
+            "key": "effort",
+            "value": {
+             "stringValue": "medium"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "output"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798197617037000000",
+          "timeUnixNano": "1798197617796000000",
+          "asDouble": 111
+         },
+         {
+          "attributes": [
+           {
+            "key": "user.id",
+            "value": {
+             "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+           },
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "b35ab783-2bcc-4c38-a4bd-d73992bf58a4"
+            }
+           },
+           {
+            "key": "anthropic.provider",
+            "value": {
+             "stringValue": "firstParty"
+            }
+           },
+           {
+            "key": "anthropic.custom_base_url",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "terminal.type",
+            "value": {
+             "stringValue": "dumb"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "canonical_model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "query_source",
+            "value": {
+             "stringValue": "main"
+            }
+           },
+           {
+            "key": "effort",
+            "value": {
+             "stringValue": "medium"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "cacheRead"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798197617037000000",
+          "timeUnixNano": "1798197617796000000",
+          "asDouble": 12026
+         },
+         {
+          "attributes": [
+           {
+            "key": "user.id",
+            "value": {
+             "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+           },
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "b35ab783-2bcc-4c38-a4bd-d73992bf58a4"
+            }
+           },
+           {
+            "key": "anthropic.provider",
+            "value": {
+             "stringValue": "firstParty"
+            }
+           },
+           {
+            "key": "anthropic.custom_base_url",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "terminal.type",
+            "value": {
+             "stringValue": "dumb"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "canonical_model",
+            "value": {
+             "stringValue": "claude-haiku-5-5"
+            }
+           },
+           {
+            "key": "query_source",
+            "value": {
+             "stringValue": "main"
+            }
+           },
+           {
+            "key": "effort",
+            "value": {
+             "stringValue": "medium"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "cacheCreation"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798197617037000000",
+          "timeUnixNano": "1798197617796000000",
+          "asDouble": 6555
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

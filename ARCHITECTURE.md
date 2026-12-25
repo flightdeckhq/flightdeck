@@ -4149,7 +4149,10 @@ a subagent that was meant to report through `SubagentHandback` and ended
 its turn with plain text: Claude Code runs `SubagentStop`, writes a meta
 record that opens with `[handback-send-enforce]` and lets it run on
 without a new `SubagentStart`, so the stop that finds that record after the
-final turn leaves the child open too.
+final turn leaves the child open too. A synchronous `SubagentStop` hook of
+the user's own could hold that record back, so the stop goes on looking
+for half a second after a final text; past that the child is ended, and
+the call that follows is not counted.
 
 **Delivery.** `SubagentStop` sends the child's `session_end` only once
 the subagent's turns and the tool events it owes are sent, so the end

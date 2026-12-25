@@ -53,6 +53,14 @@ describe("what a recorded transcript keeps", () => {
     }
   });
 
+  it("empties a signature the string around it cuts off, and keeps the fields after that string", () => {
+    const record = (signature) => {
+      const content = `[{"type":"thinking","signature":"${signature}`;
+      return jsonl([{ type: "user", uuid: "1", message: { content }, toolUseResult: { stdout: "kept" } }]);
+    };
+    assert.equal(fixtureTranscript(record("EvkBCkYIBxgC+/"), same), record(""));
+  });
+
   it("cuts every other record down to its place in the chain", () => {
     const secret = "the user's connectors";
     const text = jsonl([

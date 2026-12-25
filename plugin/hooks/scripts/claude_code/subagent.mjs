@@ -835,14 +835,11 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
   // turn is in the transcript, so a message that arrived during the run
   // cannot pass for one that came after it. The same goes for one Claude
   // Code sends back to work because it owes a hand-back.
+  const run = { subagentTranscript: entry.transcript, parentTranscript: entry.parentTranscript, role };
   const resumedMeanwhile =
     finalTurn !== null &&
-    subagentResumedAfterFinalTurn({
-      subagentTranscript: entry.transcript,
-      parentTranscript: entry.parentTranscript,
-      role,
-      afterHandback: finalTurn === "handback",
-    });
+    (subagentResumedAfterFinalTurn({ ...run, afterHandback: finalTurn === "handback" }) ||
+      (finalTurn === "text" && (await handbackDemandedSoon(run))));
   if (resumedMeanwhile) {
     clearSubagentEnded(childSessionId);
     dropOwedSubagentEnd(outerSessionId, childSessionId);
@@ -950,6 +947,23 @@ function demandsHandback(record) {
   return record.type === "user" && record.isMeta === true && typeof content === "string" && HANDBACK_DEMAND_RE.test(content);
 }
 
+// How long SubagentStop goes on looking for that demand once the final text
+// is on disk. It was there at once in the runs seen, but a synchronous
+// SubagentStop hook of the user's own could hold it back. Half a second
+// covers a quick one, in a background hook nobody waits for; behind a
+// slower one the call that follows the demand is not counted.
+export const HANDBACK_DEMAND_WAIT_MS = 500;
+
+/** Whether the demand for a hand-back follows the subagent's last turn, now or within HANDBACK_DEMAND_WAIT_MS. */
+async function handbackDemandedSoon(run) {
+  const deadline = Date.now() + HANDBACK_DEMAND_WAIT_MS;
+  for (;;) {
+    if (recordsAfterOwnTurns(run)?.some(demandsHandback)) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, SUBAGENT_FILES_POLL_MS));
+  }
+}
+
 /** The records of a subagent transcript's tail after its last assistant record of its own; null when it has none. */
 function recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role }) {
   if (!subagentTranscript) return null;
@@ -986,15 +1000,14 @@ export function subagentResumeMessage({ subagentTranscript, parentTranscript, ro
 }
 
 /**
- * Whether the subagent runs on after its final turn: a prompt
- * follows its last turn of its own in the transcript (a SendMessage's
- * message or a task notification's wake, each a meta user record naming
- * its origin), Claude Code's demand for a hand-back, or a queued command
- * (a task notification delivered to the running subagent).
- * ``afterHandback``: the final turn is a hand-back,
- * after which only a prompt counts, because a notification can arrive with
- * the hand-back's own result, and taking it for a resume would leave the
- * child open for good.
+ * Whether the subagent runs on after its final turn: a prompt follows its
+ * last turn of its own in the transcript (a SendMessage's message or a task
+ * notification's wake, each a meta user record naming its origin), Claude
+ * Code's demand for a hand-back, or a queued command (a task notification
+ * delivered to the running subagent). ``afterHandback``: the final turn is
+ * a hand-back, after which only a prompt counts, because a notification can
+ * arrive with the hand-back's own result, and taking it for a resume would
+ * leave the child open for good.
  */
 export function subagentResumedAfterFinalTurn({ subagentTranscript, parentTranscript, role, afterHandback = false }) {
   const after = recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role });

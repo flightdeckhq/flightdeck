@@ -224,6 +224,8 @@ flightdeck/
 │                               # channel (where this binary was installed from: the path that survives an upgrade, or why it has none),
 │                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
 │                               # agentfiles (what connect saved for an agent whose integration has no options of its own),
+│                               # agenthook (`flightdeck agent-hook`: what the hooks of all coding agents share;
+│                               # agenthook/hookcmd builds the command strings an agent's settings hold),
 │                               # service (`flightdeck service`: the per-user systemd unit or launchd agent),
 │                               # backup (`flightdeck backup` / `restore`, the copy before a migration)
 ├── webui/                      # go:embed of the dashboard bundle; dist/ is filled by `make build-webui` (gitignored)
@@ -3514,8 +3516,8 @@ two endpoints by the same rule (see Sensor, Public API).
 `sensor/tests/unit/test_init_defaults.py` through the sensor and
 through the playground's copy (`playground/_helpers.py`, loaded by
 path), so both CI suites check all three. `flightdeck connect` compares
-server values by the same rule, and `internal/connect/server_url_test.go`
-runs the cases through it too.
+server values and an agent's hook finds the server by the same rule, and
+`internal/agentfiles/server_url_test.go` runs the cases through it too.
 `FLIGHTDECK_CAPTURE_PROMPTS` and `FLIGHTDECK_CAPTURE_TOOL_INPUTS` stay
 environment variables (see Content Capture). A repository's project
 settings (`.claude/settings.json`, `.claude/settings.local.json`) can
@@ -4554,6 +4556,113 @@ sends it to another server: `FLIGHTDECK_SERVER` and
 Claude Code's plugin keeps its own rule, where a variable wins over the
 saved option (Plugin (Claude Code) > Configuration).
 
+### The hook command
+
+Codex CLI, Gemini CLI, GitHub Copilot and Cursor run a hook as a command.
+Theirs is a subcommand of the `flightdeck` binary, which is on every
+machine that ran `flightdeck connect`:
+
+```
+flightdeck agent-hook <connector id> [<event>] --config <absolute path of the saved file>
+```
+
+It is not in the help. The hook's input is one JSON object on stdin; its
+`hook_event_name` names the event when the command does not. The package
+`internal/agenthook` is what every agent's hooks share, and an agent adds
+the handler that reads its payloads. No agent has a handler yet, so the
+command reads its input and decides nothing.
+
+**A hook that fails, for any reason, decides nothing.** Each of these
+agents reads some exit status of a hook as a refusal, so the runner keeps
+these rules for all of them:
+
+- The exit status is always 0, also for an agent this binary does not
+  know, a missing or newer saved file, a bad flag and a panic. The usage
+  error of the ordinary command line (exit 2) never reaches an agent.
+- stdout gets one write at the end, an answer or the agent's "no
+  decision" (nothing, or `{}` for Cursor). stderr gets nothing.
+- A timer set before anything is read ends the process with "no
+  decision": after 2.5 seconds, or 5 for an event whose hook can only
+  report. An agent's package may set another limit for an event. A
+  quarter of a second before it, requests in flight are given up, so that
+  their events can still be kept.
+- A refusal is an answer with exit status 0.
+
+**The command string.** What an agent's settings hold is built in one
+place, `internal/agenthook/hookcmd`, and turns a missing, older, crashed
+or unstartable binary into "no decision" too. An older `flightdeck`
+answers `agent-hook` with its usage on stderr and exit 2, which Codex
+reads as a block.
+
+| Agent | Linux, macOS | Windows |
+|---|---|---|
+| Codex CLI | `'<bin>' agent-hook codex --config '<file>' 2>/dev/null \|\| exit 0` | `cmd /d /c "<bin> agent-hook codex --config <file> 2>nul \|\| exit /b 0"` |
+| Gemini CLI | the same with its event | `try { & '<bin>' agent-hook gemini-cli <event> --config '<file>' 2>$null } catch {}; exit 0` |
+| GitHub Copilot, a hook that can refuse | the same with its event, as `bash` | the same as Gemini CLI's, as `powershell` |
+| GitHub Copilot, a hook that only reports | the program and its arguments, no shell: a failure is a warning there | the same |
+| Cursor | `{ '<bin>' agent-hook cursor --config '<file>' 2>/dev/null \|\| echo '{}'; }` | `& '<bin>' agent-hook cursor --config '<file>'; if (-not $?) { '{}' }; exit 0` |
+
+Codex picks PowerShell or `cmd.exe` by itself, so one string has to work in
+both, and it holds no quotes around the paths. A folder in a path that has
+a space or a character either shell treats as special is written in its
+short 8.3 form; where Windows keeps no such name there is no command, and
+connect leaves the hooks out and says so. A binary that hangs is ended by
+its own timer, since no string can do that. A table test runs every
+string in every shell its agent uses, on Linux, macOS and Windows, with a
+binary that works, refuses, is missing, cannot be started, answers as an
+older one does, crashes and hangs.
+
+**Requests.** Events go to `<server>/ingest/v1/events` with the saved
+token (the development token when none is saved), by the address rule all
+clients share. A connection may take 1 second and a request 1.5 in all.
+Redirects are not followed, so an event reaches the saved server or none;
+the system's proxy settings apply. After a request that got no answer, no
+hook of that agent sends anything for 30 seconds, except the first hook of
+a new session. The pause stops requests, never a decision already stored.
+
+The runner writes the fields every event has, so no handler can report
+under another name: the ids (see Identity model), `<user>@<host>` with
+`/<role>` for a sub-agent, `client_type`, `flavor`, `framework`,
+`agent_type` (`coding`), `capture_prompts`, `timestamp`, and the binary's
+version as the `sensor_version` of a `session_start`. It leaves `turn_id`
+out where the contract gives none (the `session_start` of a root session,
+`session_end` and `directive_result`) and where the value does not have
+the contract's form. It is also the one place that decides about content:
+a handler gives what a person, a model or a tool wrote apart from the
+event's other fields, and it is sent only while content is on. A body over
+768 KiB is sent without it.
+
+**Events that could not be sent** are kept, without their content, at most
+200 per agent and 47 hours (ingestion refuses an event older than 48), and
+the next hook sends them, oldest first, before its own. Past 200 the
+oldest goes. Kept is what a later attempt can deliver: after no answer, a
+refused token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a
+400 with its error, a 413) is dropped, and so is one kept for another
+server than the saved one.
+
+**State** is in the agent's folder beside the saved file, with mode 0700
+and 0600 for its files:
+
+| Path | Holds |
+|---|---|
+| `agent.json` | until when requests pause, when the server last refused the token, when the folder was last cleaned |
+| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, and what the agent's handler keeps |
+| `owed/` | one file per event that could not be sent |
+| `stops/<the same SHA-256>` | the session was stopped; created once and never rewritten |
+| `state.lock`, `owed.lock` | locks: a change to a JSON file is made under the first and by a rename, and one hook at a time sends the kept events |
+
+Files nobody touched for 30 days are deleted, at most once a day, and a
+stop after 365 days. No prompt, tool argument, tool output, answer or
+error text is written to disk or to a log. The server is not asked about a
+session (`POST /v1/heartbeat`) before it accepted that session's start,
+because it creates a row for an id it does not know. A token the server
+refused is what a connector's status shows ("its token was refused at
+14:02") until the server accepts a request or connect saves the agent
+again.
+
+A hook costs the start of one process per event. The CI jobs that run on
+Windows and macOS print that time for each shell.
+
 ---
 
 ## Identity model
@@ -4798,7 +4907,8 @@ it, and each asserts the same vector: `coding`, `omria`, `Omri-PC`,
 `contracts/identity_vectors.json`. A new emitter's tests assert them too.
 The Go package is the only Go implementation: it sits outside ingestion's
 `internal/` so that the `flightdeck` binary, which is another module,
-derives its ids with the same code as the receiver.
+derives its ids with the same code as the receiver. It also builds
+the names below (`SessionName`, `SubAgentName`, `EventName`).
 
 **Session and event ids of the other coding agents.** The five coding
 agents in the client type registry beside Claude Code have no emitter

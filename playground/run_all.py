@@ -126,9 +126,9 @@ def main() -> int:
         # four or more model calls each; 38_google_adk two runs per
         # provider, about eight model calls each; 43_google_genai a dozen
         # Gemini calls, one of them on a thinking model (up to 20s).
-        # 03_langchain, 04_langgraph, 06_crewai, 44_litellm_router and
-        # 45_litellm_callback_sdk_calls make several Gemini calls in a
-        # row, and a busy Gemini model has taken 15 to 37s over one.
+        # 03_langchain, 04_langgraph, 06_crewai, 44_litellm_router,
+        # 45_litellm_callback_sdk_calls and 52_google_interactions make
+        # several Gemini calls in a row, and a busy Gemini model has taken 15 to 37s over one.
         if (
             "subagents" in name
             or "_genai_" in name
@@ -146,6 +146,7 @@ def main() -> int:
                 "43_google_genai.py",
                 "44_litellm_router.py",
                 "45_litellm_callback_sdk_calls.py",
+                "52_google_interactions.py",
             )
         ):
             timeout_s = LONG_TIMEOUT_S

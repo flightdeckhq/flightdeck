@@ -5544,33 +5544,32 @@ arrived, so declaring a large body and sending nothing holds none. The
 whole body must arrive within the server's 10-second read timeout,
 whatever its size: 16 MiB takes a link of about 14 Mbit/s.
 
-A gzip body is inflated
-into a buffer sized from its size trailer: a trailer declaring more than
-16 MiB is a 413 before anything is inflated, and a stream that inflates
-to anything but what its trailer declares is not valid gzip (400).
-Decoding can take far more memory than the body (a two-byte protobuf
-message decodes to a few hundred bytes), so before decoding, a single
-allocation-free pass over the body estimates what decoding will
-allocate: the body plus a fixed cost per message and per scalar
-element, the costs measured over the OTLP message types and rounded
-up. A request whose estimate passes 48 MiB is refused with 413; real
-exports estimate well under that (a full 512-record batch of Claude
+A gzip body is inflated into a buffer sized from its size trailer: a
+trailer declaring more than 16 MiB is a 413 before anything is inflated,
+and a stream that inflates to anything but what its trailer declares is
+not valid gzip (400). Decoding can take far more memory than the body (a
+two-byte protobuf message decodes to a few hundred bytes), so before
+decoding, a single allocation-free pass over the body estimates what
+decoding will allocate: the body plus a fixed cost per message and per
+scalar element, the costs measured over the OTLP message types and
+rounded up. A request whose estimate passes 48 MiB is refused with 413;
+real exports estimate well under that (a full 512-record batch of Claude
 Code log records at about 20 MiB). A request nested more than 128
 objects, arrays or messages deep is 400. Inflating, decoding and mapping
-run under a global limit of concurrent decodes, sized so that the
-worst admitted requests together stay within 256 MiB (half the Helm
-chart's default 512 MiB ingestion memory limit, which gives 3 at once;
-decoding is CPU-bound and a pod runs on at most one CPU, so more would
-not add throughput). The budget covers inflating, decoding and mapping
-only: the body as sent is read before a slot is taken, so requests being
-read or waiting for a slot are outside it. Their first 4 MiB are bounded
-like `POST /v1/events` bodies, by the server's read timeout and the
-number of connections, and what is past that by the two places above
-(taking the slot first would let slow uploads hold every slot). A slot is given back however its request ends, a panic
-included. A request that finds none free within 2 seconds is
-answered 503 with `Retry-After: 1`, which OTLP exporters honour. A body
-that does not decode is 400; any other media type is 415. A body that
-decodes is answered 200
+run under a global limit of concurrent decodes, sized so that the worst
+admitted requests together stay within 256 MiB (half the Helm chart's
+default 512 MiB ingestion memory limit, which gives 3 at once; decoding
+is CPU-bound and a pod runs on at most one CPU, so more would not add
+throughput). The budget covers inflating, decoding and mapping only: the
+body as sent is read before a slot is taken, so requests being read or
+waiting for a slot are outside it. Their first 4 MiB are bounded like
+`POST /v1/events` bodies, by the server's read timeout and the number of
+connections, and what is past that by the two places above (taking the
+slot first would let slow uploads hold every slot). A slot is given back
+however its request ends, a panic included. A request that finds none
+free within 2 seconds is answered 503 with `Retry-After: 1`, which OTLP
+exporters honour. A body that does not decode is 400; any other media
+type is 415. A body that decodes is answered 200
 with the OTLP export response, in the request's encoding, even when some
 of its records are not used: `partial_success` counts the records
 Flightdeck did not map (`rejected_log_records`, `rejected_spans` or

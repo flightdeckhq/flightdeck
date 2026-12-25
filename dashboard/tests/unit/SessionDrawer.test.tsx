@@ -685,6 +685,21 @@ describe("SessionDrawer", () => {
     expect(screen.getByTestId("metadata-duration")).toHaveTextContent("42s");
   });
 
+  it("an open run's duration waits for the read of a reopened run", () => {
+    mockSessionOverride = { started_at: "2026-04-07T10:00:00Z", ended_at: null };
+    mockOutdated = true;
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("metadata-duration")).toHaveTextContent(/^—$/);
+
+    mockOutdated = false;
+    mockSessionOverride = {
+      started_at: "2026-04-07T10:00:00Z",
+      ended_at: "2026-04-07T10:00:42Z",
+    };
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("metadata-duration")).toHaveTextContent("42s");
+  });
+
   it("an event without content in a capture-off run keeps the disabled state", () => {
     mockSessionOverride = { ...genaiSession, capture_prompts: false, capture_enabled: false };
     const directEvent = { ...baseEvents[1], id: "e-call", has_content: false };

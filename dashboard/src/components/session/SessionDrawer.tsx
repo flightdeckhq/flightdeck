@@ -1057,7 +1057,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                   label above a mono value; OS / orchestration icons
                   sit inline with the Platform field, the provider
                   logo sits inline with the Model field. */}
-              <MetadataBar session={data.session} />
+              <MetadataBar session={data.session} outdated={outdated} />
 
 
               {/* Runtime context panel — only renders when the session
@@ -1940,7 +1940,14 @@ function MetadataCell({ label, children, title, testId }: MetadataCellProps) {
  * with no data render an em-dash so the column structure stays
  * legible across sessions with mixed context coverage.
  */
-function MetadataBar({ session }: { session: SessionType }) {
+function MetadataBar({
+  session,
+  outdated = false,
+}: {
+  session: SessionType;
+  /** ``session`` was read before this opening of the run. */
+  outdated?: boolean;
+}) {
   const ctx = session.context as Record<string, unknown> | undefined;
   const os = ctxString(ctx, "os");
   const archStr = ctxString(ctx, "arch");
@@ -2027,7 +2034,11 @@ function MetadataBar({ session }: { session: SessionType }) {
 
       <MetadataCell label="Duration">
         <span data-testid="metadata-duration">
-          {formatDuration(session.started_at, session.ended_at)}
+          {/* A run last read as open may have ended since, so its
+              duration waits for the new read, as its state does. */}
+          {outdated && !session.ended_at
+            ? "—"
+            : formatDuration(session.started_at, session.ended_at)}
         </span>
       </MetadataCell>
 

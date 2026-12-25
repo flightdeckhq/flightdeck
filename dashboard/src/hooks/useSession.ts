@@ -8,7 +8,10 @@ import { attachmentsCache, fullHistoryLoaded, mergeSessionEvents } from "./useSe
 // from.
 // Each entry records the revalidation revision it was fetched under, so
 // a caller that bumps ``revalidationKey`` past it gets a fresh fetch,
-// and the opening it was fetched in (see ``refetchOnOpen``).
+// and the latest opening, by any caller, when it started: it answers
+// that opening and every earlier one (see ``refetchOnOpen``), so two
+// callers showing one session share a read instead of each finding the
+// other's too old.
 interface SessionRead {
   detail: SessionDetail;
   revision: number;
@@ -82,13 +85,14 @@ export function useSession(
   const cacheFresh =
     cached !== undefined &&
     cached.revision >= revision &&
-    (!refetchOnOpen || cached.opening === opening);
+    cached.opening >= opening;
 
   const { data, dataKey, loading, error } = useKeyedFetch<SessionRead>(
     sessionId && !cacheFresh ? `${sessionId}|${eventsLimit}|${revision}|${opening}` : null,
     async (signal) => {
+      const latestOpening = lastOpening;
       const detail = await fetchSession(sessionId ?? "", eventsLimit);
-      const read = { detail, revision, opening };
+      const read = { detail, revision, opening: latestOpening };
       // A superseded request (session, page size or revision changed
       // while it was in flight) must not overwrite the caches with an
       // answer to a question nobody is asking any more.
@@ -127,7 +131,7 @@ export function useSession(
   const shown = cacheFresh ? cached : (fetchedForThisSession ?? cached);
   return {
     data: shown?.detail ?? null,
-    outdated: refetchOnOpen && shown !== undefined && shown.opening !== opening,
+    outdated: shown !== undefined && shown.opening < opening,
     loading: cacheFresh ? false : loading,
     error:
       cacheFresh || error === null

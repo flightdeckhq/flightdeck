@@ -3150,10 +3150,11 @@ up the observation leaves the run to the SDK unobserved.
 **Control.** An SDK run takes directives and the MCP Protection Policy:
 its `session_start` sets `context.supports_directives=true`, so the
 dashboard offers Stop for it and fleet-wide stops and token-budget
-policies reach it. The interceptor adds two hook callbacks to the
-options' `hooks`, after the caller's own: `PreToolUse` and
+policies reach it. Two of the callbacks the interceptor adds to the
+options' `hooks`, after the caller's own, apply them: `PreToolUse` and
 `UserPromptSubmit`. The CLI waits for them, and a deny from either the
-caller's hooks or these wins.
+caller's hooks or these wins. The other two, `PostToolUse` and
+`PostToolUseFailure`, only observe results (see Tools).
 
 A directive for the run arrives in the response to any of its events,
 or to `POST /v1/heartbeat`, which the `PreToolUse` callback sends for
@@ -12805,7 +12806,9 @@ both fields: the server's process belongs to the CLI, so the
 `model`, `latency_ms`, `tool_input`, `tool_result`, `has_content`)
 and carry only MCP-specific fields; the plugin's `mcp_tool_call` still
 carries its base identity block with `model` and zeroed `tokens_*`
-fields, which the workers service does not read for MCP rows:
+fields, and the Claude Agent SDK interceptor's carries the same block
+with a null `model` and null or zero `tokens_*` fields. The workers
+service does not read these for MCP rows:
 
 | Field | List events | tool_call | resource_read | prompt_get |
 |---|---|---|---|---|

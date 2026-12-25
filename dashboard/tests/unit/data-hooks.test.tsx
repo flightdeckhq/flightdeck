@@ -254,6 +254,43 @@ describe("useSession with two callers on one session", () => {
   });
 });
 
+describe("useSession in two drawers on one run", () => {
+  it("keeps the other drawer's newer read on screen while it refetches, and every read moves forward", async () => {
+    const id = "s-two-newest";
+    const inState = (state: string) => ({ ...detail(id), session: { session_id: id, state } });
+    invalidateSessionCache(id);
+    const open = () =>
+      renderHook(({ rk }) => useSession(id, 100, rk, true), { initialProps: { rk: 0 } });
+
+    api.fetchSession.mockImplementation(async () => inState("active"));
+    const first = open();
+    await waitFor(() => expect(first.result.current.data?.session.state).toBe("active"));
+
+    // The run ends, and the second drawer opens and reads it closed.
+    api.fetchSession.mockImplementation(async () => inState("closed"));
+    const second = open();
+    await waitFor(() => expect(second.result.current.data?.session.state).toBe("closed"));
+    first.rerender({ rk: 0 });
+    expect(first.result.current.data?.session.state).toBe("closed");
+
+    // The first refetches (the live stream reconnected).
+    let answer: (v: unknown) => void = () => {};
+    api.fetchSession.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    first.rerender({ rk: 1 });
+    expect(first.result.current.loading).toBe(true);
+    expect(first.result.current.data?.session.state).toBe("closed");
+    expect(first.result.current.outdated).toBe(false);
+
+    // Its own answer is now the newest, for both.
+    await act(async () => answer({ ...inState("closed"), events: [], attachments: ["2026-04-07T10:00:00Z"] }));
+    second.rerender({ rk: 0 });
+    for (const drawer of [first, second]) {
+      expect(drawer.result.current.data?.attachments).toHaveLength(1);
+      expect(drawer.result.current.loading).toBe(false);
+    }
+  });
+});
+
 describe("useSession and the events cache", () => {
   it("merges a newest-N fetch into a longer cached list instead of skipping it", async () => {
     invalidateSessionCache("s-merge");

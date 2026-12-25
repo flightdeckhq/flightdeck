@@ -19,6 +19,17 @@ interface SessionRead {
 }
 const sessionCache = new Map<string, SessionRead>();
 
+/** Of a caller's own last read and the cached one, the read that
+ *  answers the later ask; the cached one, stored last, when both answer
+ *  the same. */
+function newerRead(
+  own: SessionRead | undefined,
+  cached: SessionRead | undefined,
+): SessionRead | undefined {
+  if (!own || !cached) return own ?? cached;
+  return own.ask > cached.ask ? own : cached;
+}
+
 /** The ask any read answers: a caller that neither refetches on open nor
  *  has bumped its key. */
 const ANY_READ = 0;
@@ -125,13 +136,13 @@ export function useSession(
   );
 
   if (!sessionId) return { data: null, loading: false, error: null };
-  // While this session is (re)fetching, show its own last data: the
-  // fetched result only if it belongs to this session, else the stale
-  // cache entry (a key bump leaves it in place), else nothing.
-  // Never another session's data.
+  // While this session is (re)fetching, show its own newest read: this
+  // caller's last, if it was of this session, or the cache's, which
+  // another caller may have read since (a key bump leaves it in place),
+  // else nothing. Never another session's data.
   const fetchedForThisSession =
     data !== undefined && dataKey?.startsWith(`${sessionId}|`) ? data : undefined;
-  const shown = cacheFresh ? cached : (fetchedForThisSession ?? cached);
+  const shown = cacheFresh ? cached : newerRead(fetchedForThisSession, cached);
   return {
     data: shown?.detail ?? null,
     outdated: shown !== undefined && shown.ask < asked.opening,

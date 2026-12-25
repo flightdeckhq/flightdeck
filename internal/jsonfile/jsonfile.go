@@ -171,7 +171,8 @@ func (f *File) Append(value any, keys ...string) error {
 }
 
 // Delete takes the key out and reports whether it was there. The comments
-// around it stay.
+// around it stay, one between the value and its comma included; those
+// between the key and the value and inside the value go with it.
 func (f *File) Delete(keys ...string) (bool, error) {
 	if len(keys) == 0 {
 		return false, fmt.Errorf("%s: no key to delete", f.path)

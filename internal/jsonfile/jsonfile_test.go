@@ -208,6 +208,30 @@ func TestEdits(t *testing.T) {
 			set(1, "a"),
 		},
 		{
+			"an object with only a line comment, inside one written on one line",
+			"{\"hooks\": {// mine\n}}",
+			"{\"hooks\": {// mine\n  \"x\": 1\n}}",
+			set(1, "hooks", "x"),
+		},
+		{
+			"a list created beside only a line comment",
+			"{\"hooks\": { // mine\n  }}",
+			"{\"hooks\": { // mine\n  \"stop\": [\n    1\n  ]\n  }}",
+			add(1, "hooks", "stop"),
+		},
+		{
+			"a list with only a line comment, inside an object on one line",
+			"{\"l\": [ // mine\r\n]}",
+			"{\"l\": [ // mine\r\n  1\r\n]}",
+			add(1, "l"),
+		},
+		{
+			"an object with only a block comment stays on one line",
+			"{\"o\": {/* a\n b */}}",
+			"{\"o\": {/* a\n b */\"x\": 1}}",
+			set(1, "o", "x"),
+		},
+		{
 			"a command keeps its characters",
 			"{\n  \"hooks\": []\n}\n",
 			"{\n  \"hooks\": [\n    {\n      \"command\": \"'/opt/flight deck' agent-hook cursor 2>/dev/null && echo '<{}>'\"\n    }\n  ]\n}\n",
@@ -229,6 +253,42 @@ func TestEdits(t *testing.T) {
 			"a comment on the deleted line does not move to the entry above",
 			"{\n  \"a\": 1,\n  \"ours\": 2, // after ours\n  \"b\": 3\n}\n",
 			"{\n  \"a\": 1,\n  // after ours\n  \"b\": 3\n}\n",
+			del("ours"),
+		},
+		{
+			"deleting keeps a comment before the entry's comma",
+			"{\n  \"a\": 1,\n  \"ours\": 2 /* mine */, // after ours\n  \"b\": 3\n}\n",
+			"{\n  \"a\": 1,\n  /* mine */ // after ours\n  \"b\": 3\n}\n",
+			del("ours"),
+		},
+		{
+			"deleting keeps a line comment before a comma on the next line",
+			"{\n  \"ours\": 2 // mine\n  ,\n  \"b\": 3\n}\n",
+			"{\n  // mine\n  \"b\": 3\n}\n",
+			del("ours"),
+		},
+		{
+			"deleting from a list on one line keeps a line comment before the comma",
+			"{\"l\": [{\"command\": \"agent-hook\"} // mine\n    , 2]}",
+			"{\"l\": [// mine\n     2]}",
+			delOurs("l"),
+		},
+		{
+			"deleting the last entry keeps a comment before its trailing comma",
+			"{\n  \"a\": 1,\n  \"ours\": 2 /* mine */,\n}\n",
+			"{\n  \"a\": 1,\n  /* mine */\n}\n",
+			del("ours"),
+		},
+		{
+			"deleting the only entry keeps a comment before its comma",
+			"{\"o\": {\"ours\": 2 /* mine */,}}",
+			"{\"o\": {/* mine */}}",
+			del("o", "ours"),
+		},
+		{
+			"comments inside the deleted entry go with it",
+			"{\n  \"ours\" /* n */: /* v */ [1 /* e */],\n  \"b\": 3\n}\n",
+			"{\n  \"b\": 3\n}\n",
 			del("ours"),
 		},
 		{
@@ -318,6 +378,9 @@ func TestConnectThenRemoveRestoresTheBytes(t *testing.T) {
 		"{\n  \"hooks\": {\n    \"stop\": [{\n      \"command\": \"x\"\n    }]\n  }\n}\n",
 		"{\n  \"hooks\": {},\n  \"telemetry\": {}\n}\n",
 		"{\n    \"telemetry\": {\n        \"enabled\": true\n    }, \"b\": 2}\n",
+		"{\"hooks\": {// mine\n}}",
+		"{\"hooks\": { // mine\n  }}",
+		"{\"hooks\": {\"stop\": [ // mine\n]}, \"telemetry\": {/* a\n b */}}",
 	} {
 		t.Run(before, func(t *testing.T) {
 			path := write(t, before)
@@ -760,6 +823,8 @@ func FuzzEdits(f *testing.F) {
 	f.Add("{\"a\": 1, // x\n \"l\": [1, /* y */ 2,], }", "a", "l")
 	f.Add("{\r\n\t\"a\": {} /* z */\r\n}", "a", "b")
 	f.Add("{/**/}", "", "a")
+	f.Add("{\"l\": [ // x\n]}", "a", "l")
+	f.Add("{\"o\": {// x\n}, \"l\": [// y\n  ]}", "o", "l")
 	f.Fuzz(func(t *testing.T, text, key, list string) {
 		file, err := Open(write(t, text))
 		if err != nil || key == list || !utf8.ValidString(key) || !utf8.ValidString(list) {

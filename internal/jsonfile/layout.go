@@ -55,12 +55,20 @@ func (c composite) trailingComma() bool {
 	return c.len() > 0 && c.value(c.len()-1).AfterExtra != nil
 }
 
-// remove takes entry i out. Every comment in front of it or after its
-// comma stays, on a line of its own when it shared the entry's.
+// remove takes entry i out. Every comment in front of it, between it and
+// its comma or after the comma stays, on a line of its own when it shared
+// the entry's.
 func (c composite) remove(i int) {
 	last := i == c.len()-1
 	trailing := c.trailingComma()
 	lead, next := *c.before(i), *c.before(i + 1)
+	if tail := c.value(i).AfterExtra; hasComment(tail) {
+		if bytes.IndexByte(leadingSpace(next), '\n') >= 0 {
+			// That line break ends a line comment too.
+			tail = tail[:commentsEnd(tail)]
+		}
+		next = join(tail, next)
+	}
 
 	var joined []byte
 	switch {
@@ -132,6 +140,10 @@ func (at layout) within(c composite) layout {
 		if obj, ok := c.v.(*hujson.Object); ok {
 			at.colon = colon(obj)
 		}
+	} else if after := *c.after(); bytes.IndexByte(after[commentsEnd(after):], '\n') >= 0 {
+		// The closing bracket is on a line of its own. After a line comment
+		// it has to be, and so does an entry.
+		at.lines = true
 	}
 	if !at.lines {
 		return at

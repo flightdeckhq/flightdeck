@@ -573,9 +573,13 @@ flightdeck/
 │   │   └── scripts/
 │   │       ├── observe_cli.mjs           # Hook entry: reads + parses stdin, hands the event to claude_code/dispatch.mjs;
 │   │       │                             # re-invoked with --session-end-worker as the detached SessionEnd worker
-│   │       ├── core/                     # Client-agnostic hook-adapter pieces
+│   │       ├── core/                     # Client-agnostic hook-adapter pieces (Shared modules, below)
 │   │       │   ├── config.mjs            # FLIGHTDECK_* resolution, value bounds, plugin version
+│   │       │   ├── log.mjs               # Where the shared modules' messages go: stderr, or what the integration sets
 │   │       │   ├── poster.mjs            # Event POST with timeout + one-line failure logging
+│   │       │   ├── directives.mjs        # The events a directive owes and the sentence a stop refuses with
+│   │       │   ├── tool_content.mjs      # Tool-input sanitiser, tool-output bound, tool error block
+│   │       │   ├── cut.mjs               # Cut marks and the pointers that name a cut value
 │   │       │   ├── state.mjs             # The state directory: every on-disk marker and cache, pruning
 │   │       │   └── events.mjs            # Hook-name -> event_type alias table a binding supplies
 │   │       ├── claude_code/              # Claude Code binding
@@ -589,7 +593,7 @@ flightdeck/
 │   │       │   ├── stop_failure.mjs      # StopFailure -> llm_error: Claude Code's API-error codes in the shared taxonomy
 │   │       │   ├── interrupt.mjs         # Interrupt: the wait for the cut-off turn, the tool calls it stopped
 │   │       │   ├── signals.mjs           # Compaction, model-switch, notification, permission, command, skill-command, task, teammate, cwd, directory, config, elicitation and interrupt hooks -> session_signal
-│   │       │   ├── tools.mjs             # Tool-input sanitiser, tool duration, tool error block
+│   │       │   ├── tools.mjs             # Tool duration, tool event id, tool_call payload
 │   │       │   ├── tool_events.mjs       # Tool event delivery: owed record kept until the POST is answered, rebuild of a failed POST
 │   │       │   ├── mcp.mjs               # MCP tool-name parsing, server fingerprints, mcp_tool_call emission
 │   │       │   ├── mcp_policy_dispatch.mjs  # MCP policy at SessionStart, PreToolUse decision, PostToolUse approval
@@ -601,7 +605,7 @@ flightdeck/
 │   │       ├── uuid5.mjs                 # RFC 4122 v5 UUID, no npm dependency
 │   │       ├── mcp_identity.mjs          # MCP server identity (Node twin of sensor interceptor/mcp_identity.py)
 │   │       ├── mcp_policy.mjs            # MCP policy fetch, per-session policy cache, per-server classification
-│   │       └── remembered_decisions.mjs  # Per-token cache of operator approvals for unknown MCP servers
+│   │       └── remembered_decisions.mjs  # Per-token cache of the user's approvals for unknown MCP servers, in a folder per agent
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract* (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
@@ -3573,6 +3577,35 @@ With enforcement off the two gate commands end before they start this
 script, so what they print does not depend on the host: `{}` from
 PowerShell, nothing from a POSIX shell (see Hook configuration).
 
+### Shared modules
+
+The modules in `plugin/hooks/scripts/core/`, and the ones beside
+`observe_cli.mjs` (`agent_id`, `billing`, `mcp_identity`, `mcp_policy`,
+`remembered_decisions`, `uuid5`), are written for any coding agent whose
+integration runs JavaScript. They import nothing from `claude_code/`, and
+neither does any other integration: `plugin/tests/shared_modules.test.mjs`
+fails when one does. So a change to the Claude Code binding cannot change
+the files another agent runs. What differs between agents is passed in:
+
+- **Messages.** The shared modules write through `core/log.mjs`: one line
+  each, to stderr unless the integration sets another place with
+  `setLog`. A log that cannot be written is ignored.
+- **Directives.** `core/directives.mjs` builds the events a directive owes
+  from the agent's words: its name, the name of its integration, what a
+  stop does to the session, what a budget warning told the user, and what
+  became of a `degrade`. `contracts/directive_events.json` holds words, a
+  directive and the exact events for each case, for this builder and any
+  other implementation of it to assert. The sentence a stop refuses with
+  opens with `Flightdeck: `; Claude Code's opens with `Stopped by
+  Flightdeck: ` (see Enforcement).
+- **Tool content.** `core/tool_content.mjs` holds the input whitelist, the
+  output bound and the error block, with their limits (see Tool input
+  sanitisation, Tool output, Tool calls and failures).
+- **Approvals.** `remembered_decisions.mjs` takes the folder its file is
+  in, Claude Code's by default, so a server approved in one agent is not
+  approved in another (see MCP Protection Policy, Plugin remembered
+  decisions).
+
 ### Hook configuration
 
 `plugin/hooks/hooks.json` registers twenty-seven hooks, each running
@@ -3933,7 +3966,7 @@ the parent's spawn event as the anchor for child rows.
 With `capturePrompts` on, a `tool_call`'s content carries the tool's
 response as one `tool_result` block under `response`, whose `content` is
 a string of at most 2000 characters (`TOOL_OUTPUT_MAX_CHARS` in
-`tools.mjs`). The bound keeps a preview: the head of a command's output
+`core/tool_content.mjs`). The bound keeps a preview: the head of a command's output
 or of a file read shows what the tool returned, while the whole response
 would be stored again on every tool call of a session. The bound counts
 characters (code points), so a cut never splits one.
@@ -4476,6 +4509,9 @@ enforcement on, the plugin applies it to the session's control state
 | `warn` | The next gated hook shows Claude Code's user a message (`systemMessage`) that the session crossed the token policy's warn threshold; `policy_warn` is sent. |
 | `degrade` | A hook cannot change Claude Code's model, so a degrade is advisory: the user is told the session crossed the degrade threshold and how to switch (`/model <degrade_to>`); `policy_degrade` and an `acknowledged` `directive_result` are sent. |
 | `custom` | Not supported: `directive_result` with `directive_status=error`. |
+
+The events are built by the shared `core/directives.mjs` from Claude
+Code's words, which `claude_code/control.mjs` holds (see Shared modules).
 
 A subagent's hooks also apply the control state of the session that
 spawned it, so stopping a session stops its subagents.
@@ -12380,7 +12416,7 @@ search patterns, and prompt strings on tools that accept one.
 
 Every tool_input passes through the sanitiser before emission. The
 sanitiser is a strict whitelist implemented in
-`plugin/hooks/scripts/claude_code/tools.mjs::sanitizeToolInput`:
+`plugin/hooks/scripts/core/tool_content.mjs::sanitizeToolInput`:
 
 - Keys kept: `file_path`, `command`, `query`, `pattern`, `prompt`. Every
   other field is dropped at the source; structured inputs that don't map
@@ -12998,7 +13034,9 @@ is the local cache of de-facto approvals — servers the user said
 The file path is per-token: `<tokenPrefix>` is the first 16 hex
 characters of `sha256(token)`, matching the access-token prefix
 indexing pattern used by the API. Two operators on the same
-machine using different bearer tokens see distinct files.
+machine using different bearer tokens see distinct files. The folder is
+a parameter of the module, and `~/.claude/flightdeck` is Claude Code's:
+another agent's integration keeps its approvals in a folder of its own.
 
 File schema:
 

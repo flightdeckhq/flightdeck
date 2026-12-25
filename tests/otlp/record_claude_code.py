@@ -25,7 +25,8 @@ yours is in a recording.
 Each scenario makes real model calls with ``ANTHROPIC_API_KEY`` (a
 throwaway home has no login), so run it by hand when Claude Code changes,
 never in CI. Naming scenarios records only those, replacing their
-directories; naming none records all and replaces the version's.
+directories; naming none records all and replaces the version's, except
+one edited by hand (its manifest says so).
 
 Needs a Python with ``opentelemetry-proto`` and, for the MCP scenarios,
 the ``mcp`` package: the environment of the sensor's dev dependencies has
@@ -685,6 +686,14 @@ def _version(claude: Path) -> str:
     return match.group(1)
 
 
+def clear(root: Path) -> None:
+    """Delete a version's recorded scenarios. One edited by hand stays: no
+    run brings it back."""
+    for manifest in root.glob("*/manifest.json"):
+        if json.loads(manifest.read_text()).get("source") == "recorded":
+            shutil.rmtree(manifest.parent)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument(
@@ -708,7 +717,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     version = _version(claude)
     root = FIXTURES / f"claude-code-{version}"
     if not args.scenarios:
-        shutil.rmtree(root, ignore_errors=True)
+        clear(root)
     for scenario in [known[n] for n in args.scenarios] or SCENARIOS:
         shutil.rmtree(root / scenario.name, ignore_errors=True)
         outcome = record(scenario, claude, version, root / scenario.name)

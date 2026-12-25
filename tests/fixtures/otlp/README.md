@@ -48,6 +48,7 @@ row says.
 | `stream-cancelled-json` | a streamed reply interrupted with SIGINT: an `api_request` with `request_status=cancelled` |
 | `tool-names-json` | an MCP call with `OTEL_LOG_TOOL_NAMES=1` in place of `OTEL_LOG_TOOL_DETAILS=1` (the server and tool names arrive in `tool_parameters`, the input does not), and `OTEL_RESOURCE_INCLUDE_HOST=1` (`host.name` and `host.id` in the resource) |
 | `auto-mode-json` | `--permission-mode auto`: a judged tool call has a `classifier_verdict` on its `tool_decision` |
+| `startup-checks-json` | **not recorded**: edited copies of recorded records, the `api_request` and `api_error` of each kind of start-up check (`query_source` `model_validation`, `quota_check`, `verify_api_key`), before an unchanged prompt and reply. Its manifest has `source` `edited recording` and lists the edits |
 
 2.1.316 has the first seven. The four `call-` and `stream-` scenarios run
 behind `tests/otlp/anthropic_fault_proxy.py`, which makes the failure
@@ -79,10 +80,11 @@ two versions, by key and without values. In short:
   `user.account_uuid`, `user.account_id`, `organization.id`): 2.1.358 is
   recorded on an API key, 2.1.316 on a login. Tests that need a signed-in
   user keep to 2.1.316.
-- In every scenario the token and cost metrics equal the sums over the
+- In every recorded scenario the token and cost metrics equal the sums over the
   `api_request` records, as in 2.1.316.
 - The only `query_source` values are `sdk` (the conversation) and
-  `agent:builtin:general-purpose` (a sub-agent). No start-up check and no
+  `agent:builtin:general-purpose` (a sub-agent). No start-up check (hence
+  the edited `startup-checks-json`) and no
   background request of its own is in any recording, and auto mode's
   verdicts came with the conversation's own requests.
 

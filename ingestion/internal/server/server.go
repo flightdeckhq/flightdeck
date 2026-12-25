@@ -24,9 +24,11 @@ const publicPathPrefix = "/ingest"
 // ReadTimeout and WriteTimeout bound a request's read (headers and
 // body) and its response write; the flightdeck binary applies them per
 // request on its /ingest routes, since its one server also carries the
-// query API's WebSocket. A sensor batch or an OTLP export of the 4 MiB
-// cap completes well within 10 seconds on any link worth serving, and
-// a client that stalls mid-body holds a connection no longer than that.
+// query API's WebSocket. A sensor batch or an OTLP export of up to 4 MiB
+// completes well within 10 seconds on any link worth serving, and the
+// largest uncompressed export, 16 MiB, on one of about 14 Mbit/s; a
+// client that stalls mid-body holds a connection, and one of the OTLP
+// receiver's two places for large bodies, no longer than that.
 const (
 	ReadTimeout       = 10 * time.Second
 	WriteTimeout      = 10 * time.Second

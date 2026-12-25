@@ -1593,6 +1593,26 @@ silently end capture for users who declare it); a check in each dialect
 still be stored with content for up to three days); one flag over the
 sensor and the plugin too (their events carry content in many fields).
 
+## D-M30.7 -- An OTLP exporter may declare attributes in a request header, and the header wins
+
+**Date:** 2026-12-25
+**Decision:** extends D224. `X-Flightdeck-Attributes` carries
+`flightdeck.capture_prompts`, `.flavor`, `.billing_mode`, `.user` and
+`host.name` for every resource in the request and replaces the resource's
+values. `capture_prompts=false` wins from either side, a header that does
+not parse turns capture off, and the server's content setting (D-M18a)
+wins over both.
+**Why:** Codex could not set resource attributes before 0.180.0 and Gemini
+CLI cannot at all, but both send configured headers. The hooks beside them
+read the same values from the file `connect` wrote, so both halves of a
+session name one agent.
+**Rejected alternative:** requiring Codex 0.180.0 (two days old); the
+query string (it ends up in access logs); the resource winning (Gemini CLI
+always sends its own `host.name`, and another program's
+`OTEL_RESOURCE_ATTRIBUTES` can set a flavor); reading the agent's own
+content switch as the declaration (it is on by default); refusing a
+request whose header does not parse (exporters drop refused records).
+
 ## D-M19b -- A Claude model id loses its context-window tag when canonicalised
 
 **Date:** 2026-12-25
@@ -1661,6 +1681,56 @@ wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
 
+## D-M30.8 -- An uncompressed OTLP body may be 16 MiB, and two large ones are read at a time
+
+**Date:** 2026-12-25
+**Decision:** an uncompressed OTLP body may be 16 MiB instead of 4. A gzip
+body stays at 4 MiB as sent and 16 inflated. Reading past the first 4 MiB
+takes one of two places, waited for at most 2 seconds, then 503 with
+`Retry-After`. Proxies in front must let 16 MiB through on `/ingest/`.
+**Why:** Gemini CLI can neither compress nor split an export and repeats
+the conversation in every model call, so one image cost a session its
+token counts. Two places bound the extra memory at 32 MiB.
+**Rejected alternative:** 16 MiB for every body without places (memory
+grows with the connections); a decode slot taken before reading (slow
+uploads would hold all three and stop every export); a place taken from
+the `Content-Length` (a client that declares 16 MiB and sends nothing
+would hold it); 16 MiB for gzip as sent (it may inflate to 16 MiB,
+and OTLP compresses several times over).
+
+## D-M18d -- Claude Code is recognised over OTLP by its instrumentation scope
+
+**Date:** 2026-12-25
+**Decision:** a resource with a scope under `com.anthropic.claude_code` is
+Claude Code's whatever its `service.name`, except `cowork`. A
+`service.name` the user chose becomes the flavor, below
+`flightdeck.flavor`. The Claude Code version is the scope's.
+**Why:** Claude Desktop reports its Code tab as `claude-code-desktop` with
+the Desktop app's version, and Anthropic's Agent SDK guide tells users to
+rename the service. Every such session was refused.
+**Rejected alternative:** a list of known service names (the next rename
+drops sessions again, and a user's own name can never be on it); keeping
+`service.name=claude-code` as a second way in (a framework's spans sent
+from a shell that exports that name would be refused, though their scope
+says whose they are).
+
+## D-M18d-2 -- A Claude Code reply that was cut short stays a post_call; its start-up checks are not calls
+
+**Date:** 2026-12-25
+**Decision:** over OTLP, `request_status` maps to
+`streaming.final_outcome=aborted` with `client_aborted` or
+`error_mid_stream`, on the `post_call`. An `api_request` or `api_error` of
+`model_validation`, `quota_check` or `verify_api_key` is counted as
+rejected. An `api_error` is `terminal` only for the session's own
+conversation.
+**Why:** the record carries the cache split and Claude Code's cost, which
+an `llm_error` cannot, and a failure Claude Code gives up on arrives as an
+`api_error` of its own. The checks are a few tokens on a model the user
+did not choose, once per start.
+**Rejected alternative:** an `llm_error` with partial tokens, as the sensor
+sends (prices cache reads as input and counts the failure twice); mapping
+the checks (a session per start, with a wrong model on it); `terminal` on
+every `api_error` (a failed background request would mark the session).
 ## D-R1 -- A committed Claude Code recording holds structure and usage, not the text of a session
 
 **Date:** 2026-12-25

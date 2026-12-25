@@ -148,6 +148,33 @@ func TestInstall_CarriesOTLPContentOff(t *testing.T) {
 	}
 }
 
+// Installing again rewrites the file with the flags given now. When that
+// drops --otlp-content off, install says so, in a dry run too.
+func TestInstall_SaysWhenItTurnsOTLPContentOnAgain(t *testing.T) {
+	const line = "content that OpenTelemetry exporters declare is stored again"
+	te := newTestEnv(t, "linux")
+	base := []string{"install", "--port", freePort(t), "--data-dir", te.dataDir("d")}
+	off := []string{"--otlp-content", "off"}
+	for i, step := range []struct {
+		args []string
+		says bool
+	}{
+		{nil, false}, // no earlier file
+		{off, false},
+		{off, false},
+		{[]string{"--dry-run"}, true},
+		{nil, true},
+		{nil, false}, // the earlier file has it no longer
+	} {
+		if code := te.main(append(append([]string{}, base...), step.args...)...); code != ExitOK {
+			t.Fatalf("step %d exited %d:\n%s", i, code, te.output())
+		}
+		if got := strings.Contains(te.stderr.String(), line); got != step.says {
+			t.Errorf("step %d, install %q: says it %v, want %v\n%s", i, step.args, got, step.says, te.output())
+		}
+	}
+}
+
 func TestInstall_ARelativeDataDirIsMadeAbsolute(t *testing.T) {
 	te := newTestEnv(t, "linux")
 	t.Chdir(te.rt.Home)

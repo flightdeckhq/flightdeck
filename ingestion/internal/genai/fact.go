@@ -186,6 +186,7 @@ const (
 	attrUserID         = "user.id"
 	attrUserName       = "user.name"
 	attrFlavor         = "flightdeck.flavor"
+	attrFlightdeckUser = "flightdeck.user"
 	attrAgentType      = "flightdeck.agent_type"
 	attrBillingMode    = "flightdeck.billing_mode"
 	attrCapturePrompts = "flightdeck.capture_prompts"
@@ -193,7 +194,7 @@ const (
 
 var resourceKeys = []string{
 	attrServiceName, attrServiceVersion, attrHostName, attrUserID, attrUserName,
-	attrFlavor, attrAgentType, attrBillingMode, attrCapturePrompts,
+	attrFlavor, attrFlightdeckUser, attrAgentType, attrBillingMode, attrCapturePrompts,
 }
 
 // IdentityResource is the allowlisted identity resource of a trace as a

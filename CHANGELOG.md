@@ -34,6 +34,20 @@ All notable changes to Flightdeck are documented here.
 
 ### Added
 
+- An OpenTelemetry exporter that can set request headers but no resource
+  attributes can declare them in `X-Flightdeck-Attributes`:
+  `flightdeck.capture_prompts`, `flightdeck.flavor`,
+  `flightdeck.billing_mode`, `flightdeck.user` and `host.name`, in the
+  syntax of `OTEL_RESOURCE_ATTRIBUTES`. The header wins over the resource,
+  except that `flightdeck.capture_prompts=false` on either side keeps
+  content out. `flightdeck.user`, new as a resource attribute too, names
+  the user of the agent instead of the one the telemetry carries.
+- The OpenTelemetry receiver accepts an uncompressed request body of up
+  to 16 MiB instead of 4, for exporters that can neither compress nor
+  split an export. A gzip body stays at 4 MiB as sent and 16 MiB
+  inflated. A proxy of your own in front of Flightdeck must let 16 MiB
+  through on `/ingest/`; the Helm chart's `values.prod.yaml` and the
+  split compose file do.
 - `flightdeck backup` copies the SQLite database while Flightdeck runs,
   with nothing else installed (no `sqlite3`, on Windows too), to
   `~/.flightdeck/backups/` or the file you name, checks the copy and
@@ -229,6 +243,15 @@ All notable changes to Flightdeck are documented here.
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
   2.1.332.
+- **Claude Code over OpenTelemetry says more about each call.** A reply
+  that was interrupted or whose stream broke is marked `ABORTED` instead
+  of completed, with its tokens and cost (Claude Code reports these since
+  2.1.349); a call has its speed and its reasoning effort; an API error
+  Claude Code gave up on in the conversation is `terminal`; and the
+  requests it makes to check a key, a quota or a model when it starts are
+  not counted as calls. Totals can step up when you update Claude Code to
+  2.1.349 or later: it then also reports stopped and retried replies and
+  background requests, which were billed before and never reported.
 
 ### Changed
 
@@ -308,6 +331,13 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **Claude Desktop's Code tab, and Claude Code under a service name of
+  your own, are accepted over OpenTelemetry.** Flightdeck knew Claude Code
+  by `service.name=claude-code` and rejected every session with another
+  name, which Claude Desktop sends since 2.1.332 and Anthropic's Agent SDK
+  guide recommends. It now goes by the instrumentation scope. A name you
+  set with `OTEL_SERVICE_NAME` is the flavor unless `flightdeck.flavor` is
+  set.
 - **A run with capture off stores no tool input from permission
   prompts.** With `FLIGHTDECK_CAPTURE_PROMPTS=false` the Claude Code
   plugin still sent the command, file path or search text of a tool call

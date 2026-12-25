@@ -185,9 +185,9 @@ func (s *appServer) ask(questions ...question) error {
 			Error  *struct {
 				Code    int    `json:"code"`
 				Message string `json:"message"`
-				Data    struct {
-					Reason string `json:"config_write_error_code"`
-				} `json:"data"`
+				// JSON-RPC allows any value here, so it is read apart: one
+				// of another type must not lose the answer.
+				Data json.RawMessage `json:"data"`
 			} `json:"error"`
 		}
 		// A line with a method is a notification or a request of Codex's
@@ -202,7 +202,11 @@ func (s *appServer) ask(questions ...question) error {
 				case unknownMethod(q.method, m.Error.Code, m.Error.Message):
 					failed[i] = fmt.Errorf("%w: its app-server has no %s", ErrOutdated, q.method)
 				default:
-					failed[i] = &refusal{q.method, m.Error.Code, word(m.Error.Data.Reason)}
+					var data struct {
+						Reason string `json:"config_write_error_code"`
+					}
+					_ = json.Unmarshal(m.Error.Data, &data)
+					failed[i] = &refusal{q.method, m.Error.Code, word(data.Reason)}
 				}
 			}
 		}

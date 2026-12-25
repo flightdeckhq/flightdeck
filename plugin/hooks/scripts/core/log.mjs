@@ -8,7 +8,11 @@ const toStderr = (line) => {
 
 let sink = toStderr;
 
-/** Send every later message to ``write(line)``, or back to stderr when it is null. */
+/**
+ * Send every later message to ``write(line)``, or back to stderr when it is
+ * null. ``write`` must be synchronous: log() catches what it throws, not the
+ * rejection of a promise it returns.
+ */
 export function setLog(write) {
   sink = write ?? toStderr;
 }

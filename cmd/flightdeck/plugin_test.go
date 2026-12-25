@@ -218,7 +218,7 @@ func TestBinary_ThePluginStoresASessionWithEveryFormOfTheServerAddress(t *testin
 }
 
 // toolInputMaxChars is the plugin's bound on a tool's command
-// (TOOL_INPUT_TEXT_MAX_CHARS in plugin/hooks/scripts/claude_code/tools.mjs).
+// (TOOL_INPUT_TEXT_MAX_CHARS in plugin/hooks/scripts/core/tool_content.mjs).
 const toolInputMaxChars = 200
 
 // storedEvent is one event of GET /api/v1/sessions/{id}.

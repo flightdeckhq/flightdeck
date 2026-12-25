@@ -3581,12 +3581,25 @@ PowerShell, nothing from a POSIX shell (see Hook configuration).
 ### Shared modules
 
 The modules in `plugin/hooks/scripts/core/`, and the ones beside
-`observe_cli.mjs` (`agent_id`, `billing`, `mcp_identity`, `mcp_policy`,
+`observe_cli.mjs` (`agent_id`, `mcp_identity`, `mcp_policy`,
 `remembered_decisions`, `uuid5`), are written for any coding agent whose
 integration runs JavaScript. They import nothing from `claude_code/`, and
 neither does any other integration: `plugin/tests/shared_modules.test.mjs`
 fails when one does. So a change to the Claude Code binding cannot change
-the files another agent runs. What differs between agents is passed in:
+the files another agent runs.
+
+`billing.mjs` stands beside them and keeps to the same import boundary,
+but it answers for Claude Code only: it runs `claude auth status` and reads
+`.claude.json` and Claude Code's own variables. Another integration does
+not use it.
+
+Two shared modules read variables Claude Code sets, and use a default
+where they are absent. `core/config.mjs` takes the server, the token and
+enforcement from `CLAUDE_PLUGIN_OPTION_*` when the `FLIGHTDECK_*` variable
+is not set, and has prompt and tool input capture on unless a
+`FLIGHTDECK_*` variable turns it off. `core/state.mjs` keeps its files
+under `CLAUDE_PLUGIN_DATA`, or in the system temp folder without it. What
+else differs between agents is passed in:
 
 - **Messages.** The shared modules write through `core/log.mjs`: one line
   each, to stderr unless the integration sets another place with

@@ -394,6 +394,8 @@ This runs:
   (`playground/ruff.toml` extends the sensor's settings, so the same
   commands run from `playground/` check them the same way)
 - `gofmt -l .` then `golangci-lint run ./...` on storage, ingestion, workers, and api
+- `gofmt -l` then `golangci-lint run` on the root module's packages (`cmd/`,
+  `internal/`, `webui/`); alone, `make lint-flightdeck`
 - `npm run typecheck` and `npm run lint` on the dashboard
 
 Run `shellcheck` on any script under `scripts/` you touch
@@ -403,8 +405,10 @@ supported shape and every refusal (`scripts/helm-chart-test.sh`); after a
 change to the user compose files, `scripts/compose-smoke.sh <image>` against
 an image built with `docker build -t flightdeck:dev .`.
 
-`make lint` and CI both fail when `gofmt -l .` lists any file in storage,
-ingestion, workers or api; run `gofmt -w .` in that module to fix what it lists. Use the gofmt from the
+`make lint` and CI both fail when gofmt lists any file in storage,
+ingestion, workers, api or the root module; run `gofmt -w .` in that module to
+fix what it lists, or `gofmt -w cmd internal webui` for the root module, whose
+`.` would take in `dashboard/node_modules`. Use the gofmt from the
 toolchain the module's `go.mod` requires (`$(go env GOROOT)/bin/gofmt`, run from
 inside the module): gofmt from another Go release can format doc comments
 differently, so CI and your machine would disagree.

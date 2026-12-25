@@ -191,7 +191,7 @@ down-split: ## Remove the split test stack and its volumes (test data only)
 # script against a live provider; NONE of these run in CI (they cost
 # money and need real API keys). Run manually before a release that
 # touches framework-emission behaviour and document the results in
-# the matching audit doc.
+# the pull request description.
 #
 # Each playground script self-skips (exit 2) when the relevant API
 # key / framework / optional gateway URL is missing, so the matrix

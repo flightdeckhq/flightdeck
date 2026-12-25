@@ -766,8 +766,8 @@ def test_a_litellm_stream_has_the_protocol_of_litellms_and_reads_either_way_as_i
 ) -> None:
     """Each litellm stream class has a protocol of its own: litellm's
     ``CustomStreamWrapper`` and ``TextCompletionStreamWrapper`` iterate
-    both ways, its Responses iterators one way each, and none is a
-    context manager or has ``close()``. The stream the sensor returns has
+    both ways, its Responses iterators one way each, and which of them is
+    a context manager or has ``close()`` depends on the release. The stream the sensor returns has
     the class's protocol, name and methods, copies and pickles as it
     does, and read either way gives what reading litellm's own gives (its
     text, or the same exception), reported once."""

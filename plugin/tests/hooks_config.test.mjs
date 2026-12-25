@@ -113,6 +113,13 @@ describe("hooks.json", () => {
     }
   });
 
+  it("lets the tool call through when a PreToolUse hook cannot run", () => {
+    const handlers = HOOKS.PreToolUse.flatMap((group) => group.hooks);
+    assert.equal(handlers.length, 2);
+    // On Windows without Git Bash, Claude Code blocks the call otherwise.
+    for (const handler of handlers) assert.equal(handler.onFailure, "continue");
+  });
+
   it("runs the reporting hooks asynchronously and the deciding ones synchronously", () => {
     const asyncHooks = [
       "UserPromptSubmit",

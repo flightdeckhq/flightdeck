@@ -207,6 +207,34 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **The sensor's `mcp` extra needs mcp 1.30 or later** (`mcp>=1.30,<3`,
+  was 1.28): mcp 1.28 carries five published advisories fixed in 1.30.0.
+  The floor sat at 1.28 because CrewAI pinned `mcp~=1.28.1`; CrewAI
+  requires `mcp>=1.30,<2` since 1.15.29, so the extra needs that CrewAI or
+  a later one beside it. mcp 1.x and 2.x are both still supported.
+- The sensor is tested against current SDK releases, google-genai 3
+  among them: anthropic 2.25, openai 2.54 and 3.66, google-genai 3.9 (the
+  floor stays 1.64), litellm 1.113, mcp 1.30 and 2.3, CrewAI 1.15.51,
+  LangGraph 1.3, OpenAI Agents 0.27 and Google ADK 2.16. LlamaIndex's
+  Anthropic LLM works again on current anthropic releases from
+  llama-index-llms-anthropic 0.13.1 for the Claude 5 generation and Opus
+  4.7 and 4.8; for older models it still sends the `temperature` the SDK
+  rejects.
+- The dashboard stays fast on a large SQLite database. SQLite now keeps
+  statistics for its query planner, and without them a page read the
+  wrong index: on a year of 1,000,000 events the Fleet took 30 s (the
+  API's timeout) and now takes 1.4 s, the run listing (`/v1/sessions`)
+  3.6 s and now a few milliseconds, and a deep page of it went from the
+  30 s timeout to 73 ms. The statistics are gathered when Flightdeck
+  starts, after its migrations: a moment when they are current, and
+  the first time on an existing database about 0.15 s per million
+  events when the file is in memory, longer when it is read from disk
+  (13.7 s for a cold file of 1,000,000 events, which the start-up block
+  then reports in a `Statistics` line). While Flightdeck runs they are
+  refreshed hourly, in steps that never hold up writes for more than
+  750 ms. The Events page's sidebar counts over 7 days went from 3.3 s
+  to 0.7 s on SQLite, and the Fleet's recent runs no longer compute
+  their columns for every run of an agent.
 - A release started on a database that a newer release has migrated
   now says so, with the two schema versions and what to do (install
   the newer release, or restore the copy taken before the upgrade),
@@ -234,6 +262,37 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **litellm streams on OpenAI are metered with the provider's counts on
+  litellm 1.113.** That release sends the chat requests of its OpenAI
+  route (OpenAI and the OpenAI-compatible providers it serves with the
+  SDK) through the OpenAI client's `post` instead of
+  `chat.completions.create`, where the sensor asked for usage, so a
+  streamed call was reported with the sensor's estimated input tokens and
+  no output tokens, and its cost with them. The sensor now asks on both
+  paths. litellm 1.83 and 1.104 are as before.
+- **A Google ADK live run closed early ends its agents normally.** ADK
+  closes a `run_live` stream by cancelling the agent's task (always on
+  2.16, on 2.13 when the application had awaited something since the last
+  event), so an agent open when the application stopped reading was
+  reported as failed with `CancelledError`. When the application's own
+  task is cancelled, while it waits for an event or handles one, its open
+  agents still end in error. Read the stream under `contextlib.aclosing`
+  to have that for every cancellation: after a plain `async for`, one that
+  `asyncio.timeout` made while the application was handling an event can
+  no longer be seen when the stream closes, and the agents end normally.
+- On Windows without Git Bash, the Claude Code plugin no longer blocks
+  every built-in tool call. Claude Code runs hooks in PowerShell on such a
+  machine, where the enforcement gate's command was a syntax error, and a
+  failing `PreToolUse` hook blocks the call there, with enforcement off
+  too. The command now works in both kinds of shell, and a gate that
+  cannot run lets the call through. A plugin hook also no longer counts as
+  failed when Claude Code has stopped reading its output.
+- The Claude Code plugin stays silent when another coding agent runs it,
+  instead of recording that agent as Claude Code. Codex, GitHub Copilot
+  CLI, Grok Build, Factory Droid and Cursor can load a plugin made for
+  Claude Code; Grok Build does so as soon as Claude Code has it. Their runs
+  could appear as Claude Code sessions with no tokens. VS Code's deprecated
+  Local harness cannot be told apart and is still recorded.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

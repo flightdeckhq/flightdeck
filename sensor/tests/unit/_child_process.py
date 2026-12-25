@@ -50,6 +50,10 @@ _GEMINI_USAGE = {"promptTokenCount": 7, "candidatesTokenCount": 3, "totalTokenCo
 _GEMINI_GENERATE = ":generateContent"
 # The tool a chat completion that offers tools is answered with a call to.
 CAPTURE_TOOL_NAME = "get_weather"
+# Where the capture server lists the paths it was asked for with GET, and
+# where a child's litellm is pointed for its price list.
+GETS_PATH = "/gets"
+PRICE_LIST_PATH = "/price-list.json"
 
 
 def child_env(**extra: str) -> dict[str, str]:
@@ -165,9 +169,11 @@ class CaptureServer:
 
     Records every event posted to ``.../v1/events`` in arrival order, and
     answers OpenAI chat completions, Anthropic messages (and their token
-    counts), Gemini ``generateContent`` and the sensor's heartbeat. Other
-    GETs (the policy preflight) get 404, which the sensor treats as no
-    policy.
+    counts), Gemini ``generateContent`` and the sensor's heartbeat. It
+    notes the path of every GET, which :data:`GETS_PATH` answers with, so a
+    child can ask what has been fetched, by whatever library fetched it
+    (the network guard sees only Python's own sockets). Other GETs (the
+    policy preflight) get 404, which the sensor treats as no policy.
 
     With ``hang_after_start`` it records every event after session_start
     and then holds the response until the server exits: a control plane
@@ -178,6 +184,7 @@ class CaptureServer:
 
     def __init__(self, *, hang_after_start: bool = False, unavailable: bool = False) -> None:
         self.events: list[dict[str, Any]] = []
+        self.gets: list[str] = []
         self.unavailable = unavailable
         self._lock = threading.Lock()
         self._hang_after_start = hang_after_start
@@ -276,11 +283,18 @@ class CaptureServer:
                     self._reply({})
 
             def do_GET(self) -> None:
+                if self.path == GETS_PATH:
+                    with capture._lock:
+                        seen = list(capture.gets)
+                    self._reply(seen)
+                    return
+                with capture._lock:
+                    capture.gets.append(self.path)
                 self.send_response(404)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
-            def _reply(self, payload: dict[str, Any]) -> None:
+            def _reply(self, payload: dict[str, Any] | list[str]) -> None:
                 data = json.dumps(payload).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

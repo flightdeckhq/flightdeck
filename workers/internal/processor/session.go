@@ -727,11 +727,11 @@ func (sp *SessionProcessor) bumpParentIfPresent(ctx context.Context, e consumer.
 // session_start (the sensor doesn't know it yet); it is updated here
 // from each post_call event so the API can return a non-null model
 // for sessions that have made LLM calls. A background request of Claude
-// Code's only fills an empty one (namesSessionModel). The call's framework fills a
-// session whose session_start carried none (a framework the sensor
-// detected after init()). Failures in the model and framework update
-// are logged but do not abort processing -- the token update is
-// load-bearing.
+// Code's only fills an empty one (namesSessionModel). The call's
+// framework fills a session whose session_start carried none (a
+// framework the sensor detected after init()). Failures in the model
+// and framework update are logged but do not abort processing -- the
+// token update is load-bearing.
 func (sp *SessionProcessor) HandlePostCall(ctx context.Context, e consumer.EventPayload) error {
 	skip, err := sp.handleSessionGuard(ctx, e)
 	if err != nil {

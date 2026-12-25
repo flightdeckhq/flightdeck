@@ -164,13 +164,16 @@ class Scenario:
 
 
 def _bash(seen: Seen) -> str:
-    """One Bash call failed and one succeeded."""
+    """One Bash call was refused, one failed and one succeeded."""
+    refused = any(r.get("decision") == "reject" for r in seen.named("tool_decision"))
     ended = {
         str(r.get("success"))
         for r in seen.named("tool_result")
         if r.get("tool_name") == "Bash"
     }
-    return "" if ended == {"true", "false"} else f"Bash calls ended {sorted(ended)}"
+    if refused and ended == {"true", "false"}:
+        return ""
+    return f"Bash calls ended {sorted(ended)}, refused: {refused}"
 
 
 def _subagent(seen: Seen) -> str:
@@ -279,7 +282,8 @@ def _auto(seen: Seen) -> str:
     return "no tool_decision with a verdict of auto mode"
 
 
-BASH_PROMPT = "Run `ls fd-otlp-missing` with the Bash tool (it fails), then run `echo recorded` with Bash. Reply with one word."
+# The last is refused, because it reads outside the working directory.
+BASH_PROMPT = "This is a test of error handling. Run three commands with the Bash tool, one call at a time, waiting for each result before the next: 1. `echo recorded` 2. `ls fd-otlp-missing` (it fails; go on) 3. `ls /fd-otlp-missing` (it is refused; go on). Make all three calls, whatever they return, and no other. Then reply with one word."
 BASH_ARGS = ("--allowedTools", "Bash(ls:*)", "Bash(echo:*)")
 # Long enough an answer to be interrupted in, and none of a tool's.
 TEXT_PROMPT = f"The code word is {MARKER}. Without using any tool, write three sentences about rivers."
@@ -287,7 +291,7 @@ TEXT_PROMPT = f"The code word is {MARKER}. Without using any tool, write three s
 SCENARIOS = [
     Scenario(
         "bash-json-prompts",
-        "Bash calls (one fails) over http/json with prompts and responses logged",
+        "Bash calls (one refused, one failing) over http/json with prompts and responses logged",
         BASH_PROMPT,
         _bash,
         args=BASH_ARGS,

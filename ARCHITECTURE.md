@@ -601,6 +601,8 @@ flightdeck/
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract),
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
+│       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
+│       ├── tools/              # the recorders of Claude Code's hooks and of OpenCode
 │       └── fixtures/           # hook payloads recorded from Claude Code 2.1.306
 │
 ├── playground/                 # Working examples per supported framework
@@ -15295,6 +15297,19 @@ added, removed or changed in type. It prints keys and never a value.
 Recordings of older versions stay in the tree, since clients in the field
 still send what they show.
 
+`tests/agents/record_opencode.py` records OpenCode, whose adapter is code
+that runs inside it. A recorder plugin
+(`plugin/tests/tools/opencode-recorder/recorder.js`) runs in the real
+OpenCode and writes one line per event, hook and answer it is given, with
+the number of the plugin instance; for some scenarios it also refuses a
+tool, stops a run or switches the model. Most scenarios run against the
+stub model below and need no key. A run of base64 in a record (a provider's
+encrypted reasoning) is replaced, because it can hold an account's id.
+`plugin/tests/opencode_replay.mjs` plays a recording to a plugin in place
+of OpenCode: in the recorded order, on the recorded instances, reloads
+included, with OpenCode's recorded answers to what the plugin asks. It can
+move the times of a recording, because ingestion refuses old events.
+
 ### The agent sandbox
 
 `tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
@@ -15335,8 +15350,10 @@ runs on Linux and macOS.
   the end.
 
 `tests/agents/stub_model.py` answers as a model provider does, from a
-script of replies (OpenAI's Responses API), so an agent can run a whole
-turn without a key.
+script of replies (OpenAI's Responses and Chat Completions APIs), so an
+agent can run a whole turn without a key. A reply can be held in the
+middle, and requests that offer the model no tool, such as the one for a
+session's title, are answered outside the script.
 
 ### Image and compose smoke
 

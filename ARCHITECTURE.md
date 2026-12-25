@@ -2126,8 +2126,8 @@ its calls and OTLP carries its structure. An agent reports one way: a
 run reported by both the sensor and an OTLP exporter is counted twice,
 and nothing removes the duplicate
 ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)). The
-OpenAI Agents SDK wrap logs a warning when it can see the run going to
-both (see Sub-agent framework coverage).
+OpenAI Agents SDK and Google ADK wraps log a warning when they can see
+the run going to both (see Sub-agent framework coverage).
 
 "Planned" below is work in [#185](https://github.com/flightdeckhq/flightdeck/issues/185).
 
@@ -5900,8 +5900,10 @@ second, an index probe of the empty set of pending traces, and the two
 sweeps. The staging tables answer what is waiting: the pending
 traces, the oldest pending trace's age, and the reasons traces were
 assembled. A sensor and an OTLP exporter reporting the same run report
-it twice, and nothing detects it, so an agent should report one way
-(detection: [#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
+it twice, and the server does not detect it, so an agent should report
+one way (detection: [#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
+The sensor's OpenAI Agents SDK and Google ADK wraps log a warning when
+they can see the run going to both.
 
 ---
 

@@ -5331,9 +5331,9 @@ record of any other resource, with a message naming its scope (`scope
 
 **Content.** Content that arrives over OTLP is kept only when two things
 hold. The exporter declares it: the resource carries
-`flightdeck.capture_prompts=true`. And the server allows it: ingestion
-runs with `FLIGHTDECK_OTLP_CONTENT` unset or `declared`. With
-`FLIGHTDECK_OTLP_CONTENT=off` the receiver removes the attribute, every
+`flightdeck.capture_prompts=true`. And the server allows it: it runs
+with `--otlp-content declared` (`FLIGHTDECK_OTLP_CONTENT`), the default.
+With `--otlp-content off` the receiver removes the attribute, every
 occurrence of it, from every resource of a logs or traces request before
 a dialect reads the request. Everything after that runs as for an
 exporter that never declared capture: each session a request starts says
@@ -5344,10 +5344,11 @@ setting belongs to the server's operator: no request, resource attribute,
 token or API call changes it, and it can only withhold content, never
 turn capture on. Any other value refuses the start, naming the two, so a
 typo cannot leave content on. It covers the OTLP routes; the sensor and
-the plugin declare capture on `POST /v1/events`. Ingestion and the
-workers read the same variable and each logs it once at start (`otlp
-content capture`), so a deployment that runs them apart shows whether
-they agree.
+the plugin declare capture on `POST /v1/events`. The binary hands what
+its flag or variable decided to ingestion and the workers in
+`FLIGHTDECK_OTLP_CONTENT`, and each logs it once at start (`otlp content
+capture`), so a deployment that runs them apart shows whether they
+agree.
 
 An exporter whose declaration is not honoured is told in
 `partial_success`: `content not stored: content capture is off on this
@@ -14179,9 +14180,13 @@ install `<prefix>/opt/flightdeck/bin/flightdeck`, the path Homebrew
 keeps across upgrades), with the server flags `install` was given, read
 as the server reads them, a flag or else its variable in the shell
 `install` runs in: `--port`, `--public`, `--listen`, `--data-dir`,
-`--allowed-hosts`, `--metrics` and `--database-url-file`. The data dir
-is always written out, made absolute; the listen address is written as
-`--port <port>`, `--public --port <port>` or `--listen <address>`.
+`--allowed-hosts`, `--metrics`, `--otlp-content` and
+`--database-url-file`. The data dir is always written out, made
+absolute; the listen address is written as `--port <port>`, `--public
+--port <port>` or `--listen <address>`. `--otlp-content off` is written
+as the flag, not as a variable of the service, and only when it is
+`off`: an older binary put in its place then refuses to start on a flag
+it does not know, where it would ignore a variable and store content.
 Nothing else of the shell reaches the service: the manager starts it in
 its own environment. A Postgres URL holds a password, so it is never
 written into the file: `install` refuses `--database-url` and
@@ -14264,10 +14269,10 @@ On a Homebrew install (the binary resolves into
 start flightdeck`, runs the binary with no flags, and `install` says to
 use it and writes nothing, exit 4, unless it is given `--no-brew`: then
 it writes this service, which also gives a Homebrew install a port, a
-data dir or a Postgres of its choice. Either way it refuses, exit 4,
-while Homebrew's own service is loaded (`homebrew.mxcl.flightdeck` in
-launchd, `homebrew.flightdeck.service` under systemd), since the two
-would contend for the default data dir.
+data dir, a Postgres or an `--otlp-content` of its choice. Either way it
+refuses, exit 4, while Homebrew's own service is loaded
+(`homebrew.mxcl.flightdeck` in launchd, `homebrew.flightdeck.service`
+under systemd), since the two would contend for the default data dir.
 
 A systemd user manager runs while its user has a session: the service
 starts at login and stops when the last session ends. A server nobody
@@ -14533,6 +14538,7 @@ over the defaults. `--listen` combines with neither `--port` nor
 | `--domain` | `FLIGHTDECK_DOMAIN` | Public host name: TLS on `:443` with Let's Encrypt certificates, `:80` redirects; implies the non-loopback token mode |
 | `--allowed-hosts` | `FLIGHTDECK_ALLOWED_HOSTS` | Host names the binary answers for besides `localhost`, IP addresses and `--domain`, separated by commas (`fd.internal,.example.com`; `*` answers any). Unset, a loopback listen and `--domain` answer only for those and a listen address beyond loopback answers any name; see Host check. The Docker image sets `localhost` |
 | `--metrics` | `FLIGHTDECK_METRICS` | `true` starts the three services' metrics listeners on their default ports (9102, 9103, 9104) |
+| `--otlp-content` | `FLIGHTDECK_OTLP_CONTENT` | Whether content from OpenTelemetry sources may be stored: `declared` (the default) stores it when the exporter declares `flightdeck.capture_prompts=true`, `off` never does. An empty variable is the default; any other value, an empty flag included, is a usage error that names both. See OTLP ingest > Content |
 
 `flightdeck connect` (see Connecting coding agents) takes its own flags
 and reads two variables: `FLIGHTDECK_TOKEN`, the token to save with
@@ -14564,11 +14570,11 @@ domain to find the running instance.
 The three tables below list what each of the three services reads.
 The `flightdeck` binary runs them in one process: the tuning variables
 among them (stream limits, rate limit, pool size, reconciler and orphan
-timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path) and
-`FLIGHTDECK_OTLP_CONTENT` keep their names and defaults under it, and
-the rest it decides itself.
-It sets `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever database its
-flags select, the default SQLite file included) and
+timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path)
+keep their names and defaults under it, and the rest it decides itself.
+It sets `FLIGHTDECK_OTLP_CONTENT` to what `--otlp-content` or that
+variable decided, `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever
+database its flags select, the default SQLite file included) and
 `FLIGHTDECK_JWT_SECRET`, sets `ENVIRONMENT` to `dev` when it serves on
 loopback with the development token and clears it otherwise, and serves
 the services' handlers on its own listener, so no service opens a
@@ -14653,7 +14659,7 @@ from one release tag (RELEASING.md has the sequence):
 |---|---|---|
 | Shell installer | `curl -fsSL https://flightdeck-hq.com/install.sh \| sh` | the release archive for the detected OS and CPU, verified against `checksums.txt`, into `/usr/local/bin` when writable, else `~/.local/bin`; `VERSION`, `INSTALL_DIR` and `FLIGHTDECK_RELEASE_URL` override the tag, the directory and the download host |
 | PowerShell installer | `irm https://flightdeck-hq.com/install.ps1 \| iex` | the Windows `.zip`, verified, into `%LOCALAPPDATA%\Programs\flightdeck`, added to the user's `PATH`; the same overrides |
-| Homebrew | `brew install flightdeckhq/tap/flightdeck` | the formula goreleaser writes to `flightdeckhq/homebrew-tap` on every stable release; `brew services start flightdeck` runs the binary as a user agent with no arguments and no environment, so with its defaults: `127.0.0.1:4000` and the data dir `~/.flightdeck`. The formula gives the service no data dir of its own under Homebrew's `var`, so the service and a `flightdeck` run from a terminal use one database (one of the two runs at a time: they share the port and the data dir's lock); only the service's log goes to `$(brew --prefix)/var/log/flightdeck.log`. A flag or an environment variable cannot be given to that service; for a port, a data dir or a Postgres of its own, `flightdeck service install --no-brew` writes the binary's own user service instead (Deployment > Running in the background) |
+| Homebrew | `brew install flightdeckhq/tap/flightdeck` | the formula goreleaser writes to `flightdeckhq/homebrew-tap` on every stable release; `brew services start flightdeck` runs the binary as a user agent with no arguments and no environment, so with its defaults: `127.0.0.1:4000` and the data dir `~/.flightdeck`. The formula gives the service no data dir of its own under Homebrew's `var`, so the service and a `flightdeck` run from a terminal use one database (one of the two runs at a time: they share the port and the data dir's lock); only the service's log goes to `$(brew --prefix)/var/log/flightdeck.log`. A flag or an environment variable cannot be given to that service; for a port, a data dir, a Postgres or an `--otlp-content` of its own, `flightdeck service install --no-brew` writes the binary's own user service instead (Deployment > Running in the background) |
 | PyPI | `pip install flightdeck-cli`, `uvx flightdeck-cli`, `pipx run flightdeck-cli` | one wheel per platform (`py3-none-<platform>`, built by `packaging/pypi/build_wheels.py` from goreleaser's binaries with `zipfile`, no build backend; the Linux binary gets a manylinux and a musllinux wheel; two builds are byte-identical, timestamps from the tag's commit) carrying the binary at `flightdeck_cli/bin/`, the repository LICENSE and the `flightdeck` and `flightdeck-cli` console scripts, a shim that `exec`s it (runs it as a child on Windows); the package is `flightdeck-cli` because `flightdeck` on PyPI belongs to an unrelated project; a pre-release tag publishes as a PEP 440 pre-release (`0.9.0rc1`), which `pip` and `uvx` do not pick by default |
 | Docker | `docker run --name flightdeck -p 127.0.0.1:4000:4000 -v flightdeck:/data flightdeckhq/flightdeck` | the all-in-one image (root `Dockerfile`, distroless, non-root, `linux/amd64` and `linux/arm64`): the binary with `FLIGHTDECK_DATA_DIR=/data` and `FLIGHTDECK_LISTEN=0.0.0.0:4000` set in the image's environment and nothing else to configure; the image's `HEALTHCHECK` runs `flightdeck health`, which reads the same environment (see Health checks), so `docker ps` shows the container `healthy` once it serves. The image also sets `FLIGHTDECK_ALLOWED_HOSTS=localhost`: the container answers for `localhost` and IP addresses, and a name it is reached by otherwise is added with `-e FLIGHTDECK_ALLOWED_HOSTS=localhost,<name>` (see Host check). The database is the SQLite file `/data/flightdeck.db`, and `-e FLIGHTDECK_DATABASE_URL=postgres://…` names a Postgres instead. Everything the container writes is under `/data` (the root filesystem can be read-only), which the image declares as a volume and ships with mode 0700, owned by the runtime user (uid 65532); a new named volume takes that owner and mode over, while a bind mount keeps the host directory's, which must be writable by uid 65532 and draws the data dir's mode warning when it is wider than 0700. `0.0.0.0:4000` is not loopback, so the first start mints a token, prints it in the start-up block (`docker logs`) and keeps it in `/data/secrets.json` |
 

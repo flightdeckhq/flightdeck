@@ -58,8 +58,10 @@ async function chipCount(chip: Locator): Promise<number> {
   return Number(await chip.locator(":scope > span").last().textContent());
 }
 
-/** Open /agents and wait until the roster has loaded: the store sets
- *  it once, so the table and the chips are complete from then on. */
+/** Open /agents and wait until the roster has loaded. The suite turns
+ *  the live stream off, so the store sets the roster once and the table
+ *  and the chips stand still from then on, which the exact comparisons
+ *  below depend on. */
 async function openAgents(page: Page): Promise<TableReading> {
   await page.setViewportSize({ width: 1700, height: 1000 });
   await page.goto("/agents");

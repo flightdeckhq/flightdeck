@@ -22,21 +22,31 @@ const SHARED_PREFIXES = [
 ];
 
 /** The compound selectors in `source` that match `prefix` and nothing
- *  that narrows it: one element's tag and attributes, up to a space. */
+ *  that narrows it: one element's tag and attributes, up to a space,
+ *  the attribute's value in either kind of quote, escaped or not; and
+ *  every `getByTestId(/^prefix`, which cannot name a second attribute. */
 function looseSelectors(source: string, prefix: string, narrowedBy: RegExp): string[] {
   const compound = new RegExp(
-    `[a-z]*(?:\\[[^\\]\\s]+\\])*\\[data-testid\\^="${prefix}"\\](?:\\[[^\\]\\s]+\\])*`,
+    `[a-z]*(?:\\[[^\\]\\s]+\\])*\\[data-testid\\^=\\\\?["']${prefix}\\\\?["']\\](?:\\[[^\\]\\s]+\\])*`,
     "g",
   );
-  return (source.match(compound) ?? []).filter((selector) => !narrowedBy.test(selector));
+  const byTestId = new RegExp(`getByTestId\\(\\s*/\\^${prefix}`, "g");
+  return [
+    ...(source.match(compound) ?? []).filter((selector) => !narrowedBy.test(selector)),
+    ...(source.match(byTestId) ?? []),
+  ];
 }
 
 describe.each(SHARED_PREFIXES)("journeys that select by $prefix", ({ prefix, narrowedBy }) => {
   it("tells a loose selector from a narrowed one", () => {
-    const loose = `[data-testid^="${prefix}"]`;
-    expect(looseSelectors(`page.locator('${loose}')`, prefix, narrowedBy)).toEqual([loose]);
     const attribute = prefix === "agent-row-" ? "[data-agent-id]" : "[data-hover]";
-    expect(looseSelectors(`page.locator('${loose}${attribute}')`, prefix, narrowedBy)).toEqual([]);
+    for (const quote of ['"', "'", '\\"', "\\'"]) {
+      const loose = `[data-testid^=${quote}${prefix}${quote}]`;
+      expect(looseSelectors(`page.locator(\`${loose}\`)`, prefix, narrowedBy)).toEqual([loose]);
+      expect(looseSelectors(`page.locator(\`${loose}${attribute}\`)`, prefix, narrowedBy)).toEqual([]);
+    }
+    const byTestId = `getByTestId(/^${prefix}`;
+    expect(looseSelectors(`page.${byTestId}/)`, prefix, narrowedBy)).toEqual([byTestId]);
   });
 
   it("narrow it to one kind of element", () => {

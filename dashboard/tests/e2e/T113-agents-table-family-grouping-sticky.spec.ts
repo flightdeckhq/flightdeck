@@ -68,7 +68,7 @@ async function descendantAgentIdsBelow(
   parentAgentName: string,
 ): Promise<string[]> {
   const parent = page
-    .locator('[data-testid^="agent-row-"]')
+    .locator('[data-testid^="agent-row-"][data-agent-id]')
     .filter({ hasText: parentAgentName })
     .first();
   await parent.scrollIntoViewIfNeeded();
@@ -96,7 +96,7 @@ async function agentIdFromName(
   agentName: string,
 ): Promise<string> {
   const row = page
-    .locator('[data-testid^="agent-row-"]')
+    .locator('[data-testid^="agent-row-"][data-agent-id]')
     .filter({ hasText: agentName })
     .first();
   await row.scrollIntoViewIfNeeded();
@@ -228,7 +228,7 @@ test.describe("T113 — /agents family grouping sticks under any sort", () => {
     await page.goto("/agents");
     for (const family of FAMILIES) {
       const parent = page
-        .locator('[data-testid^="agent-row-"]')
+        .locator('[data-testid^="agent-row-"][data-agent-id]')
         .filter({ hasText: family.parent })
         .first();
       await parent.scrollIntoViewIfNeeded();

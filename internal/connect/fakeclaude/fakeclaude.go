@@ -128,7 +128,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_ = child.Wait()
 	}
 	if listed(os.Getenv("FAKE_CLAUDE_FAIL"), step) {
-		return s.fail("simulated " + step + " failure")
+		return s.fail("simulated "+step+" failure", "simulated")
 	}
 	s.old = os.Getenv("FAKE_CLAUDE_OLD_CLI") != ""
 	return s.run(stdin)
@@ -146,7 +146,7 @@ type stand struct {
 
 // The help texts, as the shell stand-in prints them: Claude Code
 // 2.1.283's for `plugin configure --help` (the help of `claude plugin`,
-// since it has no configure command) and 2.1.325's, and `plugin
+// since it has no configure command) and 2.1.358's, and `plugin
 // marketplace add --help` around the --json line 2.1.283 lacks.
 const (
 	oldConfigureHelp = `Usage: claude plugin|plugins [options] [command]
@@ -245,14 +245,134 @@ func (s *stand) log(line string) {
 
 func (s *stand) printf(format string, args ...any) { _, _ = fmt.Fprintf(s.out, format, args...) }
 
-// fail answers as Claude Code fails: a --json result line with outcome
-// "failed", a line on stderr, exit status 1. message is written into the
-// JSON as it is, so it carries its own escapes.
-func (s *stand) fail(message string) int {
-	s.printf("{\"command\":%q,\"outcome\":\"failed\",\"plugin\":%q,\"message\":\"%s\"}\n", s.step, plugin, message)
-	_, _ = fmt.Fprintf(s.errw, "x Failed: %s\n", message)
+// fail answers as Claude Code reports the step's failure: exit status 1,
+// the reason on stderr and, for the steps that print a result line, one
+// with outcome "failed" and code as its failureCode.
+func (s *stand) fail(message, code string) int {
+	escaped := strings.ReplaceAll(message, `"`, `\"`)
+	what := fmt.Sprintf("%s plugin %q", s.step, plugin)
+	switch s.step {
+	case "marketplace-add":
+		what = "add marketplace"
+		s.printf("{\"command\":%q,\"outcome\":\"failed\",\"message\":\"%s\",\"failureCode\":%q}\n", s.step, escaped, code)
+	case "install", "uninstall":
+		s.printf("{\"command\":%q,\"outcome\":\"failed\",\"plugin\":%q,\"scope\":\"user\",\"message\":\"%s\",\"failureCode\":%q}\n", s.step, plugin, escaped, code)
+	case "enable":
+	default:
+		_, _ = fmt.Fprintln(s.errw, message)
+		return 1
+	}
+	_, _ = fmt.Fprintf(s.errw, "✘ Failed to %s: %s\n", what, message)
 	return 1
 }
+
+// notInstalled is how `plugin configure` answers for a plugin that is not
+// installed: a line on stderr, nothing on stdout, exit status 1.
+func (s *stand) notInstalled() int {
+	_, _ = fmt.Fprintf(s.errw, "No installed plugin has the id %q. Use its full id (name@marketplace), as `claude plugin list` shows it.\n", plugin)
+	return 1
+}
+
+// jsonList is a JSON array of words as Claude Code prints one in an
+// object's member.
+func jsonList(words ...string) string {
+	if len(words) == 0 {
+		return "[]"
+	}
+	return "[\n    \"" + strings.Join(words, "\",\n    \"") + "\"\n  ]"
+}
+
+// unconfigured is the list of options with no saved value.
+func (s *stand) unconfigured() string {
+	var words []string
+	if s.read("server") == "" {
+		words = append(words, "server")
+	}
+	if !s.has("token") {
+		words = append(words, "token")
+	}
+	return jsonList(append(words, "enforcement")...)
+}
+
+// The JSON the stand-in prints, as recorded from Claude Code 2.1.358. The
+// plugin list holds one of its built-in plugins, and the options' schema
+// has no descriptions.
+const (
+	installedEntry = `  {
+    "id": %q,
+    "version": "0.9.0",
+    "scope": "user",
+    "enabled": %t,
+    "installPath": %q,
+    "installedAt": "2026-12-24T10:00:00.000Z",
+    "lastUpdated": "2026-12-24T10:00:00.000Z",
+    "projectEnabled": false,
+    "hasUserConfig": true
+  },
+`
+	builtinEntry = `  {
+    "id": "cc-plugin-agents-md@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "hasUserConfig": true,
+    "displayName": "AGENTS.md",
+    "summary": "AGENTS.md as project instructions",
+    "category": "model-input",
+    "defaultEnabled": true
+  }
+`
+	marketplaceEntry = `[
+  {
+    "name": "flightdeck-plugins",
+    %s,
+    "installLocation": %q
+  }
+]
+`
+	// The server value goes into the JSON as it is: a test saves it
+	// already escaped, as Claude Code prints it.
+	optionsObject = `{
+  "pluginId": %q,
+  "displayName": "flightdeck",
+  "schema": {
+    "server": {
+      "type": "string",
+      "title": "Flightdeck server"
+    },
+    "token": {
+      "type": "string",
+      "title": "Flightdeck token",
+      "sensitive": true
+    },
+    "enforcement": {
+      "type": "boolean",
+      "title": "Enforcement"
+    }
+  },
+  "inputs": {
+    "server": "%s",
+    "token": "",
+    "enforcement": "false"
+  },
+  "choices": {
+    "enforcement": [
+      "true",
+      "false"
+    ]
+  },
+  "configured": %s,
+  "unconfigured": %s
+}
+`
+	savedObject = `{
+  "pluginId": %q,
+  "displayName": "flightdeck",
+  "saved": %s,
+  "unconfigured": %s
+}
+`
+)
 
 // jsonValue reads a string member from the one-line JSON object the
 // connector sends, as the shell stand-in's sed does: the pattern's last
@@ -277,7 +397,7 @@ func (s *stand) run(stdin io.Reader) int {
 		case s.old:
 			version = "2.1.283 (Claude Code)"
 		default:
-			version = "2.1.325 (Claude Code)"
+			version = "2.1.358 (Claude Code)"
 		}
 		s.printf("%s\n", version)
 	case "configure-help":
@@ -293,13 +413,11 @@ func (s *stand) run(stdin io.Reader) int {
 		}
 		s.printf("%s", marketplaceAddHelpTail)
 	case "list":
-		other := `{"id":"other@elsewhere","version":"1.0.0","scope":"user","enabled":true,"projectEnabled":false,"hasUserConfig":false}`
+		s.printf("[\n")
 		if s.has("installed") {
-			s.printf("[\n  %s,\n  {\"id\":%q,\"version\":\"0.9.0\",\"scope\":\"user\",\"enabled\":%t,\"installPath\":%q,\"projectEnabled\":false,\"hasUserConfig\":true}\n]\n",
-				other, plugin, !s.has("disabled"), filepath.Join(s.state, "cache"))
-		} else {
-			s.printf("[\n  %s\n]\n", other)
+			s.printf(installedEntry, plugin, !s.has("disabled"), filepath.Join(s.state, "cache"))
 		}
+		s.printf("%s]\n", builtinEntry)
 	case "marketplace-list":
 		if !s.has("marketplace") {
 			s.printf("[]\n")
@@ -307,60 +425,55 @@ func (s *stand) run(stdin io.Reader) int {
 		}
 		members := s.read("marketplace")
 		if members == "" {
-			members = `"source":"github","repo":"flightdeckhq/flightdeck"`
+			members = "\"source\": \"github\",\n    \"repo\": \"flightdeckhq/flightdeck\""
 		}
-		s.printf("[\n  {\"name\":\"flightdeck-plugins\",%s,\"installLocation\":%q}\n]\n", members, filepath.Join(s.state, "marketplace"))
+		s.printf(marketplaceEntry, members, filepath.Join(s.state, "marketplace"))
 	case "marketplace-add":
 		if s.old {
 			return s.refuse("option '--json'")
 		}
 		s.write("marketplace", "")
-		s.printf(`{"command":"marketplace-add","outcome":"ok","marketplace":"flightdeck-plugins","message":"Cloning...\nSuccessfully added marketplace: flightdeck-plugins (declared in user settings)"}` + "\n")
+		s.printf("%s\n", `{"command":"marketplace-add","outcome":"ok","marketplace":"flightdeck-plugins","message":"Cloning via SSH: git@github.com:flightdeckhq/flightdeck.git\nRefreshing marketplace cache (timeout: 120s)…\nCloning repository (timeout: 120s): git@github.com:flightdeckhq/flightdeck.git\nClone complete, validating marketplace…\nCleaning up old marketplace cache…\nSuccessfully added marketplace: flightdeck-plugins (declared in user settings)"}`)
 	case "install":
 		if !s.has("marketplace") {
-			return s.fail(`Plugin \"flightdeck\" not found in marketplace \"flightdeck-plugins\"`)
+			return s.fail(`Plugin "flightdeck" not found in marketplace "flightdeck-plugins". No marketplace by that name has been added. Check the name. `+
+				"If it's right, ask whoever shared the plugin for the marketplace's source (a GitHub repository, git URL, or path), "+
+				"run `claude plugin marketplace add <source>`, then run the install again.", "not_found")
 		}
 		s.write("installed", "")
 		s.remove("disabled")
-		s.printf("{\"command\":\"install\",\"outcome\":\"ok\",\"plugin\":%q,\"pluginId\":%q,\"scope\":\"user\",\"message\":\"Successfully installed plugin: %s (scope: user)\",\"unsetOptionCount\":3}\n",
-			plugin, plugin, plugin)
+		s.printf("{\"command\":\"install\",\"outcome\":\"ok\",\"plugin\":%q,\"pluginId\":%q,\"scope\":\"user\",\"message\":\"Successfully installed plugin: %s (scope: user)\\n3 userConfig options not yet set — run /plugin configure %s in Claude Code, or pass --config KEY=VALUE.\",\"unsetOptionCount\":3}\n",
+			plugin, plugin, plugin, plugin)
 	case "enable":
-		if !s.has("installed") {
-			return s.fail(`Plugin \"` + plugin + `\" is not installed`)
-		}
-		if !s.has("disabled") {
-			return s.fail(`Plugin \"` + plugin + `\" is already enabled`)
+		// Claude Code turns on a plugin that is not installed without a word.
+		if s.has("installed") && !s.has("disabled") {
+			return s.fail(`Plugin "`+plugin+`" is already enabled`, "already_enabled")
 		}
 		s.remove("disabled")
-		s.printf("Successfully enabled plugin: flightdeck (scope: user)\n")
+		s.printf("✔ Successfully enabled plugin: flightdeck (scope: user)\n")
 	case "configure-read":
 		if s.old {
 			return s.refuse("command 'configure'")
 		}
 		if !s.has("installed") {
-			_, _ = fmt.Fprintf(s.errw, "No installed plugin has the id %q.\n", plugin)
-			return 1
+			return s.notInstalled()
 		}
 		server := s.read("server")
 		var configured []string
 		if server != "" {
-			configured = append(configured, `"server"`)
+			configured = append(configured, "server")
 		}
 		if s.has("token") {
-			configured = append(configured, `"token"`)
+			configured = append(configured, "token")
 		}
-		// The saved value goes into the JSON as it is: a test saves it
-		// already escaped, as Claude Code prints it.
-		s.printf("{\n  \"pluginId\": %q,\n  \"inputs\": {\"server\": \"%s\", \"token\": \"\", \"enforcement\": \"false\"},\n  \"configured\": [%s]\n}\n",
-			plugin, server, strings.Join(configured, ","))
+		s.printf(optionsObject, plugin, server, jsonList(configured...), s.unconfigured())
 	case "configure":
 		// Refused before stdin is read, as the parser refuses it.
 		if s.old {
 			return s.refuse("command 'configure'")
 		}
 		if !s.has("installed") {
-			_, _ = fmt.Fprintf(s.errw, "No installed plugin has the id %q.\n", plugin)
-			return 1
+			return s.notInstalled()
 		}
 		data, _ := io.ReadAll(bufio.NewReader(stdin))
 		body := strings.TrimRight(string(data), "\r\n")
@@ -373,17 +486,17 @@ func (s *stand) run(stdin io.Reader) int {
 		// it with the same pattern.
 		if server, ok := jsonValue(body, "server"); ok {
 			s.write("server", server)
-			saved = append(saved, `"server"`)
+			saved = append(saved, "server")
 		}
 		// Claude Code keeps a saved token when it is given an empty one.
 		if token, _ := jsonValue(body, "token"); token != "" {
 			s.write("token", token)
-			saved = append(saved, `"token"`)
+			saved = append(saved, "token")
 		}
-		s.printf("{\n  \"pluginId\": %q,\n  \"saved\": [%s]\n}\n", plugin, strings.Join(saved, ","))
+		s.printf(savedObject, plugin, jsonList(saved...), s.unconfigured())
 	case "uninstall":
 		if !s.has("installed") {
-			return s.fail(`Plugin \"` + plugin + `\" not found in installed plugins`)
+			return s.fail(`Plugin "`+plugin+`" not found in installed plugins`, "not_installed")
 		}
 		s.remove("installed", "disabled", "server", "token")
 		s.printf("{\"command\":\"uninstall\",\"outcome\":\"ok\",\"plugin\":%q,\"pluginId\":%q,\"scope\":\"user\",\"keptData\":false,\"message\":\"Successfully uninstalled plugin: flightdeck (scope: user)\"}\n",

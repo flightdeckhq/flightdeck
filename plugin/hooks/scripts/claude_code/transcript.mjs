@@ -18,6 +18,10 @@ import { readFileSync } from "node:fs";
 // test suite can verify the skip without re-spelling the literal.
 export const SYNTHETIC_MODEL = "<synthetic>";
 
+// The text Claude Code writes as a user record when the user interrupts a
+// turn; it is not a prompt anyone gave.
+export const INTERRUPT_MARKER_RE = /^\[Request interrupted/;
+
 /**
  * Returns ``true`` when ``model`` is a usable LLM identifier — i.e.,
  * non-empty AND not Claude Code's synthetic-turn sentinel. Callers
@@ -142,6 +146,11 @@ export function readTurns(transcriptPath) {
       // call at, on each of the call's records.
       if (typeof rec.requestId === "string" && rec.requestId) group.requestId = rec.requestId;
       if (typeof rec.effort === "string" && rec.effort) group.effort = rec.effort;
+      // The model Claude Code asked for, a context-window tag ("[1m]")
+      // included; ``message.model`` is the one that answered.
+      if (typeof rec.requestedModel === "string" && isRealModel(rec.requestedModel)) {
+        group.requestedModel = rec.requestedModel;
+      }
       const blocks = rec.message?.content;
       if (Array.isArray(blocks)) {
         for (const b of blocks) group.contentBlocks.push(b);
@@ -154,6 +163,7 @@ export function readTurns(transcriptPath) {
     out.push({
       messageId: group.messageId,
       model: group.model,
+      requestedModel: group.requestedModel || null,
       firstTimestamp: group.firstTimestamp,
       lastTimestamp: group.lastTimestamp,
       stopReason: group.stopReason || null,

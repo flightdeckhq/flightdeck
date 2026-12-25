@@ -312,6 +312,17 @@ describe("resolveSessionEndpoint and turnTokenCostFields", () => {
     });
   });
 
+  it("keeps the model asked for as Claude Code wrote it, beside the one that answered", () => {
+    const endpoint = { billingMode: "subscription", platform: "anthropic", inferenceScope: null };
+    const ids = (requestedModel) => {
+      const fields = observe.turnTokenCostFields({ usage: {}, requestedModel }, "claude-sonnet-5-6", endpoint);
+      return [fields.model_requested, fields.model_served];
+    };
+    assert.deepEqual(ids("claude-opus-5-6"), ["claude-opus-5-6", "claude-sonnet-5-6"], "a fallback answered");
+    assert.deepEqual(ids("claude-sonnet-5-6[1m]"), ["claude-sonnet-5-6[1m]", "claude-sonnet-5-6"], "the tag stays");
+    assert.deepEqual(ids(null), ["claude-sonnet-5-6", "claude-sonnet-5-6"], "a version that does not record it");
+  });
+
   it("carries the turn's request id and effort, and leaves out an oversized one", () => {
     const endpoint = { billingMode: "subscription", platform: "anthropic", inferenceScope: null };
     const fields = observe.turnTokenCostFields({ usage: {}, requestId: "req_011Cga", effort: "xhigh" }, "claude-opus-5-5", endpoint);

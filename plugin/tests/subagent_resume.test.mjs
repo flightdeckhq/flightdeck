@@ -15,7 +15,10 @@
 //     execution's end; a late hook of an ended execution never starts the
 //     child again;
 //   * a child session_end that failed is sent by a later hook, after the
-//     child's turns.
+//     child's turns;
+//   * a subagent that hands its report back ends after its last call, or
+//     stays open when it was resumed meanwhile, and a stop for a subagent
+//     that never existed sends nothing.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -34,9 +37,11 @@ import { join } from "node:path";
 
 import { INGESTION_MAX_PAST_MS, postCallEventId, refusedForGood } from "../hooks/scripts/claude_code/post_call.mjs";
 import {
+  SUBAGENT_FINAL_TURN_WAIT_MS,
   _subagentChildSessionId,
   subagentResumedAfterFinalTurn,
   subagentResumeMessage,
+  waitForFinalTurn,
 } from "../hooks/scripts/claude_code/subagent.mjs";
 import { SESSION_END_WORKER_FLAG } from "../hooks/scripts/claude_code/session_end.mjs";
 import { markerKeyFor } from "../hooks/scripts/core/state.mjs";
@@ -128,6 +133,18 @@ function wakeRecord() {
     },
   };
 }
+
+const REPORT = "4 files";
+
+/** A SubagentHandback call reporting ``report``, and its result. */
+function handbackRecords(id, report = REPORT) {
+  const call = assistantRecord(id);
+  call.message.content = [{ type: "tool_use", id: `toolu_${id}`, name: "SubagentHandback", input: { message: report } }];
+  return [call, userRecord([{ type: "tool_result", tool_use_id: `toolu_${id}`, content: "Report delivered." }])];
+}
+
+/** A task notification delivered to a running subagent. */
+const queuedNotification = () => ({ type: "attachment", timestamp: now(), attachment: { type: "queued_command", prompt: WAKE_NOTICE } });
 
 function rootHook(conv, name, extra = {}) {
   return { hook_event_name: name, session_id: conv.native, transcript_path: conv.parent, cwd: conv.dir, ...extra };
@@ -742,6 +759,173 @@ describe("the message a subagent is resumed with", () => {
     const idle = transcriptOf(ran());
     assert.equal(subagentResumeMessage(idle), null, "nothing after its last turn");
     assert.equal(subagentResumedAfterFinalTurn(idle), false);
+  });
+});
+
+describe("the final turn of a subagent that hands its report back", () => {
+  /** What the wait finds in a transcript of ``records``, and whether it took all of its time. */
+  async function wait(records, expected = REPORT) {
+    const conv = conversation();
+    append(conv.sub, [userRecord("count the files"), ...records]);
+    const started = Date.now();
+    const found = await waitForFinalTurn(conv.sub, expected);
+    // The last look can start a poll before the deadline's timer rounds up.
+    return [found, Date.now() - started >= SUBAGENT_FINAL_TURN_WAIT_MS];
+  }
+
+  it("is there at once with a closing message after the hand-back", async () => {
+    assert.deepEqual(await wait([...handbackRecords(msgId()), assistantRecord(msgId())]), ["text", false]);
+  });
+
+  it("is the hand-back when nothing followed it in the whole wait", async () => {
+    const id = msgId();
+    // Text beside the call, in the same message, is no closing message,
+    // even when it repeats the report.
+    const beside = assistantRecord(id);
+    beside.message.content = [{ type: "text", text: REPORT }];
+    const found = await Promise.all([
+      wait(handbackRecords(id)),
+      wait([beside, ...handbackRecords(id)]),
+      wait([...handbackRecords(id), queuedNotification()]),
+      wait([...handbackRecords(id), resumeRecord("count again")]),
+    ]);
+    assert.deepEqual(found, Array(4).fill(["handback", true]));
+  });
+
+  it("is not an earlier hand-back of the same words, before the prompt that resumed the subagent", async () => {
+    const again = [...handbackRecords(msgId()), resumeRecord("count again"), assistantRecord(msgId())];
+    assert.deepEqual(await wait(again), [null, true]);
+  });
+
+  it("is not found when the report never appears, nor looked for without one", async () => {
+    assert.deepEqual(await wait(handbackRecords(msgId(), "another report")), [null, true]);
+    assert.deepEqual(await wait(handbackRecords(msgId()), ""), [null, false]);
+  });
+});
+
+describe("SubagentStop of a subagent that hands its report back", () => {
+  let capture;
+  before(async () => {
+    capture = await startFaultyServer();
+  });
+  after(() => {
+    capture.server.closeAllConnections();
+    capture.server.close();
+  });
+
+  /** A started subagent, and what its child session has received so far. */
+  async function startedSubagent() {
+    const conv = conversation();
+    const box = machine(capture.port);
+    await run(rootHook(conv, "SessionStart", { source: "startup" }), box.env);
+    const [sid] = rootStarts(ofConversation(capture.accepted(), conv)).map((b) => b.session_id);
+    const child = _subagentChildSessionId(sid, conv.agent);
+    append(conv.sub, [userRecord("count the files")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    const bodies = () => ofSession(ofConversation(capture.accepted(), conv), child);
+    const events = () => bodies().map((b) => (b.event_type === "post_call" ? b.id : b.event_type));
+    const stop = (text = REPORT) =>
+      run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: text }), box.env);
+    return { conv, box, sid, bodies, events, stop };
+  }
+
+  it("ends the child after the hand-back's call, with the report", async () => {
+    const { conv, bodies, events, stop } = await startedSubagent();
+    const [work, handback] = [msgId(), msgId()];
+    append(conv.sub, [assistantRecord(work), ...handbackRecords(handback)]);
+    await stop();
+    assert.deepEqual(events(), ["session_start", postCallEventId(work), postCallEventId(handback), "session_end"]);
+    for (const body of bodies()) assertIngestionContract(body);
+    assert.equal(bodies().at(-1).outgoing_message.body, REPORT);
+  });
+
+  it("sends a closing message written after the hook started before the end", async () => {
+    const { conv, box, sid, events, stop } = await startedSubagent();
+    const [handback, closing] = [msgId(), msgId()];
+    append(conv.sub, handbackRecords(handback));
+    const stopping = stop();
+    await pollUntil(() => existsSync(join(box.stateDir, `subagent-ends-${sid}.json`)), "SubagentStop waiting");
+    append(conv.sub, [assistantRecord(closing)]);
+    await stopping;
+    assert.deepEqual(events(), ["session_start", postCallEventId(handback), postCallEventId(closing), "session_end"]);
+  });
+
+  it("leaves the child open when a prompt follows the hand-back, until its next stop", async () => {
+    const { conv, box, events, stop } = await startedSubagent();
+    const [first, second] = [msgId(), msgId()];
+    append(conv.sub, [...handbackRecords(first), resumeRecord("count again")]);
+    // The resume's SubagentStart ran before SubagentStop marked the child ended.
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    await stop();
+    assert.deepEqual(events(), ["session_start"]);
+    append(conv.sub, handbackRecords(second));
+    await stop();
+    assert.deepEqual(events(), ["session_start", postCallEventId(first), postCallEventId(second), "session_end"]);
+  });
+
+  it("a resume that starts while SubagentStop waits is not closed by it", async () => {
+    const { conv, box, sid, events, stop } = await startedSubagent();
+    const [first, second] = [msgId(), msgId()];
+    append(conv.sub, [...handbackRecords(first), resumeRecord("count again")]);
+    const stopping = stop();
+    await pollUntil(() => existsSync(join(box.stateDir, `subagent-ends-${sid}.json`)), "SubagentStop waiting");
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    await stopping;
+    assert.equal(events().at(-1), "session_start", "open, with no end after the resume's start");
+    append(conv.sub, handbackRecords(second));
+    await stop();
+    assert.deepEqual(
+      events().filter((e) => e !== "session_start"),
+      [postCallEventId(first), postCallEventId(second), "session_end"],
+    );
+  });
+
+  it("ends the child when only a queued notification follows the hand-back", async () => {
+    const { conv, events, stop } = await startedSubagent();
+    const handback = msgId();
+    append(conv.sub, [...handbackRecords(handback), queuedNotification()]);
+    await stop();
+    assert.deepEqual(events(), ["session_start", postCallEventId(handback), "session_end"]);
+  });
+});
+
+describe("a SubagentStop with an empty agent_type", () => {
+  let capture;
+  before(async () => {
+    capture = await startFaultyServer();
+  });
+  after(() => {
+    capture.server.closeAllConnections();
+    capture.server.close();
+  });
+
+  /** Stops a subagent without a type; returns the events its child got. */
+  async function stopUntyped({ started, transcript }) {
+    const conv = conversation("");
+    const box = machine(capture.port);
+    await run(rootHook(conv, "SessionStart", { source: "startup" }), box.env);
+    const [sid] = rootStarts(ofConversation(capture.accepted(), conv)).map((b) => b.session_id);
+    if (started) await run(agentHook(conv, "SubagentStart"), box.env);
+    const id = msgId();
+    if (transcript) append(conv.sub, [assistantRecord(id)]);
+    else rmSync(conv.sub);
+    await run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${id}` }), box.env);
+    const child = _subagentChildSessionId(sid, conv.agent);
+    return {
+      events: ofSession(capture.accepted(), child).map((b) => b.event_type),
+      state: readdirSync(box.stateDir).filter((name) => name.includes(child) || name.startsWith("subagent-ends-")),
+    };
+  }
+
+  it("sends nothing when the subagent never started and has no transcript", async () => {
+    assert.deepEqual(await stopUntyped({ started: false, transcript: false }), { events: [], state: [] });
+  });
+
+  it("still ends a subagent that started, or whose transcript exists", async () => {
+    const started = await stopUntyped({ started: true, transcript: false });
+    assert.deepEqual(started.events, ["session_start", "session_end"]);
+    const written = await stopUntyped({ started: false, transcript: true });
+    assert.deepEqual(written.events, ["post_call", "session_end"]);
   });
 });
 

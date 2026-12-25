@@ -112,9 +112,9 @@ function loadRecording(version) {
   };
 }
 
-/** Each real model call in a transcript, in order: its model and the
- * input (cache reads and writes included) and output tokens of its last
- * streamed record. */
+/** Each real model call in a transcript, in order: the model that answered
+ * and the one asked for, and the input (cache reads and writes included)
+ * and output tokens of its last streamed record. */
 function transcriptCalls(path) {
   const calls = new Map();
   for (const line of readFileSync(path, "utf8").split("\n")) {
@@ -125,6 +125,7 @@ function transcriptCalls(path) {
     const u = message.usage ?? {};
     calls.set(message.id, {
       model: message.model,
+      requested: rec.requestedModel,
       input: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
       output: u.output_tokens ?? 0,
     });
@@ -180,9 +181,9 @@ function checkCalls(posted, sessionId, transcriptPath) {
   const expected = transcriptCalls(transcriptPath);
   assert.ok(expected.length > 0, `the transcript records model calls (${transcriptPath})`);
   assert.deepEqual(
-    calls.map((c) => ({ model: c.model, input: c.tokens_input, output: c.tokens_output })),
+    calls.map((c) => ({ model: c.model_served, requested: c.model_requested, input: c.tokens_input, output: c.tokens_output })),
     expected,
-    "one post_call per model call, with the transcript's tokens",
+    "one post_call per model call, with the transcript's models and tokens",
   );
 }
 
@@ -399,7 +400,12 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
       assert.equal(turn.requestedModel, "claude-sonnet-4-6[1m]");
       assert.equal(turn.message.model, "claude-sonnet-4-6");
     }
-    await checkReplay(recs);
+    const { posted } = await checkReplay(recs);
+    for (const call of posted.filter((b) => b.event_type === "post_call")) {
+      assert.equal(call.model, "claude-sonnet-4-6");
+      assert.equal(call.model_requested, "claude-sonnet-4-6[1m]");
+      assert.equal(call.model_served, "claude-sonnet-4-6");
+    }
   });
 
   it("a hand-back is SubagentStop's last message, and the sub-agent's last turn", async () => {
@@ -424,6 +430,10 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     const { sessionId, posted } = await checkReplay(recs);
     const child = posted.find((b) => b.event_type === "session_start" && b.session_id !== sessionId);
     checkCalls(posted, child.session_id, stop.agent_transcript_path);
+    const own = posted.filter((b) => b.session_id === child.session_id);
+    const end = own.findIndex((b) => b.event_type === "session_end");
+    assert.ok(end > own.findLastIndex((b) => b.event_type === "post_call"), "the end follows every call");
+    assert.equal(own[end].outgoing_message.body, call.input.message);
   });
 
   it("a compaction is a prompt of its own, and the next prompt has a new id", async () => {
@@ -441,7 +451,9 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     // One session and one transcript throughout.
     assert.equal(new Set(recs.map((r) => r.input.transcript_path)).size, 1);
     assert.equal(new Set(recs.map((r) => r.input.session_id)).size, 1);
-    await checkReplay(recs);
+    // Its SubagentStop is of no sub-agent (below), so no child is reported.
+    const { sessionId, posted } = await checkReplay(recs);
+    assert.deepEqual(posted.filter((b) => b.session_id !== sessionId), []);
   });
 
   it("the call that writes a compaction's summary ends with a SubagentStop of no sub-agent", () => {

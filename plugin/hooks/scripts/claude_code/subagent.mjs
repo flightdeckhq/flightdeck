@@ -33,7 +33,7 @@ import { uuid5 } from "../uuid5.mjs";
 import { finishControl } from "./control.mjs";
 import { defaultFlushDeadline, flushPostCallTurns, readTurnsBounded, refusedForGood } from "./post_call.mjs";
 import { sendOwedToolCalls } from "./tool_events.mjs";
-import { readTurns } from "./transcript.mjs";
+import { INTERRUPT_MARKER_RE, readTurns } from "./transcript.mjs";
 
 // ---------------------------------------------------------------------
 // SubagentStart / SubagentStop emission.
@@ -521,6 +521,17 @@ export function subagentIncomingMessage({ hookEvent, subagentTranscript, parentT
   return null;
 }
 
+/** The report a SubagentHandback call in ``record`` carries, or null. */
+function handbackMessage(record) {
+  for (const block of contentBlocks(record)) {
+    const message = block?.input?.message;
+    if (block?.type === "tool_use" && block.name === "SubagentHandback" && typeof message === "string" && message.trim() !== "") {
+      return message;
+    }
+  }
+  return null;
+}
+
 /** The text of the last assistant message in ``records``, its blocks joined. */
 function lastAssistantText(records) {
   for (let i = records.length - 1; i >= 0; i--) {
@@ -551,12 +562,8 @@ export function subagentOutgoingMessage({ hookEvent, subagentTranscript, parentT
     : new Set();
   const own = records.filter((record) => record.type === "assistant" && !copied.has(record.message?.id));
   for (let i = own.length - 1; i >= 0; i--) {
-    for (const block of contentBlocks(own[i])) {
-      const message = block?.input?.message;
-      if (block?.type === "tool_use" && block.name === "SubagentHandback" && typeof message === "string" && message.trim() !== "") {
-        return message;
-      }
-    }
+    const message = handbackMessage(own[i]);
+    if (message !== null) return message;
   }
   const last = hookEvent?.last_assistant_message;
   if (typeof last === "string" && last.trim() !== "") return last;
@@ -782,6 +789,20 @@ async function settleOwedEndBeforeResume({ cfg, outerSessionId, childBase, bound
   }
 }
 
+/**
+ * Whether a SubagentStop is the one Claude Code fires when a compaction
+ * has written its summary: it names no subagent type, no SubagentStart
+ * started its child, and the transcript it names does not exist. There
+ * was no subagent, so there is no child to end.
+ */
+function isStopOfNoSubagent(hookEvent, childSessionId, subagentTranscript) {
+  return (
+    hookEvent.agent_type === "" &&
+    !isSessionStarted(childSessionId) &&
+    !(subagentTranscript && existsSync(subagentTranscript))
+  );
+}
+
 async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, correlator, bounds }) {
   const childSessionId = childBase.session_id;
   // Prefer the explicit ``agent_transcript_path`` on the SubagentStop
@@ -790,6 +811,7 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
   const subagentTranscript =
     (typeof hookEvent.agent_transcript_path === "string" && hookEvent.agent_transcript_path) ||
     _subagentTranscriptPath(hookEvent.transcript_path, correlator);
+  if (isStopOfNoSubagent(hookEvent, childSessionId, subagentTranscript)) return { failed: false };
   const at = new Date().toISOString();
   // The execution has ended: no later hook of it starts the child again,
   // and a later SubagentStart re-attaches it. The end is owed until the
@@ -804,7 +826,7 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
     ended: markSubagentEnded(childSessionId, at),
   };
   oweSubagentEnd(outerSessionId, childSessionId, entry);
-  const finalTurnSeen = await waitForFinalTurn(entry.transcript, hookEvent.last_assistant_message);
+  const finalTurn = await waitForFinalTurn(entry.transcript, hookEvent.last_assistant_message);
   // A subagent resumed or woken right as it stopped has its next prompt
   // in the transcript already, and the resume's SubagentStart may have
   // looked for the ended marker before this hook wrote it, and so sent no
@@ -813,8 +835,13 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
   // turn is in the transcript, so a message that arrived during the run
   // cannot pass for one that came after it.
   const resumedMeanwhile =
-    finalTurnSeen &&
-    subagentResumedAfterFinalTurn({ subagentTranscript: entry.transcript, parentTranscript: entry.parentTranscript, role });
+    finalTurn !== null &&
+    subagentResumedAfterFinalTurn({
+      subagentTranscript: entry.transcript,
+      parentTranscript: entry.parentTranscript,
+      role,
+      afterHandback: finalTurn === "handback",
+    });
   if (resumedMeanwhile) {
     clearSubagentEnded(childSessionId);
     dropOwedSubagentEnd(outerSessionId, childSessionId);
@@ -834,40 +861,53 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
 // Claude Code runs SubagentStop before it has written the subagent's
 // final turn to its transcript: in a print-mode run the turn was still
 // missing a tenth of a second after its own timestamp. The hook carries
-// that turn's text (``last_assistant_message``), so SubagentStop waits
-// until the transcript's last assistant message reads the same, for at
-// most this long, before it flushes; otherwise the final call would be
-// sent by a later hook, after the session_end that closed the child,
-// and would not count toward it.
+// that turn's text, or the report the subagent handed back
+// (``last_assistant_message``), so SubagentStop looks for it in the
+// transcript, for at most this long, before it flushes; otherwise the
+// final call would be sent by a later hook, after the session_end that
+// closed the child, and would not count toward it.
 export const SUBAGENT_FINAL_TURN_WAIT_MS = 2000;
 
-/** The text of the last assistant message in the transcript's tail, or null. */
-function finalAssistantText(subagentTranscript) {
-  const records = readLines(subagentTranscript, PARENT_TAIL_BYTES)
-    .map(parseLine)
-    .filter((record) => record?.type === "assistant");
-  return lastAssistantText(records);
+/**
+ * What the transcript's tail holds of the final turn SubagentStop names
+ * (``expected``, trimmed): "text" when the turn is there, "handback" when
+ * the last turn is the SubagentHandback call that carries ``expected``,
+ * which a closing message may still follow, else null.
+ */
+function finalTurnOnDisk(subagentTranscript, expected) {
+  const records = readLines(subagentTranscript, PARENT_TAIL_BYTES).map(parseLine).filter(Boolean);
+  const assistant = records.filter((record) => record.type === "assistant");
+  const handback = records.findLastIndex((record) => record.type === "assistant" && handbackMessage(record) !== null);
+  if (handback >= 0 && handbackMessage(records[handback]).trim() === expected) {
+    const { id } = records[handback].message;
+    for (const record of records.slice(handback + 1)) {
+      // The closing message belongs to the same run as the hand-back. Past
+      // a prompt the subagent runs again, and can hand back the same words.
+      if (promptText(record) !== null) break;
+      if (record.type === "assistant" && record.message?.id !== id && lastAssistantText([record]) !== null) return "text";
+    }
+    if (assistant.at(-1).message?.id === id) return "handback";
+  }
+  return lastAssistantText(assistant)?.trim() === expected ? "text" : null;
 }
 
 /**
  * Wait, up to SUBAGENT_FINAL_TURN_WAIT_MS, for the transcript to hold the
- * subagent's final turn. True once it does; false without a transcript
- * or a ``last_assistant_message`` to look for, or when the wait ran out.
+ * subagent's final turn. "text" as soon as it does; "handback" when the
+ * wait ran out with the hand-back as the last turn, the usual end of a
+ * subagent that hands back; null when it found neither, at once without a
+ * transcript or a ``last_assistant_message`` to look for.
  */
 export async function waitForFinalTurn(subagentTranscript, lastAssistantMessage) {
   const expected = typeof lastAssistantMessage === "string" ? lastAssistantMessage.trim() : "";
-  if (!subagentTranscript || expected === "") return false;
+  if (!subagentTranscript || expected === "") return null;
   const deadline = Date.now() + SUBAGENT_FINAL_TURN_WAIT_MS;
-  while (finalAssistantText(subagentTranscript)?.trim() !== expected) {
-    if (Date.now() >= deadline) return false;
+  for (;;) {
+    const found = finalTurnOnDisk(subagentTranscript, expected);
+    if (found === "text" || Date.now() >= deadline) return found;
     await new Promise((resolve) => setTimeout(resolve, SUBAGENT_FILES_POLL_MS));
   }
-  return true;
 }
-
-// The text Claude Code writes as a user record when the user interrupts a
-// turn; it is not a prompt the subagent was given.
-const INTERRUPT_MARKER_RE = /^\[Request interrupted/;
 
 /**
  * The text of a prompt a subagent was given (a user record of text: its
@@ -935,13 +975,18 @@ export function subagentResumeMessage({ subagentTranscript, parentTranscript, ro
  * follows its last turn of its own in the transcript (a SendMessage's
  * message or a task notification's wake, each a meta user record naming
  * its origin), or a queued command (a task notification delivered to the
- * running subagent).
+ * running subagent). ``afterHandback``: the final turn is a hand-back,
+ * after which only a prompt counts, because a notification can arrive with
+ * the hand-back's own result, and taking it for a resume would leave the
+ * child open for good.
  */
-export function subagentResumedAfterFinalTurn({ subagentTranscript, parentTranscript, role }) {
+export function subagentResumedAfterFinalTurn({ subagentTranscript, parentTranscript, role, afterHandback = false }) {
   const after = recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role });
   if (!after) return false;
   return after.some(
-    (record) => promptText(record) !== null || (record.type === "attachment" && record.attachment?.type === "queued_command"),
+    (record) =>
+      promptText(record) !== null ||
+      (!afterHandback && record.type === "attachment" && record.attachment?.type === "queued_command"),
   );
 }
 

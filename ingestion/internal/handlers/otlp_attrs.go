@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/genai"
+	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
 	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"
 )
 
@@ -137,6 +138,30 @@ func (a otlpAttrs) boolean(key string) (b, present, ok bool) {
 		}
 	}
 	return false, true, false
+}
+
+// declaresCapture reports whether a resource's attributes declare
+// capture (flightdeck.capture_prompts=true). It is the one place the
+// declaration is read; nothing else a source sends counts as one.
+func (a otlpAttrs) declaresCapture() bool {
+	declared, _, _ := a.boolean(otlpAttrCapturePrompts)
+	return declared
+}
+
+// maxOTLPNameBytes bounds a tool, agent or server name copied from a
+// record. A name is metadata, kept with capture off, and real ones are a
+// few dozen bytes; the bound, the one agent_role has, keeps an exporter
+// from sending a text under a name's key.
+const maxOTLPNameBytes = 256
+
+// boundedName is a name cut to maxOTLPNameBytes at a UTF-8 boundary.
+func boundedName(s string) string { return truncateUTF8(s, maxOTLPNameBytes) }
+
+// boundedRole is a sub-agent's name as its role: trimmed, cut as every
+// name is, then trimmed again, so a cut that ends on a space leaves the
+// role and the agent id it derives alike.
+func boundedRole(name string) string {
+	return identity.TrimRole(boundedName(identity.TrimRole(name)))
 }
 
 // otlpRedacted is what Claude Code sends in place of a prompt or a

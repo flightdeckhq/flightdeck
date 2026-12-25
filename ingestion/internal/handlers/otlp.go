@@ -185,7 +185,7 @@ type OTLPStatus struct {
 
 // OTLPExportLogsResponse documents the JSON form of the OTLP
 // ExportLogsServiceResponse. partialSuccess is absent when every record
-// was used.
+// was used and no declared content was withheld.
 type OTLPExportLogsResponse struct {
 	PartialSuccess *OTLPLogsPartialSuccess `json:"partialSuccess,omitempty"`
 }
@@ -199,7 +199,7 @@ type OTLPLogsPartialSuccess struct {
 
 // OTLPExportTraceResponse documents the JSON form of the OTLP
 // ExportTraceServiceResponse. partialSuccess is absent when every span
-// was used.
+// was used and no declared content was withheld.
 type OTLPExportTraceResponse struct {
 	PartialSuccess *OTLPTracePartialSuccess `json:"partialSuccess,omitempty"`
 }
@@ -228,7 +228,7 @@ type OTLPMetricsPartialSuccess struct {
 // OTLPLogsHandler handles POST /v1/logs.
 //
 // @Summary      Export OTLP logs
-// @Description  OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).
+// @Description  OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).
 // @Tags         otlp
 // @Accept       json,application/x-protobuf
 // @Produce      json,application/x-protobuf
@@ -253,7 +253,7 @@ func OTLPLogsHandler(validator TokenValidator, publisher EventPublisher, attache
 // OTLPTracesHandler handles POST /v1/traces.
 //
 // @Summary      Export OTLP traces
-// @Description  OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).
+// @Description  OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).
 // @Tags         otlp
 // @Accept       json,application/x-protobuf
 // @Produce      json,application/x-protobuf
@@ -311,7 +311,7 @@ func OTLPMetricsHandler(validator TokenValidator, publisher EventPublisher, atta
 // minute budget, 429 when they do not fit in what is left of it. A
 // failed publish is 503, which OTLP exporters retry. Otherwise the
 // answer is 200 with partial_success counting the records the dialect
-// did not use.
+// did not use, and warning of content the server does not keep.
 func otlpHandler(
 	sig otlpSignal,
 	validator TokenValidator,
@@ -462,7 +462,8 @@ func otlpHandler(
 		writeOTLPMessage(w, enc, http.StatusOK, sig.response(mapping))
 		slog.Info("otlp export",
 			"signal", sig.name, "status", http.StatusOK,
-			"published", published, "staged_units", staged, "rejected", mapping.Rejected)
+			"published", published, "staged_units", staged, "rejected", mapping.Rejected,
+			"content_withheld", mapping.ContentWithheld)
 	}
 }
 

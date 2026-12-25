@@ -721,6 +721,14 @@ All notable changes to Flightdeck are documented here.
   list; and a stored input of any other shape (an empty list, a list
   mixing text and numbers, an object) as its JSON.
 
+- **A Claude Code session on a 1M-context model shows one model, not
+  two.** Claude Code's hooks name the model with a context-window tag
+  (`claude-opus-5-5[1m]`) and its model calls without one, so the
+  session's model alternated between the two names and the model filter
+  listed both. The workers now drop the tag from a Claude id; the id as
+  sent stays in the event's requested model. Rows stored before the
+  upgrade keep the tag.
+
 ## v0.11.0 — 2026-11-15
 
 Choosing a port is one flag: `flightdeck --port 4100` serves on port

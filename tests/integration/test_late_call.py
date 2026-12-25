@@ -90,6 +90,29 @@ def test_a_call_after_the_end_counts_by_its_date(
     assert run.row() == "closed|15"
 
 
+@pytest.mark.parametrize("client_type", ["codex", "gemini_cli"])
+def test_a_call_waits_for_an_end_that_is_not_stored_yet(client_type: str) -> None:
+    run = _Run(client_type)
+    end = datetime.now(UTC) - timedelta(minutes=1)
+    run.post("session_start", end - timedelta(minutes=1))
+    wait_until(
+        lambda: run.row() == "active|0",
+        timeout=PROCESSING_TIMEOUT_SECS,
+        msg=f"{client_type} session {run.sid} started",
+    )
+    # The state between the worker's two writes for an end: the row is
+    # closed, the end's event is not there.
+    exec_sql(
+        "UPDATE sessions SET state = 'closed' WHERE session_id = :'sid'::uuid",
+        sid=run.sid,
+    )
+    run.post("post_call", end - timedelta(seconds=1), tokens=10)
+    run.post("session_end", end)
+
+    run.wait_for_calls(1)
+    assert run.row() == "closed|10"
+
+
 @pytest.mark.parametrize("client_type", ["claude_code", "flightdeck_sensor"])
 def test_another_clients_call_after_the_end_is_left_out(client_type: str) -> None:
     run = _Run(client_type)

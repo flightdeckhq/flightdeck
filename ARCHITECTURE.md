@@ -1499,7 +1499,8 @@ past the OpenAI SDK's and the sensor's frames, then past any frames a
 proxy around the client adds to forward an attribute lookup or a call
 (`__getattr__`, `__getattribute__`, `__get__`, `__call__` outside those
 two packages), the next frame is one of `LITELLM_SDK_REQUESTS` in
-`interceptor/_litellm_requests.py` (measured on litellm 1.83 and 1.104);
+`interceptor/_litellm_requests.py` (measured on litellm 1.83, 1.104 and
+1.113);
 an SDK or sensor frame met after a forwarding frame means the call is not
 litellm's. So a callback's own frame stops the walk, through a proxy of
 its own or not, and so does a credential provider the SDK calls while it
@@ -1775,12 +1776,12 @@ the caller gets is an instance of the class litellm returned, with its
 protocol: `CustomStreamWrapper` and `TextCompletionStreamWrapper`
 iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
 and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
-`CustomStreamWrapper` is a context manager, sync and async, with `close()`,
-and the sync Responses stream has `close()`; on 1.83 and 1.104 neither is
-so. Closing
-is litellm's own and does not report the call: a stream left early, closed
-or not, is reported once it is collected, or when its session ends.
-litellm's `text_completion` stream sends its request at its first read, while the sensor polices it and emits its
+`CustomStreamWrapper` is a context manager, sync and async, with
+`close()`, and the sync Responses stream has `close()`; on 1.83 and 1.104
+neither is so. Closing is litellm's own and does not report the call: a
+stream left early, closed or not, is reported once it is collected, or
+when its session ends. litellm's `text_completion` stream sends its
+request at its first read, while the sensor polices it and emits its
 `pre_call` at the call, so a `text_completion` stream never read reports
 a call that was never made. A call that asks to stream but gets a whole
 response back (litellm answers `responses(stream=True,
@@ -2795,9 +2796,11 @@ the same plugin callbacks.
   with the run's exception: an agent that transfers (on ADK's node
   runtime it never gets `after_agent`), an agent whose run ends the
   invocation, and the agents still open when the consumer closes the
-  run's stream early or a timeout cancels it. A consumer that closes the
-  stream early ends its agents normally also where ADK cancels them to do
-  so (`run_live` from 2.16).
+  run's stream early or a timeout cancels it. To close
+  a live run ADK cancels its agents, which does not make them errors: they
+  end normally when the consumer closed the stream by its own choice, and
+  in error with `CancelledError` when the consumer's own task is being
+  cancelled (a timeout around the run), also while it handles an event.
 - **Messages.** With capture on, a run's first child takes the run's new
   message (its text) as `incoming_message`, and each child its agent's
   last final response (its text) as `outgoing_message`. With capture off

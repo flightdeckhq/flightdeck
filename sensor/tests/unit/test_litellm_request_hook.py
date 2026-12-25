@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import json
 import logging
 import threading
@@ -342,9 +343,10 @@ def test_a_chat_request_posted_through_the_client_is_taken_from_litellm_only(
 
 
 @pytest.mark.usefixtures("patched")
-@pytest.mark.parametrize("posted", [False, True], ids=["create", "post"])
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("sent", ["create", "legacy create", "post"])
 def test_a_request_is_taken_once_however_it_is_sent(
-    monkeypatch: pytest.MonkeyPatch, posted: bool
+    monkeypatch: pytest.MonkeyPatch, sent: str, is_async: bool
 ) -> None:
     """``create`` posts through the client's ``post`` in turn: the request
     is taken at ``create`` and passes ``post`` untouched."""
@@ -356,20 +358,56 @@ def test_a_request_is_taken_once_however_it_is_sent(
         return take(mark, kwargs)
 
     monkeypatch.setattr(openai_interceptor, "_take_request", _counted)
-    module, sync_name, _async_name = THE_REQUEST["litellm's chat request"]
+    module, sync_name, async_name = THE_REQUEST["litellm's chat request"]
     _chunks, _server, mark = _send_under_a_mark(
-        module, sync_name, legacy=False, is_async=False, posted=posted
+        module,
+        async_name if is_async else sync_name,
+        legacy=sent == "legacy create",
+        is_async=is_async,
+        posted=sent == "post",
     )
     assert taken == [mark]
 
 
+# Every SDK method the hook replaces.
+HOOKED_METHODS = [
+    (openai.resources.chat.Completions, "create"),
+    (openai.resources.chat.AsyncCompletions, "create"),
+    (openai.resources.Completions, "create"),
+    (openai.resources.AsyncCompletions, "create"),
+    (SyncAPIClient, "post"),
+    (AsyncAPIClient, "post"),
+]
+
+
+def _as_seen(method: Any) -> dict[str, Any]:
+    """What code that inspects a method can read of it."""
+    return {
+        "signature": inspect.signature(method),
+        "coroutine function": inspect.iscoroutinefunction(method),
+        "names": (method.__name__, method.__qualname__, method.__module__, method.__doc__),
+    }
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_a_patched_clients_methods_look_like_the_sdks(is_async: bool) -> None:
+    """The methods the hook replaces, read on the class and on a client's
+    own ``post``, are to a caller that inspects them what they are without
+    the sensor: a retry decorator picks its async form by it."""
+    client = _client(OpenAIServer(), is_async)
+    own = [_as_seen(cls.__dict__[method]) for cls, method in HOOKED_METHODS]
+    own_post = _as_seen(client.post)
+    assert own_post["coroutine function"] is is_async
+    patch_openai_classes(quiet=True)
+    try:
+        assert [_as_seen(cls.__dict__[method]) for cls, method in HOOKED_METHODS] == own
+        assert _as_seen(client.post) == own_post
+    finally:
+        unpatch_openai_classes()
+
+
 def test_unpatching_gives_the_sdk_its_own_methods_back() -> None:
-    classes = [
-        (openai.resources.chat.Completions, "create"),
-        (openai.resources.AsyncCompletions, "create"),
-        (SyncAPIClient, "post"),
-        (AsyncAPIClient, "post"),
-    ]
+    classes = HOOKED_METHODS
     own = [cls.__dict__[method] for cls, method in classes]
     patch_openai_classes(quiet=True)
     try:

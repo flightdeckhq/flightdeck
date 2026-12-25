@@ -1623,14 +1623,17 @@ def _litellm_hooked_post(post: Any, *, is_async: bool) -> Any:
         return mark, (_post_with_usage_asked(kwargs, sent) if added else kwargs), added
 
     if is_async:
-
+        # The SDK's async ``post`` is a coroutine function, which callers
+        # can test for (a retry decorator does), and so is this. The check
+        # then runs when the call is awaited: litellm's request function,
+        # or the SDK's own ``create``, is the frame awaiting it.
         @functools.wraps(post)
-        def _apost(self: Any, *args: Any, **kwargs: Any) -> Any:
+        async def _apost(self: Any, *args: Any, **kwargs: Any) -> Any:
             prepared = _prepared(args, kwargs)
             if prepared is None:
-                return post(self, *args, **kwargs)
+                return await post(self, *args, **kwargs)
             mark, sent, added = prepared
-            return _hooked_result(post(self, *args, **sent), added, mark)
+            return await _hooked_result(post(self, *args, **sent), added, mark)
 
         setattr(_apost, _LITELLM_HOOK_MARK, True)
         return _apost

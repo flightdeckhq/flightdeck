@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +284,38 @@ func TestRepoPricingYamlIsValid(t *testing.T) {
 	}
 }
 
+// The repository's pricing.yaml only adds models the catalogue lacks. An
+// override of a model the catalogue has come to list would hide its
+// current price.
+func TestRepoPricingYaml_NoOverrideIsStale(t *testing.T) {
+	file, err := readPricingFile("../../../pricing.yaml")
+	if err != nil {
+		t.Fatalf("read repo pricing.yaml: %v", err)
+	}
+	rows, err := catalogueRows()
+	if err != nil {
+		t.Fatalf("catalogue: %v", err)
+	}
+	merged, _, err := applyPricingFile(rows, file)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	listed, live := rowsByKey(t, rows), rowsByKey(t, merged)
+	for i, o := range file.Overrides {
+		key, err := overrideKey(o, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row, ok := listed[key]; ok {
+			t.Errorf("%v is in the catalogue (%v in / %v out); delete its override", key, row.Input, row.Output)
+			continue // an override of a listed model may leave rates out
+		}
+		if row := live[key]; row.Source != sourceOverride || !approx(row.Input, *o.Input) || !approx(row.Output, *o.Output) {
+			t.Errorf("override %v does not apply: %+v", key, row)
+		}
+	}
+}
+
 func TestLoadPricing_IgnoresAnInvalidFile(t *testing.T) {
 	t.Setenv("FLIGHTDECK_PRICING_PATH", writeTempYaml(t, "bad.yaml", "overrides:\n  - model_id: x\n    input: -1\n"))
 	prevRows := pricingRows
@@ -389,6 +423,114 @@ func TestSyncPricingTable_WritesOnceThenSkips(t *testing.T) {
 		}
 		if !loadedAt1.Time.Equal(loadedAt2.Time) {
 			t.Error("an unchanged price list must not rewrite the table")
+		}
+	})
+}
+
+// The rebuild holds SQLite's only writer while the server takes events,
+// so a hook that starts right after the server waits for it. Many rows to
+// an INSERT look cheaper and are not: SQLite's time for a statement grows
+// with the square of its parameters, and 500 rows an INSERT made the
+// rebuild sixteen to twenty-two times slower than one row an INSERT. The two are
+// timed on the same machine in the same run, the fastest of a few each,
+// so a loaded host slows both.
+func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
+	const (
+		// attempts smooths out a pause of the host in one of them.
+		attempts = 3
+		// slowest is how many times the row-by-row write the rebuild may
+		// take. It measured 1.5 to 2.4; 500 rows an INSERT measured 16
+		// to 22.
+		slowest = 8
+	)
+	ctx := context.Background()
+	prevRows, prevSettings := pricingRows, pricingSettings
+	t.Cleanup(func() { pricingRows, pricingSettings = prevRows, prevSettings })
+	t.Setenv("FLIGHTDECK_PRICING_PATH", "../../../pricing.yaml")
+	LoadPricing()
+
+	url := storage.SQLiteURL(filepath.Join(t.TempDir(), "prices.db"))
+	if err := storage.Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	db, err := storage.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	placeholders := make([]string, len(pricingColumns))
+	for i := range placeholders {
+		placeholders[i] = "$" + strconv.Itoa(i+1)
+	}
+	insertOne := "INSERT INTO model_pricing (" + strings.Join(pricingColumns, ", ") +
+		") VALUES (" + strings.Join(placeholders, ", ") + ")"
+	rowByRow := func() error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM model_pricing`); err != nil {
+			return err
+		}
+		for _, r := range pricingRows {
+			if _, err := tx.ExecContext(ctx, insertOne, pricingValues(r)...); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	}
+	fastest := func(write func() error) time.Duration {
+		best := time.Duration(math.MaxInt64)
+		for range attempts {
+			// Without its recorded hash the table is written again.
+			if _, err := db.ExecContext(ctx, `DELETE FROM model_pricing_meta`); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if err := write(); err != nil {
+				t.Fatal(err)
+			}
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	reference := fastest(rowByRow)
+	rebuild := fastest(func() error { return SyncPricingTable(ctx, db) })
+	if rebuild > slowest*reference {
+		t.Errorf("the rebuild of %d rows took %v, over %d times the %v of one row an INSERT: every event POST on SQLite waits that long",
+			len(pricingRows), rebuild, slowest, reference)
+	}
+	t.Logf("%d rows: rebuild %v, one row an INSERT %v", len(pricingRows), rebuild, reference)
+}
+
+// The price list the API ships, written to the database: a policy may
+// degrade to the current models and not to a retired one.
+func TestSyncPricingTable_ShippedListServesDegradeTargets(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		prevRows, prevSettings := pricingRows, pricingSettings
+		t.Cleanup(func() { pricingRows, pricingSettings = prevRows, prevSettings })
+		t.Setenv("FLIGHTDECK_PRICING_PATH", "../../../pricing.yaml")
+		LoadPricing()
+		if err := SyncPricingTable(ctx, s.db); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+		targets := map[string]bool{"claude-opus-4-1-20250805": false}
+		for model := range pinnedModels {
+			targets[model] = true
+		}
+		for model, want := range targets {
+			if got, err := s.IsDegradeTarget(ctx, model); err != nil || got != want {
+				t.Errorf("IsDegradeTarget(%s) = %v, %v; want %v", model, got, err, want)
+			}
+		}
+		var input float64
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT CAST(input AS DOUBLE PRECISION) FROM model_pricing
+			WHERE model_id = 'gpt-4' AND platform = 'azure' AND deprecated_on <= CURRENT_DATE`).Scan(&input); err != nil || !approx(input, 30) {
+			t.Errorf("retired azure gpt-4 input = %v, %v; want 30", input, err)
 		}
 	})
 }

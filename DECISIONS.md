@@ -1482,3 +1482,181 @@ adapter would still have to patch the client class to reach the user's.
 would rest on a public hook instead of private modules, but it drops users
 on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
 release breaks the layout in a way the patch cannot follow.
+
+## D-PC1 -- A client asks for its ancestors' directives, and a directive names its session
+
+**Date:** 2026-12-25
+**Decision:** an event may list up to 16 other sessions in
+`directive_session_ids`; ingestion answers with the oldest directive pending
+for any of them or its own session. The response names the addressee in
+`directive.session_id`, and `features` says the server does this.
+**Why:** when only a run's sub-agents make calls, a Stop on the root needs a
+way to arrive. A directive is delivered once, and sensors up to 0.11 discard
+the response to a child's start and end.
+**Cost accepted:** a valid token can use up the directives of 16 sessions
+with one event. It already could by posting as each; the take is logged at
+info level, which the server prints by default.
+**Rejected alternative:** falling back for every event with a parent (older
+sensors would lose the kill switch); walking `sessions` in ingestion (the
+rows may not exist yet); a heartbeat for the root after each child event (a
+second request per event); a 400 for a `parent_session_id` equal to the
+session (the 0.11 plugin sends it on a `Task` call and would lose the event;
+it is read as absent).
+
+## D-PC1B -- A custom directive sent to a flavor leaves sub-agents out
+
+**Date:** 2026-12-25
+**Decision:** `POST /v1/directives` with `action=custom` and `flavor` reaches
+the flavor's live sessions that have no `parent_session_id`, and answers 404
+when only sub-agents are live. `shutdown_flavor`, `session_id` and `agent_id`
+targets are unchanged.
+**Why:** a sub-agent runs in its parent's process under the parent's flavor.
+Sensors up to 0.11 discard a custom directive sent to one; once sub-agents
+act on directives, one request would run the handler there once per live
+sub-agent.
+**Cost accepted:** a session another service reports as a sub-agent is left
+out too, although it has a process of its own; it can be addressed by
+`session_id` or `agent_id`.
+**Rejected alternative:** keeping sub-agents in and having the sensor run the
+handler once per process (the API would count and leave pending rows no
+handler runs for); leaving them out of `shutdown_flavor` as well (a flavor
+stop would miss a sub-agent whose parent has another flavor).
+
+## D-M50a -- Every event of a turn says which one (`turn_id`), kept in the payload
+
+**Date:** 2026-12-25
+**Decision:** events gain an optional `turn_id`: 1 to 128 printable ASCII
+characters, opaque, the same on a sub-agent's events as on its parent's. A
+client sends its source's own id: Claude Code's prompt id, the trace id for
+OpenTelemetry GenAI frameworks. `originating_event_id` is widened: a child's
+`session_start` may name the event of the parent's run that started it. Both
+live in `events.payload`.
+**Why:** a run could not be split into prompts, nor a tool tied to its call. A
+run is read whole through its existing index; 20,000 events take about 0.1 s,
+so an index on the field would serve no query.
+**Rejected alternative:** a column with an index (a write on every event and a
+migration no query needs); deriving turns from time gaps (wrong as soon as two
+requests overlap); backfilling old rows (they lack the ids); a new id recipe
+for OTLP calls (a retry across the upgrade stores twice).
+
+## D-M30.4a -- Every coding agent's session and event ids come from one recipe, and Go has one package for them
+
+**Date:** 2026-12-25
+**Decision:** a session of Codex, OpenCode, Gemini CLI, Copilot or Cursor is
+`uuid5(NAMESPACE_FLIGHTDECK, "flightdeck://<agent>/session/<its own id>")`,
+an event `.../event/<its own session id>/<what makes it unique>`. The
+agent's own id goes in `context`. `contracts/identity_vectors.json` pins a
+session, a sub-agent and an event of each. The receiver and the binary
+derive them with `ingestion/identity`. Claude Code's ids do not change.
+**Why:** hooks, telemetry and a plugin can report one session, and must
+land on one row; the names cannot change once an id is stored.
+**Rejected alternative:** Codex's thread id as the session id (a sensor or
+SDK reporting the same thread would write to that row, and other agents'
+ids are not UUIDs); `otlp/` in the name, as Claude Code's receiver has (a
+hook's id would differ from the telemetry's); a copy of the Go package in
+the root module (two derivations that can drift).
+
+## D-M15 -- A catalogue refresh keeps the models litellm drops, marked retired
+
+**Date:** 2026-12-25
+**Decision:** extends D169 and D210. `make pricing-refresh` carries an entry
+litellm no longer lists over from the previous catalogue with its last
+rates, `retired: true` and a passed `deprecation_date`. A retired entry
+prices a row only when no current entry does, and is no `degrade_to` target.
+A listed model keeps its last fast-mode multiplier when litellm drops it.
+**Why:** cost is computed when it is read, so dropping an id makes its
+stored calls unpriced (the refresh of 2026-12-25 would have dropped 30), and
+dropping a multiplier halves stored fast-mode calls (claude-opus-4-8). The
+priority rate is not carried: one that vanished was an upstream error.
+**Rejected alternative:** adding each dropped model to `pricing.yaml` by
+hand, as D210 did for six. The file is not in the release archives and an
+operator's own file replaces it, so most installs would lose the prices, and
+every refresh would need the step remembered.
+
+## D-M18a -- An operator can turn OTLP content off for the whole server; an exporter's declaration can only ask
+
+**Date:** 2026-12-25
+**Decision:** supersedes D224's rejection of a server-side capture policy.
+`FLIGHTDECK_OTLP_CONTENT=off` (`--otlp-content off`) makes ingestion drop
+`flightdeck.capture_prompts` from every OTLP resource before a dialect
+reads it, so nothing but metadata is staged or published; what was staged
+or queued before the change is stripped too. The default, `declared`,
+keeps the exporter's declaration as the only condition. The exporter is
+told through `partial_success`.
+**Why:** the declaration is not the operator's. A repository's settings
+file can set it for Claude Code, and agents such as Codex send tool
+arguments and output with no switch of their own.
+**Rejected alternative:** a property of an access token (every token can
+change every token, so it is no boundary); `off` as the default (it would
+silently end capture for users who declare it); a check in each dialect
+(the next one can forget it); the receiver alone (queued events would
+still be stored with content for up to three days); one flag over the
+sensor and the plugin too (their events carry content in many fields).
+
+## D-M19b -- A Claude model id loses its context-window tag when canonicalised
+
+**Date:** 2026-12-25
+**Decision:** for an id containing `claude`, canonicalisation drops a
+trailing `[<digits>k]` or `[<digits>m]` before every other rule and again
+after them, since a routing suffix can follow it, in the worker and in the
+API's twin: `claude-opus-5-5[1m]` and `claude-opus-5-5[1m]:beta` are stored
+as `claude-opus-5-5`. `model_requested` keeps the id as sent.
+**Why:** Claude Code's hooks carry the tag and its transcripts do not, so
+one session alternated between two models and the model facets listed both.
+**Rejected alternative:** stripping it in the plugin only (installed
+plugins stay old until updated, and other clients can send such ids);
+keeping it as a separate model (it is the same model, and any long-prompt
+price follows the token count); dropping it from every vendor's ids (what
+a bracket means there is unknown); rewriting rows already stored (a full
+scan of events on both databases for a cosmetic gain).
+
+## D-M30.10 -- A late call of an agent that exports after its own end counts by its date
+
+**Date:** 2026-12-25
+**Decision:** extends D212. For `codex` and `gemini_cli` sessions the
+worker adds a call's tokens to a closed session when the call is dated at
+or before the session's latest stored `session_end`. While that end is not
+stored, the event is redelivered. An end the reaper wrote is not compared.
+**Why:** both agents flush their telemetry after their session-end hook,
+so the last call of nearly every run arrives late. D212 refused to compare
+dates because two clocks differ; here both dates come from the user's
+machine and the server's clock is never read.
+**Rejected alternative:** `ended_at` for an end not stored yet (the
+server's clock); a tolerance after the end (a call inside it is a resume
+to ingestion and late to the worker); delaying the end in a detached
+process (killed with the agent on Windows); re-opening the session (a
+re-attach mark on every run); the rule for every client (old plugins send
+calls again under new ids, which would count twice).
+
+## D-M19a -- A plugin gate is one command for two shells, and lets the call through when it fails
+
+**Date:** 2026-12-25
+**Decision:** the enforcement gate's command in `hooks.json` is valid in
+POSIX shells and in PowerShell, answers `{}` in PowerShell when
+enforcement is off, and both `PreToolUse` handlers set
+`onFailure: "continue"`.
+**Why:** on Windows without Git Bash, Claude Code runs hooks in PowerShell.
+The POSIX-only command was a syntax error there, and a failing
+`PreToolUse` hook blocks the call on such a machine, so the plugin stopped
+every built-in tool with enforcement off.
+**Rejected alternative:** exec form, `command` plus `args` (skipped
+silently before Claude Code 2.1.139, and starts Node on every tool call);
+`"shell": "bash"` (fails where there is no bash); a plain `node` command
+(about 0.2 s on every tool call with enforcement off).
+
+## D-M19c -- The Claude Code plugin does nothing under another host
+
+**Date:** 2026-12-25
+**Decision:** a hook sends nothing and decides nothing when its environment
+holds another `PLUGIN_ROOT` or `<NAME>_PLUGIN_ROOT` equal to
+`CLAUDE_PLUGIN_ROOT`, or when its payload carries `cursor_version` or a
+top-level `hookEventName`. Cursor is answered `{}`.
+**Why:** Codex, Copilot CLI, Grok Build and Factory Droid load Claude-format
+plugins, Grok Build straight from Claude Code's own list of installed
+plugins. Their runs would be stored as subscription Claude Code sessions
+with no tokens.
+**Rejected alternative:** reporting the host's own `client_type` from this
+plugin (its transcripts and payloads differ, so tokens and billing would be
+wrong); a fixed list of host names (the next host is missed until a
+release); requiring a Claude Code variable instead (a version that lacks it
+would go silent).

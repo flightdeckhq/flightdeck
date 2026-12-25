@@ -1,0 +1,1566 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "0.31.0"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "codex_exec"
+      }
+     },
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "rust"
+      }
+     },
+     {
+      "key": "env",
+      "value": {
+       "stringValue": "dev"
+      }
+     },
+     {
+      "key": "host.name",
+      "value": {
+       "stringValue": "host"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "0.180.0"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0,
+    "entityRefs": []
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "codex_otel.log_only",
+      "version": "",
+      "attributes": [],
+      "droppedAttributesCount": 0
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681546606199",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.conversation_starts"
+         }
+        },
+        {
+         "key": "config.legacy_multi_agent_disabled_sources",
+         "value": {
+          "stringValue": "none"
+         }
+        },
+        {
+         "key": "provider_name",
+         "value": {
+          "stringValue": "stub"
+         }
+        },
+        {
+         "key": "auth.env_openai_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_refresh_token_url_override_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "reasoning_summary",
+         "value": {
+          "stringValue": "auto"
+         }
+        },
+        {
+         "key": "approval_policy",
+         "value": {
+          "stringValue": "never"
+         }
+        },
+        {
+         "key": "sandbox_policy",
+         "value": {
+          "stringValue": "read-only"
+         }
+        },
+        {
+         "key": "mcp_servers",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.546Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:763"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681569616356",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.startup_phase"
+         }
+        },
+        {
+         "key": "startup.phase",
+         "value": {
+          "stringValue": "thread_start_create_thread"
+         }
+        },
+        {
+         "key": "startup.status",
+         "value": {
+          "stringValue": "ready"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "30"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.569Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:398"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681570731560",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.startup_phase"
+         }
+        },
+        {
+         "key": "startup.phase",
+         "value": {
+          "stringValue": "startup_prewarm_create_turn_context"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "1"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.570Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:398"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681574878370",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.startup_phase"
+         }
+        },
+        {
+         "key": "startup.phase",
+         "value": {
+          "stringValue": "thread_start_total"
+         }
+        },
+        {
+         "key": "startup.status",
+         "value": {
+          "stringValue": "ready"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "42"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.574Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:398"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681591856182",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.startup_phase"
+         }
+        },
+        {
+         "key": "startup.phase",
+         "value": {
+          "stringValue": "startup_prewarm_build_tools"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "21"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.591Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:398"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681594052057",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.websocket_connect"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "19"
+         }
+        },
+        {
+         "key": "http.response.status_code",
+         "value": {
+          "intValue": "426"
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "stringValue": "false"
+         }
+        },
+        {
+         "key": "error.message",
+         "value": {
+          "stringValue": "http 426"
+         }
+        },
+        {
+         "key": "auth.header_attached",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.retry_after_unauthorized",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "endpoint",
+         "value": {
+          "stringValue": "/responses"
+         }
+        },
+        {
+         "key": "auth.env_openai_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_refresh_token_url_override_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.connection_reused",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.reauth",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.594Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:928"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681594277137",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.startup_phase"
+         }
+        },
+        {
+         "key": "startup.phase",
+         "value": {
+          "stringValue": "startup_prewarm_build_prompt"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.594Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:398"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681594767849",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.startup_phase"
+         }
+        },
+        {
+         "key": "startup.phase",
+         "value": {
+          "stringValue": "startup_prewarm_total"
+         }
+        },
+        {
+         "key": "startup.status",
+         "value": {
+          "stringValue": "ready"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "26"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.594Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:398"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681680081683",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.startup_phase"
+         }
+        },
+        {
+         "key": "startup.phase",
+         "value": {
+          "stringValue": "startup_prewarm_resolve"
+         }
+        },
+        {
+         "key": "startup.status",
+         "value": {
+          "stringValue": "stale"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.680Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:398"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681858946640",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.user_prompt"
+         }
+        },
+        {
+         "key": "prompt_length",
+         "value": {
+          "stringValue": "29"
+         }
+        },
+        {
+         "key": "prompt",
+         "value": {
+          "stringValue": "Reply with the single word ok"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.858Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1260"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681900096379",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.api_request"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "17"
+         }
+        },
+        {
+         "key": "http.response.status_code",
+         "value": {
+          "intValue": "200"
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "auth.header_attached",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.retry_after_unauthorized",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "endpoint",
+         "value": {
+          "stringValue": "/responses"
+         }
+        },
+        {
+         "key": "auth.env_openai_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_refresh_token_url_override_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.900Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:863"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681900499970",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.sse_event"
+         }
+        },
+        {
+         "key": "event.kind",
+         "value": {
+          "stringValue": "response.created"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.900Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1149"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681900633671",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.sse_event"
+         }
+        },
+        {
+         "key": "event.kind",
+         "value": {
+          "stringValue": "response.output_item.done"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.900Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1149"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681900773699",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.sse_event"
+         }
+        },
+        {
+         "key": "event.kind",
+         "value": {
+          "stringValue": "response.completed"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.900Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1149"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681901018698",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.turn_ttft"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "318"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.900Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:414"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681901070555",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.sse_event"
+         }
+        },
+        {
+         "key": "event.kind",
+         "value": {
+          "stringValue": "response.completed"
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "stringValue": "100"
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "stringValue": "7"
+         }
+        },
+        {
+         "key": "cached_token_count",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "cache_write_token_count",
+         "value": {
+          "intValue": "10"
+         }
+        },
+        {
+         "key": "reasoning_token_count",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "stringValue": "107"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.901Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1213"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192681911303251",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.agent_response"
+         }
+        },
+        {
+         "key": "agent.type",
+         "value": {
+          "stringValue": "main"
+         }
+        },
+        {
+         "key": "turn.id",
+         "value": {
+          "stringValue": "01a2aca2-d26a-7442-b7ca-adaed6a82753"
+         }
+        },
+        {
+         "key": "item.id",
+         "value": {
+          "stringValue": "msg_1"
+         }
+        },
+        {
+         "key": "root.turn.id",
+         "value": {
+          "stringValue": "01a2aca2-d26a-7442-b7ca-adaed6a82753"
+         }
+        },
+        {
+         "key": "response",
+         "value": {
+          "stringValue": "ok"
+         }
+        },
+        {
+         "key": "response_length",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "response_truncated",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:01.911Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca2-d243-7920-a821-774615716b84"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/agent_response.rs:96"
+      }
+     ],
+     "schemaUrl": ""
+    }
+   ],
+   "schemaUrl": ""
+  }
+ ]
+}

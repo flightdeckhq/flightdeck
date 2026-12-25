@@ -26,6 +26,10 @@ const defaultGracePeriodMs = 5000
 // of whose live runs can act on it.
 const noAgentTargetsMessage = "no live session of this agent can take this directive"
 
+// noFlavorCustomTargetsMessage answers a custom directive addressed to a
+// flavor with no live session outside its sub-agents.
+const noFlavorCustomTargetsMessage = "no active sessions found for flavor (a custom directive by flavor skips sub-agents)"
+
 // customPayload is the JSONB payload stored for action="custom" directives.
 type customPayload struct {
 	DirectiveName string          `json:"directive_name"`
@@ -44,9 +48,9 @@ type DirectiveRequest struct {
 	// accepted with shutdown_flavor.
 	AgentID string `json:"agent_id,omitempty" format:"uuid"`
 	// shutdown_flavor: the flavor to stop. custom: every live session of
-	// the flavor; with agent_id, keeps the agent's runs of this flavor;
-	// with session_id, only narrows the fingerprint check. Empty for
-	// shutdown.
+	// the flavor that is not a sub-agent; with agent_id, keeps the
+	// agent's runs of this flavor; with session_id, only narrows the
+	// fingerprint check. Empty for shutdown.
 	Flavor        string          `json:"flavor,omitempty"`
 	Reason        string          `json:"reason,omitempty"`
 	GracePeriodMs int             `json:"grace_period_ms,omitempty"`
@@ -58,7 +62,7 @@ type DirectiveRequest struct {
 // CreateDirectiveHandler handles POST /v1/directives.
 //
 // @Summary      Create directive
-// @Description  Issues a shutdown or custom directive. Targets: one session (session_id); every live (active or idle) session of a flavor (shutdown_flavor, or custom with flavor); or every live run of an agent that can act on it (agent_id, with shutdown or custom). A run takes a shutdown when its context.supports_directives is true, or when it omits the flag and its client type supports directives by default (a run with no client type does unless it is marked Claude Code). A custom directive also needs a client type that runs custom handlers and a run flavor that registered the fingerprint; with agent_id, an optional flavor keeps the agent's runs of that flavor. A custom directive with session_id goes to that session alone, and a flavor beside it only narrows the fingerprint check. All rows of a fan-out are inserted in one transaction. The body is the last row created, and the X-Directive-Count header says how many were created.
+// @Description  Issues a shutdown or custom directive. Targets: one session (session_id); every live (active or idle) session of a flavor (shutdown_flavor); every live session of a flavor that is not a sub-agent (custom with flavor); or every live run of an agent that can act on it (agent_id, with shutdown or custom). A run takes a shutdown when its context.supports_directives is true, or when it omits the flag and its client type supports directives by default (a run with no client type does unless it is marked Claude Code). A custom directive also needs a client type that runs custom handlers and a run flavor that registered the fingerprint; with agent_id, an optional flavor keeps the agent's runs of that flavor. A custom directive with session_id goes to that session alone, and a flavor beside it only narrows the fingerprint check. All rows of a fan-out are inserted in one transaction. The body is the last row created, and the X-Directive-Count header says how many were created.
 // @Tags         directives
 // @Accept       json
 // @Produce      json
@@ -67,7 +71,7 @@ type DirectiveRequest struct {
 // @Header       201  {integer}  X-Directive-Count  "Number of directive rows created: 1 for one session, one per session reached for a flavor or an agent"
 // @Failure      400  {object}  ErrorResponse
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse  "No live session of the flavor or the agent can take the directive"
+// @Failure      404  {object}  ErrorResponse  "No live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive"
 // @Failure      422  {object}  ErrorResponse  "Unknown custom directive fingerprint"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/directives [post]
@@ -139,15 +143,21 @@ func CreateDirectiveHandler(s store.Querier) http.HandlerFunc {
 			// A flavor: shutdown_flavor, or a custom directive by flavor.
 			// One row per live session, each naming the flavor too, so
 			// each session receives its own directive via the atomic
-			// lookup.
-			sessionIDs, err := s.GetActiveSessionIDsByFlavor(r.Context(), req.Flavor)
+			// lookup. A custom directive leaves sub-agents out: they run
+			// in their parent's process, which would run the handler once
+			// per session reached.
+			targets, noTargets := s.GetActiveSessionIDsByFlavor, "no active sessions found for flavor"
+			if req.Action == "custom" {
+				targets, noTargets = s.GetCustomDirectiveTargetsForFlavor, noFlavorCustomTargetsMessage
+			}
+			sessionIDs, err := targets(r.Context(), req.Flavor)
 			if err != nil {
 				slog.Error("get active sessions error", "flavor", req.Flavor, "err", err)
 				writeError(w, http.StatusInternalServerError, "internal server error")
 				return
 			}
 			if len(sessionIDs) == 0 {
-				writeError(w, http.StatusNotFound, "no active sessions found for flavor")
+				writeError(w, http.StatusNotFound, noTargets)
 				return
 			}
 			if req.Action == "shutdown_flavor" {

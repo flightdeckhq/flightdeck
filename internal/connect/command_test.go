@@ -69,7 +69,7 @@ func TestMain_List(t *testing.T) {
 	f := newFakeClaude(t)
 	r := runMain(t, nil, "", false)
 	if r.code != ExitOK || !strings.Contains(r.stdout, "Claude Code (claude-code)") ||
-		!strings.Contains(strings.ToLower(r.stdout), strings.ToLower("2.1.325 (Claude Code) at "+f.exe)) ||
+		!strings.Contains(strings.ToLower(r.stdout), strings.ToLower(standInVersionLine+" at "+f.exe)) ||
 		!strings.Contains(r.stdout, "connect it with: flightdeck connect claude-code") {
 		t.Fatalf("listing, not connected: %+v", r)
 	}
@@ -564,7 +564,7 @@ func TestMain_TheListingPrintsAStatusErrorAsReportDoes(t *testing.T) {
 	newFakeClaude(t)
 	c := NewClaudeCode(exec.LookPath, answering(map[string]answer{"plugin list --json": {stderr: "error: unknown option '--json'\n", fail: true}}))
 	r := runMainWith(t, c, nil, "", false)
-	if r.code != ExitOK || !strings.Contains(r.stdout, "status unknown `claude plugin list --json` failed: error: unknown option '--json', so Claude Code 2.1.325 is too old") ||
+	if r.code != ExitOK || !strings.Contains(r.stdout, "status unknown `claude plugin list --json` failed: error: unknown option '--json', so Claude Code "+standInVersion+" is too old") ||
 		strings.Contains(r.stdout, ErrOutdated.Error()) {
 		t.Fatalf("listing: %+v", r)
 	}

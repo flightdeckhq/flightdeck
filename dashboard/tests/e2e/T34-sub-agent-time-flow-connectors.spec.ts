@@ -62,12 +62,10 @@ test.describe("T34 — Sub-agent time flow connectors", () => {
         { timeout: 15_000 },
       )
       .toBeGreaterThanOrEqual(1);
-    const connectors = page.locator('[data-testid^="sub-agent-connector-"]');
     // At least one connector must render — the test's intent is to
-    // verify the connector machinery, not to count fixtures.
-    await expect
-      .poll(async () => connectors.count(), { timeout: 15_000 })
-      .toBeGreaterThanOrEqual(1);
+    // verify the connector machinery, not to count fixtures. The
+    // overlay's own testid starts with the same prefix;
+    // ``data-hover`` is on the paths only.
     const paths = page.locator(
       '[data-testid^="sub-agent-connector-"][data-hover]',
     );

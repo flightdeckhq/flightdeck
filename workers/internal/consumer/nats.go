@@ -162,6 +162,9 @@ type EventPayload struct {
 	// the plugin's session_start POST failed because the stack was
 	// down at process start -- the worker lazy-creates the row with NULL
 	// context, and a later event's context finally populates it).
+	// For a client with two sources (writer.HasTwoSources) the worker
+	// merges the context of every event but a session_end into the
+	// stored one key by key instead (MergeSessionContext).
 	Context map[string]interface{} `json:"context,omitempty"`
 
 	// Token attribution. Injected by the ingestion API on
@@ -315,6 +318,12 @@ type EventPayload struct {
 	OriginatingEventID     string          `json:"originating_event_id,omitempty"`
 	OriginatingCallContext string          `json:"originating_call_context,omitempty"`
 
+	// TurnID names the turn of the run the event belongs to: what one
+	// user prompt, or one top-level run of an agent framework, caused.
+	// An opaque id, the same on a sub-agent's events as on its parent's;
+	// absent when the client does not report turns.
+	TurnID string `json:"turn_id,omitempty"`
+
 	// MCP discovery family carries the list
 	// of identifiers the server returned. Sensor caps at 100 +
 	// stamps Truncated when over the cap. Operationally key for
@@ -379,6 +388,13 @@ type EventPayload struct {
 	OutputDimensions   map[string]int         `json:"output_dimensions,omitempty"`
 	RetryAttempt       *int                   `json:"retry_attempt,omitempty"`
 	Terminal           *bool                  `json:"terminal,omitempty"`
+
+	// DirectiveSessionIDs is for ingestion only: the other sessions whose
+	// pending directive the client asked for with this event. It is
+	// declared here because ingestion refuses case variants of exactly
+	// this struct's field names; the worker reads it nowhere and
+	// BuildEventExtra never projects it, so it is not stored.
+	DirectiveSessionIDs []string `json:"directive_session_ids,omitempty"`
 
 	// StreamSeq and FinalDelivery are set by the consumer from the
 	// JetStream metadata of each delivery, never from the wire.
@@ -466,8 +482,11 @@ type SubagentMessage struct {
 // settled yet because state another goroutine, or another worker
 // replica, is still writing has not landed: a session_end whose
 // session_start is in flight, an event carrying content whose session
-// has no capture posture yet, or a late call of an assembled
-// OpenTelemetry session whose re-attaching session_start is in flight.
+// has no capture posture yet, an event with content to withhold whose
+// session's row cannot say yet whether it came over OTLP, a late call of
+// an assembled OpenTelemetry session whose re-attaching session_start is
+// in flight, or a late call of a client with two sources whose session's end is
+// not stored yet.
 // The consumer NAKs the message with a delay instead of logging a
 // processing error, and the message comes back on its next delivery.
 // The processor never returns it on the final delivery (FinalDelivery):

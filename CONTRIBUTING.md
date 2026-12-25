@@ -154,6 +154,12 @@ is unprocessed.
 - **Plugin:** `claude --plugin-dir /path/to/flightdeck/plugin` loads the
   Claude Code plugin from the checkout instead of the marketplace.
 
+  Anything that runs a real Claude Code for a test goes through
+  `plugin/tests/tools/claude-sandbox.sh`, which uses a copy that cannot
+  reach your own setup. [`plugin/tests/tools/README.md`](plugin/tests/tools/README.md)
+  has its rules, and the steps for a new Claude Code version: compare the
+  hook types, record the contract fixtures, run the live suite.
+
 ### Playground
 
 Working examples for every supported framework live in
@@ -207,6 +213,14 @@ make -C workers test
 make -C api test
 make -C dashboard test
 ```
+
+The sensor, plugin and integration suites ignore the `FLIGHTDECK_*` variables
+in your shell (only the integration suite's own `FLIGHTDECK_TEST_*` and the
+plugin's `FLIGHTDECK_LIVE_CLAUDE` count). A run of the sensor or plugin suite
+therefore never reports to the Flightdeck you use. The integration suite does
+write to a Flightdeck: the stack under test, by default the dev stack on
+`localhost:4000`. If that stack is the one you use, the run adds its fixtures and
+test sessions to your data.
 
 `make test-integration` runs against the dev stack on whichever database it was
 started with (CI runs it on Postgres 16, Postgres 18 and SQLite). It seeds the
@@ -348,6 +362,53 @@ cd ingestion && TEST_POSTGRES_URL='postgres://flightdeck:flightdeck_dev@127.0.0.
   go test -count=1 ./internal/otlpstage/
 ```
 
+### The scale check
+
+`make test-scale` times every request the dashboard's pages send, through the
+query API's real handlers, on a seeded history of 100,000 and of 1,000,000
+events, on SQLite and, with `SCALE_POSTGRES_URL`, on Postgres. Each request is
+timed once cold and three times warm and has a budget: 500 ms at 100,000 events
+and 1.5 s at 1,000,000, warm (the constants in `api/internal/store/scale_test.go`
+say why). It is not part of `make test` or CI (build tag `scale`): the first run
+writes the fixtures, about 30 minutes and 3 GB of disk for SQLite plus the
+Postgres databases.
+
+```bash
+SCALE_DIR=$HOME/.cache/fd-scale make test-scale
+SCALE_DIR=$HOME/.cache/fd-scale \
+  SCALE_POSTGRES_URL='postgres://<user>:<password>@127.0.0.1:<port>/postgres?sslmode=disable' make test-scale
+```
+
+- The fixtures come from `storagetest.SeedScale`
+  (`storage/storagetest/scale_seed.go`): a year of Claude Code and Python-sensor
+  runs with sub-agents, content and policy, MCP and error events, the same rows
+  for the same seed. A fixture's "now" is the time it was written, so the
+  analytics windows, which end today, empty as it ages: the check refuses a
+  fixture older than a day, and `SCALE_RESEED=1` writes them again.
+- Every run times a fresh copy of each fixture, migrated with the checkout's
+  migrations (the time is logged, so an index that is slow to build on upgrade
+  shows), and writes `results-<SCALE_LABEL>-<backend>-<size>.json` to
+  `SCALE_DIR`. `SCALE_SIZES=100k` runs one size.
+- On Postgres use a server of your own, never one with real data: the role
+  creates and drops `fd_scale_<size>` (the fixture) and `fd_work_<size>` (the
+  copy a run times).
+- The requests over budget today, and those so close to it that run-to-run
+  noise puts them on either side (marked as sitting at the line), are listed in
+  `knownOverBudget` in the test, each with a ceiling and the reason, and tracked
+  on the roadmap issue #347.
+  The check logs them and fails when one passes its ceiling, when one comes
+  back within its budget (unless it sits at the line), and
+  when any request not on the list is over its budget. On SQLite a failing
+  request's statements are printed with their time and `EXPLAIN QUERY PLAN`.
+- On Postgres the check connects as the `flightdeck` binary does, with the
+  connection parameters every pool of its process carries (`jit=off`, the
+  workers' lock timeout). For Postgres, start
+  the server with `-c shared_preload_libraries=auto_explain
+  -c auto_explain.log_min_duration=250ms -c auto_explain.log_analyze=on
+  -c auto_explain.log_buffers=on` and read `EXPLAIN (ANALYZE, BUFFERS)` of every
+  slow statement in its log.
+- Run nothing heavy beside it; the timings are what it measures.
+
 ## Test Coverage
 
 Coverage is enforced in CI per component. API and ingestion thresholds measure handler
@@ -401,7 +462,8 @@ This runs:
 Run `shellcheck` on any script under `scripts/` you touch
 (`uvx --from shellcheck-py shellcheck scripts/<name>.sh` needs no install).
 After a change to the Helm chart run `make -C helm test`, which renders every
-supported shape and every refusal (`scripts/helm-chart-test.sh`); after a
+supported shape and every refusal (`scripts/helm-chart-test.sh`), and after a
+change to its schema check, `scripts/test-helm-schema-check.sh`; after a
 change to the user compose files, `scripts/compose-smoke.sh <image>` against
 an image built with `docker build -t flightdeck:dev .`.
 
@@ -743,21 +805,39 @@ Model prices come from two layers (ARCHITECTURE.md, "Cost estimation"):
   and long-context rates, for the providers' own APIs and for Bedrock,
   Vertex AI, Azure OpenAI and Foundry.
 - **`pricing.yaml`** at the repo root: overrides on top of the
-  catalogue (negotiated prices, retired models the catalogue dropped),
+  catalogue (negotiated prices, models the catalogue does not list),
   deployment-name aliases, and the flat multipliers and server-tool
   fees.
 
 ### Refreshing the catalogue
 
+The refresh is a required step of every release, done before the release
+PR is opened ([RELEASING.md](RELEASING.md), step 0). Run it between
+releases too when a provider ships a model or changes a price: until the
+catalogue lists a model, metered calls on it show no estimated cost and
+no token policy can degrade to it.
+
 ```bash
 make pricing-refresh        # downloads litellm's current file and prunes it
-cd api && go test ./internal/store/ -run 'Catalogue|PricingYaml' -count=1
+(cd api && go test ./internal/store/ -run 'Catalogue|PricingYaml' -count=1)
 ```
+
+The script starts from the catalogue in the tree. A model litellm has
+stopped listing keeps its last rates, marked `"retired": true` with a
+deprecation date, so sessions recorded on it keep their cost and no
+token policy degrades to it; the script prints the models it retired.
+A listed model that no longer has a fast-mode multiplier keeps its last
+one, so stored fast-mode calls keep their cost; the script prints those
+models too. To remove an entry or a multiplier that was never right,
+delete it from the file by hand.
 
 Commit the regenerated `pricing_catalogue.json` in a PR titled
 `pricing: refresh catalogue`. The diff shows every price that moved;
-skim it for surprises (a model priced at zero, a large jump) before
-opening the PR. `scripts/pricing_refresh.py --source <file>` prunes a
+skim it for surprises (a model priced at zero, a large jump, a long
+list of retired models, which can mean a partial download) before
+opening the PR. `TestRepoPricingYaml_NoOverrideIsStale` fails when the
+catalogue has gained a model `pricing.yaml` adds by hand; delete that
+override. `scripts/pricing_refresh.py --source <file>` prunes a
 local copy instead of downloading.
 
 ### Overriding or adding a price

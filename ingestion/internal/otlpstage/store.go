@@ -108,7 +108,7 @@ const (
 	// deleted whatever its trace's state: the longest a trace can wait
 	// (MaxTraceHold) plus the ADK log wait. Assembly deletes content
 	// long before this; the sweep only catches content an assembly
-	// never reached.
+	// never reached. WithContentBackstop replaces it.
 	ContentBackstopAge = MaxTraceHold + AdkLogWait
 
 	// SweepBatch is how many rows one sweep statement deletes, so a
@@ -299,6 +299,8 @@ type Store struct {
 	// and read back compares equal only when the clock is truncated to
 	// it.
 	precision time.Duration
+	// contentBackstop is the age past which SweepContent deletes.
+	contentBackstop time.Duration
 }
 
 // Option configures a Store.
@@ -310,9 +312,19 @@ func WithClock(now func() time.Time) Option {
 	return func(s *Store) { s.now = now }
 }
 
+// WithContentBackstop replaces ContentBackstopAge. Zero makes
+// SweepContent delete all content staged before it runs, for a server
+// that keeps no OTLP content.
+func WithContentBackstop(age time.Duration) Option {
+	return func(s *Store) { s.contentBackstop = age }
+}
+
 // NewStore creates a staging Store on db.
 func NewStore(db *storage.DB, opts ...Option) *Store {
-	s := &Store{db: db, now: time.Now, q: queriesFor(db), precision: time.Microsecond}
+	s := &Store{
+		db: db, now: time.Now, q: queriesFor(db),
+		precision: time.Microsecond, contentBackstop: ContentBackstopAge,
+	}
 	if db.Backend == storage.SQLite {
 		s.precision = time.Millisecond
 	}
@@ -963,12 +975,12 @@ func (s *Store) SweepTraces(ctx context.Context) (int64, error) {
 		now.Add(-CompleteRetention), now.Add(-DegradedRetention), SweepBatch, string(ReasonComplete))
 }
 
-// SweepContent deletes staged content more than ContentBackstopAge old,
-// whatever its trace's state: the backstop for content no assembly
-// reached. It deletes in batches of SweepBatch until none is left, and
-// returns how many rows it deleted.
+// SweepContent deletes staged content more than ContentBackstopAge old
+// (or the age WithContentBackstop set), whatever its trace's state: the
+// backstop for content no assembly reached. It deletes in batches of
+// SweepBatch until none is left, and returns how many rows it deleted.
 func (s *Store) SweepContent(ctx context.Context) (int64, error) {
-	return sweep(ctx, s.db, s.q.sweepContent, s.clock().Add(-ContentBackstopAge), SweepBatch)
+	return sweep(ctx, s.db, s.q.sweepContent, s.clock().Add(-s.contentBackstop), SweepBatch)
 }
 
 func sweep(ctx context.Context, db *storage.DB, query string, args ...any) (int64, error) {

@@ -7,7 +7,13 @@ Requires `make dev` to be running.
 
 from __future__ import annotations
 
+import json
+import time
 import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 from .conftest import (
     directive_has_delivered_at,
@@ -15,6 +21,7 @@ from .conftest import (
     make_event,
     post_directive,
     post_event,
+    post_heartbeat,
     session_exists_in_fleet,
     wait_until,
 )
@@ -163,3 +170,132 @@ def test_directive_delivered_exactly_once() -> None:
 # (which already verifies the second envelope is null) plus
 # test_single_agent_kill (which already verifies delivered_at via
 # directive_has_delivered_at). No unique coverage was being added.
+
+
+def _tree(flavor: str) -> tuple[str, str, str]:
+    """Start a root, its sub-agent and that one's sub-agent; return their ids."""
+    root, child, grandchild = (str(uuid.uuid4()) for _ in range(3))
+    post_event(make_event(root, flavor, "session_start"))
+    post_event(
+        make_event(
+            child,
+            flavor,
+            "session_start",
+            agent_role="researcher",
+            parent_session_id=root,
+        )
+    )
+    post_event(
+        make_event(
+            grandchild,
+            flavor,
+            "session_start",
+            agent_role="reader",
+            parent_session_id=child,
+        )
+    )
+    wait_until(
+        lambda: all(session_exists_in_fleet(s) for s in (root, child, grandchild)),
+        timeout=10,
+        msg=f"the tree under {root} did not appear in fleet",
+    )
+    return root, child, grandchild
+
+
+def test_a_roots_stop_arrives_on_a_sub_agents_event_that_asks_for_it() -> None:
+    """A Stop on the root reaches the client on a child's event, and on a
+    grandchild's, when the event lists the root; the response names the
+    root, and the child's own later directive comes on the next event."""
+    flavor = f"killswitch-ancestor-{uuid.uuid4().hex[:6]}"
+    root, child, grandchild = _tree(flavor)
+
+    post_directive(action="shutdown", session_id=root, reason="stop_root_1")
+    post_directive(action="shutdown", session_id=child, reason="stop_child")
+
+    def child_call() -> dict[str, Any]:
+        return post_event(
+            make_event(
+                child,
+                flavor,
+                "post_call",
+                tokens_total=10,
+                agent_role="researcher",
+                parent_session_id=root,
+                directive_session_ids=[root],
+            )
+        )
+
+    first, second, third = child_call(), child_call(), child_call()
+    assert (first["directive"]["session_id"], first["directive"]["reason"]) == (
+        root,
+        "stop_root_1",
+    )
+    assert (second["directive"]["session_id"], second["directive"]["reason"]) == (
+        child,
+        "stop_child",
+    )
+    assert third["directive"] is None
+    assert third["features"] == ["child_directives"]
+
+    post_directive(action="shutdown", session_id=root, reason="stop_root_2")
+    envelope = post_event(
+        make_event(
+            grandchild,
+            flavor,
+            "post_call",
+            tokens_total=10,
+            agent_role="reader",
+            parent_session_id=child,
+            directive_session_ids=[child, root],
+        )
+    )
+    assert envelope["directive"]["session_id"] == root
+    assert envelope["directive"]["reason"] == "stop_root_2"
+    assert post_event(make_event(root, flavor, "post_call"))["directive"] is None
+
+
+_RECORDED = json.loads(
+    (
+        Path(__file__).parents[1] / "fixtures" / "directives_clients_0_11.json"
+    ).read_text()
+)["clients"]
+
+
+@pytest.mark.parametrize("client", _RECORDED, ids=lambda c: c["client"])
+def test_a_0_11_clients_run_still_receives_the_roots_stop(
+    client: dict[str, Any],
+) -> None:
+    """The recorded requests of the 0.11.0 sensor and Claude Code plugin,
+    replayed as sent but for their ids and dates: a Stop issued on the
+    root before the sub-agent's events is on none of their responses, and
+    on the response to the root's own next request."""
+    text = json.dumps(client["requests"])
+    root, child = str(uuid.uuid4()), str(uuid.uuid4())
+    text = text.replace(client["root"], root).replace(client["child"], child)
+    requests = json.loads(text)
+    stop: dict[str, Any] | None = None
+    envelopes = []
+    for request in requests:
+        body = request["body"]
+        if stop is None and body["session_id"] == child:
+            wait_until(
+                lambda: session_exists_in_fleet(root),
+                timeout=10,
+                msg=f"session {root} did not appear in fleet",
+            )
+            stop = post_directive(
+                action="shutdown", session_id=root, reason="stop_the_run"
+            )
+        if request["path"] == "/v1/heartbeat":
+            envelopes.append(post_heartbeat(body["session_id"]))
+            continue
+        if "id" in body:
+            body["id"] = str(uuid.uuid4())
+        body["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        envelopes.append(post_event(body))
+    post_event(make_event(root, requests[0]["body"]["flavor"], "session_end"))
+
+    assert stop is not None, "the recording holds no sub-agent event"
+    assert [e.get("directive") for e in envelopes[:-1]] == [None] * (len(envelopes) - 1)
+    delivered = envelopes[-1]["directive"]
+    assert (delivered["id"], delivered["action"]) == (stop["id"], "shutdown")

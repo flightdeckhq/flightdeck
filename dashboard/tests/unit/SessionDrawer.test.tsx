@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { SessionDrawer, tabContentView } from "@/components/session/SessionDrawer";
 import type { CustomDirective } from "@/lib/types";
 
@@ -42,6 +43,7 @@ let mockSessionOverride: Record<string, unknown> = {};
 let mockEventsOverride: typeof baseEvents | null = null;
 let mockCustomDirectives: CustomDirective[] = [];
 let mockAttachments: string[] = [];
+let mockOutdated = false;
 
 vi.mock("@/hooks/useSession", () => ({
   useSession: (id: string | null) => {
@@ -54,6 +56,7 @@ vi.mock("@/hooks/useSession", () => ({
       },
       loading: false,
       error: null,
+      outdated: mockOutdated,
     };
   },
   // Drawer's pill-change handler calls invalidateSessionCache
@@ -113,6 +116,7 @@ beforeEach(() => {
   mockEventsOverride = null;
   mockCustomDirectives = [];
   mockAttachments = [];
+  mockOutdated = false;
   vi.clearAllMocks();
 });
 
@@ -681,6 +685,21 @@ describe("SessionDrawer", () => {
     expect(screen.getByTestId("metadata-duration")).toHaveTextContent("42s");
   });
 
+  it("an open run's duration waits for the read of a reopened run", () => {
+    mockSessionOverride = { started_at: "2026-04-07T10:00:00Z", ended_at: null };
+    mockOutdated = true;
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("metadata-duration")).toHaveTextContent(/^—$/);
+
+    mockOutdated = false;
+    mockSessionOverride = {
+      started_at: "2026-04-07T10:00:00Z",
+      ended_at: "2026-04-07T10:00:42Z",
+    };
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("metadata-duration")).toHaveTextContent("42s");
+  });
+
   it("an event without content in a capture-off run keeps the disabled state", () => {
     mockSessionOverride = { ...genaiSession, capture_prompts: false, capture_enabled: false };
     const directEvent = { ...baseEvents[1], id: "e-call", has_content: false };
@@ -716,6 +735,19 @@ describe("SessionDrawer", () => {
     const btn = screen.getByText("Stop Agent");
     expect(btn).toBeInTheDocument();
     expect(btn.closest("button")).not.toBeDisabled();
+  });
+
+  it("shows no state and no Stop Agent for a run read before it was opened, until it is read again", () => {
+    mockOutdated = true;
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.queryByTestId("session-drawer-state")).toBeNull();
+    expect(screen.queryByTestId("session-drawer-stop-agent")).toBeNull();
+    expect(screen.getByTestId("session-event-feed")).toBeInTheDocument();
+
+    mockOutdated = false;
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByTestId("session-drawer-state")).toHaveAttribute("data-state", "active");
+    expect(screen.getByTestId("session-drawer-stop-agent")).toBeInTheDocument();
   });
 
   it("opens confirmation dialog on Stop Agent click", () => {
@@ -1555,6 +1587,266 @@ describe("SessionDrawer — each tab keeps its own scroll position, and Back ret
       expect(document.activeElement).toBe(screen.getByTestId("drawer-tab-prompts"));
       expect(document.activeElement).not.toBe(document.body);
     });
+  });
+});
+
+describe("SessionDrawer — what is open belongs to its run", () => {
+  /** The drawer of ``id``: the previous run's may still be animating out
+   *  beside it. */
+  const drawerOf = (id: string) =>
+    within(document.querySelector<HTMLElement>(`[data-testid="session-drawer"][data-session-id="${id}"]`)!);
+
+  beforeEach(() => {
+    mockEventsOverride = eventsWithContent;
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it("a call open in the Prompts tab is closed when the drawer switches runs, and the tab stays", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    fireEvent.click(screen.getByTestId("prompts-row-e3"));
+    expect(screen.getByText("← Back to event list")).toBeInTheDocument();
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(drawerOf("s2").queryByText("← Back to event list")).toBeNull();
+    // Its own list, on the tab the user was on; focus is not taken.
+    expect(drawerOf("s2").getByTestId("prompts-row-e3")).not.toHaveFocus();
+
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(drawerOf("s1").queryByText("← Back to event list")).toBeNull();
+  });
+
+  it("the row the Prompts list highlights is not highlighted in another run's list", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("event-row")[0]!);
+    fireEvent.click(screen.getByText("View Prompts →"));
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(drawerOf("s2").getByTestId("prompts-row-e3")).not.toHaveAttribute("data-focused");
+  });
+
+  it("an event opened with Open full detail is closed when the drawer switches runs", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("event-row")[0]!);
+    fireEvent.click(screen.getByTestId("open-full-detail"));
+    expect(screen.getByTestId("back-to-session")).toBeInTheDocument();
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(drawerOf("s2").queryByTestId("back-to-session")).toBeNull();
+    expect(drawerOf("s2").getByTestId("session-event-feed")).toBeInTheDocument();
+  });
+
+  it("Back from one run's event does not hide the event another run is opened on", () => {
+    const { rerender } = render(
+      <SessionDrawer sessionId="s1" onClose={() => {}} directEventDetail={baseEvents[1]} />,
+    );
+    fireEvent.click(screen.getByTestId("back-to-session"));
+    expect(screen.queryByTestId("back-to-session")).toBeNull();
+
+    rerender(
+      <SessionDrawer sessionId="s2" onClose={() => {}} directEventDetail={{ ...baseEvents[1]!, id: "e9", session_id: "s2" }} />,
+    );
+    expect(drawerOf("s2").getByTestId("back-to-session")).toBeInTheDocument();
+  });
+
+  it("a live update of the same run leaves the open call open", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} version={0} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    fireEvent.click(screen.getByTestId("prompts-row-e3"));
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} version={1} />);
+    expect(screen.getByText("← Back to event list")).toBeInTheDocument();
+  });
+});
+
+describe("SessionDrawer — another event of the same run opens after Back", () => {
+  const first = baseEvents[0]!;
+  const second = baseEvents[1]!;
+
+  it("the next circle's event opens, and Back closes that one too", () => {
+    // As Fleet does: Back clears the event it passed.
+    function Host({ event }: { event: typeof first | null }) {
+      const [passed, setPassed] = useState(event);
+      return (
+        <>
+          <button onClick={() => setPassed(second)}>second circle</button>
+          <SessionDrawer
+            sessionId="s1"
+            onClose={() => {}}
+            directEventDetail={passed}
+            onClearDirectEvent={() => setPassed(null)}
+          />
+        </>
+      );
+    }
+    render(<Host event={first} />);
+    fireEvent.click(screen.getByTestId("back-to-session"));
+    expect(screen.getByTestId("session-event-feed")).toBeInTheDocument();
+
+    for (let round = 0; round < 2; round++) {
+      fireEvent.click(screen.getByText("second circle"));
+      expect(screen.getByTestId("back-to-session")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("back-to-session"));
+      expect(screen.queryByTestId("back-to-session")).toBeNull();
+    }
+  });
+
+  it("Back holds for a caller that keeps passing the same event", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} directEventDetail={first} />);
+    fireEvent.click(screen.getByTestId("back-to-session"));
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} directEventDetail={{ ...first }} />);
+    expect(screen.queryByTestId("back-to-session")).toBeNull();
+  });
+});
+
+describe("SessionDrawer — Stop Agent belongs to its run", () => {
+  const panelOf = (id: string) =>
+    within(document.querySelector<HTMLElement>(`[data-testid="session-drawer"][data-session-id="${id}"]`)!);
+  const mockCreateDirective = createDirective as ReturnType<typeof vi.fn>;
+
+  function confirmStop() {
+    fireEvent.click(screen.getByTestId("session-drawer-stop-agent"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Agent" }));
+  }
+
+  it("a refused stop's message does not show under the next run", async () => {
+    mockCreateDirective.mockRejectedValueOnce(new Error("refused"));
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    confirmStop();
+    expect(await screen.findByText("refused")).toBeInTheDocument();
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(panelOf("s2").queryByText("refused")).toBeNull();
+    expect(panelOf("s2").getByTestId("session-drawer-stop-agent")).toBeInTheDocument();
+  });
+
+  it("a run stopped just before does not make the next one read Shutdown pending", async () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    confirmStop();
+    expect(await screen.findByTestId("shutdown-pending-indicator")).toBeInTheDocument();
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(panelOf("s2").queryByTestId("shutdown-pending-indicator")).toBeNull();
+    expect(panelOf("s2").getByTestId("session-drawer-stop-agent")).toBeInTheDocument();
+  });
+
+  it("a stop refused after the switch says nothing under the next run", async () => {
+    let refuse: (e: Error) => void = () => {};
+    mockCreateDirective.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    confirmStop();
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    await act(async () => refuse(new Error("refused late")));
+    expect(panelOf("s2").queryByText("refused late")).toBeNull();
+  });
+
+  it("the confirm dialog closes with its run, does not come back with it, and leaves focus in the next run", async () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("session-drawer-stop-agent"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("group", { name: "Run s2" })).toHaveFocus());
+
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("SessionDrawer — keyboard focus stays in the drawer", () => {
+  function openDetailOf(row: number) {
+    fireEvent.click(screen.getAllByTestId("event-row")[row]!);
+    const open = screen.getByTestId("open-full-detail");
+    open.focus();
+    fireEvent.click(open);
+  }
+
+  it("Open full detail → takes focus to Back to run, and that returns it to the same control", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    openDetailOf(0);
+    const back = screen.getByTestId("back-to-session");
+    expect(back).toHaveFocus();
+    fireEvent.click(back);
+    expect(screen.getByTestId("open-full-detail")).toHaveFocus();
+  });
+
+  it("Back to run returns the Timeline to where it was left", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    const content = screen.getByTestId("session-drawer-tab-content");
+    content.scrollTop = 240;
+    fireEvent.scroll(content);
+    openDetailOf(0);
+    fireEvent.click(screen.getByTestId("back-to-session"));
+    expect(screen.getByTestId("session-drawer-tab-content").scrollTop).toBe(240);
+  });
+
+  it("an event opened from outside the drawer takes no focus, and Back to run puts it on the selected tab", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} directEventDetail={baseEvents[1]} />);
+    const back = screen.getByTestId("back-to-session");
+    expect(back).not.toHaveFocus();
+    back.focus();
+    fireEvent.click(back);
+    expect(screen.getByTestId("drawer-tab-timeline")).toHaveFocus();
+  });
+
+  it("a run switch from inside the drawer takes focus to the next run's panel, also on a quick return", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    screen.getByTestId("drawer-tab-prompts").focus();
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(screen.getByRole("group", { name: "Run s2" })).toHaveFocus();
+    // The first run's panel is still sliding out: it comes back as it is.
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(screen.getByRole("group", { name: "Run s1" })).toHaveFocus();
+  });
+
+  it("a run switch from outside the drawer leaves focus where it is", () => {
+    const page = (id: string) => (
+      <>
+        <button>a run in the table</button>
+        <SessionDrawer sessionId={id} onClose={() => {}} />
+      </>
+    );
+    const { rerender } = render(page("s1"));
+    const outside = screen.getByText("a run in the table");
+    outside.focus();
+    rerender(page("s2"));
+    expect(outside).toHaveFocus();
+  });
+});
+
+describe("SessionDrawer — opening a call keeps keyboard focus in the drawer", () => {
+  beforeEach(() => {
+    mockEventsOverride = eventsWithContent;
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it("a call opened from the Prompts list takes focus to its Back button", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    const row = screen.getByTestId("prompts-row-e3");
+    row.focus();
+    fireEvent.click(row);
+    expect(screen.getByRole("button", { name: "← Back to event list" })).toHaveFocus();
+  });
+
+  it("a call opened with the Timeline's View Prompts → does too", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("event-row")[0]!);
+    const open = screen.getByText("View Prompts →");
+    open.focus();
+    fireEvent.click(open);
+    expect(screen.getByRole("button", { name: "← Back to event list" })).toHaveFocus();
+  });
+
+  it("returning to the Prompts tab with a call open leaves focus on the tab", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    fireEvent.click(screen.getByTestId("prompts-row-e3"));
+    fireEvent.click(screen.getByText("Timeline"));
+    const tab = screen.getByTestId("drawer-tab-prompts");
+    tab.focus();
+    fireEvent.click(tab);
+    expect(screen.getByRole("button", { name: "← Back to event list" })).toBeInTheDocument();
+    expect(tab).toHaveFocus();
   });
 });
 

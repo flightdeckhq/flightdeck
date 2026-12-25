@@ -10,6 +10,7 @@
 //   * one the server refuses as invalid is not retried, and a tool use no
 //     hook reported is never rebuilt;
 //   * a subagent's owed tool event is sent before the child's end.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -7,7 +7,9 @@ no host (a lookup for binding), exactly ``localhost`` (the resolver
 answers it from the hosts file; a name under it reaches a name server on
 plain glibc), or an address literal (returned without asking anyone); a
 reverse lookup only of a loopback address or ``localhost``; a connection
-or a datagram only to a loopback address.
+or a datagram only to a loopback address, and no connection to Flightdeck's
+own port: the sensor's default server is ``localhost:4000``, where the
+developer's Flightdeck listens, and it accepts the default token.
 
 They are enforced where a name can be resolved through Python's
 ``socket`` module:
@@ -21,7 +23,10 @@ They are enforced where a name can be resolved through Python's
   event is raised;
 - an audit hook for the resolver functions reached through a reference
   taken before the replacement (``from socket import getaddrinfo``),
-  which raises before the lookup is made.
+  which raises before the lookup is made;
+- an audit hook for connections to Flightdeck's port
+  (``flightdeck_port_hook``), which stays on between tests and while the
+  process exits, when a session a test left open is ended.
 
 A refusal raises what the real call raises when it fails the same way
 (``gaierror`` for a forward lookup or ``getnameinfo``, ``herror`` for
@@ -58,6 +63,10 @@ CHILD_LOG_ENV = "SENSOR_TESTS_NETWORK_LOG"
 # call would make), and traffic to an address off the machine.
 LOOKUP = "lookup"
 TRAFFIC = "traffic"
+
+# The port of the sensor's default server (``config.DEFAULT_SERVER``, which
+# this module cannot import; test_developer_environment.py compares them).
+FLIGHTDECK_PORT = 4000
 
 _INET_FAMILIES = (socket.AF_INET, socket.AF_INET6)
 # gethostbyaddr's h_errno for a name that does not exist.
@@ -243,6 +252,28 @@ def audit_hook(
     return _hook
 
 
+def flightdeck_port_hook(
+    record: Recorder | None = None,
+) -> Callable[[str, tuple[Any, ...]], None]:
+    """An audit hook refusing every connection to ``FLIGHTDECK_PORT`` as a
+    machine with nothing listening there refuses it, so the sensor fails
+    open. (``connect_ex`` raises too: a hook cannot make it return.)"""
+
+    def _hook(event: str, args: tuple[Any, ...]) -> None:
+        if event != "socket.connect":
+            return
+        address = args[1]
+        if isinstance(address, tuple) and len(address) > 1 and address[1] == FLIGHTDECK_PORT:
+            if record is not None:
+                record(TRAFFIC, address[0])
+            raise ConnectionRefusedError(
+                errno.ECONNREFUSED,
+                f"unit tests may not connect to Flightdeck's port: {address!r}",
+            )
+
+    return _hook
+
+
 def _log_to(path: str) -> Recorder:
     def _record(kind: str, host: object) -> None:
         with open(path, "a", encoding="utf-8") as log:
@@ -263,3 +294,4 @@ def install_in_child(record: Recorder | None = None) -> None:
     for owner, name, replacement in replacements(record):
         setattr(owner, name, replacement)
     sys.addaudithook(audit_hook(record))
+    sys.addaudithook(flightdeck_port_hook(record))

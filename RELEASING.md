@@ -70,8 +70,27 @@ and the commented default in `docker/.env.example`, and the two services'
 Swagger version. CI fails if any of them
 differs from `VERSION` (`make version-check`).
 
-`main` is protected, so a release is two steps: the version bump goes
-through a pull request, and only the tag is pushed directly.
+`main` is protected, so a release is two steps after the price refresh
+(step 0): the version bump goes through a pull request, and only the tag
+is pushed directly.
+
+### 0. Refresh the model prices
+
+Required for every release: the binary prices calls from a catalogue
+built into it, so a model that is missing at release time shows no
+estimated cost, and cannot be a token policy's `degrade_to`, until the
+next release.
+
+```bash
+make pricing-refresh
+(cd api && go test ./internal/store/ -run 'Catalogue|PricingYaml' -count=1)
+```
+
+Review the diff and merge it to `main` as its own PR, `pricing: refresh
+catalogue` (CONTRIBUTING.md, "Refreshing the catalogue", says what to
+look for). `refreshed` at the top of
+`api/internal/store/pricing_catalogue.json` is the date of the last
+refresh; it should be within a few days of the release.
 
 ### 1. Open the release PR
 

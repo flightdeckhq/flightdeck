@@ -5,8 +5,11 @@
 # have no Claude Code. Copy it onto PATH as `claude`.
 #
 # It answers the commands the Claude Code connector runs, with the
-# output shapes Claude Code 2.1.325 prints, and nothing else (any other
-# command exits 64). It keeps the plugin's state as files in
+# output Claude Code 2.1.358 prints, and nothing else (any other command
+# exits 64): scripts/record-claude-plugin-cli.sh records it from a real
+# one. Two answers are shorter than the real ones: the plugin list holds
+# one of the built-in plugins, and the options' schema has no
+# descriptions. It keeps the plugin's state as files in
 # $FAKE_CLAUDE_STATE, which a test may also create beforehand:
 #   marketplace   the flightdeck-plugins marketplace is declared; the file
 #                 may hold its source as JSON members, for example
@@ -31,9 +34,10 @@
 # Faults, as comma-separated step names (version, configure-help,
 # marketplace-add-help, list, marketplace-list, marketplace-add, install,
 # enable, configure-read, configure, uninstall):
-#   FAKE_CLAUDE_FAIL   those steps fail as Claude Code fails: a --json
-#                      result line with outcome "failed", a line on
-#                      stderr, exit status 1
+#   FAKE_CLAUDE_FAIL   those steps fail as Claude Code fails: exit status
+#                      1, the reason on stderr and, for marketplace-add,
+#                      install and uninstall, a result line on stdout with
+#                      outcome "failed"
 #   FAKE_CLAUDE_HANG   those steps never answer (they sleep
 #                      FAKE_CLAUDE_HANG_SECS, default 600)
 #   FAKE_CLAUDE_HANG_CHILD  those steps start a child that keeps the
@@ -74,12 +78,38 @@ if listed "${FAKE_CLAUDE_HANG_CHILD:-}"; then
   echo "$!" >"$state/child.pid"
   wait
 fi
+# fail MESSAGE CODE: the step's failure as Claude Code reports it; CODE is
+# the result line's failureCode.
 fail() {
-  printf '{"command":"%s","outcome":"failed","plugin":"%s","message":"%s"}\n' "$step" "$plugin" "$1"
-  printf 'x Failed: %s\n' "$1" >&2
+  escaped="$(printf '%s' "$1" | sed 's/"/\\"/g')"
+  what="$step plugin \"$plugin\""
+  case "$step" in
+    marketplace-add)
+      what="add marketplace"
+      printf '{"command":"%s","outcome":"failed","message":"%s","failureCode":"%s"}\n' "$step" "$escaped" "$2"
+      ;;
+    install | uninstall)
+      printf '{"command":"%s","outcome":"failed","plugin":"%s","scope":"user","message":"%s","failureCode":"%s"}\n' "$step" "$plugin" "$escaped" "$2"
+      ;;
+    enable) ;;
+    *) printf '%s\n' "$1" >&2; exit 1 ;;
+  esac
+  printf '✘ Failed to %s: %s\n' "$what" "$1" >&2
   exit 1
 }
-if listed "${FAKE_CLAUDE_FAIL:-}"; then fail "simulated $step failure"; fi
+if listed "${FAKE_CLAUDE_FAIL:-}"; then fail "simulated $step failure" simulated; fi
+
+# json_list WORD...: a JSON array of the words as Claude Code prints one in
+# an object's member.
+json_list() {
+  if [ $# -eq 0 ]; then printf '[]'; return; fi
+  printf '[\n    "%s"' "$1"
+  shift
+  for word in "$@"; do printf ',\n    "%s"' "$word"; done
+  printf '\n  ]'
+}
+
+not_installed="No installed plugin has the id \"$plugin\". Use its full id (name@marketplace), as \`claude plugin list\` shows it."
 
 json_value() { sed -n "s/.*\"$1\" *: *\"\\([^\"]*\\)\".*/\\1/p"; }
 
@@ -97,7 +127,7 @@ case "$step" in
     if [ -n "$old" ]; then
       echo "${FAKE_CLAUDE_VERSION:-2.1.283 (Claude Code)}"
     else
-      echo "${FAKE_CLAUDE_VERSION:-2.1.325 (Claude Code)}"
+      echo "${FAKE_CLAUDE_VERSION:-2.1.358 (Claude Code)}"
     fi
     ;;
   configure-help)
@@ -165,21 +195,45 @@ HELP
 HELP
     ;;
   list)
-    other='{"id":"other@elsewhere","version":"1.0.0","scope":"user","enabled":true,"projectEnabled":false,"hasUserConfig":false}'
+    printf '[\n'
     if [ -e "$state/installed" ]; then
       enabled=true
       [ ! -e "$state/disabled" ] || enabled=false
-      printf '[\n  %s,\n  {"id":"%s","version":"0.9.0","scope":"user","enabled":%s,"installPath":"%s/cache","projectEnabled":false,"hasUserConfig":true}\n]\n' \
-        "$other" "$plugin" "$enabled" "$state"
-    else
-      printf '[\n  %s\n]\n' "$other"
+      cat <<JSON
+  {
+    "id": "$plugin",
+    "version": "0.9.0",
+    "scope": "user",
+    "enabled": $enabled,
+    "installPath": "$state/cache",
+    "installedAt": "2026-12-24T10:00:00.000Z",
+    "lastUpdated": "2026-12-24T10:00:00.000Z",
+    "projectEnabled": false,
+    "hasUserConfig": true
+  },
+JSON
     fi
+    cat <<'JSON'
+  {
+    "id": "cc-plugin-agents-md@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "hasUserConfig": true,
+    "displayName": "AGENTS.md",
+    "summary": "AGENTS.md as project instructions",
+    "category": "model-input",
+    "defaultEnabled": true
+  }
+]
+JSON
     ;;
   marketplace-list)
     if [ -e "$state/marketplace" ]; then
       source_members="$(cat "$state/marketplace")"
-      [ -n "$source_members" ] || source_members='"source":"github","repo":"flightdeckhq/flightdeck"'
-      printf '[\n  {"name":"flightdeck-plugins",%s,"installLocation":"%s/marketplace"}\n]\n' "$source_members" "$state"
+      [ -n "$source_members" ] || source_members='"source": "github",
+    "repo": "flightdeckhq/flightdeck"'
+      printf '[\n  {\n    "name": "flightdeck-plugins",\n    %s,\n    "installLocation": "%s/marketplace"\n  }\n]\n' "$source_members" "$state"
     else
       printf '[]\n'
     fi
@@ -187,57 +241,102 @@ HELP
   marketplace-add)
     [ -z "$old" ] || refuse "option '--json'"
     : >"$state/marketplace"
-    printf '{"command":"marketplace-add","outcome":"ok","marketplace":"flightdeck-plugins","message":"Cloning...\\nSuccessfully added marketplace: flightdeck-plugins (declared in user settings)"}\n'
+    printf '%s\n' '{"command":"marketplace-add","outcome":"ok","marketplace":"flightdeck-plugins","message":"Cloning via SSH: git@github.com:flightdeckhq/flightdeck.git\nRefreshing marketplace cache (timeout: 120s)…\nCloning repository (timeout: 120s): git@github.com:flightdeckhq/flightdeck.git\nClone complete, validating marketplace…\nCleaning up old marketplace cache…\nSuccessfully added marketplace: flightdeck-plugins (declared in user settings)"}'
     ;;
   install)
-    [ -e "$state/marketplace" ] || fail "Plugin \\\"flightdeck\\\" not found in marketplace \\\"flightdeck-plugins\\\""
+    [ -e "$state/marketplace" ] || fail "Plugin \"flightdeck\" not found in marketplace \"flightdeck-plugins\". No marketplace by that name has been added. Check the name. If it's right, ask whoever shared the plugin for the marketplace's source (a GitHub repository, git URL, or path), run \`claude plugin marketplace add <source>\`, then run the install again." not_found
     : >"$state/installed"
     rm -f "$state/disabled"
-    printf '{"command":"install","outcome":"ok","plugin":"%s","pluginId":"%s","scope":"user","message":"Successfully installed plugin: %s (scope: user)","unsetOptionCount":3}\n' \
-      "$plugin" "$plugin" "$plugin"
+    printf '{"command":"install","outcome":"ok","plugin":"%s","pluginId":"%s","scope":"user","message":"Successfully installed plugin: %s (scope: user)\\n3 userConfig options not yet set — run /plugin configure %s in Claude Code, or pass --config KEY=VALUE.","unsetOptionCount":3}\n' \
+      "$plugin" "$plugin" "$plugin" "$plugin"
     ;;
   enable)
-    [ -e "$state/installed" ] || fail "Plugin \\\"$plugin\\\" is not installed"
-    [ -e "$state/disabled" ] || fail "Plugin \\\"$plugin\\\" is already enabled"
+    # Claude Code turns on a plugin that is not installed without a word.
+    if [ -e "$state/installed" ] && [ ! -e "$state/disabled" ]; then
+      fail "Plugin \"$plugin\" is already enabled" already_enabled
+    fi
     rm -f "$state/disabled"
-    echo "Successfully enabled plugin: flightdeck (scope: user)"
+    echo "✔ Successfully enabled plugin: flightdeck (scope: user)"
     ;;
   configure-read)
     [ -z "$old" ] || refuse "command 'configure'"
-    [ -e "$state/installed" ] || { echo "No installed plugin has the id \"$plugin\"." >&2; exit 1; }
+    [ -e "$state/installed" ] || { printf '%s\n' "$not_installed" >&2; exit 1; }
     server=""
     [ ! -e "$state/server" ] || server="$(cat "$state/server")"
-    configured=""
-    [ -z "$server" ] || configured='"server"'
-    if [ -e "$state/token" ]; then configured="${configured:+$configured,}\"token\""; fi
-    printf '{\n  "pluginId": "%s",\n  "inputs": {"server": "%s", "token": "", "enforcement": "false"},\n  "configured": [%s]\n}\n' \
-      "$plugin" "$server" "$configured"
+    set --
+    [ -z "$server" ] || set -- "$@" server
+    [ ! -e "$state/token" ] || set -- "$@" token
+    configured="$(json_list "$@")"
+    set --
+    [ -n "$server" ] || set -- "$@" server
+    [ -e "$state/token" ] || set -- "$@" token
+    unconfigured="$(json_list "$@" enforcement)"
+    cat <<JSON
+{
+  "pluginId": "$plugin",
+  "displayName": "flightdeck",
+  "schema": {
+    "server": {
+      "type": "string",
+      "title": "Flightdeck server"
+    },
+    "token": {
+      "type": "string",
+      "title": "Flightdeck token",
+      "sensitive": true
+    },
+    "enforcement": {
+      "type": "boolean",
+      "title": "Enforcement"
+    }
+  },
+  "inputs": {
+    "server": "$server",
+    "token": "",
+    "enforcement": "false"
+  },
+  "choices": {
+    "enforcement": [
+      "true",
+      "false"
+    ]
+  },
+  "configured": $configured,
+  "unconfigured": $unconfigured
+}
+JSON
     ;;
   configure)
     # Refused before stdin is read, as the parser refuses it.
     [ -z "$old" ] || refuse "command 'configure'"
-    [ -e "$state/installed" ] || { echo "No installed plugin has the id \"$plugin\"." >&2; exit 1; }
+    [ -e "$state/installed" ] || { printf '%s\n' "$not_installed" >&2; exit 1; }
     body="$(cat)"
     printf 'stdin: %s\n' "$body" >>"$log"
-    saved=""
+    # The words of the result's "saved" list, as this script's arguments.
+    set --
     # The server option is saved when the object has a server member, as
     # json_value's pattern reads one (an empty value is saved empty):
     # Claude Code parses the object and saves the options it names, so
     # the word "server" as another member's value is not that option.
     if printf '%s' "$body" | grep -q '"server" *: *"'; then
       printf '%s' "$body" | json_value server >"$state/server"
-      saved='"server"'
+      set -- "$@" server
     fi
     token="$(printf '%s' "$body" | json_value token)"
     # Claude Code keeps a saved token when it is given an empty one.
     if [ -n "$token" ]; then
       printf '%s' "$token" >"$state/token"
-      saved="${saved:+$saved,}\"token\""
+      set -- "$@" token
     fi
-    printf '{\n  "pluginId": "%s",\n  "saved": [%s]\n}\n' "$plugin" "$saved"
+    saved="$(json_list "$@")"
+    set --
+    [ -s "$state/server" ] || set -- "$@" server
+    [ -e "$state/token" ] || set -- "$@" token
+    printf '{\n  "pluginId": "%s",\n  "displayName": "flightdeck",\n  "saved": %s,\n  "unconfigured": %s\n}\n' \
+      "$plugin" "$saved" "$(json_list "$@" enforcement)"
     ;;
   uninstall)
-    [ -e "$state/installed" ] || fail "Plugin \\\"$plugin\\\" not found in installed plugins"
+    [ -e "$state/installed" ] || fail "Plugin \"$plugin\" not found in installed plugins" not_installed
     rm -f "$state/installed" "$state/disabled" "$state/server" "$state/token"
     printf '{"command":"uninstall","outcome":"ok","plugin":"%s","pluginId":"%s","scope":"user","keptData":false,"message":"Successfully uninstalled plugin: flightdeck (scope: user)"}\n' \
       "$plugin" "$plugin"

@@ -6,6 +6,7 @@
 // next regular hook sends the events the directive owes.
 
 import { boundedToken } from "../core/config.mjs";
+import { eventsForDirective as eventsInWords, stopCause } from "../core/directives.mjs";
 import { postEvent, postHeartbeat } from "../core/poster.mjs";
 import { clearControlState, readControlState, updateControlState } from "../core/state.mjs";
 
@@ -34,12 +35,26 @@ function directiveText(value) {
 }
 
 const STOP_ACTIONS = new Set(["shutdown", "shutdown_flavor"]);
-const BUDGET_EXCEEDED = "token_budget_exceeded";
+
+/**
+ * What the directive events say about Claude Code (core/directives.mjs).
+ * ``after_stop`` is absent: Claude Code's refusal is stopMessage, below.
+ */
+export const CLAUDE_CODE_WORDS = {
+  name: "Claude Code",
+  integration: "Claude Code plugin",
+  stop_effect: "Flightdeck's gate denies the session's further tool calls and prompts",
+  warn_outcome: "the user was told",
+  degrade: {
+    outcome: "advisory, since a hook cannot change Claude Code's model: the user was asked to switch",
+    result: "advisory: Claude Code's model cannot be changed from a hook",
+    advisory: true,
+  },
+};
 
 /** The text a stopped session's gates show. */
 export function stopMessage(reason) {
-  const why = reason === BUDGET_EXCEEDED ? "this session reached its token budget" : "an operator stopped this session";
-  return `Stopped by Flightdeck: ${why}.`;
+  return `Stopped by Flightdeck: ${stopCause(reason)}.`;
 }
 
 function noticeFor(directive) {
@@ -85,90 +100,9 @@ export function recordDirective(enforcement, sessionId, directive) {
   });
 }
 
-function policyDecision(decision, reason) {
-  return { policy_id: "server", scope: "server", decision, reason };
-}
-
-function event(basePayload, fields) {
-  return {
-    ...basePayload,
-    tool_name: null,
-    tool_input: null,
-    is_subagent_call: false,
-    latency_ms: null,
-    has_content: false,
-    content: null,
-    timestamp: new Date().toISOString(),
-    ...fields,
-  };
-}
-
-/** The events a recorded directive owes, in the order the sensor sends them. */
+/** The events a recorded directive owes for a Claude Code session, in the order they are sent. */
 export function eventsForDirective(directive, basePayload) {
-  const ack = (result) =>
-    event(basePayload, {
-      event_type: "directive_result",
-      directive_name: directive.action,
-      directive_action: directive.action,
-      directive_status: "acknowledged",
-      result,
-    });
-  switch (directive.action) {
-    case "shutdown":
-    case "shutdown_flavor": {
-      const out = [ack({ message: "Claude Code session stopped", reason: directive.reason || "directive received" })];
-      if (directive.reason === BUDGET_EXCEEDED) {
-        out.push(
-          event(basePayload, {
-            event_type: "policy_block",
-            source: "server",
-            reason: directive.reason,
-            policy_decision: policyDecision(
-              "block",
-              "Token budget exceeded (server policy); Flightdeck's gate denies the session's further tool calls and prompts",
-            ),
-          }),
-        );
-      }
-      out.push(event(basePayload, { event_type: "session_end", close_reason: "directive_shutdown" }));
-      return out;
-    }
-    case "warn":
-      return [
-        event(basePayload, {
-          event_type: "policy_warn",
-          source: "server",
-          reason: directive.reason,
-          policy_decision: policyDecision("warn", "Token usage crossed the warn threshold (server policy); the user was told"),
-        }),
-      ];
-    case "degrade":
-      return [
-        event(basePayload, {
-          event_type: "policy_degrade",
-          source: "server",
-          from_model: basePayload.model ?? null,
-          to_model: directive.degrade_to,
-          policy_decision: policyDecision(
-            "degrade",
-            "Token usage crossed the degrade threshold (server policy); advisory, since a hook cannot change Claude Code's model: the user was asked to switch",
-          ),
-        }),
-        ack({ message: "advisory: Claude Code's model cannot be changed from a hook", advisory: true, to_model: directive.degrade_to }),
-      ];
-    case "custom":
-      return [
-        event(basePayload, {
-          event_type: "directive_result",
-          directive_name: "custom",
-          directive_action: "custom",
-          directive_status: "error",
-          error: "custom directives are not supported by the Claude Code plugin",
-        }),
-      ];
-    default:
-      return [];
-  }
+  return eventsInWords(directive, basePayload, CLAUDE_CODE_WORDS);
 }
 
 /**

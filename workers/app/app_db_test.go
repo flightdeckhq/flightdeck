@@ -2,12 +2,16 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/flightdeckhq/flightdeck/storage/storagetest"
+	"github.com/flightdeckhq/flightdeck/workers/internal/writer"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
@@ -140,6 +144,76 @@ func TestMigrate_AppliesTheEmbeddedSetOfTheURLsBackend(t *testing.T) {
 		}
 		if after := schemaVersion(t, db.URL()); after != before {
 			t.Fatalf("version moved from %d to %d on a current database", before, after)
+		}
+	})
+}
+
+// pollInterval is the pause between two reads of a row a test waits for.
+const pollInterval = 20 * time.Millisecond
+
+// Config.OTLPContentOff reaches the processor Run builds: a session that
+// was queued with capture on before the workers started is stored with
+// capture off, and with capture on when the setting is not off.
+func TestRun_OTLPContentOffAppliesToQueuedEvents(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		for _, off := range []bool{true, false} {
+			nc := embeddedNATS(t)
+			js, err := nc.JetStream()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := js.AddStream(&nats.StreamConfig{Name: "FLIGHTDECK", Subjects: []string{"events.>"}}); err != nil {
+				t.Fatal(err)
+			}
+			sessionID, agentID := writer.NewUUID(), writer.NewUUID()
+			t.Cleanup(func() {
+				for _, q := range []string{
+					`DELETE FROM events WHERE session_id = $1`,
+					`DELETE FROM sessions WHERE session_id = $1`,
+				} {
+					_, _ = db.ExecContext(context.Background(), q, sessionID)
+				}
+				_, _ = db.ExecContext(context.Background(), `DELETE FROM agents WHERE agent_id = $1`, agentID)
+			})
+			start, err := json.Marshal(map[string]any{
+				"id": writer.NewUUID(), "session_id": sessionID, "event_type": "session_start",
+				"agent_id": agentID, "agent_type": "coding", "client_type": "claude_code",
+				"agent_name": "queued", "user": "test", "hostname": "test-host", "flavor": "queued",
+				"timestamp": time.Now().UTC().Format(time.RFC3339), "capture_prompts": true,
+				"context": map[string]any{"telemetry": "otlp"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := js.Publish("events.session_start", start); err != nil {
+				t.Fatal(err)
+			}
+			cfg := testConfig()
+			cfg.OTLPContentOff = off
+			bus := storage.NewBus(db)
+			t.Cleanup(func() { _ = bus.Close() })
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- Run(ctx, cfg, Deps{DB: db, Bus: bus, NATS: nc}) }()
+			var capture bool
+			for deadline := time.Now().Add(runTimeout); ; {
+				err = db.Reader().QueryRowContext(ctx,
+					`SELECT capture_prompts FROM sessions WHERE session_id = $1`, sessionID).Scan(&capture)
+				if !errors.Is(err, sql.ErrNoRows) || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(pollInterval)
+			}
+			cancel()
+			if runErr := <-done; runErr != nil {
+				t.Errorf("off=%v: Run returned %v", off, runErr)
+			}
+			if err != nil {
+				t.Fatalf("off=%v: the queued session was not stored: %v", off, err)
+			}
+			if capture == off {
+				t.Errorf("off=%v: the queued session was stored with capture_prompts=%v", off, capture)
+			}
 		}
 	})
 }

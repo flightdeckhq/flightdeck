@@ -90,7 +90,9 @@ const (
 
 	// SweepContentInterval is how often the staged-content backstop
 	// sweep runs. The backstop age is a day, so a minute of slack is
-	// noise; frequent runs keep each one's batch small.
+	// noise; frequent runs keep each one's batch small. On a server that
+	// keeps no OTLP content it bounds how long content that another
+	// replica, not yet restarted, still stages can wait.
 	SweepContentInterval = time.Minute
 
 	// SweepTracesInterval is how often expired traces are deleted. The
@@ -135,6 +137,8 @@ type Assembler struct {
 	// owner ids are unique per claim, never reused across claims.
 	ownerBase string
 	claims    atomic.Uint64
+	// contentOff publishes no content of any trace (WithContentOff).
+	contentOff bool
 	// failures counts each trace's consecutive load or publish failures
 	// in this process, for the retry delay. Tick runs on one goroutine at
 	// a time (Run's), so it needs no lock.
@@ -175,6 +179,12 @@ func WithPublishSlice(n int) Option {
 	}
 }
 
+// WithContentOff publishes no content of any trace, whatever posture it
+// was staged with, and sweeps staged content when Run starts. The store
+// decides the age the sweep deletes at: give it
+// otlpstage.WithContentBackstop(0), so that no staged content is kept.
+func WithContentOff() Option { return func(a *Assembler) { a.contentOff = true } }
+
 // New returns an assembler over store and publisher.
 func New(store Store, publisher Publisher, opts ...Option) *Assembler {
 	a := &Assembler{
@@ -204,9 +214,10 @@ func (a *Assembler) nextOwner() string {
 }
 
 // Run claims and assembles due traces every interval, and runs the
-// sweeps on their schedules, until ctx is cancelled. It then stops
-// claiming, lets the assembly in progress finish the chunk it is
-// publishing and release its lease, and returns.
+// sweeps on their schedules, until ctx is cancelled. With content off it
+// first deletes the content staged before the start. Once ctx is
+// cancelled it stops claiming, lets the assembly in progress finish the
+// chunk it is publishing and release its lease, and returns.
 func (a *Assembler) Run(ctx context.Context) {
 	claim := time.NewTicker(a.interval)
 	defer claim.Stop()
@@ -215,6 +226,9 @@ func (a *Assembler) Run(ctx context.Context) {
 	traces := time.NewTicker(SweepTracesInterval)
 	defer traces.Stop()
 	slog.Info("genai assembler running", "owner", a.ownerBase, "interval", a.interval.String())
+	if a.contentOff {
+		a.sweepContent(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -379,6 +393,11 @@ func (a *Assembler) assemble(ctx context.Context, b *batch, tr otlpstage.Trace) 
 		a.release(ctx, owner, tr.Key, tr.Gen, a.now().Add(retry))
 		out.Deferred = true
 		return out
+	}
+	if a.contentOff {
+		// Before anything reads the posture: the mapping stamps it on
+		// every session_start.
+		lt.Capture = false
 	}
 	now := a.now()
 	reason, ready, wait := Completeness(tr, lt, now)

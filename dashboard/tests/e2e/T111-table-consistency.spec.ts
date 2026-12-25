@@ -98,7 +98,7 @@ test.describe("T111 — Agents + Events tables share the primitive signature", (
   }) => {
     await page.goto("/agents");
     await expect(page.getByTestId("agent-table")).toBeVisible();
-    const row = page.locator('[data-testid^="agent-row-"]').first();
+    const row = page.locator('[data-testid^="agent-row-"][data-agent-id]').first();
     await expect(row).toBeVisible();
     await expectClasses(row, INTERACTIVE_ROW_CLASSES);
   });

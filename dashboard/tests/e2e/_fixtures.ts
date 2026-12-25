@@ -761,6 +761,14 @@ const PRIVATE_HOST = PRIVATE_FIXTURE_HOSTS.privateAgent;
  *  LLM call on it carries no marker text. */
 const PRIVATE_MODEL = "claude-sonnet-4-5";
 
+/** ``startPrivateAgent`` fields for a sensor run: one that takes
+ *  directives, so its drawer has the Stop Agent button. */
+export const PRIVATE_SENSOR_RUN = {
+  client_type: "flightdeck_sensor",
+  framework: null,
+  agent_type: "production",
+} as const;
+
 /** An agent of one spec run's own, made through ingestion: no other
  *  spec, no seed and no keep-alive posts to its runs, so what its lanes
  *  draw is only what the spec posts. */
@@ -843,6 +851,12 @@ async function privateSession(
   return { state: body.session.state, events: body.events };
 }
 
+/** The run drawer's panel of ``sessionId``: the previous run's may still
+ *  be sliding out beside it. */
+export function runDrawerOf(page: Page, sessionId: string): Locator {
+  return page.locator(`[data-testid="session-drawer"][data-session-id="${sessionId}"]`);
+}
+
 /**
  * An agent of this spec run's own, named ``e2e-test-<label>-<id>``, with
  * ``runs`` run ids, nothing posted yet. The spec keeps it before
@@ -884,19 +898,23 @@ export function createPrivateSubAgent(
  * Start every run of ``agent`` with a ``session_start`` dated
  * ``startedAgoMs`` before now, and wait until each is stored and active.
  * The date places the start's circle on the lanes; the worker dates the
- * run itself when it takes the event. End it with ``endPrivateAgent``.
+ * run itself when it takes the event. ``fields`` go over the event's own
+ * (another client's identity). End it with ``endPrivateAgent``.
  */
 export async function startPrivateAgent(
   page: Page,
   agent: PrivateAgent,
-  { startedAgoMs = 0 }: { startedAgoMs?: number } = {},
+  { startedAgoMs = 0, fields = {} }: { startedAgoMs?: number; fields?: Record<string, unknown> } = {},
 ): Promise<void> {
   const at = new Date(Date.now() - startedAgoMs);
   for (const [i, sessionId] of agent.sessionIds.entries()) {
     const parent = agent.parentSessionIds?.[i];
     await postPrivateEvent(
       page,
-      privateEvent(agent, sessionId, "session_start", at, parent ? { parent_session_id: parent } : {}),
+      privateEvent(agent, sessionId, "session_start", at, {
+        ...fields,
+        ...(parent ? { parent_session_id: parent } : {}),
+      }),
     );
   }
   for (const sessionId of agent.sessionIds) {

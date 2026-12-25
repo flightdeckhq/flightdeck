@@ -394,6 +394,26 @@ func (w *Writer) SessionCapturePosture(ctx context.Context, sessionID string) (k
 	return true, *posture, nil
 }
 
+// SessionTelemetry reads context.telemetry of the session's row: how the
+// session was reported ("otlp", "otlp+hooks"), empty when its context
+// does not say. known is false when the row does not exist or has no
+// capture posture, so its session_start, which brings the context, has
+// not been processed yet.
+func (w *Writer) SessionTelemetry(ctx context.Context, sessionID string) (telemetry string, known bool, err error) {
+	err = w.db.Reader().QueryRowContext(ctx,
+		`SELECT COALESCE(`+w.db.Dialect.JSONText("context", "telemetry")+`, ''), capture_prompts IS NOT NULL
+		FROM sessions WHERE session_id = $1`,
+		canonicalUUID(sessionID),
+	).Scan(&telemetry, &known)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read telemetry of %s: %w", sessionID, err)
+	}
+	return telemetry, known, nil
+}
+
 // UpgradeSessionContext fills in the sessions.context column on a row
 // whose context is either NULL (lazy-create) or the empty JSON
 // object “{}“. Once the column holds real data, the stored value is
@@ -421,7 +441,8 @@ func (w *Writer) SessionCapturePosture(ctx context.Context, sessionID string) (k
 // any non-closed state (active, idle, stale->active, lost->active,
 // or lazy-created). Closed rows are skipped one level up -- a user
 // explicitly ended the session and we do not rewrite their context
-// retroactively.
+// retroactively. The sessions of a client with two sources go through
+// MergeSessionContext instead.
 func (w *Writer) UpgradeSessionContext(ctx context.Context, sessionID string, contextJSON []byte) error {
 	if len(contextJSON) == 0 {
 		return nil
@@ -1409,6 +1430,7 @@ type queries struct {
 	bumpAgentSessionCount string
 	markStale             string
 	markLost              string
+	callTiming            string
 
 	// Per-backend statements (queries_postgres.go, queries_sqlite.go).
 	upsertSessionClaim    string
@@ -1513,6 +1535,7 @@ func newQueries(db *storage.DB) queries {
 	q.bumpAgentSessionCount = render(bumpAgentSessionCountSQL)
 	q.markStale = render(markStaleSQL)
 	q.markLost = render(markLostSQL)
+	q.callTiming = fmt.Sprintf(callTimingSQL, d.JSONText("payload", "close_reason"))
 	q.upsertSessionClaim = render(q.upsertSessionClaim)
 	q.upsertSessionRefresh = render(q.upsertSessionRefresh)
 	q.bumpParent = render(q.bumpParent)

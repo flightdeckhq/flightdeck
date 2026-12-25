@@ -386,6 +386,10 @@ export interface EventPayloadFields {
   // Operator-actionable enrichment.
   policy_decision?: PolicyDecisionBlock;
   originating_event_id?: string;
+  /** The turn of the run the event belongs to, an opaque id shared with
+   * the events of the sub-agents that turn started. Absent on events of a
+   * client that does not report turns. */
+  turn_id?: string;
   originating_call_context?: OriginatingCallContext;
 
   // Session lifecycle + MCP server attach enrichment.

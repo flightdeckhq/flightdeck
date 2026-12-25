@@ -5,6 +5,9 @@ python3 -m unittest scripts/test_pricing_refresh.py
 
 from __future__ import annotations
 
+import contextlib
+import datetime
+import io
 import json
 import sys
 import tempfile
@@ -75,6 +78,88 @@ class PruneTest(unittest.TestCase):
             source.write_text(json.dumps({"dall-e-3": SAMPLE["dall-e-3"]}))
             self.assertEqual(pricing_refresh.main([*args, "--min-models", "1"]), 1)
             self.assertEqual(len(json.loads(output.read_text())["models"]), 2, "kept the old file")
+
+    def test_a_model_litellm_drops_is_kept_as_retired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.json"
+            output = Path(tmp) / "catalogue.json"
+            args = ["--source", str(source), "--output", str(output), "--min-models", "1"]
+            today = datetime.date.today().isoformat()
+
+            def entry(rate: float, **extra: str) -> dict[str, object]:
+                return {
+                    "litellm_provider": "openai",
+                    "mode": "chat",
+                    "input_cost_per_token": rate,
+                    "output_cost_per_token": rate,
+                    **extra,
+                }
+
+            def refresh(catalogue: dict[str, object]) -> dict[str, dict[str, object]]:
+                source.write_text(json.dumps(catalogue))
+                self.assertEqual(pricing_refresh.main(args), 0)
+                return json.loads(output.read_text())["models"]
+
+            current = {"current": entry(1e-06)}
+            refresh(
+                {
+                    **current,
+                    "undated": entry(2e-06),
+                    "past": entry(3e-06, deprecation_date="2025-06-06"),
+                    "future": entry(4e-06, deprecation_date="2999-01-01"),
+                }
+            )
+            dropped = refresh(current)
+            self.assertEqual(sorted(dropped), ["current", "future", "past", "undated"])
+            self.assertNotIn("retired", dropped["current"])
+            self.assertEqual(
+                dropped["undated"], entry(2e-06, deprecation_date=today) | {"retired": True}
+            )
+            self.assertEqual(dropped["past"]["deprecation_date"], "2025-06-06")
+            self.assertEqual(dropped["future"]["deprecation_date"], today)
+            self.assertEqual(refresh(current), dropped, "a second refresh changes nothing")
+
+            relisted = refresh({**current, "undated": entry(5e-06)})
+            self.assertEqual(relisted["undated"], entry(5e-06), "litellm's entry replaces it")
+
+    def test_a_fast_multiplier_litellm_drops_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.json"
+            output = Path(tmp) / "catalogue.json"
+            args = ["--source", str(source), "--output", str(output), "--min-models", "1"]
+
+            def refresh(rate: float, **extra: object) -> tuple[dict[str, object], str]:
+                entry = {
+                    "litellm_provider": "anthropic",
+                    "mode": "chat",
+                    "input_cost_per_token": rate,
+                    **extra,
+                }
+                plain = {**SAMPLE["vertex_ai/claude-sonnet-4-5@20250929"]}
+                source.write_text(json.dumps({"fast-model": entry, "plain-model": plain}))
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    self.assertEqual(pricing_refresh.main(args), 0)
+                models = json.loads(output.read_text())["models"]
+                self.assertNotIn("provider_specific_entry", models["plain-model"])
+                return models["fast-model"], printed.getvalue()
+
+            _, printed = refresh(
+                5e-06, input_cost_per_token_priority=1e-05, provider_specific_entry={"fast": 2}
+            )
+            self.assertNotIn("fast-model", printed)
+
+            kept, printed = refresh(4e-06, provider_specific_entry={"us": 1.1})
+            self.assertEqual(kept["provider_specific_entry"], {"fast": 2})
+            self.assertEqual(kept["input_cost_per_token"], 4e-06, "the other rates are litellm's")
+            self.assertNotIn("input_cost_per_token_priority", kept)
+            self.assertNotIn("retired", kept)
+            self.assertIn("fast-model", printed)
+            self.assertEqual(refresh(4e-06)[0], kept, "a later refresh keeps it too")
+
+            relisted, printed = refresh(4e-06, provider_specific_entry={"fast": 3})
+            self.assertEqual(relisted["provider_specific_entry"], {"fast": 3})
+            self.assertNotIn("fast-model", printed)
 
 
 if __name__ == "__main__":

@@ -105,6 +105,63 @@ func stripExtraContent(extra []byte) []byte {
 	return out
 }
 
+// permissionSignalMetadata are the signal_data keys of a permission
+// signal that say what was asked or refused without quoting the call.
+// Every other key (command, file_path, query, pattern, prompt, and
+// truncated, which names cut ones) comes from the tool's input. The list
+// names what may stay, so a key a newer client adds is withheld from a
+// run with capture off until it is listed here.
+var permissionSignalMetadata = []string{"tool_name", "tool_use_id", "reason", "mcp_server"}
+
+// permissionInputNeedsCaptureCheck reports whether the event is a
+// permission signal whose signal_data holds more than metadata: the tool
+// input the Claude Code plugin adds under its own knob, which is content
+// and is stored only for a run whose capture is on.
+func permissionInputNeedsCaptureCheck(e consumer.EventPayload) bool {
+	if e.EventType != "session_signal" || (e.Signal != "permission_requested" && e.Signal != "permission_denied") {
+		return false
+	}
+	if len(e.SignalData) == 0 {
+		return false
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(e.SignalData, &data); err != nil {
+		// Ingestion admits only an object; anything else came from a
+		// direct publisher and could be text.
+		return true
+	}
+	for key := range data {
+		if !slices.Contains(permissionSignalMetadata, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// permissionMetadataOnly returns a permission signal's signal_data
+// without the tool input: the permissionSignalMetadata keys, their
+// values byte for byte. Returns nil when nothing is left, so the stored
+// payload carries no signal_data.
+func permissionMetadataOnly(signalData json.RawMessage) json.RawMessage {
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(signalData, &data); err != nil {
+		return nil
+	}
+	for key := range data {
+		if !slices.Contains(permissionSignalMetadata, key) {
+			delete(data, key)
+		}
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(data)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 // BuildEventExtra projects per-event-type metadata fields from a NATS
 // payload into the events.payload JSONB column. Returns nil for events
 // that carry no extra metadata to persist (a plain session_start or
@@ -573,9 +630,10 @@ func storeEvent(ctx context.Context, w eventInserter, e consumer.EventPayload, r
 
 // carriesContent reports whether the event holds something the capture
 // gate in Process decides on: prompt content for event_content, the MCP
-// inline content, or a hook-based client's tool error text.
+// inline content, a hook-based client's tool error text, or the tool
+// input in a permission signal.
 func carriesContent(e consumer.EventPayload) bool {
-	return e.HasContent || len(e.Content) > 0 || ToolErrorNeedsCaptureCheck(e)
+	return e.HasContent || len(e.Content) > 0 || ToolErrorNeedsCaptureCheck(e) || permissionInputNeedsCaptureCheck(e)
 }
 
 // awaitCapturePosture decides whether an event carrying content must
@@ -831,17 +889,13 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 			"event_type", logcap.EventType(e.EventType), "raw_timestamp", logcap.Timestamp(e.Timestamp))
 		ts = time.Now().UTC()
 	}
-	extra, extraErr := BuildEventExtra(e)
-	if extraErr != nil {
-		// Non-fatal: log and proceed without payload metadata.
-		slog.Warn("build event extra error", "err", logcap.Err(extraErr), "event_type", logcap.EventType(e.EventType))
-	}
 	// Server-authoritative capture gate. Prompt/MCP content may be
 	// persisted only when the session's stored capture posture permits
 	// it -- never on the per-event HasContent flag, which an attacker
 	// on the message bus can forge. This covers BOTH content sinks:
-	// the event_content table (below) and the MCP inline projection
-	// that BuildEventExtra places in extra["content"]. Look the flag up
+	// the event_content table (below) and the inline copies
+	// that BuildEventExtra places in the payload (MCP content, tool error
+	// text, a permission signal's tool input). Look the flag up
 	// only for content-bearing events; drop content fail-safe when
 	// capture is off or the session's posture is not yet known.
 	captureOn := true
@@ -851,17 +905,27 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 		} else {
 			captureOn = p.w.SessionCaptureEnabled(ctx, e.SessionID)
 		}
-		if !captureOn {
-			extra = stripExtraContent(extra)
-			// A hook-based client's tool error text is content too (a
-			// command's stderr, an Edit failure quoting its
-			// old_string); the Claude Code plugin withholds it when its
-			// own capture knobs are off, and the stored posture is
-			// enforced here so a forged per-event flag cannot smuggle
-			// it in.
-			if ToolErrorNeedsCaptureCheck(e) {
-				extra = StripToolErrorMessage(extra)
-			}
+	}
+	// The plugin sends a permission signal's tool input under its own
+	// tool-input knob, whatever the run's capture setting: capture off
+	// wins here.
+	if !captureOn && permissionInputNeedsCaptureCheck(e) {
+		e.SignalData = permissionMetadataOnly(e.SignalData)
+	}
+	extra, extraErr := BuildEventExtra(e)
+	if extraErr != nil {
+		// Non-fatal: log and proceed without payload metadata.
+		slog.Warn("build event extra error", "err", logcap.Err(extraErr), "event_type", logcap.EventType(e.EventType))
+	}
+	if !captureOn {
+		extra = stripExtraContent(extra)
+		// A hook-based client's tool error text is content too (a
+		// command's stderr, an Edit failure quoting its old_string); the
+		// Claude Code plugin withholds it when its own capture knobs are
+		// off, and the stored posture is enforced here so a forged
+		// per-event flag cannot smuggle it in.
+		if ToolErrorNeedsCaptureCheck(e) {
+			extra = StripToolErrorMessage(extra)
 		}
 	}
 	// Worker-side enrichment for session_end (policy_actions_summary +

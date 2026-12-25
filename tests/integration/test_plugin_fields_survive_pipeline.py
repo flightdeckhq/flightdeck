@@ -4,8 +4,9 @@ The plugin sends three fields the Python sensor never does:
 ``tool_use_id`` on ``tool_call`` / ``mcp_tool_call``, ``mcp_server`` on
 ``mcp_tool_call`` and ``end_reason`` on ``session_end``. The ingestion
 API type-checks them and the workers service projects them into
-``events.payload``; a plugin tool failure's ``error.message`` is kept
-only when the session's stored capture posture is on.
+``events.payload``; a plugin tool failure's ``error.message`` and the
+tool input in a permission signal are kept only when the session's
+stored capture posture is on.
 
 Wire-seeded, mock-free: the bodies below are shaped as
 ``plugin/hooks/scripts/observe_cli.mjs`` emits them, POSTed through the
@@ -229,3 +230,49 @@ def test_a_malformed_session_signal_is_rejected() -> None:
     with pytest.raises(urllib.error.HTTPError) as err:
         post_event(bad)
     assert err.value.code == 400
+
+
+@pytest.mark.parametrize("signal", ["permission_requested", "permission_denied"])
+@pytest.mark.parametrize("capture_prompts", [True, False])
+def test_permission_signal_input_follows_the_sessions_capture(
+    signal: str, capture_prompts: bool
+) -> None:
+    """The plugin sends a permission signal's tool input under its own
+    tool-input knob; a session whose capture is off stores none of it."""
+    sid = str(uuid.uuid4())
+    flavor = f"test-permission-input-{uuid.uuid4().hex[:6]}"
+    metadata = {
+        "tool_name": "Bash",
+        "tool_use_id": TOOL_USE_ID,
+        "reason": "[Data Exfiltration]",
+    }
+    tool_input = {"command": "cat /srv/private/notes.txt…", "truncated": "command"}
+    post_event(
+        make_event(
+            sid,
+            flavor,
+            "session_start",
+            client_type="claude_code",
+            capture_prompts=capture_prompts,
+        )
+    )
+    post_event(
+        make_event(
+            sid,
+            flavor,
+            "session_signal",
+            client_type="claude_code",
+            signal=signal,
+            signal_data={**metadata, **tool_input},
+        )
+    )
+    wait_until(
+        lambda: session_exists_in_fleet(sid) and get_session_event_count(sid) >= 2,
+        timeout=10,
+        msg=f"signal of session {sid} not stored",
+    )
+    payload = _events_by_type(sid)["session_signal"]["payload"]
+    assert payload["signal"] == signal
+    assert payload["signal_data"] == (
+        {**metadata, **tool_input} if capture_prompts else metadata
+    )

@@ -262,6 +262,20 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A run with capture off stores no tool input from permission
+  prompts.** With `FLIGHTDECK_CAPTURE_PROMPTS=false` the Claude Code
+  plugin still sent the command, file path or search text of a tool call
+  that asked for permission or was refused, and Flightdeck stored it with
+  the signal. The workers now drop it, as they already did for tool
+  calls: capture off wins over `FLIGHTDECK_CAPTURE_TOOL_INPUTS`. Signals
+  stored before the upgrade keep what they hold.
+- **The most specific token policy applies.** Once the workers had read
+  an organization-wide policy, they applied it for up to five minutes to
+  sessions whose flavor, or which themselves, had a policy of their own,
+  so an agent could be stopped below its budget or run past it. Each
+  session now gets its own policy, then its flavor's, then the
+  organization's. A policy created for a running agent takes effect
+  within 30 seconds, an edited or deleted one within five minutes.
 - **A slow dashboard request has the documented 30 seconds.** The
   `flightdeck` binary cut every request to `/api` after 15 seconds and
   answered 503 with an empty body, which is what the Fleet and Analytics

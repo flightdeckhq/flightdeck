@@ -9122,6 +9122,12 @@ cut to a fixed list of keys per signal (`turnSignalKeys`), none for a signal
 not on it; `command`, `query`, `pattern`, `prompt` and `file_path` are on no
 list. `has_content` says whether `GET /v1/events/:id/content` has more.
 
+**Speed.** In the scale check (see Analytics endpoint) the first page takes,
+at 1,000,000 stored events, about 0.08 s on SQLite and 0.06 s on Postgres
+for a run of 5,800 events, and about 0.16 s and 0.15 s for one with 500
+sub-agents. Those answers, 2,000 and about 730 rows, are 1.4 MB and 0.7 MB of
+JSON.
+
 ### Server timeouts
 
 `withRESTTimeout` middleware wraps every REST handler in

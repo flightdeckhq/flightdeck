@@ -389,6 +389,10 @@ func workingCopy(t *testing.T, dir string, b storage.Backend, size scaleSize) (m
 			t.Fatalf("the %s %s fixture ends %v ago, past the %v its analytics windows allow: SCALE_RESEED=1 writes it again",
 				b, size.name, age.Round(time.Hour), maxFixtureAge)
 		}
+		if man.Stats.WideRoot == "" {
+			t.Fatalf("the %s %s fixture was written by an older seeder, without a root of many sub-agents: SCALE_RESEED=1 writes it again",
+				b, size.name)
+		}
 	} else {
 		man = seedFixture(t, dir, b, size, manPath)
 	}

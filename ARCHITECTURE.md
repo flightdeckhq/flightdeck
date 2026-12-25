@@ -626,9 +626,11 @@ flightdeck/
 │       │                       # mcp_identity, mcp_policy, remembered_decisions, opencode_* (the OpenCode plugin)
 │       ├── opencode_home.mjs   # installs the OpenCode plugin in a throwaway data dir for a test
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
+│       ├── opencode_report.mjs # the same to the installed plugin, and what it sent
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
 │       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
-│       │                       # organization's id); 2.1.358 also times the transcript around two hooks
+│       │                       # organization's id); 2.1.358 also times the transcript around two hooks.
+│       │                       # opencode/expected: what the OpenCode plugin sends for each recorded run
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
 │                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run),

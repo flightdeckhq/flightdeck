@@ -127,7 +127,7 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 	}
 
 	if target.Server != "" {
-		if !sameServer(target.Server, f.Server) {
+		if !agentfiles.SameServer(target.Server, f.Server) {
 			// The token and the API's address belong to the server before.
 			f.Server, f.Token, f.API = target.Server, "", ""
 		}
@@ -159,7 +159,7 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 			// replaced its token with the development one.
 			if _, local, err := checkURL(apiVar, f.API); err != nil || !local {
 				return agentfiles.File{}, nil, nil, fmt.Errorf("%w; or set %s to %s/api: the API's address was saved by an earlier connect",
-					needsToken(f.API), apiVar, serverBase(f.Server))
+					needsToken(f.API), apiVar, agentfiles.ServerBase(f.Server))
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/internal/agentfiles"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
 	"github.com/flightdeckhq/flightdeck/internal/health"
 )
@@ -48,7 +49,7 @@ type localServer struct {
 	// port is the port in decimal, 80 when the value names none.
 	port string
 	// path is what follows the address, "" for none, after the one
-	// server address rule (serverBase) dropped a final /ingest.
+	// server address rule (agentfiles.ServerBase) dropped a final /ingest.
 	path string
 }
 
@@ -60,7 +61,7 @@ func parseLocal(server string) (localServer, bool) {
 	if strings.TrimSpace(server) == "" {
 		server = DefaultServer
 	}
-	u, err := url.Parse(serverBase(server))
+	u, err := url.Parse(agentfiles.ServerBase(server))
 	if err != nil || u.Scheme != "http" || u.Opaque != "" {
 		return localServer{}, false
 	}
@@ -275,7 +276,7 @@ func chooseServer(ctx context.Context, c Connector, st Status, dataDir string, a
 	inst, found := findRunning(ctx, dataDir, answers)
 	where := fmt.Sprintf("%s is the Flightdeck running on this machine (data dir %s).", inst.Server, inst.DataDir)
 	switch {
-	case !st.Installed && found && sameServer(inst.Server, DefaultServer):
+	case !st.Installed && found && agentfiles.SameServer(inst.Server, DefaultServer):
 		// The integration's default: nothing to save.
 		return serverChoice{}
 	case !st.Installed && found:

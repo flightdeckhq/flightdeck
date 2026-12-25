@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/flightdeckhq/flightdeck/internal/agentfiles"
 )
 
 // The Claude Code connector drives the `claude` CLI: the plugin comes
@@ -481,7 +483,7 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 	if target.Server == "" && target.Choose != nil {
 		target = target.Choose(ctx, st)
 	}
-	sameAsSaved := target.Server == "" || sameServer(target.Server, st.Server)
+	sameAsSaved := target.Server == "" || agentfiles.SameServer(target.Server, st.Server)
 	keepsToken := st.TokenSaved && sameAsSaved
 	if target.Server != "" && !target.Local && target.Token == "" && !keepsToken {
 		return Plan{}, needsToken(target.Server)

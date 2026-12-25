@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+
+	"github.com/flightdeckhq/flightdeck/internal/agentfiles"
 )
 
 // Connector is one coding agent Flightdeck can connect. Every
@@ -393,7 +395,10 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 // ---- the values a user gives ------------------------------------------
 
 // DevToken is the development token a loopback flightdeck accepts.
-const DevToken = "tok_dev"
+const DevToken = agentfiles.DevToken
+
+// DefaultServer is where an integration reports when no server is saved.
+const DefaultServer = agentfiles.DefaultServer
 
 // Minted access tokens: "ftd_" and 32 lower-case hex digits (see
 // ARCHITECTURE.md, API > Authentication > Token format).

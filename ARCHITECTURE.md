@@ -306,7 +306,8 @@ flightdeck/
 │   │   │   ├── _double_count.py # Whether a framework's OpenTelemetry exporter reports to this sensor's server too (OpenAI Agents, ADK)
 │   │   │   ├── google_adk.py   # Google ADK runner plugin → one child session per sub-agent run, hand-offs
 │   │   │   ├── _child_posts.py # Child-session events posted off the event loop, in order (LangGraph and Google ADK wraps)
-│   │   │   └── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
+│   │   │   ├── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
+│   │   │   └── claude_agent_sdk_usage.py # Settles an Agent SDK run's token counts against its results
 │   │   ├── providers/
 │   │   │   ├── protocol.py     # Provider Protocol: token estimation, usage extraction (incl. in-stream usage), call details, endpoint vendor / locality, content extraction
 │   │   │   ├── anthropic.py    # AnthropicProvider: handles system, messages, tools, response
@@ -327,6 +328,7 @@ flightdeck/
 │           ├── test_anthropic_resource_patch.py
 │           ├── test_body_limit.py
 │           ├── test_compat_crewai_mcp.py
+│           ├── test_claude_agent_sdk_usage.py
 │           ├── test_context.py
 │           ├── test_cross_agent_messages.py
 │           ├── test_custom_directives.py
@@ -3033,9 +3035,10 @@ From the stream:
 | SDK message | Event |
 |---|---|
 | `SystemMessage` with subtype `init` | `session_start`: `context` carries the Claude Code version, the entrypoint, the model, the permission mode, the working directory, the API key source and the configured MCP servers, each in the object shape of `context.mcp_servers` (see MCP event types) with its name; the message states none of the other fields, so they are null or empty |
-| `AssistantMessage` | one `post_call` per message id: the model, token counts from its `usage` (the cache split included), `stop_reason`, the billing mode, `provider_metadata.platform`, and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response), dated when the message's last block arrived. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
+| `AssistantMessage` | one `post_call` per message id: the model, the input and cache token counts, `service_tier`, `speed` and `inference_geo` of its `usage`, its output (see Token counts), `stop_reason`, the billing mode, `provider_metadata.platform`, and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response), dated when the message's last block arrived. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
 | `ToolResultBlock` in a `UserMessage` | one `tool_call` per tool the model asked for, or an `mcp_tool_call` for an `mcp__<server>__<tool>` name, sent after its `post_call` once the outcome is known, or at the end of the run without one, dated when the result arrived |
 | `SystemMessage` with subtype `permission_denied`, and a `ResultMessage`'s `permission_denials` | `session_signal` `permission_denied`, once per call |
+| `ResultMessage` | the turn's last `post_call`, held until now, then a `post_call` per model for the calls the stream did not show |
 | end of the run | `session_end` (`close_reason=normal_exit`, or `state=error` when the run's last `ResultMessage` failed) |
 
 Every event of the run carries the bare `framework=claude_agent_sdk`;
@@ -3069,6 +3072,61 @@ the CLI runs tools while the message is still streaming. A `tool_use`
 block that arrives after its message was reported (a background
 sub-agent still streaming when a turn's result closes every chain) is
 reported against that `post_call`, whose tokens are not counted again.
+
+**Token counts.** An assistant message states its input and cache tokens
+exactly, and its output only as a placeholder taken when the reply began;
+the result states the real totals. So the interceptor reports a call with
+its output estimated from its text, thinking and tool input at four
+characters a token, never below the placeholder
+(`provider_metadata.output_tokens_source=estimated`). It holds the turn's
+last main-loop call until the result and gives it the turn's output (the
+result's `usage`, which covers the main loop) less what the turn's earlier
+calls were given, but never more than `model_usage` leaves for its model,
+because a turn can change model part way. A turn with one call is
+therefore exact and carries no mark, and its `tokens_reasoning` is the
+result's; in a turn with several the sum is right and the last call's
+share is marked `split`. The last call is estimated like the others when
+the result's `usage` states no output or leaves out the last response (an
+interrupted turn, `error_max_budget_usd`), and when the run ends without a
+result. Its `stop_reason` falls back to the result's.
+
+When the application turns on `include_partial_messages`, the stream
+carries each main-loop call's own count, which is used instead, unmarked.
+The interceptor never turns that option on itself: the SDK stops reading
+the CLI after 100 unread messages, and a stream of deltas would fill that
+while the application is busy, holding up its hooks and permission
+answers.
+
+Some calls never reach the stream: a sub-agent's text-only replies (its
+final report among them), compaction, a session title. At each result the
+interceptor compares `model_usage`, the run's totals per model, with what
+it has reported, and sends the difference as one `post_call` per model
+with `provider_metadata.query_source=unlisted`, dated at the result,
+without content, latency or `stop_reason`, its one-hour cache writes in
+`tokens_cache_creation_1h` when Claude Code states them. The difference
+also corrects sub-agent calls that were estimated too low. The run's
+tokens then equal Claude Code's own count. Output alone can read high,
+when the estimates for a model exceeded all it wrote, until the model is
+used again: the comparison is with running totals, so a later result
+absorbs the excess, and nothing is ever sent negative.
+
+- `model_usage` names a model as it was requested and a message as it was
+  served, so names are compared without a gateway path, a Bedrock region
+  or vendor prefix, a version suffix, a date or a context-window tag, and
+  by the entry's `canonicalModel` too. When a reported model has no entry,
+  nothing is added for that result: a wrong match would count a run twice.
+- A resumed run (`resume` or `continue_conversation`, or their flags in
+  `extra_args`; a run on a custom transport is taken for one, since the
+  options that started it are not known) starts from the session's
+  earlier totals, which the SDK does not separate from the run's own. Its
+  first result with totals only sets the starting point, so its first turn
+  reports the calls the stream showed and no unlisted ones. Totals are not
+  remembered between runs, since another process may have worked on the
+  session.
+- A result without totals (a crash) adds nothing and leaves the comparison
+  as it was. A conversation reset (`/clear`) and a new session id start it
+  afresh, and a result that names another session than the run's is not
+  the run's.
 
 **Times.** A call is dated when its message's last block arrived and a
 tool when its result did, never before its `post_call`, not when the
@@ -3171,7 +3229,7 @@ Claude Code > Enforcement), applied by the callbacks:
 |---|---|
 | `shutdown`, `shutdown_flavor` | The run is stopped: every later tool call is denied with `continue: false`, which ends the turn, and every prompt is blocked. The sensor sends `directive_result` (`acknowledged`), plus `policy_block` when the reason is `token_budget_exceeded`; the run's `session_end` has `close_reason=directive_shutdown`. |
 | `warn` | The next callback tells the run it crossed the token policy's warn threshold, as a `systemMessage` for whoever watches the run and as `additionalContext` for the model; `policy_warn` is sent. |
-| `degrade` | Advisory, as for Claude Code: a hook cannot change the run's model, so the notice (delivered as for `warn`) names the degrade target; `policy_degrade` and an `acknowledged` `directive_result` are sent. |
+| `degrade` | Advisory, as for Claude Code: a hook cannot change the run's model, so the notice (delivered as for `warn`) names the degrade target; `policy_degrade` (`from_model` is the main loop's model, never a sub-agent's) and an `acknowledged` `directive_result` are sent. |
 | any other | `directive_result` with `directive_status=error`. |
 
 For an `mcp__<server>__<tool>` call the `PreToolUse` callback evaluates
@@ -11865,7 +11923,8 @@ Operator-actionable enrichment additionally carries:
   scanner sees the attribution without fetching the sibling pre_call.
 - `provider_metadata`: `{platform, ratelimit_remaining_tokens,
   ratelimit_remaining_requests, ratelimit_limit_tokens,
-  processing_ms, request_id, model_info, query_source}`. Best-effort per provider
+  processing_ms, request_id, model_info, query_source,
+  output_tokens_source}`. Best-effort per provider
   (raw-response paths surface more headers; parsed-response paths
   may surface none). Field names are normalised across providers.
   `request_id` is read from the response headers when the call returns
@@ -11877,7 +11936,15 @@ Operator-actionable enrichment additionally carries:
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
   a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
   ingest). The plugin sets it only on the call that compacted a
-  conversation, to `compact` (see Plugin > Per-turn flush).
+  conversation, to `compact` (see Plugin > Per-turn flush), and the
+  Claude Agent SDK interceptor only on the calls the SDK's stream did not
+  show, to `unlisted`: one event per model for a turn, so it can stand for
+  several calls.
+  `output_tokens_source` marks an Agent SDK call whose `tokens_output` is
+  not Claude Code's own count: `estimated` from its text, or `split`, the
+  rest of the turn's stated output after estimated calls (see Sensor >
+  Claude Agent SDK). Such a call has no `estimated_via`, which describes
+  the input estimate before a call.
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
   `azure` for Azure OpenAI hosts; an Anthropic call reports `anthropic`, `bedrock`, `bedrock-mantle`, `aws`,

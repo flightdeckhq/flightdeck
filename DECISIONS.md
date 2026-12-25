@@ -1680,3 +1680,22 @@ prompts, and a failure looks like a refusal); overriding a limit the
 application set, or registering the callbacks on a transport whose limit
 cannot be raised; reading a missing failure callback as a refusal (a late
 one would hide a failure); counting refusals as errors.
+
+## D-M13b -- An Agent SDK run's tokens are settled against its results, and calls the stream hides are one unlisted call per model
+
+**Date:** 2026-12-25
+**Decision:** extends D221. A call's output is estimated and marked
+(`provider_metadata.output_tokens_source`), the turn's last call takes what
+the result leaves, capped by its model's total, and what `model_usage`
+states beyond that is one `post_call` per model with `query_source=unlisted`.
+**Why:** an assistant message's output count is a placeholder, and
+sub-agents' text replies, compaction and titles never reach the stream, so
+runs, their cost and token budgets were undercounted.
+**Rejected alternative:** turning on partial messages for the caller (100
+unread messages stop the SDK from answering hooks); reading the transcript
+(not written in step with the stream, and a run may keep none); Claude
+Code's own telemetry (takes over the application's settings); holding every
+call until the result (no live view or mid-turn budget); remembering totals
+between runs of a session (counts another worker's spend twice); giving the
+last call all that is left (counts twice when the turn changed model);
+marking with `estimated_via` (it describes the input estimate).

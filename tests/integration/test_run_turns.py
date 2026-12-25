@@ -43,6 +43,15 @@ MODEL = "claude-sonnet-4-5"
 FIRST = "turn-one"
 SECOND = "a&b=100%#;+/two"
 
+# What a source that is told a turn's figures sends when the turn ends.
+TURN_FIGURES = {
+    "outcome": "completed",
+    "is_error": False,
+    "duration_ms": 25000,
+    "model_turns": 2,
+    "cost_reported": 0.0125,
+}
+
 
 @dataclass
 class Run:
@@ -160,6 +169,15 @@ def run() -> Run:
             "error_message": MARKER,
         },
     )
+    send(
+        "ended",
+        parent,
+        "session_signal",
+        26,
+        turn_id=FIRST,
+        signal="turn_ended",
+        signal_data={**TURN_FIGURES, "result": MARKER},
+    )
     call("call 2", parent, 100, 2000, SECOND)
     call("child call 2", child, 110, 300, SECOND, **as_child)
 
@@ -169,7 +187,7 @@ def run() -> Run:
             and get_session_event_count(session_id) >= want
         )
 
-    for session_id, want in ((parent, 6), (child, 3)):
+    for session_id, want in ((parent, 7), (child, 3)):
         wait_until(
             lambda s=session_id, n=want: landed(s, n),  # type: ignore[misc]
             timeout=LANDING_TIMEOUT_SECS,
@@ -192,7 +210,7 @@ def test_events_are_arranged_by_turn_and_link(run: Run) -> None:
     nodes = {n["id"]: n for n in first["nodes"]}
     child_row = f"run:{run.child}:turn:{FIRST}"
     assert set(nodes) == {
-        run.ids[name] for name in ("call 1", "agent tool", "denied", "error")
+        run.ids[name] for name in ("call 1", "agent tool", "denied", "error", "ended")
     } | {child_row}
     assert nodes[run.ids["call 1"]]["parent_id"] is None
     assert nodes[run.ids["call 1"]]["latency_ms"] == 1500
@@ -200,6 +218,7 @@ def test_events_are_arranged_by_turn_and_link(run: Run) -> None:
     assert nodes[child_row]["parent_id"] == run.ids["agent tool"]
     assert nodes[run.ids["denied"]]["signal_data"] == {"tool_name": "Bash"}
     assert nodes[run.ids["error"]]["error_type"] == "rate_limit"
+    assert nodes[run.ids["ended"]]["signal_data"] == TURN_FIGURES
 
 
 def test_a_sub_agent_is_counted_in_each_turn_it_worked_in(run: Run) -> None:

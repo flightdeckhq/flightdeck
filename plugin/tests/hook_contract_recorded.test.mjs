@@ -8,7 +8,7 @@
 //
 // Four scenarios are recorded from both versions: a Bash call that needs
 // permission and one that runs, an MCP tool call, a sub-agent, and a slash
-// command. 2.1.358 adds eight, whose raw payloads and transcripts are
+// command. 2.1.358 adds nine, whose raw payloads and transcripts are
 // pinned too: what a hook carries that the plugin does not read yet.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -45,10 +45,10 @@ const RECORDED_PROJECT_DIR = "/home/user/.claude/projects/-home-user-project";
 
 const TIMESTAMP_RE = /"timestamp":"([^"]+)"/g;
 
-/** The ``.jsonl`` files under ``dir``, at any depth. */
+/** The transcripts under ``dir``, at any depth, and Claude Code's records of its own calls. */
 function jsonlFiles(dir) {
   return readdirSync(dir, { recursive: true })
-    .filter((name) => String(name).endsWith(".jsonl"))
+    .filter((name) => /\.jsonl(\.record)?$/.test(String(name)))
     .map((name) => join(dir, String(name)));
 }
 
@@ -181,8 +181,12 @@ async function replay(recs) {
   return { sessionId, posted };
 }
 
+const isCompaction = (call) => call.provider_metadata.query_source === "compact";
+const callsOf = (posted, sessionId) => posted.filter((b) => b.event_type === "post_call" && b.session_id === sessionId);
+
 function checkCalls(posted, sessionId, transcriptPath) {
-  const calls = posted.filter((b) => b.event_type === "post_call" && b.session_id === sessionId);
+  // A compaction's call is in no transcript; its tests check it.
+  const calls = callsOf(posted, sessionId).filter((b) => !isCompaction(b));
   const expected = transcriptCalls(transcriptPath);
   assert.ok(expected.length > 0, `the transcript records model calls (${transcriptPath})`);
   assert.deepEqual(
@@ -221,6 +225,10 @@ const BASH_CALL_TOKENS = {
     [18691, 251],
   ],
 };
+
+// The same for the call of the compaction scenario: [input, of it cache
+// reads, cache writes, output].
+const COMPACTION_TOKENS = [20190, 18426, 0, 561];
 
 for (const version of Object.keys(BASH_CALL_TOKENS)) {
   describe(`recorded Claude Code ${version} hooks replayed through the plugin`, () => {
@@ -282,6 +290,16 @@ for (const version of Object.keys(BASH_CALL_TOKENS)) {
 describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
   const recording = loadRecording("2.1.358");
   const transcript = (recs) => readJsonLines(recs[0].input.transcript_path);
+  /** The outcomes of the calls Claude Code made for itself in a session. */
+  const ownCalls = (recs) =>
+    readJsonLines(
+      join(recs[0].input.transcript_path.replace(/\.jsonl$/, ""), "subagents", "model-calls", "calls.jsonl.record"),
+    ).filter((r) => r.attachment?.came);
+  /** An outcome's time as recorded, before the replay moved it (the hooks' times are not moved). */
+  const recordedOutcomeTime = (outcome) => {
+    const session = `${outcome.sessionId}/subagents/model-calls/calls.jsonl.record`;
+    return readJsonLines(join(HERE, "fixtures", "claude-code-2.1.358", "transcripts", session)).find((r) => r.uuid === outcome.uuid).timestamp;
+  };
 
   it("holds every scenario the recorder runs", () => {
     assert.deepEqual([...recording.scenarios.keys()], [
@@ -297,6 +315,7 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
       "tagged model",
       "hand-back",
       "compaction",
+      "sub-agent compaction",
     ]);
   });
 
@@ -500,13 +519,41 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     assert.equal(stop.prompt_id, only(recs, "PreCompact").prompt_id);
     assert.ok(!recs.some((r) => r.input.hook_event_name === "SubagentStart"));
     assert.equal(existsSync(stop.agent_transcript_path), false, "the transcript it names is never written");
-    // Its usage is only in Claude Code's record of the calls it made itself.
-    const calls = readJsonLines(
-      join(recs[0].input.transcript_path.replace(/\.jsonl$/, ""), "subagents", "model-calls", "calls.jsonl.record"),
-    ).filter((r) => !r.omitted);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].attachment.source, "compact");
-    assert.ok(calls[0].attachment.came.usage.output_tokens > 0);
+    assert.equal(ownCalls(recs).length, 1);
+  });
+
+  it("the call that compacts a session is sent once, among the turns, with its own tokens", async () => {
+    const recs = recording.hooks("compaction");
+    const { sessionId, posted } = await checkReplay(recs);
+    const calls = callsOf(posted, sessionId);
+    assert.deepEqual(calls.map(isCompaction), [false, false, true, false, false]);
+    const call = calls[2];
+    const [outcome] = ownCalls(recs);
+    // Read off the recording; input counts the cache.
+    assert.deepEqual([call.tokens_input, call.tokens_cache_read, call.tokens_cache_creation, call.tokens_output], COMPACTION_TOKENS);
+    assert.equal(call.model, "claude-haiku-5-5");
+    assert.equal(call.timestamp, outcome.timestamp);
+    assert.equal(call.provider_metadata.request_id, outcome.attachment.came.requestId);
+    assert.equal(calls.at(-1).tokens_used_session, calls.reduce((sum, c) => sum + c.tokens_total, 0));
+    // It was on disk before the hooks that end a compaction ran.
+    for (const hook of ["SubagentStop", "PostCompact"]) {
+      const { at } = recs.find((r) => r.input.hook_event_name === hook);
+      assert.ok(Date.parse(recordedOutcomeTime(outcome)) < Date.parse(at), hook);
+    }
+  });
+
+  it("a sub-agent's compactions are on its child session, though one file holds them and the session's own", async () => {
+    const recs = recording.hooks("sub-agent compaction");
+    const { sessionId, posted } = await checkReplay(recs);
+    const child = posted.find((b) => b.event_type === "session_start" && b.session_id !== sessionId);
+    const compactions = (id) => callsOf(posted, id).filter(isCompaction).map((c) => c.provider_metadata.request_id);
+    // Claude Code runs a sub-agent's PostCompact with the sub-agent's id.
+    const agents = recs.filter((r) => r.input.hook_event_name === "PostCompact").map((r) => r.input.agent_id);
+    const requests = ownCalls(recs).map((r) => r.attachment.came.requestId);
+    assert.deepEqual(agents.map(Boolean), [true, true, false]);
+    assert.deepEqual(compactions(child.session_id), requests.slice(0, 2));
+    assert.deepEqual(compactions(sessionId), requests.slice(2));
+    assert.deepEqual([...new Set(posted.map((b) => b.session_id))].sort(), [sessionId, child.session_id].sort());
   });
 
   it("the transcript marks a compaction, its summary and /compact under the compaction's prompt id", () => {

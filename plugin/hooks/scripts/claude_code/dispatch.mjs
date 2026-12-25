@@ -18,6 +18,7 @@ import {
   swapSessionCwd,
 } from "../core/state.mjs";
 import { clearSessionPolicyCache } from "../mcp_policy.mjs";
+import { withCompactionCalls } from "./compaction_calls.mjs";
 import { safeCollectContext } from "./context.mjs";
 import { GATE_FLAG, finishControl, gateDecision, recordDirective, sendPendingControlEvents } from "./control.mjs";
 import { CLAUDE_CODE_EVENTS } from "./events.mjs";
@@ -370,6 +371,8 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
       parentTranscript: hookEvent.transcript_path,
     });
   };
+  // What a flush sends: those turns and the calls that compacted them.
+  const withOwnCompactions = (turns) => withCompactionCalls(turns, transcriptPath);
   let cachedTurns = null;
   const getTurns = () => (cachedTurns ??= readOwnTurns());
   const getLatestTurn = () => {
@@ -479,7 +482,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // by now.
   if (hookName === "SessionEnd") {
     const deadline = Date.now() + SESSION_END_WORKER_DEADLINE_MS;
-    const { turns, notAfter } = readTurnsBounded(getTurns, laterMint);
+    const { turns, notAfter } = readTurnsBounded(() => withOwnCompactions(getTurns()), laterMint);
     const flushed = await flushPostCallTurns({
       cfg,
       sessionId,
@@ -545,7 +548,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // the turns that decided on them) and the ends the session's subagents
   // still owe.
   const flushTurns = async (read = getTurns) => {
-    const { turns, notAfter } = readTurnsBounded(read, laterMint);
+    const { turns, notAfter } = readTurnsBounded(() => withOwnCompactions(read()), laterMint);
     const flushed = await flushPostCallTurns({
       cfg,
       sessionId,
@@ -687,7 +690,23 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     return;
   }
 
-  // PreCompact, PostCompact, PostModelSwitch, Notification,
+  // PostCompact: the compaction's own model call goes first, then the
+  // signal, whatever became of the call, with the time this hook started.
+  if (hookName === "PostCompact") {
+    const signal = {
+      ...buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts: cfg.capturePrompts }),
+      timestamp: hookStartedAt,
+    };
+    try {
+      await flushTurns();
+    } catch (err) {
+      process.stderr.write(`flightdeck: flush on ${hookName} failed: ${err?.message || err}\n`);
+    }
+    await postEvent(cfg.server, cfg.token, sessionId, signal);
+    return;
+  }
+
+  // PreCompact, PostModelSwitch, Notification,
   // PermissionRequest, PermissionDenied, UserPromptExpansion,
   // PreSkillShellCommand, TaskCreated, TaskCompleted, TeammateIdle,
   // CwdChanged, DirectoryAdded, ConfigChange, Elicitation,

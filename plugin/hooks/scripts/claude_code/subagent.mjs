@@ -30,6 +30,7 @@ import {
   takeOwedSubagentEnd,
 } from "../core/state.mjs";
 import { uuid5 } from "../uuid5.mjs";
+import { withCompactionCalls } from "./compaction_calls.mjs";
 import { finishControl } from "./control.mjs";
 import { defaultFlushDeadline, flushPostCallTurns, readTurnsBounded, refusedForGood } from "./post_call.mjs";
 import { sendOwedToolCalls } from "./tool_events.mjs";
@@ -1042,11 +1043,14 @@ export async function finishSubagentExecution({ cfg, childBase, entry, bounds = 
     try {
       const { turns, notAfter } = readTurnsBounded(
         () =>
-          ownSubagentTurns(readTurns(entry.transcript), {
-            role: entry.role,
-            subagentTranscript: entry.transcript,
-            parentTranscript: entry.parentTranscript,
-          }),
+          withCompactionCalls(
+            ownSubagentTurns(readTurns(entry.transcript), {
+              role: entry.role,
+              subagentTranscript: entry.transcript,
+              parentTranscript: entry.parentTranscript,
+            }),
+            entry.transcript,
+          ),
         laterMint,
       );
       const flushed = await flushPostCallTurns({
@@ -1250,7 +1254,11 @@ export async function finishSubagentsAtSessionEnd({
     const role = typeof meta.agentType === "string" ? meta.agentType : "";
     const childBase = subagentChildBase({ ...identity, correlator: match[1], role });
     const { turns, notAfter } = readTurnsBounded(
-      () => ownSubagentTurns(readTurns(transcript), { role, subagentTranscript: transcript, parentTranscript }),
+      () =>
+        withCompactionCalls(
+          ownSubagentTurns(readTurns(transcript), { role, subagentTranscript: transcript, parentTranscript }),
+          transcript,
+        ),
       laterMint,
     );
     const flushed = await flushPostCallTurns({

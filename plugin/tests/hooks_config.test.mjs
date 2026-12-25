@@ -29,7 +29,7 @@ const EXPECTED_TIMEOUTS = {
   Interrupt: 30,
   SubagentStop: 30,
   PreCompact: 15,
-  PostCompact: 15,
+  PostCompact: 30,
   PostModelSwitch: 15,
   Notification: 15,
   PermissionRequest: 15,
@@ -72,7 +72,7 @@ describe("hooks.json", () => {
 
   it("the flushing hooks' timeouts cover the auth probes and a few turns", () => {
     const probes = MAX_AUTH_PROBES * AUTH_STATUS_TIMEOUT_MS;
-    for (const event of ["PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "Interrupt", "SubagentStop"]) {
+    for (const event of ["PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "Interrupt", "PostCompact", "SubagentStop"]) {
       assert.ok(timeoutOf(event) * 1000 >= probes + 5 * TIMEOUT_MS, event);
     }
   });

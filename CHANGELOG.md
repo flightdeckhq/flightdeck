@@ -273,6 +273,13 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A compaction's tokens count in a Claude Code session.** The model call
+  that writes a compaction's summary is in no transcript, so the plugin
+  missed it: about 20,000 tokens for a short session, more for a long
+  one. It is now a `post_call` on the session, or on the sub-agent that
+  was compacted, with its model, tokens and cache split, and
+  `provider_metadata.query_source` set to `compact`. An interrupted
+  compaction is still not counted: Claude Code records no usage for it.
 - **The Claude Code plugin leaves no stray folder on Windows.** The first
   MCP server a user approved made a folder in `~/.claude/flightdeck` named
   like the approvals file without its last letter. One that is there

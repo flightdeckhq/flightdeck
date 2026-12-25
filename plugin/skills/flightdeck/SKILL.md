@@ -37,7 +37,8 @@ reported from start to end:
   Code's error code; the error text only while `FLIGHTDECK_CAPTURE_PROMPTS`
   is on.
 - Context compactions (started and finished, with the generated summary
-  while `FLIGHTDECK_CAPTURE_PROMPTS` is on), model switches, Claude Code
+  while `FLIGHTDECK_CAPTURE_PROMPTS` is on, and the tokens of the model
+  call that wrote it), model switches, Claude Code
   notifications (waiting on a permission prompt or on you), permission
   prompts and auto-mode denials, slash commands and MCP prompts (their
   arguments while `FLIGHTDECK_CAPTURE_PROMPTS` is on), tasks created and

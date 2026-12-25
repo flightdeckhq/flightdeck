@@ -1,0 +1,1 @@
+{"agentType":"general-purpose","isBuiltIn":true,"description":"Run echo from-child","toolUseId":"toolu_01XWiz9TiyrJGdZBwiesV2NV","spawnDepth":1,"requestShape":"foreground","requestNonInteractive":true,"model":"claude-haiku-5-5","pickedEffortModel":"claude-haiku-5-5","modelNotNamed":true,"finished":true}

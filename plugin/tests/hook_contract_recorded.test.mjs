@@ -8,7 +8,7 @@
 //
 // Four scenarios are recorded from both versions: a Bash call that needs
 // permission and one that runs, an MCP tool call, a sub-agent, and a slash
-// command. 2.1.358 adds nine, whose raw payloads and transcripts are
+// command. 2.1.358 adds eleven, whose raw payloads and transcripts are
 // pinned too: what a hook carries that the plugin does not read yet.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -17,6 +17,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSy
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { subagentOutgoingMessage, subagentResumeMessage } from "../hooks/scripts/claude_code/subagent.mjs";
 import {
   assertIngestionContract,
   hookEnv,
@@ -316,6 +317,8 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
       "hand-back",
       "compaction",
       "sub-agent compaction",
+      "resumed after a hand-back",
+      "interrupted sub-agent",
     ]);
   });
 
@@ -490,6 +493,48 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     const end = own.findIndex((b) => b.event_type === "session_end");
     assert.ok(end > own.findLastIndex((b) => b.event_type === "post_call"), "the end follows every call");
     assert.equal(own[end].outgoing_message.body, call.input.message);
+
+    // Claude Code runs the hand-back's own PostToolUse after SubagentStop;
+    // the timeline, which goes by time, has the end last all the same.
+    const names = recs.filter((r) => r.input.agent_id).map((r) => `${r.input.hook_event_name} ${r.input.tool_name ?? ""}`);
+    assert.ok(names.indexOf("PostToolUse SubagentHandback") > names.indexOf("SubagentStop "));
+    const handback = own.find((b) => b.tool_name === "SubagentHandback");
+    assert.ok(Date.parse(handback.timestamp) < Date.parse(own[end].timestamp));
+    assert.equal(own.filter((b) => b.event_type === "session_start").length, 1, "the late hook starts nothing");
+  });
+
+  it("a sub-agent resumed after a hand-back that ends in plain text reports that text", () => {
+    const recs = recording.hooks("resumed after a hand-back");
+    const [first, second] = recs.filter((r) => r.input.hook_event_name === "SubagentStop").map((r) => r.input);
+    assert.equal(first.agent_id, second.agent_id);
+    const records = readJsonLines(second.agent_transcript_path).filter((r) => !r.omitted);
+    const handbacks = records.flatMap((r) => (Array.isArray(r.message.content) ? r.message.content : [])).filter((b) => b.name === "SubagentHandback");
+    assert.deepEqual(handbacks.map((b) => b.input.message), [first.last_assistant_message], "one hand-back, of the first run");
+    const paths = { subagentTranscript: second.agent_transcript_path, parentTranscript: second.transcript_path, role: second.agent_type };
+    // From the hook, and from the transcript alone, as a retry reads it.
+    assert.equal(subagentOutgoingMessage({ hookEvent: second, ...paths }), second.last_assistant_message);
+    assert.equal(subagentOutgoingMessage({ hookEvent: {}, ...paths }), second.last_assistant_message);
+    // What it was resumed with, although it has answered by now.
+    const resumed = records.find((r) => r.origin?.kind === "coordinator");
+    assert.equal(subagentResumeMessage({ ...paths, since: Date.parse(resumed.timestamp) }), resumed.message.content);
+  });
+
+  it("a sub-agent an interrupt cuts off has no SubagentStop, only the marker, and is ended as interrupted", async () => {
+    const recs = recording.hooks("interrupted sub-agent");
+    assert.ok(!recs.some((r) => r.input.hook_event_name === "SubagentStop"));
+    const { sessionId, posted } = await checkReplay(recs);
+    const child = posted.find((b) => b.event_type === "session_start" && b.session_id !== sessionId);
+    checkLifecycle(posted, child.session_id);
+    const { agent_id: agent } = only(recs, "SubagentStart");
+    const path = join(recs[0].input.transcript_path.replace(/\.jsonl$/, ""), "subagents", `agent-${agent}.jsonl`);
+    checkCalls(posted, child.session_id, path);
+    const marker = readJsonLines(path).at(-1);
+    assert.match(marker.message.content[0].text, /^\[Request interrupted/);
+    const end = posted.find((b) => b.event_type === "session_end" && b.session_id === child.session_id);
+    assert.equal(end.end_reason, "interrupted");
+    assert.equal(end.timestamp, marker.timestamp);
+    assert.equal(end.outgoing_message, undefined);
+    assert.ok(posted.indexOf(end) < posted.indexOf(signals(posted, "turn_ended")[0]), "with the interrupt, not a later hook");
   });
 
   it("a compaction is a prompt of its own, and the next prompt has a new id", async () => {

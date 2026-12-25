@@ -205,6 +205,36 @@ const SCENARIOS = [
     args: ["--allowedTools", "Agent", "Bash(seq:*)", "Bash(echo:*)"],
     env: EARLY_COMPACTION,
   },
+  {
+    // Outside auto mode Claude Code does not demand a hand-back, so the
+    // resumed sub-agent, which handed back before, ends in plain text.
+    name: "resumed after a hand-back",
+    args: ["--permission-mode", "auto"],
+    drive: async (claude, recorded) => {
+      await turn(
+        claude,
+        "Use the Agent tool to start one general-purpose sub-agent in the foreground whose only job is to run `echo from-child` with the Bash tool and report the output. Then reply with one word.",
+      );
+      await claude.when(() => recorded.timings().length > 0, "the recorded timing of the first stop");
+      await claude.request({ subtype: "set_permission_mode", mode: "acceptEdits" });
+      await turn(
+        claude,
+        "Use the SendMessage tool to send that same sub-agent this exact message: 'What is the capital of France? Answer in plain text and end your turn.' Then wait for its answer and reply with one word.",
+      );
+      await claude.when(() => recorded.timings().length > 1, "the recorded timing of the second stop");
+    },
+  },
+  {
+    name: "interrupted sub-agent",
+    args: ["--allowedTools", "Agent", "Bash"],
+    drive: async (claude, recorded) => {
+      claude.send(
+        "Use the Agent tool to start one general-purpose sub-agent, in the foreground (run_in_background false), whose only job is to run exactly `touch started && sleep 30` with the Bash tool in the foreground. Then reply with one word.",
+      );
+      await claude.when(() => existsSync(join(recorded.project, "started")), "the sub-agent's command to start");
+      await interruptThenPrompt(claude, recorded);
+    },
+  },
 ];
 
 /** Every string that must not be in a fixture, by what it is. */

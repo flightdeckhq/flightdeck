@@ -295,6 +295,7 @@ flightdeck/
 │   │   │   ├── anthropic.py    # SensorAnthropic + resource-level patch of the SDK's Messages classes
 │   │   │   ├── openai.py       # SensorOpenAI + chat / responses / embeddings descriptors
 │   │   │   ├── google_genai.py # google-genai Models / AsyncModels request-method patch
+│   │   │   ├── google_interactions.py # google-genai Interactions API: patch of the generated create
 │   │   │   ├── litellm.py      # SensorLitellm: module-level completion / embedding patch
 │   │   │   ├── _litellm_requests.py # Tells litellm's own provider request from any other SDK call made during a litellm call
 │   │   │   ├── mcp.py          # mcp.client.session.ClientSession patch: every MCP operation, every transport
@@ -1373,7 +1374,9 @@ different levels:
 - **google-genai** — the request methods of the `Models` and
   `AsyncModels` resource classes in `google.genai.models`, which every
   `genai.Client` hands out (`client.models`, `client.aio.models`, the
-  chats, Vertex AI mode): see google-genai (Gemini) below.
+  chats, Vertex AI mode), and `create` of the generated `Interactions`
+  and `AsyncInteractions` classes behind `client.interactions`: see
+  google-genai (Gemini) below.
 
 Three descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
 `_OpenAIResponsesDescriptor`, `_OpenAIEmbeddingsDescriptor`), driven by an
@@ -1417,8 +1420,8 @@ imports them: `core/import_hook.py` puts a finder at the front of
 `sys.meta_path` that, for the modules `patch` covers (`anthropic`,
 `openai`, `litellm`, `mcp`, `crewai`, `langgraph.pregel`,
 `langgraph.graph`, `llama_index.core`, `claude_agent_sdk`, `agents`,
-`google.genai.models`, `google.adk.runners`: one per target in
-`_SDK_TARGETS`), finds the module's spec through the finders after it
+`google.genai.models`, `google.genai._gaos.interactions`,
+`google.adk.runners`: one per target in `_SDK_TARGETS`), finds the module's spec through the finders after it
 and wraps its loader. The wrapper puts the module's own loader back on
 `__loader__` and `__spec__.loader`, executes the module with it, then
 patches the SDK, in the importing thread, before the `import` statement
@@ -1449,6 +1452,10 @@ graph runs alone (`Pregel.stream` / `astream`) and imports nothing from
 `langgraph.graph`: an application on LangGraph's functional API
 (`@entrypoint`) imports only `langgraph.pregel`, and the import of
 `langgraph.graph` imports `langgraph.pregel` before it has finished.
+google-genai's Interactions API is watched as
+`google.genai._gaos.interactions`, the module of the classes that are
+patched: `import google.genai` does not load it, the first
+`client.interactions` does.
 
 A reload of a patched SDK runs through the finder again and is patched
 again. The litellm patch checks each entry point for its own wrapper
@@ -2084,11 +2091,63 @@ An `embed_content` call stores in `input` the contents its request sent
 these terms, and an `embed_content` call's stored contents under
 Contents (see Session drawer, the Prompts tab).
 
-**Interactions.** `providers/google_interactions.py`
-(`InteractionsProvider`) reads the requests and answers of the
-Interactions API (`client.interactions.create`), whose shapes are not
-`generateContent`'s. No interceptor uses it: `client.interactions` is
-not patched, so an interaction is not metered. What the adapter reads:
+**Interactions.** The Interactions API (`client.interactions.create`,
+`client.aio.interactions.create`; google-genai 2.9 and later) is a
+separate surface whose shapes are not `generateContent`'s. Its patch
+(`interceptor/google_interactions.py`) comes with `Provider.GOOGLE_GENAI`
+and its adapter (`InteractionsProvider` in
+`providers/google_interactions.py`) reads its requests and answers.
+
+*The seam.* The public method is written over a generated class in
+`google.genai._gaos.interactions`, whose `create` is one HTTP request.
+The patch replaces `create` on the generated `Interactions` and
+`AsyncInteractions`, which the SDK's raw and streaming views and the
+frameworks that build their own client reach too. An answer that stops at
+the per-request decode limit (`status` `requires_continuation`) makes the
+public method send another request, and Google bills each, so each is its
+own `pre_call`, policy check and `post_call`; the caller still gets the
+SDK's merge of them. The SDK's own retries happen inside one `create`:
+one event pair, with the attempt that answered. When a policy block or a
+Stop refuses a later request, the SDK raises its
+`ContinuationInterruptedError`, which holds what was already answered and
+the sensor's exception as its `__cause__`. An older google-genai has the
+API in another module: `patch()` says once, at INFO, that its calls are
+not metered. A release whose module lacks the expected names is warned of
+once and left unpatched.
+
+*Streams.* The caller gets the SDK's own `Stream` or `AsyncStream`. The
+SDK wraps a stream by replacing its `generator` (for its errors, and to go
+on into the next request), so an object of the sensor's in its place would
+be read past. The sensor does as the SDK does: the stream guard reads the
+original generator, the stream's `generator` becomes one that reads the
+guard, and its `close` settles the guard before it closes the response. A
+stream dropped unread or part read is reported at the session's next call
+or its end. The SDK can close a later request's stream inside a garbage
+collection, so a close that finds one of the sensor's locks taken queues
+the settle instead of waiting.
+
+*Views.* `with_raw_response` reads the body, so the call is reported at
+once from the response's `parse()`, which is local and which the SDK keeps
+for the caller's own. A response whose body is unread
+(`with_streaming_response`, a raw view of a stream) is reported when the
+caller parses or closes it, on the SDK's own response object, with its
+`parse` and `close` shadowed; one that is closed unread is reported on the
+pre-call estimate.
+
+*What is recorded.* `create` runs on a copy of its resource whose
+`do_request` keeps the response's headers and, with content capture on
+only, the request's bytes and the body of an answer that is not streamed.
+
+*Limits.* A run with `background=True` is reported at its `create`, which
+returns before there is any usage: on the pre-call estimate, with
+`stop_reason` `in_progress`. Search queries, which Google bills one by
+one, are not in the estimated cost, and an agent the price catalogue does
+not list shows tokens and no cost. In the first releases with this API
+(2.9 and 2.10; no longer in 2.20) the raw and streaming views do not raise
+for a refused request: such a call is reported on the estimate instead of
+as an `llm_error`. Vertex AI is covered by unit tests only.
+
+What the adapter reads:
 
 - *Arguments.* The SDK takes them as keyword fields or as one `request`
   (an object or a dict with a `body`); both are read. The model is
@@ -2115,6 +2174,9 @@ not patched, so an interaction is not metered. What the adapter reads:
   fields only: its total can hold tokens that only the final count
   names, and as the larger of each count is kept, tokens taken as input
   here and named as thoughts there would be counted twice.
+- *Endpoint.* `platform`, `local` and `inference_scope` as for a
+  `generateContent` call, from the base URL and the location the client is
+  configured with.
 - *Outcome.* `stop_reason` is the interaction's `status`, verbatim
   (`completed`, `requires_action`, `incomplete`, `failed`, ...), and
   `service_tier` its own, else the `x-gemini-service-tier` header. A
@@ -2159,15 +2221,20 @@ case):
 | anything else | by the HTTP status, as above; `other` where there is none |
 
 The `google.rpc` details of a body (a per-day quota, a rejected API key)
-still come first. A `generateContent` error's code is the HTTP status, a
+still come first. A request that was not answered has neither code nor
+status: the SDK's `APITimeoutError` is `timeout`, its
+`APIConnectionError` `api_error`. A `generateContent` error's code is the HTTP status, a
 number, so this table does not apply to it.
 
 **Not patched.** `count_tokens` and `compute_tokens` (no inference
 call; the sensor's estimate is local); the image, video and other
 generation methods of `client.models` (`generate_images`, `edit_image`,
 `upscale_image`, `recontext_image`, `segment_image`, `generate_videos`);
-`client.interactions`, `client.agents` and the rest of the next
-generation API the client exposes (`webhooks`, `triggers`,
+`client.agents`, which manages agent definitions and makes no model call
+(an agent runs through `interactions.create`); the `get`, `cancel` and
+`delete` of an interaction and the WebSocket of a live one
+(`client.aio.interactions.connect`); the rest of the next generation API
+the client exposes (`decisions`, `webhooks`, `triggers`,
 `environments`, `credentials`, `voices`); the Live API
 (`client.aio.live.connect`, a WebSocket) and Lyria's music sessions
 (`client.aio.live.music`); `client.batches` (batch generation, billed
@@ -2192,7 +2259,7 @@ The SDK class patches and the litellm patch deliberately do NOT intercept:
 | Frameworks that call a provider over raw HTTP (httpx, requests) | No SDK class to patch. |
 | The OpenAI Agents SDK's Responses WebSocket transport (`use_responses_websocket`, `responses_websocket_session`) | Its model calls go over a WebSocket, not through `responses.create`, so they are not metered; the run's child sessions, hand-offs and guardrails are still reported. |
 | boto3 `bedrock-runtime` (Converse, ConverseStream) | Not supported yet. botocore's event system gives a seam for it ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)); until then, Strands on its default Bedrock model and any framework on Bedrock through boto3 are not metered. |
-| google-genai `count_tokens`, `compute_tokens`, the image and video methods, `interactions`, `agents` and the rest of the next generation API (`webhooks`, `triggers`, `environments`, `credentials`, `voices`), the Live API and its music sessions (`live.music`), `batches`, `tunings`, `caches`, `file_search_stores`, `files` | Token counting makes no inference call; the image, video, Live API and music surfaces bill by other units or over a WebSocket; `interactions`, `agents` and the next generation API are a separate API ([#276](https://github.com/flightdeckhq/flightdeck/issues/276) tracks them); batches, tuning jobs, caches, file search stores and files are offline work or storage. |
+| google-genai `count_tokens`, `compute_tokens`, the image and video methods, `client.agents` (it manages agent definitions; a run goes through `interactions.create`), `aio.interactions.connect` and the Live API, `live.music`, `decisions`, `voices`, `webhooks`, `triggers`, `environments`, `credentials`, `batches`, `tunings`, `caches`, `file_search_stores`, `files` | No inference call, another billing unit, a WebSocket, or offline work and storage. |
 
 Extending the patch surface to a new resource is one descriptor + one entry
 in the OpenAI resource table, or one entry in `_resource_targets()` in the
@@ -2260,7 +2327,7 @@ the run going to both (see Sub-agent framework coverage).
 | Anthropic (every client class, including Bedrock, Vertex AI and Foundry) | yes | only as a mapped framework's model calls |
 | OpenAI (including Azure OpenAI and any OpenAI-compatible endpoint the SDK is pointed at) | yes | only as a mapped framework's model calls |
 | litellm | yes | only as a mapped framework's model calls |
-| Google Gemini (`google-genai` 1.64+, Gemini API and Vertex AI) | yes (see google-genai (Gemini)); Vertex AI verified by unit tests only; Gemini reached through litellm is metered as a litellm call | only as a mapped framework's model calls; no Gemini run has been recorded |
+| Google Gemini (`google-genai` 1.64+, Gemini API and Vertex AI) | yes, `generateContent` and the Interactions API (`interactions.create`, google-genai 2.9+; see google-genai (Gemini)); Vertex AI verified by unit tests only; Gemini reached through litellm is metered as a litellm call | only as a mapped framework's model calls; no Gemini run has been recorded |
 | boto3 `bedrock-runtime` (Converse, ConverseStream) | no: not supported ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)) | only as a mapped framework's model calls; no Bedrock run has been recorded |
 | Voyage, Mistral, Cohere and other native SDKs | no, and not planned: their OpenAI-compatible endpoints go through the OpenAI SDK, and litellm reaches many of them | no |
 
@@ -2983,9 +3050,9 @@ the unpatched run.
 Known limits:
 
 - **ADK's interactions mode** (`Gemini(use_interactions_api=True)`)
-  calls google-genai's `client.interactions`, which is not patched (see
-  google-genai (Gemini)): such an agent reports no model calls or
-  tokens; its child sessions and hand-offs still appear.
+  calls google-genai's `client.interactions`, which the google-genai
+  patch meters (see google-genai (Gemini), Interactions); no test covers
+  ADK in this mode.
 - **A runner built before `patch()`** has no plugin and its runs open no
   children; its model calls are still metered.
 - **A `LiteLlm` call made before `patch()`** leaves that process's
@@ -7996,7 +8063,7 @@ CREATE TABLE event_content (
     messages    JSONB,
     tools       JSONB,
     response    JSONB NOT NULL,
-    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a Gemini request's contents
+    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a Gemini request's contents, an interaction's input
     tool_input  JSONB,                 -- tool args / prompt arguments
     tool_output JSONB,                 -- tool results / rendered prompts
     embedding_output JSONB,            -- embeddings vectors, or the cut marker string that replaced them (capture_prompts gate)
@@ -8014,12 +8081,12 @@ never carries content inline.
 
 | Column | LLM `pre_call`/`post_call` | `embeddings` | `mcp_tool_call` | `mcp_prompt_get` | LLM `tool_call` | `mcp_resource_read` |
 |---|---|---|---|---|---|---|
-| `messages` | chat history (`[]` for Responses and Gemini) | `[]` | `[]` | `[]` | `[]` | `[]` |
-| `system_prompt` | a `system` given as text: Anthropic `system`, Responses `instructions`, OpenTelemetry GenAI system instructions given as text, or as an object, number or boolean (its JSON text) | NULL | NULL | NULL | NULL | NULL |
+| `messages` | chat history (`[]` for Responses, Gemini and interactions) | `[]` | `[]` | `[]` | `[]` | `[]` |
+| `system_prompt` | a `system` given as text: Anthropic `system`, Responses `instructions`, an interaction's `system_instruction`, OpenTelemetry GenAI system instructions given as text, or as an object, number or boolean (its JSON text) | NULL | NULL | NULL | NULL | NULL |
 | `system_blocks` | a `system` given as a list: Anthropic `system` blocks, the parts of a Gemini request's `systemInstruction`, OpenTelemetry GenAI system instructions | NULL | NULL | NULL | NULL | NULL |
 | `tools` | tool schema | NULL | NULL | NULL | NULL | NULL |
 | `response` | model response | `{}` | `{}` | `{}` | `{}` | resource body (overflow) |
-| `input` | Responses `input`, a Gemini request's `contents` (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
+| `input` | Responses `input`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
 | `tool_input` | NULL | NULL | tool args | prompt args | tool input | NULL |
 | `tool_output` | NULL | NULL | tool result | rendered messages | NULL (the result is in the next call's messages) | NULL |
 | `embedding_output` | NULL | output vectors, or the marker string that replaced them to fit the event size limit | NULL | NULL | NULL | NULL |
@@ -16491,6 +16558,7 @@ on any box.
 | `make playground-anthropic` | `playground/01_direct_anthropic.py` |
 | `make playground-openai` | `playground/02_direct_openai.py` |
 | `make playground-google-genai` | `playground/43_google_genai.py` |
+| `make playground-google-interactions` | `playground/52_google_interactions.py` |
 | `make playground-langchain` | `playground/03_langchain.py` |
 | `make playground-langgraph` | `playground/04_langgraph.py` |
 | `make playground-llamaindex` | `playground/05_llamaindex.py` |

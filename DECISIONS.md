@@ -1674,3 +1674,23 @@ sensor's own token threshold already uses.
 **Rejected alternative:** accepting an empty id at ingestion. The check
 catches a client that forgot the policy, and every reader would then need a
 meaning for "no id".
+
+## D-M23a2 -- A Gemini interaction is one call per request, and an agent's id is its model
+
+**Date:** 2026-12-25
+**Decision:** the sensor patches the generated `Interactions.create` /
+`AsyncInteractions.create` of google-genai 2.9+. Each request of an answer
+the SDK continues is a call. The caller always gets the SDK's own stream
+or response object. An `agent=` run reports the agent id as its model,
+also under a degrade, which cannot apply to it. Input is the reported
+total less output and thoughts.
+**Why:** the public method merges the requests Google bills one by one; the
+catalogue prices the Deep Research agents by id; a Deep Research answer
+names no tool-use count, only a total that includes it (57% of the tokens
+in Google's own example). A live URL context call confirmed the sum.
+**Rejected alternative:** the public `create` (hides requests); a stream
+object of the sensor's (the SDK reads `stream.generator` and would bypass
+it); adding up the named token fields (loses that 57%); refusing an agent
+under a degrade (the policy asks for a cheaper model, not a refusal); a
+child session per managed agent (Google runs it, and it is one request
+here).

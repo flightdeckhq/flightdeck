@@ -179,7 +179,13 @@ describe("the recorder", () => {
     writeFileSync(transcript, jsonl([{ type: "assistant", message: { id: "m1", stop_reason: "tool_use", content: [call] } }]));
     const input = { hook_event_name: "SubagentStop", session_id: "s", agent_id: "a", agent_transcript_path: transcript };
     const run = spawnSync(process.execPath, [join(RECORDER, "record.mjs")], {
-      env: { ...process.env, FD_HOOK_RECORD: out, CLAUDE_CODE_ENTRYPOINT: "sdk-cli", ANTHROPIC_API_KEY: "a-key" },
+      env: {
+        ...process.env,
+        FD_HOOK_RECORD: out,
+        CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
+        NEW_PLUGIN_ROOT: "/a/plugin",
+        ANTHROPIC_API_KEY: "a-key",
+      },
       input: JSON.stringify(input),
       encoding: "utf8",
     });
@@ -187,6 +193,7 @@ describe("the recorder", () => {
     const hook = JSON.parse(readFileSync(out, "utf8"));
     assert.deepEqual(hook.input, input);
     assert.equal(hook.env.CLAUDE_CODE_ENTRYPOINT, "sdk-cli");
+    assert.equal(hook.env.NEW_PLUGIN_ROOT, "/a/plugin");
     assert.equal(hook.env.ANTHROPIC_API_KEY, undefined);
 
     appendFileSync(transcript, jsonl([{ type: "user", message: { content: "[Request interrupted by user]" } }]));

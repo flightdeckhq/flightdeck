@@ -299,7 +299,7 @@ A line `N transcript turn(s) older than this session were not sent` means the tr
 flightdeck: MY_PLUGIN_ROOT says another program runs this plugin; nothing is recorded
 ```
 
-Every hook writes this line to Claude Code's debug log when a variable the plugin does not know, named `<NAME>_PLUGIN_ROOT`, holds the plugin's own path (see *Under another coding agent*). If you exported it yourself, for example to run `claude --plugin-dir "$MY_PLUGIN_ROOT"`, give it another name or unset it for that run.
+Every hook writes this line to Claude Code's debug log when a variable the plugin does not know, named `<NAME>_PLUGIN_ROOT`, holds the plugin's own path (see *Under another coding agent*). If you exported it yourself, for example to run `claude --plugin-dir "$MY_PLUGIN_ROOT"`, give it another name or unset it for that run. The names the plugin knows, plain `PLUGIN_ROOT` among them, silence the plugin the same way but write no line.
 
 ### Prompts aren't being captured
 

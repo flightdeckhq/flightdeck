@@ -3564,6 +3564,9 @@ harness, which sets no second variable.
 has parsed stdin, before the configuration is read and before the
 enforcement gate, so nothing else has run. It drops a leading byte-order
 mark from stdin first, which Cursor has been reported to send on Windows.
+With enforcement off the two gate commands end before they start this
+script, so what they print does not depend on the host: `{}` from
+PowerShell, nothing from a POSIX shell (see Hook configuration).
 
 ### Hook configuration
 

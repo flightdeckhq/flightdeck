@@ -5,11 +5,12 @@ loaded into the run stays silent.
 The SDK runs the Claude Code CLI as a subprocess that calls the model
 itself, so ``flightdeck_sensor.patch()`` reports the run from the SDK's
 message stream: the ``init`` message opens a session keyed by the
-Claude Code session id, every assistant message is a ``post_call`` with
-one ``tool_call`` per tool it used, and the result (or the client's
-disconnect) closes it.
+Claude Code session id, every assistant message is a ``post_call``, every
+tool it asked for is a ``tool_call`` (``mcp_tool_call`` for an MCP tool)
+with its result, its failure and its time, and the end of the run (or the
+client's disconnect) closes it.
 
-Four sections:
+Eight sections:
 
 1. ``query()`` -- one run that lists a scratch directory with Bash.
 2. ``ClaudeSDKClient`` -- two turns on one connection, one session.
@@ -18,6 +19,15 @@ Four sections:
    ``directive_shutdown``.
 4. MCP policy -- a flavor policy blocks the in-tree reference MCP
    server; the run's call to it is denied and ``policy_mcp_block`` lands.
+5. Tool outcomes -- a command that works, one that fails and one Claude
+   Code refuses: a time and an output, an error, and a
+   ``permission_denied`` signal without an error.
+6. An allowed MCP call lands as ``mcp_tool_call`` under its server.
+7. Sub-agent -- a command that fails inside a sub-agent lands with its
+   error and its time.
+8. Refusals over two turns -- one by the script's own ``PreToolUse`` hook,
+   one by Claude Code. Each is one signal, and each result lists its own
+   turn's only.
 
 Each run loads this repository's Claude Code plugin with the dev stack's
 address in its environment, then checks that no ``claude_code`` session
@@ -42,6 +52,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,13 +69,14 @@ from _helpers import (
     API_TOKEN,
     API_URL,
     INGESTION_URL,
+    fetch_event_content,
     fetch_events_for_session,
     init_sensor,
     print_result,
     wait_for_dev_stack,
 )
 
-MODEL = "claude-haiku-4-5"
+MODEL = "claude-haiku-5-5"
 FLAVOR = "playground-claude-agent-sdk"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MCP_SERVER_NAME = "flightdeck-mcp-reference"
@@ -72,6 +84,9 @@ MCP_SERVER_MODULE = "playground._mcp_reference_server"
 # The policy identity of the reference server as the run's options name
 # it: the command and its arguments joined by spaces.
 MCP_SERVER_URL = f"{sys.executable} -m {MCP_SERVER_MODULE}"
+# A second server, which no policy names.
+SECOND_SERVER_NAME = "flightdeck-mcp-secondary"
+SECOND_SERVER_MODULE = "playground._secondary_mcp_server"
 PLUGIN_DIR = Path(__file__).resolve().parent.parent / "plugin"
 # The plugin takes the server root; the sensor's ingestion URL ends in /ingest.
 PLUGIN_SERVER = INGESTION_URL.removesuffix("/ingest")
@@ -89,6 +104,41 @@ def _options(cwd: str) -> Any:
         plugins=[{"type": "local", "path": str(PLUGIN_DIR)}],
         env={"FLIGHTDECK_SERVER": PLUGIN_SERVER, "FLIGHTDECK_TOKEN": API_TOKEN},
     )
+
+
+def _mcp_server(module: str) -> dict[str, Any]:
+    return {
+        "type": "stdio",
+        "command": sys.executable,
+        "args": ["-m", module],
+        "env": {"PYTHONPATH": str(PROJECT_ROOT)},
+    }
+
+
+def _tool_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [e for e in events if e["event_type"] in ("tool_call", "mcp_tool_call")]
+
+
+def _refusals(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ``signal_data`` of the run's ``permission_denied`` signals."""
+    payloads = [e.get("payload") or {} for e in events if e["event_type"] == "session_signal"]
+    return [p.get("signal_data") or {} for p in payloads if p.get("signal") == "permission_denied"]
+
+
+def _misdated(events: list[dict[str, Any]]) -> list[str]:
+    """Tools dated before the call that asked for them, or naming none."""
+    calls = {e["id"]: e["occurred_at"] for e in events if e["event_type"] == "post_call"}
+    return [
+        f"{t['tool_name']} is not dated after its post_call"
+        for t in _tool_events(events)
+        if not _before(calls.get((t.get("payload") or {}).get("originating_event_id")), t)
+    ]
+
+
+def _before(call_at: str | None, tool: dict[str, Any]) -> bool:
+    if call_at is None:
+        return False
+    return datetime.fromisoformat(call_at) < datetime.fromisoformat(tool["occurred_at"])
 
 
 def _plugin_sessions_for(sdk_session: str, since: str) -> list[str]:
@@ -121,6 +171,7 @@ def _check_session(
     calls = [e for e in events if e["event_type"] == "post_call"]
     tools = [e for e in events if e["event_type"] == "tool_call"]
     problems = []
+    problems += _misdated(events)
     if len(starts) != 1:
         problems.append(f"{len(starts)} session_start events")
     # Checked after the sensor's events landed; the plugin would have
@@ -142,6 +193,9 @@ def _check_session(
     # The bare framework label, with the SDK's version in context.frameworks.
     row = _api("GET", f"/v1/sessions/{sdk_session}").get("session") or {}
     frameworks = (row.get("context") or {}).get("frameworks") or []
+    entrypoint = (row.get("context") or {}).get("entrypoint")
+    if entrypoint != "sdk-py":
+        problems.append(f"context.entrypoint={entrypoint!r}, want 'sdk-py'")
     if row.get("framework") != "claude_agent_sdk":
         problems.append(f"framework={row.get('framework')!r}, want 'claude_agent_sdk'")
     if not frameworks or frameworks[0] != f"claude_agent_sdk/{sdk.__version__}":
@@ -249,14 +303,7 @@ async def _mcp_run(cwd: str) -> tuple[str, list[str]]:
     denials: list[str] = []
     options = _options(cwd)
     options.allowed_tools = [f"mcp__{MCP_SERVER_NAME}__echo"]
-    options.mcp_servers = {
-        MCP_SERVER_NAME: {
-            "type": "stdio",
-            "command": sys.executable,
-            "args": ["-m", MCP_SERVER_MODULE],
-            "env": {"PYTHONPATH": str(PROJECT_ROOT)},
-        }
-    }
+    options.mcp_servers = {MCP_SERVER_NAME: _mcp_server(MCP_SERVER_MODULE)}
     async for message in sdk.query(
         prompt=(
             f"Call the echo tool of the {MCP_SERVER_NAME} MCP server with the text hi, then stop."
@@ -343,6 +390,12 @@ def _check_mcp_block(sdk_session: str, denials: list[str], started: float) -> No
         problems.append(
             f"the MCP call was not denied with the policy's reason (denials: {denials})"
         )
+    # The policy's own event reports the refusal: no error, no signal.
+    tools = [t for t in _tool_events(events) if t["event_type"] == "mcp_tool_call"]
+    if not tools or any((t.get("payload") or {}).get("error") for t in tools):
+        problems.append(f"the denied call is missing or an error: {tools}")
+    if _refusals(events):
+        problems.append(f"a permission_denied signal repeats the policy: {_refusals(events)}")
     print_result(
         "the MCP policy blocks the run's MCP call",
         not problems,
@@ -351,6 +404,203 @@ def _check_mcp_block(sdk_session: str, denials: list[str], started: float) -> No
     )
     if problems:
         raise AssertionError(f"mcp policy: {problems}")
+
+
+async def _run(prompt: str, options: Any) -> str:
+    sdk_session = ""
+    async for message in sdk.query(prompt=prompt, options=options):
+        if isinstance(message, sdk.ResultMessage):
+            sdk_session = message.session_id
+    return sdk_session
+
+
+async def _outcomes_run(cwd: str) -> str:
+    options = _options(cwd)
+    options.allowed_tools = ["Bash(ls:*)", "Bash(cat:*)"]
+    options.max_turns = 8
+    return await _run(
+        "Run these Bash commands one at a time, each in its own tool call, and go on "
+        "whatever happens: `ls`, then `cat missing.txt`, then `mkfifo pipe`. Then stop.",
+        options,
+    )
+
+
+async def _allowed_mcp_run(cwd: str) -> str:
+    options = _options(cwd)
+    options.allowed_tools = [f"mcp__{SECOND_SERVER_NAME}__reverse"]
+    options.mcp_servers = {SECOND_SERVER_NAME: _mcp_server(SECOND_SERVER_MODULE)}
+    return await _run(
+        f"Call the reverse tool of the {SECOND_SERVER_NAME} MCP server with the text "
+        "flight, then stop.",
+        options,
+    )
+
+
+async def _sub_agent_run(cwd: str) -> str:
+    options = _options(cwd)
+    options.allowed_tools = ["Agent", "Bash(cat:*)"]
+    options.agents = {
+        "reader": sdk.AgentDefinition(
+            description="Runs one command",
+            prompt="Run exactly `cat missing.txt` with the Bash tool once, then say done.",
+            tools=["Bash"],
+            # Without it the sub-agent takes the CLI's default model.
+            model="inherit",
+        )
+    }
+    return await _run(
+        "Use the Agent tool once with subagent_type reader and the prompt "
+        "'run cat missing.txt', in the foreground. Then stop.",
+        options,
+    )
+
+
+async def _deny_cat(input_data: Any, tool_use_id: Any, context: Any) -> dict[str, Any]:
+    if "cat" not in str(input_data.get("tool_input")):
+        return {}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "the script's own hook refuses cat",
+        }
+    }
+
+
+async def _refused_twice_run(cwd: str) -> tuple[str, list[list[str]]]:
+    """The run's session, and the tool ids each result lists as refused."""
+    sdk_session = ""
+    listed: list[list[str]] = []
+    options = _options(cwd)
+    options.allowed_tools = ["Bash(cat:*)"]
+    options.hooks = {"PreToolUse": [sdk.HookMatcher(hooks=[_deny_cat])]}
+    async with sdk.ClaudeSDKClient(options=options) as client:
+        for prompt in (
+            "Run `cat alpha.txt` with Bash once. If it is refused, stop.",
+            "Now run `mkfifo pipe` with Bash once, although the last command was refused. "
+            "If it is refused, stop.",
+        ):
+            await client.query(prompt)
+            async for message in client.receive_response():
+                if isinstance(message, sdk.ResultMessage):
+                    sdk_session = message.session_id
+                    listed.append([d["tool_use_id"] for d in message.permission_denials or []])
+    return sdk_session, listed
+
+
+def _ended_events(sdk_session: str) -> list[dict[str, Any]]:
+    return fetch_events_for_session(
+        sdk_session, timeout_s=30.0, expect_event_types=["session_start", "session_end"]
+    )
+
+
+def _report(label: str, problems: list[str], started: float, detail: str) -> None:
+    print_result(label, not problems, int((time.monotonic() - started) * 1000), detail)
+    if problems:
+        raise AssertionError(f"{label}: {problems}")
+
+
+def _command(tool: dict[str, Any]) -> str:
+    content = fetch_event_content(tool["id"])
+    return str((content.get("tool_input") or {}).get("command", ""))
+
+
+def _check_outcomes(sdk_session: str, started: float) -> None:
+    events = _ended_events(sdk_session)
+    problems = _misdated(events)
+    by_command = {_command(t): t for t in _tool_events(events)}
+    found = {
+        name: next((t for c, t in by_command.items() if c.startswith(name)), None)
+        for name in ("ls", "cat", "mkfifo")
+    }
+    ls, cat, refused = ((found[n] or {}).get("payload") or {} for n in ("ls", "cat", "mkfifo"))
+    if found["ls"] is None or "alpha.txt" not in str(
+        fetch_event_content(found["ls"]["id"]).get("tool_output")
+    ):
+        problems.append("ls has no output naming alpha.txt")
+    if ls.get("duration_ms") is None or ls.get("error"):
+        problems.append(f"ls: duration_ms={ls.get('duration_ms')} error={ls.get('error')}")
+    if (cat.get("error") or {}).get("error_class") != "AgentSdkToolError":
+        problems.append(f"cat missing.txt is not a failure: {cat}")
+    if cat.get("duration_ms") is None:
+        problems.append("the failed cat has no time")
+    if found["mkfifo"] is None or refused.get("error"):
+        problems.append(f"the refused mkfifo is missing or an error: {refused}")
+    signals = [r.get("tool_use_id") for r in _refusals(events)]
+    if signals != [refused.get("tool_use_id")]:
+        problems.append(f"permission_denied signals {signals}, want the mkfifo call once")
+    _report(
+        "a tool's output, failure, refusal and time",
+        problems,
+        started,
+        f"session={sdk_session} ls={ls.get('duration_ms')}ms cat={cat.get('duration_ms')}ms",
+    )
+
+
+def _check_allowed_mcp(sdk_session: str, started: float) -> None:
+    events = _ended_events(sdk_session)
+    problems = _misdated(events)
+    calls = [t for t in _tool_events(events) if t["event_type"] == "mcp_tool_call"]
+    payload = (calls[0].get("payload") or {}) if calls else {}
+    want = {"server_name": SECOND_SERVER_NAME, "transport": "stdio"}
+    if {k: payload.get(k) for k in want} != want or payload.get("duration_ms") is None:
+        problems.append(f"no timed mcp_tool_call of {want}: {payload}")
+    if calls and calls[0].get("tool_name") != "reverse":
+        problems.append(f"tool_name={calls[0].get('tool_name')!r}")
+    if calls and "thgilf" not in str(fetch_event_content(calls[0]["id"]).get("tool_output")):
+        problems.append("the call has no captured output")
+    row = _api("GET", f"/v1/sessions/{sdk_session}").get("session") or {}
+    servers = (row.get("context") or {}).get("mcp_servers") or []
+    if [s.get("name") for s in servers if isinstance(s, dict)] != [SECOND_SERVER_NAME]:
+        problems.append(f"context.mcp_servers={servers}")
+    listing = _api("GET", f"/v1/sessions?mcp_server={SECOND_SERVER_NAME}&from=2020-01-01T00:00:00Z")
+    if sdk_session not in [s["session_id"] for s in listing.get("sessions", [])]:
+        problems.append("the session list's MCP server filter misses the run")
+    _report(
+        "an MCP call lands as mcp_tool_call",
+        problems,
+        started,
+        f"session={sdk_session} mcp_server={payload.get('mcp_server')}",
+    )
+
+
+def _check_sub_agent(sdk_session: str, started: float) -> None:
+    events = _ended_events(sdk_session)
+    problems = _misdated(events)
+    failed = [
+        t["payload"]
+        for t in _tool_events(events)
+        if t.get("tool_name") == "Bash" and (t.get("payload") or {}).get("error")
+    ]
+    if not failed or failed[0].get("duration_ms") is None:
+        problems.append(f"no timed, failed Bash call from the sub-agent: {failed}")
+    if not any(t.get("tool_name") == "Agent" for t in _tool_events(events)):
+        problems.append("no Agent tool_call")
+    _report(
+        "a tool that fails inside a sub-agent",
+        problems,
+        started,
+        f"session={sdk_session} failed={[f.get('duration_ms') for f in failed]}ms",
+    )
+
+
+def _check_refused_twice(sdk_session: str, listed: list[list[str]], started: float) -> None:
+    events = _ended_events(sdk_session)
+    problems = []
+    if [len(ids) for ids in listed] != [1, 1] or listed[0] == listed[1]:
+        problems.append(f"each result should list its own turn's refusal: {listed}")
+    signals = sorted(str(r.get("tool_use_id")) for r in _refusals(events))
+    if signals != sorted(i for ids in listed for i in ids):
+        problems.append(f"permission_denied signals {signals}, results listed {listed}")
+    errors = [t for t in _tool_events(events) if (t.get("payload") or {}).get("error")]
+    if errors:
+        problems.append(f"a refused call is an error: {errors}")
+    _report(
+        "a refusal by the script's hook and one by Claude Code",
+        problems,
+        started,
+        f"session={sdk_session} signals={len(signals)}",
+    )
 
 
 async def _client_run(cwd: str) -> str:
@@ -415,6 +665,19 @@ def _main() -> None:
         started = time.monotonic()
         sdk_session, denials = asyncio.run(_mcp_run(cwd))
         _check_mcp_block(sdk_session, denials, started)
+
+        started = time.monotonic()
+        _check_outcomes(asyncio.run(_outcomes_run(cwd)), started)
+
+        started = time.monotonic()
+        _check_allowed_mcp(asyncio.run(_allowed_mcp_run(cwd)), started)
+
+        started = time.monotonic()
+        _check_sub_agent(asyncio.run(_sub_agent_run(cwd)), started)
+
+        started = time.monotonic()
+        sdk_session, listed = asyncio.run(_refused_twice_run(cwd))
+        _check_refused_twice(sdk_session, listed, started)
 
     flightdeck_sensor.teardown()
 

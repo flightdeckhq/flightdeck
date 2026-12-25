@@ -46,7 +46,9 @@ import (
 // by its child's event, a session marked stale, then lost, then reaped
 // with a synthetic session_end, an assembled OpenTelemetry session
 // whose start and end date the row, a failed stream's partial tokens,
-// a re-sent event, and a model-id backfill over a legacy row.
+// a re-sent event, a Codex run whose context two sources write and
+// whose last call arrives after its end, and a model-id backfill over a
+// legacy row.
 func equivalenceEvents(ids map[string]string, t0 time.Time) (before, revive, after []consumer.EventPayload) {
 	at := func(secs int) string { return t0.Add(time.Duration(secs) * time.Second).Format(time.RFC3339Nano) }
 	base := func(session, eventType string, secs int) consumer.EventPayload {
@@ -119,7 +121,19 @@ func equivalenceEvents(ids map[string]string, t0 time.Time) (before, revive, aft
 	is.Context = map[string]interface{}{"os": "Linux"}
 	lg := base("legacy", "session_start", 13)
 
-	before = []consumer.EventPayload{cs, c1, ps, c2, c2dup, tc, mcp, mcp2, failed, ls, lc, lc2, os_, oc, oe, is, lg}
+	codex := func(eventType string, secs int, context map[string]interface{}) consumer.EventPayload {
+		e := base("codex", eventType, secs)
+		e.ClientType, e.Context = "codex", context
+		return e
+	}
+	xs := codex("session_start", 14, map[string]interface{}{"telemetry": "otlp", "version": "0.180.0", "dir": nil})
+	xh := codex("session_start", 15, map[string]interface{}{"telemetry": "otlp+hooks", "dir": "/repo", "git": map[string]interface{}{"branch": "main"}})
+	xe := codex("session_end", 17, nil)
+	xc := codex("post_call", 16, map[string]interface{}{"dir": "/other", "terminal": "xterm"})
+	xc.StreamSeq = 19 // published after the end it precedes
+	tok(&xc, 11, 2)
+
+	before = []consumer.EventPayload{cs, c1, ps, c2, c2dup, tc, mcp, mcp2, failed, ls, lc, lc2, os_, oc, oe, is, lg, xs, xh, xe, xc}
 
 	// The child's call after the reconciler marked the parent stale.
 	cc := child("post_call", 50)
@@ -163,13 +177,14 @@ func runEquivalence(t *testing.T, db *storage.DB) equivalenceDump {
 		"agent": randomID(t), "child_agent": randomID(t), "otel_agent": randomID(t),
 		"parent": randomID(t), "child": randomID(t), "late": randomID(t),
 		"otel": randomID(t), "idle": randomID(t), "legacy": randomID(t), "call": randomID(t),
+		"codex": randomID(t),
 	}
 	for _, k := range []string{"agent", "child_agent", "otel_agent"} {
 		id := ids[k]
 		t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DELETE FROM agents WHERE agent_id = $1`, id) })
 	}
 	// The child references the parent: registered after it, removed first.
-	for _, k := range []string{"parent", "late", "otel", "idle", "legacy", "child"} {
+	for _, k := range []string{"parent", "late", "otel", "idle", "legacy", "codex", "child"} {
 		cleanupSession(t, db, ids[k])
 	}
 	p := newTestProcessor(db)
@@ -241,8 +256,8 @@ func runEquivalence(t *testing.T, db *storage.DB) equivalenceDump {
 	to := databaseNow(t, db).Add(time.Millisecond)
 
 	d := dumpEquivalence(t, db, ids, t0, from, to)
-	if len(d.Sessions) != 6 || len(d.Events) != 21 || len(d.Content) != 1 || len(d.Agents) != 3 {
-		t.Fatalf("%s rows: %d sessions, %d events, %d content, %d agents; want 6, 21 (the copy dropped, the reaper's end added), 1, 3",
+	if len(d.Sessions) != 7 || len(d.Events) != 25 || len(d.Content) != 1 || len(d.Agents) != 3 {
+		t.Fatalf("%s rows: %d sessions, %d events, %d content, %d agents; want 7, 25 (the copy dropped, the reaper's end added), 1, 3",
 			db.Backend, len(d.Sessions), len(d.Events), len(d.Content), len(d.Agents))
 	}
 	for _, s := range d.Sessions {
@@ -264,6 +279,10 @@ func runEquivalence(t *testing.T, db *storage.DB) equivalenceDump {
 				"framework appended once by the call")
 		case "otel":
 			check(s["started_at_ms"] == int64(20000) && s["ended_at_ms"] == int64(40000), "event-dated start and end")
+		case "codex":
+			check(s["tokens_used"] == 13 && strings.Contains(row, `"state":"closed"`), "the late call's tokens, still closed")
+			check(ctxDoc["telemetry"] == "otlp+hooks" && ctxDoc["dir"] == "/repo" && ctxDoc["version"] == "0.180.0" && ctxDoc["terminal"] == "xterm",
+				"context merged from both sources")
 		case "idle":
 			check(strings.Contains(row, `"state":"closed"`) && s["last_seen_ms"] == int64(-2*time.Hour/time.Millisecond), "reaped")
 		}

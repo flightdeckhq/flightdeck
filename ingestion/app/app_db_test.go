@@ -1,11 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -215,4 +220,82 @@ func TestRun_ListenerBindFailureIsReturned(t *testing.T) {
 			t.Fatalf("injected connections were closed: ping=%v connected=%v", err, nc.IsConnected())
 		}
 	})
+}
+
+// The setting reaches the receiver New builds: a recorded trace that
+// declares capture is staged with its content by default and as metadata
+// only with content off, on every backend, and the start logs which.
+func TestNew_OTLPContentOffStagesNoContent(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "dev") // tok_dev authenticates the export
+	raw, err := os.ReadFile("../../tests/fixtures/otlp/pydantic-ai-2.64.0/tool-json/001-traces.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export struct {
+		ResourceSpans []map[string]any `json:"resourceSpans"`
+	}
+	if err := json.Unmarshal(raw, &export); err != nil {
+		t.Fatal(err)
+	}
+	for _, rs := range export.ResourceSpans {
+		res := rs["resource"].(map[string]any)
+		res["attributes"] = append(res["attributes"].([]any), map[string]any{
+			"key": "flightdeck.capture_prompts", "value": map[string]any{"stringValue": "true"},
+		})
+	}
+	body, err := json.Marshal(map[string]any{"resourceSpans": export.ResourceSpans})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, off := range []bool{false, true} {
+		t.Run(fmt.Sprintf("off=%v", off), func(t *testing.T) {
+			storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+				var logs bytes.Buffer
+				prev := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				t.Cleanup(func() { slog.SetDefault(prev) })
+				ctx := context.Background()
+				if _, err := db.ExecContext(ctx, `DELETE FROM otlp_traces`); err != nil {
+					t.Fatal(err)
+				}
+
+				cfg := testConfig()
+				cfg.OTLPContentOff = off
+				a, err := New(ctx, cfg, Deps{DB: db, NATS: embeddedNATS(t)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer a.closeOwned()
+				req := httptest.NewRequest(http.MethodPost, "/v1/traces", bytes.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer tok_dev")
+				w := httptest.NewRecorder()
+				a.Handler().ServeHTTP(w, req)
+				if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "content not stored") != off {
+					t.Fatalf("%d %s", w.Code, w.Body)
+				}
+
+				count := func(query string) (n int) {
+					t.Helper()
+					if err := db.QueryRowContext(ctx, query).Scan(&n); err != nil {
+						t.Fatal(err)
+					}
+					return n
+				}
+				if count(`SELECT COUNT(*) FROM otlp_spans`) == 0 {
+					t.Fatal("nothing was staged")
+				}
+				if n := count(`SELECT COUNT(*) FROM otlp_span_content`); (n == 0) != off {
+					t.Errorf("%d records staged with content", n)
+				}
+				if n := count(`SELECT COUNT(*) FROM otlp_traces WHERE capture`); (n == 0) != off {
+					t.Errorf("%d traces staged with capture on", n)
+				}
+				setting := map[bool]string{false: "declared", true: "off"}[off]
+				if !strings.Contains(logs.String(), `msg="otlp content capture" setting=`+setting+"\n") {
+					t.Errorf("the start does not log setting=%s:\n%s", setting, logs.String())
+				}
+			})
+		})
+	}
 }

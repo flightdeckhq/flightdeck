@@ -145,7 +145,7 @@ jobs:
       # cosign on the runner, so install.sh verifies the signature of
       # checksums.txt as a user with cosign would; the step fails when
       # the installer reports the check was skipped.
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
 
       # Users fetch the installer from the project's site (the README's
       # one command), which GitHub Pages serves from docs/ of main. The
@@ -263,7 +263,7 @@ jobs:
           GATE_EXPECT_VERSION: ${{ env.TAG }}
         run: scripts/install-gate.sh run 127.0.0.1:4001 "$RUNNER_TEMP/venv/bin/flightdeck"
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         if: matrix.extras
         with:
           # CI's uv: the gate fails on the release, not on a new uv.
@@ -455,7 +455,7 @@ jobs:
 
       # cosign on the runner, so install.ps1 takes its signature-check
       # path (the one that reads cosign's stderr) on every gate run.
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
 
       # PSScriptAnalyzer ships on the Windows runner image; the installer
       # is linted on the platform that runs it. PSAvoidUsingWriteHost is

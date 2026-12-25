@@ -6,7 +6,7 @@ the requests in the order they arrived (`NNN-<signal>.json` or `.pb`)
 and a `manifest.json` that names each file's route, content type and the
 encoding it was sent in (protobuf requests are stored uncompressed).
 
-Both recorders run the agent with its exporters pointed at a local
+The recorders run the agent with its exporters pointed at a local
 recorder on the loopback interface (`tests/otlp/recorder.py`), never at a
 Flightdeck stack, and write a scenario only when it passes
 `tests/otlp/fixture_checks.py`. They make real model calls, so they are
@@ -29,6 +29,55 @@ recorder:
 | `api-error-json` | a request for a model that does not exist |
 
 Re-record when a new Claude Code version changes its telemetry.
+
+## Codex CLI
+
+`codex-<version>/` is recorded by `tests/otlp/record_codex.py`: the real
+CLI, in the agent sandbox (`tests/agents/README.md`), with its log export
+pointed at the recorder and `record_hook.py` registered for its hooks.
+
+```
+npm install --prefix ~/.cache/fd-codex --ignore-scripts @openai/codex@<version>
+python tests/otlp/record_codex.py --codex ~/.cache/fd-codex/node_modules/.bin/codex
+```
+
+It needs `opentelemetry-proto` and `mcp`, which the sensor's dev
+dependencies bring. The first seven scenarios make short calls to OpenAI
+(`gpt-5.6-luna`) with `OPENAI_API_KEY`. The others run against
+`tests/agents/stub_model.py`, and `--stub-only` records just those.
+
+| Scenario | What it exercises |
+|---|---|
+| `bash-no-content-protobuf` | a shell command with every content switch off; the tool's arguments and output are sent all the same |
+| `bash-content-json` | the same with prompts and answers logged, over JSON |
+| `subagent-content-protobuf` | a session that starts one sub-agent, with its `SubagentStart` and `SubagentStop` hooks |
+| `mcp-json` | three calls of an MCP tool, the second refused by a `PreToolUse` hook: two results |
+| `resume-json` | a session that ends and is resumed by a second process, under the same id |
+| `model-error-json` | a model that does not exist: over its WebSocket, Codex logs the refusal without an HTTP status |
+| `auth-error-json` | a refused key: failed connections before and after the prompt, then failed HTTP requests |
+| `http-stream-json` | one call over plain HTTP streaming: `response.completed` is logged twice, once with token counts |
+| `stream-failed-json` | `response.failed` on every attempt, each followed by a `response.completed` with an error |
+| `http-500-json` | HTTP 500 on every attempt |
+| `websocket-426-json` | a refused WebSocket upgrade, after which Codex uses HTTP and the run succeeds |
+| `hook-exit-2-json` | a hook program that exits 2 with text on stderr, as a `flightdeck` without `agent-hook` does. `runs` in the manifest has the number of model requests: 0 for the blocked prompt, and one after another without end for the `Stop` hook (the recorder stops it at 5). The same command behind `2>/dev/null \|\| exit 0` changes nothing |
+
+`codex-0.150.0/` holds `bash-no-content-protobuf` only, for what that
+older version does differently: it logs a warm-up as a completed call with
+9,072 input tokens and no output.
+
+Beside the keys of `tests/fixtures/agents/README.md`, a manifest has
+`provider`, `config` (what was in `config.toml`), and `runs`: per process
+the session id, the exit code and the token counts Codex itself printed.
+Each request has the `X-Flightdeck-Attributes` header it carried and the
+time it arrived, and each hook the time it started. The last export of a
+run can arrive after its `SessionEnd` hook has started.
+
+A `codex exec` that fails exits without sending its last second of
+telemetry. In the runs that fail, the `SessionEnd` hook was therefore held
+for 1.5 seconds (`session_end_hook_held_secs`), so that the failure is in
+the recording.
+
+Not recorded: a permission request, a compaction, a ChatGPT login.
 
 ## Agent frameworks (GenAI semantic conventions)
 
@@ -100,16 +149,21 @@ spans. The placeholder goes by key, whoever sent it: Google ADK's
 content log records carry `user.id` too (the runner's `user`), which
 reads as Claude Code's 64-zero placeholder. Records that describe the
 recording machine (managed settings, bundled plugins, the user's
-claude.ai connectors) are dropped. Machine paths are replaced by
-`/home/user` stand-ins: the scenario's working directory, the
-repository's checkouts and the home directory, each also in the dashed
-form Claude Code names a project directory by.
+claude.ai connectors) are dropped. In a Codex recording, OpenAI's
+request, response and message ids are replaced by numbers (equal ids
+stay equal), and Cloudflare's ray ids, which name the nearest data
+centre, by zeros. Codex's own session, turn and call ids are kept: they
+join the files. Machine paths are replaced by `/home/user` stand-ins:
+the scenario's working directory, the repository's checkouts and the
+home directory, each also in the dashed form Claude Code names a project
+directory by.
 
 A recorder refuses to write a scenario that still holds the value of a
 credential in its environment, the machine's host name or the user name
 running it (as a whole word, in any case), or anything the checks in
 `tests/otlp/fixture_checks.py` find. `tests/integration/test_otlp_fixtures.py`
-runs those checks over the committed files, protobuf included:
+runs those checks over the committed files, protobuf and hook payloads
+included:
 - no other email address
 - no home directory, plain, dashed or `~name/`
 - no machine path (`/mnt/`, `/Users/`, `C:\`, `/root/`, `/var/folders/`)
@@ -117,6 +171,8 @@ runs those checks over the committed files, protobuf included:
   OpenAI organization and project ids, AWS access key ids, Google OAuth
   tokens, GitHub tokens and Flightdeck tokens, in string and bytes values
   alike
+- no request id of OpenAI's and no Cloudflare ray id
+- a complete manifest for a coding agent (`tests/fixtures/agents/README.md`)
 
 It also checks that each file decodes as the export of the signal its
 manifest names, down to the field types of its records.

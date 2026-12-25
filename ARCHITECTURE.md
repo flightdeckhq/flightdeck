@@ -11326,7 +11326,12 @@ failures are swallowed.
 `Select` + search input. Renders one card per known custom directive
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
-flavor that is not a sub-agent, or one run picked by id.
+flavor that is not a sub-agent, or one run picked by id. The target and
+the note under it say that sub-agent runs are not included and how to
+reach one (its run id, or its agent's row in Fleet); after a send to the
+flavor the confirmation names how many runs it reached. When the API
+refuses the send, its message is shown, so a flavor with only sub-agents
+live reads as such.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives

@@ -234,10 +234,11 @@ All notable changes to Flightdeck are documented here.
 
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
-  (the Directives page's "All … runs") reaches the flavor's live sessions
+  (a send to the whole flavor from the Directives page) reaches the flavor's live sessions
   that are not sub-agents, which run in their parent's process, and
   answers 404 when there are none. Name a sub-agent's `session_id` to
-  reach it. Stopping a flavor still stops its sub-agents.
+  reach it. The Directives page says so where it offers the target, and
+  names how many runs a send reached. Stopping a flavor still stops its sub-agents.
 - **The response to an event says which session a directive is for**, in
   `directive.session_id`, and an event may ask for the directives of up to
   16 other sessions in `directive_session_ids`, so a client that runs

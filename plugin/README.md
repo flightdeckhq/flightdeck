@@ -48,7 +48,7 @@ By default, every Claude Code session produces:
 - **Session lifecycle**: `session_start` at first hook (with how the session began: `startup`, `resume`, `clear`, `compact` or `fork`), `session_end` when Claude Code exits (with Claude Code's exit reason).
 - **Run-mode signals** in the session context: the Claude Code native session id (when it is a UUID), the version read from the transcript, how the session started (`session_source`; known values include `startup`, `resume`, `clear` and `compact`), the entrypoint (known values include `cli` for a terminal session and `sdk-cli` for `claude -p`; the SDKs set their own), whether a human is attending the session, whether it was launched from inside another Claude Code session, cloud (`CLAUDE_CODE_REMOTE`) and CI markers. Each is passed through as sent, bounded to 64 characters.
 
-Two independent privacy knobs control what content leaves your machine: `captureToolInputs` (default ON) governs the tool-arg whitelist, and `capturePrompts` (default ON) governs the LLM prompt/response content and tool results. Either can be turned off without affecting the other. See the env var table below and the Privacy section.
+Two privacy knobs control what content is captured: `captureToolInputs` (default ON) governs the tool-arg whitelist, and `capturePrompts` (default ON) governs the LLM prompt/response content and tool results. `capturePrompts` is the session's capture setting, and off wins: Flightdeck then stores no tool arguments either, whatever `captureToolInputs` says. Turning only `captureToolInputs` off keeps prompts and responses. See the env var table below and the Privacy section.
 
 ## Privacy
 
@@ -57,8 +57,8 @@ Two independent privacy knobs control what content leaves your machine: `capture
 To disable either capture knob:
 
 ```bash
-export FLIGHTDECK_CAPTURE_PROMPTS=false       # strip LLM prompt/response content
-export FLIGHTDECK_CAPTURE_TOOL_INPUTS=false   # strip sanitised tool arguments
+export FLIGHTDECK_CAPTURE_PROMPTS=false       # store no content: prompts, responses, tool arguments and results
+export FLIGHTDECK_CAPTURE_TOOL_INPUTS=false   # strip only the sanitised tool arguments
 ```
 
 **Cost follows how the session is billed.** At session start the plugin

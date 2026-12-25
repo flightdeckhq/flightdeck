@@ -1530,3 +1530,21 @@ pooler then drops both settings without a word, so the workers wait on a row
 lock past their own deadline and Postgres compiles every analytics query.
 Moving every URL parameter after the connection was rejected too: `options`
 cannot be set that way, and some settings are accepted only at startup.
+
+## D-M11 -- Capture off wins over the plugin's tool-input knob
+
+**Date:** 2026-12-25
+**Decision:** `captureToolInputs` only narrows a run whose capture is on.
+When the run's stored capture is off, the worker drops the tool input a
+`permission_requested` or `permission_denied` signal carries, as it does a
+`tool_call`'s, and keeps `tool_name`, `tool_use_id`, `reason` and
+`mcp_server`. This supersedes the two-knob amendment of D103, which
+allowed tool inputs with `capturePrompts=false`.
+**Why:** capture off means that no prompt and no tool input or output is
+stored. A command line can hold a secret as a prompt can, and one setting
+that settles it can be checked on the server for every client.
+**Rejected alternative:** two independent knobs (the tool inputs of a run
+with capture off were already dropped everywhere but here); withholding
+the fields in the plugin alone (installed versions, and other clients,
+would still send them); a list of input keys to remove (a key a newer
+client adds would be stored until the list caught up).

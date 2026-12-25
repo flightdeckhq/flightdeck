@@ -224,8 +224,8 @@ All notable changes to Flightdeck are documented here.
   sent with it instead of at the next hook, and a tool call that was
   stopped while it ran, which was not recorded before, is a failed tool
   call marked interrupted. A shell command embedded in a skill or command
-  file is a `skill_command_requested` signal, its text only while tool
-  inputs are captured, and a directory that joins the ones Claude may work
+  file is a `skill_command_requested` signal, its text stored only while
+  tool inputs and prompts are both captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
   2.1.332.

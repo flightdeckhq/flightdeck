@@ -1681,9 +1681,9 @@ cannot be set that way, and some settings are accepted only at startup.
 **Date:** 2026-12-25
 **Decision:** `captureToolInputs` only narrows a run whose capture is on.
 When the run's stored capture is off, the worker drops the tool input a
-`permission_requested` or `permission_denied` signal carries, as it does a
-`tool_call`'s, and keeps `tool_name`, `tool_use_id`, `reason` and
-`mcp_server`. This supersedes the two-knob amendment of D103, which
+`permission_requested`, `permission_denied` or `skill_command_requested`
+signal carries, as it does a `tool_call`'s, and keeps a fixed list of
+metadata keys. This supersedes the two-knob amendment of D103, which
 allowed tool inputs with `capturePrompts=false`.
 **Why:** capture off means that no prompt and no tool input or output is
 stored. A command line can hold a secret as a prompt can, and one setting

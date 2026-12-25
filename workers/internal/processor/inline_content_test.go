@@ -50,6 +50,8 @@ var capturedInline = []struct {
 	{"a permission prompt", `{"event_type":"session_signal","signal":"permission_requested","signal_data":{"tool_name":"Bash",
 		"command":"MARK","file_path":"MARK","query":"MARK","pattern":"MARK","prompt":"MARK","truncated":"MARK"}}`, true},
 	{"a refused call", `{"event_type":"session_signal","signal":"permission_denied","signal_data":{"tool_name":"Bash","reason":"[r]","command":"MARK"}}`, true},
+	{"a skill's shell command", `{"event_type":"session_signal","signal":"skill_command_requested","signal_data":{"tool_name":"Bash",
+		"command_name":"pr-summary","command_source":"projectSettings","invoked_by":"user","command":"MARK","truncated":"MARK"}}`, true},
 }
 
 // processWire sends the event through Process in a session of its own

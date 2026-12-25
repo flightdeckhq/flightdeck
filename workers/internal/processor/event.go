@@ -105,12 +105,12 @@ func stripExtraContent(extra []byte) []byte {
 	return out
 }
 
-// permissionInputNeedsCaptureCheck reports whether the event is a
-// permission signal whose signal_data holds more than metadata: the tool
+// signalInputNeedsCaptureCheck reports whether the event is a signal
+// about a tool call whose signal_data holds more than metadata: the tool
 // input the Claude Code plugin adds under its own knob, which is content
 // and is stored only for a run whose capture is on.
-func permissionInputNeedsCaptureCheck(e consumer.EventPayload) bool {
-	if e.EventType != "session_signal" || !writer.IsPermissionSignal(e.Signal) {
+func signalInputNeedsCaptureCheck(e consumer.EventPayload) bool {
+	if e.EventType != "session_signal" || !writer.IsToolInputSignal(e.Signal) {
 		return false
 	}
 	if len(e.SignalData) == 0 {
@@ -123,24 +123,24 @@ func permissionInputNeedsCaptureCheck(e consumer.EventPayload) bool {
 		return true
 	}
 	for key := range data {
-		if !slices.Contains(writer.PermissionSignalMetadata, key) {
+		if !slices.Contains(writer.ToolInputSignalMetadata, key) {
 			return true
 		}
 	}
 	return false
 }
 
-// permissionMetadataOnly returns a permission signal's signal_data
-// without the tool input: the writer.PermissionSignalMetadata keys, their
+// signalMetadataOnly returns the signal_data of a signal about a tool call
+// without the tool input: the writer.ToolInputSignalMetadata keys, their
 // values byte for byte. Returns nil when nothing is left, so the stored
 // payload carries no signal_data.
-func permissionMetadataOnly(signalData json.RawMessage) json.RawMessage {
+func signalMetadataOnly(signalData json.RawMessage) json.RawMessage {
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal(signalData, &data); err != nil {
 		return nil
 	}
 	for key := range data {
-		if !slices.Contains(writer.PermissionSignalMetadata, key) {
+		if !slices.Contains(writer.ToolInputSignalMetadata, key) {
 			delete(data, key)
 		}
 	}
@@ -625,9 +625,9 @@ func storeEvent(ctx context.Context, w eventInserter, e consumer.EventPayload, r
 // carriesContent reports whether the event holds something the capture
 // gate in Process decides on: prompt content for event_content, the MCP
 // inline content, a hook-based client's tool error text, or the tool
-// input in a permission signal.
+// input in a signal about a tool call.
 func carriesContent(e consumer.EventPayload) bool {
-	return e.HasContent || len(e.Content) > 0 || ToolErrorNeedsCaptureCheck(e) || permissionInputNeedsCaptureCheck(e)
+	return e.HasContent || len(e.Content) > 0 || ToolErrorNeedsCaptureCheck(e) || signalInputNeedsCaptureCheck(e)
 }
 
 // awaitCapturePosture decides whether an event carrying content must
@@ -900,7 +900,7 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 	// on the message bus can forge. This covers BOTH content sinks:
 	// the event_content table (below) and the inline copies
 	// that BuildEventExtra places in the payload (MCP content, tool error
-	// text, a permission signal's tool input). Look the flag up
+	// text, a signal's tool input). Look the flag up
 	// only for content-bearing events; drop content fail-safe when
 	// capture is off or the session's posture is not yet known.
 	captureOn := true
@@ -911,11 +911,11 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 			captureOn = p.w.SessionCaptureEnabled(ctx, e.SessionID)
 		}
 	}
-	// The plugin sends a permission signal's tool input under its own
+	// The plugin sends the tool input of a signal under its own
 	// tool-input knob, whatever the run's capture setting: capture off
 	// wins here.
-	if !captureOn && permissionInputNeedsCaptureCheck(e) {
-		e.SignalData = permissionMetadataOnly(e.SignalData)
+	if !captureOn && signalInputNeedsCaptureCheck(e) {
+		e.SignalData = signalMetadataOnly(e.SignalData)
 	}
 	extra, extraErr := BuildEventExtra(e)
 	if extraErr != nil {

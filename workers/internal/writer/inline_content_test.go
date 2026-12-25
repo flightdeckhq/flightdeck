@@ -43,6 +43,9 @@ func TestRemoveInlineContent(t *testing.T) {
 		{"a refused call", "session_signal",
 			`{"signal":"permission_denied","signal_data":{"command":"secret","mcp_server":"m","reason":"[r]","tool_use_id":"x"}}`,
 			`{"signal":"permission_denied","signal_data":{"mcp_server":"m","reason":"[r]","tool_use_id":"x"}}`},
+		{"a skill's shell command", "session_signal",
+			`{"signal":"skill_command_requested","signal_data":{"command":"secret","command_name":"c","command_source":"s","invoked_by":"user","tool_name":"Bash","truncated":"command"}}`,
+			`{"signal":"skill_command_requested","signal_data":{"command_name":"c","command_source":"s","invoked_by":"user","tool_name":"Bash"}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

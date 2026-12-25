@@ -4790,8 +4790,8 @@ carries a display label and the defaults below:
   with `<redacted>` on a session whose stored capture posture is off,
   whatever the event says. The sensor and the Agent SDK interceptor run
   inside the agent's own process and apply capture before sending. The
-  tool input of a permission signal is dropped on such a session for
-  every client type (see `session_signal`).
+  tool input of a permission or skill-command signal is dropped on such a
+  session for every client type (see `session_signal`).
 
 An unknown `client_type` never reaches storage (ingestion rejects it).
 A session row with a NULL `client_type` (a parent stub written before
@@ -5135,7 +5135,8 @@ write-once onto `sessions.capture_prompts` (the first authoritative
 `session_start` pins it and no later event can flip an established
 session's posture). Every content sink — the `event_content` table,
 the inline MCP `content` projection into `events.payload` and the tool
-input in a permission signal's `signal_data` (see `session_signal`) — is
+input in a permission or skill-command signal's `signal_data` (see
+`session_signal`) — is
 gated on that stored session value, not on the per-event `has_content`
 flag.
 Content whose session posture is off, or still not known on the last
@@ -5825,6 +5826,7 @@ right after the duplicate check and before anything else reads the event:
 | `content`, `has_content` | nothing, `false` |
 | `incoming_message`, `outgoing_message` | nothing |
 | `arguments`, `rendered`, and `result` on every event but a `directive_result` | nothing |
+| `signal_data` of a signal that can hold a tool's input (see `session_signal`) | the keys the capture gate keeps |
 | `error.message` of a `tool_call` or `mcp_tool_call` | `<redacted>` |
 | `error.message` of a `session_end` | nothing |
 | `error.error_message` of an `llm_error` | the summary in front of the first `: ` |
@@ -6736,7 +6738,7 @@ after two:
 - an event carrying content whose row is missing or has no capture
   posture, before the worker falls back to lazy creation. With
   `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message, an
-  MCP call's input or output, or error text waits the same way, since the
+  MCP call's input or output, a signal's tool input, or error text waits the same way, since the
   row also says whether the session came over OTLP (OTLP ingest >
   Content);
 - a token-bearing event (a `post_call`, `embeddings`, or an `llm_error`
@@ -12722,8 +12724,9 @@ plugin emits it from its hooks.
 - `signal_data` (optional): an object of at most 32 keys whose values
   are strings of at most 256 bytes, numbers, booleans or null. It
   carries metadata, with one exception: the tool input of
-  `permission_requested` and `permission_denied`, which is content and
-  is stored only for a run whose capture is on (below).
+  `permission_requested`, `permission_denied` and
+  `skill_command_requested`, which is content and is stored only for a
+  run whose capture is on (below).
 - A signal's text (a compaction summary, the instructions given to
   `/compact`) is content: it is sent only while `capturePrompts` is on,
   as `has_content=true` with `content.provider = "flightdeck-signal"`
@@ -12780,11 +12783,12 @@ Capture), with line breaks and tabs turned into spaces and each cut
 to 256 bytes, sent only while `captureToolInputs` is on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
 content. When the run's capture is off the worker drops them, as it
-drops a `tool_call`'s input: of a permission signal's `signal_data` it
-keeps `tool_name`, `tool_use_id`, `reason` and `mcp_server`, and removes
-every other key, `truncated` included. The gate is the session's stored
-capture posture, whatever client sent the event, and a permission signal
-that carries such a key waits for its session's posture as any event
+drops a `tool_call`'s input: of these three signals' `signal_data` it
+keeps `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`,
+`command_source` and `invoked_by`, and removes every other key,
+`truncated` included. The gate is the session's stored capture posture,
+whatever client sent the event, and such a signal that carries another
+key waits for its session's posture as any event
 with content does. The directory paths and the settings-file path are
 metadata, like the session's `working_dir`, and are cut to 256 bytes
 rather than dropped. The expansion hook's `prompt` is not repeated in the
@@ -13021,7 +13025,7 @@ sanitiser is a strict whitelist implemented in
 The knob narrows what a run with capture on records. On a run whose
 capture is off the worker stores no tool input: a `tool_call`'s and an
 `mcp_tool_call`'s content is dropped, and so are the input fields of a
-permission signal (see `session_signal`).
+permission or skill-command signal (see `session_signal`).
 
 Plugin default: ON. The Python sensor has no direct equivalent because it
 captures tool use via the LLM message array when `capture_prompts=true`.
@@ -13129,7 +13133,7 @@ which the clients send as fields of the event and the worker stores in
 | `error.message` | `tool_call`, the `mcp_*` types, `session_end` | the text of a failed tool, MCP request, sub-agent or run |
 | `error.data` | the `mcp_*` types | the MCP server's own error data |
 | `error.error_message` | `llm_error` | the provider's text, after a beginning the client wrote |
-| `signal_data`, every key but `tool_name`, `tool_use_id`, `reason` and `mcp_server` | `session_signal` with `signal` `permission_requested` or `permission_denied` | the tool's sanitised input |
+| `signal_data`, every key but `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`, `command_source` and `invoked_by` | `session_signal` with `signal` `permission_requested`, `permission_denied` or `skill_command_requested` | the tool's sanitised input |
 
 `RemoveInlineContent` (`workers/internal/writer/inline_content.go`) is
 the one list of them in code: it returns a payload without that content
@@ -13149,7 +13153,7 @@ inserts without an `event_content` row, after the capture gate, to set
   <code>`, `Claude Code API error` with or without `(HTTP <n>)`, `model
   call failed` and `stop_reason=<reason>`; a message that is only that is
   no content. Any other text is replaced whole.
-- A permission signal keeps the four keys the capture gate keeps (see
+- Those signals keep the seven keys the capture gate keeps (see
   `session_signal`), from the same list. On other signals the same key
   names are metadata: `config_changed` has the settings file's path in
   `file_path`.

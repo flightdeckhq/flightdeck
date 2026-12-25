@@ -5,7 +5,7 @@ The plugin sends three fields the Python sensor never does:
 ``mcp_tool_call`` and ``end_reason`` on ``session_end``. The ingestion
 API type-checks them and the workers service projects them into
 ``events.payload``; a plugin tool failure's ``error.message`` and the
-tool input in a permission signal are kept only when the session's
+tool input in a session signal are kept only when the session's
 stored capture posture is on.
 
 Wire-seeded, mock-free: the bodies below are shaped as
@@ -284,12 +284,15 @@ def test_a_malformed_session_signal_is_rejected() -> None:
     assert err.value.code == 400
 
 
-@pytest.mark.parametrize("signal", ["permission_requested", "permission_denied"])
+@pytest.mark.parametrize(
+    "signal",
+    ["permission_requested", "permission_denied", "skill_command_requested"],
+)
 @pytest.mark.parametrize("capture_prompts", [True, False])
-def test_permission_signal_input_follows_the_sessions_capture(
+def test_signal_tool_input_follows_the_sessions_capture(
     signal: str, capture_prompts: bool
 ) -> None:
-    """The plugin sends a permission signal's tool input under its own
+    """The plugin sends the tool input of these signals under its own
     tool-input knob; a session whose capture is off stores none of it."""
     sid = str(uuid.uuid4())
     flavor = f"test-permission-input-{uuid.uuid4().hex[:6]}"

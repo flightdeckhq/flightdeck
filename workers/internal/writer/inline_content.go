@@ -18,19 +18,24 @@ const (
 	RedactedText = "<redacted>"
 )
 
-// PermissionSignalMetadata are the signal_data keys of a permission
-// signal that say what was asked or refused without quoting the call.
-// Every other key (command, file_path, query, pattern, prompt, and
-// truncated, which names cut ones) comes from the tool's input. The list
-// names what may stay, so a key a newer client adds counts as content
-// until it is listed here. The capture gate and RemoveInlineContent both
-// read it.
-var PermissionSignalMetadata = []string{"tool_name", "tool_use_id", "reason", "mcp_server"}
+// ToolInputSignalMetadata are the signal_data keys of a signal about a
+// tool call (IsToolInputSignal) that say what was asked, refused or run
+// without quoting the call. Every other key (command, file_path, query,
+// pattern, prompt, and truncated, which names cut ones) comes from the
+// tool's input. The list names what may stay, so a key a newer client
+// adds counts as content until it is listed here. The capture gate and
+// RemoveInlineContent both read it.
+var ToolInputSignalMetadata = []string{"tool_name", "tool_use_id", "reason", "mcp_server", "command_name", "command_source", "invoked_by"}
 
-// IsPermissionSignal reports whether a session_signal's signal is one
-// whose signal_data can hold the tool's input.
-func IsPermissionSignal(signal string) bool {
-	return signal == "permission_requested" || signal == "permission_denied"
+// IsToolInputSignal reports whether a session_signal's signal is one
+// whose signal_data can hold a tool's input: a permission prompt, a
+// refused call, and a shell command a skill or command file runs.
+func IsToolInputSignal(signal string) bool {
+	switch signal {
+	case "permission_requested", "permission_denied", "skill_command_requested":
+		return true
+	}
+	return false
 }
 
 // IsMCPEventType reports whether eventType is one of the six MCP event
@@ -94,7 +99,7 @@ func RemoveInlineContent(eventType string, payload []byte) (out []byte, held boo
 	if eventType == "llm_error" {
 		held = editObject(fields, "error", removeProviderText) || held
 	}
-	if eventType == "session_signal" && IsPermissionSignal(textOf(fields["signal"])) {
+	if eventType == "session_signal" && IsToolInputSignal(textOf(fields["signal"])) {
 		held = editObject(fields, "signal_data", removeToolInput) || held
 	}
 	if !held {
@@ -130,11 +135,11 @@ func removeProviderText(e map[string]json.RawMessage) bool {
 	return false
 }
 
-// removeToolInput takes a permission signal's tool input out.
+// removeToolInput takes the tool input out of a signal about a tool call.
 func removeToolInput(data map[string]json.RawMessage) bool {
 	held := false
 	for key := range data {
-		if !slices.Contains(PermissionSignalMetadata, key) {
+		if !slices.Contains(ToolInputSignalMetadata, key) {
 			held = dropValues(data, key) || held
 		}
 	}

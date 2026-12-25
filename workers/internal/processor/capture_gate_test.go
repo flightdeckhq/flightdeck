@@ -155,7 +155,7 @@ func TestProcess_OtherSignalsKeepTheirDataWithCaptureOff(t *testing.T) {
 	})
 }
 
-func TestPermissionInputNeedsCaptureCheck(t *testing.T) {
+func TestSignalInputNeedsCaptureCheck(t *testing.T) {
 	cases := []struct {
 		name, eventType, signal, data string
 		want                          bool
@@ -172,10 +172,10 @@ func TestPermissionInputNeedsCaptureCheck(t *testing.T) {
 	}
 	for _, tc := range cases {
 		e := consumer.EventPayload{EventType: tc.eventType, Signal: tc.signal, SignalData: json.RawMessage(tc.data)}
-		if got := permissionInputNeedsCaptureCheck(e); got != tc.want {
+		if got := signalInputNeedsCaptureCheck(e); got != tc.want {
 			t.Errorf("%s: needs the check = %v, want %v", tc.name, got, tc.want)
 		}
-		if got := string(permissionMetadataOnly(e.SignalData)); got != tc.kept {
+		if got := string(signalMetadataOnly(e.SignalData)); got != tc.kept {
 			t.Errorf("%s: kept %q, want %q", tc.name, got, tc.kept)
 		}
 	}

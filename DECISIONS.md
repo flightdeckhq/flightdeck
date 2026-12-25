@@ -1502,3 +1502,22 @@ rows may not exist yet); a heartbeat for the root after each child event (a
 second request per event); a 400 for a `parent_session_id` equal to the
 session (the 0.11 plugin sends it on a `Task` call and would lose the event;
 it is read as absent).
+
+## D-PC1B -- A custom directive sent to a flavor leaves sub-agents out
+
+**Date:** 2026-12-25
+**Decision:** `POST /v1/directives` with `action=custom` and `flavor` reaches
+the flavor's live sessions that have no `parent_session_id`, and answers 404
+when only sub-agents are live. `shutdown_flavor`, `session_id` and `agent_id`
+targets are unchanged.
+**Why:** a sub-agent runs in its parent's process under the parent's flavor.
+Sensors up to 0.11 discard a custom directive sent to one; once sub-agents
+act on directives, one request would run the handler there once per live
+sub-agent.
+**Cost accepted:** a session another service reports as a sub-agent is left
+out too, although it has a process of its own; it can be addressed by
+`session_id` or `agent_id`.
+**Rejected alternative:** keeping sub-agents in and having the sensor run the
+handler once per process (the API would count and leave pending rows no
+handler runs for); leaving them out of `shutdown_flavor` as well (a flavor
+stop would miss a sub-agent whose parent has another flavor).

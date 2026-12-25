@@ -1,7 +1,7 @@
 package router
 
 import (
-	"bytes"
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -222,29 +222,48 @@ func TestNilUI_Is503(t *testing.T) {
 	}
 }
 
-// refusingHandler answers 413 without reading the body, as the ingestion
-// receivers do for a body over their cap.
+// refusingHandler answers 413 and leaves the body unread, as the
+// ingestion receivers do for a Content-Length over their cap.
 type refusingHandler struct{}
 
-func (refusingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+func (refusingHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	http.Error(w, "too large", http.StatusRequestEntityTooLarge)
 }
 
+// refusedBodyBytes is a body far over the OTLP receiver's 16 MiB limit
+// and just inside the 64 MiB the edge drains. It is a number of its own,
+// not a share of edgeDrainBytes, so a lower drain fails the test. It is
+// near the drain because the kernel's socket buffers take several MiB
+// more than the server reads, which hides a small shortfall.
+const refusedBodyBytes = 60 << 20
+
+// refusedBodyTimeout bounds the exchange on loopback, which takes well
+// under a second; it only keeps a broken server from hanging the test.
+const refusedBodyTimeout = 30 * time.Second
+
+// The client writes its whole body before it reads, as many HTTP clients
+// do. Go's own transport reads an early response while it is still
+// sending, so it would see the status without any drain.
 func TestIngest_RefusedBodyIsDrainedSoTheClientSeesTheStatus(t *testing.T) {
 	h := New(Config{API: &recordingHandler{name: "api"}, Ingest: refusingHandler{}, UI: testUI(), Token: "tok_dev"})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	// Over the receivers' 16 MiB cap by well more than net/http's own
-	// 256 KiB leftover drain.
-	body := bytes.Repeat([]byte(" "), 20<<20)
-	req, err := http.NewRequest(http.MethodPost, srv.URL+"/ingest/v1/logs", bytes.NewReader(body))
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.ContentLength = int64(len(body))
-	resp, err := http.DefaultTransport.RoundTrip(req)
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(refusedBodyTimeout)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(conn, "POST /ingest/v1/logs HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n", refusedBodyBytes); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := io.Copy(conn, &countingReader{n: refusedBodyBytes}); err != nil {
+		t.Fatalf("the connection broke after %d of %d body bytes, before the client could read the status: %v", n, refusedBodyBytes, err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		t.Fatalf("the client saw an error instead of the status: %v", err)
 	}

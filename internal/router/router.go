@@ -129,9 +129,10 @@ func withDeadlines(h http.Handler, read, write time.Duration, exempt func(*http.
 // then sees a reset instead of the status, where a reverse proxy in
 // front would have read the whole body itself. An exporter takes a reset
 // for a network fault and sends the same body again, while a 413 tells it
-// to stop. 64 MiB is four times the 16 MiB the OTLP receiver accepts, so
-// an exporter whose batch has outgrown the limit still gets the status;
-// past that the connection closes, as it would otherwise. The drain
+// to stop. 64 MiB is four times the 16 MiB the OTLP receiver accepts:
+// with a drain of only 16 MiB, a client that sends its whole body before
+// it reads got a broken connection for bodies of 31 MiB and more. Past
+// 64 MiB the connection closes, as it would otherwise. The drain
 // runs under the request's read deadline (withDeadlines), so a stalled
 // client cannot hold it open.
 const edgeDrainBytes = 64 << 20

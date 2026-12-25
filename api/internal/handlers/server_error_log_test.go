@@ -72,7 +72,8 @@ func TestListHandlers_LogTheCauseOfA500(t *testing.T) {
 }
 
 // Every place in this package that answers 500 logs an error first, in
-// the same block, so a new handler cannot leave the cause out.
+// the same block or switch case, so a new handler cannot leave the cause
+// out.
 func TestEvery500IsLogged(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -89,12 +90,15 @@ func TestEvery500IsLogged(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(parsed, func(n ast.Node) bool {
-			block, ok := n.(*ast.BlockStmt)
-			if !ok {
-				return true
+			var stmts []ast.Stmt
+			switch n := n.(type) {
+			case *ast.BlockStmt:
+				stmts = n.List
+			case *ast.CaseClause:
+				stmts = n.Body
 			}
 			logged := false
-			for _, stmt := range block.List {
+			for _, stmt := range stmts {
 				expr, ok := stmt.(*ast.ExprStmt)
 				if !ok {
 					continue

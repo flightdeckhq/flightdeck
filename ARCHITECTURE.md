@@ -5255,8 +5255,8 @@ setting once at start (`otlp content capture`).
 An exporter whose declaration is not honoured is told in
 `partial_success`: `content not stored: content capture is off on this
 server (3 log records asked for it)`, counting the records of the
-resources that declared capture, after the reasons for any rejected
-records (joined with `; `). The export's log line has the same count as
+resources that declared capture, joined with `; ` to the reasons for any
+rejected records. The export's log line has the same count as
 `content_withheld`. Both are counts; neither quotes an attribute.
 
 What the setting does not reach: it is applied to a request as it

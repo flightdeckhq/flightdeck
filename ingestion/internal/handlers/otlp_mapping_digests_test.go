@@ -44,7 +44,7 @@ type exportAnswer struct {
 // scenarioRouter is a router whose Claude Code dialect runs a minute
 // after the scenario's last log record was recorded, so its timestamps
 // sit inside the validation window.
-func scenarioRouter(t *testing.T, stager GenAIStager, dir string) *OTLPRouter {
+func scenarioRouter(t *testing.T, stager GenAIStager, dir string, opts ...RouterOption) *OTLPRouter {
 	t.Helper()
 	now := ccFixtureNow
 	var last uint64
@@ -61,7 +61,7 @@ func scenarioRouter(t *testing.T, stager GenAIStager, dir string) *OTLPRouter {
 	if last != 0 {
 		now = time.Unix(0, int64(last)).UTC().Add(time.Minute)
 	}
-	return NewOTLPRouter(newClaudeCodeDialect(newFakeStore(), func() time.Time { return now }), stager)
+	return NewOTLPRouter(newClaudeCodeDialect(newFakeStore(), func() time.Time { return now }), stager, opts...)
 }
 
 // exportScenario posts a recorded scenario's log and trace requests to

@@ -282,6 +282,37 @@ func TestRepoPricingYamlIsValid(t *testing.T) {
 	}
 }
 
+// The repository's pricing.yaml only adds models the catalogue lacks. An
+// override of a model the catalogue has come to list would hide its
+// current price.
+func TestRepoPricingYaml_NoOverrideIsStale(t *testing.T) {
+	file, err := readPricingFile("../../../pricing.yaml")
+	if err != nil {
+		t.Fatalf("read repo pricing.yaml: %v", err)
+	}
+	rows, err := catalogueRows()
+	if err != nil {
+		t.Fatalf("catalogue: %v", err)
+	}
+	merged, _, err := applyPricingFile(rows, file)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	listed, live := rowsByKey(t, rows), rowsByKey(t, merged)
+	for i, o := range file.Overrides {
+		key, err := overrideKey(o, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row, ok := listed[key]; ok {
+			t.Errorf("%v is in the catalogue (%v in / %v out); delete its override", key, row.Input, row.Output)
+		}
+		if row := live[key]; row.Source != sourceOverride || !approx(row.Input, *o.Input) || !approx(row.Output, *o.Output) {
+			t.Errorf("override %v does not apply: %+v", key, row)
+		}
+	}
+}
+
 func TestLoadPricing_IgnoresAnInvalidFile(t *testing.T) {
 	t.Setenv("FLIGHTDECK_PRICING_PATH", writeTempYaml(t, "bad.yaml", "overrides:\n  - model_id: x\n    input: -1\n"))
 	prevRows := pricingRows
@@ -389,6 +420,36 @@ func TestSyncPricingTable_WritesOnceThenSkips(t *testing.T) {
 		}
 		if !loadedAt1.Time.Equal(loadedAt2.Time) {
 			t.Error("an unchanged price list must not rewrite the table")
+		}
+	})
+}
+
+// The price list the API ships, written to the database: a policy may
+// degrade to the current models and not to a retired one.
+func TestSyncPricingTable_ShippedListServesDegradeTargets(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		prevRows, prevSettings := pricingRows, pricingSettings
+		t.Cleanup(func() { pricingRows, pricingSettings = prevRows, prevSettings })
+		t.Setenv("FLIGHTDECK_PRICING_PATH", "../../../pricing.yaml")
+		LoadPricing()
+		if err := SyncPricingTable(ctx, s.db); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+		targets := map[string]bool{"claude-opus-4-1-20250805": false}
+		for model := range pinnedModels {
+			targets[model] = true
+		}
+		for model, want := range targets {
+			if got, err := s.IsDegradeTarget(ctx, model); err != nil || got != want {
+				t.Errorf("IsDegradeTarget(%s) = %v, %v; want %v", model, got, err, want)
+			}
+		}
+		var input float64
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT CAST(input AS DOUBLE PRECISION) FROM model_pricing
+			WHERE model_id = 'gpt-4' AND platform = 'azure' AND deprecated_on <= CURRENT_DATE`).Scan(&input); err != nil || !approx(input, 30) {
+			t.Errorf("retired azure gpt-4 input = %v, %v; want 30", input, err)
 		}
 	})
 }

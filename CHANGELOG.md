@@ -234,6 +234,18 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **Current models have prices again.** The built-in price list dated
+  from 2026-10-25, so metered calls on claude-opus-5-6,
+  claude-sonnet-5-6, claude-fable-5-2, gpt-6.1-terra, gpt-6.2-sol,
+  gpt-6.3-astra and the other models released since showed no estimated
+  cost, and a token policy could not degrade to them. The list is
+  refreshed to 2026-12-25, price changes and retirement dates included;
+  the cost of past sessions follows it, because cost is computed when it
+  is read. A model whose retirement date has passed, such as gpt-5,
+  gpt-5-mini or gemini-2.5-flash, is no longer accepted as a new
+  `degrade_to`. A refresh now keeps the models litellm has stopped
+  listing, so sessions recorded on a retired model keep their cost, and
+  refreshing the list is a required step of every release.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

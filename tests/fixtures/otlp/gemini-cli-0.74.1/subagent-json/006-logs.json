@@ -1,0 +1,608 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.name",
+      "value": {
+       "stringValue": "host"
+      }
+     },
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "process.pid",
+      "value": {
+       "intValue": 3328773
+      }
+     },
+     {
+      "key": "process.executable.name",
+      "value": {
+       "stringValue": "/usr/local/bin/node"
+      }
+     },
+     {
+      "key": "process.executable.path",
+      "value": {
+       "stringValue": "/usr/local/bin/node"
+      }
+     },
+     {
+      "key": "process.command_args",
+      "value": {
+       "arrayValue": {
+        "values": [
+         {
+          "stringValue": "/usr/local/bin/node"
+         },
+         {
+          "stringValue": "--max-old-space-size=4096"
+         },
+         {
+          "stringValue": "/usr/local/bin/gemini"
+         },
+         {
+          "stringValue": "-m"
+         },
+         {
+          "stringValue": "gemini-3.5-flash-lite"
+         },
+         {
+          "stringValue": "--approval-mode"
+         },
+         {
+          "stringValue": "yolo"
+         },
+         {
+          "stringValue": "-o"
+         },
+         {
+          "stringValue": "stream-json"
+         },
+         {
+          "stringValue": "-p"
+         },
+         {
+          "stringValue": "Use the line-reader agent on the file note.txt, then reply with its answer only"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "key": "process.runtime.version",
+      "value": {
+       "stringValue": "24.15.0"
+      }
+     },
+     {
+      "key": "process.runtime.name",
+      "value": {
+       "stringValue": "nodejs"
+      }
+     },
+     {
+      "key": "process.runtime.description",
+      "value": {
+       "stringValue": "Node.js"
+      }
+     },
+     {
+      "key": "process.command",
+      "value": {
+       "stringValue": "/usr/local/bin/gemini"
+      }
+     },
+     {
+      "key": "process.owner",
+      "value": {
+       "stringValue": "user"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "gemini-cli"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "v24.15.0"
+      }
+     },
+     {
+      "key": "session.id",
+      "value": {
+       "stringValue": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "gemini-cli"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798205536218000000",
+       "observedTimeUnixNano": "1798205536218000000",
+       "body": {
+        "stringValue": "API response from gemini-3.5-flash-lite. Status: 200. Duration: 2397ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:32:16.217Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 2397
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "intValue": 10968
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "cached_content_token_count",
+         "value": {
+          "intValue": 8547
+         }
+        },
+        {
+         "key": "thoughts_token_count",
+         "value": {
+          "intValue": 87
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "total_token_count",
+         "value": {
+          "intValue": 11058
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 200
+         }
+        },
+        {
+         "key": "finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            },
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "main"
+         }
+        },
+        {
+         "key": "response_text",
+         "value": {
+          "stringValue": "[{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"bravo line\"}],\"role\":\"model\"},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":10679,\"candidatesTokenCount\":3,\"totalTokenCount\":10769,\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":10679}],\"thoughtsTokenCount\":87,\"serviceTier\":\"standard\"},\"responseId\":\"response_0004\",\"modelVersion\":\"gemini-3.5-flash-lite\"},{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\",\"thoughtSignature\":\"[opaque]\"}],\"role\":\"model\"},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":10968,\"candidatesTokenCount\":3,\"totalTokenCount\":11058,\"cachedContentTokenCount\":8547,\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":10968}],\"cacheTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":8547}],\"thoughtsTokenCount\":87,\"serviceTier\":\"standard\"},\"responseId\":\"response_0004\",\"modelVersion\":\"gemini-3.5-flash-lite\"}]"
+         }
+        },
+        {
+         "key": "http.status_code",
+         "value": {
+          "intValue": 200
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205536219000000",
+       "observedTimeUnixNano": "1798205536219000000",
+       "body": {
+        "stringValue": "GenAI operation details from gemini-3.5-flash-lite. Status: 200. Duration: 2397ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:32:16.217Z"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "response_0004"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            },
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"You are Gemini CLI, an autonomous CLI agent specializing in software engineering tasks. You are currently operating in **YOLO** mode. Your primary goal is to help users safe[cut by the recorder]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": 10968
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": 3
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205536276000000",
+       "observedTimeUnixNano": "1798205536276000000",
+       "body": {
+        "stringValue": "Hook call SessionEnd.flightdeck succeeded in 53ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:32:16.276Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "SessionEnd"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 53
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-32-2c49fa2b.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"SessionEnd\",\n  \"timestamp\": \"2026-12-25T13:32:16.223Z\",\n  \"reason\": \"exit\"\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205536278000000",
+       "observedTimeUnixNano": "1798205536278000000",
+       "body": {
+        "stringValue": "Approval mode yolo was active for 5998.918992ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.plan.approval_mode_duration"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:32:16.277Z"
+         }
+        },
+        {
+         "key": "mode",
+         "value": {
+          "stringValue": "yolo"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "doubleValue": 5998.918992
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

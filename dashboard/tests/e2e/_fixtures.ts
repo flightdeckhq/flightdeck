@@ -1041,6 +1041,27 @@ export async function postPrivateEmbeddings(
   return eventId!;
 }
 
+/** End the private run ``sessionId`` now, its ``session_end`` carrying
+ *  ``fields`` (an ``end_reason``), and wait until it is stored and the
+ *  run is closed. */
+export async function endPrivateRun(
+  page: Page,
+  agent: PrivateAgent,
+  sessionId: string,
+  fields: Record<string, unknown> = {},
+): Promise<void> {
+  await postPrivateEvent(page, privateEvent(agent, sessionId, "session_end", new Date(), fields));
+  await expect
+    .poll(
+      async () => {
+        const run = await privateSession(page, sessionId);
+        return run?.state === "closed" && run.events.some((e) => e.event_type === "session_end");
+      },
+      { timeout: PRIVATE_STORE_WAIT_MS, message: `run ${sessionId} did not end` },
+    )
+    .toBe(true);
+}
+
 /** End every run of a private agent, so none stays open after its spec:
  *  each run's end is posted even when another's is refused (a run a
  *  failed start never stored). */

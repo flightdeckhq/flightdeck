@@ -42,7 +42,6 @@ from flightdeck_sensor.interceptor.anthropic import (
     unpatch_anthropic_classes,
 )
 from flightdeck_sensor.interceptor.openai import patch_openai_classes, unpatch_openai_classes
-from flightdeck_sensor.providers import openai as openai_provider
 from flightdeck_sensor.transport.body_limit import serialize_event
 from flightdeck_sensor.transport.client import ControlPlaneClient
 
@@ -179,11 +178,10 @@ def provider() -> Iterator[respx.MockRouter]:
 
 
 @pytest.fixture(autouse=True)
-def _estimate_without_tiktoken(monkeypatch: pytest.MonkeyPatch) -> None:
+def _estimate_without_tiktoken(tiktoken_unavailable: None) -> None:
     """No test here compares estimates: the OpenAI estimate takes its
-    char/4 fallback on every machine, so none depends on whether
-    tiktoken's encoding data is cached (the unit suite blocks sockets)."""
-    monkeypatch.setattr(openai_provider, "_try_tiktoken_count", lambda messages, model: None)
+    char/4 fallback in every test (tiktoken has no encodings for them),
+    whatever the run's tiktoken cache holds."""
 
 
 def _session(*, capture: bool = False) -> Session:

@@ -15,8 +15,9 @@ record, in a folder of its own:
     tar xzf anthropic-ai-claude-code-linux-x64-<version>.tgz
     # then --claude ~/.cache/fd-claude/package/claude
 
-Your own Claude Code is never run: the ``claude`` on PATH and anything in
-a folder Claude Code's installers use are refused. Each scenario gets a
+Your own Claude Code is never run: every ``claude`` on PATH, and anything
+in ``~/.local/share/claude``, ``~/.local/bin`` or ``~/.claude``, is
+refused. An npm install that is not on PATH is not recognised. Each scenario gets a
 home, a configuration folder and an environment of its own, made for it
 and deleted afterwards, so no login, setting, plugin or memory file of
 yours is in a recording.
@@ -24,7 +25,8 @@ yours is in a recording.
 Each scenario makes real model calls with ``ANTHROPIC_API_KEY`` (a
 throwaway home has no login), so run it by hand when Claude Code changes,
 never in CI. Naming scenarios records only those, replacing their
-directories; naming none records all and replaces the version's.
+directories; naming none records all and replaces the version's, except
+one edited by hand (its manifest says so).
 
 Needs a Python with ``opentelemetry-proto`` and, for the MCP scenarios,
 the ``mcp`` package: the environment of the sensor's dev dependencies has
@@ -427,13 +429,15 @@ def _dropped(name: Any, attrs: dict[str, Any]) -> bool:
 
 def check_program(program: Path) -> None:
     """Refuse to run the developer's own Claude Code, which has their login,
-    settings and plugins, and may update itself."""
+    settings and plugins, and may update itself: any ``claude`` on PATH, or
+    a program in a folder of the native installer."""
     if not program.is_file() or not os.access(program, os.X_OK):
         raise SystemExit(f"no such program: {program}")
     real = program.resolve()
-    installed = shutil.which("claude")
-    if installed and os.path.samefile(installed, real):
-        raise SystemExit(f"{program} is the claude on your PATH; name a copy")
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        installed = Path(folder, "claude")
+        if installed.is_file() and installed.samefile(real):
+            raise SystemExit(f"{program} is a claude on your PATH; name a copy")
     home = Path.home()
     for folder in (".local/share/claude", ".local/bin", ".claude"):
         for path in (Path(os.path.abspath(program)), real):
@@ -682,6 +686,14 @@ def _version(claude: Path) -> str:
     return match.group(1)
 
 
+def clear(root: Path) -> None:
+    """Delete a version's recorded scenarios. One edited by hand stays: no
+    run brings it back."""
+    for manifest in root.glob("*/manifest.json"):
+        if json.loads(manifest.read_text()).get("source") == "recorded":
+            shutil.rmtree(manifest.parent)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument(
@@ -705,7 +717,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     version = _version(claude)
     root = FIXTURES / f"claude-code-{version}"
     if not args.scenarios:
-        shutil.rmtree(root, ignore_errors=True)
+        clear(root)
     for scenario in [known[n] for n in args.scenarios] or SCENARIOS:
         shutil.rmtree(root / scenario.name, ignore_errors=True)
         outcome = record(scenario, claude, version, root / scenario.name)

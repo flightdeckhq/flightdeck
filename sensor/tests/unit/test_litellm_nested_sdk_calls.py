@@ -20,7 +20,6 @@ nothing leaves the process.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import contextvars
 import importlib.util
 import inspect
@@ -55,7 +54,7 @@ from flightdeck_sensor.interceptor.openai import (  # noqa: E402
     unpatch_openai_classes,
 )
 
-from ._stream_parity_fakes import events_of, make_session  # noqa: E402
+from ._stream_parity_fakes import events_of, litellm_callback, make_session  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -214,25 +213,6 @@ def _azure_client(provider: _Provider, *, is_async: bool = False) -> Any:
 
 AZURE_ENDPOINT = "https://fd-nested.openai.azure.com"
 AZURE = {"api_key": "k", "api_version": "2024-10-21", "api_base": AZURE_ENDPOINT}
-
-
-@contextlib.contextmanager
-def _callback(callback: CustomLogger) -> Iterator[None]:
-    """``callback`` registered with litellm for the block. litellm copies
-    ``litellm.callbacks`` into its other callback lists at each call, so
-    every one is put back as it was afterwards, or the callback would run
-    in later tests."""
-    lists = {
-        name: list(value)
-        for name, value in vars(litellm).items()
-        if name.endswith(("callback", "callbacks")) and isinstance(value, list)
-    }
-    litellm.callbacks = [*litellm.callbacks, callback]
-    try:
-        yield
-    finally:
-        for name, value in lists.items():
-            getattr(litellm, name)[:] = value
 
 
 def _patch() -> None:
@@ -431,7 +411,7 @@ def test_a_callbacks_sdk_call_is_reported_and_litellms_own_request_once(
     inner_provider = _Provider(reply)
     outer_provider = _Provider(_openai_reply)
     hook = _SDKCallInTheCall(build(inner_provider), where)
-    with _callback(hook):
+    with litellm_callback(hook):
         response = litellm.completion(
             model=OUTER_MODEL, messages=MESSAGES, client=_openai_client(outer_provider)
         )
@@ -460,7 +440,7 @@ def test_a_callbacks_sdk_call_in_a_task_the_async_call_created_is_reported(
         hook = _SDKCallInTheCall(
             _inner_openai(inner_provider), "in a task created in the call", outer_provider.release
         )
-        with _callback(hook):
+        with litellm_callback(hook):
             made = await litellm.acompletion(
                 model=OUTER_MODEL,
                 messages=MESSAGES,
@@ -495,7 +475,7 @@ def test_block_stops_a_callbacks_sdk_call_before_its_request_leaves(
     inner_provider = _Provider(reply)
     outer_provider = _Provider(_openai_reply)
     hook = _SDKCallInTheCall(build(inner_provider, LONG_PROMPT), "in the call")
-    with _callback(hook):
+    with litellm_callback(hook):
         litellm.completion(
             model=OUTER_MODEL, messages=MESSAGES, client=_openai_client(outer_provider)
         )
@@ -514,7 +494,7 @@ def test_a_callbacks_sdk_call_is_captured_as_the_session_says(
     session = sensor(capture_prompts=capture)
     inner_provider = _Provider(_openai_reply)
     hook = _SDKCallInTheCall(_inner_openai(inner_provider), "in the call")
-    with _callback(hook):
+    with litellm_callback(hook):
         litellm.completion(
             model=OUTER_MODEL, messages=MESSAGES, client=_openai_client(_Provider(_openai_reply))
         )
@@ -780,7 +760,7 @@ def test_a_callbacks_sdk_call_through_its_own_proxy_is_policed_and_reported(
     inner_provider = _Provider(_openai_reply)
     outer_provider = _Provider(_openai_reply)
     hook = _SDKCallInTheCall(_inner_through_a_proxy(inner_provider, prompt), "in the call")
-    with _callback(hook):
+    with litellm_callback(hook):
         litellm.completion(
             model=OUTER_MODEL, messages=MESSAGES, client=_openai_client(outer_provider)
         )
@@ -946,7 +926,7 @@ def test_a_callbacks_sdk_call_during_a_no_session_streams_first_read_is_reported
     handler.client = httpx.Client(transport=httpx.MockTransport(gemini))
     inner_provider = _Provider(_openai_reply)
     hook = _SDKCallWhenTheRequestIsSent(_inner_openai(inner_provider))
-    with _callback(hook):
+    with litellm_callback(hook):
         stream = litellm.completion(
             model="gemini/gemini-2.0-flash",
             messages=MESSAGES,
@@ -998,7 +978,7 @@ def test_a_router_streams_own_request_is_reported_once_and_a_callbacks_call_besi
     session = sensor()
     inner_provider = _Provider(_openai_reply)
     hook = _SDKCallWhenTheRequestIsSent(_inner_openai(inner_provider))
-    with FakeProvider() as fake, _callback(hook):
+    with FakeProvider() as fake, litellm_callback(hook):
         router = litellm.Router(
             model_list=[
                 {

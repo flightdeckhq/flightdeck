@@ -27,7 +27,7 @@ The suite also doubles as Flightdeck's canonical Rule 40d manual-exercise surfac
 | `17_subagents_langgraph.py` | `langgraph`, `langchain-anthropic` | Real two-node graph through the LangGraph sub-agent interceptor: each `StateGraph.add_node` body lands as its own child session; exercises both the inline (≤ 8 KiB) and the `event_content` overflow message paths |
 | `18_mcp_policy_warn.py` | bare `mcp` SDK + flavor policy | MCP Protection Policy warn enforcement: a flavor deny entry with `enforcement=warn` makes a tool call land `policy_mcp_warn`; no LLM key needed |
 | `19_mcp_policy_block.py` | bare `mcp` SDK + flavor policy | MCP Protection Policy block enforcement: `policy_mcp_block` lands and `MCPPolicyBlocked` is raised at `call_tool` time; no LLM key needed |
-| `20_mcp_policy_block_on_uncertainty.py` | bare `mcp` SDK (runs without the dev stack) | Block-on-uncertainty failsafe: unreachable control plane + `init(mcp_block_on_uncertainty=True)` resolves unmatched servers to block (`decision_path="mode_default"`, `scope="local_failsafe"`) |
+| `20_mcp_policy_block_on_uncertainty.py` | bare `mcp` SDK | Block-on-uncertainty failsafe: the policy API unreachable + `init(mcp_block_on_uncertainty=True)` blocks every server, and the `policy_mcp_block` event lands through ingestion (`policy_id="local"`, `scope="local_failsafe"`, `decision_path="mode_default"`) |
 | `21_mcp_policy_blocklist.py` | bare `mcp` SDK + global policy | Blocklist mode + global deny entry: `PUT /v1/mcp-policies/global` deny blocks via `decision_path="global_entry"`, then the empty global policy is restored |
 | `22_mcp_policy_crewai.py` | `crewai` + `mcpadapt` | CrewAI transitive MCP policy coverage: a real CrewAI agent with an MCP tool trips a flavor warn policy through the shared `ClientSession` patch |
 | `23_mcp_policy_langgraph.py` | `langgraph` + `langchain-mcp-adapters` | LangGraph transitive MCP policy coverage: a model node + `ToolNode` loop with an MCP tool trips a flavor warn policy |
@@ -61,7 +61,7 @@ The suite also doubles as Flightdeck's canonical Rule 40d manual-exercise surfac
 ## Prerequisites
 
 - **Python 3.11 ≤ x < 3.14.** (The sensor supports 3.14, but crewai does not install there yet, so its demos would skip.) Run via the project venv (`./sensor/.venv/bin/python` — see root `README.md` setup), or via `make playground-*` targets which resolve through `$(PYTHON)` to the venv. `run_all.py` refuses to run on the wrong interpreter so a misconfigured local box can't silently SKIP framework-touching demos.
-- A running Flightdeck stack. Default: `make dev` on `localhost:4000`. Override via `FLIGHTDECK_SERVER` / `FLIGHTDECK_TOKEN` / `FLIGHTDECK_API_URL`.
+- A running Flightdeck stack. Default: `make dev` on `localhost:4000`. Override via `FLIGHTDECK_SERVER` / `FLIGHTDECK_TOKEN`; every script takes both, and the API address derived from them, from `_helpers.py`. `FLIGHTDECK_API_URL` is needed only when the API is not beside ingestion.
 - `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in the environment for the chat / embeddings demos.
 - Optional: `BIFROST_URL` (for `15_bifrost.py`), `node` 20+ (for `14_claude_code_plugin.py`).
 - Framework packages for the examples you want to run. Each file prints a `SKIP: pip install <package>` line and exits cleanly when its dependency is missing, so you can run the suite with only the frameworks you care about installed. The full project-pinned set is installed by `pip install -e ./sensor[dev,anthropic,openai]` (see root README setup).

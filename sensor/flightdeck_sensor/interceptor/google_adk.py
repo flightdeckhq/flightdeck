@@ -41,10 +41,11 @@ Ends. A child closes when its agent ends (``after_agent``); it ends with
 under a cancellation). ADK also cancels a live run's agents to close a
 stream its consumer stopped reading; that ends them normally, unless the
 consumer stopped because its own task is being cancelled
-(:class:`_Consumer`). An agent that ends without ``after_agent`` (one
-that transfers, on ADK's node runtime; one whose run ends the invocation
-or is closed early) is closed when the run ends: normally, or in error
-with the run's exception.
+(:class:`_Consumer`). The agents of a run nested in the live run (an
+``AgentTool``'s), which ADK cancels with it, end the same way. An agent
+that ends without ``after_agent`` (one that transfers, on ADK's node
+runtime; one whose run ends the invocation or is closed early) is closed
+when the run ends: normally, or in error with the run's exception.
 
 Seams. ``google.adk.runners.Runner.__init__`` is patched to put the
 sensor's plugin first in the new runner's plugin manager, unless one is
@@ -72,6 +73,10 @@ Enforcement. A model call's ``pre_call`` raises ``DirectiveError`` or
 has arrived, a run that starts raises ``DirectiveError`` before its first
 event. The plugin callbacks never raise: ADK would turn the exception into
 a ``RuntimeError`` and stop the run.
+
+A run reported twice. ADK reports its runs through OpenTelemetry too, when
+the application (or ``adk web``) sets up an exporter; the first run whose
+spans go to this sensor's server as well logs one warning.
 
 Fail open (Rule 28): every callback catches its own failures and returns
 None, so the run, its output and its exceptions are those of the
@@ -102,6 +107,7 @@ from flightdeck_sensor.core.session import (
     subagent_error,
 )
 from flightdeck_sensor.core.types import SubagentMessage
+from flightdeck_sensor.interceptor import _double_count
 from flightdeck_sensor.interceptor._child_posts import queue_post as _queue
 from flightdeck_sensor.interceptor._child_posts import wait_post as _wait
 
@@ -138,6 +144,9 @@ _ORIGINAL_ATTR = "_flightdeck_google_adk_original"
 # The Runner methods the wrap replaces.
 _INIT_METHOD = "__init__"
 _RUN_METHODS = ("run_async", "run_live")
+
+# The package OpenTelemetry's OTLP exporters live in (over HTTP and gRPC).
+_OTLP_EXPORTER_PACKAGE = "opentelemetry.exporter.otlp"
 
 # The keyword argument that carries a run's new message.
 _NEW_MESSAGE_ARG = "new_message"
@@ -241,8 +250,11 @@ class _Run:
         nested: bool,
         parent: SubagentScope | None,
         incoming: Any,
+        outer: _Run | None = None,
     ) -> None:
         self.session = session
+        # The run this one is nested in (an AgentTool's caller), if any.
+        self.outer = outer
         # The runner's root agent: in a top-level run it is the sensor's
         # session and opens no child; in a nested run (an AgentTool's, or
         # one started inside another child) it does.
@@ -261,6 +273,20 @@ class _Run:
         # cancels from then on ends with the run, not in error.
         self.closing = False
         self._lock = threading.Lock()
+
+    def left_by_choice(self) -> bool:
+        """Whether ADK is closing this run, or one it is nested in, because
+        its consumer chose to stop reading: a cancellation then ends the
+        run's agents normally. An outer run counts only while it closes: a
+        run that outlived it is no part of that."""
+        if self.closing:
+            return True
+        outer = self.outer
+        while outer is not None:
+            if outer.closing and not outer.closed:
+                return True
+            outer = outer.outer
+        return False
 
     def opens_child(self, agent: Any) -> bool:
         if _is_workflow_agent(agent):
@@ -484,7 +510,7 @@ def _agent_cancelled() -> bool:
     an agent whose task is cancelled, inside the cancellation. Not when ADK
     cancels it to close a stream the consumer stopped reading."""
     run = _RUN.get()
-    return _task_cancelled() and not (run is not None and run.closing)
+    return _task_cancelled() and not (run is not None and run.left_by_choice())
 
 
 async def _event_seen(event: Any) -> None:
@@ -596,15 +622,17 @@ def _wrap_init(original: Callable[..., None]) -> Callable[..., None]:
 
 def _new_run(session: Session, runner: Any, kwargs: dict[str, Any]) -> _Run:
     enclosing = session.active_subagent_scope()
+    outer = _RUN.get()
     incoming = None
     if session.config.capture_prompts:
         incoming = _content_text(kwargs.get(_NEW_MESSAGE_ARG))
     return _Run(
         session,
         root_name=_agent_name(getattr(runner, "agent", None)),
-        nested=_RUN.get() is not None or enclosing is not None,
+        nested=outer is not None or enclosing is not None,
         parent=enclosing,
         incoming=incoming,
+        outer=outer,
     )
 
 
@@ -673,6 +701,8 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
     async def run(self: Any, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
         agen = original(self, *args, **kwargs)
         session = _current_session()
+        if session is not None:
+            _check_double_count(session)
         watched: _Run | None = None
         if session is not None and _has_plugin(self):
             try:
@@ -707,6 +737,9 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
         except GeneratorExit:
             watched.closing = consumer.chose_to_leave()
             raise
+        except asyncio.CancelledError as exc:
+            error = None if watched.left_by_choice() else exc
+            raise
         except BaseException as exc:
             error = exc
             raise
@@ -720,6 +753,75 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
                 _close_run(watched, error)
 
     return run
+
+
+# ----------------------------------------------------------------------
+# A run reported twice
+# ----------------------------------------------------------------------
+
+_double_count_checked = False
+_double_count_lock = threading.Lock()
+
+
+def _otlp_exporters() -> list[Any]:
+    """The OTLP exporters the process's OpenTelemetry tracer provider sends
+    its spans to, which ADK's spans go to as well."""
+    from opentelemetry import trace
+
+    provider = trace.get_tracer_provider()
+    if getattr(provider, "_disabled", False):
+        return []
+    combined = getattr(provider, "_active_span_processor", None)
+    exporters = [
+        getattr(processor, "span_exporter", None)
+        for processor in getattr(combined, "_span_processors", ())
+    ]
+    return [
+        exporter
+        for exporter in exporters
+        if any(c.__module__.startswith(_OTLP_EXPORTER_PACKAGE) for c in type(exporter).__mro__)
+    ]
+
+
+def _check_double_count(session: Session) -> None:
+    """Once per process, when ADK's spans also go to an OTLP exporter: warn
+    that the run may be reported a second time, unless every exporter's
+    endpoint is clearly another host."""
+    global _double_count_checked
+    if _double_count_checked:
+        return
+    try:
+        exporters = _otlp_exporters()
+        if not exporters:
+            return
+        with _double_count_lock:
+            if _double_count_checked:
+                return
+            _double_count_checked = True
+        endpoints = [
+            endpoint if isinstance(endpoint, str) else None
+            for endpoint in (getattr(exporter, "_endpoint", None) for exporter in exporters)
+        ]
+        here = [
+            e for e in endpoints if not _double_count.is_another_server(e, session.config.server)
+        ]
+        if not here:
+            _log.debug(
+                "Google ADK's traces also go to an OpenTelemetry exporter at %s, "
+                "not this sensor's server",
+                ", ".join(str(e) for e in endpoints),
+            )
+            return
+        _log.warning(
+            "flightdeck_sensor: this process also exports Google ADK's traces through "
+            "OpenTelemetry to %s. If that exporter sends them to this Flightdeck, each run "
+            "may be counted twice: once by the sensor and once as an OTLP session. Report "
+            "each run one way (see %s).",
+            here[0] or "an endpoint the sensor cannot read",
+            _double_count.DOUBLE_COUNT_ISSUE,
+        )
+    except Exception:  # noqa: BLE001 - fail open
+        _log.debug("double-count check failed", exc_info=True)
 
 
 # ----------------------------------------------------------------------
@@ -762,6 +864,7 @@ def patch_google_adk(*, quiet: bool = False) -> None:
 def unpatch_google_adk() -> None:
     """Restore ``Runner``. Idempotent. A runner built while patched keeps
     the sensor's plugin, which does nothing once its runs are unwatched."""
+    global _double_count_checked
     runner = _runner_class()
     if runner is None or not runner.__dict__.get(_PATCHED_SENTINEL, False):
         return
@@ -772,3 +875,4 @@ def unpatch_google_adk() -> None:
             setattr(runner, name, original)
             delattr(runner, attr)
     delattr(runner, _PATCHED_SENTINEL)
+    _double_count_checked = False

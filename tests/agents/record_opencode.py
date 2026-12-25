@@ -78,6 +78,7 @@ from recorder import (  # noqa: E402
     machine_values,
     scrubber,
     secret_values,
+    without_blobs,
     without_provider_ids,
 )
 
@@ -109,9 +110,6 @@ PLANTED = {
 }
 REFUSED = "Flightdeck: refused for the recording"
 STOPPED = "Flightdeck: stopped for the recording"
-# A run of base64 this long is a provider's own blob (encrypted reasoning, a
-# signature), which can hold an account's id.
-_OPAQUE = re.compile(r"[A-Za-z0-9+/_=-]{120,}")
 
 NOTES = "alpha line one\nbeta line two\ngamma line three\n"
 READ = "Read the file notes.txt and tell me its second line, nothing else."
@@ -786,7 +784,7 @@ def _clean(node: Any, scrub: Callable[[str], str]) -> Any:
     if isinstance(node, list):
         return [_clean(v, scrub) for v in node]
     if isinstance(node, str):
-        return _OPAQUE.sub("[opaque]", scrub(node))
+        return without_blobs(scrub(node))
     return node
 
 

@@ -361,7 +361,7 @@ export async function fetchCustomDirectives(flavor?: string): Promise<CustomDire
 }
 
 /** Send a custom directive to one session, every live session of a
- *  flavor, or the live runs of an agent that run it (see
+ *  flavor that is not a sub-agent, or the live runs of an agent that run it (see
  *  CustomDirectiveRequest). */
 export function triggerCustomDirective(
   data: CustomDirectiveRequest,

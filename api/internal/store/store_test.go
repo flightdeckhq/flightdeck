@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -39,107 +41,144 @@ func jsonObject(t *testing.T, v any) string {
 	return string(b)
 }
 
-// A context key whose value is JSON null, and a null inside an array,
-// are not facet values: they are skipped on both engines instead of
-// failing the whole facets read.
-func TestGetContextFacetsSkipJSONNull(t *testing.T) {
-	eachStore(t, func(t *testing.T, s *Store) {
-		ctx := context.Background()
-		tag := randomUUID(t)[:8]
-		agentID := randomUUID(t)
-		seedAgent(t, s, agentID, testNow(), testNow(), 1, 0)
-		seedSessionRow(t, s, randomUUID(t), agentID, "facets-null-"+tag, nil, nil,
-			`{"nullkey_`+tag+`": null, "arr_`+tag+`": [null, "x-`+tag+`"]}`, testNow(), 0)
-
-		facets, err := s.GetContextFacets(ctx)
-		if err != nil {
-			t.Fatalf("GetContextFacets: %v", err)
+// facetSeed is a store on a database of its own with one agent, and a
+// function that adds a run with the given state and context.
+func facetSeed(t *testing.T, b storage.Backend) (*Store, func(state, contextJSON string) string) {
+	t.Helper()
+	db := storagetest.OpenIsolated(t, b)
+	s := New(db, storage.NewBus(db))
+	agentID := randomUUID(t)
+	seedAgent(t, s, agentID, testNow(), testNow(), 1, 0)
+	return s, func(state, contextJSON string) string {
+		t.Helper()
+		id := randomUUID(t)
+		seedSessionRow(t, s, id, agentID, "facets", nil, nil, contextJSON, testNow(), 0)
+		if _, err := s.db.ExecContext(context.Background(),
+			`UPDATE sessions SET state = $2 WHERE session_id = $1`, id, state); err != nil {
+			t.Fatal(err)
 		}
-		if got, ok := facets["nullkey_"+tag]; ok {
-			t.Errorf("a null-valued key is listed as a facet: %+v", got)
-		}
-		arr := facets["arr_"+tag]
-		if len(arr) != 1 || arr[0].Value != "x-"+tag || arr[0].Count != 1 {
-			t.Errorf("array with a null element: got %+v, want the one value x-%s counted once", arr, tag)
-		}
-	})
+		return id
+	}
 }
 
-// GetContextFacets unnests array-typed context values element by
-// element: frameworks=["langchain/0.1.12","crewai/0.42.0"] shows as two
-// distinct facet values, each counted independently, never as the one
-// stringified value "[...]". Booleans render as true / false text and
-// scalars as their text on both engines.
-func TestGetContextFacetsUnnestArrayValues(t *testing.T) {
-	eachStore(t, func(t *testing.T, s *Store) {
-		ctx := context.Background()
-		tag := randomUUID(t)[:8]
-		agentID := randomUUID(t)
-		seedAgent(t, s, agentID, testNow(), testNow(), 3, 0)
-		// Three sessions:
-		//   s1: frameworks = ["langchain/0.1.12-<tag>"]
-		//   s2: frameworks = ["langchain/0.1.12-<tag>", "crewai/0.42.0-<tag>"]
-		//   s3: frameworks = ["autogen/0.2.34-<tag>"], os = "Linux-<tag>",
-		//       supports_directives = true, python_version = 3.12
-		// Expected unnested counts:
-		//   frameworks/langchain/0.1.12-<tag> = 2
-		//   frameworks/crewai/0.42.0-<tag>    = 1
-		//   frameworks/autogen/0.2.34-<tag>   = 1
-		//   os/Linux-<tag>                    = 1
-		//   supports_directives/true          >= 1
-		for i, contextJSON := range []string{
-			`{"frameworks": ["langchain/0.1.12-` + tag + `"]}`,
-			`{"frameworks": ["langchain/0.1.12-` + tag + `","crewai/0.42.0-` + tag + `"]}`,
-			`{"frameworks": ["autogen/0.2.34-` + tag + `"], "os": "Linux-` + tag + `", "supports_directives": true, "python_version": "3.12-` + tag + `"}`,
-		} {
-			seedSessionRow(t, s, randomUUID(t), agentID, "facets-"+tag, nil, nil,
-				contextJSON, testNow().Add(-time.Duration(i)*time.Minute), 0)
-		}
+// The context facets are the nine runtime-context keys, counted over
+// runs of every state. What a context holds besides them (values that
+// differ per run, arrays) is not a facet, and neither is a JSON null.
+func TestGetContextFacets_NineKeysOverEveryState(t *testing.T) {
+	for _, b := range storagetest.Backends(t) {
+		t.Run(string(b), func(t *testing.T) {
+			s, add := facetSeed(t, b)
+			for i, state := range []string{"active", "closed", "lost"} {
+				add(state, fmt.Sprintf(`{"os":"Linux","arch":"arm64","hostname":"host-%d","user":"ada",
+					"git_branch":"main","git_repo":"web","orchestration":"docker","python_version":"3.12.7",
+					"process_name":"python3","pid":%d,"git_commit":"abc123%d","claude_code_session_id":"s-%d",
+					"node_version":"24","supports_directives":true,"frameworks":["crewai/0.42.0"],
+					"mcp_servers":[{"name":"fs"}]}`, i, 100+i, i, i))
+			}
+			add("closed", `{"os":"Darwin","arch":null,"user":null}`)
+			add("closed", `{}`)
 
-		facets, err := s.GetContextFacets(ctx)
-		if err != nil {
-			t.Fatalf("GetContextFacets: %v", err)
-		}
-		counts := func(key string) map[string]int {
-			out := map[string]int{}
-			for _, v := range facets[key] {
-				out[v.Value] = v.Count
+			got, err := s.GetContextFacets(context.Background())
+			if err != nil {
+				t.Fatalf("GetContextFacets: %v", err)
 			}
-			return out
-		}
-		fw := counts("frameworks")
-		for value, want := range map[string]int{
-			"langchain/0.1.12-" + tag: 2,
-			"crewai/0.42.0-" + tag:    1,
-			"autogen/0.2.34-" + tag:   1,
-		} {
-			if fw[value] != want {
-				t.Errorf("frameworks facet %q: count=%d, want %d", value, fw[value], want)
+			want := map[string][]ContextFacetValue{
+				"os":             {{Value: "Linux", Count: 3}, {Value: "Darwin", Count: 1}},
+				"arch":           {{Value: "arm64", Count: 3}},
+				"hostname":       {{Value: "host-0", Count: 1}, {Value: "host-1", Count: 1}, {Value: "host-2", Count: 1}},
+				"user":           {{Value: "ada", Count: 3}},
+				"git_branch":     {{Value: "main", Count: 3}},
+				"git_repo":       {{Value: "web", Count: 3}},
+				"orchestration":  {{Value: "docker", Count: 3}},
+				"python_version": {{Value: "3.12.7", Count: 3}},
+				"process_name":   {{Value: "python3", Count: 3}},
 			}
-		}
-		for value := range fw {
-			if len(value) > 0 && value[0] == '[' {
-				t.Errorf("frameworks facet contains stringified array %q", value)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("context facets = %v, want %v", got, want)
 			}
-		}
-		if got := counts("os")["Linux-"+tag]; got != 1 {
-			t.Errorf("os facet Linux-%s: count=%d, want 1", tag, got)
-		}
-		if got := counts("python_version")["3.12-"+tag]; got != 1 {
-			t.Errorf("python_version facet: count=%d, want 1", got)
-		}
-		if got := counts("supports_directives")["true"]; got < 1 {
-			t.Errorf("supports_directives facet: true counted %d times, want at least 1 (values: %v)",
-				got, facets["supports_directives"])
-		}
-		// Within a key, values come most-common first.
-		if vals := facets["frameworks"]; len(vals) > 1 {
-			for i := 1; i < len(vals); i++ {
-				if vals[i].Count > vals[i-1].Count {
-					t.Errorf("frameworks facet not ordered by count: %v", vals)
-					break
+		})
+	}
+}
+
+// A database without a run, and one whose runs have none of the keys,
+// have no context facets.
+func TestGetContextFacets_AbsentKeys(t *testing.T) {
+	for _, b := range storagetest.Backends(t) {
+		t.Run(string(b), func(t *testing.T) {
+			s, add := facetSeed(t, b)
+			for range 2 {
+				got, err := s.GetContextFacets(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got == nil || len(got) != 0 {
+					t.Errorf("context facets = %v, want an empty map", got)
+				}
+				add("active", `{"pid": 7}`)
+			}
+		})
+	}
+}
+
+// Every facet returns its 50 highest counts, ties by value: the
+// Fleet's context facets, and the /events facets of a run dimension and
+// of an event dimension. The user facet has more than one value: an
+// unquoted column of that name reads as the database role on Postgres.
+func TestFacets_ReturnTheMostCommonValues(t *testing.T) {
+	// limit is the documented cap (GET /v1/fleet's description), spelled
+	// out so that changing the constant fails here.
+	const limit, extra, repeated = 50, 5, 3
+	for _, b := range storagetest.Backends(t) {
+		t.Run(string(b), func(t *testing.T) {
+			s, add := facetSeed(t, b)
+			ctx := context.Background()
+			name := func(i int) string { return fmt.Sprintf("v-%02d", i) }
+			run := func(i int) {
+				id := add("closed", `{"user":"`+name(i)+`"}`)
+				if _, err := s.db.ExecContext(ctx, `
+					INSERT INTO events (id, session_id, flavor, event_type, model, payload, occurred_at, has_content)
+					VALUES ($1, $2, 'facets', 'post_call', $3, '{}', $4, false)`,
+					randomUUID(t), id, name(i), testNow()); err != nil {
+					t.Fatal(err)
 				}
 			}
-		}
-	})
+			// The last values by name are the most common ones.
+			total := limit + extra
+			for i := range total {
+				run(i)
+				if i >= total-repeated {
+					run(i)
+				}
+			}
+			var want []EventFacetValue
+			for i := total - repeated; i < total; i++ {
+				want = append(want, EventFacetValue{Value: name(i), Count: 2})
+			}
+			for i := range limit - repeated {
+				want = append(want, EventFacetValue{Value: name(i), Count: 1})
+			}
+
+			events, err := s.GetEventFacets(ctx, EventsParams{From: testNow().Add(-time.Hour), To: testNow().Add(time.Hour)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(events.User, want) {
+				t.Errorf("events user facet = %v, want %v", events.User, want)
+			}
+			if !reflect.DeepEqual(events.Model, want) {
+				t.Errorf("events model facet = %v, want %v", events.Model, want)
+			}
+			fleet, err := s.GetContextFacets(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := []EventFacetValue{}
+			for _, v := range fleet["user"] {
+				got = append(got, EventFacetValue(v))
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("fleet user facet = %v, want %v", got, want)
+			}
+		})
+	}
 }

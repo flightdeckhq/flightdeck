@@ -167,6 +167,14 @@ export function Directives() {
   );
 }
 
+/** "1 research-agent run" / "3 research-agent runs": the runs a send to
+ *  the flavor reached, or "the live research-agent runs" when the API
+ *  did not say how many. */
+function flavorRunsLabel(count: number | null, flavor: string): string {
+  if (count === null) return `the live ${flavor} runs`;
+  return `${count} ${flavor} ${count === 1 ? "run" : "runs"}`;
+}
+
 function DirectiveCard({ directive }: { directive: CustomDirective }) {
   const { flavors } = useFleetStore();
   const [paramsOpen, setParamsOpen] = useState(false);
@@ -220,7 +228,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
         targetMode === "session" && sessionId
           ? { session_id: sessionId, flavor: directive.flavor }
           : { flavor: directive.flavor };
-      await triggerCustomDirective({
+      const { count } = await triggerCustomDirective({
         action: "custom",
         directive_name: directive.name,
         fingerprint: directive.fingerprint,
@@ -230,7 +238,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
       const label =
         targetMode === "session" && sessionId
           ? `run ${sessionId}`
-          : `all ${directive.flavor} runs`;
+          : `${flavorRunsLabel(count, directive.flavor)}, sub-agent runs not included`;
       setResult({ ok: true, message: `Directive sent to ${label}. Results will appear in the run timeline.` });
     } catch (e) {
       setResult({ ok: false, message: (e as Error).message });
@@ -316,12 +324,15 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                   value={targetMode}
                   onValueChange={(v) => setTargetMode(v as "session" | "flavor")}
                 >
-                  <SelectTrigger className="h-6 w-40 text-[11px]">
+                  <SelectTrigger
+                    className="h-6 min-w-40 max-w-full gap-1 text-[11px]"
+                    aria-label="Target"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="flavor">
-                      All {directive.flavor} runs
+                      All {directive.flavor} runs except sub-agents
                     </SelectItem>
                     <SelectItem value="session">Specific run</SelectItem>
                   </SelectContent>
@@ -341,6 +352,8 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
               {/* Targeting indicators */}
               {targetMode === "flavor" && (
                 <div className="text-[11px]" style={{ color: "var(--text-muted)" }} data-testid="flavor-disclaimer">
+                  Sub-agent runs are not included. To reach one, choose Specific run and enter
+                  its run ID, or send the directive from its agent&apos;s row on the Fleet page.
                   Runs on older sensor versions may skip this directive.
                 </div>
               )}
@@ -408,6 +421,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
 
               {result && (
                 <div
+                  role={result.ok ? "status" : "alert"}
                   className={`text-[11px] ${result.ok ? "text-success" : "text-(--danger)"}`}
                 >
                   {result.message}

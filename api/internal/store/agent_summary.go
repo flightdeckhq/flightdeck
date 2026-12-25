@@ -159,8 +159,8 @@ func (s *Store) AgentSummary(
 	//
 	// The cost expression (costAggregateSQL) carries its own filter to
 	// the priced events (post_call, embeddings and failed streams'
-	// llm_error), and the price lookup (queries.priceJoin) yields no
-	// row for any other event, so the query can scan every event of
+	// llm_error), whatever row the price lookup (queries.priceJoin)
+	// finds for another event, so the query can scan every event of
 	// the agent. Tokens count the same calls and failed streams as the
 	// analytics tokens metric (tokenEventFilter).
 	//
@@ -169,21 +169,21 @@ func (s *Store) AgentSummary(
 	// least one event regardless of event type — matching the
 	// operator-facing definition recorded in
 	// AgentSummaryTotals's docstring.
-	totalsSQL := `
+	totalsSQL := withCTEs(`
 		SELECT
-			` + tokensAgg + ` AS tokens,
-			` + errorsAgg + ` AS errors,
+			`+tokensAgg+` AS tokens,
+			`+errorsAgg+` AS errors,
 			COUNT(DISTINCT e.session_id) AS sessions,
-			COALESCE(` + costExpr + `, 0) AS cost_usd,
-			COALESCE(` + d.Percentile("0.5", postCallLatency) + `, 0) AS p50,
-			COALESCE(` + d.Percentile("0.95", postCallLatency) + `, 0) AS p95
+			COALESCE(`+costExpr+`, 0) AS cost_usd,
+			COALESCE(`+d.Percentile("0.5", postCallLatency)+`, 0) AS p50,
+			COALESCE(`+d.Percentile("0.95", postCallLatency)+`, 0) AS p95
 		FROM events e
 		JOIN sessions s ON e.session_id = s.session_id
-		` + priceJoin + `
+		`+priceJoin+`
 		WHERE s.agent_id = $1
 		  AND e.occurred_at >= $2
 		  AND e.occurred_at < $3
-	`
+	`, s.q.priceCTE())
 
 	resp := &AgentSummaryResponse{
 		AgentID: params.AgentID,
@@ -225,23 +225,23 @@ func (s *Store) AgentSummary(
 	// hour/day/week whitelist above, so the truncation unit is safe
 	// to render. Buckets with no rows simply don't appear; the chart
 	// code handles the gap rather than the query padding with zeros.
-	seriesSQL := `
+	seriesSQL := withCTEs(`
 		SELECT
-			` + d.DateTrunc(unit, "e.occurred_at") + ` AS bucket,
-			` + tokensAgg + ` AS tokens,
-			` + errorsAgg + ` AS errors,
+			`+d.DateTrunc(unit, "e.occurred_at")+` AS bucket,
+			`+tokensAgg+` AS tokens,
+			`+errorsAgg+` AS errors,
 			COUNT(DISTINCT e.session_id) AS sessions,
-			COALESCE(` + costExpr + `, 0) AS cost_usd,
-			COALESCE(` + d.Percentile("0.95", postCallLatency) + `, 0) AS p95
+			COALESCE(`+costExpr+`, 0) AS cost_usd,
+			COALESCE(`+d.Percentile("0.95", postCallLatency)+`, 0) AS p95
 		FROM events e
 		JOIN sessions s ON e.session_id = s.session_id
-		` + priceJoin + `
+		`+priceJoin+`
 		WHERE s.agent_id = $1
 		  AND e.occurred_at >= $2
 		  AND e.occurred_at < $3
 		GROUP BY bucket
 		ORDER BY bucket
-	`
+	`, s.q.priceCTE())
 
 	rows, err := s.reader().QueryContext(ctx, seriesSQL, agentID, start, end)
 	if err != nil {

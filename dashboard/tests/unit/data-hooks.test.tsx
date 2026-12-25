@@ -218,11 +218,39 @@ describe("useSession with two callers on one session", () => {
     await waitFor(() => expect(second.result.current.outdated).toBe(false));
     expect(api.fetchSession).toHaveBeenCalledTimes(calls + 3);
 
-    // The second's read does not say it follows the first's change, so
-    // the first reads once more; that read serves both.
+    // The second's read started after the first's change, so it answers
+    // it: neither reads again.
     await renderBoth(() => first.rerender({ rk: 1 }), second.rerender);
-    expect(api.fetchSession).toHaveBeenCalledTimes(calls + 4);
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls + 3);
     expect(second.result.current.outdated).toBe(false);
+  });
+
+  it("reads for a caller's own change when the other has refetched for more changes", async () => {
+    const id = "s-two-uneven";
+    const inState = (state: string) => ({ ...detail(id), session: { session_id: id, state } });
+    invalidateSessionCache(id);
+    api.fetchSession.mockImplementation(async () => inState("active"));
+    const open = () =>
+      renderHook(({ rk }) => useSession(id, 100, rk, true), { initialProps: { rk: 0 } });
+    const first = open();
+    for (const rk of [1, 2, 3]) {
+      first.rerender({ rk });
+      await waitFor(() => expect(first.result.current.loading).toBe(false));
+    }
+    const second = open();
+    await waitFor(() => expect(second.result.current.loading).toBe(false));
+
+    // Fleet's clock re-renders the first, whose three changes the last
+    // read may hold already.
+    await renderBoth(() => first.rerender({ rk: 3 }));
+
+    // The second's first change, which the first has not refetched for.
+    const calls = api.fetchSession.mock.calls.length;
+    api.fetchSession.mockImplementation(async () => inState("closed"));
+    second.rerender({ rk: 1 });
+    expect(second.result.current.loading).toBe(true);
+    await waitFor(() => expect(second.result.current.data?.session.state).toBe("closed"));
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls + 1);
   });
 });
 

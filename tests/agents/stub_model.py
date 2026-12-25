@@ -1,10 +1,11 @@
 """A model provider that answers from a script, for running a real agent
 without a key.
 
-It speaks the parts of two APIs of OpenAI that coding agents use, streamed:
-Responses (``POST .../responses``) and Chat Completions (``POST
-.../chat/completions``), which most providers copy. It also answers with an
-empty model list. Each model request takes the next reply; the last one
+It speaks the parts of three APIs that coding agents use, streamed:
+OpenAI's Responses (``POST .../responses``) and Chat Completions (``POST
+.../chat/completions``), which most providers copy, and Gemini's (``POST
+.../models/<model>:streamGenerateContent``, and ``:generateContent``, which
+is not streamed). It also answers with an empty model list. Each model request takes the next reply; the last one
 repeats:
 
     with StubModel(function_call("exec_command", {"cmd": "ls"}), message("ok")) as model:
@@ -13,7 +14,8 @@ repeats:
 
 ``message``, ``function_call`` and ``failed`` answer over Responses;
 ``chat_message`` and ``chat_calls`` over Chat Completions; ``http_error``
-over both. ``aside`` answers the requests that offer the model no tool, such
+over both. ``gemini_message``, ``gemini_calls`` and ``gemini_error`` answer
+over Gemini's API, whose client takes ``root_url``. ``aside`` answers the requests that offer the model no tool, such
 as the one for a session's title, which an agent sends beside its first
 real one: they come in no fixed order, so they use none of the script up.
 
@@ -50,6 +52,15 @@ CHAT_USAGE: dict[str, Any] = {
     "completion_tokens_details": {"reasoning_tokens": 2},
     "total_tokens": 107,
 }
+# And in Gemini's, where the total is the sum of all but the cached ones.
+GEMINI_USAGE = {
+    "promptTokenCount": 100,
+    "cachedContentTokenCount": 40,
+    "toolUsePromptTokenCount": 3,
+    "candidatesTokenCount": 7,
+    "thoughtsTokenCount": 5,
+    "totalTokenCount": 115,
+}
 
 # The longest a held reply waits. Whoever holds it lets go long before; this
 # only ends a thread whose holder failed.
@@ -67,6 +78,13 @@ class Answer:
     rest: bytes = b""
     until: threading.Event | None = None
 
+
+_MODEL_ROUTES = (
+    "/responses",
+    "/chat/completions",
+    ":streamGenerateContent",
+    ":generateContent",
+)
 
 # Makes the answer to the n-th model request, counted from 1.
 Reply = Callable[[int], Answer]
@@ -251,6 +269,51 @@ def chat_calls(
     return reply
 
 
+def _gemini(n: int, parts: list[dict[str, Any]]) -> Answer:
+    body = {
+        "candidates": [
+            {
+                "content": {"role": "model", "parts": parts},
+                "finishReason": "STOP",
+                "index": 0,
+            }
+        ],
+        "usageMetadata": GEMINI_USAGE,
+        "modelVersion": "stub-model",
+        "responseId": f"stub-{n}",
+    }
+    # Each chunk of a stream is a whole answer; this one has one.
+    return Answer(
+        200, "text/event-stream", f"data: {json.dumps(body)}\r\n\r\n".encode()
+    )
+
+
+def _unstreamed(answer: Answer) -> Answer:
+    """The same answer for a request that did not ask for a stream."""
+    if answer.status != 200:
+        return answer
+    return Answer(200, "application/json", answer.body.removeprefix(b"data: ").strip())
+
+
+def gemini_message(text: str) -> Reply:
+    """A final answer over Gemini's API."""
+    return lambda n: _gemini(n, [{"text": text}])
+
+
+def gemini_calls(*calls: tuple[str, dict[str, Any]]) -> Reply:
+    """A request over Gemini's API to run function tools, each a name and
+    its arguments, side by side."""
+    return lambda n: _gemini(
+        n, [{"functionCall": {"name": name, "args": args}} for name, args in calls]
+    )
+
+
+def gemini_error(code: int, status: str, text: str) -> Reply:
+    """A request Gemini's API refuses, with its name for the status."""
+    body = {"error": {"code": code, "message": text, "status": status}}
+    return lambda n: Answer(code, "application/json", json.dumps(body).encode())
+
+
 class StubModel(http.server.ThreadingHTTPServer):
     """A scripted model provider on a free loopback port."""
 
@@ -273,6 +336,11 @@ class StubModel(http.server.ThreadingHTTPServer):
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.server_address[1]}/v1"
+
+    @property
+    def root_url(self) -> str:
+        """Without a version, which Gemini's client adds itself."""
+        return self.base_url.removesuffix("/v1")
 
     def answer(self, body: Any) -> Answer:
         if self.aside and not (isinstance(body, dict) and body.get("tools")):
@@ -318,14 +386,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("content-length") or 0))
-        if not self.path.split("?")[0].endswith(("/responses", "/chat/completions")):
+        route = self.path.split("?")[0]
+        if not route.endswith(_MODEL_ROUTES):
             self._send(Answer(404, "application/json", b"{}"))
             return
         try:
             body = json.loads(raw)
         except ValueError:
             body = None
-        self._send(self.server.answer(body))
+        answer = self.server.answer(body)
+        self._send(
+            _unstreamed(answer) if route.endswith(":generateContent") else answer
+        )
 
     def _send(self, answer: Answer) -> None:
         self.send_response(answer.status)

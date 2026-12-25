@@ -4472,7 +4472,6 @@ events are made is in Identity model > Client type registry.
 
 Stops and token budgets are off until the user turns them on, for every
 agent. "Asks" holds only where the question reaches a person with
-Flightdeck's words; elsewhere the call is denied. The dashboard agent. "Asks" holds only where the question reaches a person with
 Flightdeck's words; elsewhere the call is denied. The dashboard derives
 what it says of an agent from what a session carries, not from this
 table.

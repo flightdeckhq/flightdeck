@@ -686,6 +686,17 @@ func dashboardRequests(man manifest) []scaleCase {
 		"&before="+q(iso(now.Add(-19*day)))+"&order=desc&limit=200")
 	add("drawer", "content", "/v1/events/"+st.ContentEvent+"/content")
 
+	// A run's turns, over the runs that are costly in different ways: many
+	// events of its own, a year of them, a deep tree, hundreds of sub-agents.
+	// The seeded events name no turn, so each run is one, the most rows an
+	// answer can hold.
+	for _, c := range []struct{ name, id string }{
+		{"largest run", st.LargestSession}, {"daemon", st.LongRunningActive},
+		{"deep root", st.DeepRoot}, {"wide root", st.WideRoot},
+	} {
+		add("drawer", "turns, "+c.name, "/v1/sessions/"+c.id+"/turns")
+	}
+
 	// MCP protection: the policy page's metrics, read from events.
 	add("mcp", "mcp metrics 30d", "/v1/mcp-policies/global/metrics?period=30d")
 	return cases

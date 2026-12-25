@@ -16,7 +16,7 @@ var seedEnd = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 // seedEvents keeps a seed to a few seconds under the race detector
 // while the landmark runs give every tree shape and state a test looks
 // for; the breadth of models and flavors is the scale check's.
-const seedEvents = 800
+const seedEvents = 1200
 
 // maxTreeEvents bounds how far a seed passes its target: one more tree.
 const maxTreeEvents = 800
@@ -163,6 +163,13 @@ func TestSeedScaleRows(t *testing.T) {
 			) SELECT MAX(depth) FROM tree`, st.DeepRoot)
 			if depth != 3 {
 				t.Errorf("deep tree depth = %d, want 3", depth)
+			}
+			if got := count(t, db, "SELECT COUNT(*) FROM sessions WHERE parent_session_id = $1", st.WideRoot); got != st.WideRootChildren || got < 3 {
+				t.Errorf("wide root has %d children, stats say %d", got, st.WideRootChildren)
+			}
+			if got := count(t, db, `SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM sessions
+				WHERE parent_session_id IS NOT NULL GROUP BY parent_session_id) c`); got != st.WideRootChildren {
+				t.Errorf("a run has %d children, more than the wide root's %d", got, st.WideRootChildren)
 			}
 			if got := count(t, db, `SELECT COUNT(*) FROM sessions WHERE session_id = $1 AND agent_id IS NULL
 				AND context IS NULL AND flavor = 'unknown'`, st.ParentStub); got != 1 {

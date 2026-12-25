@@ -565,8 +565,8 @@ flightdeck/
 │   │   ├── hooks.json          # SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
 │   │   │                       # PostToolUseFailure, Stop, StopFailure, SessionEnd,
 │   │   │                       # PreCompact, PostCompact, PostModelSwitch, Notification,
-│   │   │                       # PermissionRequest, PermissionDenied, SubagentStart,
-│   │   │                       # SubagentStop -- every hook runs observe_cli.mjs
+│   │   │                       # PermissionRequest, PermissionDenied, Interrupt, SubagentStart,
+│   │   │                       # SubagentStop and more (Hook configuration below) -- every hook runs observe_cli.mjs
 │   │   └── scripts/
 │   │       ├── observe_cli.mjs           # Hook entry: reads + parses stdin, hands the event to claude_code/dispatch.mjs;
 │   │       │                             # re-invoked with --session-end-worker as the detached SessionEnd worker
@@ -584,7 +584,8 @@ flightdeck/
 │   │       │   ├── transcript.mjs        # Transcript JSONL reader: per-call turns, tokens, latency
 │   │       │   ├── post_call.mjs         # Session billing endpoint, cost fields, deduplicated post_call flush
 │   │       │   ├── stop_failure.mjs      # StopFailure -> llm_error: Claude Code's API-error codes in the shared taxonomy
-│   │       │   ├── signals.mjs           # Compaction, model-switch, notification, permission, command, task, teammate, cwd, config and elicitation hooks -> session_signal
+│   │       │   ├── interrupt.mjs         # Interrupt: the wait for the cut-off turn, the tool calls it stopped
+│   │       │   ├── signals.mjs           # Compaction, model-switch, notification, permission, command, skill-command, task, teammate, cwd, directory, config, elicitation and interrupt hooks -> session_signal
 │   │       │   ├── tools.mjs             # Tool-input sanitiser, tool duration, tool error block
 │   │       │   ├── tool_events.mjs       # Tool event delivery: owed record kept until the POST is answered, rebuild of a failed POST
 │   │       │   ├── mcp.mjs               # MCP tool-name parsing, server fingerprints, mcp_tool_call emission
@@ -3571,7 +3572,7 @@ PowerShell, nothing from a POSIX shell (see Hook configuration).
 
 ### Hook configuration
 
-`plugin/hooks/hooks.json` registers the twenty-four hooks, each running
+`plugin/hooks/hooks.json` registers twenty-seven hooks, each running
 `observe_cli.mjs`, and on `PreToolUse` and `UserPromptSubmit` a second
 handler, the enforcement gate (see Enforcement). Every hook but
 `SessionEnd` sets an explicit `timeout` (seconds); Claude Code's default for a command hook is 600
@@ -3586,9 +3587,10 @@ Each value is sized for the hook's normal worst case:
 | `PreToolUse` | 10 | local reads only (the policy cache, remembered decisions and, with enforcement on, the control state), plus a 2 s heartbeat when the session has been quiet for 5 s |
 | `UserPromptSubmit` (the enforcement gate) | 10 | the same control-state read and heartbeat |
 | `PostToolUse`, `PostToolUseFailure`, `Stop`, `StopFailure` | 30 | the transcript flush: up to two `claude auth status` runs (5 s each) for a session whose billing mode is not settled, then 2 s per unsent turn |
+| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, the same flush, the tool calls the interrupt stopped, then the signal's POST (2 s) |
 | `SubagentStop` | 30 | up to 2 s for the subagent's final turn to reach its transcript, the same flush over that transcript, then the child `session_end` |
 | `SubagentStart` | 15 | up to 1 s for the subagent's files, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
-| `PreCompact`, `PostCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `ConfigChange`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
+| `PreCompact`, `PostCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
 
 Claude Code cancels a synchronous hook that runs out of time and carries on, as for
 any non-blocking error. What the hook had not done by then is deferred
@@ -3637,9 +3639,9 @@ The hooks that only report run with `async: true`: `UserPromptSubmit`,
 `PostToolUseFailure`, `Stop`, `StopFailure`, `Notification`,
 `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`,
 `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`,
-`ConfigChange`, `ElicitationResult`, `SubagentStart` and `SubagentStop`. Claude
-Code starts them and
-carries on without waiting, which saves the roughly
+`DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`,
+`ElicitationResult`, `SubagentStart` and `SubagentStop`. Claude Code
+starts them and carries on without waiting, which saves the roughly
 200 ms a hook process takes on every prompt, tool call and turn end.
 These stay synchronous:
 
@@ -3661,7 +3663,21 @@ These stay synchronous:
   its `elicitation_requested` is recorded before the asynchronous
   `ElicitationResult` hook can report the answer (run together, the two
   land in either order). It prints nothing, so it never answers the
-  request, and holds the form for the one POST.
+  request, and holds the form for the one POST;
+- `Interrupt`: Claude Code runs it in the foreground whatever the hook
+  asks, ignores its output and exit status, and lets the user type on.
+
+Each registration starts a Node.js process every time its hook fires, so
+a hook is registered only when it reports something no other event does.
+Claude Code has more, which are left out: `PostToolBatch` repeats what
+the per-tool hooks sent, `InstructionsLoaded` fires once per instruction
+file at every session start and nothing uses the answer, `FileChanged`
+needs named files and starts a watcher, `Setup` fires only for `--init`
+and `--maintenance`, `MessageDisplay` is the display's stream,
+`PreModelSwitch` is covered by `PostModelSwitch`, and a hook on
+`WorktreeCreate` would replace Claude Code's own creation of the worktree
+(`WorktreeRemove` is its counterpart). A Claude Code older than a
+registered hook ignores that registration and runs the others.
 
 Claude Code does not enforce `timeout` on an async hook, so the plugin
 bounds its one open-ended step itself: a hook starts no new
@@ -4032,6 +4048,23 @@ denied permission, a hook Claude Code cancelled before it ran) stays
 unreported, and a hook that carried no `tool_use_id` sends an event
 without an id, which is not retried.
 
+A tool call the user interrupts while it runs fires neither hook, so the
+`Interrupt` hook reports it: a failed `tool_call` or `mcp_tool_call`, like
+`PostToolUseFailure`'s, with `error.interrupted` true, no duration, and the
+time of the result Claude Code wrote for it. It reads the call from the
+transcript, where that result carries
+`"toolCallEnded": "stopped_during_run"` and the interrupted prompt's
+`promptId`. A call that was still waiting for permission, or for another
+call to finish, is marked otherwise and stays unreported, because it never
+ran. The hook records each call as owed and sends it after the
+transcript's turns, so one whose POST fails goes out with a later hook. A
+sub-agent's own running call is not reported: the `Agent` call it runs in
+is, on the parent.
+
+A command Claude Code moves to the background is reported when it moves,
+as a success with little or no output; with capture on, its result names
+the background task. A call refused before it ran is not reported.
+
 For MCP tools the server identity is resolved in this order: the hook's
 `mcp_server.name` when Claude Code sent it (2.1.274 and later; its
 `source` says where the server was declared, and known values include
@@ -4270,6 +4303,21 @@ A turn whose every record carries Claude Code's `<synthetic>` model is
 not a model call: Claude Code writes one, with zero usage, for a turn
 that failed on an API error (`isApiErrorMessage`) or was interrupted.
 The flush skips it, so it never becomes a `post_call`.
+
+`Interrupt` replaces `Stop` when someone stops a turn. Claude Code writes
+a turn that was cut off while the model was answering without a stop
+reason, then a user record that opens with `[Request interrupted`, and
+never writes that turn again. So the hook waits, up to one second
+(`INTERRUPT_SETTLE_MS`), until the transcript's last turn is final, which
+is when that marker follows it, or when it has a stop reason and a result
+for each tool it called, and then flushes as `Stop` does, the cut-off turn
+included. Such a turn's output tokens are the ones Claude Code had
+recorded when the stream was cut, so they can be low, and no later record
+corrects them. A last turn with neither a stop reason nor the marker when
+the second is over can still change, and a turn is sent once, so the hook
+sends the others and leaves it to the next flush. The interrupted tool
+calls follow (see Tool calls and failures), then the `turn_ended` signal
+with the time the hook started, whether or not the flush succeeded.
 
 `StopFailure` replaces `Stop` when a turn ends on an API error. The
 hook flushes the turns completed before the failure, then emits an
@@ -11823,8 +11871,8 @@ Sensor's acknowledgement / execution response. Fields:
 
 A change in a session that is not a model call, a tool call or a policy
 decision: a context compaction, a model switch, a permission prompt, a
-slash command, a task, a directory or settings change, an MCP server's
-request for input. One event type carries
+slash command, a task, a directory or settings change, an interrupted
+turn, an MCP server's request for input. One event type carries
 all of them, named by `signal`, so a client that reports a new kind of
 change adds a signal name rather than an event type. The Claude Code
 plugin emits it from its hooks.
@@ -11850,13 +11898,21 @@ plugin emits it from its hooks.
 | `permission_requested` | `PermissionRequest` | `tool_name`, `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
 | `permission_denied` | `PermissionDenied` (auto mode) | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`), `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
 | `command_expanded` | `UserPromptExpansion` | `expansion_type` (`slash_command`, `mcp_prompt`), `command_name`, `command_source` | `command_args` |
+| `skill_command_requested` | `PreSkillShellCommand` (a shell command embedded in a skill or command file is about to run; it fires no other tool hook) | `tool_name`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`, `other`), and the command as a sanitised input field | none |
 | `task_created` | `TaskCreated` | `task_id`, `teammate_name` | `task_subject`, `task_description` |
 | `task_completed` | `TaskCompleted` | `task_id`, `teammate_name` | `task_subject`, `task_description` |
 | `teammate_idle` | `TeammateIdle` (an agent-team teammate finished its turn and waits) | `teammate_name` | none |
 | `cwd_changed` | `CwdChanged`, or the first other hook to run in a new directory | `old_cwd`, `new_cwd` | none |
+| `directory_added` | `DirectoryAdded` (a directory joined the ones the agent may work in) | `source` (`slash_command`, `register_repo_root`), `directory` | none |
 | `config_changed` | `ConfigChange` | `source` (`user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills`), `file_path` | none |
 | `elicitation_requested` | `Elicitation` (an MCP server asks the user for input) | `mcp_server`, `mode` (`form`, `url`), `elicitation_id` (URL mode) | `message`, `url`, `requested_schema` (as JSON text) |
 | `elicitation_responded` | `ElicitationResult` | `mcp_server`, `mode`, `elicitation_id`, `action` (`accept`, `decline`, `cancel`) | `content`, the user's answer (as JSON text) |
+| `turn_ended` | `Interrupt` | `outcome` (`interrupted`), `interrupted_by` (the hook's `source`: `user`, `session`, `system`), `reason` (`stop`, `permission_denied`, `rewind`, `other`), `via` (`terminal`, `client`) | none |
+
+A source sends `turn_ended` when it can say more about a turn's end than
+the turn's calls do, and `outcome` is `interrupted` for a turn someone
+stopped, whatever the source; other values are the source's own words. The
+Claude Code plugin sends it only for an interrupt.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the
@@ -11882,10 +11938,10 @@ The sanitised input fields are the whitelist `tool_call` events use
 Capture), with line breaks and tabs turned into spaces and each cut
 to 256 bytes, sent only while `captureToolInputs` is on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
-content. The directory and settings-file paths are metadata, like the
-session's `working_dir`, and are cut to 256 bytes rather than dropped.
-The expansion hook's `prompt` is not repeated in the signal: the
-turn's own events carry it (its `pre_call`, and the user message in
+content. The directory paths and the settings-file path are metadata,
+like the session's `working_dir`, and are cut to 256 bytes rather than
+dropped. The expansion hook's `prompt` is not repeated in the signal:
+the turn's own events carry it (its `pre_call`, and the user message in
 its `post_call` content).
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
@@ -11903,14 +11959,14 @@ a change whose POST fails is not reported again. A hook that started
 before a `cd` and runs after a later one has recorded the new
 directory reports a change back to its own `cwd`.
 
-The plugin registers the compaction, model-switch and `Elicitation`
-hooks synchronously and the rest asynchronously (see Hook
+The plugin registers the compaction, model-switch, `Elicitation` and
+`Interrupt` hooks synchronously and the rest asynchronously (see Hook
 configuration). Every one of them only observes: an asynchronous hook
-cannot answer a permission prompt or block an expansion, a task or a
-settings change, and the synchronous `Elicitation` hook prints nothing,
-so it never answers or changes an MCP server's request for input. An
-elicitation's URL is content, not metadata: a URL-mode request can
-carry a token in it.
+cannot answer a permission prompt or block an expansion, a skill's shell
+command, a task or a settings change, and the synchronous `Elicitation`
+hook prints nothing, so it never answers or changes an MCP server's
+request for input. An elicitation's URL is content, not metadata: a
+URL-mode request can carry a token in it.
 
 The worker stores the event and advances the session's `last_seen_at`.
 A `model_switched` signal carries the new model as `model`, which the

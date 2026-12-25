@@ -384,7 +384,7 @@ mode_run() {
   # developer's shell exports reaches it; unset here rather than through
   # `env -u`, so the background job's PID stays the binary's own.
   unset FLIGHTDECK_DATABASE_URL FLIGHTDECK_DATA_DIR FLIGHTDECK_LISTEN \
-    FLIGHTDECK_NATS_URL FLIGHTDECK_DOMAIN FLIGHTDECK_METRICS
+    FLIGHTDECK_NATS_URL FLIGHTDECK_DOMAIN FLIGHTDECK_METRICS FLIGHTDECK_OTLP_CONTENT
   RUN_WORK="$(mktemp -d)"
   RUN_LOG="$RUN_WORK/flightdeck.log"
   trap run_on_exit EXIT

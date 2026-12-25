@@ -27,11 +27,14 @@ import pytest
 # The developer's Flightdeck settings win over the server and token a test
 # passes to the sensor, so a run would report to the Flightdeck they name
 # instead of the stack under test. Removed before the sensor is imported;
-# FLIGHTDECK_TEST_* describes that stack and stays.
+# FLIGHTDECK_TEST_* describes that stack and stays, and so does
+# FLIGHTDECK_DEV_*, which says where this checkout's dev stack is and
+# which the sensor does not read.
 for _name in [
     name
     for name in os.environ
-    if name.startswith("FLIGHTDECK_") and not name.startswith("FLIGHTDECK_TEST_")
+    if name.startswith("FLIGHTDECK_")
+    and not name.startswith(("FLIGHTDECK_TEST_", "FLIGHTDECK_DEV_"))
 ]:
     del os.environ[_name]
 

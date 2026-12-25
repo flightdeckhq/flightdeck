@@ -199,11 +199,15 @@ func TestRetryDelayIsCappedAndBounded(t *testing.T) {
 type countingStore struct {
 	mu    sync.Mutex
 	calls map[string]int
+	first string // the first call made
 }
 
 func (s *countingStore) hit(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.first == "" {
+		s.first = name
+	}
 	s.calls[name]++
 }
 
@@ -280,6 +284,39 @@ func TestRunStopsOnCancel(t *testing.T) {
 			return false
 		}
 	})
+}
+
+// With content off, Run sweeps staged content before its first claim, so
+// a restart does not leave it for a minute; otherwise the start makes no
+// sweep of its own.
+func TestContentOffSweepsAtTheStart(t *testing.T) {
+	for _, off := range []bool{true, false} {
+		s := &countingStore{calls: map[string]int{}}
+		opts := []Option{WithInterval(time.Millisecond)}
+		wantFirst, wantSweeps := "claim", 0
+		if off {
+			opts = append(opts, WithContentOff())
+			wantFirst, wantSweeps = "sweep_content", 1
+		}
+		a := New(s, handlers.NewOTLPPublisher(&recordingBus{}, nil), opts...)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.Run(ctx)
+		}()
+		poll(t, "the first claims", func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.calls["claim"] >= 3
+		})
+		cancel()
+		<-done
+		if s.first != wantFirst || s.calls["sweep_content"] != wantSweeps {
+			t.Errorf("content off %v: first call %s, %d content sweeps; want %s and %d",
+				off, s.first, s.calls["sweep_content"], wantFirst, wantSweeps)
+		}
+	}
 }
 
 // ---- database tests ----
@@ -1213,6 +1250,161 @@ func TestAssemblesStagedContent(t *testing.T) {
 			t.Errorf("%d content rows left after the mark", n)
 		}
 	})
+}
+
+// contentOffAssembler is a second assembler over the test's store and
+// bus: the one that runs after a restart with content off.
+func (e *env) contentOffAssembler() *Assembler {
+	return New(e.store, handlers.NewOTLPPublisher(e.bus, e.attacher), WithClock(e.clock.Now), WithContentOff())
+}
+
+// withoutContent fails for every event that carries anything capture
+// governs, or that says capture was on.
+func withoutContent(t *testing.T, evs []published, secrets ...string) {
+	t.Helper()
+	for _, ev := range evs {
+		p := ev.payload
+		body := fmtJSON(p)
+		for _, secret := range secrets {
+			if strings.Contains(body, secret) {
+				t.Errorf("%v publishes %q", p["event_type"], secret)
+			}
+		}
+		if p["has_content"] != false || p["content"] != nil || p["incoming_message"] != nil || p["outgoing_message"] != nil {
+			t.Errorf("%v carries content: %s", p["event_type"], body)
+		}
+		if p["event_type"] == "session_start" && p["capture_prompts"] != false {
+			t.Errorf("session_start of %v says capture_prompts=%v", p["agent_name"], p["capture_prompts"])
+		}
+	}
+}
+
+// A trace staged with content and assembled after a restart with content
+// off is published without any of it: every session says capture is off,
+// and the events, ids and order included, are otherwise the ones an
+// assembler that keeps content publishes. The trace's content rows go.
+func TestContentOffPublishesNoStagedContent(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		e := newEnv(t, db)
+		key := e.key()
+		message := func(text string) string {
+			return `[{"role":"user","parts":[{"type":"text","content":"` + text + `"}]}]`
+		}
+		fail := func(r otlpstage.Record) otlpstage.Record {
+			r.Status = 2
+			return r
+		}
+		records := []otlpstage.Record{
+			e.span(1, 0, "pydantic-ai", "invoke_agent", "a", 10*time.Second, 9*time.Second, nil),
+			withContent(e.span(2, 1, "pydantic-ai", "chat", "a", 9*time.Second, time.Second,
+				map[string]any{"gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 2}),
+				`{"gen_ai.input.messages":`+message("secret prompt")+`,"gen_ai.output.messages":`+message("secret reply")+`}`),
+			withContent(e.span(3, 1, "pydantic-ai", "execute_tool", "a", 8*time.Second, 6*time.Second, map[string]any{"gen_ai.tool.name": "ask"}),
+				`{"gen_ai.tool.call.arguments":{"q":"secret argument"},"gen_ai.tool.call.result":"secret result"}`),
+			withContent(fail(e.span(4, 3, "pydantic-ai", "invoke_agent", "b", 7*time.Second, 5*time.Second, map[string]any{"error.type": "ValueError"})),
+				`{"gen_ai.input.messages":`+message("secret question")+`,"final_result":"secret answer","error.message":"secret agent failure"}`),
+			withContent(fail(e.span(5, 4, "pydantic-ai", "execute_tool", "b", 3*time.Second, time.Second, map[string]any{"gen_ai.tool.name": "x", "error.type": "ValueError"})),
+				`{"error.message":"secret tool failure"}`),
+		}
+		secrets := []string{"secret prompt", "secret reply", "secret argument", "secret result", "secret question",
+			"secret answer", "secret agent failure", "secret tool failure"}
+
+		e.stage(key, "pydantic_ai", records...)
+		e.clock.Advance(otlpstage.RootGrace)
+		if out := e.tickOne(); !out.Marked {
+			t.Fatalf("outcome = %+v", out)
+		}
+		with := e.bus.snapshot()
+		for _, secret := range secrets {
+			if !strings.Contains(fmtJSON(payloads(with)), secret) {
+				t.Fatalf("the assembly that keeps content does not publish %q, so the test looks for nothing", secret)
+			}
+		}
+
+		// The same trace again, left staged by the process that kept
+		// content and taken by the one that does not.
+		if _, err := db.ExecContext(context.Background(), `DELETE FROM otlp_traces WHERE token_key = $1`, e.token); err != nil {
+			t.Fatal(err)
+		}
+		e.bus.reset()
+		e.clock.Advance(-otlpstage.RootGrace)
+		e.stage(key, "pydantic_ai", records...)
+		if n := e.contentRows(key); n != 4 || !e.load(key).Capture {
+			t.Fatalf("%d content rows staged, want 4 on a trace with capture on", n)
+		}
+		e.clock.Advance(otlpstage.RootGrace)
+		e.asm = e.contentOffAssembler()
+		if out := e.tickOne(); !out.Marked || out.Refused != 0 {
+			t.Fatalf("outcome = %+v", out)
+		}
+		without := e.bus.snapshot()
+		withoutContent(t, without, secrets...)
+		if len(without) != len(with) {
+			t.Fatalf("%d events without content, %d with", len(without), len(with))
+		}
+		for i := range with {
+			for _, k := range []string{"id", "event_type", "session_id", "timestamp"} {
+				if with[i].payload[k] != without[i].payload[k] {
+					t.Errorf("event %d: %s %v, want %v", i, k, without[i].payload[k], with[i].payload[k])
+				}
+			}
+			if without[i].payload["tool_name"] == "x" {
+				if msg := without[i].payload["error"].(map[string]any)["message"]; msg != genai.RedactedMessage {
+					t.Errorf("tool error message = %v", msg)
+				}
+			}
+		}
+		if n := e.contentRows(key); n != 0 {
+			t.Errorf("%d content rows left after the mark", n)
+		}
+	})
+}
+
+// A record staged with content for a trace assembled before the restart
+// is published in a re-attaching start that says capture is off, without
+// its content.
+func TestContentOffLateRecord(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		e := newEnv(t, db)
+		key := e.key()
+		e.agentRun(key)
+		e.clock.Advance(otlpstage.RootGrace)
+		if out := e.tickOne(); !out.Marked {
+			t.Fatalf("first assembly: %+v", out)
+		}
+		if start := e.bus.snapshot()[0].payload; start["capture_prompts"] != true {
+			t.Fatalf("the first assembly's start says capture_prompts=%v", start["capture_prompts"])
+		}
+		e.bus.reset()
+
+		e.stage(key, "pydantic_ai", withContent(
+			e.span(5, 1, "pydantic-ai", "execute_tool", "a", 5*time.Second, time.Second, map[string]any{"gen_ai.tool.name": "late"}),
+			`{"gen_ai.tool.call.arguments":{"q":"secret argument"}}`))
+		if n := e.contentRows(key); n != 1 {
+			t.Fatalf("%d content rows staged, want 1", n)
+		}
+		e.clock.Advance(otlpstage.RootGrace)
+		e.asm = e.contentOffAssembler()
+		if out := e.tickOne(); !out.Marked {
+			t.Fatalf("late assembly: %+v", out)
+		}
+		evs := e.bus.snapshot()
+		if got := strings.Join(types(evs), ","); got != "session_start,tool_call,session_end" {
+			t.Fatalf("late assembly published %s", got)
+		}
+		withoutContent(t, evs, "secret argument")
+		if n := e.contentRows(key); n != 0 {
+			t.Errorf("%d content rows left after the mark", n)
+		}
+	})
+}
+
+func payloads(evs []published) []map[string]any {
+	out := make([]map[string]any, len(evs))
+	for i, ev := range evs {
+		out[i] = ev.payload
+	}
+	return out
 }
 
 func fmtJSON(v any) string {

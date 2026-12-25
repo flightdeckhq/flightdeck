@@ -56,7 +56,11 @@ All notable changes to Flightdeck are documented here.
   or a launchd agent (`~/Library/LaunchAgents/com.flightdeck-hq.flightdeck.plist`,
   its log in the data dir) that runs this `flightdeck` with the flags
   given to `install` (`--port`, `--public`, `--data-dir`, …), waits for
-  it to answer and prints the dashboard's address. Running it again
+  it to answer and prints the dashboard's address. The wait is 90
+  seconds, longer for a large database, whose first start after an
+  upgrade copies it, and 300 seconds on Postgres. The log on macOS stays
+  small: above 10 MiB the server moves it to `flightdeck.log.1`, over
+  the one before. Running it again
   applies new flags or a new binary; `flightdeck service status` shows
   whether it runs and answers, `restart` restarts it, and `remove`
   removes it and leaves the data. A `flightdeck` started while the
@@ -209,16 +213,27 @@ All notable changes to Flightdeck are documented here.
   interactions mode, `use_interactions_api`), on `LiteLlm` and on ADK's
   Anthropic models. Call `patch()` before building runners and before
   the first `LiteLlm` call.
+- `flightdeck connect claude-code` says so when the shell finds no
+  Node.js, or one older than 22, which the plugin's hooks run on: a line
+  with the plan and after the closing line. It connects all the same.
+
+### Changed
+
+- The Docker image's health check gives a start 300 seconds before a
+  failed check counts, up from 60: the first start after an upgrade
+  copies a SQLite database before it migrates it, which a large one on a
+  slow disk does not finish in a minute.
 - **Claude Code sessions show interrupted turns and who stopped them,
   shell commands run by skills, and directories added.** An interrupt is
   a `turn_ended` signal with `outcome=interrupted`; the cut-off call is
   sent with it instead of at the next hook, and a tool call that was
   stopped while it ran, which was not recorded before, is a failed tool
   call marked interrupted. A shell command embedded in a skill or command
-  file is a `skill_command_requested` signal, its text only while tool
-  inputs are captured, and a directory that joins the ones Claude may work
+  file is a `skill_command_requested` signal, its text stored only while
+  tool inputs and prompts are both captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
-  or later, skill commands 2.1.332.
+  or later, the tool call an interrupt stopped 2.1.339, skill commands
+  2.1.332.
 
 ### Changed
 
@@ -289,7 +304,7 @@ All notable changes to Flightdeck are documented here.
 - **Going back to v0.11.0 or older after this upgrade takes a restore.**
   The first start of this release migrates the database, and v0.11.0 does
   not start on it after that: it stops with golang-migrate's `no
-  migration found for version 38`, and it has no `flightdeck restore`. On
+  migration found for version …`, and it has no `flightdeck restore`. On
   SQLite, stop Flightdeck and run `flightdeck restore` on the copy in
   `backups/before-<release>-<time>.db` with this release, then install
   v0.11.0; or, with v0.11.0 already installed, stop Flightdeck (a service
@@ -298,6 +313,12 @@ All notable changes to Flightdeck are documented here.
   `flightdeck.db-wal` or `flightdeck.db-shm` of the newer database left
   beside it. On Postgres, load a dump taken before the upgrade.
   `guides/self-hosting.md` has the steps.
+- Each stored event now records whether it holds captured content
+  anywhere: in `event_content`, or in its payload, where a small
+  sub-agent message, an MCP resource's body, an error's text and a
+  permission prompt's tool input are kept (`events.holds_content`,
+  migrations 000039 and 000040). It is what removing old content will go
+  by; this change removes nothing.
 - **The Prompts tab's two views are named for what they show:
   Rendered and JSON.** Each box's toggle read "Pretty | Raw", and the
   tab called Raw was the one that showed indented, highlighted JSON. The
@@ -309,6 +330,58 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A run with capture off stores no tool input from permission
+  prompts.** With `FLIGHTDECK_CAPTURE_PROMPTS=false` the Claude Code
+  plugin still sent the command, file path or search text of a tool call
+  that asked for permission or was refused, and Flightdeck stored it with
+  the signal. The workers now drop it, as they already did for tool
+  calls: capture off wins over `FLIGHTDECK_CAPTURE_TOOL_INPUTS`. Signals
+  stored before the upgrade keep what they hold.
+- **The most specific token policy applies.** Once the workers had read
+  an organization-wide policy, they applied it for up to five minutes to
+  sessions whose flavor, or which themselves, had a policy of their own,
+  so an agent could be stopped below its budget or run past it. Each
+  session now gets its own policy, then its flavor's, then the
+  organization's. A policy created for a running agent takes effect
+  within 30 seconds, an edited or deleted one within five minutes.
+- **A slow dashboard request has the documented 30 seconds.** The
+  `flightdeck` binary cut every request to `/api` after 15 seconds and
+  answered 503 with an empty body, which is what the Fleet and Analytics
+  pages of a very large database ran into. A request now gets 30
+  seconds, and one that takes longer the documented
+  `{"error":"request timeout"}`.
+- **A Postgres URL with `options=-c%20...` works.** The binary rewrote
+  the URL with `+` for each space, which Postgres refused
+  (`unrecognized configuration parameter "+work_mem"`), and never
+  started. The URL is now used as written, and a `jit` or `lock_timeout`
+  set inside `options` is kept.
+- **Flightdeck connects through PgBouncer with no special settings
+  there.** Its own two settings, `jit` and `lock_timeout`, are set once
+  connected instead of being sent at startup, which PgBouncer refuses
+  (`unsupported startup parameter: jit`). guides/self-hosting.md says
+  what a pooler does need: session mode and a pool of 80 per instance.
+- **"Try it out" in the Swagger UI calls the server that shows the
+  page.** Both specifications named ports of the old separate services
+  (`localhost:8081`, `localhost:8080`), and neither said how to send the
+  token, which the Authorize button now takes. `GET /v1/stream`
+  documents its 400 and 426 answers.
+- **A coding agent's first event right after a start no longer waits for
+  the price list.** The first start after an install or an upgrade
+  writes the built-in prices into the database, and on SQLite every
+  event that arrived meanwhile waited for it. The write took about 0.4 s
+  on a fast machine and could outlast the Claude Code plugin's two
+  seconds on a slow or busy one; it now takes about a tenth of that.
+- **A compaction's tokens count in a Claude Code session.** The model call
+  that writes a compaction's summary is in no transcript, so the plugin
+  missed it: about 20,000 tokens for a short session, more for a long
+  one. It is now a `post_call` on the session, or on the sub-agent that
+  was compacted, with its model, tokens and cache split, and
+  `provider_metadata.query_source` set to `compact`. An interrupted
+  compaction is still not counted: Claude Code records no usage for it.
+- **The Claude Code plugin leaves no stray folder on Windows.** The first
+  MCP server a user approved made a folder in `~/.claude/flightdeck` named
+  like the approvals file without its last letter. One that is there
+  already is empty and can be deleted.
 - A run no longer shows "Shutdown in progress" because a stop is still
   pending for another run of the same flavor: `has_pending_directive` on
   `GET /v1/sessions/{id}` now counts only stops that will reach that
@@ -342,6 +415,24 @@ All notable changes to Flightdeck are documented here.
   Prompts →", dropped focus to the page behind the drawer. Focus now goes
   to the call's "← Back to event list" button, so Enter returns to the
   call's row and Tab goes on into the call.
+- **On Fleet, a second event circle of the same run opens its event.**
+  After "← Back to run" from one event, clicking another circle of that
+  run showed the run's Timeline instead of the event.
+- **A run's Stop Agent state stays with that run.** After switching runs
+  in the drawer, the next run showed the previous one's "Shutdown
+  pending" or its failed stop's message, and a confirm dialog left open
+  while browser Back switched runs would have stopped the other run. The
+  next run now starts with its own button, and the dialog closes with the
+  run it was opened for.
+- **A run that ended while its drawer was closed no longer opens as
+  active with a Stop Agent button.** The drawer showed the run as it had
+  last read it. It now reads the run again each time it opens it, and
+  shows the state and the button only once that answer is in.
+- **More of the run drawer keeps keyboard focus.** "Open full detail →",
+  its "← Back to run" and switching runs from inside the drawer dropped
+  focus to the page behind it. Focus now goes to "← Back to run", back to
+  the control that opened the event (with the Timeline where it was
+  left), and to the next run's panel.
 - **litellm streams on OpenAI are metered with the provider's counts on
   litellm 1.113.** That release sends the chat requests of its OpenAI
   route (OpenAI and the OpenAI-compatible providers it serves with the
@@ -360,6 +451,43 @@ All notable changes to Flightdeck are documented here.
   to have that for every cancellation: after a plain `async for`, one that
   `asyncio.timeout` made while the application was handling an event can
   no longer be seen when the stream closes, and the agents end normally.
+- **The agents of an `AgentTool` end with the Google ADK live run around
+  them.** When an application stopped reading a `run_live` stream while an
+  agent called as a tool was running, that agent was reported as failed
+  with `CancelledError`. It now ends as the live run's own agents do:
+  normally when the application chose to stop, in error when its task was
+  cancelled.
+- **The sensor warns when a Google ADK run would be counted twice.** When
+  ADK's OpenTelemetry spans also go to the sensor's own Flightdeck server,
+  the first run logs one warning that names
+  [#279](https://github.com/flightdeckhq/flightdeck/issues/279), as the
+  OpenAI Agents SDK wrap already did. For both, `127.0.0.1` and
+  `localhost` are now the same host.
+- **A litellm stream closed early is reported when it closes.** litellm
+  1.113's streams have `close()` and a `with` block, and the chat stream
+  has had `aclose()` in every release; a call left that way was reported
+  only at the application's next model call, or when its session ended.
+- **A block by `init(mcp_block_on_uncertainty=True)` reaches the
+  server.** When no MCP policy could be fetched the sensor blocked the
+  call as asked, but its `policy_mcp_block` event carried an empty
+  `policy_id`, so ingestion refused it with a 400 and the block showed
+  nowhere. It now carries `policy_id="local"`, as the sensor's own token
+  limit does, and a reason that names the init argument instead of an
+  allow list.
+- **A copy of a litellm stream reports the request it sends.** A Gemini
+  stream sends its request when it is first read, so a `copy.copy` of an
+  unread one sends a second, which no event reported and no policy
+  checked. The copy is now a call of its own. A copied `text_completion`
+  stream made before `init()` no longer reports its one request twice.
+- **Provider errors litellm raises in place of the provider's own are
+  classified as what the provider answered.** A Gemini stream refused at
+  its first read (429, 500, 503) was filed as `other`, and a 404 from
+  Hugging Face, or from Azure, Ollama or Voyage on older litellm releases,
+  as a retryable `api_error`; they are now `rate_limit`, `api_error`,
+  `overloaded` and `not_found`.
+- **A LlamaIndex step that starts as its run ends leaves nothing behind.**
+  It could open a child session that nothing ended, or keep its scope on
+  the worker thread it ran on.
 - On Windows without Git Bash, the Claude Code plugin no longer blocks
   every built-in tool call. Claude Code runs hooks in PowerShell on such a
   machine, where the enforcement gate's command was a syntax error, and a
@@ -798,6 +926,19 @@ All notable changes to Flightdeck are documented here.
   listed both. The workers now drop the tag from a Claude id; the id as
   sent stays in the event's requested model. Rows stored before the
   upgrade keep the tag.
+
+- **A Claude Code sub-agent that is resumed or interrupted is reported as
+  it ran.** One that had handed its report back, was resumed and then
+  answered in plain text sent the old report again. The message a
+  sub-agent was resumed with was missing from its new start, and one
+  resumed after a `claude --resume` showed the prompt it was first given
+  instead: Claude Code writes the message a moment after the hook runs, so
+  the plugin now waits for it, at most a second. The `SubagentHandback`
+  call was listed after the end of the sub-agent's session and now comes
+  before it, as does any other tool event sent late. A sub-agent cut off by
+  an interrupt, or stopped with `TaskStop`, stayed active until it went
+  stale, because Claude Code reports no stop for it; the plugin now ends
+  its session, with `end_reason` `interrupted`.
 
 ## v0.11.0 — 2026-11-15
 

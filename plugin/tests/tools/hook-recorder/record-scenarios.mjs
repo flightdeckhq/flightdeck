@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Records the plugin's contract fixtures from a real Claude Code: runs a
 // few scenarios with only the hook-recorder plugin loaded, then writes,
-// with machine paths scrubbed,
+// reduced to what contract.mjs lists and with machine paths scrubbed,
 //
 //   plugin/tests/fixtures/claude-code-<version>/hooks.jsonl
 //   plugin/tests/fixtures/claude-code-<version>/timings.jsonl
@@ -11,6 +11,9 @@
 // Each scenario makes real model calls, so run it by hand when Claude Code
 // changes, never in CI, and only through claude-sandbox.sh (it refuses
 // otherwise); README.md in tests/tools has the command.
+//
+// Nothing else of a session is written to the repository. README.md says
+// where the raw recording is during a run, and what deletes it.
 //
 // FD_RECORD_PYTHON names a Python with the `mcp` package for the MCP
 // scenario, by absolute path (default: python3). FD_RECORD_ONLY, a scenario
@@ -31,7 +34,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { requireSandbox, startClaude } from "../claude-stream.mjs";
-import { fixtureTranscript, identityLeaks, scrubber } from "./fixture.mjs";
+import { PROMPTS, SCENARIO_NAMES } from "./contract.mjs";
+import { identityLeaks, reduceFile, scrubber } from "./fixture.mjs";
 import { watchedTranscript } from "./transcript-lines.mjs";
 
 const RECORDER = dirname(fileURLToPath(import.meta.url));
@@ -51,6 +55,9 @@ const BASH_TIMEOUT_MS = "2000";
 // stream is under way, far less than the answer asked for.
 const INTERRUPT_AFTER_CHARS = 400;
 const OTHER_REPO = "other-repo";
+// Makes Claude Code compact a sub-agent after the two long outputs of its
+// scenario. The main conversation, near the same limit, is compacted too.
+const EARLY_COMPACTION = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "100000", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "24" };
 // A one-pixel PNG.
 const PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -76,7 +83,7 @@ async function interruptThenPrompt(claude, recorded) {
   await claude.request({ subtype: "interrupt" });
   await claude.next(isResult, "the end of the interrupted turn");
   await claude.when(() => recorded.timings().length > 0, "the recorded timing of the interrupt");
-  await turn(claude, "Reply with the one word: resumed.");
+  await turn(claude, PROMPTS.afterInterrupt);
 }
 
 // A scenario with a ``prompt`` is one `claude -p <prompt>`; one with
@@ -84,13 +91,12 @@ async function interruptThenPrompt(claude, recorded) {
 const SCENARIOS = [
   {
     name: "bash failure and success",
-    prompt:
-      "Run `ls /fd-probe-does-not-exist` with the Bash tool (it fails), then run `echo recorded` with Bash. Reply with one word.",
+    prompt: PROMPTS.bash,
     args: ["--allowedTools", "Bash(ls:*)", "Bash(echo:*)"],
   },
   {
     name: "MCP tool call",
-    prompt: "Call the echo tool of the flightdeck-mcp-reference MCP server with the text hi. Reply with one word.",
+    prompt: PROMPTS.mcp,
     args: ["--mcp-config", "mcp.json", "--allowedTools", "mcp__flightdeck-mcp-reference__echo"],
     setup: (project) =>
       writeFileSync(
@@ -108,14 +114,13 @@ const SCENARIOS = [
   },
   {
     name: "sub-agent",
-    prompt:
-      "Use the Agent tool to start a general-purpose sub-agent whose only job is to run `echo from-child` with the Bash tool and report the output. Then reply with one word.",
+    prompt: PROMPTS.subagent,
     args: ["--allowedTools", "Agent", "Bash(echo:*)"],
   },
   {
     // The embedded command runs before the model sees the prompt.
     name: "slash command",
-    prompt: "/fdprobe",
+    prompt: PROMPTS.slashCommand,
     args: ["--allowedTools", "Bash(echo:*)"],
     setup: (project) => {
       mkdirSync(join(project, ".claude", "commands"), { recursive: true });
@@ -129,7 +134,7 @@ const SCENARIOS = [
     name: "interrupted command",
     args: ["--allowedTools", "Bash"],
     drive: async (claude, recorded) => {
-      claude.send("Run exactly `touch started && sleep 30` with the Bash tool, in the foreground. Then reply with one word.");
+      claude.send(PROMPTS.interruptedCommand);
       await claude.when(() => existsSync(join(recorded.project, "started")), "the command to start");
       await interruptThenPrompt(claude, recorded);
     },
@@ -138,7 +143,7 @@ const SCENARIOS = [
     name: "interrupted answer",
     args: ["--include-partial-messages"],
     drive: async (claude, recorded) => {
-      claude.send("Without using a tool, write a story of 2000 words about a lighthouse.");
+      claude.send(PROMPTS.interruptedAnswer);
       let written = 0;
       await claude.next((message) => {
         const delta = message.type === "stream_event" ? message.event?.delta : null;
@@ -150,7 +155,7 @@ const SCENARIOS = [
   },
   {
     name: "background move",
-    prompt: "Run exactly `sleep 10 && echo late` with the Bash tool, in the foreground. Then reply with one word.",
+    prompt: PROMPTS.background,
     args: ["--allowedTools", "Bash"],
     env: { BASH_DEFAULT_TIMEOUT_MS: BASH_TIMEOUT_MS },
   },
@@ -159,39 +164,67 @@ const SCENARIOS = [
     // The control request takes only a directory inside the project.
     setup: (project) => mkdirSync(join(project, OTHER_REPO)),
     drive: async (claude, recorded) => {
-      await turn(claude, "Reply with one word.");
+      await turn(claude, PROMPTS.oneWord);
       await claude.request({ subtype: "register_repo_root", directory: join(recorded.project, OTHER_REPO) });
-      await turn(claude, "Reply with another word.");
+      await turn(claude, PROMPTS.anotherWord);
     },
   },
   {
     name: "attachment",
     drive: (claude) =>
       turn(claude, [
-        { type: "text", text: "Reply with the one word: seen." },
+        { type: "text", text: PROMPTS.attachment },
         { type: "image", source: { type: "base64", media_type: "image/png", data: PIXEL } },
       ]),
   },
   {
     name: "tagged model",
     model: TAGGED_MODEL,
-    prompt: "Run `echo tagged` with the Bash tool, then reply with one word.",
+    prompt: PROMPTS.tagged,
     args: ["--allowedTools", "Bash(echo:*)"],
   },
   {
     // Claude Code gives a sub-agent the SubagentHandback tool in auto mode.
     name: "hand-back",
-    prompt:
-      "Use the Agent tool to start a general-purpose sub-agent whose only job is to run `echo from-child` with the Bash tool and report the output. Then reply with one word.",
+    prompt: PROMPTS.subagent,
     args: ["--permission-mode", "auto"],
   },
   {
     name: "compaction",
     args: ["--allowedTools", "Bash(echo:*)"],
     drive: async (claude) => {
-      await turn(claude, "Run `echo before-compaction` with the Bash tool, then reply with one word.");
-      await turn(claude, "/compact");
-      await turn(claude, "Run `echo after-compaction` with the Bash tool, then reply with one word.");
+      await turn(claude, PROMPTS.beforeCompaction);
+      await turn(claude, PROMPTS.compact);
+      await turn(claude, PROMPTS.afterCompaction);
+    },
+  },
+  {
+    // Claude Code records the call in the same file as the session's own.
+    name: "sub-agent compaction",
+    prompt: PROMPTS.subagentCompaction,
+    args: ["--allowedTools", "Agent", "Bash(seq:*)", "Bash(echo:*)"],
+    env: EARLY_COMPACTION,
+  },
+  {
+    // Outside auto mode Claude Code does not demand a hand-back, so the
+    // resumed sub-agent, which handed back before, ends in plain text.
+    name: "resumed after a hand-back",
+    args: ["--permission-mode", "auto"],
+    drive: async (claude, recorded) => {
+      await turn(claude, PROMPTS.foregroundSubagent);
+      await claude.when(() => recorded.timings().length > 0, "the recorded timing of the first stop");
+      await claude.request({ subtype: "set_permission_mode", mode: "acceptEdits" });
+      await turn(claude, PROMPTS.resumeSubagent);
+      await claude.when(() => recorded.timings().length > 1, "the recorded timing of the second stop");
+    },
+  },
+  {
+    name: "interrupted sub-agent",
+    args: ["--allowedTools", "Agent", "Bash"],
+    drive: async (claude, recorded) => {
+      claude.send(PROMPTS.interruptedSubagent);
+      await claude.when(() => existsSync(join(recorded.project, "started")), "the sub-agent's command to start");
+      await interruptThenPrompt(claude, recorded);
     },
   },
 ];
@@ -223,10 +256,11 @@ function claudeVersion() {
 const jsonLines = (path) => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : []);
 
 async function runScenario(scenario, project, recordFile) {
-  const env = { ...process.env, ...scenario.env, FD_HOOK_RECORD: recordFile };
+  const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.startsWith("FLIGHTDECK_") || key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE_")) delete env[key];
   }
+  Object.assign(env, scenario.env, { FD_HOOK_RECORD: recordFile });
   const args = [
     ...["--model", scenario.model ?? MODEL, "--plugin-dir", RECORDER, "--setting-sources", "project"],
     ...(scenario.args ?? []),
@@ -262,9 +296,11 @@ async function watchersDone(recordFile) {
   }
 }
 
-/** Runs one scenario; adds its scrubbed files to ``files`` (path to text). */
+/** Runs one scenario; adds its reduced files to ``files`` (path to text). */
 async function recordScenario(scenario, files) {
-  // The raw records are not scrubbed; this directory goes at the end.
+  // The raw hook payloads and timings; deleted below. The raw transcripts are
+  // in the sandbox's CLAUDE_CONFIG_DIR, which claude-sandbox.sh deletes when
+  // the whole run ends, or names when it has to leave it.
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "fd-record-")));
   try {
     const project = join(scratch, "project");
@@ -282,8 +318,9 @@ async function recordScenario(scenario, files) {
       repo: REPO,
       home: realpathSync(homedir()),
     });
-    const add = (path, text) => files.set(path, (files.get(path) ?? "") + text);
-    const named = (line) => scrub(JSON.stringify({ scenario: scenario.name, ...JSON.parse(line) })) + "\n";
+    // The only way into ``files``: what was recorded is reduced first.
+    const add = (path, text) => files.set(path, (files.get(path) ?? "") + reduceFile(path, text, scrub));
+    const named = (line) => JSON.stringify({ scenario: scenario.name, ...JSON.parse(line) });
     const hooks = jsonLines(recordFile);
     const transcripts = new Set();
     for (const line of hooks) {
@@ -295,7 +332,7 @@ async function recordScenario(scenario, files) {
     for (const path of transcripts) {
       if (!existsSync(path)) continue;
       const session = path.split("/").pop().replace(/\.jsonl$/, "");
-      add(`transcripts/${session}.jsonl`, fixtureTranscript(readFileSync(path, "utf8"), scrub));
+      add(`transcripts/${session}.jsonl`, readFileSync(path, "utf8"));
       // Sub-agent transcripts sit beside the parent's, in <session>/subagents.
       const subagents = join(dirname(path), session, "subagents");
       if (!existsSync(subagents)) continue;
@@ -304,11 +341,7 @@ async function recordScenario(scenario, files) {
         const file = join(entry.parentPath, entry.name);
         const name = relative(subagents, file);
         if (!TRANSCRIPT_FILE.test(name) && !name.endsWith(".meta.json")) continue;
-        const text = readFileSync(file, "utf8");
-        add(
-          `transcripts/${session}/subagents/${name}`,
-          TRANSCRIPT_FILE.test(name) ? fixtureTranscript(text, scrub) : scrub(text),
-        );
+        add(`transcripts/${session}/subagents/${name}`, readFileSync(file, "utf8"));
       }
     }
     console.log(`recorded: ${scenario.name} (${hooks.length} hooks)`);
@@ -324,6 +357,8 @@ async function main() {
   const only = process.env.FD_RECORD_ONLY;
   const scenarios = SCENARIOS.filter((scenario) => !only || scenario.name === only);
   if (scenarios.length === 0) throw new Error(`no scenario is named "${only}"`);
+  const unlisted = scenarios.find(({ name }) => !SCENARIO_NAMES.includes(name));
+  if (unlisted) throw new Error(`contract.mjs does not list the scenario "${unlisted.name}"`);
   const version = claudeVersion();
   const files = new Map();
   for (const scenario of scenarios) await recordScenario(scenario, files);

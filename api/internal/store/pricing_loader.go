@@ -480,11 +480,21 @@ func retryUntilDone(ctx context.Context, sync func(context.Context) error, initi
 	}
 }
 
-// pricingInsertBatch is how many model_pricing rows one INSERT carries:
-// 19 columns a row keeps 500 rows under both engines' bound-parameter
-// limits (65535 on Postgres, 32766 on SQLite) with room to spare, and
-// the few-thousand-row table lands in a handful of statements.
-const pricingInsertBatch = 500
+// pricingInsertBatch is how many model_pricing rows one INSERT carries.
+// The rebuild holds SQLite's only writer while the server already takes
+// events, so a slow one makes an event POST wait, and the Claude Code
+// plugin gives up on a POST after two seconds. SQLite looks every $N
+// parameter up in a list of the statement's parameters, so a statement's
+// time grows with the square of their number: the shipped list of about
+// 900 rows took 435 ms at 500 rows an INSERT (2.8 s under the race
+// detector), 47 ms at 25 (0.26 s) and 36 ms at 10, the fastest
+// (measured). 25 is close to that and keeps the rebuild at about 36
+// round trips on Postgres, where a batch's size does not matter.
+// Positional "?" parameters have no such cost, and the OTLP staging
+// store's large inserts use them on SQLite (sqliteValuesList in
+// ingestion/internal/otlpstage/queries_sqlite.go). Small batches are used
+// here because this one statement, with its $N, serves both databases.
+const pricingInsertBatch = 25
 
 // pricingColumns are the model_pricing columns SyncPricingTable writes,
 // in the order pricingValues renders them.

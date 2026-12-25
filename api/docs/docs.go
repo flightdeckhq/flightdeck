@@ -2590,6 +2590,10 @@ const docTemplate = `{
         "/v1/stream": {
             "get": {
                 "description": "WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR ` + "`" + `?token=` + "`" + ` query parameter (browsers cannot set headers on the WS upgrade).",
+                "produces": [
+                    "application/json",
+                    "text/plain"
+                ],
                 "tags": [
                     "stream"
                 ],
@@ -2604,15 +2608,27 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "101": {
-                        "description": "Switching Protocols",
+                        "description": "Switching Protocols: the connection is a WebSocket",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Not a WebSocket handshake: no Connection: Upgrade header, a Sec-WebSocket-Version other than 13, or no valid Sec-WebSocket-Key (text)",
                         "schema": {
                             "type": "string"
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "No token, or not a valid one",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "426": {
+                        "description": "Connection: Upgrade without Upgrade: websocket (text)",
+                        "schema": {
+                            "type": "string"
                         }
                     },
                     "500": {
@@ -4155,14 +4171,27 @@ const docTemplate = `{
                 }
             }
         }
-    }
+    },
+    "securityDefinitions": {
+        "BearerAuth": {
+            "description": "An access token, sent as \"Bearer \u003ctoken\u003e\": type the word Bearer, a space and the token.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
+        }
+    },
+    "security": [
+        {
+            "BearerAuth": []
+        }
+    ]
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
 	Version:          "0.11.0",
-	Host:             "localhost:8081",
-	BasePath:         "/",
+	Host:             "",
+	BasePath:         "/api",
 	Schemes:          []string{},
 	Title:            "Flightdeck Query API",
 	Description:      "Fleet visibility, session history, and control plane for AI agent fleets",

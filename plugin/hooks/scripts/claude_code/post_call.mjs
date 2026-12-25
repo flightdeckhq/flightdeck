@@ -92,11 +92,13 @@ function endpointOf(record) {
  * mode and platform, the model asked for (``model`` on a Claude Code
  * version that does not record it) and the one that answered
  * (``model``), the API request id and reasoning effort, and what the
- * turn's usage and stop reason report.
+ * turn's usage and stop reason report. A call Claude Code made for itself
+ * (compaction_calls.mjs) also names its ``query_source``.
  */
 export function turnTokenCostFields(turn, model, endpoint) {
   const providerMetadata = { platform: endpoint.platform };
   if (fitsDetailString(turn.requestId)) providerMetadata.request_id = turn.requestId;
+  if (turn.querySource) providerMetadata.query_source = turn.querySource;
   const fields = {
     provider: "anthropic",
     billing_mode: endpoint.billingMode,
@@ -105,7 +107,9 @@ export function turnTokenCostFields(turn, model, endpoint) {
   };
   const requested = turn.requestedModel || model;
   if (fitsDetailString(requested)) fields.model_requested = requested;
-  if (fitsDetailString(model)) fields.model_served = model;
+  // The record of a call Claude Code made for itself does not say which
+  // model answered.
+  if (!turn.querySource && fitsDetailString(model)) fields.model_served = model;
   if (endpoint.inferenceScope) fields.inference_scope = endpoint.inferenceScope;
   if (fitsDetailString(turn.stopReason)) fields.stop_reason = turn.stopReason;
   if (fitsDetailString(turn.effort)) fields.effort = turn.effort;
@@ -182,9 +186,10 @@ function buildContent(turn) {
 // ---------------------------------------------------------------------
 // Emit one post_call per un-emitted transcript turn.
 //
-// Called from Stop, StopFailure, PostToolUse, PostToolUseFailure,
-// SubagentStop and the SessionEnd worker. markEmittedTurn dedup (per
-// assistant message.id) keeps emission idempotent across them.
+// Called from Stop, StopFailure, Interrupt, PostToolUse,
+// PostToolUseFailure, PostCompact, SubagentStop and the SessionEnd worker.
+// markEmittedTurn dedup (per assistant message.id) keeps emission
+// idempotent across them.
 // PostToolUse flushes mid-turn so the dashboard shows LLM activity in
 // real time instead of waiting for the turn to end at Stop.
 //
@@ -254,7 +259,8 @@ export function refusedForGood(sent, timestamp, now = Date.now()) {
 
 /**
  * The event id of the ``post_call`` for one model call, derived from the
- * provider's message id. Every copy of the same call carries the same id
+ * provider's message id, or for a compaction's call from the uuid of the
+ * record of its outcome. Every copy of the same call carries the same id
  * (a hook that re-reads the transcript after a reboot cleared the sent
  * markers sends it again), and the worker stores an event id once, so a
  * call is counted once.
@@ -350,7 +356,8 @@ export async function flushPostCallTurns({
     }
     const tokens = tokensFromUsage(turn.usage);
     const latencyMs = computeLatencyMs(turn.userTurn, turn.lastTimestamp);
-    const hasContent = capturePrompts;
+    // Claude Code records no response for a call it made for itself.
+    const hasContent = capturePrompts && !turn.querySource;
     const content = hasContent ? buildContent(turn) : null;
     // Both sources are already synthetic-filtered (``readTurns``
     // skips synthetic records when assigning a group's model;
@@ -359,7 +366,7 @@ export async function flushPostCallTurns({
     // upstream change does not silently bypass the filter — the
     // upstream gates are the contract.
     const resolvedModel = turn.model || basePayload.model;
-    cacheSessionModel(sessionId, resolvedModel);
+    if (!turn.querySource) cacheSessionModel(sessionId, resolvedModel);
     const sent = await sendEvent(cfg.server, cfg.token, sessionId, {
       ...basePayload,
       id: postCallEventId(turn.messageId),

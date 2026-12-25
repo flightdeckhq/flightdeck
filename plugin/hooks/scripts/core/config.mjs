@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { log } from "./log.mjs";
+
 // Bounds on the free-text values the plugin copies from the hook payload
 // and the environment, measured in UTF-8 bytes because that is how
 // ingestion measures them (a value that fits in code units but not in
@@ -294,9 +296,9 @@ export function resolveConfig(env = process.env) {
   // The base URL, whichever form was configured (see serverBaseUrl).
   const server = serverBaseUrl(redacted);
   if (redacted !== rawServer && env.FLIGHTDECK_QUIET !== "1") {
-    process.stderr.write(
+    log(
       "[flightdeck] WARN: the server URL carries credentials; " +
-        "they are ignored. Authenticate with the token option or FLIGHTDECK_TOKEN.\n",
+        "they are ignored. Authenticate with the token option or FLIGHTDECK_TOKEN.",
     );
   }
   const explicitToken = firstSet(env.FLIGHTDECK_TOKEN, env.CLAUDE_PLUGIN_OPTION_TOKEN);
@@ -312,11 +314,11 @@ export function resolveConfig(env = process.env) {
   // intentionally exercise the default-token path (zero-config)
   // don't pollute their captured stderr assertions.
   if (!explicitToken && env.FLIGHTDECK_QUIET !== "1") {
-    process.stderr.write(
+    log(
       "[flightdeck] WARN: using default token 'tok_dev'. " +
         "Set the plugin's token option (/plugin, flightdeck, Configure options) " +
         "or FLIGHTDECK_TOKEN=<your-token> for production. " +
-        "Suppress this warning with FLIGHTDECK_QUIET=1.\n",
+        "Suppress this warning with FLIGHTDECK_QUIET=1.",
     );
   }
   return {

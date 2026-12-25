@@ -43,6 +43,7 @@ var awkward = Config{
 	DatabaseURLFile: "/home/ada/.secrets/fd url",
 	AllowedHosts:    []string{"fd.internal", ".example.com"},
 	Metrics:         true,
+	OTLPContentOff:  true,
 }
 
 func TestSystemdUnit_Golden(t *testing.T) {
@@ -168,6 +169,30 @@ func TestConfigArgv_SpellsTheListenAddressAsAPersonWould(t *testing.T) {
 	}
 }
 
+// The setting is on the command line only when it is off, so a file
+// written without it, by an earlier release or by hand, reads as the
+// default.
+func TestConfigArgv_CarriesOTLPContentOnlyWhenOff(t *testing.T) {
+	base := []string{"/b/flightdeck", "--port", "4100", "--data-dir", "/d"}
+	for _, off := range []bool{false, true} {
+		c := Config{Binary: "/b/flightdeck", Listen: "127.0.0.1:4100", DataDir: "/d", OTLPContentOff: off}
+		want := base
+		if off {
+			want = append(append([]string{}, base...), "--otlp-content", "off")
+		}
+		argv := c.Argv()
+		if !reflect.DeepEqual(argv, want) {
+			t.Errorf("off=%v: argv %q, want %q", off, argv, want)
+		}
+		if back, err := configOf(argv); err != nil || !reflect.DeepEqual(back, c) {
+			t.Errorf("off=%v: read back as %+v (%v)", off, back, err)
+		}
+	}
+	if c, err := configOf(append(append([]string{}, base...), "--otlp-content", "declared")); err != nil || c.OTLPContentOff {
+		t.Errorf("declared, written by hand, read as %+v (%v)", c, err)
+	}
+}
+
 func TestConfigOf_RefusesACommandLineItDidNotWrite(t *testing.T) {
 	for _, argv := range [][]string{
 		nil,
@@ -175,6 +200,7 @@ func TestConfigOf_RefusesACommandLineItDidNotWrite(t *testing.T) {
 		{"/b/flightdeck", "--port", "4100"},
 		{"/b/flightdeck", "--data-dir", "/d", "--domain", "x.example.com"},
 		{"/b/flightdeck", "--data-dir", "/d", "serve"},
+		{"/b/flightdeck", "--data-dir", "/d", "--otlp-content", "of"},
 	} {
 		if c, err := configOf(argv); err == nil {
 			t.Errorf("%q read as %+v", argv, c)

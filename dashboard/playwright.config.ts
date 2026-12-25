@@ -3,7 +3,7 @@ import {
   DISABLE_KEEPALIVE_WS_STORAGE_KEY,
   THEME_STORAGE_KEY,
 } from "./src/lib/constants";
-// The origin of the stack under test: http://localhost:4000 unless
+// The origin of the stack under test: this checkout's dev stack unless
 // FLIGHTDECK_TEST_BASE_URL names another (tests/e2e/_stack.ts).
 import { BASE_URL } from "./tests/e2e/_stack";
 

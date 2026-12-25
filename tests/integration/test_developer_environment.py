@@ -1,7 +1,8 @@
 """The suite reports only to the stack under test: ``conftest.py`` removes
 the ``FLIGHTDECK_*`` variables of the developer's shell, which would win
 over the server a test passes to the sensor, and keeps the
-``FLIGHTDECK_TEST_*`` ones that describe the stack."""
+``FLIGHTDECK_TEST_*`` and ``FLIGHTDECK_DEV_*`` ones that describe the
+stack."""
 
 from __future__ import annotations
 
@@ -23,7 +24,11 @@ print(json.dumps({k: v for k, v in os.environ.items() if k.startswith("FLIGHTDEC
 
 
 def test_only_the_settings_of_the_stack_under_test_survive() -> None:
-    settings = {k: v for k, v in os.environ.items() if k.startswith("FLIGHTDECK_TEST_")}
+    settings = {
+        k: v
+        for k, v in os.environ.items()
+        if k.startswith(("FLIGHTDECK_TEST_", "FLIGHTDECK_DEV_"))
+    }
     run = subprocess.run(
         [sys.executable, "-c", _CODE],
         cwd=_REPO_ROOT,

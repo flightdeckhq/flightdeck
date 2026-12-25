@@ -72,11 +72,24 @@ const restartDelaySecs = 5
 // a loaded machine.
 const managerTimeout = (stopTimeoutSecs + 15) * time.Second
 
-// readyTimeout is how long install and restart wait for the service to
+// readyTimeout is the least install and restart wait for the service to
 // answer. The binary waits up to 60 seconds for a database that does not
 // answer yet and then applies the migrations; ninety is the install
-// gate's bound for a first start.
+// gate's bound for a first start. readyAllowance adds to it.
 const readyTimeout = 90 * time.Second
+
+// databaseBytesPerSecond is the rate the wait allows for a start that
+// copies the SQLite database before it migrates it: a second more for
+// every 50 MB. The slowest copy measured of a 2.4 GB database ran at
+// 122 MB/s, so a disk less than half as fast still fits.
+const databaseBytesPerSecond = 50_000_000
+
+// databaseURLReadyTimeout is the wait for a service on a database URL
+// file, whose database this command does not open and so cannot size: the
+// Helm chart's allowance for a start. It is long because giving up stops
+// the server, and an interrupted CREATE INDEX CONCURRENTLY leaves a
+// schema that every later start refuses.
+const databaseURLReadyTimeout = 300 * time.Second
 
 // pollInterval is how often the wait asks the manager and the health
 // routes again.
@@ -152,7 +165,8 @@ type IO struct {
 	// says for an instance on listen; nil asks nothing.
 	AgentNotes func(ctx context.Context, listen string) []string
 	// ReadyTimeout and PollInterval bound and pace the wait for the
-	// service to answer.
+	// service to answer; a large database adds to the bound
+	// (readyAllowance).
 	ReadyTimeout time.Duration
 	PollInterval time.Duration
 }
@@ -272,6 +286,9 @@ type Config struct {
 	AllowedHosts []string
 	// Metrics starts the metrics listeners.
 	Metrics bool
+	// OTLPContentOff stores no content from OpenTelemetry sources
+	// (--otlp-content off).
+	OTLPContentOff bool
 }
 
 // Argv is the command line the service runs: the binary and its flags,
@@ -297,6 +314,12 @@ func (c Config) Argv() []string {
 	if c.Metrics {
 		argv = append(argv, "--metrics")
 	}
+	if c.OTLPContentOff {
+		// A flag, not a variable of the service's environment: an older
+		// binary refuses a flag it does not know, and would ignore the
+		// variable and store content.
+		argv = append(argv, "--otlp-content", cli.OTLPContentOff)
+	}
 	return argv
 }
 
@@ -316,13 +339,18 @@ func configOf(argv []string) (Config, error) {
 	urlFile := fs.String("database-url-file", "", "")
 	hosts := fs.String("allowed-hosts", "", "")
 	metrics := fs.Bool("metrics", false, "")
+	otlpContent := fs.String("otlp-content", cli.OTLPContentDeclared, "")
 	if err := fs.Parse(argv[1:]); err != nil {
 		return Config{}, fmt.Errorf("the service file's command line: %w", err)
 	}
 	if fs.NArg() > 0 {
 		return Config{}, fmt.Errorf("the service file's command line has an argument flightdeck takes no: %q", fs.Arg(0))
 	}
-	c := Config{Binary: argv[0], DataDir: *dataDir, DatabaseURLFile: *urlFile, Metrics: *metrics}
+	if err := cli.CheckOTLPContent(*otlpContent); err != nil {
+		return Config{}, fmt.Errorf("the service file's command line: %w", err)
+	}
+	c := Config{Binary: argv[0], DataDir: *dataDir, DatabaseURLFile: *urlFile, Metrics: *metrics,
+		OTLPContentOff: *otlpContent == cli.OTLPContentOff}
 	if *hosts != "" {
 		c.AllowedHosts = strings.Split(*hosts, ",")
 	}

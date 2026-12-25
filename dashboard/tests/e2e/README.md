@@ -113,6 +113,10 @@ the swimlane↔table parity assertion). The current journeys:
 | `T195-switching-runs-closes-the-open-call.spec.ts` | On agents of its own: a call opened from a sub-agent run's Prompts list, then the header pill to the parent run, shows the parent's own list with no call open (and going back finds the first run's list too); an event opened with "Open full detail →", then another run's badge in the Events table, shows that run's Timeline; on Fleet, an event opened from its swimlane circle, then "View entire run →" of another run's Live feed event, shows that run's Timeline |
 | `T196-opening-a-call-keeps-keyboard-focus-in-the-drawer.spec.ts` | On an agent of its own, one run with two `embeddings` calls: a call opened from the Prompts list with Enter, or with Space, takes keyboard focus to its "← Back to event list" button, Tab stays in the drawer, and the same key on the button returns to the call's row; the Timeline's "View Prompts →" takes focus there too; coming back to the Prompts tab with a call open leaves focus on the tab |
 | `T197-first-stream-open-loads-the-window-again.spec.ts` | On an agent of its own, with the live stream on but its socket held unopened by `page.routeWebSocket` and never connected to the server: a tool call stored after the Fleet page loaded has no circle until the stream opens, then gets one without a reload; the visit sends two window loads and one request each for the roster, the run list and the custom directives |
+| `T198-another-circle-of-the-same-run-opens-its-event.spec.ts` | On an agent of its own, one run with two tool calls 50 and 40 minutes old: on Fleet at 1h, a circle opens its event in the drawer; after "← Back to run", the run's other circle opens that event, and after Back again the same circle opens it once more |
+| `T199-a-run-s-stop-state-stays-with-its-run.spec.ts` | On an agent of its own, two active sensor runs, the stop request answered by the test: a refused stop's message, and the "Shutdown pending" of a run just stopped, do not show under the run opened next, which has its Stop Agent button; browser Back with the confirm dialog open closes it and leaves focus in the drawer |
+| `T200-the-run-drawer-keeps-keyboard-focus.spec.ts` | On agents of its own, a sub-agent run with twenty tool calls under a parent run: "Open full detail →" takes keyboard focus to "← Back to run", which returns it to the same control, in view; the header pill and the Sub-agents tab's link to the parent run take it to that run's panel, and Tab goes on inside it |
+| `T201-a-run-that-ended-while-its-drawer-was-closed-opens-as-closed.spec.ts` | On an agent of its own, a sensor run opened while active, its drawer closed, the run ended: opened again with the new read of the run held, the drawer shows its events but no state and no Stop Agent button, then `closed` |
 
 The `_fixtures.ts` helper exports shared fixture metadata (agent
 names, flavors, role timeline offsets) and locator helpers:
@@ -130,6 +134,9 @@ OpenAI chat, T181's Responses, T182's and T183's Gemini and T184-T187's
 Responses and refusal `post_call`s, posted with `postPrivatePostCall`,
 and T188's and T193's `embeddings` calls, posted with `postPrivateEmbeddings`,
 which returns the id of the call it stored, so a run can take several).
+`startPrivateAgent` with the fields `PRIVATE_SENSOR_RUN` starts sensor
+runs, which have the Stop Agent button (T199, T201); `runDrawerOf` is the
+run drawer's panel of one run.
 `createPrivateSubAgent` makes a sub-agent of one, `<parent>/<role>`,
 each of its runs started under a run of the parent (T176). The spec keeps
 the agent from `createPrivateAgent` before `startPrivateAgent` waits, so
@@ -147,19 +154,21 @@ source is newer than it. The suite does not run against the stack on
 SQLite (`make dev DB=sqlite`): the seeder backdates rows with Postgres
 SQL, and three files run `psql` in the stack's Postgres container.
 
-The specs take the stack from `_stack.ts`. On `http://localhost:4000`
-the Postgres container and the database come from `.dev/stack.env`,
-which `make dev` writes. A stack at another address names itself with
-`FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_POSTGRES_CONTAINER` and
-`FLIGHTDECK_TEST_DB`: `make test-e2e` sets them from the dev stack's
-state, so a second dev stack's run stays on that stack; before `npm
-run test:e2e` or `npx playwright test` against a second stack, run
+The specs take the stack from `_stack.ts`. By default that is the dev
+stack on `http://localhost:4000` (or on `FLIGHTDECK_DEV_PORT`), and only
+when this checkout started it; the Postgres container and the database
+then come from `.dev/stack.env`, which `make dev` writes. A stack at
+another address names itself with `FLIGHTDECK_TEST_BASE_URL`,
+`FLIGHTDECK_TEST_POSTGRES_CONTAINER` and `FLIGHTDECK_TEST_DB`:
+`make test-e2e` sets them from the dev stack's state, so a second dev
+stack's run stays on that stack; before `npm run test:e2e` or
+`npx playwright test` against a second stack, run
 `eval "$(scripts/dev-stack.sh env)"` from the repo root with that
 stack's `FLIGHTDECK_DEV_*` variables set. `globalSetup` stops the run,
-saying why, on a stack on SQLite and on another address that does not
-name both its container and its database: nothing falls back to
-`docker-postgres-1`. A spec never writes a literal `localhost:4000` or
-container name.
+saying why, on a default stack another checkout started, on a stack on
+SQLite and on another address that does not name both its container and
+its database: nothing falls back to `docker-postgres-1`. A spec never
+writes a literal `localhost:4000` or container name.
 
 ```bash
 # Boot the stack (idempotent — re-running is safe)
@@ -362,6 +371,8 @@ Structural testids the suite relies on:
 - per-agent modal run lanes: the agent's row (`swimlane-agent-row-<agent_name>`) carries `data-run-lanes="true"` and `data-lane-count` (lanes drawn); `swimlane-run-lanes-heading`; each lane `swimlane-run-lane-<sid_prefix>` with `data-run-lane-row`, `data-run-id` and `data-lane-index`, its label `swimlane-run-lane-label` (`swimlane-run-lane-id`, `swimlane-run-lane-status` + `data-state`, `swimlane-run-lane-model`, `swimlane-run-lane-tokens`); `swimlane-marker-text` (a kept marker text, with `data-marker-for`, its circle's event id, and `data-marker-row`: `beside`, `above` or `below`); `swimlane-run-lanes-empty` with no run in the window
 - `swimlane-sub-agent-lost-dot` (lost sub-agent cue inside the row strip)
 - `session-circle-<session_id>` (EventNode circles), with `data-event-id`, `data-session-id` and, on an agent row, `data-run-lane`
+- `sub-agent-connector-overlay` (the overlay, mounted with or without a connector) and `sub-agent-connector-<id>` + `data-hover` (one connector's path). The prefix matches both: `[data-testid^="sub-agent-connector-"][data-hover]` matches the paths only
+- `agent-row-<agent_id>` + `data-agent-id` + `data-agent-topology` (a row of the /agents table). About twenty cells and labels inside each row carry testids with the same prefix (`agent-row-name-<agent_id>`, `agent-row-cost-<agent_id>`), some only once the agent's summary has loaded: `[data-testid^="agent-row-"][data-agent-id]` matches rows only. A page of the table holds at most 50 rows and never splits a family, so a filter can raise the row count on a larger fleet: compare the footer's total (`agent-table-pagination-counts`), as T104 does
 - `session-drawer` (SessionDrawer root)
 - `active-filter-pill` + `active-filter-remove` (Events page facet chip)
 - `virtualized-placeholder` (off-screen SwimLane placeholder)

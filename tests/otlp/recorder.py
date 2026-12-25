@@ -1,8 +1,9 @@
 """A local OTLP/HTTP recorder and the scrubbing every recorded fixture gets.
 
 Shared by the drivers that record real agents' OTLP exports
-(record_claude_code.py, record_genai.py). ``Recorder`` keeps every request
-it receives; ``write_scenario`` filters, scrubs and writes them to a
+(record_claude_code.py, record_codex.py, record_gemini_cli.py,
+record_genai.py). ``Recorder``
+keeps every request it receives; ``write_scenario`` filters, scrubs and writes them to a
 fixture directory with a ``manifest.json`` naming the files in the order
 they arrived, and refuses to keep a directory that fails the fixture
 checks (fixture_checks.py).
@@ -17,6 +18,9 @@ checks (fixture_checks.py).
   exemplars, kvlist and array values.
 - A driver can drop log records that describe the recording machine and
   map to nothing (``drop``).
+- What an agent's hooks read in the same run goes to ``hooks/``, cleaned
+  the same way (``hooks``), and the ``X-Flightdeck-Attributes`` header of a
+  request into the manifest. No other header is kept: one holds a token.
 - A scenario is not written when it still holds the value of a
   credential in the environment, the host name or the user running the
   recorder.
@@ -39,7 +43,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -54,11 +58,27 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 try:
-    from .fixture_checks import PLACEHOLDERS, directory_problems
+    from .fixture_checks import (
+        PLACEHOLDER_RAY,
+        PLACEHOLDERS,
+        PROVIDER_RAY,
+        PROVIDER_REQUEST_ID,
+        directory_problems,
+        fixture_files,
+        manifest_problems,
+    )
 except ImportError:
     # The drivers run as scripts from this directory, where the checker
     # is a top-level module.
-    from fixture_checks import PLACEHOLDERS, directory_problems
+    from fixture_checks import (
+        PLACEHOLDER_RAY,
+        PLACEHOLDERS,
+        PROVIDER_RAY,
+        PROVIDER_REQUEST_ID,
+        directory_problems,
+        fixture_files,
+        manifest_problems,
+    )
 
 REPO = Path(__file__).resolve().parents[2]
 FAKE_HOME = "/home/user"
@@ -70,6 +90,15 @@ _GENERIC_NAMES = {"user", "host", "localhost"}
 # The shortest host or user name refused: a shorter one would match too
 # many ordinary words.
 _MIN_NAME_LENGTH = 3
+
+# The header by which an exporter declares Flightdeck's attributes.
+ATTRIBUTES_HEADER = "x-flightdeck-attributes"
+# The ids OpenAI gives the parts of a response: a prefix and a long hex
+# string. Numbered like the request ids, so that two of them stay two.
+_PROVIDER_ITEM_ID = re.compile(r"\b(resp|msg|rs|fc|ctc)_[0-9a-f]{24,}\b")
+# A run of base64 this long is a provider's own blob (encrypted reasoning, a
+# signature), which can hold an account's id.
+_BLOB = re.compile(r"[A-Za-z0-9+/_=-]{120,}")
 
 SIGNALS = {
     "/v1/logs": ("logs", ExportLogsServiceRequest),
@@ -117,8 +146,20 @@ class Recorder(http.server.ThreadingHTTPServer):
 class _Handler(http.server.BaseHTTPRequestHandler):
     server: Recorder
 
+    def _body(self) -> bytes:
+        if "chunked" not in (self.headers.get("transfer-encoding") or "").lower():
+            return self.rfile.read(int(self.headers.get("content-length") or 0))
+        # Node's exporters do not say how long a request is.
+        body = b""
+        while size := int(self.rfile.readline().split(b";")[0], 16):
+            body += self.rfile.read(size)
+            self.rfile.readline()
+        while self.rfile.readline().strip():
+            pass  # trailers
+        return body
+
     def do_POST(self) -> None:
-        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        body = self._body()
         encoding = (self.headers.get("content-encoding") or "").lower()
         if encoding == "gzip":
             body = gzip.decompress(body)
@@ -130,6 +171,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         0
                     ],
                     "content_encoding": encoding or None,
+                    "attributes_header": self.headers.get(ATTRIBUTES_HEADER),
+                    # For the driver to look at; never written.
+                    "authorization": self.headers.get("authorization"),
+                    "received_unix_nano": str(time.time_ns()),
                     "body": body,
                 }
             )
@@ -180,11 +225,14 @@ def checkout_roots() -> list[Path]:
     return roots
 
 
-def scrubber(work: Path, *interpreters: str) -> Callable[[str], str]:
+def scrubber(
+    work: Path, *interpreters: str, extra: Mapping[str, str] | None = None
+) -> Callable[[str], str]:
     """A function that replaces the recording machine's paths in a string:
     the scenario's working directory, this repository's checkouts, the
     home directory (each also in the dashed form Claude Code names a
-    project by) and the Python interpreters that ran."""
+    project by), the Python interpreters that ran, and what a driver adds
+    (``extra``: the text to replace -> its stand-in)."""
     roots = checkout_roots()
     pairs = sorted(
         [
@@ -195,6 +243,7 @@ def scrubber(work: Path, *interpreters: str) -> Callable[[str], str]:
             *((str(root), FAKE_REPO) for root in roots),
             (str(Path.home()), FAKE_HOME),
             *((p, "/usr/bin/python3") for p in (sys.executable, *interpreters)),
+            *(extra or {}).items(),
         ],
         key=lambda p: -len(p[0]),
     )
@@ -205,6 +254,35 @@ def scrubber(work: Path, *interpreters: str) -> Callable[[str], str]:
         return text
 
     return scrub
+
+
+def without_provider_ids(scrub: Callable[[str], str]) -> Callable[[str], str]:
+    """``scrub``, then OpenAI's request ids, the ids of a response and its
+    parts, and Cloudflare's ray ids (whose suffix names the data centre
+    nearest to the recording machine) replaced. An id becomes the number
+    it was first seen as, so the ones that were equal stay equal; use one
+    returned function for a whole scenario."""
+    numbers: dict[str, str] = {}
+
+    def number(match: re.Match[str]) -> str:
+        old = match.group(0)
+        if old not in numbers:
+            prefix = old.split("_", 1)[0]
+            seen = sum(1 for k in numbers if k.startswith(f"{prefix}_"))
+            numbers[old] = f"{prefix}_{seen + 1:032d}"
+        return numbers[old]
+
+    def clean(text: str) -> str:
+        text = PROVIDER_REQUEST_ID.sub(number, scrub(text))
+        text = _PROVIDER_ITEM_ID.sub(number, text)
+        return PROVIDER_RAY.sub(PLACEHOLDER_RAY, text)
+
+    return clean
+
+
+def without_blobs(text: str) -> str:
+    """``text`` with every provider's blob replaced."""
+    return _BLOB.sub("[opaque]", text)
 
 
 def secret_values() -> list[str]:
@@ -260,7 +338,7 @@ def _clean_json_tree(node: Any, scrub: Callable[[str], str]) -> Any:
             and isinstance(node.get("value"), dict)
         ):
             return {**node, "value": {"stringValue": PLACEHOLDERS[key]}}
-        return {k: _clean_json_tree(v, scrub) for k, v in node.items()}
+        return {scrub(k): _clean_json_tree(v, scrub) for k, v in node.items()}
     if isinstance(node, list):
         return [_clean_json_tree(v, scrub) for v in node]
     if isinstance(node, str):
@@ -294,6 +372,36 @@ def clean_json(
     doc[top] = [r for r in doc.get(top, []) if r.get(scopes)]
     cleaned: dict[str, Any] = _clean_json_tree(doc, scrub)
     return cleaned
+
+
+def log_records(requests: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The attributes of every log record in what a ``Recorder`` received,
+    by the time the agent observed it."""
+    found: list[tuple[int, dict[str, Any]]] = []
+    for request in requests:
+        if request["path"] != "/v1/logs":
+            continue
+        if request["content_type"] == "application/json":
+            for resource in json.loads(request["body"]).get("resourceLogs", []):
+                for scope in resource.get("scopeLogs", []):
+                    for r in scope.get("logRecords", []):
+                        attrs = {
+                            a["key"]: json_value(a.get("value"))
+                            for a in r.get("attributes", [])
+                        }
+                        found.append((int(r.get("observedTimeUnixNano") or 0), attrs))
+            continue
+        for resource in ExportLogsServiceRequest.FromString(
+            request["body"]
+        ).resource_logs:
+            for scope in resource.scope_logs:
+                for r in scope.log_records:
+                    attrs = {
+                        a.key: getattr(a.value, a.value.WhichOneof("value") or "", None)
+                        for a in r.attributes
+                    }
+                    found.append((r.observed_time_unix_nano, attrs))
+    return [attrs for _, attrs in sorted(found, key=lambda f: f[0])]
 
 
 # -- protobuf requests -------------------------------------------------------
@@ -372,10 +480,13 @@ def write_scenario(
     manifest: dict[str, Any],
     scrub: Callable[[str], str],
     drop: Drop = _keep_all,
+    hooks: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Write the recorded requests, cleaned, to ``out_dir`` with a
     ``manifest.json`` (``manifest`` plus the list of requests), and return
-    the scenario's JSON log documents. Nothing is kept when the result
+    the scenario's JSON log documents. ``hooks`` are the payloads the
+    agent's hooks read, as ``tests/agents/record_hook.py`` returns them.
+    Nothing is kept when the result
     fails the fixture checks, names this machine (``machine_values``) or
     holds a credential of this environment."""
     out_dir.mkdir(parents=True)
@@ -405,11 +516,37 @@ def write_scenario(
                 "path": req["path"],
                 "content_type": req["content_type"],
                 "sent_encoding": req["content_encoding"],
+                **(
+                    {"attributes_header": scrub(req["attributes_header"])}
+                    if req.get("attributes_header")
+                    else {}
+                ),
+                **(
+                    {"received_unix_nano": req["received_unix_nano"]}
+                    if req.get("received_unix_nano")
+                    else {}
+                ),
             }
         )
+    if hooks:
+        (out_dir / "hooks").mkdir()
+        manifest["hooks"] = []
+        for i, hook in enumerate(hooks, 1):
+            name = f"hooks/{i:02d}-{hook['event']}.json"
+            payload = _clean_json_tree(json.loads(hook["body"]), scrub)
+            (out_dir / name).write_text(json.dumps(payload, indent=1) + "\n")
+            manifest["hooks"].append(
+                {
+                    "file": name,
+                    "event": hook["event"],
+                    "started_unix_nano": hook["started_unix_nano"],
+                }
+            )
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
     leaks = directory_problems(out_dir, machine_values())
-    written = b"".join(p.read_bytes() for p in sorted(out_dir.iterdir()))
+    if "agent" in manifest:
+        leaks += manifest_problems(out_dir)
+    written = b"".join(p.read_bytes() for p in fixture_files(out_dir))
     if any(secret.encode() in written for secret in secret_values()):
         leaks.append("a credential from this environment")
     if leaks:

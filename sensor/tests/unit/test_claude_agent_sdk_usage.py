@@ -425,6 +425,16 @@ def test_a_cost_a_result_leaves_out_is_in_the_next_share_and_a_time_in_none() ->
     assert shares == [(0.1, 700), (None, None), (None, None), (0.3, None), (0.1, 50)]
 
 
+@pytest.mark.parametrize("cleared", [False, True])
+def test_a_first_turn_without_a_time_leaves_it_out_of_the_seconds_share(cleared: bool) -> None:
+    ledger = UsageLedger()
+    if cleared:
+        _shares(ledger, (0.5, 700))
+        ledger.reset()
+    shares = _shares(ledger, (0.1, 0), (0.3, 5000), (0.4, 5100))
+    assert shares == [(0.1, None), (0.2, None), (0.1, 100)]
+
+
 def test_totals_of_an_unknown_past_only_set_the_start() -> None:
     assert _shares(UsageLedger(resumed=True), (5.0, 9000), (5.5, 9100)) == [
         (None, None),

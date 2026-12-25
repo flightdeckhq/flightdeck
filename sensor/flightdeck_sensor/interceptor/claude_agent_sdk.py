@@ -490,8 +490,9 @@ class SdkRun:
         # ~/.claude.json can be large, and a hook callback runs on the
         # SDK's event loop.
         self._configured: dict[str, dict[str, Any]] = {}
-        # Control state, written by the event queue's drain thread and
-        # read by the hook callbacks on the SDK's event loop.
+        # Guards what the event queue's drain thread and the SDK's event
+        # loop share: the control state, written by the one and read by
+        # the other's hook callbacks, and the latest date, set by both.
         self._lock = threading.Lock()
         self._stopped: str | None = None
         self._notices: list[str] = []
@@ -693,6 +694,7 @@ class SdkRun:
             self._listed_denials.clear()
             self._ready.clear()
             self._api_error = None
+            self._model = None
         self.session_id = session_id
         self._ended = False
         self._tokens_used = 0
@@ -1225,10 +1227,12 @@ class SdkRun:
     def _payload(self, event_type: str, *, at: datetime | None = None) -> dict[str, Any]:
         """An event dated ``at``, or now and after every event so far."""
         cfg = self._session.config
-        latest = self._latest
-        if at is None:
-            at = _now() if latest is None else max(_now(), latest + _DATE_STEP)
-        self._latest = at if latest is None else max(at, latest)
+        # A directive's events are made on the event queue's drain thread.
+        with self._lock:
+            latest = self._latest
+            if at is None:
+                at = _now() if latest is None else max(_now(), latest + _DATE_STEP)
+            self._latest = at if latest is None else max(at, latest)
         return {
             "id": str(uuid.uuid4()),
             "session_id": self.session_id,

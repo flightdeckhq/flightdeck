@@ -219,7 +219,7 @@ class UsageLedger:
         api_ms = _more_than(total_ms, self._api_ms)
         if total_ms:
             self._api_ms = total_ms
-        elif self._api_ms:
+        else:
             # A time is the turn's own or nothing: the next share would
             # hold this turn's too.
             self._api_ms = None

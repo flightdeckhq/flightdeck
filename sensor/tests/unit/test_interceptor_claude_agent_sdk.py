@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock
@@ -1609,6 +1611,24 @@ def test_what_happens_at_once_is_dated_in_the_order_it_was_sent(
     assert [clock.of(e) for e in queue.events] == [0, 0, 0.001, 0.002, 0.003, 0.004]
 
 
+def test_events_two_threads_date_at_once_have_dates_of_their_own(
+    patched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directive's events are made on the event queue's thread."""
+    session, _ = _session()
+    run = sdk_mod.SdkRun(session, env={})
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    def read_clock() -> datetime:
+        time.sleep(0)  # lets the other threads run
+        return now
+
+    monkeypatch.setattr(sdk_mod, "_now", read_clock)
+    with ThreadPoolExecutor(8) as pool:
+        dates = list(pool.map(lambda _: run._payload("post_call")["timestamp"], range(400)))
+    assert len(set(dates)) == len(dates)
+
+
 def test_a_tools_state_goes_when_its_event_is_sent(
     play: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2610,6 +2630,19 @@ def test_a_failure_before_a_client_connects_again_is_not_the_next_sessions(play:
         _turn_result(sdk, session_id=init.data["session_id"], is_error=True),
     )
     assert "llm_error" not in [e["event_type"] for e in queue.events]
+
+
+def test_a_new_sessions_first_turn_never_names_the_model_of_the_one_before(play: Any) -> None:
+    """The turn's end sets the session's model, and no call has yet."""
+    sdk, run = play
+    init = _messages(sdk)[0]
+    init.data.update(session_id="8e7b5d2f-3c40-4b6c-8d9e-1f2a3b4c5d6e", model="claude-new-model")
+    failed, result = _api_failure(sdk, "server_error", 529, "overloaded")
+    result.session_id = init.data["session_id"]
+    queue = run(_says(sdk, "m1"), _turn_result(sdk), init, failed, result)
+    assert [t["model"] for t in _turns(queue)] == [MAIN, "claude-new-model"]
+    (error,) = [e for e in queue.events if e["event_type"] == "llm_error"]
+    assert error["model"] == "claude-new-model"
 
 
 def test_an_end_of_a_turn_fits_the_servers_bound(play: Any) -> None:

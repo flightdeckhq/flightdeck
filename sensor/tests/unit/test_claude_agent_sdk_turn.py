@@ -10,7 +10,12 @@ from typing import Any
 
 import pytest
 
-from flightdeck_sensor.interceptor.claude_agent_sdk_turn import CODE_TO_TYPE, api_error, turn_data
+from flightdeck_sensor.interceptor.claude_agent_sdk_turn import (
+    _OPENING_TO_TYPE,
+    CODE_TO_TYPE,
+    api_error,
+    turn_data,
+)
 
 PLUGIN_TABLE = (
     Path(__file__).resolve().parents[3] / "plugin/hooks/scripts/claude_code/stop_failure.mjs"
@@ -166,6 +171,15 @@ def test_the_table_is_the_plugins() -> None:
     assert dict(re.findall(r"(\w+): \"(\w+)\"", block[1])) == {
         code: error_type.value for code, error_type in CODE_TO_TYPE.items()
     }
+
+
+def test_the_message_openings_are_the_plugins() -> None:
+    block = re.search(r"MESSAGE_PREFIX_TYPES = \[\n(.*?)\n\];", _plugin(), re.S)
+    assert block is not None
+    # The plugin anchors its patterns; the sensor matches from the start.
+    assert re.findall(r"\[/\^(.+)/i, \"(\w+)\"\]", block[1]) == [
+        (opening.pattern, error_type.value) for opening, error_type in _OPENING_TO_TYPE
+    ]
 
 
 def _plugin() -> str:

@@ -1482,3 +1482,20 @@ adapter would still have to patch the client class to reach the user's.
 would rest on a public hook instead of private modules, but it drops users
 on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
 release breaks the layout in a way the patch cannot follow.
+
+## D-M30.4a -- Every coding agent's session and event ids come from one recipe, and Go has one package for them
+
+**Date:** 2026-12-25
+**Decision:** a session of Codex, OpenCode, Gemini CLI, Copilot or Cursor is
+`uuid5(NAMESPACE_FLIGHTDECK, "flightdeck://<agent>/session/<its own id>")`,
+an event `.../event/<its own session id>/<what makes it unique>`. The
+agent's own id goes in `context`. `contracts/identity_vectors.json` pins a
+session, a sub-agent and an event of each. The receiver and the binary
+derive them with `ingestion/identity`. Claude Code's ids do not change.
+**Why:** hooks, telemetry and a plugin can report one session, and must
+land on one row; the names cannot change once an id is stored.
+**Rejected alternative:** Codex's thread id as the session id (a sensor or
+SDK reporting the same thread would write to that row, and other agents'
+ids are not UUIDs); `otlp/` in the name, as Claude Code's receiver has (a
+hook's id would differ from the telemetry's); a copy of the Go package in
+the root module (two derivations that can drift).

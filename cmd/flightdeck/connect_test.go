@@ -329,6 +329,9 @@ type agentStub struct {
 
 func (a *agentStub) ID() string   { return "stub-agent" }
 func (a *agentStub) Name() string { return "Stub Agent" }
+func (a *agentStub) Traits() connect.Traits {
+	return connect.Traits{StatusRunsCLI: true}
+}
 func (a *agentStub) Detect(ctx context.Context) (connect.Detection, error) {
 	if a.block {
 		<-ctx.Done()

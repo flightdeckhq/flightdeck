@@ -218,6 +218,9 @@ All notable changes to Flightdeck are documented here.
   failed check counts, up from 60: the first start after an upgrade
   copies a SQLite database before it migrates it, which a large one on a
   slow disk does not finish in a minute.
+- `flightdeck connect` with no agent named lists the agents that are not
+  on this machine on one last line, `Not found here: …`, instead of a
+  block each. An agent that is there is listed as before.
 - **Claude Code sessions show interrupted turns and who stopped them,
   shell commands run by skills, and directories added.** An interrupt is
   a `turn_ended` signal with `outcome=interrupted`; the cut-off call is

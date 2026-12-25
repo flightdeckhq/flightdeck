@@ -106,7 +106,7 @@ func runStandIn(t *testing.T, f *fakeClaude, step standInStep) standInRun {
 	for _, v := range standInVariables {
 		t.Setenv(v, step.env[v])
 	}
-	stdout, stderr, err := Exec(context.Background(), claudeLocalTimeout, step.stdin, f.exe, step.args...)
+	stdout, stderr, err := Exec(context.Background(), Call{Timeout: claudeLocalTimeout, Stdin: step.stdin}, f.exe, step.args...)
 	status := 0
 	if err != nil {
 		var exit *exec.ExitError

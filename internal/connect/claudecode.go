@@ -83,6 +83,11 @@ func (c *ClaudeCode) ID() string { return claudeCodeID }
 // Name implements Connector.
 func (c *ClaudeCode) Name() string { return claudeCodeName }
 
+// Traits implements Connector. The plugin's options are Claude Code's
+// own, which only its command shows, and it has none for content or
+// billing.
+func (c *ClaudeCode) Traits() Traits { return Traits{StatusRunsCLI: true} }
+
 // Detect implements Connector.
 func (c *ClaudeCode) Detect(ctx context.Context) (Detection, error) {
 	path, err := c.lookPath(claudeCommand)
@@ -111,6 +116,7 @@ func (c *ClaudeCode) Detect(ctx context.Context) (Detection, error) {
 	}
 	if len(lacks) > 0 {
 		det.Outdated = fmt.Sprintf("this version has no %s, which flightdeck connect needs: %s", strings.Join(lacks, " and no "), outdatedAdvice)
+		det.OutdatedTurnOn = outdatedTurnOn
 	}
 	return det, nil
 }
@@ -118,7 +124,7 @@ func (c *ClaudeCode) Detect(ctx context.Context) (Detection, error) {
 // version runs `claude --version` and returns the first line it printed,
 // without control characters: it is printed in the listing and messages.
 func (c *ClaudeCode) version(ctx context.Context, path string) (string, error) {
-	stdout, stderr, err := c.run(ctx, claudeVersionTimeout, nil, path, "--version")
+	stdout, stderr, err := c.run(ctx, Call{Timeout: claudeVersionTimeout}, path, "--version")
 	if err != nil {
 		return "", stepError("claude --version", claudeVersionTimeout, stdout, stderr, err, "")
 	}
@@ -166,6 +172,12 @@ var claudeNeeds = []claudeNeed{
 var outdatedAdvice = fmt.Sprintf("update it with `claude update`, then run flightdeck connect %s again; "+
 	"or install the plugin from inside Claude Code: /plugin marketplace add %s, then /plugin install %s",
 	claudeCodeID, marketplaceSource, pluginID)
+
+// outdatedTurnOn is the listing's line for a Claude Code too old to
+// connect whose plugin is installed (from inside it) and turned off:
+// turning it on there needs nothing this version lacks.
+var outdatedTurnOn = fmt.Sprintf("the plugin is installed but turned off, and this version of %s is too old for flightdeck connect: "+
+	"turn the plugin on from inside %s (/plugin), or update %s and run flightdeck connect %s", claudeCodeName, claudeCodeName, claudeCodeName, claudeCodeID)
 
 // turnOnAdvice is what to do with a Claude Code too old to connect whose
 // plugin is installed (from inside it) and turned off: turn it on there,
@@ -235,7 +247,7 @@ func (c *ClaudeCode) lacks(ctx context.Context, path string) ([]string, error) {
 // lacksOne reads one need's help: whether this `claude` lacks it.
 func (c *ClaudeCode) lacksOne(ctx context.Context, path string, need claudeNeed) (bool, error) {
 	step := "claude " + strings.Join(need.help, " ")
-	stdout, stderr, err := c.run(ctx, claudeLocalTimeout, nil, path, need.help...)
+	stdout, stderr, err := c.run(ctx, Call{Timeout: claudeLocalTimeout}, path, need.help...)
 	help := ansiCSI.ReplaceAllString(string(stdout)+"\n"+string(stderr), "")
 	switch {
 	case err != nil && !errors.Is(err, ErrTimeout) && refused(stderr):
@@ -346,7 +358,7 @@ func (c *ClaudeCode) Status(ctx context.Context) (Status, error) {
 // --json` in user scope, and whether there is one. advice is what a
 // refusal of the command says to do.
 func (c *ClaudeCode) installed(ctx context.Context, path, advice string) (installedPlugin, bool, error) {
-	stdout, stderr, err := c.run(ctx, claudeLocalTimeout, nil, path, "plugin", "list", "--json")
+	stdout, stderr, err := c.run(ctx, Call{Timeout: claudeLocalTimeout}, path, "plugin", "list", "--json")
 	if err != nil {
 		return installedPlugin{}, false, c.fail(ctx, path, advice, "claude plugin list --json", claudeLocalTimeout, stdout, stderr, err, "")
 	}
@@ -366,8 +378,11 @@ func (c *ClaudeCode) installed(ctx context.Context, path, advice string) (instal
 // command (an outdated Claude Code) gives a status with ServerUnknown
 // when unreadable is true, and an ErrOutdated otherwise.
 func (c *ClaudeCode) options(ctx context.Context, path string, plugin installedPlugin, unreadable bool) (Status, error) {
-	st := Status{Installed: true, Enabled: plugin.Enabled, Version: printable(plugin.Version)}
-	stdout, stderr, err := c.run(ctx, claudeLocalTimeout, nil, path, "plugin", "configure", pluginID, "--json")
+	st := Status{Installed: true, Enabled: plugin.Enabled, Integration: "plugin", Version: printable(plugin.Version)}
+	if !st.Enabled {
+		st.TurnOn = fmt.Sprintf("the plugin is installed but disabled; flightdeck connect %s turns it on", claudeCodeID)
+	}
+	stdout, stderr, err := c.run(ctx, Call{Timeout: claudeLocalTimeout}, path, "plugin", "configure", pluginID, "--json")
 	if err != nil {
 		if unreadable && !errors.Is(err, ErrTimeout) && refused(stderr) {
 			st.ServerUnknown = true
@@ -573,7 +588,7 @@ var nodeVersion = regexp.MustCompile(`^v(\d+)\.\d+\.\d+`)
 func (c *ClaudeCode) nodeWarning(ctx context.Context) string {
 	finds := "none"
 	if path, err := c.lookPath(nodeCommand); err == nil {
-		stdout, _, err := c.run(ctx, nodeVersionTimeout, nil, path, "--version")
+		stdout, _, err := c.run(ctx, Call{Timeout: nodeVersionTimeout}, path, "--version")
 		version := nodeVersion.FindStringSubmatch(firstLine(string(stdout)))
 		if err != nil || version == nil {
 			return ""
@@ -623,7 +638,7 @@ func (c *ClaudeCode) PlanDisconnect(ctx context.Context) (Plan, error) {
 // named flightdeck-plugins and, when it comes from anywhere but this
 // repository, describes where from ("" for this repository).
 func (c *ClaudeCode) marketplaceDeclared(ctx context.Context, path string) (bool, string, error) {
-	stdout, stderr, err := c.run(ctx, claudeLocalTimeout, nil, path, "plugin", "marketplace", "list", "--json")
+	stdout, stderr, err := c.run(ctx, Call{Timeout: claudeLocalTimeout}, path, "plugin", "marketplace", "list", "--json")
 	if err != nil {
 		return false, "", c.fail(ctx, path, outdatedAdvice, "claude plugin marketplace list --json", claudeLocalTimeout, stdout, stderr, err, "")
 	}
@@ -695,7 +710,7 @@ func (m declaredMarketplace) foreignSource() string {
 // result line, an "ok" outcome. secret, when set, is cut from any
 // message the CLI printed.
 func (c *ClaudeCode) change(ctx context.Context, path, advice string, timeout time.Duration, stdin []byte, secret string, args ...string) error {
-	stdout, stderr, err := c.run(ctx, timeout, stdin, path, args...)
+	stdout, stderr, err := c.run(ctx, Call{Timeout: timeout, Stdin: stdin}, path, args...)
 	step := "claude " + strings.Join(args, " ")
 	if err != nil {
 		return c.fail(ctx, path, advice, step, timeout, stdout, stderr, err, secret)
@@ -715,7 +730,7 @@ func (c *ClaudeCode) configure(ctx context.Context, path string, values map[stri
 		return err
 	}
 	args := []string{"plugin", "configure", pluginID, "--values-stdin", "--json"}
-	stdout, stderr, err := c.run(ctx, claudeLocalTimeout, body, path, args...)
+	stdout, stderr, err := c.run(ctx, Call{Timeout: claudeLocalTimeout, Stdin: body}, path, args...)
 	step := "claude " + strings.Join(args, " ")
 	if err != nil {
 		return c.fail(ctx, path, outdatedAdvice, step, claudeLocalTimeout, stdout, stderr, err, values["token"])

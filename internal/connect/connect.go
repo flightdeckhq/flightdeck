@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -31,6 +32,8 @@ type Connector interface {
 	ID() string
 	// Name is the agent's display name.
 	Name() string
+	// Traits says what never changes about the connector.
+	Traits() Traits
 	// Detect finds the agent's command on this machine and checks that
 	// it has what connecting needs. A missing command is a Detection
 	// with Found false, and one too old to connect a Detection with
@@ -38,8 +41,10 @@ type Connector interface {
 	// did not answer.
 	Detect(ctx context.Context) (Detection, error)
 	// Status reads whether Flightdeck's integration is installed and
-	// where it reports. It is only called for a detected agent; for an
-	// outdated one it reads what that agent's CLI can show.
+	// where it reports. For an outdated agent it reads what that agent's
+	// CLI can show. With Traits.StatusRunsCLI it is only called for a
+	// detected agent; without, it reads files, starts nothing and is also
+	// called for an agent that is gone (Status.Gone).
 	Status(ctx context.Context) (Status, error)
 	// PlanConnect returns the steps that connect the agent as target
 	// asks, reading only. No step means it is connected as asked. An
@@ -47,8 +52,23 @@ type Connector interface {
 	// is read.
 	PlanConnect(ctx context.Context, target Target) (Plan, error)
 	// PlanDisconnect returns the steps that remove the integration,
-	// reading only. No step means it is not connected.
+	// reading only. No step means it is not connected. Without
+	// Traits.StatusRunsCLI it needs nothing of the agent, which may be
+	// gone.
 	PlanDisconnect(ctx context.Context) (Plan, error)
+}
+
+// Traits is what a connector says about itself, for the command, the
+// installers and the start-up check. It never changes while running.
+type Traits struct {
+	// Enforce, Capture and Billing say which choices connect can save for
+	// the agent (Choices).
+	Enforce, Capture, Billing bool
+	// StatusRunsCLI is true when Status starts the agent's command
+	// (Claude Code), false when it reads files.
+	StatusRunsCLI bool
+	// Preview is why the integration is a preview, "" when it is not one.
+	Preview string
 }
 
 // Detection is what Detect found.
@@ -65,6 +85,14 @@ type Detection struct {
 	// connecting needs and what to do instead: update it, or install
 	// the integration another way. Found is true.
 	Outdated string
+	// OutdatedTurnOn, with Outdated, says what turns on an integration
+	// that is installed and off, which this command cannot do for an
+	// outdated agent.
+	OutdatedTurnOn string
+	// Elsewhere, when set, says that the agent's command is on this
+	// machine only as another system's program (on a Windows drive, seen
+	// from WSL), where it is and what to run there. Found is false.
+	Elsewhere string
 }
 
 // Status is what Status read.
@@ -74,7 +102,17 @@ type Status struct {
 	// Enabled is true when it is also turned on: Installed and Enabled
 	// together are "connected".
 	Enabled bool
-	// Version is the integration's version.
+	// Gone is true when the agent's command is not on this machine, as a
+	// lookup on PATH says. Set by a connector without
+	// Traits.StatusRunsCLI, whose Status is all the start-up check asks.
+	Gone bool
+	// Integration is the listing's word for what is installed: "plugin",
+	// "telemetry and hooks", "telemetry" or "hooks".
+	Integration string
+	// Location is the file or folder that holds the integration, for the
+	// listing of an agent that is gone while the integration remains.
+	Location string
+	// Version is the integration's version, "" when it has none.
 	Version string
 	// Server is the server it saved; "" means the integration's
 	// default, the local server.
@@ -85,10 +123,31 @@ type Status struct {
 	// options (an outdated agent with the integration installed from
 	// inside it): Server and TokenSaved were not read.
 	ServerUnknown bool
+	// TurnOn says why an integration that is installed is off and what
+	// turns it on.
+	TurnOn string
+	// Note says what is incomplete and what to do about it, "" when
+	// nothing is.
+	Note string
+	// Update is set when this binary would write something else than what
+	// is installed, and names both. Connecting again writes it.
+	Update string
+	// Enforcement and Capture are the saved choices (stops, content), nil
+	// for an integration whose choices were not read.
+	Enforcement, Capture *bool
 }
 
 // Connected reports whether the agent reports to Flightdeck.
 func (s Status) Connected() bool { return s.Installed && s.Enabled }
+
+// Choices is what the user asked to be saved for the agent. nil, or "",
+// keeps the saved value.
+type Choices struct {
+	// Enforce turns stops and token budgets on or off, Capture content.
+	Enforce, Capture *bool
+	// Billing corrects how the agent's calls are paid for.
+	Billing string
+}
 
 // Target is what `flightdeck connect <id>` asks for.
 type Target struct {
@@ -100,6 +159,9 @@ type Target struct {
 	// Token is the token to save with Server; "" saves none. It is set
 	// only together with Server.
 	Token string
+	// Choices is what else to save; only what Traits says the connector
+	// can save is set.
+	Choices Choices
 	// Choose, when set with Server "", is called by PlanConnect with the
 	// status it read, once the agent is known to be one it can connect,
 	// and returns the target to plan for: how a connect that names no
@@ -238,41 +300,58 @@ const processWaitDelay = 5 * time.Second
 // any real answer and keeps a runaway one from growing the process.
 const maxOutputBytes = 1 << 20
 
-// RunFunc runs an agent's CLI: path with args, stdin as its input (nil
-// for none), killed after timeout. It returns what the command wrote
-// and an error when it could not run, did not finish in time or exited
-// non-zero.
-type RunFunc func(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) (stdout, stderr []byte, err error)
+// Call is one run of an agent's CLI.
+type Call struct {
+	// Timeout is when the command is killed.
+	Timeout time.Duration
+	// Vars are variables for this call alone ("NAME=value"), added to the
+	// environment the runner gives every command; one of the same name
+	// replaces that one.
+	Vars []string
+	// Stdin is the command's input, nil for none.
+	Stdin []byte
+}
+
+// RunFunc runs an agent's CLI: path with args, as call says. It returns
+// what the command wrote and an error when it could not run, did not
+// finish in time or exited non-zero.
+type RunFunc func(ctx context.Context, call Call, path string, args ...string) (stdout, stderr []byte, err error)
 
 // ErrTimeout marks a command that did not finish within its timeout.
 var ErrTimeout = errors.New("did not finish in time")
 
 // Exec is the RunFunc of the binary: the command in this process's
 // environment, so the agent's own variables (CLAUDE_CONFIG_DIR) apply.
-func Exec(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, []byte, error) {
-	return execIn(ctx, nil, timeout, stdin, path, args...)
+func Exec(ctx context.Context, call Call, path string, args ...string) ([]byte, []byte, error) {
+	return execIn(ctx, nil, call, path, args...)
 }
 
 // ExecIn is the RunFunc that runs each command with env as its whole
 // environment, nil being this process's own (Exec): the server runs the
 // agents' commands without the settings and secrets it holds.
 func ExecIn(env []string) RunFunc {
-	return func(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, []byte, error) {
-		return execIn(ctx, env, timeout, stdin, path, args...)
+	return func(ctx context.Context, call Call, path string, args ...string) ([]byte, []byte, error) {
+		return execIn(ctx, env, call, path, args...)
 	}
 }
 
-func execIn(ctx context.Context, env []string, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func execIn(ctx context.Context, env []string, call Call, path string, args ...string) ([]byte, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, call.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = env
+	if len(call.Vars) > 0 {
+		if env == nil {
+			env = os.Environ()
+		}
+		cmd.Env = append(slices.Clone(env), call.Vars...)
+	}
 	var stdout, stderr limitedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// No stdin at all unless the step carries values: a CLI that would
 	// ask a question reads end of file and fails, instead of waiting.
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+	if call.Stdin != nil {
+		cmd.Stdin = bytes.NewReader(call.Stdin)
 	}
 	cmd.WaitDelay = processWaitDelay
 	// The CLI runs in a process group of its own, and the timeout ends
@@ -281,7 +360,7 @@ func execIn(ctx context.Context, env []string, timeout time.Duration, stdin []by
 	killTreeOnCancel(cmd)
 	err := cmd.Run()
 	if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("%w: %s", ErrTimeout, timeout)
+		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("%w: %s", ErrTimeout, call.Timeout)
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
 }

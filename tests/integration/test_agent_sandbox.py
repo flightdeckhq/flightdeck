@@ -433,7 +433,14 @@ def test_the_stub_model_speaks_chat_completions() -> None:
 
 
 def test_a_held_answer_stops_after_its_first_part() -> None:
-    gate = threading.Event()
+    waited = threading.Event()
+
+    class Gate(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            waited.set()
+            return super().wait(timeout)
+
+    gate = Gate()
     with stub_model.StubModel(
         stub_model.chat_message("one", "two", held=gate)
     ) as model:
@@ -441,8 +448,8 @@ def test_a_held_answer_stops_after_its_first_part() -> None:
             f"{model.base_url}/chat/completions", data=b"{}"
         )
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECS) as response:
-            # The second part is sent only once the first was read.
             assert b"one" in response.readline()
+            assert waited.wait(TIMEOUT_SECS)
             gate.set()
             assert b"two" in response.read()
 

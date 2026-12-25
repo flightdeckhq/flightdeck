@@ -273,6 +273,10 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **The Claude Code plugin leaves no stray folder on Windows.** The first
+  MCP server a user approved made a folder in `~/.claude/flightdeck` named
+  like the approvals file without its last letter. One that is there
+  already is empty and can be deleted.
 - **Current models have prices again.** The built-in price list dated
   from 2026-10-25, so metered calls on claude-opus-5-6,
   claude-sonnet-5-6, claude-fable-5-2, gpt-6.1-terra, gpt-6.2-sol,

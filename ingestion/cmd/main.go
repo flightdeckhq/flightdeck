@@ -1,8 +1,9 @@
 // @title       Flightdeck Ingestion API
 // @version     0.11.0
 // @description Receives sensor events and delivers directives to agents
-// @host        localhost:8080
-// @BasePath    /
+// @servers.url /ingest
+// @security    BearerAuth
+// @securityDefinitions.bearerauth BearerAuth
 
 // Entry point for the standalone Flightdeck ingestion API: reads the
 // service's environment and runs ingestion/app until SIGTERM or SIGINT.

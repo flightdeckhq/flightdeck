@@ -20,9 +20,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	// Postgres through pgx's database/sql adapter: the "pgx" driver name.
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // Backend names a storage engine.
@@ -283,7 +280,7 @@ func openPostgres(rawURL string) (*DB, error) {
 		// left out.
 		return nil, ErrInvalidURL
 	}
-	pool, err := sql.Open("pgx", rawURL)
+	pool, err := openPostgresHandle(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("storage: open postgres: %w", err)
 	}

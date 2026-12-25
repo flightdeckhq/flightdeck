@@ -6,8 +6,8 @@ Two trees: ``tests/fixtures/otlp`` (what exports OpenTelemetry) and
 ``<agent>-<version>/<scenario>/manifest.json`` with its files beside it.
 
 Shared by the recorders (tests/otlp/recorder.py, used by
-record_claude_code.py, record_codex.py and record_genai.py), which refuse
-to write a scenario that fails them, and by
+record_claude_code.py, record_codex.py, record_gemini_cli.py and
+record_genai.py), which refuse to write a scenario that fails them, and by
 tests/integration/test_otlp_fixtures.py.
 Dependency-free: protobuf files are read with a minimal wire-format
 walker, so the checks run where opentelemetry-proto is not installed.
@@ -40,7 +40,22 @@ PLACEHOLDERS = {
     # Python SDK's anthropic.messages.create).
     "anthropic.organization.id": "00000000-0000-4000-8000-000000000003",
     "anthropic.workspace.id": "wrkspc_000000000000000000000001",
+    # Gemini CLI: the operating system's user, the id it gives an
+    # installation, and the kernel's version.
+    "process.owner": "user",
+    "installation.id": "00000000-0000-4000-8000-000000000004",
+    "os_release": "6.6.0",
 }
+# The heap Gemini CLI starts itself again with is half the machine's memory;
+# the recorder writes this instead.
+HEAP_FLAG = "--max-old-space-size=4096"
+# What may stand before the words of the command in process.command_args:
+# the interpreter and the program, at the recorder's stand-in paths.
+_LAUNCHER = re.compile(rf"/usr/[\w./@-]+|{re.escape(HEAP_FLAG)}")
+# Google's id of one answer, in the answer's JSON; the recorder numbers them.
+_GOOGLE_RESPONSE_ID = re.compile(r'responseId[\\]*"\s*:\s*[\\]*"(?!response_\d{4}\b)')
+# A Google Cloud project, as an error of the Gemini API names it.
+_GOOGLE_PROJECT = re.compile(r"\b(?:projects/|project_number:|project )\d{6,}\b")
 # OpenAI's id of one request: with it, the provider finds the account. Not
 # matched: Anthropic's ids, which are not hex, and the zero-padded numbers
 # the recorder writes in place of these.
@@ -52,12 +67,13 @@ PLACEHOLDER_RAY = "0" * 16 + "-XXX"
 DROPPED_EVENTS = {"claude_code.managed_settings_resolved", "claude_code.plugin_loaded"}
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # Credentials and account ids, by their published shapes: an Anthropic or
-# OpenAI API key (sk-...), a Google API key, an OpenAI organization or
-# project id, an AWS access key id, a Google OAuth access token, a GitHub
+# OpenAI API key (sk-...), a Google API key of either form, an OpenAI
+# organization or project id, an AWS access key id, a Google OAuth access token, a GitHub
 # token, a Flightdeck token.
 CREDENTIAL = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{20,}"
     r"|AIza[0-9A-Za-z_-]{30,}"
+    r"|AQ\.[0-9A-Za-z_-]{30,}"
     r"|org-[A-Za-z0-9]{20,}"
     r"|proj_[A-Za-z0-9]{20,}"
     r"|(?:AKIA|ASIA)[0-9A-Z]{16}"
@@ -265,8 +281,13 @@ def problems(path: Path, machine: Mapping[str, str] | None = None) -> list[str]:
         if CREDENTIAL.search(text):
             # The match itself is not repeated: it may be a live key.
             out.append(f"{path.name}: a provider API key, token or account id")
-        if PROVIDER_REQUEST_ID.search(text) or PROVIDER_RAY.search(text):
+        if any(
+            p.search(text)
+            for p in (PROVIDER_REQUEST_ID, PROVIDER_RAY, _GOOGLE_RESPONSE_ID)
+        ):
             out.append(f"{path.name}: a provider's request id")
+        if _GOOGLE_PROJECT.search(text):
+            out.append(f"{path.name}: a Google Cloud project")
         for user in HOME.findall(text):
             if user != "user":
                 out.append(f"{path.name}: home directory /home/{user}")
@@ -329,6 +350,41 @@ def manifest_problems(scenario: Path) -> list[str]:
     return out
 
 
+def _command_lines(node: Any) -> Iterator[list[Any]]:
+    """The words of every ``process.command_args`` attribute."""
+    if isinstance(node, list):
+        for child in node:
+            yield from _command_lines(child)
+    elif isinstance(node, dict):
+        if node.get("key") == "process.command_args":
+            values = (node.get("value") or {}).get("arrayValue", {}).get("values", [])
+            yield [v.get("stringValue") for v in values]
+        for child in node.values():
+            yield from _command_lines(child)
+
+
+def command_line_problems(scenario: Path) -> list[str]:
+    """Every ``process.command_args`` that is not one of the manifest's
+    commands. An agent that sends its command line sends whatever was typed
+    there, a prompt included, whether it logs prompts or not. The manifest
+    states what a recording typed, so anything else is somebody's own."""
+    manifest = json.loads((scenario / "manifest.json").read_text())
+    typed = [c[1:] for c in manifest.get("commands") or [] if isinstance(c, list)]
+    out = []
+    for request in manifest.get("requests", []):
+        path = scenario / request["file"]
+        if path.suffix != ".json" or not path.is_file():
+            continue
+        for words in _command_lines(json.loads(path.read_text())):
+            if not any(
+                words[len(words) - len(own) :] == own
+                and all(_LAUNCHER.fullmatch(str(w)) for w in words[: -len(own) or None])
+                for own in typed
+            ):
+                out.append(f"{path.name}: a command line the manifest does not state")
+    return sorted(set(out))
+
+
 def directory_problems(
     scenario: Path, machine: Mapping[str, str] | None = None
 ) -> list[str]:
@@ -346,4 +402,4 @@ def directory_problems(
         )
     for name in [*sorted(present), "manifest.json"]:
         out.extend(problems(scenario / name, machine))
-    return out
+    return out + command_line_problems(scenario)

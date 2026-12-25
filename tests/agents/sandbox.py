@@ -14,8 +14,9 @@ What it guarantees, and raises ``SandboxRefused`` instead of breaking:
   folder made here, then ``/usr/bin:/bin``; the caller's ``PATH`` is never
   extended. Before every start ``claude`` is resolved in that environment.
 - The real Claude Code is not run, neither as the program nor as an
-  argument that names an existing file or folder (``node <cli.js>``). It
-  is known by its name and by the paths its installers use, links followed.
+  argument that names an existing file or folder (``node <cli.js>``, also
+  without the ``.js`` and as a flag's value, ``--require=<path>``). It is
+  known by its name and by the paths its installers use, links followed.
 - No variable, argument or configuration file names port 4000, where a
   developer's own Flightdeck listens.
 - The working directory is a project of its own (an empty ``.git``), so an
@@ -189,8 +190,28 @@ def _is_real_claude(path: Path) -> bool:
     # A folder may be called claude and hold anything.
     if names & {"claude", "claude.exe"} and not real.is_dir():
         return True
-    text = real.as_posix().lower()
+    return _in_claude_folder(real)
+
+
+def _in_claude_folder(real: Path) -> bool:
+    text = f"{real.as_posix()}/".lower()
     return "/claude/versions/" in text or "/@anthropic-ai/claude-code" in text
+
+
+def _named_paths(argument: str, cwd: Path) -> list[Path]:
+    """The files and folders an argument names: itself or, for a flag, the
+    value after ``=``; also without the ``.js`` that node adds."""
+    values = [argument]
+    if argument.startswith("-") and "=" in argument:
+        values.append(argument.split("=", 1)[1])
+    # os.path.exists, because a prompt can be too long for a path, which
+    # Path.exists raises for.
+    return [
+        cwd / name
+        for value in values
+        for name in (value, f"{value}.js")
+        if os.path.exists(cwd / name)
+    ]
 
 
 class Sandbox:
@@ -359,9 +380,7 @@ class Sandbox:
         if found is None:
             raise SandboxRefused(f"no program {argv[0]!r} in the sandbox")
         program = Path(found)
-        # os.path.exists, because a prompt can be too long for a path, which
-        # Path.exists raises for.
-        named = [cwd / arg for arg in argv[1:] if os.path.exists(cwd / arg)]
+        named = [path for arg in argv[1:] for path in _named_paths(arg, cwd)]
         for path in (program, *named):
             if path != self.bin / "claude" and _is_real_claude(path):
                 raise SandboxRefused(f"{path} is Claude Code, which never runs here")

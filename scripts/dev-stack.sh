@@ -40,6 +40,10 @@
 #   status   what runs, and where its files are
 #   env      the FLIGHTDECK_TEST_* settings of the running stack, as
 #            export lines for a shell: eval "$(scripts/dev-stack.sh env)"
+#   check    for a test run that names no stack: print the state file
+#            when this checkout's binary serves on the default address
+#            (http://localhost:$FLIGHTDECK_DEV_PORT), else say whose
+#            stack is there and fail. It sends nothing to the address.
 #
 # Files, under the dev dir (<repo>/.dev, gitignored): `flightdeck` (the
 # binary), `flightdeck.log` and `flightdeck.log.1` (this start's and the
@@ -923,6 +927,61 @@ cmd_env() {
   done <"$STATE"
 }
 
+# serves_recorded <pid>: whether the process is the binary the state
+# file describes: a flightdeck started on the stack's address and on the
+# data dir recorded there, which is one per dev dir. A pid file that
+# outlived a reboot can name another checkout's binary, which
+# running_pid would take for this one.
+serves_recorded() {
+  case "$(ps -ww -p "$1" -o args= 2>/dev/null) " in
+    *"flightdeck --listen $LISTEN --data-dir $(state FLIGHTDECK_DEV_DATA_DIR) "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# listening_binary: the flightdeck, if any, whose command line says it
+# listens on the stack's address, as "<command> (pid <pid>)". Read from
+# the process list: connecting to the port would already be a request to
+# a stack that may not be ours.
+listening_binary() {
+  local pid args
+  while read -r pid args; do
+    case "$args " in
+      *"flightdeck --listen $LISTEN "*)
+        printf '%s (pid %s)' "${args%% --listen *}" "$pid"
+        return 0
+        ;;
+    esac
+  done < <(ps -axww -o pid=,args= 2>/dev/null)
+}
+
+# cmd_check: the test harnesses (tests/shared/fixtures.py and
+# dashboard/tests/e2e/_stack.ts) run this when FLIGHTDECK_TEST_BASE_URL
+# names no stack, before their first request, and read the settings of
+# the stack from its output.
+cmd_check() {
+  local pid recorded="" there own
+  if pid="$(running_pid)"; then
+    recorded="$(state FLIGHTDECK_TEST_BASE_URL)"
+    if [ "$recorded" = "$BASE_URL" ] && serves_recorded "$pid"; then
+      cat "$STATE"
+      return 0
+    fi
+  fi
+  there="$(listening_binary)"
+  if [ -n "$there" ]; then
+    there="What listens there is $there."
+  else
+    there="No flightdeck was found listening there; anything that answers is not this checkout's."
+  fi
+  if [ -n "$recorded" ] && [ "$recorded" != "$BASE_URL" ]; then
+    own="This checkout's own stack is on $recorded; to use it: eval \"\$(scripts/dev-stack.sh env)\"."
+  else
+    own="Start this checkout's own with make dev; beside another stack, give it its own FLIGHTDECK_DEV_PROJECT, FLIGHTDECK_DEV_PORT and FLIGHTDECK_DEV_PG_PORT, and keep them set for the tests."
+  fi
+  die "no stack is named, and the default one, $BASE_URL, was not started from this checkout ($ROOT). $there The tests write to the stack they run against, so nothing was sent to it. $own Or name the stack to use with FLIGHTDECK_TEST_BASE_URL."
+}
+
 case "${1:-}" in
   up) cmd_up "${2:-}" ;;
   restart) cmd_restart "${2:-}" ;;
@@ -932,5 +991,6 @@ case "${1:-}" in
   dump) cmd_dump ;;
   status) cmd_status ;;
   env) cmd_env ;;
-  *) die "usage: $0 up|restart|down|reset|logs|dump|status|env [postgres|sqlite]" ;;
+  check) cmd_check ;;
+  *) die "usage: $0 up|restart|down|reset|logs|dump|status|env|check [postgres|sqlite]" ;;
 esac

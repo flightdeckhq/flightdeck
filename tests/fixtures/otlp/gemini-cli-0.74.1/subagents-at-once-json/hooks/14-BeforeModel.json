@@ -1,0 +1,21 @@
+{
+ "session_id": "ed75184e-1771-4a88-ab33-11b70ef30ef4",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeModel",
+ "timestamp": "2026-12-25T13:27:06.283Z",
+ "llm_request": {
+  "model": "gemini-3.5-flash-lite",
+  "messages": [
+   {
+    "role": "user",
+    "content": "<session_context>\nThis is the Gemini CLI. We are setting up the context for our chat.\nToday's date is Friday, December 25, 2026 (formatted according to the user's locale).\nMy operating system is: linux\nThe project's temporary directory is: /home/user/.gemini/tmp/work\n- **Workspace Directories:**\n  - /home/user/project\n- **Directory Structure:**\n\nShowing up to 200 items (files + folders). Folders or files indicated with ... contain more items not shown, were ignored, or the display limit (200 items) was reached.\n\n/home/user/project/\n\u251c\u2500\u2500\u2500note.txt\n\u2514\u2500\u2500\u2500.git/...\n\n\n</session_context>Use the line-reader agent on the file note.txt, then reply with its answer only"
+   }
+  ],
+  "config": {
+   "temperature": 1,
+   "topP": 0.95,
+   "topK": 64
+  }
+ }
+}

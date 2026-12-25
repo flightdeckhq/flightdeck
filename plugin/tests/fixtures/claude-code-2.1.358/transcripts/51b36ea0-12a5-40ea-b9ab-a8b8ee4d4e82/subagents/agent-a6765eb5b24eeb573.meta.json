@@ -1,1 +1,1 @@
-{"agentType":"general-purpose","isBuiltIn":true,"launchedWithDefaults":true,"description":"Run seq commands and echo end","toolUseId":"toolu_01CR3ZGiHh4wDeE6BtatCGGo","spawnDepth":1,"requestShape":"background","requestNonInteractive":true,"model":"claude-haiku-5-5","modelNotNamed":true,"pickedEffortModel":"claude-haiku-5-5","finished":true}
+{"agentType":"general-purpose","toolUseId":"toolu_01CR3ZGiHh4wDeE6BtatCGGo"}

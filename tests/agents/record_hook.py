@@ -6,7 +6,9 @@ Writes stdin, unchanged, to ``<folder>/<unix nanoseconds>-<event>-<pid>.json``.
 When ``<folder>/answers.json`` exists it is a list of
 ``{"event": ..., "contains": ..., "answer": {...}}``, and the first whose
 event matches and whose text is in the payload is printed, so that a
-recording can show a refusal. Otherwise it prints nothing. With
+recording can show a refusal. With ``"then": [<event>, ...]`` in it, that
+answer is from then on the answer to those events too, as a stop's is.
+Otherwise it prints nothing. With
 ``<seconds>`` it then waits that long, for an agent that would otherwise end
 before it sent its telemetry. It always exits 0 and never says anything on
 stderr: some agents read that as a refusal.
@@ -24,6 +26,8 @@ from pathlib import Path
 from typing import Any
 
 ANSWERS = "answers.json"
+# The rules a given answer left behind, first in line for the next hooks.
+_LASTING = "lasting-answers.json"
 
 
 def main(folder: Path, wait_secs: float = 0.0) -> None:
@@ -37,14 +41,24 @@ def main(folder: Path, wait_secs: float = 0.0) -> None:
     partial = folder / f"{name}.partial"
     partial.write_bytes(raw)
     partial.rename(folder / name)
-    answers = folder / ANSWERS
-    if answers.exists():
-        text = raw.decode("utf-8", errors="replace")
-        for rule in json.loads(answers.read_text()):
-            if rule["event"] == event and rule["contains"] in text:
-                print(json.dumps(rule["answer"]))
-                break
+    text = raw.decode("utf-8", errors="replace")
+    for rule in [r for name in (_LASTING, ANSWERS) for r in _rules(folder / name)]:
+        if rule["event"] == event and rule["contains"] in text:
+            if then := rule.get("then"):
+                left = [
+                    {**rule, "event": e, "contains": "", "then": None} for e in then
+                ]
+                # Renamed into place too: another hook may be reading it.
+                partial = folder / f"{_LASTING}.{os.getpid()}"
+                partial.write_text(json.dumps(left))
+                partial.rename(folder / _LASTING)
+            print(json.dumps(rule["answer"]))
+            break
     time.sleep(wait_secs)
+
+
+def _rules(path: Path) -> list[dict[str, Any]]:
+    return json.loads(path.read_text()) if path.exists() else []
 
 
 def read_hooks(folder: Path) -> list[dict[str, Any]]:

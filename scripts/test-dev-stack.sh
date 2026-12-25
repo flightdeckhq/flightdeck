@@ -22,6 +22,9 @@
 #     it cannot ask;
 #   - `dump` with a container line of a megabyte, with a docker that
 #     never answers, and with no stack;
+#   - `check`, the test harnesses' question whether the default address
+#     is this checkout's: whose binary, and on which address (that the
+#     address is sent nothing: tests/integration/test_default_stack.py);
 #   - the Makefile's refusal to run the split test stack under a
 #     project whose volumes are a real database's.
 #
@@ -959,6 +962,71 @@ stack dump
 expect_status 0
 expect_out "no flightdeck log at $DEV/flightdeck.log"
 expect_no_call '^docker compose .* logs .*(-f|--follow)'
+passed
+
+# ---- check: whose stack is on the default address ------------------
+
+# made_up_state <address> <data dir>: a state file as a start writes it.
+made_up_state() {
+  mkdir -p "$DEV"
+  printf 'FLIGHTDECK_DEV_MODE=sqlite\nFLIGHTDECK_DEV_DATA_DIR=%s\nFLIGHTDECK_TEST_BASE_URL=%s\n' "$2" "$1" >"$DEV/stack.env"
+}
+
+fresh "check accepts this checkout's stack and prints its settings"
+stack up sqlite
+expect_status 0
+stack check
+expect_status 0
+expect_out "FLIGHTDECK_TEST_BASE_URL=http://localhost:$PORT"
+expect_out "FLIGHTDECK_TEST_SQLITE_DB=$DATA/flightdeck.db"
+passed
+
+fresh "check refuses the default address when this checkout's stack is on another"
+stack up sqlite
+ENVV=(FLIGHTDECK_DEV_PORT=$((PORT + 1)))
+stack check
+expect_status 1
+expect_out "http://localhost:$((PORT + 1)), was not started from this checkout"
+expect_out "own stack is on http://localhost:$PORT"
+expect_out "eval \"\$(scripts/dev-stack.sh env)\""
+passed
+
+fresh "check refuses another checkout's stack and names it"
+stack up sqlite
+other="$TMP/other-dev"
+mkdir -p "$other"
+mv "$DEV/flightdeck.pid" "$other/flightdeck.pid"
+rm -f "$DEV/stack.env"
+stack check
+expect_status 1
+expect_out "What listens there is"
+expect_out "$DEV/flightdeck (pid $(cat "$other/flightdeck.pid"))"
+expect_out "FLIGHTDECK_DEV_PROJECT, FLIGHTDECK_DEV_PORT and FLIGHTDECK_DEV_PG_PORT"
+expect_out "FLIGHTDECK_TEST_BASE_URL"
+# The pid file of before a reboot, its number now another checkout's
+# binary on the same address: the data dir tells them apart.
+made_up_state "http://localhost:$PORT" "$TMP/before-the-reboot"
+cp "$other/flightdeck.pid" "$DEV/flightdeck.pid"
+stack check
+expect_status 1
+expect_out "was not started from this checkout"
+# The same files with the data dir that binary runs on.
+made_up_state "http://localhost:$PORT" "$DATA"
+stack check
+expect_status 0
+passed
+
+fresh "check refuses on a state file whose stack no longer runs, and with none"
+stack check
+expect_status 1
+expect_out "No flightdeck was found listening there"
+made_up_state "http://localhost:$PORT" "$DATA"
+stack check
+expect_status 1
+printf '%s\n' "$$" >"$DEV/flightdeck.pid"
+stack check
+expect_status 1
+rm -f "$DEV/flightdeck.pid"
 passed
 
 printf '%s cases passed\n' "$PASSED"

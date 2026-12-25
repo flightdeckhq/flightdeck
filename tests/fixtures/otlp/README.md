@@ -70,9 +70,11 @@ two versions, by key and without values. In short:
   id and `canonical_model` is not.
 - `tool_decision` gains `model`, and every record gains
   `anthropic.provider` and `anthropic.custom_base_url`. `retention_sweep`
-  is a new record. The failed `tool_result` (`success=false`, `error`,
-  `error_type`) is new in the recordings, not known to be new in Claude
-  Code: no tool failed in those of 2.1.316.
+  is a new record. The `effort` key that is new on `api_request`, its span
+  and two metrics comes from the change of model, not of version. The failed
+  `tool_result` (`success=false`, `error`, `error_type`) is new in the
+  recordings, not known to be new in Claude Code: no tool failed in those of
+  2.1.316.
 - No record lost a key, except those of a signed-in user (`user.email`,
   `user.account_uuid`, `user.account_id`, `organization.id`): 2.1.358 is
   recorded on an API key, 2.1.316 on a login. Tests that need a signed-in
@@ -135,6 +137,69 @@ for 1.5 seconds (`session_end_hook_held_secs`), so that the failure is in
 the recording.
 
 Not recorded: a permission request, a compaction, a ChatGPT login.
+
+## Gemini CLI
+
+`gemini-cli-<version>/` is recorded by `tests/otlp/record_gemini_cli.py`:
+the real CLI, in the agent sandbox (`tests/agents/README.md`), with the
+telemetry block and the hooks `flightdeck connect` writes in its
+`settings.json`, the exporter pointed at the recorder, and `record_hook.py`
+as the hooks' program. The project is trusted by `trustedFolders.json`.
+
+```
+npm install --prefix ~/.cache/fd-gemini-cli --ignore-scripts @google/gemini-cli@<version>
+python tests/otlp/record_gemini_cli.py --gemini ~/.cache/fd-gemini-cli/node_modules/.bin/gemini
+```
+
+It needs `opentelemetry-proto` and `mcp`, which the sensor's dev
+dependencies bring, and Linux or macOS. The first five scenarios make short
+calls to Google (`gemini-3.5-flash-lite`) with `GEMINI_API_KEY`. The others
+run against `tests/agents/stub_model.py`, and `--stub-only` records just
+those.
+
+| Scenario | What it exercises |
+|---|---|
+| `tool-json` | two model calls with a `read_file` call between them |
+| `tool-no-content-json` | the same with `logPrompts` off: prompts, answers and tool arguments are gone, the system prompt is not, and the prompt is still in `process.command_args` |
+| `subagent-json` | a sub-agent. Its calls carry `role=subagent` and a `prompt_id` of `<agent id>#<turn>`; `metadata` of the `invoke_agent` call holds the agent id. Every hook has the root's session id |
+| `mcp-json` | a call of an MCP tool; the `BeforeTool` hook gets `mcp_context` |
+| `api-error-json` | a model that does not exist: `api_error` with status 404, exit status 1 |
+| `subagents-at-once-json` | two sub-agents of one name at the same time. The stub holds each answer until both have asked, so the run is proof that they overlap |
+| `mcp-denied-json` | the MCP call denied by the hook: a `tool_call` without a `decision`, with `error_type=policy_violation` and the error `Tool execution blocked: <our sentence>` |
+| `retry-json` | HTTP 503 once: `api_error`, then a pair for the second attempt |
+| `stop-json` | `continue: false` at `BeforeAgent`, `BeforeModel` and `BeforeTool`, a process each. All exit 0, and each reports its prompt and its `SessionEnd` hook. The stopped tool has `error_type=stop_execution` and the error `Agent execution stopped by hook: <our sentence>` |
+| `stop-in-subagent-json` | a stop given inside a sub-agent at `BeforeTool`, and repeated at `BeforeModel`: no model call follows, and both agents end |
+| `resume-json` | a session resumed by a second process (`--resume latest`) under the same id, with the same `prompt_id` |
+| `dotenv-endpoint-json` | `OTEL_EXPORTER_OTLP_ENDPOINT` in the project's `.env`: every request went to that address with the token saved for ours, and none to ours |
+| `terminal-clear-resume-json` | two prompts, `/clear`, a prompt, `/resume` to the first session, a prompt, `/quit`, in a terminal. `/resume` changes `session.id` and runs no hook; the `prompt_id` counter starts again; the resource keeps the first id throughout |
+| `terminal-reject-json` | a shell command the user refuses with Escape: `decision=reject`, `success=false`, and no `error` or `error_type` |
+
+In a terminal, `/quit` runs the `SessionEnd` hook three times, and two of
+the three are in the telemetry.
+
+A manifest has the keys of the Codex ones. `runs` holds the session, the
+exit status and the counts Gemini CLI itself printed (headless runs only),
+the number of the stub's model requests, and what the hooks answered. In
+every scenario the counts of the `gemini_cli.token.usage` metric equal the
+sums over the `api_response` records.
+
+Gemini CLI's own system prompt and list of tools are cut after 200
+characters (`[cut by the recorder]`), and `[opaque]` stands for a thought's
+signature.
+
+Measured with 0.74.1 on Linux, against the stub:
+
+- With nothing listening at the telemetry address, a headless run took 9.3
+  and 10.4 s instead of 2.0, `/clear` 7.9 and 8.4 s instead of 0.2, and
+  `/quit` 7.9 and 8.2 s instead of 0.4.
+- With one 3.6 MB image in the conversation the last `request_text` was 4.8
+  MB and the transcript file 9.6 MB; with three, 14.4 and 28.8. The file is
+  twice the text. A request to the exporter's address holds every call of
+  one second: the three-image run, whose calls the stub answers at once, sent
+  one of 29.1 MB.
+
+Not recorded: a Google sign-in, Vertex AI, `/model`, a compression, `ask`
+answered in a terminal.
 
 ## Agent frameworks (GenAI semantic conventions)
 
@@ -209,7 +274,9 @@ recording machine (managed settings, bundled plugins, the user's
 claude.ai connectors) are dropped. In a Codex recording, OpenAI's
 request, response and message ids are replaced by numbers (equal ids
 stay equal), and Cloudflare's ray ids, which name the nearest data
-centre, by zeros. Codex's own session, turn and call ids are kept: they
+centre, by zeros. In a Gemini CLI recording, `process.owner`,
+`installation.id` and `os_release` hold placeholders, and Google's ids of its
+answers are replaced by numbers in the same way. Codex's own session, turn and call ids are kept: they
 join the files. Machine paths are replaced by `/home/user` stand-ins:
 the scenario's working directory, the repository's checkouts and the
 home directory, each also in the dashed form Claude Code names a project
@@ -228,7 +295,10 @@ included:
   OpenAI organization and project ids, AWS access key ids, Google OAuth
   tokens, GitHub tokens and Flightdeck tokens, in string and bytes values
   alike
-- no request id of OpenAI's and no Cloudflare ray id
+- no request id of OpenAI's, no Cloudflare ray id and no response id of
+  Google's
+- no number of a Google Cloud project
+- no command line in `process.command_args` but one the manifest states
 - a complete manifest for a coding agent (`tests/fixtures/agents/README.md`)
 
 It also checks that each file decodes as the export of the signal its

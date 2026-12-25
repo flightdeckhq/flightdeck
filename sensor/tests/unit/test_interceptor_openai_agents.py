@@ -33,6 +33,7 @@ from flightdeck_sensor.core.session import (
     Session,
 )
 from flightdeck_sensor.core.types import SensorConfig
+from flightdeck_sensor.interceptor import _double_count
 from flightdeck_sensor.interceptor import openai_agents as wrap
 from flightdeck_sensor.transport.client import ControlPlaneClient
 
@@ -926,7 +927,7 @@ def otel_processor(sdk: Any) -> Iterator[Any]:
 def test_an_otel_processor_with_an_unknown_endpoint_warns_once(
     otel_processor: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for key in wrap._OTLP_ENDPOINT_ENV:
+    for key in _double_count.OTLP_ENDPOINT_ENV:
         monkeypatch.delenv(key, raising=False)
     session, _ = _session()
     with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor.interceptor.openai_agents"):
@@ -1267,7 +1268,7 @@ def test_tracing_on_with_no_processors_never_warns(
 def test_the_warning_names_the_instrumentation_distribution(
     otel_processor: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for key in wrap._OTLP_ENDPOINT_ENV:
+    for key in _double_count.OTLP_ENDPOINT_ENV:
         monkeypatch.delenv(key, raising=False)
     session, _ = _session()
     with caplog.at_level(logging.WARNING):

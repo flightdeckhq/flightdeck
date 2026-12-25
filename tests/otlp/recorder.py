@@ -1,7 +1,8 @@
 """A local OTLP/HTTP recorder and the scrubbing every recorded fixture gets.
 
 Shared by the drivers that record real agents' OTLP exports
-(record_claude_code.py, record_codex.py, record_genai.py). ``Recorder``
+(record_claude_code.py, record_codex.py, record_gemini_cli.py,
+record_genai.py). ``Recorder``
 keeps every request it receives; ``write_scenario`` filters, scrubs and writes them to a
 fixture directory with a ``manifest.json`` naming the files in the order
 they arrived, and refuses to keep a directory that fails the fixture
@@ -95,6 +96,9 @@ ATTRIBUTES_HEADER = "x-flightdeck-attributes"
 # The ids OpenAI gives the parts of a response: a prefix and a long hex
 # string. Numbered like the request ids, so that two of them stay two.
 _PROVIDER_ITEM_ID = re.compile(r"\b(resp|msg|rs|fc|ctc)_[0-9a-f]{24,}\b")
+# A run of base64 this long is a provider's own blob (encrypted reasoning, a
+# signature), which can hold an account's id.
+_BLOB = re.compile(r"[A-Za-z0-9+/_=-]{120,}")
 
 SIGNALS = {
     "/v1/logs": ("logs", ExportLogsServiceRequest),
@@ -142,8 +146,20 @@ class Recorder(http.server.ThreadingHTTPServer):
 class _Handler(http.server.BaseHTTPRequestHandler):
     server: Recorder
 
+    def _body(self) -> bytes:
+        if "chunked" not in (self.headers.get("transfer-encoding") or "").lower():
+            return self.rfile.read(int(self.headers.get("content-length") or 0))
+        # Node's exporters do not say how long a request is.
+        body = b""
+        while size := int(self.rfile.readline().split(b";")[0], 16):
+            body += self.rfile.read(size)
+            self.rfile.readline()
+        while self.rfile.readline().strip():
+            pass  # trailers
+        return body
+
     def do_POST(self) -> None:
-        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        body = self._body()
         encoding = (self.headers.get("content-encoding") or "").lower()
         if encoding == "gzip":
             body = gzip.decompress(body)
@@ -156,6 +172,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     ],
                     "content_encoding": encoding or None,
                     "attributes_header": self.headers.get(ATTRIBUTES_HEADER),
+                    # For the driver to look at; never written.
+                    "authorization": self.headers.get("authorization"),
                     "received_unix_nano": str(time.time_ns()),
                     "body": body,
                 }
@@ -260,6 +278,11 @@ def without_provider_ids(scrub: Callable[[str], str]) -> Callable[[str], str]:
         return PROVIDER_RAY.sub(PLACEHOLDER_RAY, text)
 
     return clean
+
+
+def without_blobs(text: str) -> str:
+    """``text`` with every provider's blob replaced."""
+    return _BLOB.sub("[opaque]", text)
 
 
 def secret_values() -> list[str]:

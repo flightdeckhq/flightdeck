@@ -294,7 +294,7 @@ var knownOverBudget = []knownSlow{
 	{storage.SQLite, "1m", "tokens by framework 90d", 2700 * time.Millisecond, false,
 		"every event joins its run and unnests context.frameworks (1.76-1.87 s)"},
 	{storage.SQLite, "1m", "fleet", 2200 * time.Millisecond, true,
-		"the context facets count every run's context (1.40-1.49 s, 1.54 s with other work on the machine)"},
+		"the context facets count every run's context (1.40-1.49 s, 1.53 s with other work on the machine)"},
 	{storage.Postgres, "1m", "estimated_cost by flavor 90d", 3600 * time.Millisecond, false,
 		"each metered call looks up its price row (2.34-2.49 s)"},
 	{storage.Postgres, "1m", "estimated_cost by model,provider 90d", 3800 * time.Millisecond, false,
@@ -462,16 +462,11 @@ const workersLockTimeoutMillis = 8000
 // storage.Open the server's defaults apply, and Postgres JIT-compiles
 // the dashboard's queries, which the binary never has it do.
 func binaryPostgresURL(t *testing.T, u string) string {
-	parsed, err := url.Parse(u)
+	withLockTimeout, err := storage.WithPostgresSetting(u, "lock_timeout", strconv.Itoa(workersLockTimeoutMillis))
 	if err != nil {
 		t.Fatal("the Postgres URL does not parse")
 	}
-	q := parsed.Query()
-	if q.Get("lock_timeout") == "" {
-		q.Set("lock_timeout", strconv.Itoa(workersLockTimeoutMillis))
-	}
-	parsed.RawQuery = q.Encode()
-	return apiapp.DatabaseURL(parsed.String())
+	return apiapp.DatabaseURL(withLockTimeout)
 }
 
 // seedFixture writes a size's pristine fixture and its manifest.

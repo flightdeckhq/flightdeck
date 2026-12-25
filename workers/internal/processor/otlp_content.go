@@ -115,6 +115,10 @@ func stripOTLPContent(e consumer.EventPayload) (stripped consumer.EventPayload, 
 		e.Result = nil
 		changed = true
 	}
+	if signalInputNeedsCaptureCheck(e) {
+		e.SignalData = signalMetadataOnly(e.SignalData)
+		changed = true
+	}
 	if e.EventType == "session_start" && e.CapturePrompts {
 		e.CapturePrompts = false
 		changed = true

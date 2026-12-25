@@ -504,6 +504,15 @@ def mcp_server_params(module: str) -> Any:
 # ---------------------------------------------------------------------
 
 
+# The Claude Sonnet model the scripts call: the MCP policy agents (23, 24),
+# the gateway route (15) and the two degrade demos, which start on it and
+# are moved to Haiku. Named once, because a retired id is answered 404:
+# Anthropic lists retirement dates at
+# https://platform.claude.com/docs/en/about-claude/model-deprecations
+# (this one: not before 2027-09-28). The pricing catalogue has it, so the
+# calls are priced.
+ANTHROPIC_SONNET_MODEL = "claude-sonnet-5-5"
+
 # The newest llama-index-llms-anthropic release known to fail on current
 # anthropic SDKs whatever the model: releases through 0.12.3 send
 # ``temperature``, which anthropic 1.x's Messages.create rejects, and
@@ -605,6 +614,12 @@ def wait_for_streamed_post_calls(
 EVENTS_LANDED_DEADLINE_S = 30.0
 # Poll gap while waiting for them: prompt, without hammering the API.
 EVENTS_POLL_S = 0.5
+# The client timeout of one Gemini call. Calls answer in a second or two,
+# a busy model has taken 37 s, and now and then the API accepts a request
+# and never answers it: litellm and google-genai then wait for minutes or
+# for ever, and run_all.py's kill reports a bare timeout instead of the
+# call that stalled.
+GEMINI_TIMEOUT_S = 40
 # The platform the sensor reports for a google-genai client on the
 # Gemini API (Vertex AI's is "vertex").
 GEMINI_API_PLATFORM = "gemini-api"

@@ -316,3 +316,113 @@ def test_sub_agents_hand_off_and_error_land_as_designed(flavor: str) -> None:
         "transfer_to_agent",
     ]
     assert {e["session_id"] for e in tool_calls} == {root}
+
+
+def _live_caller_of(tool_agent: Any) -> Any:
+    """An agent on a scripted live connection that calls ``tool_agent`` as
+    a tool and then waits, as a model that hears nothing does."""
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.base_llm_connection import BaseLlmConnection
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.tools.agent_tool import AgentTool
+    from google.genai import types
+
+    class Connection(BaseLlmConnection):
+        async def send_history(self, history: list[Any]) -> None: ...
+
+        async def send_content(self, content: Any) -> None: ...
+
+        async def send_realtime(self, blob: Any) -> None: ...
+
+        async def close(self) -> None: ...
+
+        async def receive(self) -> Any:
+            part = types.Part.from_function_call(name=tool_agent.name, args={"request": "go"})
+            yield LlmResponse(content=types.Content(role="model", parts=[part]))
+            await asyncio.Event().wait()
+
+    class Live(BaseLlm):
+        async def generate_content_async(self, llm_request: Any, stream: bool = False) -> Any:
+            raise NotImplementedError("a live-only model")
+            yield
+
+        @contextlib.asynccontextmanager
+        async def connect(self, llm_request: Any) -> Any:
+            yield Connection()
+
+    return LlmAgent(
+        name="live_agent", model=Live(model="live-scripted"), tools=[AgentTool(tool_agent)]
+    )
+
+
+@pytest.mark.parametrize("cancelled", [False, True], ids=["chose to leave", "cancelled"])
+def test_an_agent_tool_in_a_live_run_ends_as_its_consumer_left(
+    flavor: str, cancelled: bool
+) -> None:
+    root = str(uuid.uuid4())
+    flightdeck_sensor.init(
+        server=INGESTION_URL, token=TOKEN, session_id=root, agent_type="coding", quiet=True
+    )
+    flightdeck_sensor.patch(providers=[flightdeck_sensor.Provider.GOOGLE_ADK], quiet=True)
+    from google.adk.agents import LlmAgent
+    from google.adk.agents.live_request_queue import LiveRequestQueue
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.runners import InMemoryRunner
+    from google.genai import types
+
+    async def main() -> None:
+        thinking = asyncio.Event()
+
+        class Thinking(BaseLlm):
+            async def generate_content_async(self, llm_request: Any, stream: bool = False) -> Any:
+                thinking.set()
+                await asyncio.Event().wait()
+                yield
+
+        expert = LlmAgent(name="expert_agent", model=Thinking(model="scripted"))
+        runner = InMemoryRunner(agent=_live_caller_of(expert), app_name=APP)
+        adk_session = await runner.session_service.create_session(app_name=APP, user_id=USER)
+        queue = LiveRequestQueue()
+        queue.send_content(types.Content(role="user", parts=[types.Part.from_text(text="hi")]))
+        handling = asyncio.Event()
+
+        async def consume() -> None:
+            async with contextlib.aclosing(
+                runner.run_live(user_id=USER, session_id=adk_session.id, live_request_queue=queue)
+            ) as events:
+                async for event in events:
+                    if event.get_function_calls():
+                        await thinking.wait()
+                        handling.set()
+                        if cancelled:
+                            await asyncio.Event().wait()
+                        break
+
+        async with asyncio.timeout(STORED_TIMEOUT_SECS):
+            task = asyncio.create_task(consume())
+            await handling.wait()
+            if cancelled:
+                task.cancel()
+            await asyncio.wait({task})
+            assert task.cancelled() is cancelled
+
+    asyncio.run(main())
+    flightdeck_sensor.teardown()
+
+    def end() -> list[dict[str, Any]]:
+        return [
+            e
+            for e in _events(flavor)
+            if e["event_type"] == "session_end" and e["session_id"] != root
+        ]
+
+    wait_until(lambda: bool(end()), timeout=STORED_TIMEOUT_SECS, msg="the tool agent's end")
+    (stored,) = end()
+    (row,) = [r for r in _sessions(flavor) if r["agent_role"]]
+    assert (row["agent_role"], row["parent_session_id"]) == ("expert_agent", root)
+    if cancelled:
+        assert stored["payload"]["state"] == "error"
+        assert stored["payload"]["error"]["type"] == "CancelledError"
+    else:
+        assert "state" not in stored["payload"]

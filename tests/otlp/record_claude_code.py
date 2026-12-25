@@ -15,8 +15,9 @@ record, in a folder of its own:
     tar xzf anthropic-ai-claude-code-linux-x64-<version>.tgz
     # then --claude ~/.cache/fd-claude/package/claude
 
-Your own Claude Code is never run: the ``claude`` on PATH and anything in
-a folder Claude Code's installers use are refused. Each scenario gets a
+Your own Claude Code is never run: every ``claude`` on PATH, and anything
+in ``~/.local/share/claude``, ``~/.local/bin`` or ``~/.claude``, is
+refused. An npm install that is not on PATH is not recognised. Each scenario gets a
 home, a configuration folder and an environment of its own, made for it
 and deleted afterwards, so no login, setting, plugin or memory file of
 yours is in a recording.
@@ -427,13 +428,15 @@ def _dropped(name: Any, attrs: dict[str, Any]) -> bool:
 
 def check_program(program: Path) -> None:
     """Refuse to run the developer's own Claude Code, which has their login,
-    settings and plugins, and may update itself."""
+    settings and plugins, and may update itself: any ``claude`` on PATH, or
+    a program in a folder of the native installer."""
     if not program.is_file() or not os.access(program, os.X_OK):
         raise SystemExit(f"no such program: {program}")
     real = program.resolve()
-    installed = shutil.which("claude")
-    if installed and os.path.samefile(installed, real):
-        raise SystemExit(f"{program} is the claude on your PATH; name a copy")
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        installed = Path(folder, "claude")
+        if installed.is_file() and installed.samefile(real):
+            raise SystemExit(f"{program} is a claude on your PATH; name a copy")
     home = Path.home()
     for folder in (".local/share/claude", ".local/bin", ".claude"):
         for path in (Path(os.path.abspath(program)), real):

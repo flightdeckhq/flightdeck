@@ -45,6 +45,7 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    GEMINI_TIMEOUT_S,
     MS_PER_S,
     fetch_events_for_session,
     init_sensor,
@@ -80,6 +81,9 @@ def _router(api_key: str) -> Any:
         ],
         fallbacks=[{"missing": ["flash"]}],
         num_retries=0,
+        # A stalled request fails by name; a retry would add a request to
+        # the counts checked below.
+        timeout=GEMINI_TIMEOUT_S,
         # litellm 1.113 cools a deployment down after one 404, and the next
         # call would go straight to the fallback: every call here is to
         # send its own request to the missing model.

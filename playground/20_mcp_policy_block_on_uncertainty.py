@@ -12,9 +12,13 @@ when the control plane has a hiccup. The default is fail-open per
 Rule 28; opt-in via the kwarg trades availability for a tighter
 security boundary.
 
-Run independently of the dev stack — points the sensor at an
-invalid API URL on purpose. The MCP reference server still runs
-locally so call_tool can reach the wrapper.
+Only the API address is dead: events still go to the configured
+server's ingestion, as in a split deployment whose API is down, so the
+script also checks that the block landed there as a
+``policy_mcp_block`` event. The MCP reference server runs locally so
+call_tool can reach the wrapper.
+
+Rule 40d: self-skips (exit 2) when the dev stack isn't reachable.
 """
 
 from __future__ import annotations
@@ -35,9 +39,16 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    fetch_events_for_session,
+    init_sensor,
     mcp_server_params,
     print_result,
+    wait_for_dev_stack,
 )
+
+# Port 9 (discard) has no listener on a developer machine, so the policy
+# fetch is refused at once.
+DEAD_API_URL = "http://127.0.0.1:9/api"
 
 
 async def run_demo() -> int:
@@ -45,23 +56,16 @@ async def run_demo() -> int:
     session_id = str(uuid.uuid4())
     server_module = "playground._mcp_reference_server"
 
-    # Point the sensor at an invalid api_url so the preflight policy
-    # fetch fails. The mcp_block_on_uncertainty=True kwarg is the
-    # failsafe that blocks unmatched URLs anyway.
-    os.environ["AGENT_FLAVOR"] = flavor
-    # Bypass init_sensor (which leaves api_url to the sensor) so we
-    # can point the sensor at an invalid port. The whole point of
-    # this demo is to fail the preflight policy fetch — the
-    # init_sensor convention assumes a reachable API.
-    flightdeck_sensor.init(
-        server="http://localhost:4000/ingest",
-        token="tok_dev",
-        api_url="http://localhost:65535/api",  # nothing listens here
-        agent_type="coding",
-        capture_prompts=True,
-        session_id=session_id,
+    # The preflight policy fetch goes to a dead address and fails. The
+    # variable would win over the argument, so it is dropped here; the
+    # helper resolved the address this script reads events from when it
+    # was imported.
+    os.environ.pop("FLIGHTDECK_API_URL", None)
+    init_sensor(
+        session_id,
+        flavor=flavor,
+        api_url=DEAD_API_URL,
         mcp_block_on_uncertainty=True,
-        quiet=True,
     )
 
     flightdeck_sensor.patch(quiet=True)
@@ -83,10 +87,29 @@ async def run_demo() -> int:
     assert blocked_exc.decision_path == "mode_default", (
         f"expected mode_default, got {blocked_exc.decision_path}"
     )
+
+    events = fetch_events_for_session(
+        session_id,
+        expect_event_types=["session_start", "policy_mcp_block"],
+    )
+    blocks = [e for e in events if e.get("event_type") == "policy_mcp_block"]
+    assert len(blocks) == 1, (
+        f"expected one policy_mcp_block event, got {[e.get('event_type') for e in events]}"
+    )
+    decision = (blocks[0].get("payload") or {}).get("policy_decision") or {}
+    attribution = (decision.get("policy_id"), decision.get("scope"), decision.get("decision_path"))
+    assert attribution == ("local", "local_failsafe", "mode_default"), (
+        f"unexpected attribution on the stored block: {decision}"
+    )
     return 0
 
 
 def main() -> int:
+    try:
+        wait_for_dev_stack()
+    except RuntimeError as exc:
+        print_result("mcp-policy-block-on-uncertainty", False, 0, str(exc))
+        return 2
     t0 = time.monotonic()
     try:
         rc = asyncio.run(run_demo())
@@ -95,7 +118,7 @@ def main() -> int:
             "mcp-policy-block-on-uncertainty",
             rc == 0,
             duration_ms,
-            "MCPPolicyBlocked raised via local_failsafe with empty cache",
+            "MCPPolicyBlocked raised with no policy fetched; policy_mcp_block landed",
         )
         return rc
     except AssertionError as exc:

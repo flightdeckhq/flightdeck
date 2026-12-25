@@ -45,6 +45,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import Counter
@@ -741,7 +742,11 @@ def write(
 
 
 def _missing(scenario: Scenario, seen: Seen) -> str:
-    for what, least in scenario.shows.items():
+    wanted = [*scenario.shows.items()]
+    if scenario.serve_until:
+        # The server is ended without it when it takes too long.
+        wanted.append(scenario.serve_until)
+    for what, least in wanted:
         if (count := seen.count(what)) < least:
             return f"{count} of {what!r}, not {least}"
     return scenario.expect(seen)
@@ -907,8 +912,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error(f"{unset} not set; --stub-only needs none")
     root = FIXTURES / "agents" / f"opencode-{version}"
     for scenario in chosen:
-        shutil.rmtree(root / scenario.name, ignore_errors=True)
-        counts = record(scenario, args.opencode, version, root / scenario.name)
+        # The recording there is stays until there is a new one.
+        with tempfile.TemporaryDirectory() as tmp:
+            new = Path(tmp) / root.name / scenario.name
+            counts = record(scenario, args.opencode, version, new)
+            shutil.rmtree(root / scenario.name, ignore_errors=True)
+            shutil.copytree(new, root / scenario.name)
         print(f"recorded {scenario.name}: {sum(counts.values())} records", flush=True)
     print(f"wrote {root}")
 

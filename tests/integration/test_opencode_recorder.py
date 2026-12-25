@@ -37,6 +37,30 @@ name, version, program, out = sys.argv[1:]
 scenario = next(s for s in r.SCENARIOS if s.name == name and version in s.versions)
 print(json.dumps(r.record(scenario, Path(program), version, Path(out))))
 """
+# What each scenario with a server says of a run that shows all of ``shows``
+# and one too few of what the server was kept for.
+UNREACHED = """
+import json
+import record_opencode as r
+said = {}
+for s in (s for s in r.SCENARIOS if s.serve_until):
+    what, least = s.serve_until
+    counts = {**s.shows, what: least - 1}
+    seen = r.Seen(
+        {"inst": i, "kind": k.split(" ")[0], "name": k.split(" ")[1], "data": {}}
+        for k, n in counts.items() for i in range(n)
+    )
+    said[s.name] = [r._missing(s, seen), f"{least - 1} of {what!r}, not {least}"]
+print(json.dumps(said))
+"""
+MAIN = """
+import sys
+from pathlib import Path
+import record_opencode as r
+program, fixtures = sys.argv[1:]
+r.FIXTURES = Path(fixtures)
+r.main(["--opencode", program, "prompt"])
+"""
 WRITE = """
 import json, sys
 from pathlib import Path
@@ -117,6 +141,31 @@ def test_a_scenario_that_shows_something_else_is_not_written(
     assert ran.returncode == 1
     assert says in ran.stderr
     assert not out.exists()
+
+
+def test_a_server_ended_before_its_record_came_is_not_written() -> None:
+    ran = _python(UNREACHED)
+    assert ran.returncode == 0, ran.stderr
+    said = json.loads(ran.stdout)
+    assert {"compaction-and-delete", "stop-in-compaction", "two-folders"} <= said.keys()
+    for name, (says, expected) in said.items():
+        assert says == expected, name
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_a_recording_is_replaced_only_by_a_new_one(tmp_path: Path, shown: bool) -> None:
+    program = _opencode(tmp_path / "opencode", STARTED, *([TITLED] if shown else []))
+    script = program.read_text().replace(
+        "#!/bin/sh\n", '#!/bin/sh\n[ "$1" = --version ] && echo 2.6.7 && exit\n'
+    )
+    program.write_text(script)
+    out = tmp_path / "fixtures" / "agents" / "opencode-2.6.7" / "prompt"
+    out.mkdir(parents=True)
+    (out / "old").write_text("the recording there is")
+    ran = _python(MAIN, str(program), str(tmp_path / "fixtures"))
+    assert ran.returncode == (0 if shown else 1), ran.stderr
+    names = sorted(p.name for p in out.iterdir())
+    assert names == (["manifest.json", "records.jsonl"] if shown else ["old"])
 
 
 def test_a_refused_sandbox_ends_the_recorder(tmp_path: Path) -> None:

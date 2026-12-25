@@ -111,9 +111,10 @@ export class Reporter {
   }
 
   /** What the folder's next instance needs, for a closing one. */
-  running(options) {
+  running({ capture }) {
+    const at = Date.now();
     const runs = this.#own()
-      .map(({ run }) => run && handOver(run, options))
+      .map(({ run }) => run && handOver(run, { capture, at }))
       .filter(Boolean);
     return runs.length > 0 ? { runs } : null;
   }
@@ -176,6 +177,8 @@ export class Reporter {
     if (!session) return null;
     if (!session.run) {
       session.run = newRun(id, await session.info, this.#ctx.location.directory);
+      // It holds the session's title, which a model writes from the prompt.
+      session.info = null;
       if (session.run.parent) session.run.turn = this.#turnOf(session.run.parent);
     }
     if (!settings.capturePrompts) forgetContent(session.run);

@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { billingMode, errorTypeOf, messageOf } from "../opencode/payloads.mjs";
-import { ASIDE_LIMIT_MS, newRun, take, takeHook } from "../opencode/runs.mjs";
+import { ASIDE_LIMIT_MS, handOver, newRun, take, takeHook } from "../opencode/runs.mjs";
 import { load, recordings } from "./opencode_replay.mjs";
 import { bySession, ofType, report, reportServer } from "./opencode_report.mjs";
 
@@ -247,6 +247,14 @@ describe("the tokens OpenCode does not announce", () => {
       const [{ fields }] = take(run, event, { settings, parentTurn: null });
       assert.deepEqual([fields.tokens_total, fields.model, fields.provider_metadata.query_source], [30, source ? "t" : "m", source]);
     }
+  });
+
+  it("keep a session for the next instance only while their call may still run", () => {
+    const run = begun();
+    seen(run, "session.execution.succeeded");
+    takeHook(run, "title", { model: { id: "t", providerID: "p" }, system: null, at: 1000 });
+    assert.equal(handOver(run, { capture: true, at: 1000 + ASIDE_LIMIT_MS }).aside.source, "title");
+    assert.equal(handOver(run, { capture: true, at: 1000 + ASIDE_LIMIT_MS + 1 }), null);
   });
 
   it("hold what a step or a compaction used that the plugin did not see begin", () => {

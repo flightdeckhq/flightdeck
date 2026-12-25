@@ -4832,6 +4832,12 @@ without ending the session or losing anything of it. When it closes before
 that first hook, it ends the session, which starts again in the new folder.
 An event of a session no hook has fired for is passed over.
 
+Each instance reads the events at its own pace. When the old one has not yet
+read the last events of the session (its last call, the move) at the moment
+the first hook fires in the new folder, both pass them over: the call's
+tokens are still counted, as a difference in OpenCode's total (see Events),
+but its content and times and the `cwd_changed` signal are lost.
+
 **Start.** The first thing an instance sees of a session sends its
 `session_start`, and so does the next thing after its `session_end`, after
 a change of server, and after 30 minutes in which the plugin sent nothing of
@@ -11363,13 +11369,13 @@ though the screen still shows the run active. The state badge carries
 A closed run whose latest `session_end` has `end_reason=interrupted` (a
 Claude Code subagent cut off by an interrupt or `TaskStop`) reads
 `closed · interrupted` in the state badge, whose `data-state` stays
-`closed`, and in the Sub-agents tab: on the run's row under its parent, and on the parent's card when
-the parent is such a run. Its end row reads `run ended · interrupted`
-wherever an event's feed line shows, unless a `close_reason` other than
-`normal_exit` is there to show instead. No other `end_reason` changes
-these: they are ways a user leaves Claude Code, and any of them is listed
-as "End reason" in the end event's details. Only the latest end counts,
-since a subagent can be interrupted, resumed and then finish. The
+`closed`, and in the Sub-agents tab: on the run's row under its parent,
+and on the parent's card when the parent is such a run. Its end row reads
+`run ended · interrupted` wherever an event's feed line shows, unless a
+`close_reason` other than `normal_exit` is there to show instead. No other
+`end_reason` changes these: they are ways a user leaves Claude Code, and any
+of them is listed as "End reason" in the end event's details. Only the latest
+end counts, since a subagent can be interrupted, resumed and then finish. The
 sessions listing the tab reads does not carry the reason, so each closed
 Claude Code row asks `GET /v1/events` for its run's newest `session_end`;
 until the answer arrives, or when it fails, the row reads `closed`.

@@ -76,9 +76,12 @@ export function forgetContent(run) {
   for (const tool of Object.values(run.tools)) tool.input = null;
 }
 
-/** A copy of `run` for the folder's next instance, or null when no model call is running. */
-export function handOver(run, { capture }) {
-  if (!run.running && !run.aside && !run.compacting) return null;
+/** Whether the call the last such hook was for may still be running. */
+const asideRuns = ({ aside }, at) => aside !== null && at - aside.at <= ASIDE_LIMIT_MS;
+
+/** A copy of `run` for the folder's next instance, or null when no model call is running at `at`. */
+export function handOver(run, { capture, at }) {
+  if (!run.running && !asideRuns(run, at) && !run.compacting) return null;
   const copy = structuredClone(run);
   if (!capture) forgetContent(copy);
   return copy;
@@ -104,8 +107,7 @@ function unexplained(run, settings) {
   const rest = run.totals && minus(usage, run.totals);
   run.totals = usage;
   if (!rest || tokensIn(rest) === 0) return [];
-  const recent = run.aside && at - run.aside.at <= ASIDE_LIMIT_MS;
-  const { source, model } = recent ? run.aside : { model: run.model };
+  const { source, model } = asideRuns(run, at) ? run.aside : { model: run.model };
   run.aside = null;
   return [{ type: "post_call", unique, at, turn: run.turn, fields: callFields(run, settings, { model, usage: rest, querySource: source }) }];
 }

@@ -218,6 +218,15 @@ describe("capture turned off in the middle of a run", () => {
     });
   }
 
+  it("a session's title, which OpenCode tells with the session, is not kept, whatever the settings", async (t) => {
+    const played = await reporting(t, server, marked("2.6.7/subagent"));
+    await played.replay.until("event session.step.ended");
+    const held = [...sharedBy(played).sessions.values()];
+    assert.deepEqual(held.map(({ info }) => info), [null, null]);
+    assert.equal(found(held.map(({ run }) => run)).includes("title"), false);
+    await played.replay.run();
+  });
+
   it("nothing is left for the next instance of an answer that had begun", async (t) => {
     const { replay, save } = await reporting(t, server, marked("2.6.7/reload-in-answer"));
     await replay.until("event session.text.started");

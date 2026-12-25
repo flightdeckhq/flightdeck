@@ -307,7 +307,8 @@ flightdeck/
 │   │   │   ├── google_adk.py   # Google ADK runner plugin → one child session per sub-agent run, hand-offs
 │   │   │   ├── _child_posts.py # Child-session events posted off the event loop, in order (LangGraph and Google ADK wraps)
 │   │   │   ├── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
-│   │   │   └── claude_agent_sdk_usage.py # Settles an Agent SDK run's token counts against its results
+│   │   │   ├── claude_agent_sdk_usage.py # Settles an Agent SDK run's token counts against its results; a turn's share of the running cost and API time
+│   │   │   └── claude_agent_sdk_turn.py # What an Agent SDK turn's result says: turn_ended data, a failed API call's error
 │   │   ├── providers/
 │   │   │   ├── protocol.py     # Provider Protocol: token estimation, usage extraction (incl. in-stream usage), call details, endpoint vendor / locality, content extraction
 │   │   │   ├── anthropic.py    # AnthropicProvider: handles system, messages, tools, response
@@ -328,6 +329,7 @@ flightdeck/
 │           ├── test_anthropic_resource_patch.py
 │           ├── test_body_limit.py
 │           ├── test_compat_crewai_mcp.py
+│           ├── test_claude_agent_sdk_turn.py
 │           ├── test_claude_agent_sdk_usage.py
 │           ├── test_context.py
 │           ├── test_cross_agent_messages.py
@@ -3035,10 +3037,11 @@ From the stream:
 | SDK message | Event |
 |---|---|
 | `SystemMessage` with subtype `init` | `session_start`: `context` carries the Claude Code version, the entrypoint, the model, the permission mode, the working directory, the API key source and the configured MCP servers, each in the object shape of `context.mcp_servers` (see MCP event types) with its name; the message states none of the other fields, so they are null or empty |
-| `AssistantMessage` | one `post_call` per message id: the model, the input and cache token counts, `service_tier`, `speed` and `inference_geo` of its `usage`, its output (see Token counts), `stop_reason`, the billing mode, `provider_metadata.platform`, and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response), dated when the message's last block arrived. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
+| `AssistantMessage` | one `post_call` per message id: the model, the input and cache token counts, `service_tier`, `speed` and `inference_geo` of its `usage`, its output (see Token counts), `stop_reason`, the billing mode, `provider_metadata.platform`, `latency_ms` (see Times), and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response), dated when the message's last block arrived. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
 | `ToolResultBlock` in a `UserMessage` | one `tool_call` per tool the model asked for, or an `mcp_tool_call` for an `mcp__<server>__<tool>` name, sent after its `post_call` once the outcome is known, or at the end of the run without one, dated when the result arrived |
 | `SystemMessage` with subtype `permission_denied`, and a `ResultMessage`'s `permission_denials` | `session_signal` `permission_denied`, once per call |
-| `ResultMessage` | the turn's last `post_call`, held until now, then a `post_call` per model for the calls the stream did not show |
+| `SystemMessage` with subtype `compact_boundary` | `session_signal` `context_compacted`, with the message's `trigger` and, as `context_tokens`, its `pre_tokens`; the summary is not in the message, so the signal has no content |
+| `ResultMessage` | the turn's last `post_call`, held until now, then a `post_call` per model for the calls the stream did not show, an `llm_error` when the turn ended on a failed model call, and `session_signal` `turn_ended` (see The end of a turn) |
 | end of the run | `session_end` (`close_reason=normal_exit`, or `state=error` when the run's last `ResultMessage` failed) |
 
 Every event of the run carries the bare `framework=claude_agent_sdk`;
@@ -3131,7 +3134,60 @@ absorbs the excess, and nothing is ever sent negative.
 **Times.** A call is dated when its message's last block arrived and a
 tool when its result did, never before its `post_call`, not when the
 event is sent: a message is reported only when its chain moves on, which
-is after the tools it asked for have run.
+is after the tools it asked for have run. Events that follow from each
+other at once (a turn's last call, its `turn_ended`, the `session_end`)
+are dated a millisecond apart, which is what SQLite keeps, so that they
+list in order.
+
+A call's `latency_ms` runs from the moment the model had what it needed
+to that same end, both on the application's clock. For the main loop that
+is the prompt (the `UserPromptSubmit` callback, else the turn's `init`
+message), the end of a compaction, or the end of the last tool the
+previous message asked for (when the tool's callback ran, else when its
+result arrived), and never before that message had ended. For a
+sub-agent's first call it is the start of the tool call that started the
+sub-agent. It is null when none of these is known, and on an `unlisted`
+call. An application that is slow to read the stream lengthens it, since a
+message is seen only when it is read.
+
+**The end of a turn.** Each `ResultMessage` sends one `session_signal`
+`turn_ended` after the turn's calls, with the main loop's model as
+`model`, so the session shows that model again after a sub-agent's or an
+unlisted call. It is metadata, sent whatever the capture setting, and
+never holds the result's text. A result that ran no model turn, did not
+fail and has nothing to report (a blocked prompt, a local command, a
+background notice answered with another) sends none. `signal_data`:
+
+| Key | Value |
+|---|---|
+| `outcome` | `interrupted` when someone stopped the turn: the application interrupted it (`terminal_reason` is `aborted_streaming` or `aborted_tools`), or Flightdeck stopped the run and its denied tool call ended the turn (`hook_stopped`). Otherwise the result's `subtype` (`success`, `error_max_turns`, `error_max_budget_usd`, ...), which is also `success` for a turn that ended on an API failure |
+| `is_error` | whether the result is an error |
+| `terminal_reason`, `stop_reason`, `api_error_status` | the result's own, when present |
+| `model_turns` | the result's `num_turns` |
+| `duration_ms` | the turn's wall time as Claude Code measured it |
+| `duration_api_ms` | the turn's share of Claude Code's running total of API time, which counts its helper calls and calls that ran at once, so it can exceed `duration_ms`. Left out when the result states no total (0, as after a `/compact`) and on the result after such a one, whose share would hold two turns' |
+| `permission_denials` | how many refused calls the result lists that no earlier result of the run listed |
+| `trigger` | the kind of message that started the turn, when it was not a person's prompt (`task-notification`, `peer`, ...) |
+| `cost_reported`, `cost_source`, `cost_basis` | on a `metered` run only: the turn's share of `total_cost_usd` in USD, `agent`, and Claude Code's `costBasis` for the run's models (`list`, `managed`, `unknown`, or `mixed` when they differ). Left out when the result states no cost; the next share then includes it, so a run's shares add up to its total |
+
+Both shares are left out on the first result of a resumed run, or of one
+on a custom transport, whose totals include the session's past.
+
+A turn that ended on a failed model call sends one `llm_error` before its
+`turn_ended`: the result is an error and either has an
+`api_error_status`, or its `terminal_reason` is `api_error`, or the main
+loop's last message is Claude Code's own report of an API error (a prompt
+over the context window has only that). It has the shape of the plugin's
+for `StopFailure`: `provider=anthropic`, `terminal=true`, the model the
+turn asked for, `error.http_status` (the `api_error_status`), and
+`error.provider_error_code` (that message's `error` value).
+`error.error_type` is `overloaded` for HTTP 529, for which Claude Code
+says `server_error`; else what the fixed opening of Claude Code's message
+or its `error` value maps to in the plugin's table (see Claude Code >
+Per-turn flush); else, with no value, it follows the status.
+`error.error_message` is `Claude Code API error: <error value, else HTTP
+status>`, with the result's text, on one line and cut to 200 characters,
+appended only under `capture_prompts`.
 
 **Tools.** The result, as the model received it, and whether it is an
 error come from the stream, which has one for every tool the model asked
@@ -8858,7 +8914,10 @@ failed stream was billed for tokens (see `llm_error`): the provider-billed
 tokens the session and agent totals and `estimated_cost` count, so every
 server-side total of tokens agrees. The latency metrics (`latency_avg`, `latency_p50`,
 `latency_p95`) aggregate `post_call` events only; the `latency_ms` a
-plugin `tool_call` carries (the tool's own duration) is not included.
+plugin `tool_call` carries (the tool's own duration) is not included. An
+Agent SDK run's calls are timed from its message stream (see Sensor >
+Claude Agent SDK); its `unlisted` calls have no latency and are not
+included.
 
 Dimensions that live on `sessions` (`framework`, `host`, `agent_type`,
 `agent_role`) are accessed via a JOIN against `sessions` when the
@@ -9047,6 +9106,13 @@ For a `metered` call, Flightdeck uses the first of these that exists:
 3. **Unpriced**: the model has no price and no cost was reported. The
    call contributes $0, and the response names the model (see
    `models_unpriced` below) instead of presenting $0 as a price.
+
+An Agent SDK run's calls carry no reported cost. Claude Code states a
+running total per turn, worked out from its own price table, and splitting
+it over calls would invent figures. On a metered run the turn's share is
+kept on the `turn_ended` signal (`cost_reported`, `cost_source=agent`) for
+comparison and is no part of `estimated_cost`; a subscription or local run
+sends none, since nothing is billed at it.
 
 #### Model ids
 
@@ -12745,7 +12811,7 @@ turn, an MCP server's request for input. One event type carries
 all of them, named by `signal`, so a client that reports a new kind of
 change adds a signal name rather than an event type. The Claude Code
 plugin emits it from its hooks, and the Claude Agent SDK interceptor
-emits `permission_denied`.
+emits `permission_denied`, `context_compacted` and `turn_ended`.
 
 - `signal` (required): a lowercase identifier, `^[a-z][a-z0-9_]{0,63}$`.
   The vocabulary is open; ingestion checks the form only, and the
@@ -12762,7 +12828,7 @@ emits `permission_denied`.
 | `signal` | Source (a Claude Code hook unless named otherwise) | `signal_data` | Content (capture on) |
 |---|---|---|---|
 | `context_compaction_started` | `PreCompact` | `trigger` (`manual`, `auto`) | `custom_instructions` |
-| `context_compacted` | `PostCompact` | `trigger` | `compact_summary` |
+| `context_compacted` | `PostCompact`; the Claude Agent SDK's `compact_boundary` message | `trigger`, and, from the SDK, `context_tokens` (the context's size before) | `compact_summary`; none from the SDK |
 | `model_switched` | `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source` (`command`, `picker`, `sdk`, `auto`, `resume`), `context_tokens`, `prompt_cache_warm`, `cache_ttl`, `estimated_cache_write_usd`, `pricing` | none |
 | `notification` | `Notification` | `notification_type` (`permission_prompt`, `idle_prompt`, `auth_success`, `elicitation_dialog`, `agent_needs_input`, `quota_auto_resume_fired`, and the rest Claude Code sends) | `title`, `message` |
 | `permission_requested` | `PermissionRequest` | `tool_name`, `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
@@ -12777,12 +12843,13 @@ emits `permission_denied`.
 | `config_changed` | `ConfigChange` | `source` (`user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills`), `file_path` | none |
 | `elicitation_requested` | `Elicitation` (an MCP server asks the user for input) | `mcp_server`, `mode` (`form`, `url`), `elicitation_id` (URL mode) | `message`, `url`, `requested_schema` (as JSON text) |
 | `elicitation_responded` | `ElicitationResult` | `mcp_server`, `mode`, `elicitation_id`, `action` (`accept`, `decline`, `cancel`) | `content`, the user's answer (as JSON text) |
-| `turn_ended` | `Interrupt` | `outcome` (`interrupted`), `interrupted_by` (the hook's `source`: `user`, `session`, `system`), `reason` (`stop`, `permission_denied`, `rewind`, `other`), `via` (`terminal`, `client`) | none |
+| `turn_ended` | `Interrupt`; the Claude Agent SDK's result message | `outcome`; from the plugin, `outcome` is `interrupted`, with `interrupted_by` (the hook's `source`: `user`, `session`, `system`), `reason` (`stop`, `permission_denied`, `rewind`, `other`) and `via` (`terminal`, `client`); from the SDK, the keys listed under Sensor > Claude Agent SDK, The end of a turn | none |
 
 A source sends `turn_ended` when it can say more about a turn's end than
 the turn's calls do, and `outcome` is `interrupted` for a turn someone
 stopped, whatever the source; other values are the source's own words. The
-Claude Code plugin sends it only for an interrupt.
+Claude Code plugin sends it only for an interrupt, and the Claude Agent
+SDK interceptor for every turn.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the
@@ -12839,10 +12906,11 @@ request for input. An elicitation's URL is content, not metadata: a
 URL-mode request can carry a token in it.
 
 The worker stores the event and advances the session's `last_seen_at`.
-A `model_switched` signal carries the new model as `model`, which the
-worker makes the session's model, and the plugin labels later
-`pre_call` events with it; the other signals carry no `model`. No
-signal changes a token count.
+A `model_switched` signal carries the new model as `model`, and the
+plugin labels later `pre_call` events with it; an Agent SDK run's
+`turn_ended` carries the main loop's model. The worker makes either the
+session's model. The other signals carry no `model`. No signal changes a
+token count.
 
 ### MCP event types (`mcp_tool_list`, `mcp_tool_call`, `mcp_resource_list`, `mcp_resource_read`, `mcp_prompt_list`, `mcp_prompt_get`)
 

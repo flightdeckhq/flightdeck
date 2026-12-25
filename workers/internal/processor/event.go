@@ -789,8 +789,8 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 	case "session_signal":
 		// A session change that is not a call (compaction, model
 		// switch): it advances last_seen_at and changes no token
-		// count; a model_switched signal's model becomes the
-		// session's model.
+		// count; the model of a model_switched signal, or of an
+		// Agent SDK run's turn_ended, becomes the session's model.
 		if err := p.session.HandlePostCall(ctx, e); err != nil {
 			return err
 		}

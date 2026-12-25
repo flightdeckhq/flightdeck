@@ -229,6 +229,11 @@ All notable changes to Flightdeck are documented here.
 - The Fleet page and the Events page's filter counts load faster on a
   long history: the counts of a filtered window come from one read of its
   events instead of twenty.
+- Analytics charts over a long window load faster, with the same numbers.
+  An estimated-cost chart finds the price of a model once instead of once
+  per call: over 90 days of a history of 1,000,000 events it took 3.1 s
+  on SQLite and 2.6 s on Postgres and now takes 1.4 s and 0.8 s. The
+  other daily charts take about a third less on SQLite.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
   (the Directives page's "All … runs") reaches the flavor's live sessions

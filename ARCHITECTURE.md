@@ -8445,13 +8445,17 @@ At that size:
 
 | Requests | SQLite | Postgres |
 |---|---|---|
-| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.9 s | up to 1.2 s |
-| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 1.1-1.9 s | 0.5-0.8 s |
+| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.7 s | up to 0.8 s |
+| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 0.7-1.3 s | 0.4-1.0 s |
 | the sub-agent metrics, any window | 0.5-0.8 s | under 0.3 s |
-| `estimated_cost`, 7 / 30 / 90 days | 0.3 / 1.2 / 2.9-3.4 s | 0.3 / 1.0 / 2.4-2.5 s |
+| `estimated_cost` by event dimensions, 7 / 30 / 90 days | 0.1 / 0.5 / 1.2-1.4 s | 0.1 / 0.3 / 0.8 s |
+| `estimated_cost` by `framework`, 90 days | 2.2 s | 1.5 s |
 
-At 100,000 events every analytics request takes under 0.35 s on both.
-These are requests sent alone. A request runs its window and then the
+At 100,000 events every analytics request takes under 0.25 s on both.
+These are requests sent alone. The Analytics page sends thirteen, six
+at a time, and on SQLite queries that run at the same time slow each
+other down, so its last chart is there later than its slowest request
+alone would be. A request runs its window and then the
 window before it (for `period_change_pct`), one statement after the
 other. The previous window of `tokens`, `policy_events` and
 `estimated_cost` is a single total; the averages, the percentiles and
@@ -8862,8 +8866,8 @@ quoted literals from the API's own configuration, never request input).
 The API's database connections
 run with Postgres's JIT disabled: compiling the long cost expression
 costs more than it saves for interactive queries. An estimated-cost
-query over 100,000 LLM calls in its window answers in about half a
-second.
+chart over 90 days that hold 170,000 LLM calls, with as long a window
+before them, answers in about 1.4 s on SQLite and 0.8 s on Postgres.
 
 Every response that carries a cost also says what the number leaves
 out, with three keys: `partial_estimate` is true when `models_unpriced`

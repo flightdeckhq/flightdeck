@@ -2,6 +2,7 @@
 // normal worst case, and PreToolUse runs only for MCP tools (the only
 // tools the plugin gates).
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";

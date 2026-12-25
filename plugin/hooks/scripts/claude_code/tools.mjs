@@ -109,14 +109,9 @@ export function buildToolCallPayload({
     hasContent = true;
   }
 
-  // Preserve basePayload's parent_session_id when interior
-  // subagent context set it (the modern Agent tool path). Fall back
-  // to the legacy ``isSubagentCall ? sessionId : null`` shape for
-  // the deprecated Task-tool informational hint (retained as
-  // forward-compat on the parent's tool_call event for any consumer
-  // still reading it). The two paths are mutually exclusive — when
-  // interior context is active, basePayload.parent_session_id is
-  // the OUTER session id; when it isn't, the legacy line applies.
+  // parent_session_id is the parent of the session that made the call:
+  // the outer session for a sub-agent's call, null for the main session's,
+  // a Task call included.
   const payload = {
     ...basePayload,
     event_type: eventType,
@@ -124,9 +119,7 @@ export function buildToolCallPayload({
     tool_input: toolInputJson,
     tool_result: null,
     is_subagent_call: isSubagentCall,
-    parent_session_id:
-      basePayload.parent_session_id ??
-      (isSubagentCall ? sessionId : null),
+    parent_session_id: basePayload.parent_session_id ?? null,
     // Real tool wall time from Claude Code on PostToolUse /
     // PostToolUseFailure, null when the hook does not carry it. The
     // same value lands as duration_ms so tool_call and mcp_tool_call

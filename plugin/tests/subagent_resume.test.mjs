@@ -21,6 +21,7 @@
 //     that never existed sends nothing;
 //   * a subagent that was interrupted, which gets no SubagentStop, is ended
 //     by the parent's Interrupt, Stop or SessionEnd.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -6,6 +6,7 @@
 // as one of the tool's arguments. The bounds themselves
 // (core/tool_content.mjs) are privacy and size bounds and stay.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

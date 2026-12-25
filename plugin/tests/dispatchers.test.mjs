@@ -15,6 +15,7 @@
 // (no real Claude Code binary, no real network) per the
 // supervisor's commit-6 scope.
 
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

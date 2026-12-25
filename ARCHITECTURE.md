@@ -242,6 +242,7 @@ flightdeck/
 ├── scripts/installer-service-gate.sh  # install.sh with the service accepted, then re-run as an upgrade, against the real systemd or launchd: the running process is the new binary
 ├── scripts/test-install-ps1.ps1  # install.ps1 piped through iex against a local release layout, under Windows PowerShell 5.1 and 7
 ├── scripts/fake-claude.sh      # A stand-in `claude` CLI for the connect tests on Unix and the install gate: records argv and stdin, keeps plugin state
+├── scripts/record-claude-plugin-cli.sh  # Prints a real Claude Code's answers to the connector's commands, in the plugin's sandbox: what both stand-ins copy
 ├── scripts/check-installer-copies.sh  # Fails when docs/install.sh or docs/install.ps1 differs from the root installer; `make installer-copies` refreshes them
 ├── scripts/readme-budget.sh    # The README's command budget: one install command, per-section and total limits, 300 lines
 ├── scripts/demo_seed.py        # Fills a throwaway flightdeck with invented agents, for the README's images
@@ -614,12 +615,14 @@ flightdeck/
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
 │       │                       # mcp_identity, mcp_policy, remembered_decisions
+│       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
 │       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
 │       │                       # organization's id); 2.1.358 also times the transcript around two hooks
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
-│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run)
+│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run),
+│                               # opencode-recorder (the plugin that records OpenCode from inside it)
 │
 ├── playground/                 # Working examples per supported framework
 │   ├── _helpers.py             # init_sensor with required flavor + capture defaults
@@ -647,7 +650,10 @@ flightdeck/
 ├── tests/
 │   ├── integration/            # Full-pipeline pytest suite against the dev stack, on Postgres and on SQLite
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
-│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api)
+│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
+│   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
+│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
 ```
@@ -3979,7 +3985,9 @@ in it is escaped as RFC 6901 says (`~1`, `~0`).
 dashboard can distinguish sub-agent spawns from regular tool calls.
 Consumed alongside `parent_session_id` by the dashboard's
 swimlane connectors and the SessionDrawer Sub-agents tab to render
-the parent's spawn event as the anchor for child rows.
+the parent's spawn event as the anchor for child rows. The call belongs
+to the session that made it, so its `parent_session_id` is that
+session's own parent: null when the main session made the call.
 
 ### Tool output
 
@@ -4980,6 +4988,8 @@ fields. Sub-agent sessions additionally carry
   "content": null,
   "parent_session_id": null,
   "agent_role": null,
+  "turn_id": "0c1e6b52-7f0b-4c1e-9a55-3f1f0d2b9e77",
+  "originating_event_id": null,
   "timestamp": "2026-04-07T10:00:00Z"
 }
 ```
@@ -4997,6 +5007,17 @@ cap, and a body that leaves the event over the 768 KiB body limit is
 cut to fit (see Content Capture). When `capture_prompts=false` both
 fields are absent and
 `has_content=false`.
+
+Any event may also carry `directive_session_ids`: a list of at most 16
+session ids besides the event's own whose pending directive this client
+will act on. A client that runs sub-agents in one process sends a
+sub-agent's ancestors, so a directive for the run reaches it on whichever
+session's event it sends next; a client whose chain is deeper sends the
+root and the nearest 15. The sensor and the Claude Code plugin do not send
+it. Only ingestion's directive lookup reads the field (see Response
+envelope). It is a field of the worker's event structure so that a case
+variant of its name is refused like any other, and the worker stores it
+nowhere.
 
 Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
@@ -5080,6 +5101,42 @@ feeds is described under Cost estimation.
 `provider_metadata.request_id` (see `post_call`) completes the set. The worker copies each payload field
 above into `events.payload` under the same key.
 
+#### Turn and call links
+
+Two optional fields say where an event sits in its run. Both are
+identifiers, never content, and are sent whatever the capture setting;
+the worker stores each in `events.payload` under its own name, and every
+endpoint that returns events returns them there.
+
+`turn_id` names the turn: everything one user prompt, or one top-level run
+of an agent framework, caused. It is an opaque string of 1 to 128
+printable ASCII characters without spaces, unique within a run. A
+sub-agent's events carry it under the same value as its parent's, so the
+value ties the two runs together; a sub-agent that is resumed or woken by
+a later prompt carries that prompt's turn from then on. An event sent late
+carries the turn it happened in, not the one it was sent in.
+
+| Carries the turn | Belongs to no turn, so carries none |
+|---|---|
+| `pre_call`, `post_call`, `embeddings`, `llm_error`, `tool_call`, `mcp_tool_*`, `mcp_resource_*`, `mcp_prompt_*`, `policy_*`, `mcp_policy_user_remembered`, `session_signal`, and the `session_start` of a sub-agent | the `session_start` of a root run, `session_end`, `directive_result`, `mcp_server_attached`, `mcp_server_name_changed` |
+
+The client keeps this table. Ingestion checks the form of the value alone,
+on every event type, and the form also keeps text out of the field. The
+sensor, the Claude Code plugin and the OTLP receiver do not send
+`turn_id`. An event sent without one is stored without the key, and no
+migration fills it in on stored rows. There is no column or index for it:
+a run's events are read whole through `events_session_idx`.
+
+`originating_event_id` names the event this one follows from. Besides the
+events listed under Event Types > `originating_event_id` chain, a client
+may send it on:
+
+| On | It names |
+|---|---|
+| a `tool_call` or `mcp_tool_call` | the `post_call` whose response asked for the tool |
+| a sub-agent's `session_start` | the event in the parent's run that started it: the tool call, else the model call |
+| a `post_call` of a sub-agent reported inside its parent's session | the `tool_call` it ran inside |
+
 ### Validation rules
 
 The ingestion handler rejects events with 400 when:
@@ -5089,6 +5146,11 @@ The ingestion handler rejects events with 400 when:
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
 - `session_id` does not match the UUID regex.
+- `parent_session_id` is not a UUID.
+- `directive_session_ids` is not a list, holds more than 16 entries, or
+  holds one that is not a UUID.
+- `turn_id` is not a string of 1 to 128 printable ASCII characters
+  without spaces.
 - `occurred_at` is more than 48h in the past (`maxClockSkewPast`) OR
   more than 5m in the future (`maxClockSkewFuture`). The 48h past
   bound accommodates retry-after-long-outage windows.
@@ -5117,8 +5179,17 @@ The ingestion handler rejects events with 400 when:
   `partial_tokens_input` or `partial_tokens_output` is not an integer
   from 0 to 2^53.
 
-A JSON null counts as absent for each of these. A stream outcome, abort
-reason or error type outside its vocabulary is not rejected:
+A JSON null counts as absent for each of these.
+
+A `parent_session_id` equal to the event's own `session_id` (ignoring
+case) also counts as absent: a session is not its own parent, and the
+worker would meet a loop in the tree. `POST /v1/events` publishes the
+event with the field set to null rather than refusing it, because the
+Claude Code plugin up to 0.11 names the session itself on the `tool_call`
+of a tool called `Task`, and it does not resend an event that got a 400.
+
+A stream outcome, abort reason or error type outside its vocabulary is
+not rejected:
 `streaming.final_outcome` (`completed`, `aborted`), `streaming.abort_reason`
 and an `llm_error`'s `error.abort_reason` (`client_aborted`,
 `error_before_stream`, `error_mid_stream`, `timeout`) and `error.error_type`
@@ -5212,24 +5283,51 @@ listener, and logs it.
 ### Response envelope
 
 ```json
-{ "status": "ok", "directive": null, "attached": false }
+{ "status": "ok", "directive": null, "attached": false, "features": ["child_directives"] }
 ```
 
 ```json
 {
   "status": "ok",
   "directive": {
+    "id": "uuid",
+    "session_id": "uuid",
     "action": "shutdown",
     "reason": "kill_switch_activated",
     "grace_period_ms": 5000
   },
-  "attached": false
+  "attached": false,
+  "features": ["child_directives"]
 }
 ```
 
 Directives are delivered in the HTTP response envelope of the sensor's next
 `POST /v1/events` call. Delivery latency equals the time between LLM calls.
 Idle agents do not receive directives until they make their next LLM call.
+
+`directive.session_id` is the session the directive was addressed to, in
+the spelling the request used. For a directive addressed to a flavor and
+to no session it is the event's own session. It differs from the event's
+`session_id` only when the event asked for other sessions' directives
+with `directive_session_ids`: the response then carries the oldest
+directive pending for the event's session, its flavor or any listed
+session. Age alone decides, so an older directive for an ancestor comes
+before one for the event's own session, which the next event gets.
+When it hands out another session's directive, ingestion logs both ids
+and the directive's id at info level, so an operator can see which
+session's event took a Stop.
+
+An event that names only a `parent_session_id` never receives its parent's
+directive. A directive is delivered once, and a client that does not ask
+for its ancestors' directives may discard the response to a sub-agent's
+event, as the sensor does for a child's start and end; handing it the
+parent's Stop there would lose the Stop.
+
+`features` lists what this server does that a client must not assume of
+every server, and is on every 200 response of `POST /v1/events`. Its one
+value, `child_directives`, says the server honours
+`directive_session_ids`. A client that finds the value or the list
+missing is talking to a server that ignores the field.
 
 The `attached` boolean is `true` exclusively on `session_start` responses
 whose `session_id` matches a pre-existing `sessions` row in any state.
@@ -5382,7 +5480,9 @@ a `session_end` closes an open one.
 ### Heartbeat and health
 
 `POST /v1/heartbeat` advances `last_seen_at` without an event payload
-and returns the session's pending directive, as an event POST does. The
+and returns the session's pending directive, as an event POST does, with
+the `session_id` it was addressed to. It takes no
+`directive_session_ids` and returns no `features`. The
 Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
 signal at the cadence it produces them).
@@ -7702,7 +7802,8 @@ verbatim ones (see Cost estimation).
 
 `payload` JSONB carries event-type-specific extras: streaming sub-object on
 `post_call`, the token and cost fields that are not columns (see
-`POST /v1/events`), error taxonomy fields on `llm_error`, `directive_name` /
+`POST /v1/events`), `turn_id` and `originating_event_id` (see Turn and
+call links), error taxonomy fields on `llm_error`, `directive_name` /
 `fingerprint` / `parameters` on `directive`, `tool_use_id` /
 `duration_ms` / `error` (and `mcp_server` on MCP calls) on the Claude
 Code plugin's tool events, `end_reason` on a plugin `session_end`, etc.
@@ -7954,13 +8055,17 @@ CREATE INDEX directives_session_pending_idx ON directives (session_id) WHERE del
 CREATE INDEX directives_flavor_pending_idx ON directives (flavor) WHERE delivered_at IS NULL;
 ```
 
-`LookupPending(sessionID)` does an atomic UPDATE...RETURNING that combines
-lookup and mark-delivered in a single operation: the oldest pending
-directive addressed to the session, or addressed to its flavor with no
-session, is returned and stamped `delivered_at = NOW` so it is not
-re-delivered on subsequent POSTs. A row for another session of the same
-flavor is never returned, so a stop for one session cannot reach
-another (a `shutdown_flavor` fans out into one row per session).
+`LookupPending(sessionIDs)` does an atomic UPDATE...RETURNING that combines
+lookup and mark-delivered in a single operation. The first id is the
+event's own session; the others are the ones it listed in
+`directive_session_ids`. The oldest pending directive addressed to any of
+them, or addressed to the first one's flavor with no session, is returned
+with the session it was addressed to and stamped `delivered_at = NOW` so
+it is not re-delivered on subsequent POSTs. A row for any other session of
+the same flavor is never returned, so a stop for one session cannot reach
+another (a `shutdown_flavor` fans out into one row per session). It is one
+statement whatever the number of ids, because on SQLite each UPDATE takes
+the write lock.
 
 A request with `agent_id` fans out the same way, in the API, to each
 live (active or idle) session of the agent that can act on the
@@ -7978,10 +8083,21 @@ from another origin can read it.
 
 A `custom` request names its targets one of three ways: `session_id`
 for one session (a `flavor` beside it only narrows the fingerprint
-check), `flavor` for every live session of the flavor, or `agent_id`
-for the agent's runs as above, which a `flavor` narrows to the runs of
-that flavor. A request that reaches no session answers 404, and a
-fingerprint no flavor registered (or not the given one) answers 422.
+check), `flavor` for every live session of the flavor that is not a
+sub-agent, or `agent_id` for the agent's runs as above, which a `flavor`
+narrows to the runs of that flavor. By flavor a sub-agent (a session with
+a `parent_session_id`) is left out because it runs in its parent's
+process, so reaching both would run the handler there once per live
+sub-agent; name its `session_id` to address one. A `shutdown_flavor`
+stops sub-agents too. A request that reaches no session answers 404, and
+a fingerprint no flavor registered (or not the given one) answers 422.
+
+`has_pending_directive` on `GET /v1/sessions/:id` says that an undelivered
+stop will reach the session: one addressed to it, or one addressed to its
+flavor with no session. It is the rule ingestion delivers by for a
+session's own event, so a stop pending for another session of the flavor
+(a flavor stop stores the flavor on each session's row, as a budget stop
+does) does not mark this one.
 
 ### `custom_directives`
 
@@ -8102,7 +8218,7 @@ authoritative parameter-level reference.
 |---|---|---|
 | `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
 | `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
-| `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has) + chronological events (always an array, empty until the first event row lands) + attachments array |
+| `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
 | `GET` | `/v1/events` | Bulk events query: `from` (required), `to` (omitted, no upper bound on `occurred_at`, the client's timestamp, which ingestion accepts up to five minutes ahead of its clock), `flavor`, `event_type`, `session_id`, `agent_id`, `model`, payload-JSONB facet filters (`error_type`, `close_reason`, `estimated_via`, `matched_entry_id`, `originating_call_context`, `mcp_server`, `terminal`), `framework` (`agent_id` + `framework` resolve via a `sessions` subquery), session-context facet filters (`os`, `arch`, `host`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — resolved via the sessions JOIN against partial expression indexes on `sessions((context->>'<key>'))` from migration 000024), `q` (free-text ILIKE search across event_type / model / session_id / agent_name / framework), `before` + optional `before_id` (keyset cursor on `occurred_at`, then `id`) + `order` (`asc`/`desc`) for newest-first drawer pagination, `facets=true` to return per-dimension chip counts over the filtered set instead of the event list, `limit` (default 500, max 2000), `offset` (max 100000) |
@@ -8113,7 +8229,7 @@ authoritative parameter-level reference.
 | `PUT` | `/v1/policies/:id` | Update a policy; the same validation as `POST`, except that an unchanged `degrade_to` is not re-checked |
 | `DELETE` | `/v1/policies/:id` | Delete a policy |
 | `GET` | `/v1/pricing/models` | The models a policy may degrade to: `model_pricing` rows priced on the provider's own API (the sensor passes `degrade_to` to the SDK as the model id, so a cloud-platform-only id would fail), with an output price (embedding models have none), that are not an operator alias from `pricing.yaml` or an `ft:<base>` fine-tune price key (a callable fine-tune id adds an org and suffix), and whose `deprecated_on` date (from the catalogue or a `pricing.yaml` override) has not passed; `[{model_id, provider}]` ordered by provider then model id |
-| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor, or an agent's runs); `X-Directive-Count` carries how many rows were created |
+| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); `X-Directive-Count` carries how many rows were created |
 | `GET` | `/v1/directives/custom` | List registered custom directives; optional `flavor` filter |
 | `DELETE` | `/v1/directives/custom` | Delete custom directives by name prefix (`name_prefix` query param). Registered only when `ENVIRONMENT=dev`; the route does not exist otherwise |
 | `POST` | `/v1/directives/sync` | Sensor uploads its registered fingerprints; returns unknowns |
@@ -11100,7 +11216,7 @@ failures are swallowed.
 `Select` + search input. Renders one card per known custom directive
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
-flavor or one run picked by id.
+flavor that is not a sub-agent, or one run picked by id.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -12146,6 +12262,10 @@ holds that turn), and `tool_call` and `mcp_tool_call` (from the
 id, so the worker generates one, and it stamps no
 `originating_event_id`.
 
+The field may name an event of another run: a sub-agent's `session_start`
+can name the event of its parent's run that started it (see `POST
+/v1/events` > Turn and call links).
+
 ### `policy_warn`
 
 Emitted when token-budget enforcement crosses the warn threshold.
@@ -12674,7 +12794,7 @@ string, a list of content blocks, or null (see Database >
 
 | Action | Source | Sensor behaviour |
 |---|---|---|
-| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Raises `DirectiveError` after `grace_period_ms`; triggers `session.teardown` |
+| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
 | `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to`; subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
@@ -12702,9 +12822,11 @@ state. See "Event Types → policy_block".
 ### Delivery
 
 Directives are delivered in the HTTP response envelope of the sensor's
-next `POST /v1/events` call. `LookupPending(sessionID)` does an atomic
+next `POST /v1/events` call. `LookupPending(sessionIDs)` does an atomic
 UPDATE...RETURNING that combines lookup and mark-delivered in a single
-operation — directives are delivered exactly once.
+operation — directives are delivered exactly once. The response names the
+session a directive is for, and an event can ask for the directives of
+other sessions as well as its own (see Ingestion API > Response envelope).
 
 ### Sensor acknowledgement
 
@@ -14391,7 +14513,7 @@ install` says so and exits 4).
 | Starts | at login (`WantedBy=default.target`, enabled), and at boot when lingering is on | at login (`RunAtLoad`) |
 | Starts again | 5 s after a crash, a kill or a non-zero exit, with no limit on attempts (`Restart=on-failure`, `RestartSec=5`, `StartLimitIntervalSec=0`); a clean exit (a stop) is not restarted | the same (`KeepAlive` with `SuccessfulExit` false), at most every 10 s, launchd's throttle |
 | Stops | SIGTERM, then a kill after 75 s (`TimeoutStopSec=75`): the binary's stop is two steps of at most 30 s each | the same (`ExitTimeOut` 75) |
-| Log | the user's journal, `journalctl --user -u flightdeck` | `<data dir>/flightdeck.log`, stdout and stderr appended, never rotated |
+| Log | the user's journal, `journalctl --user -u flightdeck` | `<data dir>/flightdeck.log`, stdout and stderr appended, capped by the server itself (The log on macOS, below) |
 
 The file is 0644 and holds no secret. It runs the absolute path of the
 binary that ran `install`, symbolic links resolved (on a Homebrew
@@ -14420,7 +14542,7 @@ or `$` in its name is written as it is.
 
 | Command | What it does |
 |---|---|
-| `flightdeck service install [flags]` | Checks, writes the file, loads it and (re)starts the service, then waits up to 90 s for it to answer, and prints the dashboard's address. Run again, it rewrites the file with the flags given now and restarts the service: the way new settings or a new binary take effect. |
+| `flightdeck service install [flags]` | Checks, writes the file, loads it and (re)starts the service, then waits for it to answer (How long the wait is, below), and prints the dashboard's address. Run again, it rewrites the file with the flags given now and restarts the service: the way new settings or a new binary take effect. |
 | `flightdeck service status` | The file, the manager's state (running with its PID, starting, stopped or failed, and whether it starts at login), the command it runs, whether the service's own process answers its health routes as `flightdeck health` asks them (an answer on its port while the service does not run, or from another PID, is said to be something else's), the dashboard's address and where the log is. A file that is gone while the manager still runs or enables the service is reported as that, not as "not installed". |
 | `flightdeck service restart` | The manager's restart (`systemctl --user restart`, `launchctl kickstart -k`), then the same wait as `install`. |
 | `flightdeck service remove` | Stops the service, unloads it and removes the file (`systemctl --user disable --now`, `launchctl bootout`), and nothing else: the data dir, its database and the log file in it stay as they are. A unit whose file was deleted by hand cannot be disabled: it is stopped, and the link that enabled it (`default.target.wants/flightdeck.service`, when it points at the unit's path) is removed. `remove` then checks with the manager that nothing runs and nothing is left, and says what is when something is. |
@@ -14456,7 +14578,7 @@ unless it is this service on the same address, exit 1. Once the manager has star
 `install` waits for it: it is up when its health routes answer and the
 PID in the data dir's lock file is the one the manager started, so a
 `flightdeck` that took the port in between does not pass for it. A
-service that does not come up within 90 s, and one whose wait is
+service that does not come up within its allowance, and one whose wait is
 interrupted (Ctrl+C, SIGTERM), is rolled back: the last lines of its
 log are printed, and the file it replaced is written back and started
 again, or, on a first install, the service is removed, the link that
@@ -14469,6 +14591,39 @@ command that clears it. A loopback service is then asked where the coding agents
 machine report, as a loopback start does (Agents that report elsewhere,
 above), and each line is printed, with the `flightdeck connect` command
 that points the agent at the service.
+
+**How long the wait is.** `install` and `restart` give the service 90 s
+to answer: the binary's own minute for a database that does not answer
+yet, and the migrations. A start that migrates a SQLite database copies
+it first (A copy before each migration, above), and a large file takes a
+while to copy (about 7 s per GB on a laptop's disk), so the allowance
+grows by one second for every 50 MB of `flightdeck.db` and its
+write-ahead log in the service's data dir, less than half the slowest
+rate measured: 139 s for 2.45 GB. A service on `--database-url-file`
+gets 300 s, the Helm chart's start-up allowance: the command does not
+open that database, so it does not know its size, and an `install` that gave up would stop the server
+inside a migration, where an interrupted `CREATE INDEX CONCURRENTLY`
+leaves a schema every later start refuses. When the allowance is above
+90 s the command says so in one line before it starts the service, with
+the database's size when it knows it. The allowance is only a limit: the
+wait ends as soon as the service answers, and a process that exited is
+reported at once.
+
+**The log on macOS.** launchd appends the server's output to
+`<data dir>/flightdeck.log` and never cuts it, so the server does. At
+start, before its first line, and once an hour, a log above 10 MiB is
+copied to `flightdeck.log.1`, over the one before, and emptied, so the
+two together stay near 20 MiB. Of a log that has grown past 20 MiB (one
+from before the server capped it) only the last 20 MiB are copied, from
+the start of a line. The server does this only when its own standard
+output is that very file, a regular one, opened for append, as launchd
+opens it: only then does the next write land at the start of the emptied
+file. A file a user redirected the output into, a pipe, a
+terminal and the log of Homebrew's own service are never touched. Lines
+written between the end of the copy and the emptying, milliseconds, are
+lost. When the copy cannot be made (a full disk), the log is left as it
+is, with a warning, and tried again an hour later. On Linux the journal
+keeps its own limits.
 
 One instance runs per data dir: the service is one more process the
 data dir's lock refuses a second of. A `flightdeck` started while the
@@ -15070,7 +15225,7 @@ beyond the status, while a handshake that fails for want of a
 certificate still fails the check. On an instance that has no
 certificate cached yet, the first probe's handshake is what makes
 `autocert` request one, which can take longer than the probe's three
-seconds; the image's 60-second start period covers that issuance. It
+seconds; the image's 300-second start period covers that issuance. It
 sends no token (the health routes need none), opens neither the data
 dir nor the database, and gives itself three seconds for both probes.
 A mistyped flag prints one line, the error, and exits 1, because
@@ -15078,10 +15233,13 @@ Docker reserves exit status 2 of a health check command and keeps the
 output in the container's health log.
 
 The image declares the check (`HEALTHCHECK --interval=10s --timeout=5s
---start-period=60s --retries=3 CMD ["/usr/local/bin/flightdeck",
+--start-period=300s --retries=3 CMD ["/usr/local/bin/flightdeck",
 "health"]`): the timeout is above the command's own three seconds, so
-the command reports why it failed, and the start period covers the
-minute the binary waits for a database that is still starting. A
+the command reports why it failed, and the start period, the Helm
+chart's start-up allowance, covers the minute the binary waits for a
+database that is still starting and then the copy and the migration of a
+large one after an upgrade. It delays nothing: a container that answers
+sooner is healthy sooner, and one that fails to start exits. A
 Compose service that overrides it, and one that waits for it with
 `depends_on: condition: service_healthy`, uses the same command:
 
@@ -15090,7 +15248,7 @@ healthcheck:
   test: ["CMD", "flightdeck", "health"]
   interval: 10s
   timeout: 5s
-  start_period: 60s
+  start_period: 300s
   retries: 3
 ```
 
@@ -15103,7 +15261,7 @@ startupProbe:
   exec: {command: ["flightdeck", "health"]}
   periodSeconds: 2
   timeoutSeconds: 5
-  failureThreshold: 45   # 90 s: the wait for a database, then the migrations
+  failureThreshold: 150   # 300 s: the wait for a database, the copy before a migration, the migration
 readinessProbe:
   exec: {command: ["flightdeck", "health"]}
   periodSeconds: 10
@@ -15424,7 +15582,11 @@ command 'configure'` and `error: unknown option '--json'` on stderr
 with exit status 1). On Unix a parity test runs both stand-ins through
 one sequence of the connector's commands and faults, in both modes, and requires the
 same output, exit status, log and state files from each, so neither
-drifts from the other. The Windows run also drives a real `claude.cmd`,
+drifts from the other. What they answer is copied from a real Claude Code:
+`scripts/record-claude-plugin-cli.sh`, run inside
+`plugin/tests/tools/claude-sandbox.sh`, prints the answers of the version
+it is given to every command the connector runs (the steps are in
+`plugin/tests/tools/README.md`). The Windows run also drives a real `claude.cmd`,
 as npm installs Claude Code, from a directory with and without a space
 in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
@@ -15507,6 +15669,22 @@ what the plugin records by default, prompts, responses, tool results
 and sanitised tool inputs (see Content Capture), the server it sends
 them to, and that `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps the content
 back.
+
+**The Node.js check.** The plugin's hooks run on Node.js 22 or later
+(`engines.node` in `plugin/package.json`). A `node` that is missing leaves
+no plugin code to say so, and Claude Code then reports every hook as
+failed. So once a connect is planned, the connector looks for `node` on
+`PATH` and runs `node --version` (10 s, through the same runner as the
+`claude` commands). When there is none, or an older one, one more line
+goes with the plan's notice and, so that a run that shows no plan (under
+`--yes`, or without a terminal) says it too, after the line that closes
+the run: ``The plugin's hooks run on Node.js 22 or later, and this shell
+finds none; install it, or Claude Code will report every hook as failed.``
+(`finds v18.19.0` for an old one). It is a warning and never a refusal,
+and changes no exit status: the shell that runs connect and the one that
+runs Claude Code can have different `PATH`s. A `node` that does not
+answer in time, or answers with no version, draws no line: the check does
+not guess.
 
 **The installers' query.** `flightdeck connect --detected` prints one
 line per connector whose agent is found: `<id>`, a tab, `connected`,
@@ -15786,6 +15964,33 @@ Swagger UI matches the latest annotations.
 
 ## Testing strategy
 
+The sensor's and the plugin's test suites never report to a Flightdeck
+the developer runs. Each starts by removing the shell's `FLIGHTDECK_*`
+variables, because the sensor and the plugin let them win over what a
+test passes, and keeps only the suite's own settings
+(`FLIGHTDECK_TEST_*` for the integration suite, `FLIGHTDECK_LIVE_CLAUDE`
+for the plugin's live suite). A test that needs a server starts a
+listener of its own and names it. With nothing configured both products
+report to `localhost:4000`, where a developer's Flightdeck listens, so
+the sensor's unit suite also refuses every connection to port 4000, in
+the test process and in the children it starts
+(`sensor/tests/network_guard.py`), and the plugin's suite replaces that
+default with an address nothing listens on (`plugin/tests/clean_env.mjs`,
+the first import of every plugin test file). The integration suite
+reports to the stack under test and to no other: by default that is the
+dev stack on `localhost:4000`, which it seeds and writes to.
+
+Each suite has a test that guards this:
+
+- **Sensor:** runs one of the suite's own test files with the variables
+  naming a listener and fails when a request arrives. It also checks that
+  port 4000 is refused in the test process and in a child.
+- **Plugin:** runs a generated test file that starts one hook, with the
+  variables naming a listener, and fails when a request arrives. It also
+  checks that every test file imports `clean_env.mjs` first.
+- **Integration:** loads the suite's `conftest.py` with the variables set
+  and checks that only the `FLIGHTDECK_TEST_*` ones are left.
+
 ### Unit tests
 
 - **Sensor (Python):** pytest under `sensor/tests/unit/`. No real API
@@ -15847,7 +16052,9 @@ CONTRIBUTING.md has the commands. The suite covers:
   `GET /v1/events` (offset, both directions, and the `before` /
   `before_id` keyset) without a gap or a repeat
 - `test_enforcement.py` — WARN, DEGRADE, BLOCK threshold crossings
-- `test_killswitch.py` — single-agent + flavor-wide directive delivery
+- `test_killswitch.py` — single-agent + flavor-wide directive delivery, a
+  root's directive through a sub-agent's event, and the recorded requests
+  of the 0.11 sensor and plugin
 - `test_prompt_capture.py` — `event_content` round-trip
 - `test_analytics.py` — analytics GROUP BY queries
 - `test_event_shapes.py` — embeddings, llm_error, streaming,
@@ -15861,6 +16068,121 @@ CONTRIBUTING.md has the commands. The suite covers:
   with its captured input served by the content endpoint, a `post_call`
   carrying `provider_metadata.request_id`, and a `post_call` carrying a
   prompt-cache read as `tokens_cache_read`
+
+### Recorded payloads
+
+What an agent or a framework really sends is recorded by a script,
+scrubbed, checked and committed, and the mappers are tested against
+those files:
+
+- `tests/fixtures/otlp/<agent>-<version>/<scenario>/` holds the OTLP
+  requests of the agents and frameworks that export OpenTelemetry, with
+  the payloads their hooks received in the same run under `hooks/`;
+- `tests/fixtures/agents/<agent>-<version>/<scenario>/` holds the
+  payloads of the coding agents that report another way.
+
+Each scenario has one `manifest.json` that lists its files. For a coding
+agent it also states the agent, the version, the system, the commands,
+whether content was on, and `source`: `recorded` (this repository's
+recorder ran the real program), `third-party capture` (with the project
+and its licence) or `written from source` (with what it was written
+from). A guide or a changelog calls a behaviour supported only when a
+scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
+recording without these fields; it is older than they are.
+
+`tests/otlp/fixture_checks.py` walks both trees, in the recorder before
+it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
+the committed files. It refuses an unlisted file, an incomplete
+manifest, a home path, an email address, a provider's request id and
+anything shaped like a credential. The recorder also refuses the host
+name and the user name of its own machine, and the value of any
+credential in its environment.
+`tests/fixtures/otlp/README.md` has the scenarios and the commands.
+Recording runs by hand, never in CI.
+
+`tests/otlp/record_claude_code.py` runs the real Claude Code, which the
+agent sandbox below refuses, so it has an isolation of its own. The
+program is named by its path and has to be a copy: the recorder refuses
+the `claude` on `PATH`, one in a folder Claude Code's installers use, and
+a Windows executable. Each scenario starts with an environment built from
+scratch, a throwaway home and configuration folder outside the
+developer's home, updates off, an API key, and its telemetry pointed at
+the recorder. No developer's login, settings, plugin or memory file is
+read.
+
+`tests/otlp/anthropic_fault_proxy.py` stands between Claude Code and the
+Anthropic API in the scenarios that need a failure: it answers 529, breaks
+a streamed reply after its first text, or holds it there until the run is
+interrupted. It does so only to the requests that carry the scenario's own
+prompt and tools, and forwards every other one, so a request Claude Code
+makes by itself neither fails nor uses a fault up. It listens on the
+loopback interface and prints nothing, because the API key passes through
+it.
+
+`tests/otlp/compare_recordings.py <old> <new>` names what two versions of
+one agent send differently, scenario by scenario: scopes, resource keys,
+record, span and metric names, and per name the attribute keys that were
+added, removed or changed in type. It prints keys and never a value.
+Recordings of older versions stay in the tree, since clients in the field
+still send what they show.
+
+`tests/agents/record_opencode.py` records OpenCode, whose adapter is code
+that runs inside it. A recorder plugin
+(`plugin/tests/tools/opencode-recorder/recorder.js`) runs in the real
+OpenCode and writes one line per event, hook and answer it is given, with
+the number of the plugin instance; for some scenarios it also refuses a
+tool, stops a run or switches the model. Most scenarios run against the
+stub model below and need no key. A run of base64 in a record (a provider's
+encrypted reasoning) is replaced, because it can hold an account's id.
+`plugin/tests/opencode_replay.mjs` plays a recording to a plugin in place
+of OpenCode: in the recorded order, on the recorded instances, reloads
+included, with OpenCode's recorded answers to what the plugin asks. It can
+move the times of a recording, because ingestion refuses old events.
+
+### The agent sandbox
+
+`tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
+with nothing of the caller's: a built-from-scratch environment, and a
+home, configuration folder, working directory and temporary directory of
+its own, with the agent's updates and its vendor's telemetry off. It
+runs on Linux and macOS.
+
+- `PATH` is one folder the sandbox makes, then `/usr/bin:/bin`. The
+  folder holds the stand-in `claude` (`scripts/fake-claude.sh`) and links
+  to `node` and to the agents the run asked for. The caller's `PATH` is
+  never extended, because the folder that holds `node` on a developer's
+  machine often holds the real `claude`, which `flightdeck connect` runs.
+- Before every start it resolves `claude` in that environment and stops
+  unless the answer is the stand-in.
+- It refuses an agent found on the caller's `PATH` inside the caller's
+  home (an agent there is named by its path), one on a Windows drive and a
+  Windows executable.
+- It refuses the real Claude Code, as the program and as any argument that
+  names an existing file or folder (`node <folder>/cli.js`). It knows
+  Claude Code by its name and by the paths its installers use, links
+  followed. It does not know a copy under another name in another folder,
+  nor what a program starts by itself.
+- The working directory is a project of its own: the sandbox's folder and
+  the working directory each hold an empty `.git`, and git is told not to
+  look above them (`GIT_CEILING_DIRECTORIES`). The sandbox is below the
+  caller's home, and an agent such as Codex reads instruction files
+  (`AGENTS.md`) from the nearest `.git` down. An agent that looks further
+  up whatever it finds, or opens a path outside, is not stopped: the
+  sandbox is no file system jail.
+- It refuses port 4000, the developer's own Flightdeck, in a variable, an
+  argument or a configuration file of the sandbox's home, and
+  `flightdeck connect <agent>` without `--server` or `--port`, which could
+  fall back to it.
+- It refuses a home or a configuration folder outside its own, and a
+  credential in an argument, where other processes can read it.
+- Every run has a time limit, and its whole process group is stopped at
+  the end.
+
+`tests/agents/stub_model.py` answers as a model provider does, from a
+script of replies (OpenAI's Responses and Chat Completions APIs), so an
+agent can run a whole turn without a key. A reply can be held in the
+middle, and requests that offer the model no tool, such as the one for a
+session's title, are answered outside the script.
 
 ### Image and compose smoke
 
@@ -15877,6 +16199,21 @@ way its header tells a user to proceed: the token read from
 `/runtime-config.json`, the development token refused, one event
 posted and its session read back, then `down` and `up` again with the
 session still served and the token unchanged.
+
+### Helm chart checks
+
+CI's Helm job runs `scripts/helm-chart-test.sh`: it renders the chart in
+every shape it supports and checks what comes out, renders every
+combination it must refuse and checks the message, and validates each
+successful render against the Kubernetes schemas with kubeconform, where
+an unknown field fails. No cluster is needed. The schemas come from
+raw.githubusercontent.com, so the job keeps them between runs in the
+Actions cache, and `scripts/helm-schema-check.sh` checks a render again,
+a few times with a pause, when failed downloads are its only errors. An
+invalid resource fails at once, and so does a kind that has no schema; a
+schema that cannot be fetched after the last try fails the job, since a
+render nobody validated must not pass. `scripts/test-helm-schema-check.sh`
+pins those rules against a stand-in kubeconform.
 
 ### Manual playground demos
 

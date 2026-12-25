@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,18 @@ const (
 	// that message is the one the user sees, and only a CLI that hangs
 	// meets this one.
 	claudeCloneTimeout = 180 * time.Second
+)
+
+// The Node.js that the plugin's hooks run on.
+const (
+	nodeCommand = "node"
+	// minNodeMajor is the oldest major version the hooks run on:
+	// engines.node in plugin/package.json, which a test compares with it.
+	minNodeMajor = 22
+	// nodeVersionTimeout bounds `node --version`, which answers in
+	// milliseconds; ten seconds covers a cold start on a slow disk, as
+	// claudeVersionTimeout does.
+	nodeVersionTimeout = 10 * time.Second
 )
 
 // ClaudeCode is the Claude Code connector.
@@ -529,19 +542,49 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 	if st.Version != "" {
 		pluginVersion = " " + st.Version
 	}
+	node := c.nodeWarning(ctx)
 	return Plan{
 		Steps:   steps,
 		Caution: caution,
 		// What the plugin records by default (plugin/README.md, Privacy):
 		// prompt and response content and tool results (capturePrompts)
 		// and the sanitised tool inputs (captureToolInputs).
-		Notice: fmt.Sprintf("The plugin records your Claude Code sessions, including prompts, responses, tool results and sanitised tool inputs, "+
-			"and sends them to %s (FLIGHTDECK_CAPTURE_PROMPTS=false keeps the content back).", where),
-		Unchanged: fmt.Sprintf("Claude Code is already connected to Flightdeck (plugin %s%s, reporting to %s); nothing changed. "+
-			"Pass --server to change the server.", pluginName, pluginVersion, where),
-		Done: fmt.Sprintf("Claude Code is connected: sessions started from now on report to %s; sessions already open report once restarted.",
-			where),
+		Notice: joinLines(fmt.Sprintf("The plugin records your Claude Code sessions, including prompts, responses, tool results and sanitised tool inputs, "+
+			"and sends them to %s (FLIGHTDECK_CAPTURE_PROMPTS=false keeps the content back).", where), node),
+		// The Node.js warning goes with the closing lines too: a run under
+		// --yes or without a terminal never shows the notice.
+		Unchanged: joinLines(fmt.Sprintf("Claude Code is already connected to Flightdeck (plugin %s%s, reporting to %s); nothing changed. "+
+			"Pass --server to change the server.", pluginName, pluginVersion, where), node),
+		Done: joinLines(fmt.Sprintf("Claude Code is connected: sessions started from now on report to %s; sessions already open report once restarted.",
+			where), node),
 	}, nil
+}
+
+// nodeVersion matches what `node --version` prints: "v24.15.0", possibly
+// with a pre-release after it. The first group is the major version.
+var nodeVersion = regexp.MustCompile(`^v(\d+)\.\d+\.\d+`)
+
+// nodeWarning is the line for a machine whose `node` is missing or too old
+// for the plugin's hooks, "" otherwise. No plugin code runs without Node.js,
+// so nothing but Claude Code's own hook errors would say so later. It is
+// only a warning: Claude Code may be started from a shell with another
+// PATH. A node that fails, hangs or prints no version gives no line, since
+// nothing is known about it.
+func (c *ClaudeCode) nodeWarning(ctx context.Context) string {
+	finds := "none"
+	if path, err := c.lookPath(nodeCommand); err == nil {
+		stdout, _, err := c.run(ctx, nodeVersionTimeout, nil, path, "--version")
+		version := nodeVersion.FindStringSubmatch(firstLine(string(stdout)))
+		if err != nil || version == nil {
+			return ""
+		}
+		if major, err := strconv.Atoi(version[1]); err != nil || major >= minNodeMajor {
+			return ""
+		}
+		finds = version[0]
+	}
+	return fmt.Sprintf("The plugin's hooks run on Node.js %d or later, and this shell finds %s; install it, or Claude Code will report every hook as failed.",
+		minNodeMajor, finds)
 }
 
 // PlanDisconnect implements Connector. It needs neither `claude plugin

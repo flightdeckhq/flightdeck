@@ -4,6 +4,7 @@
 // nothing, except SessionStart's one notice. A missing Node.js is another
 // matter: no plugin code runs then, and the failure shown is the message.
 // The handlers are read from hooks.json, so one added later is covered.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

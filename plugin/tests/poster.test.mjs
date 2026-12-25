@@ -2,6 +2,7 @@
 // MAX_EVENT_BODY_BYTES, the 1 MiB ingestion and NATS limit less
 // headroom, by cutting the strings of its captured content.
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

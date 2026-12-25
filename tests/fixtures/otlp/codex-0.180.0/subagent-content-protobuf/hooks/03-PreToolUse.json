@@ -1,0 +1,14 @@
+{
+ "session_id": "01a2aca3-86b3-7a90-82c0-67c5524ad03c",
+ "turn_id": "01a2aca3-8920-7a80-816e-10eae51b9bff",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T11-58-48-01a2aca3-86b3-7a90-82c0-67c5524ad03c.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "PreToolUse",
+ "model": "gpt-5.6-luna",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "spawn_agent",
+ "tool_input": {
+  "message": "Reply with the single word ok."
+ },
+ "tool_use_id": "exec-8b4d312c-3304-4583-bd9e-af5c86581d1d"
+}

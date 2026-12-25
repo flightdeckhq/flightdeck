@@ -47,6 +47,9 @@ func TestFieldNameCase_VariantsAreRefusedAtEveryLevel(t *testing.T) {
 		{"top level: long s folds to s", streamedPostCall, func(p map[string]any) {
 			p["tokenſ_input"] = -5
 		}, `the field is \"tokens_input\"`},
+		{"top level: Turn_ID holding text", streamedPostCall, func(p map[string]any) {
+			p["Turn_ID"] = "a prompt with spaces"
+		}, `the field is \"turn_id\"`},
 		{"streaming", streamedPostCall, func(p map[string]any) {
 			p["streaming"].(map[string]any)["Chunk_Count"] = -1
 		}, `\"streaming.Chunk_Count\" is not a field name`},

@@ -18,6 +18,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
+# The developer's Flightdeck settings win over the server and token a test
+# passes to init(), so a run would report to the Flightdeck they name.
+# Removed before the sensor or a test module is imported, and so from every
+# child a test starts; a test that needs one sets it itself.
+for _name in [name for name in os.environ if name.startswith("FLIGHTDECK_")]:
+    del os.environ[_name]
+
 # litellm fetches its model-cost map from GitHub when it is imported
 # unless told to use the bundled copy; the unit suite must not touch
 # the network (nor stall on DNS). Set before any test module imports it.
@@ -95,6 +102,10 @@ sys.addaudithook(
         _record_for_the_running_test, enabled=lambda: _RUNNING_TEST_LOOKUPS is not None
     )
 )
+
+# For the whole life of the process, not only while a test runs: a session a
+# test leaves open is ended when the process exits.
+sys.addaudithook(network_guard.flightdeck_port_hook())
 
 
 @pytest.fixture(autouse=True)

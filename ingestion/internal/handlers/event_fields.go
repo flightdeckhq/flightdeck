@@ -45,13 +45,13 @@ var eventFieldNames = []string{
 	"name_old", "name_new", "decided_at", "permission_mode", "signal",
 	"signal_data", "protocol_version", "version", "capabilities",
 	"instructions", "attached_at", "policy_decision",
-	"originating_event_id", "originating_call_context", "item_names",
+	"originating_event_id", "originating_call_context", "turn_id", "item_names",
 	"truncated", "sensor_version", "interceptor_versions",
 	"policy_snapshot", "close_reason", "end_reason",
 	"policy_actions_summary", "last_event_id", "policy_decision_at_attach",
 	"policy_entries_orphaned", "estimated_via", "provider_metadata",
 	"policy_decision_pre", "policy_decision_post", "output_dimensions",
-	"retry_attempt", "terminal",
+	"retry_attempt", "terminal", "directive_session_ids",
 }
 
 // subagentMessageFieldNames are the fields of an incoming_message or an

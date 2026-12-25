@@ -9071,12 +9071,15 @@ contained no events.
 for up to 100 agents at once, as `{period, bucket, summaries[]}` in the
 order asked for, so a page of agents asks once and not once per row.
 `agent_id` is repeated or comma-separated and an id given twice counts
-once; `period` and `bucket` are as above. An agent with no activity has
-zero totals and an empty series; an id that names no agent is left out.
-A malformed id, none at all, more than 100, an unknown `period` or an
-unknown `bucket` is a 400. Both routes run the same statements, grouped
-by agent, one after another: the totals, the cost's coverage and the
-series. `models_unpriced` and its limit are each agent's own.
+once; `period` and `bucket` are as above. A summary's `agent_id` is
+spelled as the request spelled it (the first spelling, when one id came
+in two letter cases), so a caller matches answers to the ids it sent.
+An agent with no activity has zero totals and an empty series; an id
+that names no agent is left out. A malformed id, none at all, more than
+100, an unknown `period` or an unknown `bucket` is a 400. Both routes
+run the same statements, grouped by agent, one after another: the
+totals, the cost's coverage and the series. `models_unpriced` and its
+limit are each agent's own.
 
 ### Cost estimation
 

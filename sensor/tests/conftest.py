@@ -22,6 +22,9 @@ import pytest
 # unless told to use the bundled copy; the unit suite must not touch
 # the network (nor stall on DNS). Set before any test module imports it.
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+# The same for the list of Anthropic beta headers it fetches at the first
+# call to an Anthropic model (litellm 1.113).
+os.environ.setdefault("LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS", "True")
 
 
 def _sdk_uses_httpx2() -> bool:

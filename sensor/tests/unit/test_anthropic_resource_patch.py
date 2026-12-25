@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import importlib
 import inspect
 import json
+import sys
 import types
 import warnings
 from typing import Any
@@ -28,8 +30,7 @@ import httpx
 import pytest
 from anthropic._base_client import AsyncAPIClient, BaseClient
 from anthropic._streaming import SSEDecoder
-from anthropic.lib.bedrock import _auth as bedrock_auth
-from anthropic.lib.bedrock._client import AnthropicBedrock, AsyncAnthropicBedrock
+from anthropic.lib.bedrock import AnthropicBedrock, AsyncAnthropicBedrock
 from pydantic import BaseModel
 
 import flightdeck_sensor
@@ -288,13 +289,19 @@ def _bedrock_streams_as_sse(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bedrock streams arrive in AWS's binary event-stream framing, which
     the SDK decodes with botocore before the sensor ever sees an event.
     The sensor meters the decoded events, so the canned stream is served
-    as SSE and the Bedrock decoder stubbed to the SDK's SSE decoder."""
+    as SSE and the Bedrock decoder stubbed to the SDK's SSE decoder
+    (from anthropic 2.22 the method takes the request options)."""
     for cls in (AnthropicBedrock, AsyncAnthropicBedrock):
-        monkeypatch.setattr(cls, "_make_sse_decoder", lambda self: SSEDecoder())
+        monkeypatch.setattr(cls, "_make_sse_decoder", lambda self, *_: SSEDecoder())
     # A Bedrock client built from AWS credentials (the only kind before
     # anthropic 0.88) signs its requests with botocore; the stub stands in
-    # for the signature, which no mock transport checks.
-    monkeypatch.setattr(bedrock_auth, "get_auth_headers", lambda **_: {"authorization": "AWS4"})
+    # for the signature, which no mock transport checks. The client's module
+    # binds the signing function from anthropic 2.22; before, it imports it
+    # from the ``_auth`` module beside it at each request.
+    signer: Any = sys.modules[AnthropicBedrock.__module__]
+    if not hasattr(signer, "get_auth_headers"):
+        signer = importlib.import_module("anthropic.lib.bedrock._auth")
+    monkeypatch.setattr(signer, "get_auth_headers", lambda **_: {"authorization": "AWS4"})
 
 
 def _make_session(capture_prompts: bool = False) -> Session:

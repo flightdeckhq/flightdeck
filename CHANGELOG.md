@@ -193,6 +193,17 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **The sensor's `mcp` extra needs mcp 1.30 or later** (`mcp>=1.30,<3`,
+  was 1.28): mcp 1.28 carries five published advisories fixed in 1.30.0.
+  The floor sat at 1.28 because CrewAI pinned `mcp~=1.28.1`; CrewAI
+  requires `mcp>=1.30,<2` since 1.15.29, so the extra needs that CrewAI or
+  a later one beside it. mcp 1.x and 2.x are both still supported.
+- The sensor is tested against current SDK releases, google-genai 3
+  among them: anthropic 2.25, openai 2.54 and 3.66, google-genai 3.9 (the
+  floor stays 1.64), litellm 1.113, mcp 1.30 and 2.3, CrewAI 1.15.51,
+  LangGraph 1.3, OpenAI Agents 0.27 and Google ADK 2.16. LlamaIndex's
+  Anthropic LLM works again on current anthropic releases from
+  llama-index-llms-anthropic 0.13.1, and its integration test runs.
 - A release started on a database that a newer release has migrated
   now says so, with the two schema versions and what to do (install
   the newer release, or restore the copy taken before the upgrade),
@@ -208,6 +219,19 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **litellm streams on OpenAI are metered with the provider's counts on
+  litellm 1.113.** That release sends the chat requests of its OpenAI
+  route (OpenAI and the OpenAI-compatible providers it serves with the
+  SDK) through the OpenAI client's `post` instead of
+  `chat.completions.create`, where the sensor asked for usage, so a
+  streamed call was reported with the sensor's estimated input tokens and
+  no output tokens, and its cost with them. The sensor now asks on both
+  paths. litellm 1.83 and 1.104 are as before.
+- **A Google ADK live run closed early ends its agents normally on ADK
+  2.16.** That release closes a `run_live` stream by cancelling the
+  agent's task, so an agent open when the application stopped reading was
+  reported as failed with `CancelledError`. A run that is itself
+  cancelled still ends its agents in error.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

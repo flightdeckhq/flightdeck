@@ -154,6 +154,14 @@ updates:
     groups:
       uv-minor-patch:
         update-types: [minor, patch]
+    # CrewAI through 1.15.52 holds pydantic below 2.13, so a newer minor
+    # has no resolution in the dev extra and the whole job fails on it.
+    # Patches and security updates still arrive. Drop this once
+    # sensor/uv.lock holds crewai 1.15.53 or later, which admits every
+    # pydantic 2.
+    ignore:
+      - dependency-name: pydantic
+        update-types: [version-update:semver-minor]
     commit-message:
       prefix: chore
       include: scope

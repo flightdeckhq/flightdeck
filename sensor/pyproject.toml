@@ -62,13 +62,14 @@ litellm = ["litellm>=1.83.0"]
 # langchain-mcp-adapters, LlamaIndex via llama-index-tools-mcp, CrewAI
 # via mcpadapt, raw SDK callers) emits MCP_TOOL_CALL / MCP_TOOL_LIST /
 # MCP_RESOURCE_* / MCP_PROMPT_* events transitively. Both SDK lines are
-# supported: 1.x (CrewAI pins ~=1.28.1, langchain-mcp-adapters <2) and 2.x
-# (llama-index-tools-mcp 0.6+, fastmcp 4, langchain[mcp]). The floor
-# is 1.28 because CrewAI pins mcp~=1.28.1 (1.28.x only): a higher floor
-# would make this extra uninstallable next to CrewAI. The interceptor
+# supported: 1.x (CrewAI and langchain-mcp-adapters hold mcp below 2) and
+# 2.x (llama-index-tools-mcp 0.5+, fastmcp 4, langchain[mcp]). The floor
+# is 1.30 because 1.28.x carries published advisories fixed in 1.30.0;
+# CrewAI requires mcp>=1.30,<2 since 1.15.29, so the extra installs next
+# to it. The interceptor
 # imports the error class under either name and captures the server
 # fingerprint from 2.x's ``adopt`` handshake.
-mcp = ["mcp>=1.28,<3"]
+mcp = ["mcp>=1.30,<3"]
 # Claude Agent SDK. The interceptor wraps ``claude_agent_sdk.query`` and
 # ``ClaudeSDKClient`` and reads the SDK's message types; 0.2.168 is the
 # release it was built and tested against, and 0.3 may change them.
@@ -144,7 +145,10 @@ dev = [
     # langchain umbrella package — provides ``langchain.agents.
     # create_agent`` used by the LangChain MCP-policy playground (24).
     "langchain>=1,<2",
-    "llama-index-llms-anthropic>=0.1",
+    # 0.13.1: the first release whose calls work on anthropic 2.x (0.12
+    # sends the ``temperature`` anthropic 1.x removed, 0.13.0 fails
+    # inside its own response parsing).
+    "llama-index-llms-anthropic>=0.13.1",
     "llama-index-llms-openai>=0.1",
     # MCP adapters per framework. langgraph's ToolNode + langchain
     # MCP adapter and llama-index-tools-mcp BasicMCPClient drive
@@ -171,7 +175,10 @@ dev = [
     # Drives the LangGraph stream-close test under nest_asyncio, whose
     # loop tracks no async generator (llama-index-core pulls it in too).
     "nest-asyncio>=1.6",
-    "llama-index-tools-mcp>=0.1",
+    # 0.5 and later require mcp 2, which this lane cannot install (see mcp
+    # below). The cap says so to Dependabot too: without it, its monthly
+    # job tries the newest release, cannot resolve it and fails.
+    "llama-index-tools-mcp>=0.1,<0.5",
     "mcpadapt>=0.0.6",
     # CrewAI 1.14+ ships native provider classes that use the official
     # openai/anthropic SDKs directly (NOT litellm). The default
@@ -191,7 +198,7 @@ dev = [
     # MCP server subprocess. Both share this dev install. The framework
     # lane stays on mcp 1.x because CrewAI and langchain-mcp-adapters pin
     # it; the SDK-majors CI lane tests mcp 2.x.
-    "mcp>=1.28,<2",
+    "mcp>=1.30,<2",
 ]
 
 [dependency-groups]
@@ -202,6 +209,9 @@ dev = [
 sdk-majors = [
     "anthropic>=2",
     "openai>=3",
+    # Not an extra (see the dev extra); 3 is the newest google-genai
+    # major, whose default HTTP client is httpx2.
+    "google-genai>=3",
     "litellm>=1.83.0",
     "mcp>=2,<3",
     "openai-agents>=0.21",
@@ -223,7 +233,7 @@ openai-floor = [
 # releases, fails in CI instead of in a user's install. openai is at
 # 2.8.0, the oldest release litellm 1.83.0 installs with; the
 # openai-floor group covers 1.26. pydantic 2.10 is the declared core
-# floor; the mcp extra lifts it to 2.11 (mcp 1.28 requires it), and this
+# floor; the mcp extra lifts it to 2.11 (mcp 1.30 requires it), and this
 # lane resolves a newer pydantic, so 2.10 itself is not tested here.
 sdk-floors = [
     "anthropic==0.86.0",
@@ -232,7 +242,7 @@ sdk-floors = [
     # dev extra).
     "google-genai==1.64.0",
     "litellm==1.83.0",
-    "mcp==1.28.0",
+    "mcp==1.30.0",
     "openai-agents==0.6.0",
 ]
 # The oldest LlamaIndex the agent-workflow wrap supports
@@ -248,8 +258,8 @@ llama-index-floor = [
     "llama-index-llms-openai==0.5.6",
 ]
 # Google ADK, for the ADK wrap's tests and playground 38. A lane of its
-# own: every google-adk 2.x release holds websockets below 16 and 2.13
-# holds OpenTelemetry below 1.45, older than the dev extra resolves, so
+# own: every google-adk 2.x release holds websockets below 16 and 2.16
+# holds OpenTelemetry at 1.45, older than the dev extra resolves, so
 # in the dev extra it would move both for every framework test. CI's
 # Google ADK lane installs this group with the test, anthropic, openai
 # and litellm extras; the integration job runs the ADK integration test

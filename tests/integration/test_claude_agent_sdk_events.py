@@ -16,9 +16,11 @@ import asyncio
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -231,7 +233,11 @@ def test_an_sdk_run_lands_as_its_own_claude_agent_sdk_session(
 
     first_call, tool, second_call = events[1], events[2], events[3]
     assert first_call["tokens_input"] == 352
-    assert first_call["tokens_output"] == 9
+    assert first_call["tokens_output"] == 9, "the placeholder, above the estimate"
+    assert first_call["payload"]["provider_metadata"] == {
+        "platform": "anthropic",
+        "output_tokens_source": "estimated",
+    }
     assert first_call["model"] == "claude-sonnet-4-6"
     assert tool["tool_name"] == "Bash"
     # A logged-in Claude subscription is not metered.
@@ -488,3 +494,149 @@ def test_a_tools_outcome_is_stored_with_its_call(
             "server_url": "",
         }
     ]
+
+
+MAIN_MODEL = "claude-sonnet-4-6"
+HELPER_MODEL = "claude-haiku-4-5"
+# USD per million tokens, from the vendored catalogue.
+MAIN_INPUT, MAIN_OUTPUT = 3.0, 15.0
+HELPER_INPUT, HELPER_OUTPUT = 1.0, 5.0
+HELPER_CACHE_WRITE_1H = 2.0
+
+
+def _spending_script(sdk_session: str) -> tuple[list[Any], dict[str, Any]]:
+    """A turn of two calls and a sub-agent's, whose result counts more
+    than the stream showed, and the totals it states."""
+    sdk = claude_agent_sdk
+
+    def says(
+        message_id: str, model: str, tokens: int, text: str, chain: str | None
+    ) -> Any:
+        return sdk.AssistantMessage(
+            content=[sdk.TextBlock(text=text)],
+            model=model,
+            message_id=message_id,
+            usage={"input_tokens": tokens, "output_tokens": 3},
+            parent_tool_use_id=chain,
+        )
+
+    init = _messages(sdk_session)[0]
+    init.data["apiKeySource"] = "ANTHROPIC_API_KEY"
+    totals = {
+        MAIN_MODEL: {
+            "inputTokens": 2400,
+            "outputTokens": 900,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 0,
+        },
+        # Named as it was requested; the message names the snapshot.
+        f"{HELPER_MODEL}[1m]": {
+            "inputTokens": 1400,
+            "outputTokens": 510,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 4000,
+            "cacheCreationEphemeral1hInputTokens": 4000,
+        },
+    }
+    return [
+        init,
+        says("m1", MAIN_MODEL, 1000, "a" * 560, None),
+        says("c1", f"{HELPER_MODEL}-20251001", 500, "b" * 240, "toolu_agent"),
+        says("m2", MAIN_MODEL, 1400, "done", None),
+        sdk.ResultMessage(
+            subtype="success",
+            duration_ms=1200,
+            duration_api_ms=1000,
+            is_error=False,
+            num_turns=2,
+            session_id=sdk_session,
+            usage={"output_tokens": 900},
+            model_usage=totals,
+        ),
+    ], totals
+
+
+def _estimated_cost(flavor: str) -> float:
+    now = datetime.now(UTC)
+    params = {
+        "metric": "estimated_cost",
+        "group_by": "model",
+        "range": "custom",
+        "from": (now - timedelta(hours=1)).isoformat(),
+        "to": (now + timedelta(minutes=5)).isoformat(),
+        "granularity": "day",
+        "filter_flavor": flavor,
+    }
+    req = urllib.request.Request(
+        f"{API_URL}/v1/analytics?{urllib.parse.urlencode(params)}",
+        headers=auth_headers(),
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        total: float = json.loads(resp.read())["totals"]["grand_total"]
+    return total
+
+
+@pytest.mark.usefixtures("sensor_reset")
+def test_a_runs_stored_tokens_are_the_ones_claude_code_states(
+    fake_cli: dict[str, Any], unique_flavor: str
+) -> None:
+    sdk_session = fake_cli["session"]
+    fake_cli["script"], totals = _spending_script(sdk_session)
+    _run(capture_prompts=True, messages=len(fake_cli["script"]))
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    calls = [
+        e
+        for e in _sdk_events(unique_flavor, sdk_session)
+        if e["event_type"] == "post_call"
+    ]
+    unlisted = [
+        c
+        for c in calls
+        if c["payload"]["provider_metadata"].get("query_source") == "unlisted"
+    ]
+    marks = {
+        c["tokens_output"]: c["payload"]["provider_metadata"].get(
+            "output_tokens_source"
+        )
+        for c in calls
+        if c not in unlisted
+    }
+    assert marks == {140: "estimated", 60: "estimated", 760: "split"}
+
+    (hidden,) = unlisted
+    assert hidden["model"].startswith(HELPER_MODEL)
+    assert (hidden["tokens_input"], hidden["tokens_output"]) == (4900, 450)
+    assert hidden["tokens_cache_creation"] == 4000
+    assert hidden["payload"]["tokens_cache_creation_1h"] == 4000
+    assert hidden["latency_ms"] is None
+    assert hidden["has_content"] is False
+    assert _content_status(str(hidden["id"])) == 404
+
+    stated = sum(
+        t["inputTokens"] + t["outputTokens"] + t["cacheCreationInputTokens"]
+        for t in totals.values()
+    )
+    rows = query_rows(
+        "SELECT * FROM sessions s WHERE session_id = :'sid'", sid=sdk_session
+    )
+    assert rows[0]["tokens_used"] == stated
+    # The hidden call's cache writes are priced as one-hour writes.
+    assert _estimated_cost(unique_flavor) == pytest.approx(
+        (
+            2400 * MAIN_INPUT
+            + 900 * MAIN_OUTPUT
+            + 1400 * HELPER_INPUT
+            + 510 * HELPER_OUTPUT
+            + 4000 * HELPER_CACHE_WRITE_1H
+        )
+        / 1_000_000
+    )

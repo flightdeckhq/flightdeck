@@ -306,6 +306,7 @@ func TestRepoPricingYaml_NoOverrideIsStale(t *testing.T) {
 		}
 		if row, ok := listed[key]; ok {
 			t.Errorf("%v is in the catalogue (%v in / %v out); delete its override", key, row.Input, row.Output)
+			continue // an override of a listed model may leave rates out
 		}
 		if row := live[key]; row.Source != sourceOverride || !approx(row.Input, *o.Input) || !approx(row.Output, *o.Output) {
 			t.Errorf("override %v does not apply: %+v", key, row)

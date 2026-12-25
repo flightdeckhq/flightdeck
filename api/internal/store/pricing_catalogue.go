@@ -195,8 +195,8 @@ func keyRank(key string) int {
 // per canonical model id and platform family. Several litellm keys can
 // canonicalise to the same row (a Bedrock model and its regional
 // inference profiles, an Azure model and its eu / us data-zone keys);
-// the best-ranked key wins (see keyRank and rankRetired), then the alphabetically first,
-// so the result does not depend on map order.
+// the best-ranked key wins (see keyRank and rankRetired), then the
+// alphabetically first, so the result does not depend on map order.
 func parseCatalogue(doc []byte) ([]PriceRow, error) {
 	var file catalogueFile
 	if err := json.Unmarshal(doc, &file); err != nil {

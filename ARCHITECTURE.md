@@ -1959,7 +1959,7 @@ turn, a list of strings into one turn of several parts, a Python
 function into a function declaration, a PIL image into inline data,
 bytes into URL-safe base64. Its spelling is the REST API's names for most
 fields and its own for some, and depends on its release and the
-platform: google-genai 2.x sends `inlineData` with `mime_type` inside it
+platform: google-genai 2.x and 3.x send `inlineData` with `mime_type` inside it
 and a function's declaration as `parameters_json_schema`; 1.64 sends
 `mimeType` and a `parameters` schema (`"type": "STRING"`) on the Gemini
 API, `inline_data` and `mime_type` on Vertex AI. So the sensor reads
@@ -1984,7 +1984,7 @@ pieces:
   `system` is text or a list (see `event_content`), so the Content
   around the parts is not stored, and with it its `role`: `user` when
   the SDK builds the Content from text or parts, the caller's own (a
-  `model` role included, which google-genai 1.64 and 2.x send as given)
+  `model` role included, which google-genai 1.64, 2.x and 3.x send as given)
   when the caller passes a Content.
 - `tools`: the body's `tools` (`functionDeclarations`, `googleSearch`,
   `codeExecution`, ...).

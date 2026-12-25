@@ -13,6 +13,7 @@ runs for real.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import urllib.error
 import urllib.request
@@ -103,6 +104,11 @@ def _messages(sdk_session: str) -> list[Any]:
             usage=usage,
             stop_reason="tool_use",
         ),
+        sdk.UserMessage(
+            content=[
+                sdk.ToolResultBlock(tool_use_id="toolu_it_1", content="a.txt\nb.txt")
+            ]
+        ),
         sdk.AssistantMessage(
             content=[sdk.TextBlock(text="Two files.")],
             model="claude-sonnet-4-6",
@@ -131,6 +137,15 @@ def fake_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
         self: Any, prompt: Any, options: Any, transport: Any = None
     ) -> Any:
         seen["options"] = options
+        if "script" in seen:
+            # A test's own run: messages, and steps that call the
+            # options' hook callbacks as the CLI does.
+            for item in seen["script"]:
+                if callable(item):
+                    await item(options)
+                else:
+                    yield item
+            return
         messages = _messages(seen["session"])
         for message in messages[:2]:
             yield message
@@ -160,7 +175,16 @@ def _content_status(event_id: str) -> int:
         return int(exc.code)
 
 
-def _run(capture_prompts: bool) -> None:
+def _content(event_id: str) -> dict[str, Any]:
+    req = urllib.request.Request(
+        f"{API_URL}/v1/events/{event_id}/content", headers=auth_headers()
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        body: dict[str, Any] = json.loads(resp.read())
+    return body
+
+
+def _run(capture_prompts: bool, messages: int = 6) -> None:
     flightdeck_sensor.init(
         server=INGESTION_URL, token=TOKEN, capture_prompts=capture_prompts
     )
@@ -169,7 +193,7 @@ def _run(capture_prompts: bool) -> None:
     async def go() -> int:
         return len([m async for m in claude_agent_sdk.query(prompt=PROMPT)])
 
-    assert asyncio.run(go()) == 5, "the caller sees every SDK message"
+    assert asyncio.run(go()) == messages, "the caller sees every SDK message"
     flightdeck_sensor.teardown()
 
 
@@ -227,6 +251,7 @@ def test_an_sdk_run_lands_as_its_own_claude_agent_sdk_session(
     assert session["state"] == "closed"
     assert session["context"]["supports_directives"] is True
     assert session["context"]["claude_code_version"] == "2.1.316"
+    assert session["context"]["entrypoint"] == "sdk-py"
     # The bare classifier label, with the version in context.frameworks.
     assert session["framework"] == "claude_agent_sdk"
     assert session["context"]["frameworks"][0] == (
@@ -311,3 +336,155 @@ def test_a_stop_from_the_api_reaches_the_runs_tool_gate(
     )
     assert rows[0]["context"]["supports_directives"] is True
     assert rows[0]["state"] == "closed"
+
+
+def _tool_script(sdk_session: str) -> list[Any]:
+    """One tool that works, one that fails, one Claude Code refuses and
+    an MCP call that fails, with the callbacks the CLI would run."""
+    sdk = claude_agent_sdk
+    mcp = "mcp__files__read"
+
+    def ask(tool_id: str, name: str, **tool_input: Any) -> Any:
+        return sdk.AssistantMessage(
+            content=[sdk.ToolUseBlock(id=tool_id, name=name, input=tool_input)],
+            model="claude-sonnet-4-6",
+            message_id=f"msg_{tool_id}",
+            usage={"input_tokens": 10, "output_tokens": 5},
+        )
+
+    def answer(tool_id: str, text: str, is_error: bool = False) -> Any:
+        block = sdk.ToolResultBlock(
+            tool_use_id=tool_id, content=text, is_error=is_error
+        )
+        return sdk.UserMessage(content=[block])
+
+    def hook(event: str, tool_id: str, name: str, **data: Any) -> Any:
+        async def step(options: Any) -> None:
+            callback = options.hooks[event][-1].hooks[0]
+            await callback({"tool_name": name, **data}, tool_id, None)
+
+        return step
+
+    init = _messages(sdk_session)[0]
+    init.data["mcp_servers"] = [{"name": "files", "status": "connected"}]
+    server = {"name": "files", "source": "user"}
+    return [
+        init,
+        ask("t_ok", "Bash", command="ls"),
+        hook("PreToolUse", "t_ok", "Bash"),
+        hook("PostToolUse", "t_ok", "Bash", duration_ms=41),
+        answer("t_ok", "a.txt"),
+        ask("t_bad", "Bash", command="cat missing"),
+        hook("PreToolUse", "t_bad", "Bash"),
+        hook(
+            "PostToolUseFailure", "t_bad", "Bash", duration_ms=9, error="no such file"
+        ),
+        answer("t_bad", "Exit code 1", is_error=True),
+        ask("t_no", "Bash", command="mkfifo x"),
+        hook("PreToolUse", "t_no", "Bash"),
+        sdk.SystemMessage(
+            subtype="permission_denied",
+            data={
+                "tool_name": "Bash",
+                "tool_use_id": "t_no",
+                "decision_reason_type": "rule",
+                "message": "needs approval",
+            },
+        ),
+        answer("t_no", "needs approval", is_error=True),
+        ask("t_mcp", mcp, path="a.txt"),
+        hook("PreToolUse", "t_mcp", mcp, mcp_server=server),
+        hook("PostToolUseFailure", "t_mcp", mcp, mcp_server=server, error="gone"),
+        answer("t_mcp", "gone", is_error=True),
+        _messages(sdk_session)[-1],
+    ]
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
+def test_a_tools_outcome_is_stored_with_its_call(
+    fake_cli: dict[str, Any], unique_flavor: str, capture_prompts: bool
+) -> None:
+    sdk_session = fake_cli["session"]
+    fake_cli["script"] = _tool_script(sdk_session)
+    yielded = sum(1 for item in fake_cli["script"] if not callable(item))
+    _run(capture_prompts=capture_prompts, messages=yielded)
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    events = _sdk_events(unique_flavor, sdk_session)
+    tools = {
+        e["payload"]["tool_use_id"]: e
+        for e in events
+        if e["event_type"] in ("tool_call", "mcp_tool_call")
+    }
+    assert set(tools) == {"t_ok", "t_bad", "t_no", "t_mcp"}
+
+    ok, bad = tools["t_ok"], tools["t_bad"]
+    assert (ok["payload"]["duration_ms"], ok["latency_ms"]) == (41, 41)
+    assert "error" not in ok["payload"]
+    assert bad["payload"]["duration_ms"] == 9
+    text = "no such file" if capture_prompts else "<redacted>"
+    assert bad["payload"]["error"] == {
+        "error_type": "other",
+        "error_class": "AgentSdkToolError",
+        "message": text,
+    }
+    assert "error" not in tools["t_no"]["payload"]
+    mcp = tools["t_mcp"]
+    assert mcp["event_type"] == "mcp_tool_call"
+    assert mcp["tool_name"] == "read"
+    assert mcp["payload"]["server_name"] == "files"
+    assert mcp["payload"]["mcp_server"] == {"name": "files", "source": "user"}
+    assert mcp["payload"]["error"]["error_class"] == "AgentSdkToolError"
+
+    signals = [e["payload"] for e in events if e["event_type"] == "session_signal"]
+    assert [(s["signal"], s["signal_data"]) for s in signals] == [
+        (
+            "permission_denied",
+            {"tool_name": "Bash", "tool_use_id": "t_no", "reason": "rule"},
+        )
+    ]
+
+    assert _content_status(str(ok["id"])) == (200 if capture_prompts else 404)
+    if capture_prompts:
+        content = _content(str(ok["id"]))
+        assert content["tool_input"] == {"command": "ls"}
+        assert content["tool_output"] == "a.txt"
+    else:
+        for secret in ("a.txt", "missing", "Exit code", "needs approval", "gone"):
+            assert secret not in repr([e["payload"] for e in events])
+
+    # The session list reads context.mcp_servers as objects, and counts
+    # the failure but not the refusal.
+    req = urllib.request.Request(
+        f"{API_URL}/v1/sessions?flavor={unique_flavor}&mcp_server=files"
+        "&from=2020-01-01T00:00:00Z",
+        headers=auth_headers(),
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        (listed,) = json.loads(resp.read())["sessions"]
+    assert listed["session_id"] == sdk_session
+    assert listed["mcp_server_names"] == ["files"]
+    assert listed["error_types"] == ["other"]
+    assert listed["mcp_error_types"] == ["other"]
+    rows = query_rows(
+        "SELECT * FROM sessions s WHERE session_id = :'sid'", sid=sdk_session
+    )
+    assert rows[0]["context"]["mcp_servers"] == [
+        {
+            "name": "files",
+            "transport": None,
+            "protocol_version": "",
+            "version": None,
+            "capabilities": {},
+            "instructions": None,
+            "server_url": "",
+        }
+    ]

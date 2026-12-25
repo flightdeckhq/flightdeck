@@ -1502,3 +1502,19 @@ silently end capture for users who declare it); a check in each dialect
 (the next one can forget it); the receiver alone (queued events would
 still be stored with content for up to three days); one flag over the
 sensor and the plugin too (their events carry content in many fields).
+
+## D-M19b -- A Claude model id loses its context-window tag when canonicalised
+
+**Date:** 2026-12-25
+**Decision:** for an id containing `claude`, canonicalisation drops a
+trailing `[<digits>k]` or `[<digits>m]` before every other rule, in the
+worker and in the API's twin: `claude-opus-5-5[1m]` is stored as
+`claude-opus-5-5`. `model_requested` keeps the id as sent.
+**Why:** Claude Code's hooks carry the tag and its transcripts do not, so
+one session alternated between two models and the model facets listed both.
+**Rejected alternative:** stripping it in the plugin only (installed
+plugins stay old until updated, and other clients can send such ids);
+keeping it as a separate model (it is the same model, and any long-prompt
+price follows the token count); dropping it from every vendor's ids (what
+a bracket means there is unknown); rewriting rows already stored (a full
+scan of events on both databases for a cosmetic gain).

@@ -8180,7 +8180,15 @@ strips gateway and platform prefixes, Bedrock region prefixes (`us.`,
 `eu.`, `apac.`, `global.`) and the `anthropic.` vendor prefix with its
 `-v1:0` suffix, the Vertex `@date` suffix and OpenRouter's `:free` /
 `:beta` suffixes, and turns dotted Claude versions into the API's
-hyphenated form. A dated snapshot keeps its date. An OpenAI fine-tune
+hyphenated form. Before any of those, a Claude id (one containing
+`claude`) loses a trailing context-window tag, a number and `k` or `m`
+in brackets: `claude-opus-5-5[1m]` is `claude-opus-5-5`. It is the same
+model, and a long prompt's price follows its token count. Claude Code's
+hooks send the tag and its transcripts do not, so without this rule one
+session would alternate between two models. The tag stays in
+`model_requested`. Brackets in any other vendor's id are kept, because
+what they mean there is unknown.
+A dated snapshot keeps its date. An OpenAI fine-tune
 (`ft:<base>:<org>:...`) becomes `ft:` plus its canonical base model, the
 form the catalogue prices it under, and a Hugging Face Hub model a local
 server pulled (`hf.co/<org>/<model>:<quant>`) is kept whole, host and

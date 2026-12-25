@@ -34,6 +34,16 @@ All notable changes to Flightdeck are documented here.
 
 ### Added
 
+- `flightdeck --otlp-content off` (`FLIGHTDECK_OTLP_CONTENT=off`, and
+  `flightdeck.otlpContent` in the Helm chart) stores no content that
+  arrives over OpenTelemetry: no prompts, responses, tool input or
+  output, or error text. It wins over an exporter's
+  `flightdeck.capture_prompts=true`, on the resource or in the
+  `X-Flightdeck-Attributes` header, and the exporter is told in its
+  export response. Content still waiting to be stored when the server
+  restarts with it is dropped too; content already stored stays. The
+  default, `declared`, is the behaviour until now. `flightdeck service
+  install` takes the flag and must be given it again each time.
 - An OpenTelemetry exporter that can set request headers but no resource
   attributes can declare them in `X-Flightdeck-Attributes`:
   `flightdeck.capture_prompts`, `flightdeck.flavor`,

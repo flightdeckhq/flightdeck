@@ -51,6 +51,9 @@ const BASH_TIMEOUT_MS = "2000";
 // stream is under way, far less than the answer asked for.
 const INTERRUPT_AFTER_CHARS = 400;
 const OTHER_REPO = "other-repo";
+// Makes Claude Code compact a sub-agent after the two long outputs of its
+// scenario. The main conversation, near the same limit, is compacted too.
+const EARLY_COMPACTION = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "100000", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "24" };
 // A one-pixel PNG.
 const PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -194,6 +197,14 @@ const SCENARIOS = [
       await turn(claude, "Run `echo after-compaction` with the Bash tool, then reply with one word.");
     },
   },
+  {
+    // Claude Code records the call in the same file as the session's own.
+    name: "sub-agent compaction",
+    prompt:
+      "Use the Agent tool once to start a general-purpose sub-agent that runs `seq 1 3000`, `seq 3001 5500` and `echo end` with the Bash tool, one call each, one after another, and reports the last line. Do nothing else. Then reply with one word.",
+    args: ["--allowedTools", "Agent", "Bash(seq:*)", "Bash(echo:*)"],
+    env: EARLY_COMPACTION,
+  },
 ];
 
 /** Every string that must not be in a fixture, by what it is. */
@@ -223,10 +234,11 @@ function claudeVersion() {
 const jsonLines = (path) => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : []);
 
 async function runScenario(scenario, project, recordFile) {
-  const env = { ...process.env, ...scenario.env, FD_HOOK_RECORD: recordFile };
+  const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.startsWith("FLIGHTDECK_") || key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE_")) delete env[key];
   }
+  Object.assign(env, scenario.env, { FD_HOOK_RECORD: recordFile });
   const args = [
     ...["--model", scenario.model ?? MODEL, "--plugin-dir", RECORDER, "--setting-sources", "project"],
     ...(scenario.args ?? []),

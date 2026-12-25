@@ -29,7 +29,7 @@ binary=~/.local/share/claude/versions/<version>
    `hook-recorder/hooks/hooks.json` or a scenario to
    `hook-recorder/record-scenarios.mjs`.
 
-2. **Record the hooks.** About thirty-five short model calls:
+2. **Record the hooks.** About fifty model calls:
 
    ```bash
    "$sandbox" "$binary" -- env FD_RECORD_PYTHON=/path/to/python-with-mcp \

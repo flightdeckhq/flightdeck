@@ -15,7 +15,8 @@ const FAKE_RECORDER = `${FAKE_CONFIG}/plugins/cache/fd-hook-recorder`;
  * Code made for itself (request id, stop reason and usage). Claude Code
  * also writes records of the requests it sent (the tools on offer, the
  * user's connectors, account context), and beside such a call of its own
- * the prompt it used; those never do.
+ * the prompt it used; those never do, but linkOnly keeps a few fields of
+ * the request of a call of its own.
  */
 function kept(record) {
   if (record.agentId === "model-calls" && record.type !== "attachment") return false;
@@ -36,6 +37,17 @@ function linkOnly(record) {
     if (record[key] !== undefined) link[key] = record[key];
   }
   if (record.attachment?.type) link.attachment = { type: record.attachment.type };
+  // What the plugin reads of the request of a call Claude Code made for
+  // itself: its model, its effort and whose conversation it was made from.
+  if (record.agentId === "model-calls" && record.attachment?.sent) {
+    const { model, output_config, from } = record.attachment.sent;
+    link.attachment.source = record.attachment.source;
+    link.attachment.sent = {
+      model,
+      output_config: { effort: output_config?.effort },
+      from: { runs: from?.runs },
+    };
+  }
   return link;
 }
 

@@ -22,6 +22,8 @@ which also keeps the embedded file small.
 A model litellm no longer lists is carried over from the catalogue being
 replaced, marked retired: cost is computed when it is read, so dropping
 the entry would leave the calls stored on that model without a price.
+For the same reason a model keeps its fast-mode multiplier when litellm
+stops listing one. Every other field follows litellm.
 """
 
 from __future__ import annotations
@@ -143,6 +145,26 @@ def retire_dropped(
     return dict(sorted(out.items())), sorted(newly_retired)
 
 
+def keep_fast_multipliers(
+    models: dict[str, Any], previous: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """``models`` with the fast-mode multiplier of ``previous`` where the
+    refreshed entry has none, and the ids that kept theirs.
+
+    A multiplier disappears when the provider withdraws fast mode for a
+    model; the calls stored from before were billed at the premium.
+    """
+    out = dict(models)
+    kept = []
+    for model_id, entry in models.items():
+        # prune leaves this field only when it holds a fast multiplier.
+        fast = previous.get(model_id, {}).get("provider_specific_entry")
+        if fast and "provider_specific_entry" not in entry:
+            out[model_id] = {**entry, "provider_specific_entry": fast}
+            kept.append(model_id)
+    return out, sorted(kept)
+
+
 def load(source: str | None) -> dict[str, Any]:
     if source:
         return json.loads(Path(source).read_text(encoding="utf-8"))
@@ -174,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     previous: dict[str, Any] = {}
     if output.exists():
         previous = json.loads(output.read_text(encoding="utf-8"))["models"]
+    models, kept_fast = keep_fast_multipliers(models, previous)
     models, newly_retired = retire_dropped(models, previous, today)
     document = {
         "source": args.source or SOURCE_URL,
@@ -192,6 +215,13 @@ def main(argv: list[str] | None = None) -> int:
             "as retired:"
         )
         for model_id in newly_retired:
+            print(f"  {model_id}")
+    if kept_fast:
+        print(
+            f"pricing_refresh: {len(kept_fast)} models kept a fast-mode multiplier litellm "
+            "no longer lists:"
+        )
+        for model_id in kept_fast:
             print(f"  {model_id}")
     return 0
 

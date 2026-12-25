@@ -207,6 +207,12 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **A custom directive sent to a flavor no longer goes to its
+  sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
+  (the Directives page's "All … runs") reaches the flavor's live sessions
+  that are not sub-agents, which run in their parent's process, and
+  answers 404 when there are none. Name a sub-agent's `session_id` to
+  reach it. Stopping a flavor still stops its sub-agents.
 - **The response to an event says which session a directive is for**, in
   `directive.session_id`, and an event may ask for the directives of up to
   16 other sessions in `directive_session_ids`, so a client that runs
@@ -256,6 +262,10 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- A run no longer shows "Shutdown in progress" because a stop is still
+  pending for another run of the same flavor: `has_pending_directive` on
+  `GET /v1/sessions/{id}` now counts only stops that will reach that
+  session.
 - **litellm streams on OpenAI are metered with the provider's counts on
   litellm 1.113.** That release sends the chat requests of its OpenAI
   route (OpenAI and the OpenAI-compatible providers it serves with the

@@ -223,6 +223,7 @@ flightdeck/
 │                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows),
 │                               # channel (where this binary was installed from: the path that survives an upgrade, or why it has none),
 │                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
+│                               # agentfiles (what connect saved for an agent whose integration has no options of its own),
 │                               # service (`flightdeck service`: the per-user systemd unit or launchd agent),
 │                               # backup (`flightdeck backup` / `restore`, the copy before a migration)
 ├── webui/                      # go:embed of the dashboard bundle; dist/ is filled by `make build-webui` (gitignored)
@@ -4471,9 +4472,80 @@ events are made is in Identity model > Client type registry.
 
 Stops and token budgets are off until the user turns them on, for every
 agent. "Asks" holds only where the question reaches a person with
+Flightdeck's words; elsewhere the call is denied. The dashboard agent. "Asks" holds only where the question reaches a person with
 Flightdeck's words; elsewhere the call is denied. The dashboard derives
 what it says of an agent from what a session carries, not from this
 table.
+
+### Saved choices
+
+`flightdeck connect` decides, and what it installed obeys. For every agent
+but Claude Code, whose plugin has options of its own, connect saves one
+file, and the agent's hooks or plugin read the server, the token, who the
+agent is, what may be stored and whether stops are on from that file and
+from nowhere else. The package is `internal/agentfiles`.
+
+**Where.** `agents/<connector id>.json` in the built-in data dir
+(`~/.flightdeck`, `%LOCALAPPDATA%\flightdeck` on Windows), never the one
+`--data-dir` or `FLIGHTDECK_DATA_DIR` names: the shell that connects, the
+server and the desktop that starts the agent often have different
+variables. What an integration keeps between runs is in the folder of the
+same name beside it (`agents/codex/`). An agent whose configuration was
+moved (`CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`) has files of its
+own, named `<id>-<first 12 hex digits of the SHA-256 of that folder's
+absolute path>`, so connecting one home never touches another. An
+installed hook names its file in its command (`--config <absolute path>`),
+and that path decides which file counts.
+
+```json
+{
+  "version": 1,
+  "server": "http://localhost:4100", "api": "", "token": "",
+  "user": "ana", "hostname": "ana-laptop", "flavor": "codex",
+  "capture_prompts": true, "capture_tool_inputs": true,
+  "enforcement": false, "billing_mode": "",
+  "written_by": "v0.12.0",
+  "agent": {}
+}
+```
+
+- `token` is empty for a server on this machine that takes the development
+  token. `api` is empty when the query API is at `<server>/api`, which is
+  everywhere but in a deployment that gives it a host of its own.
+- `user` is the operating system's user name without a Windows domain,
+  `hostname` the machine's name or `FLIGHTDECK_HOSTNAME`. Connect finds
+  them once; connecting again keeps them, apart from a
+  `FLIGHTDECK_HOSTNAME` that is set then. A home directory that several
+  machines share shows as one host.
+- `billing_mode` is empty when the integration detects it.
+- `agent` holds what one connector needs, such as the settings it replaced.
+- The file is 0600 and its folder 0700 (on Windows the profile folder's
+  access list keeps other users out). It is written to a temporary file in
+  the same folder and renamed, so a crash leaves the old file whole; what a
+  crash left behind goes with the next save or removal. The token is in no
+  output, log line or error.
+- A file whose `version` is newer than the binary knows is left alone:
+  connect refuses to write it, and a hook that reads it does nothing.
+
+**Variables.** Connect reads the environment once, and a hook or plugin
+reads the file:
+
+| Variable | `flightdeck connect` | During a run of the agent |
+|---|---|---|
+| `FLIGHTDECK_TOKEN` | read with `--server` (Operational Concerns > Connecting coding agents) | ignored |
+| `FLIGHTDECK_API_URL` | read with `--server` only, under the same rules as that value: saved as `api`, and the plan says where MCP policies are read from. A connect to another server without it clears the saved one | ignored |
+| `FLIGHTDECK_SERVER`, `FLIGHTDECK_AGENT_NAME`, `FLIGHTDECK_BILLING_MODE` | ignored | ignored |
+| `FLIGHTDECK_HOSTNAME` | saved | ignored |
+| `FLIGHTDECK_CAPTURE_PROMPTS`, `FLIGHTDECK_CAPTURE_TOOL_INPUTS` turned off (`false`, `0`, `no`, `off`) | at a first connect without `--capture`, saved as off, and the plan says so. Prompts off turns tool inputs off too | off for that run. No effect on an agent whose content travels in its own telemetry (Codex CLI, Gemini CLI): connect says so while content is on for it |
+| either one turned on | ignored | ignored |
+| `FLIGHTDECK_ENFORCEMENT` turned off | ignored | stops are off for that run |
+| `FLIGHTDECK_ENFORCEMENT` turned on | ignored | ignored |
+
+So a variable can only make a run report less or enforce less, and never
+sends it to another server: `FLIGHTDECK_SERVER` and
+`FLIGHTDECK_CAPTURE_PROMPTS=true` are normal exports for the Python sensor.
+Claude Code's plugin keeps its own rule, where a variable wins over the
+saved option (Plugin (Claude Code) > Configuration).
 
 ---
 
@@ -15235,9 +15307,23 @@ output format changes.
 | `flightdeck connect <agent>` | Connects the agent. Without `--server` or `--port` it reports to the Flightdeck running on this machine (Finding the running server, below): a new connection to the one found, else to the local server (`http://localhost:4000` with the development token, the plugin's own defaults, so nothing is saved); an existing one keeps the server it has, unless that is an address on this machine where nothing answers while a Flightdeck runs here at another, which the plan then saves instead. |
 | `flightdeck connect <agent> --server <url>` | Connects it to that server. The token is read from `--token-file <path>`, else from `FLIGHTDECK_TOKEN`; there is no flag that takes the token itself, since a command line is visible to every user of the machine (`ps`, `/proc/<pid>/cmdline`). A server whose host is not this machine's loopback (`localhost`, `127.0.0.0/8`, `::1`) needs a token, as the development token is refused there; one already saved for the same server is kept. |
 | `flightdeck connect <agent> --port <N>` | Short for `--server http://localhost:<N>`, with the same token rules: the Flightdeck `flightdeck --port <N>` runs. Given with `--server` it is a usage error. |
+| `flightdeck connect <agent> --enforce`, `--no-enforce` | Saves whether Flightdeck may stop the agent and hold it to token budgets. Off until turned on. |
+| `flightdeck connect <agent> --capture`, `--no-capture` | Saves whether content (prompts, answers, tool inputs and results) is recorded. On until turned off; `--no-capture` turns tool inputs off as well. |
+| `flightdeck connect <agent> --billing-mode metered\|subscription\|local\|auto` | Saves how the agent's calls are paid for, where the agent cannot tell. `auto` goes back to detecting it. |
 | `flightdeck connect <agent> --remove` | Disconnects it. Without a terminal it needs `--yes`, and refuses otherwise with a line saying so: removing is not something a script should do by default. |
 | `flightdeck connect <agent> --dry-run` | Prints what connecting (or with `--remove`, disconnecting) would change and what the integration records and where it sends it, and changes nothing. The installers print it before their question. |
 | `flightdeck connect --detected` | The installers' query (below). |
+
+A choice that is not given keeps its saved value, so `flightdeck connect
+<agent> --enforce` on a connected agent changes no other choice. A
+connector that cannot save a choice (its traits say so, below) makes it a
+usage error that names the agent and the variable to set instead, before
+anything is read or changed. For Claude Code that is `--no-capture`
+(`FLIGHTDECK_CAPTURE_PROMPTS=false`) and `--billing-mode`
+(`FLIGHTDECK_BILLING_MODE`): its plugin has no option for them, and a
+command that says `--no-capture` must not connect it with content on.
+`--capture` asks for what its plugin does anyway, so it is accepted and
+changes nothing. The choices do not go with `--remove`.
 
 `--yes` (`-y`) skips the confirmation. When stdin and stdout are both a
 terminal and `--yes` is not given, connecting and removing first list
@@ -15493,7 +15579,11 @@ one behaves as the first does:
   calls it with the status it read, once the agent is one it can
   connect, and plans for the server it returns (Finding the running
   server), so the status is read once and nothing is chosen or probed
-  for an agent it refuses.
+  for an agent it refuses. The target also carries the choices the user
+  gave, what the command read from its environment and this binary's
+  version; a connector that keeps a file turns them, with the file saved
+  before, into the file to write with one shared function, so the rules of
+  Coding agents > Saved choices are the same for all of them.
 - **Disconnect** is planned the same way. It removes what Connect
   installed and leaves what other integrations may share (Claude Code's
   marketplace entry); an agent that is not connected plans no step. A
@@ -15590,9 +15680,10 @@ in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
 `cmd.exe`, the CLI and the CLI's child together. CI runs them on
 Windows in the `connect-windows` job: `internal/connect`,
-`internal/channel` and `internal/jsonfile` under the race detector, the
-command-line tests of `cmd/flightdeck` without it. `internal/channel` and
-`internal/jsonfile` also run on macOS, in the `service-macos` job.
+`internal/channel`, `internal/jsonfile` and `internal/agentfiles` under the
+race detector, the command-line tests of `cmd/flightdeck` without it.
+`internal/channel`, `internal/jsonfile` and `internal/agentfiles` also run
+on macOS, in the `service-macos` job.
 
 **Claude Code.** The connector drives the `claude` CLI (`claude.exe` or
 `claude.cmd` on Windows, found through `PATHEXT`) in the environment the
@@ -15653,6 +15744,15 @@ then, for the message) and the same `claude update` (for `--remove`,
 `flightdeck connect claude-code --remove` again, or `/plugin` inside
 Claude Code), with exit status 5. The version and Claude Code's own
 messages are printed without their control characters.
+
+`--enforce` and `--no-enforce` save the plugin's `enforcement` option
+through `claude plugin configure`, as `"true"` or `"false"`, in a step of
+their own and only when the saved value differs. The listing does not show
+it for Claude Code. A plugin too old to have
+the option (its options' schema does not name it) makes `--enforce` a
+failure that says how to update the plugin, before anything changes; on an
+outdated Claude Code both flags are refused with exit status 5, as
+`--server` is.
 
 Claude Code keeps the server in the user's `settings.json` and the
 token in its credential store (see Plugin (Claude Code) >

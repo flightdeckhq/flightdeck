@@ -1677,3 +1677,20 @@ in the settings of a program that is gone.
 minimum version for every agent (D279's reasons); removing through the
 agent's own command only (`flightdeck uninstall` would stop at an agent
 that is gone).
+
+## D-M30.2 -- What `flightdeck connect` saved decides; a variable can only make a run report or enforce less
+
+**Date:** 2026-12-25
+**Decision:** hooks and plugins of the coding agents other than Claude Code
+take the server, the token, the user, the host, capture and stops from one
+file per agent in the built-in data dir. Connect reads the environment
+once. During a run a variable can turn content or stops off, nothing else.
+**Why:** `FLIGHTDECK_SERVER` and `FLIGHTDECK_CAPTURE_PROMPTS=true` are
+exported for the Python sensor. Followed by a hook, they would send a
+developer's own chats to the company's server, or content that was turned
+off. An agent's own telemetry cannot follow a variable, so half a run would
+go elsewhere.
+**Rejected alternative:** the Claude Code plugin's rule, where variables win
+(it predates connect and has no other place for some settings); the data
+dir from `FLIGHTDECK_DATA_DIR` (the server, the shell and the desktop that
+starts the agent often differ).

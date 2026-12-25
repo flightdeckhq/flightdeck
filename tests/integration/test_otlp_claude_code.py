@@ -70,8 +70,12 @@ def _log_requests(scenario: str) -> list[dict[str, Any]]:
     ]
 
 
-def _post_logs(body: bytes, content_type: str, gzipped: bool) -> tuple[int, bytes]:
+def _post_logs(
+    body: bytes, content_type: str, gzipped: bool, declared: str | None = None
+) -> tuple[int, bytes]:
     headers = {"Content-Type": content_type, "Authorization": f"Bearer {TOKEN}"}
+    if declared is not None:
+        headers["X-Flightdeck-Attributes"] = declared
     if gzipped:
         body = gzip.compress(body)
         headers["Content-Encoding"] = "gzip"
@@ -120,6 +124,7 @@ class Replay:
         ]
         self.mapped = [a for a in records if is_mapped(a)]
         self.unmapped = len(records) - len(self.mapped)
+        self.declared: str | None = None  # X-Flightdeck-Attributes
         self.rejected = 0
         self.messages: list[str] = []
         self.shift_ns: int | None = None
@@ -148,7 +153,7 @@ class Replay:
             shift_ns=self.shift_ns,
             resource_attrs=self.attrs,
         )
-        status, resp = _post_logs(body, content_type, gzipped)
+        status, resp = _post_logs(body, content_type, gzipped, self.declared)
         assert status == 200, resp
         rejected, message = _rejected(content_type, resp)
         self.rejected += rejected
@@ -327,6 +332,37 @@ def test_capture_on_serves_prompt_and_tool_input(flavor: str) -> None:
     assert status == 200, content
     assert content is not None
     assert content["tool_input"] == {"text": "hi"}
+
+
+def test_attributes_declared_in_the_request_header(flavor: str) -> None:
+    """The header declares capture and names the user and the host, over the
+    resource's; ``false`` on either side, or a header that does not parse,
+    keeps content out (the content endpoint answers 404)."""
+    capture = "flightdeck.capture_prompts"
+    kept = f"{capture}=true,flightdeck.user=ana%20b,host.name=ana-laptop"
+    for on_resource, header, captured, warned in (
+        ({"host.name": "other"}, kept, True, False),
+        ({capture: "true"}, kept.replace("true", "false"), False, False),
+        ({capture: "false"}, kept, False, False),
+        ({capture: "true"}, "oops", False, True),
+    ):
+        replay = Replay("mcp-json", flavor, **on_resource)
+        replay.declared = header
+        replay.send()
+        events = _events_when(
+            replay.session_id, lambda ev: len(_of(ev, "mcp_tool_call")) == 1
+        )
+        case = (on_resource, header)
+        session = get_session_detail(replay.session_id)["session"]
+        assert session["capture_enabled"] is captured, case
+        if not warned:
+            assert session["agent_name"] == "ana b@ana-laptop", case
+        ignored = [m for m in replay.messages if "X-Flightdeck-Attributes ignored" in m]
+        assert bool(ignored) is warned, (case, replay.messages)
+        for event in (*_of(events, "pre_call"), *_of(events, "mcp_tool_call")):
+            status, content = _content_status(event["id"])
+            assert status == (200 if captured else 404), (case, event["event_type"])
+            assert (content is not None) is captured, case
 
 
 def test_api_error_is_an_llm_error_without_its_text(flavor: str) -> None:

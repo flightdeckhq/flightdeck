@@ -4067,6 +4067,12 @@ Two hooks bracket every execution of a Claude Code subagent:
   `SubagentStop` is the canonical end-of-life signal for each execution
   of the child.
 
+Claude Code also fires a `SubagentStop` when a compaction has written its
+summary, for a subagent that never existed: its `agent_type` is empty, no
+`SubagentStart` came before it, and the transcript it names is never
+written. The plugin sends nothing for a stop with all three marks, since a
+child `session_end` for it would add a run nobody started to the fleet.
+
 The child session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck:subagent://<outer session id>/<agent_id>")`. The outer
 session id is the Flightdeck session the hook's `session_id` resolves
@@ -4143,9 +4149,20 @@ the subagent's turns and the tool events it owes are sent, so the end
 follows every call of the execution. Claude Code runs the hook before it has written the
 subagent's final turn to the transcript (in a print-mode run the turn
 was still missing a tenth of a second after its own timestamp), so the
-hook first waits, up to two seconds, until the transcript's last
-assistant message reads as the hook's `last_assistant_message`; a hook
-without that field does not wait. Until it is accepted the end is owed:
+hook first waits, up to two seconds, for that turn; a hook without a
+`last_assistant_message` does not wait. The wait ends when the
+transcript's last assistant message reads as that text, or when a closing
+message follows the `SubagentHandback` call whose `message` it is, with no
+prompt between the two (a resumed subagent can hand back the same words
+twice). A hand-back alone does not end the wait: a closing turn may still
+be on its way to the file, and a call sent after the child's end adds
+nothing to its tokens. When the wait runs out, a hand-back that is still
+the subagent's last turn counts as its final turn. That is the usual case,
+and costs the background hook the full two seconds. The check for a
+resume's prompt after the final turn (above) then runs as for any other
+final turn, except that a queued command after a hand-back is not taken
+for a resume, since it can be a notification that arrived with the
+hand-back's own result. Until it is accepted the end is owed:
 `SubagentStop` records it in `subagent-ends-<outer session id>.json`
 before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. When a POST fails, the next hook of the
@@ -4224,9 +4241,13 @@ do not run `claude auth status` again. A Vertex AI session also carries
 `inference_scope`: `global` when `CLOUD_ML_REGION` is `global`, else
 `regional`; a Bedrock session's scope comes from its model id (see
 Model ids).
-`model_requested` is the model the transcript turn names; Claude Code
-does not expose a separate served id, so `model_served` is the same
-value. The turn's `requestId` is sent as `provider_metadata.request_id`
+`model_requested` is the turn's `requestedModel`, as Claude Code wrote it,
+and `model_served` the model its record names, which is also what
+`model_requested` falls back to on a version that writes no
+`requestedModel`. The two differ when a fallback model answered, but also
+when the request selected a context window: `claude-sonnet-4-6[1m]` is
+answered by `claude-sonnet-4-6`. So a reader that asks whether a fallback
+answered compares the two ids without that tag. The turn's `requestId` is sent as `provider_metadata.request_id`
 and its `effort` as `effort`. `tokens_used_session` is the running total
 of `tokens_total` over the conversation's turns up to and including this
 one, as the transcript records them (a resumed conversation's earlier

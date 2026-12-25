@@ -17,6 +17,20 @@ All notable changes to Flightdeck are documented here.
   scan green. At that version a request to the live feed that asks for
   an upgrade (`Connection: Upgrade`) without the `Upgrade: websocket`
   header is answered 426 Upgrade Required, not 400.
+- **Go 1.27.5 and `golang.org/x/net` v0.64.0.** The `flightdeck` binary,
+  its image, the split test stack and CI build with Go 1.27.5, which
+  fixes six vulnerabilities in the standard library (GO-2026-7037,
+  GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and
+  GO-2026-7052); `golang.org/x/net` v0.64.0 carries the same fix for the
+  last two.
+- **Dashboard dependencies with high or critical advisories are on their
+  fixed releases:** es-toolkit 1.53.1, which the charts use, and, in the
+  build and test tooling only, vite 8.3.8, cross-spawn 7.1.2 and parse5
+  8.1.1. The vulnerability scan no longer excuses picomatch's
+  GHSA-fc5q-39xc-vjpf, which GitHub has withdrawn.
+- **The Helm chart runs `postgres:16.16-alpine` and
+  `nats:2.14.10-alpine`,** up from 16.15 and 2.14.3, for their security
+  fixes.
 
 ### Added
 

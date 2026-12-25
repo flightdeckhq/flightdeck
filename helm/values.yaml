@@ -221,7 +221,7 @@ nats:
     key: url
   image:
     repository: nats
-    tag: "2.14.3-alpine"
+    tag: "2.14.10-alpine"
     digest: ""
   # With more than one replica the servers form a NATS cluster over
   # clusterPort (routes between the StatefulSet pods), so a message
@@ -322,7 +322,7 @@ postgres:
   maxConnections: null
   image:
     repository: postgres
-    tag: "16.15-alpine"
+    tag: "16.16-alpine"
     digest: ""
   user: flightdeck
   # Required with enabled: true (the bundled StatefulSet), here or in

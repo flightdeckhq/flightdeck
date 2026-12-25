@@ -237,9 +237,12 @@ func (j jsonStrings) strings() []string {
 // distinctJSONArray is a scalar subquery that collects the distinct
 // values of expr over fromWhere ("FROM ... WHERE ...") as a JSON array
 // of strings, '[]' when there are none. It replaces Postgres'
-// ARRAY(SELECT DISTINCT ...) with a shape both engines produce.
+// ARRAY(SELECT DISTINCT ...) with a shape both engines produce. The CAST
+// keeps the elements strings when a client sent a number where a string
+// belongs: SQLite would otherwise collect a JSON number, which
+// jsonStrings refuses, failing the whole list.
 func (s *Store) distinctJSONArray(expr, fromWhere string) string {
-	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT " + expr + " AS v " + fromWhere + ") dv)"
+	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT CAST(" + expr + " AS TEXT) AS v " + fromWhere + ") dv)"
 }
 
 // Session represents a session row for API responses.

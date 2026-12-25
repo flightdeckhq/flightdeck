@@ -128,6 +128,40 @@ func TestEveryCodingAgentHasVectors(t *testing.T) {
 	}
 }
 
+// The three name functions give the names of the vectors, one of each kind
+// per agent. The agents' own ids are the ones the vectors were made with.
+func TestNamesOfTheCodingAgents(t *testing.T) {
+	want := map[string]string{}
+	for _, v := range loadVectors(t).UUID5 {
+		if v.Namespace == NamespaceFlightdeck {
+			want[v.Name] = v.UUID
+		}
+	}
+	const (
+		gemini  = "5b0f3c9e-61d7-4a28-b3f4-7e9a1c2d5f80"
+		copilot = "c7d2e4f6-1a3b-4c5d-8e9f-0a1b2c3d4e5f"
+	)
+	for name, id := range map[string]string{
+		SessionName("codex", "019b51c4-7d20-7a31-9c55-2f4e6a8b0c1d"):                                        "fd23726e-328c-512f-b91d-73282c33b057",
+		SessionName("codex", "019b51c4-9e42-7f06-8a17-5d3c1b2a4f60"):                                        "ccdb1e23-f8c6-52dd-b454-37554b3e2f40",
+		SessionName("opencode", "ses_2abddfa01ffeQm4TzK8wPn6RsV"):                                           "45ff874e-eac7-5cc3-beec-cdfdc93f09f8",
+		SessionName("cursor", "bc-9d8c7b6a-5f4e-4d3c-a2b1-0f9e8d7c6b5a"):                                    "795af8d0-98e7-5258-93fb-399a7cadf5f7",
+		SessionName("gemini-cli", gemini):                                                                   "bfee259d-f98e-52a8-9d29-f2e1f59d3a2d",
+		SubAgentName("gemini-cli", gemini, "k3x9qa"):                                                        "bcbf4232-96c9-54e3-8e77-8346345bf361",
+		SessionName("copilot", copilot):                                                                     "89233019-7e47-56eb-b1c5-5b3ba806f1f0",
+		SubAgentName("copilot", copilot, "a8f764e3-4afa-4be0-99f9-f8aee5d00134"):                            "328d1f43-19d0-5ab0-a816-d51026d2bc49",
+		EventName("copilot", copilot, "3f9b8a70-52c1-4d6e-9b04-6e1d7c8f2a35/tool_call"):                     "3322e03d-2cb4-5da8-b274-071f83fc6fb9",
+		EventName("opencode", "ses_2abddfa01ffeQm4TzK8wPn6RsV", "evt_2abddfa1c001pT7uVx3YzA9bCd/post_call"): "7b90b467-068e-5478-926c-4d411201e26b",
+	} {
+		if want[name] != id {
+			t.Errorf("%s is not the vector of %s", name, id)
+		}
+		if got := UUID5(NamespaceFlightdeck, name); got != id {
+			t.Errorf("the id of %s = %s, want %s", name, got, id)
+		}
+	}
+}
+
 func TestAgentIDMatchesTheSensor(t *testing.T) {
 	for _, v := range loadVectors(t).AgentID {
 		role := ""

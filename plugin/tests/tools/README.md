@@ -209,6 +209,11 @@ script. It runs a command with an isolated copy, on Linux and macOS:
 plugin/tests/tools/claude-sandbox.sh [--server <url> --token <token>] <claude binary> -- <command...>
 ```
 
+It is for the real Claude Code only. Codex CLI, OpenCode, Gemini CLI,
+Copilot CLI and `flightdeck connect` run in the agent sandbox instead, which
+refuses the real Claude Code (`tests/agents/README.md` says when to use
+which).
+
 The binary is a file you name, never the `claude` on your `PATH`: one from
 `npm pack @anthropic-ai/claude-code-linux-x64@<version>` (unpack it; the
 binary is `package/claude`), or a file under

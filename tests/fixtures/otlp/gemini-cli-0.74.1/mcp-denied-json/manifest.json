@@ -1,0 +1,126 @@
+{
+ "scenario": "mcp-denied-json",
+ "about": "an MCP call that a BeforeTool hook denies: the model goes on without it",
+ "agent": "gemini-cli",
+ "version": "0.74.1",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "gemini",
+   "-m",
+   "gemini-3.5-flash-lite",
+   "-o",
+   "stream-json",
+   "-p",
+   "Call the echo tool of the reference MCP server with the text hello, then reply with its result only"
+  ]
+ ],
+ "config": [
+  "{\n \"general\": {\n  \"enableAutoUpdate\": false,\n  \"enableAutoUpdateNotification\": false\n },\n \"privacy\": {\n  \"usageStatisticsEnabled\": false\n },\n \"security\": {\n  \"auth\": {\n   \"selectedType\": \"gemini-api-key\"\n  }\n },\n \"telemetry\": {\n  \"enabled\": true,\n  \"target\": \"local\",\n  \"otlpProtocol\": \"http\",\n  \"otlpEndpoint\": \"http://127.0.0.1:4318\",\n  \"otlpHeaders\": {\n   \"Authorization\": \"Bearer tok_dev\",\n   \"x-flightdeck-attributes\": \"flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host\"\n  },\n  \"logPrompts\": true\n },\n \"hooks\": {\n  \"SessionStart\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"SessionEnd\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeAgent\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeModel\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeTool\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ]\n },\n \"mcpServers\": {\n  \"reference\": {\n   \"command\": \"/usr/bin/python3\",\n   \"args\": [\n    \"/home/user/flightdeck/playground/_mcp_reference_server.py\"\n   ],\n   \"trust\": true\n  }\n }\n}"
+ ],
+ "runs": [
+  {
+   "session": "be85c43d-1fd9-4e9b-864d-6fa8a8e0c099",
+   "status": "success",
+   "stats": {
+    "total_tokens": 230,
+    "input_tokens": 200,
+    "output_tokens": 14,
+    "cached": 80,
+    "input": 120,
+    "duration_ms": 301,
+    "tool_calls": 1,
+    "models": {
+     "stub-model": {
+      "total_tokens": 230,
+      "input_tokens": 200,
+      "output_tokens": 14,
+      "cached": 80,
+      "input": 120
+     }
+    }
+   },
+   "exit_code": 0,
+   "model_requests": 2,
+   "hooks_answer": [
+    {
+     "event": "BeforeTool",
+     "contains": "",
+     "answer": {
+      "decision": "deny",
+      "reason": "Flightdeck: refused for the recording"
+     }
+    }
+   ]
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205232925504101"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205233103649490"
+  },
+  {
+   "file": "003-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205233104166639"
+  },
+  {
+   "file": "004-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205233104268030"
+  }
+ ],
+ "hooks": [
+  {
+   "file": "hooks/01-SessionStart.json",
+   "event": "SessionStart",
+   "started_unix_nano": "1798205232593222724"
+  },
+  {
+   "file": "hooks/02-BeforeAgent.json",
+   "event": "BeforeAgent",
+   "started_unix_nano": "1798205232641388708"
+  },
+  {
+   "file": "hooks/03-BeforeModel.json",
+   "event": "BeforeModel",
+   "started_unix_nano": "1798205232692936225"
+  },
+  {
+   "file": "hooks/04-BeforeTool.json",
+   "event": "BeforeTool",
+   "started_unix_nano": "1798205232831308224"
+  },
+  {
+   "file": "hooks/05-BeforeModel.json",
+   "event": "BeforeModel",
+   "started_unix_nano": "1798205232881397899"
+  },
+  {
+   "file": "hooks/06-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798205232941001302"
+  }
+ ]
+}

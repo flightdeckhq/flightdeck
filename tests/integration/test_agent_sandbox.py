@@ -167,18 +167,35 @@ def test_the_real_claude_code_is_refused_by_its_name_and_install_paths(
 
 def test_claude_code_as_an_argument_is_refused(box: Sandbox, tmp_path: Path) -> None:
     """`node <cli.js>` starts it as well: by its path, relative to the
-    working directory, through a link, or as the package's folder."""
+    working directory, through a link, without the `.js` that node adds, as
+    a flag's value, or as the package's folder."""
     package = _program(tmp_path / "@anthropic-ai" / "claude-code" / "cli.js")
     link = box.work / "agent.js"
     link.symlink_to(package)
     renamed = _program(tmp_path / "elsewhere" / "claude")
-    for argument in (package, "agent.js", package.parent, renamed):
+    for argument in (
+        package,
+        "agent.js",
+        package.parent,
+        renamed,
+        package.with_suffix(""),
+        "agent",
+        f"--require={package}",
+        "--import=./agent",
+    ):
         with pytest.raises(SandboxRefused, match="Claude Code"):
             box.run(["sh", argument], timeout=TIMEOUT_SECS)
     # The stand-in, a folder that is only named so, the agent's id, and a
     # prompt longer than any file name are no Claude Code.
     (box.work / "claude").mkdir()
-    for argument in (box.bin / "claude", "claude", "claude-code", "claude " * 1000):
+    for argument in (
+        box.bin / "claude",
+        "claude",
+        "claude-code",
+        "--agent=claude",
+        "claude " * 1000,
+        "--prompt=" + "claude " * 1000,
+    ):
         assert box.run(["codex", argument], timeout=TIMEOUT_SECS).returncode == 0
 
 
@@ -432,6 +449,31 @@ def test_the_stub_model_speaks_chat_completions() -> None:
         assert (len(model.model_requests), len(model.aside_requests)) == (2, 2)
 
 
+def test_the_stub_model_speaks_gemini_s_api() -> None:
+    """Streamed and not, calls side by side, the counts, and an error with
+    its name for the status."""
+    with stub_model.StubModel(
+        stub_model.gemini_error(503, "UNAVAILABLE", "busy"),
+        stub_model.gemini_calls(("read", {"path": "a"}), ("read", {"path": "b"})),
+        stub_model.gemini_message("ok"),
+    ) as model:
+        url = f"{model.root_url}/v1beta/models/tiny"
+        status, text = _post(f"{url}:streamGenerateContent?alt=sse", {})
+        assert (status, json.loads(text)["error"]["status"]) == (503, "UNAVAILABLE")
+        [calls] = _events(_post(f"{url}:streamGenerateContent?alt=sse", {})[1])
+        parts = calls["candidates"][0]["content"]["parts"]
+        assert [p["functionCall"]["args"]["path"] for p in parts] == ["a", "b"]
+        counts = dict(calls["usageMetadata"])
+        assert counts.pop("totalTokenCount") == sum(counts.values()) - counts.pop(
+            "cachedContentTokenCount"
+        )
+        whole = json.loads(_post(f"{url}:generateContent", {})[1])
+        assert whole["candidates"][0]["content"]["parts"] == [{"text": "ok"}]
+        assert whole["usageMetadata"] == stub_model.GEMINI_USAGE
+        assert _post(f"{url}:countTokens", {})[0] == 404
+        assert len(model.model_requests) == 3
+
+
 def test_a_held_answer_stops_after_its_first_part() -> None:
     waited = threading.Event()
 
@@ -483,6 +525,29 @@ def test_the_hook_recorder_keeps_payloads_in_order_and_answers(tmp_path: Path) -
         answers.append(json.loads(ran.stdout) if ran.stdout else None)
     assert answers == [None, None, deny, None]
     assert [h["body"] for h in record_hook.read_hooks(tmp_path)] == payloads
+
+
+def test_an_answer_of_the_hook_recorder_can_last(tmp_path: Path) -> None:
+    """A stop given to one hook is the answer to the events it names from
+    then on, and to no other."""
+    stop = {"continue": False}
+    rule = {"event": "BeforeTool", "contains": '"two"', "answer": stop}
+    rule["then"] = ["BeforeModel", "BeforeTool"]
+    (tmp_path / record_hook.ANSWERS).write_text(json.dumps([rule]))
+    answers = []
+    for event, text in (
+        ("BeforeModel", "one"),
+        ("BeforeTool", "one"),
+        ("BeforeTool", "two"),
+        ("BeforeModel", "three"),
+        ("BeforeModel", "four"),
+        ("SessionEnd", "two"),
+    ):
+        payload = {"hook_event_name": event, "text": text}
+        ran = _hook(tmp_path, json.dumps(payload).encode())
+        answers.append(json.loads(ran.stdout) if ran.stdout else None)
+    assert answers == [None, None, stop, stop, stop, None]
+    assert len(record_hook.read_hooks(tmp_path)) == len(answers)
 
 
 def test_the_hook_recorder_never_disturbs_the_agent(tmp_path: Path) -> None:

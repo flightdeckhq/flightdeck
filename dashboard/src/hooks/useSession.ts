@@ -1,12 +1,33 @@
+import { useState } from "react";
 import { useKeyedFetch } from "./useKeyedFetch";
 import { fetchSession } from "@/lib/api";
 import type { SessionDetail } from "@/lib/types";
 import { attachmentsCache, fullHistoryLoaded, mergeSessionEvents } from "./useSessionEvents";
 
-// Cache session metadata so reopening the same drawer doesn't re-fetch.
+// The last read of each session, which a view that shows it again starts
+// from.
 // Each entry records the revalidation revision it was fetched under, so
-// a caller that bumps ``revalidationKey`` past it gets a fresh fetch.
-const sessionCache = new Map<string, { detail: SessionDetail; revision: number }>();
+// a caller that bumps ``revalidationKey`` past it gets a fresh fetch,
+// and the opening it was fetched in (see ``refetchOnOpen``).
+interface SessionRead {
+  detail: SessionDetail;
+  revision: number;
+  opening: number;
+}
+const sessionCache = new Map<string, SessionRead>();
+
+/** The opening of every caller that does not refetch on open. */
+const ANY_OPENING = 0;
+let lastOpening = ANY_OPENING;
+
+export interface SessionResult {
+  data: SessionDetail | null;
+  loading: boolean;
+  error: string | null;
+  /** ``data`` was read before the caller opened this session (only with
+   *  ``refetchOnOpen``): its state may have changed since. */
+  outdated?: boolean;
+}
 
 /**
  * Drop a session's cached detail so the next useSession() mount
@@ -23,7 +44,8 @@ export function invalidateSessionCache(sessionId: string): void {
 
 /**
  * Fetch session detail (metadata + events).
- * Caches results — reopening the same session does not re-fetch.
+ * Caches results: the same session shown again does not re-fetch,
+ * unless the caller asks for it (``refetchOnOpen``).
  * Populates eventsCache from the fetch response.
  *
  * ``eventsLimit`` is the pagination cap the drawer passes through
@@ -36,27 +58,42 @@ export function invalidateSessionCache(sessionId: string): void {
  * event) tells the drawer that ``sessions.context`` has changed
  * server-side. Bumping the key invalidates the cache for this
  * session id and triggers a fetch on the next render.
+ *
+ * ``refetchOnOpen`` reads the session again each time the caller opens
+ * it (mounts with it or switches to it), for a caller that shows what
+ * changes while it is not looking, such as the session's state. The
+ * last read is returned meanwhile, marked ``outdated``.
  */
 export function useSession(
   sessionId: string | null,
   eventsLimit?: number,
   revalidationKey?: number,
-) {
+  refetchOnOpen = false,
+): SessionResult {
+  // One number per opening, unique across callers. Adjusted during
+  // render, so the render that switches sessions already asks anew.
+  const [opened, setOpened] = useState(() => ({ sessionId, number: ++lastOpening }));
+  if (sessionId !== opened.sessionId) setOpened({ sessionId, number: ++lastOpening });
+  const opening = refetchOnOpen ? opened.number : ANY_OPENING;
   // revalidationKey 0 / undefined is the initial-mount sentinel; only a
   // positive value asks for data newer than the cached entry.
   const revision = revalidationKey && revalidationKey > 0 ? revalidationKey : 0;
   const cached = sessionId ? sessionCache.get(sessionId) : undefined;
-  const cacheFresh = cached !== undefined && cached.revision >= revision;
+  const cacheFresh =
+    cached !== undefined &&
+    cached.revision >= revision &&
+    (!refetchOnOpen || cached.opening === opening);
 
-  const { data, dataKey, loading, error } = useKeyedFetch<SessionDetail>(
-    sessionId && !cacheFresh ? `${sessionId}|${eventsLimit}|${revision}` : null,
+  const { data, dataKey, loading, error } = useKeyedFetch<SessionRead>(
+    sessionId && !cacheFresh ? `${sessionId}|${eventsLimit}|${revision}|${opening}` : null,
     async (signal) => {
       const detail = await fetchSession(sessionId ?? "", eventsLimit);
+      const read = { detail, revision, opening };
       // A superseded request (session, page size or revision changed
       // while it was in flight) must not overwrite the caches with an
       // answer to a question nobody is asking any more.
       if (sessionId && !signal.aborted) {
-        sessionCache.set(sessionId, { detail, revision });
+        sessionCache.set(sessionId, read);
         // Without a cap, or short of it, the fetch is the run's whole
         // history; a capped fetch that filled its cap is only its newest
         // events, which say nothing about the run's original start.
@@ -76,7 +113,7 @@ export function useSession(
         // "not fetched" from "fetched with no attachments".
         attachmentsCache.set(sessionId, detail.attachments ?? []);
       }
-      return detail;
+      return read;
     },
   );
 
@@ -87,8 +124,10 @@ export function useSession(
   // Never another session's data.
   const fetchedForThisSession =
     data !== undefined && dataKey?.startsWith(`${sessionId}|`) ? data : undefined;
+  const shown = cacheFresh ? cached : (fetchedForThisSession ?? cached);
   return {
-    data: cacheFresh ? cached.detail : (fetchedForThisSession ?? cached?.detail ?? null),
+    data: shown?.detail ?? null,
+    outdated: refetchOnOpen && shown !== undefined && shown.opening !== opening,
     loading: cacheFresh ? false : loading,
     error:
       cacheFresh || error === null

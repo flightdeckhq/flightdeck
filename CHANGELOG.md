@@ -262,6 +262,21 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **The Fleet page no longer misses events stored while it opens.** An
+  event stored after the page had loaded its time window and before its
+  live stream connected appeared only after a reload or a range change.
+  The page now loads the window's events once more when the stream first
+  connects.
+- **Switching the run drawer to another run closes the call that was
+  open in it.** A call opened in the Prompts tab, or an event opened with
+  "Open full detail →" or from its Fleet circle, stayed open under the
+  next run's header, so one run appeared to hold another run's call. The
+  next run now shows its own Prompts list or Timeline.
+- **Opening a call in the run drawer keeps keyboard focus in the
+  drawer.** Opening a call from the Prompts list, or with "View
+  Prompts →", dropped focus to the page behind the drawer. Focus now goes
+  to the call's "← Back to event list" button, so Enter returns to the
+  call's row and Tab goes on into the call.
 - **litellm streams on OpenAI are metered with the provider's counts on
   litellm 1.113.** That release sends the chat requests of its OpenAI
   route (OpenAI and the OpenAI-compatible providers it serves with the

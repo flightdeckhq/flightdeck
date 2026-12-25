@@ -543,8 +543,8 @@ flightdeck/
 │   │   │   ├── directives/     # DirectiveCard
 │   │   │   └── ui/             # shadcn/ui primitives (owned, copied into project) plus DateRangePicker,
 │   │   │                       # Pagination, TruncatedText, OSIcon, OrchestrationIcon, provider icons / logos
-│   │   ├── hooks/              # useFleet, useSession, useSessionEvents, useAnalytics, useSearch, useWebSocket,
-│   │   │                       # useHistoricalEvents, useAgentSummary, useAgentEvents, useAgentRuns,
+│   │   ├── hooks/              # useFleet, useFleetWindow, useSession, useSessionEvents, useAnalytics, useSearch,
+│   │   │                       # useWebSocket, useHistoricalEvents, useAgentSummary, useAgentEvents, useAgentRuns,
 │   │   │                       # useDebouncedValue, useTheme
 │   │   ├── store/
 │   │   │   ├── fleet.ts        # Zustand: fleet state, session map, WebSocket stream
@@ -9266,8 +9266,9 @@ Modal layout:
   Toggling **Show sub-agents** rescopes the lanes and the
   feed in lockstep. The modal does not open its own
   WebSocket — the host page drives `lastEvent`: `Fleet.tsx`
-  via its `useFleet()` call on `/fleet`, `Agents.tsx` via the
-  same hook called purely for its side-effect on `/agents`. A
+  through `useFleetWindow`, which calls `useFleet`, on `/fleet`,
+  `Agents.tsx` by calling `useFleet` purely for its side-effect
+  on `/agents`. A
   feed row click reuses the same `setSelectedEvent` setter
   the swimlane circle click does, so the event detail drawer
   mounted inside the Dialog opens identically from either
@@ -9903,6 +9904,14 @@ a call opened from it) keeps its own scroll position for the run: a
 tab opens at its top the first time and where it was left after that,
 and a newly opened call opens at its top.
 
+What is open in the drawer belongs to its run. When the drawer switches
+to another run or closes, it drops the call open in the Prompts tab, the
+row the Prompts list highlights and the event opened in Mode 2, so the
+next run shows its own list or Timeline, and so does the first run when
+the user returns to it. The selected tab carries over (an `initialTab`
+from the caller replaces it). Fleet, which owns `directEventDetail`,
+clears it whenever it switches the drawer to a run without an event.
+
 The drawer reads its run through its own fetch (`useSession`), and the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
@@ -9964,7 +9973,11 @@ loaded events (the ones its Timeline holds) that stored content of the
 types `post_call`, `tool_call`, `mcp_tool_call`, `mcp_prompt_get` and
 `embeddings`, newest first, one row each with its event-type badge,
 its time and its model (a tool call's tool name), each opening in
-`PromptViewer`; "← Back to event list" returns to the opened call's
+`PromptViewer`. Opening a call, from the list or with the Timeline's
+"View Prompts →", removes the control that opened it, so keyboard focus
+goes to the call's "← Back to event list" button and stays in the
+drawer; returning to the Prompts tab with a call open moves no focus.
+"← Back to event list" returns to the opened call's
 row: back at the distance from the top of the view it had when the
 call was opened (calls that arrived at the list's top meanwhile do not
 move it), brought into view if it would be outside it, and holding
@@ -10348,6 +10361,15 @@ in the server's order, with `order=desc`. The drawer's page-size pill
 sets how many events its fetch and each "Show older" page ask for;
 changing it refetches the run and merges the answer, so the drawer
 keeps showing every event it already holds.
+
+Fleet also loads the window once more when the live stream first opens
+(`dashboard/src/hooks/useFleetWindow.ts`), so an event stored between
+the load and the open is not missed for a run the page holds. Only the
+events are loaded: the roster, the run list and an open drawer are
+fetched again after a reconnect, not on the first open. A run that
+starts in that moment may have no row until the next load. A first load
+still in flight when the stream opens is aborted, and the one that
+replaces it ends at the open.
 
 The live feed is seeded from the same pages and keeps the newest
 `FEED_MAX_EVENTS` events by arrival (`mergeFeedEvents`), so history
@@ -11029,9 +11051,12 @@ session map, WebSocket stream, customDirectives slice.
 
 `dashboard/src/hooks/useWebSocket.ts` reconnects with exponential
 backoff: 1s → 2s → 4s, capped at 30s, starting over after every
-successful open. When a socket opens after an earlier one was lost it
-calls the caller's `onReconnect`; `useFleet` uses it to refetch what
-the page missed while the stream was down (see Fleet view).
+successful open. The first socket that opens calls the caller's
+`onFirstOpen`, which the Fleet page uses to load its window's events
+again (see Bulk historical events hook). When a socket opens after an
+earlier one was lost it calls `onReconnect` instead; `useFleet` uses it
+to refetch what the page missed while the stream was down (see Fleet
+view).
 
 ---
 

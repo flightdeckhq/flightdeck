@@ -25,20 +25,27 @@ const MAX_BACKOFF_MS = 30_000;
  * ``onReconnect`` runs when a socket opens after an earlier one was
  * lost, never on the first open. Whatever the server broadcast while
  * the stream was down is gone, so the caller refetches what it shows.
+ *
+ * ``onFirstOpen`` runs when the first socket opens, however many
+ * attempts failed before it, and never again: whatever was stored
+ * before that moment was not broadcast to this page.
  */
 export function useWebSocket(
   url: string | null,
   onMessage: (data: string) => void,
   onReconnect?: () => void,
+  onFirstOpen?: () => void,
 ) {
   const handlerRef = useRef(onMessage);
   const reconnectRef = useRef(onReconnect);
+  const firstOpenRef = useRef(onFirstOpen);
 
   // Keep the handler refs in sync without triggering connect.
   useEffect(() => {
     handlerRef.current = onMessage;
     reconnectRef.current = onReconnect;
-  }, [onMessage, onReconnect]);
+    firstOpenRef.current = onFirstOpen;
+  }, [onMessage, onReconnect, onFirstOpen]);
 
   // One connection loop per url. ``active`` is cleared on unmount or
   // url change so a socket closing during teardown does not schedule
@@ -60,8 +67,9 @@ export function useWebSocket(
 
       socket.onopen = () => {
         backoff = INITIAL_BACKOFF_MS; // reset on successful connect
-        if (openedBefore) reconnectRef.current?.();
+        const notify = openedBefore ? reconnectRef.current : firstOpenRef.current;
         openedBefore = true;
+        notify?.();
       };
 
       socket.onmessage = (event: MessageEvent) => {

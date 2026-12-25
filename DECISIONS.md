@@ -1659,3 +1659,21 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-M30.1 -- A connector may write files of its own, edit the agent's settings, and compare a version when nothing else tells
+
+**Date:** 2026-12-25
+**Decision:** extends D275 and D279. A connector whose agent has no command
+that installs an integration writes files: its own in the data dir's
+`agents` folder, and the agent's settings, keeping comments and every
+other key. What it replaces is saved and restored. It compares a version
+only when no help text shows the need and the agent's documentation names
+the version. Its status and its removal read files and work after the agent
+was uninstalled.
+**Why:** only Claude Code has a command that installs an integration. A
+connector that could not remove without its agent would leave a saved token
+in the settings of a program that is gone.
+**Rejected alternative:** printing instructions for the user to follow; a
+minimum version for every agent (D279's reasons); removing through the
+agent's own command only (`flightdeck uninstall` would stop at an agent
+that is gone).

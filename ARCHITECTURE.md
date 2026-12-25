@@ -14639,6 +14639,8 @@ absolute; the listen address is written as `--port <port>`, `--public
 as the flag, not as a variable of the service, and only when it is
 `off`: an older binary put in its place then refuses to start on a flag
 it does not know, where it would ignore a variable and store content.
+Installing again without it turns content back on, as every flag left
+out is dropped, and `install` then says so on stderr.
 Nothing else of the shell reaches the service: the manager starts it in
 its own environment. A Postgres URL holds a password, so it is never
 written into the file: `install` refuses `--database-url` and

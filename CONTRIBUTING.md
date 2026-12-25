@@ -354,6 +354,53 @@ cd ingestion && TEST_POSTGRES_URL='postgres://flightdeck:flightdeck_dev@127.0.0.
   go test -count=1 ./internal/otlpstage/
 ```
 
+### The scale check
+
+`make test-scale` times every request the dashboard's pages send, through the
+query API's real handlers, on a seeded history of 100,000 and of 1,000,000
+events, on SQLite and, with `SCALE_POSTGRES_URL`, on Postgres. Each request is
+timed once cold and three times warm and has a budget: 500 ms at 100,000 events
+and 1.5 s at 1,000,000, warm (the constants in `api/internal/store/scale_test.go`
+say why). It is not part of `make test` or CI (build tag `scale`): the first run
+writes the fixtures, about 30 minutes and 3 GB of disk for SQLite plus the
+Postgres databases.
+
+```bash
+SCALE_DIR=$HOME/.cache/fd-scale make test-scale
+SCALE_DIR=$HOME/.cache/fd-scale \
+  SCALE_POSTGRES_URL='postgres://<user>:<password>@127.0.0.1:<port>/postgres?sslmode=disable' make test-scale
+```
+
+- The fixtures come from `storagetest.SeedScale`
+  (`storage/storagetest/scale_seed.go`): a year of Claude Code and Python-sensor
+  runs with sub-agents, content and policy, MCP and error events, the same rows
+  for the same seed. A fixture's "now" is the time it was written, so the
+  analytics windows, which end today, empty as it ages: the check refuses a
+  fixture older than a day, and `SCALE_RESEED=1` writes them again.
+- Every run times a fresh copy of each fixture, migrated with the checkout's
+  migrations (the time is logged, so an index that is slow to build on upgrade
+  shows), and writes `results-<SCALE_LABEL>-<backend>-<size>.json` to
+  `SCALE_DIR`. `SCALE_SIZES=100k` runs one size.
+- On Postgres use a server of your own, never one with real data: the role
+  creates and drops `fd_scale_<size>` (the fixture) and `fd_work_<size>` (the
+  copy a run times).
+- The requests over budget today, and those so close to it that run-to-run
+  noise puts them on either side (marked as sitting at the line), are listed in
+  `knownOverBudget` in the test, each with a ceiling and the reason, and tracked
+  on the roadmap issue #347.
+  The check logs them and fails when one passes its ceiling, when one comes
+  back within its budget (unless it sits at the line), and
+  when any request not on the list is over its budget. On SQLite a failing
+  request's statements are printed with their time and `EXPLAIN QUERY PLAN`.
+- On Postgres the check connects as the `flightdeck` binary does, with the
+  connection parameters every pool of its process carries (`jit=off`, the
+  workers' lock timeout). For Postgres, start
+  the server with `-c shared_preload_libraries=auto_explain
+  -c auto_explain.log_min_duration=250ms -c auto_explain.log_analyze=on
+  -c auto_explain.log_buffers=on` and read `EXPLAIN (ANALYZE, BUFFERS)` of every
+  slow statement in its log.
+- Run nothing heavy beside it; the timings are what it measures.
+
 ## Test Coverage
 
 Coverage is enforced in CI per component. API and ingestion thresholds measure handler

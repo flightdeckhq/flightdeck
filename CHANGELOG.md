@@ -220,6 +220,21 @@ All notable changes to Flightdeck are documented here.
   llama-index-llms-anthropic 0.13.1 for the Claude 5 generation and Opus
   4.7 and 4.8; for older models it still sends the `temperature` the SDK
   rejects.
+- The dashboard stays fast on a large SQLite database. SQLite now keeps
+  statistics for its query planner, and without them a page read the
+  wrong index: on a year of 1,000,000 events the Fleet took 30 s (the
+  API's timeout) and now takes 1.4 s, the run listing (`/v1/sessions`)
+  3.6 s and now a few milliseconds, and a deep page of it went from the
+  30 s timeout to 73 ms. The statistics are gathered when Flightdeck
+  starts, after its migrations: a moment when they are current, and
+  the first time on an existing database about 0.15 s per million
+  events when the file is in memory, longer when it is read from disk
+  (13.7 s for a cold file of 1,000,000 events, which the start-up block
+  then reports in a `Statistics` line). While Flightdeck runs they are
+  refreshed hourly, in steps that never hold up writes for more than
+  750 ms. The Events page's sidebar counts over 7 days went from 3.3 s
+  to 0.7 s on SQLite, and the Fleet's recent runs no longer compute
+  their columns for every run of an agent.
 - A release started on a database that a newer release has migrated
   now says so, with the two schema versions and what to do (install
   the newer release, or restore the copy taken before the upgrade),

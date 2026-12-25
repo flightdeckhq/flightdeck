@@ -16636,8 +16636,10 @@ running program), and the binary's `TestMain` runs the stand-in. All of
 them can be too old, hang with a child, fail, print nonsense or be another
 program of the same name. The one for `codex` holds the app-server
 conversation over the `config.toml` of its `CODEX_HOME`, with answers
-copied from Codex 0.180.0. The same test runs a real Codex when
-`FLIGHTDECK_CODEX_BINARY` names one, reading only.
+copied from Codex 0.180.0. With `FLIGHTDECK_CODEX_BINARY` naming a real
+Codex, `TestAppServer_ARealCodex` holds the same conversation with that
+one, in a Codex home of the test's own; run it inside the agent sandbox
+(`tests/agents/sandbox.py`).
 
 CI runs the connect tests on
 Windows in the `connect-windows` job: `internal/connect`,

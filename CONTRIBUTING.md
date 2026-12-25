@@ -216,8 +216,11 @@ make -C dashboard test
 
 The sensor, plugin and integration suites ignore the `FLIGHTDECK_*` variables
 in your shell (only the integration suite's own `FLIGHTDECK_TEST_*` and the
-plugin's `FLIGHTDECK_LIVE_CLAUDE` count), so a test run never reports to the
-Flightdeck you use.
+plugin's `FLIGHTDECK_LIVE_CLAUDE` count). A run of the sensor or plugin suite
+therefore never reports to the Flightdeck you use. The integration suite does
+write to a Flightdeck: the stack under test, by default the dev stack on
+`localhost:4000`. If that stack is the one you use, the run adds its fixtures and
+test sessions to your data.
 
 `make test-integration` runs against the dev stack on whichever database it was
 started with (CI runs it on Postgres 16, Postgres 18 and SQLite). It seeds the

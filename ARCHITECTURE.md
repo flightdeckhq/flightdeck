@@ -15233,9 +15233,20 @@ the sensor's unit suite also refuses every connection to port 4000, in
 the test process and in the children it starts
 (`sensor/tests/network_guard.py`), and the plugin's suite replaces that
 default with an address nothing listens on (`plugin/tests/clean_env.mjs`,
-the first import of every plugin test file). Tests in each suite run a
-part of it with the variables naming a listener and fail when a request
-arrives.
+the first import of every plugin test file). The integration suite
+reports to the stack under test and to no other: by default that is the
+dev stack on `localhost:4000`, which it seeds and writes to.
+
+Each suite has a test that guards this:
+
+- **Sensor:** runs one of the suite's own test files with the variables
+  naming a listener and fails when a request arrives. It also checks that
+  port 4000 is refused in the test process and in a child.
+- **Plugin:** runs a generated test file that starts one hook, with the
+  variables naming a listener, and fails when a request arrives. It also
+  checks that every test file imports `clean_env.mjs` first.
+- **Integration:** loads the suite's `conftest.py` with the variables set
+  and checks that only the `FLIGHTDECK_TEST_*` ones are left.
 
 ### Unit tests
 

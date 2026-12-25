@@ -139,20 +139,27 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 		case !target.Local && f.Token == "":
 			return agentfiles.File{}, nil, nil, needsToken(target.Server)
 		}
+		// An API on another machine needs an access token: an empty one is
+		// the development token, which only a server on this machine accepts.
 		if sh.API != "" {
 			api, local, err := checkURL(apiVar, sh.API)
 			if err != nil {
 				return agentfiles.File{}, nil, nil, err
 			}
 			if !local && f.Token == "" {
-				// An empty token is the development token, which only a
-				// server on this machine accepts.
 				return agentfiles.File{}, nil, nil, fmt.Errorf("%w; or unset %s, which names it", needsToken(api), apiVar)
 			}
 			f.API = api
 			notice = append(notice, fmt.Sprintf("MCP policies are read from %s (%s).", api, apiVar))
 			if !local && strings.HasPrefix(strings.ToLower(api), "http://") {
 				warnings = append(warnings, fmt.Sprintf("%s (%s) is plain http:// and not this machine: the token travels to it unencrypted; use https:// across a network", api, apiVar))
+			}
+		} else if f.API != "" && f.Token == "" {
+			// The saved address stays with its server, but this connect
+			// replaced its token with the development one.
+			if _, local, err := checkURL(apiVar, f.API); err != nil || !local {
+				return agentfiles.File{}, nil, nil, fmt.Errorf("%w; or set %s to %s/api: the API's address was saved by an earlier connect",
+					needsToken(f.API), apiVar, serverBase(f.Server))
 			}
 		}
 	}

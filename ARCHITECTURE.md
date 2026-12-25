@@ -4533,7 +4533,7 @@ reads the file:
 | Variable | `flightdeck connect` | During a run of the agent |
 |---|---|---|
 | `FLIGHTDECK_TOKEN` | read with `--server` (Operational Concerns > Connecting coding agents) | ignored |
-| `FLIGHTDECK_API_URL` | read with `--server` only, under the same rules as that value (an address on another machine needs an access token, and over plain `http://` it is warned about): saved as `api`, and the plan says where MCP policies are read from. A connect to another server without it clears the saved one | ignored |
+| `FLIGHTDECK_API_URL` | read with `--server` only, under the same rules as that value (an address on another machine needs an access token, and over plain `http://` it is warned about): saved as `api`, and the plan says where MCP policies are read from. A connect to another server without it clears the saved one; one to the same server keeps it, and is refused when it would leave the development token beside an address on another machine | ignored |
 | `FLIGHTDECK_SERVER`, `FLIGHTDECK_AGENT_NAME`, `FLIGHTDECK_BILLING_MODE` | ignored | ignored |
 | `FLIGHTDECK_HOSTNAME` | saved | ignored |
 | `FLIGHTDECK_CAPTURE_PROMPTS`, `FLIGHTDECK_CAPTURE_TOOL_INPUTS` turned off (`false`, `0`, `no`, `off`) | at a first connect without `--capture`, saved as off, and the plan says so. Prompts off turns tool inputs off too | off for that run. No effect on an agent whose content travels in its own telemetry (Codex CLI, Gemini CLI): connect warns of it while content is on for it |

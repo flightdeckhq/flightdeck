@@ -227,6 +227,20 @@ func TestSaved_TheAPIAddressGoesWithTheServer(t *testing.T) {
 	_, f = r.connect(map[string]string{"FLIGHTDECK_API_URL": "http://localhost:4200/api"}, "--port", "4100")
 	want.API = "http://localhost:4200/api"
 	r.want(f, want)
+
+	// Nor may the development token replace the access token beside an API
+	// saved before, whose address this connect does not name.
+	r = newSavedRun(t, false)
+	_, before := r.connect(map[string]string{"FLIGHTDECK_API_URL": "https://api.example.com", "FLIGHTDECK_TOKEN": testToken}, "--port", "4100")
+	got := r.run(map[string]string{"FLIGHTDECK_TOKEN": DevToken}, "--port", "4100")
+	if got.code != ExitUsage || !strings.Contains(got.stderr, "https://api.example.com is not on this machine, so it needs an access token") ||
+		!strings.Contains(got.stderr, "or set FLIGHTDECK_API_URL to http://localhost:4100/api") {
+		t.Errorf("the development token beside a saved API elsewhere: %+v", got)
+	}
+	r.want(r.saved(), before)
+	_, f = r.connect(map[string]string{"FLIGHTDECK_API_URL": "http://localhost:4100/api", "FLIGHTDECK_TOKEN": DevToken}, "--port", "4100")
+	before.API, before.Token = "http://localhost:4100/api", ""
+	r.want(f, before)
 }
 
 // The two warnings are on stderr of every run, each looked at alone: the

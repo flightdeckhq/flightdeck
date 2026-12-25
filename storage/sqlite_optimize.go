@@ -144,11 +144,15 @@ var (
 // the process serves, every interval, each attempt interrupted after
 // bound and retried after pause up to retries times in a row.
 type sqliteOptimizer struct {
-	writer   *sql.DB
-	interval time.Duration
-	bound    time.Duration
-	pause    time.Duration
-	retries  int
+	writer *sql.DB
+	// statement is what an attempt runs: sqliteOptimizePragma, except
+	// in the test of the bound, which needs one that never ends by
+	// itself.
+	statement string
+	interval  time.Duration
+	bound     time.Duration
+	pause     time.Duration
+	retries   int
 	// observe, when set (tests), is told the outcome of every attempt.
 	observe func(took time.Duration, interrupted bool, err error)
 
@@ -159,7 +163,7 @@ type sqliteOptimizer struct {
 
 func startSQLiteOptimizer(writer *sql.DB) *sqliteOptimizer {
 	return startSQLiteOptimizerWith(&sqliteOptimizer{
-		writer: writer, interval: optimizeInterval, bound: sqliteOptimizeBound,
+		writer: writer, statement: sqliteOptimizePragma, interval: optimizeInterval, bound: sqliteOptimizeBound,
 		pause: sqliteOptimizeRetryPause, retries: sqliteOptimizeRetries, observe: observeRefresh,
 	})
 }
@@ -178,13 +182,13 @@ func (o *sqliteOptimizer) Stop() {
 	<-o.done
 }
 
-// attempt runs the pragma once, interrupted after bound. interrupted
+// attempt runs the statement once, interrupted after bound. interrupted
 // reports that the bound cut it short.
 func (o *sqliteOptimizer) attempt(ctx context.Context) (took time.Duration, interrupted bool, err error) {
 	actx, cancel := context.WithTimeout(ctx, o.bound)
 	defer cancel()
 	start := time.Now()
-	_, err = o.writer.ExecContext(actx, sqliteOptimizePragma)
+	_, err = o.writer.ExecContext(actx, o.statement)
 	took = time.Since(start)
 	if err != nil && ctx.Err() == nil && errors.Is(actx.Err(), context.DeadlineExceeded) {
 		return took, true, nil

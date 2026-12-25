@@ -171,55 +171,83 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// TestSQLiteOptimizer_InterruptsALongRefreshAtItsBound gives a refresh a
-// bound far shorter than the analysis of a large table needs: every
-// attempt is interrupted close to the bound, a write between attempts
-// does not wait for the analysis, and the attempts are retried after
-// the pause.
+// endlessStatement counts without end, inside one step of the
+// statement: only an interrupt stops it, on a host of any speed.
+const endlessStatement = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT COUNT(*) FROM n`
+
+// TestSQLiteOptimizer_InterruptsALongRefreshAtItsBound gives the
+// optimizer a statement that never ends by itself, so the outcome does
+// not depend on how fast the host analyzes a table: an attempt that
+// returns at all was interrupted at its bound. Every attempt is reported
+// as interrupted, the attempts are retried, and a write between them
+// gets the writer.
 func TestSQLiteOptimizer_InterruptsALongRefreshAtItsBound(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), optimizeTestDeadline)
+	defer cancel()
 	db, err := Open(ctx, SQLiteURL(filepath.Join(t.TempDir(), "fd.db")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	fillProbe(t, db, 40_000)
-	// Eight more indexes, so an analysis counts 400,000 index entries:
-	// far past the bound on any host, warm or under the race detector.
-	for i := range 8 {
-		if _, err := db.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX probe_x%d_idx ON probe (substr(pad, %d), k)`, i, i+1)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	fillProbe(t, db, 1)
 
-	const bound = time.Millisecond
-	// slack covers the interrupt reaching the statement and a loaded
-	// test host; an analysis that ran to its end takes far longer.
-	const slack = 250 * time.Millisecond
+	const retries = 3
 	var seen outcomes
 	o := startSQLiteOptimizerWith(&sqliteOptimizer{
-		writer: db.DB, interval: 5 * time.Millisecond, bound: bound,
-		pause: 5 * time.Millisecond, retries: 3, observe: seen.observe,
+		writer: db.DB, statement: endlessStatement,
+		interval: 5 * time.Millisecond, bound: 20 * time.Millisecond,
+		pause: 5 * time.Millisecond, retries: retries, observe: seen.observe,
 	})
-	waitFor(t, "three interrupted refreshes", func() bool { return len(seen.snapshot()) >= 3 })
-	start := time.Now()
+	defer o.Stop()
+	// More attempts than one row of retries: the loop goes on after it.
+	waitFor(t, "interrupted refreshes", func() bool { return len(seen.snapshot()) > retries })
+	// The write waits for the writer's one connection; behind a statement
+	// that was not interrupted it would wait until ctx expires.
 	if _, err := db.ExecContext(ctx, `INSERT INTO probe (k, pad) VALUES ('between', 'attempts')`); err != nil {
-		t.Fatal(err)
-	}
-	if waited := time.Since(start); waited > bound+slack {
-		t.Errorf("a write between refreshes took %v, want it not to wait for an analysis", waited)
+		t.Fatalf("a write while refreshes are interrupted: %v", err)
 	}
 	o.Stop()
 	for i, r := range seen.snapshot() {
 		if r.err != nil || !r.interrupted {
 			t.Errorf("attempt %d: interrupted=%v err=%v, want it interrupted at the bound", i, r.interrupted, r.err)
 		}
-		if r.took > bound+slack {
-			t.Errorf("attempt %d held the writer %v, past its bound %v", i, r.took, bound)
-		}
 	}
-	if stat := statOf(t, db, "probe_k_idx"); stat != "" {
-		t.Errorf("an interrupted refresh left statistics %q", stat)
+}
+
+// TestSQLiteOptimizer_AnInterruptedAnalysisLeavesNoPartialStatistics
+// runs the real pragma with a bound that doubles until an attempt
+// completes: whatever attempt the bound cuts short, the table has either
+// no statistics or those of every row, never of the rows read so far,
+// and the attempt that completes leaves those of every row. (An attempt
+// whose bound passes while it commits is reported as interrupted and has
+// written them.) Which bound suffices depends on the host; what an
+// attempt leaves behind does not.
+func TestSQLiteOptimizer_AnInterruptedAnalysisLeavesNoPartialStatistics(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), optimizeTestDeadline)
+	defer cancel()
+	db, err := Open(ctx, SQLiteURL(filepath.Join(t.TempDir(), "fd.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	const rows = 40_000
+	fillProbe(t, db, rows)
+	o := &sqliteOptimizer{writer: db.DB, statement: sqliteOptimizePragma, bound: 100 * time.Microsecond}
+	for {
+		_, interrupted, err := o.attempt(ctx)
+		if err != nil {
+			t.Fatalf("bound %v: %v", o.bound, err)
+		}
+		stat := statOf(t, db, "probe_k_idx")
+		complete := strings.HasPrefix(stat, fmt.Sprint(rows)+" ")
+		if !complete && (stat != "" || !interrupted) {
+			t.Fatalf("a refresh bounded at %v (interrupted=%v) left statistics %q, want %d rows counted",
+				o.bound, interrupted, stat, rows)
+		}
+		if !interrupted {
+			return
+		}
+		o.bound *= 2
 	}
 }
 
@@ -245,7 +273,8 @@ func TestSQLiteOptimizer_RefreshesAGrownTable(t *testing.T) {
 	}
 	var seen outcomes
 	o := startSQLiteOptimizerWith(&sqliteOptimizer{
-		writer: db.DB, interval: 10 * time.Millisecond, bound: optimizeTestDeadline,
+		writer: db.DB, statement: sqliteOptimizePragma,
+		interval: 10 * time.Millisecond, bound: optimizeTestDeadline,
 		pause: 10 * time.Millisecond, retries: 3, observe: seen.observe,
 	})
 	waitFor(t, "the grown table analyzed", func() bool { return strings.HasPrefix(statOf(t, db, "probe_k_idx"), "5000 ") })

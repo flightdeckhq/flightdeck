@@ -2084,8 +2084,9 @@ not patched, so an interaction is not metered. What the adapter reads:
   | `tokens_cache_read` | `total_cached_tokens` | the same |
 
   Tool-use tokens are billed at the input rate. The running count a
-  stream reports before its end (`usage` on `step.stop`, the
-  `total_usage` of a `step.delta`'s metadata) is read by its named
+  stream reports before its end (`usage` on `step.stop` and
+  `interaction.status_update`, the `total_usage` of a `step.delta`'s
+  metadata) is read by its named
   fields only: its total can hold tokens that only the final count
   names, and as the larger of each count is kept, tokens taken as input
   here and named as thoughts there would be counted twice.

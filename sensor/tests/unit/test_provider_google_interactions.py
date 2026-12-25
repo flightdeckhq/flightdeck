@@ -208,6 +208,14 @@ def test_a_running_count_is_not_added_to_the_final_one() -> None:
     assert _fold(provider, metered_delta, _completed(usage=final)) == expected
     # A stream left before its end has only the named counts.
     assert _fold(provider, _stop(2, usage=RUNNING)) == TokenUsage(3577, 305)
+    update = {
+        "interaction_id": "v1_1",
+        "status": "in_progress",
+        "event_type": "interaction.status_update",
+    }
+    assert _fold(provider, {**update, "usage": RUNNING}) == TokenUsage(3577, 305)
+    assert _fold(provider, {**update, "usage": RUNNING}, _completed(usage=final)) == expected
+    assert _fold(provider, update) is None
     # The step's own share is not the call's count.
     assert _fold(provider, _stop(2, step_usage=RUNNING)) is None
 
@@ -278,6 +286,25 @@ def test_a_tool_parameter_named_data_is_not_media() -> None:
     schema = {"type": "object", "properties": {"data": {"type": "string"}}}
     tokens, _ = InteractionsProvider().estimate_tokens({"tools": [{"parameters": schema}]})
     assert tokens < 100
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [{"city": {"type": ["string", "null"]}}, {"type": {"type": "string"}}],
+    ids=["nullable parameter", "parameter named type"],
+)
+def test_a_tool_schema_keeps_the_estimate_of_the_whole_request(properties: dict[str, Any]) -> None:
+    from google.genai._gaos import models
+
+    schema = {"type": "object", "properties": properties}
+    tool = {"type": "function", "name": "lookup", "parameters": schema}
+    body = {"model": MODEL, "input": "x" * 400_000, "tools": [tool]}
+    request = models.CreateInteractionRequest.model_validate({"body": body})
+    provider = InteractionsProvider()
+    for kwargs in (body, {"request": {"body": body}}, {"request": request}):
+        tokens, via = provider.estimate_tokens(kwargs)
+        assert via == "heuristic"
+        assert 100_000 < tokens < 100_100
 
 
 # ----- outcome ---------------------------------------------------------------
@@ -529,6 +556,18 @@ def test_a_streams_steps_are_rebuilt() -> None:
         ("google_search_call", {"queries": ["alps"]}),
         ("get_weather", {"city": "Paris"}),
     ]
+
+
+def test_rebuilding_a_step_leaves_the_events_as_they_were() -> None:
+    start = _start(0, type="model_output", content=[{"type": "text", "text": "a"}])
+    accumulator = InteractionsProvider(capture_prompts=True).stream_accumulator(None, {})
+    assert accumulator is not None
+    accumulator.add(start)
+    accumulator.add(_delta(0, type="text", text="b"))
+    for _ in range(2):
+        steps = accumulator.message()["steps"]
+        assert steps == [{"type": "model_output", "content": [{"type": "text", "text": "ab"}]}]
+    assert start["step"]["content"] == [{"type": "text", "text": "a"}]
 
 
 def test_a_stream_cut_inside_its_arguments_keeps_the_text_received() -> None:

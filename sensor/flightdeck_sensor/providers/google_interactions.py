@@ -61,6 +61,12 @@ _STEP_DELTA = "step.delta"
 _STEP_STOP = "step.stop"
 _ERROR = "error"
 
+# The kinds of a ``step.delta``. A hosted tool's delta has its step's type.
+_TEXT_DELTA = "text"
+_ARGUMENTS_DELTA = "arguments_delta"
+_SUMMARY_DELTA = "thought_summary"
+_SIGNATURE_DELTA = "thought_signature"
+
 # The statuses of an interaction that is still running: they say nothing
 # about how it ended.
 _RUNNING = frozenset({"in_progress", "queued"})
@@ -140,7 +146,8 @@ def _measure(value: Any, depth: int = 0) -> tuple[int, int]:
     else:
         return len(str(value)), 0
     chars = payloads = 0
-    media = "mime_type" in fields or fields.get("type") in _MEDIA_TYPES
+    # In a tool's schema ``type`` can be a list or a dict, which no set takes.
+    media = "mime_type" in fields or _text(fields.get("type")) in _MEDIA_TYPES
     for name, item in fields.items():
         if name == "data" and media and item is not None:
             payloads += 1
@@ -242,7 +249,8 @@ def _add_text(content: list[Any], delta: dict[str, Any]) -> None:
         and isinstance(last["text"], str)
         and isinstance(delta["text"], str)
     ):
-        last["text"] += delta["text"]
+        # A new entry: the one before can be the start event's own.
+        content[-1] = {**last, "text": last["text"] + delta["text"]}
     else:
         content.append(dict(delta))
 
@@ -274,15 +282,15 @@ class _Step:
 
     def add(self, delta: dict[str, Any]) -> None:
         kind = delta.get("type")
-        if kind == "text":
+        if kind == _TEXT_DELTA:
             _add_text(self._pieces("content"), delta)
-        elif kind == "arguments_delta":
+        elif kind == _ARGUMENTS_DELTA:
             fragment = delta.get("arguments")
             if isinstance(fragment, str):
                 self._arguments.append(fragment)
-        elif kind == "thought_summary":
+        elif kind == _SUMMARY_DELTA:
             self._pieces("summary").append(delta.get("content"))
-        elif kind == "thought_signature":
+        elif kind == _SIGNATURE_DELTA:
             self._step["signature"] = delta.get("signature")
         elif kind is not None and kind == self._step.get("type"):
             _merge(self._step, delta)
@@ -424,13 +432,14 @@ class InteractionsProvider(GoogleProvider):
 
     def usage_from_stream_chunk(self, chunk: Any) -> TokenUsage | None:
         """The whole call's usage on ``interaction.completed``, and the
-        running count some streams report before it, on ``step.stop`` or in
-        the metadata of a ``step.delta``."""
+        running count some streams report before it, on ``step.stop`` or
+        ``interaction.status_update``, or in the metadata of a
+        ``step.delta``."""
         try:
             kind = _event_type(chunk)
             if kind == _COMPLETED:
                 return _usage(_field(_field(chunk, "interaction"), "usage"))
-            if kind == _STEP_STOP:
+            if kind in (_STEP_STOP, _STATUS_UPDATE):
                 return _usage(_field(chunk, "usage"), running=True)
             if kind == _STEP_DELTA:
                 return _usage(_field(_field(chunk, "metadata"), "total_usage"), running=True)

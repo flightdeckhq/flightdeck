@@ -340,6 +340,24 @@ All notable changes to Flightdeck are documented here.
   Prompts →", dropped focus to the page behind the drawer. Focus now goes
   to the call's "← Back to event list" button, so Enter returns to the
   call's row and Tab goes on into the call.
+- **On Fleet, a second event circle of the same run opens its event.**
+  After "← Back to run" from one event, clicking another circle of that
+  run showed the run's Timeline instead of the event.
+- **A run's Stop Agent state stays with that run.** After switching runs
+  in the drawer, the next run showed the previous one's "Shutdown
+  pending" or its failed stop's message, and a confirm dialog left open
+  while browser Back switched runs would have stopped the other run. The
+  next run now starts with its own button, and the dialog closes with the
+  run it was opened for.
+- **A run that ended while its drawer was closed no longer opens as
+  active with a Stop Agent button.** The drawer showed the run as it had
+  last read it. It now reads the run again each time it opens it, and
+  shows the state and the button only once that answer is in.
+- **More of the run drawer keeps keyboard focus.** "Open full detail →",
+  its "← Back to run" and switching runs from inside the drawer dropped
+  focus to the page behind it. Focus now goes to "← Back to run", back to
+  the control that opened the event (with the Timeline where it was
+  left), and to the next run's panel.
 - **litellm streams on OpenAI are metered with the provider's counts on
   litellm 1.113.** That release sends the chat requests of its OpenAI
   route (OpenAI and the OpenAI-compatible providers it serves with the

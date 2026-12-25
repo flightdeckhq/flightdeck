@@ -10210,7 +10210,9 @@ The active detail event is derived from props every render:
 circle in the swimlane. `internalDetailEvent` is set by clicking "Open
 full detail" inside the drawer. `onClearDirectEvent` is called by the
 Back button so the parent knows the prop-fed event was dismissed. Mode is
-rendered directly from `activeDetailEvent` truthiness.
+rendered directly from `activeDetailEvent` truthiness. `directDismissed`
+is set by Back and lasts until the parent passes another event, so on
+Fleet every circle opens its event, a second one of the same run too.
 
 The drawer header carries session ID + state badge, a Claude Code bar
 for `claude_code` sessions (logo, label, `coding` badge, version and
@@ -10237,7 +10239,35 @@ the user returns to it. The selected tab carries over (an `initialTab`
 from the caller replaces it). Fleet, which owns `directEventDetail`,
 clears it whenever it switches the drawer to a run without an event.
 
-The drawer reads its run through its own fetch (`useSession`), and the
+The Stop Agent control
+(`dashboard/src/components/session/StopAgentControl.tsx`: the button,
+its confirm dialog, the "Shutdown pending" state and a refused stop's
+message) belongs to its run too. It lives inside the run's own drawer
+panel and holds its state there, so a switch starts the next run with
+none of it, and the answer to a stop still being sent never shows under
+another run. A confirm dialog open at the switch (browser Back switches
+runs behind it) closes with the run it named.
+
+Keyboard focus stays in the drawer when a control inside it is replaced
+by what it opened:
+
+- "Open full detail →" puts it on the event's "← Back to run".
+- "← Back to run" returns the tab to where it was left, with focus on
+  the "Open full detail →" that opened the event, or on the selected tab
+  when the event was opened from outside the drawer (a Fleet circle), or
+  on the panel while the run is still loading.
+- A run switch puts it on the next run's panel (`role="group"`, named
+  "Run" with the short id, `tabindex="-1"`), and Tab goes on to its
+  first control. Only when focus was in the drawer or in its Stop
+  dialog: a switch made from the page behind it leaves focus there.
+
+The drawer reads its run through its own fetch (`useSession`), once more
+each time it opens the run or switches to it. Until that answer arrives
+it shows what it last read of the run, without the state badge, the
+Stop Agent control and the duration of a run last read as open: the run
+may have ended since. If that read fails, they stay hidden. Two drawers
+open on the same run share their reads: one read answers every opening
+made before it started. While a drawer is open, the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
 the store's `lastSessionChange` reports the run in a `state` or with

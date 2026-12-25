@@ -30,7 +30,7 @@ test.describe("T115 — no empty-id agent summary request", () => {
       await page.goto(route);
       if (route === "/agents") {
         await expect(
-          page.locator('[data-testid^="agent-row-"]').first(),
+          page.locator('[data-testid^="agent-row-"][data-agent-id]').first(),
         ).toBeVisible({ timeout: 10_000 });
         await expect.poll(() => summaryRequests.length).toBeGreaterThan(0);
       }

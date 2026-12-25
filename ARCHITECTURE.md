@@ -242,6 +242,7 @@ flightdeck/
 ├── scripts/installer-service-gate.sh  # install.sh with the service accepted, then re-run as an upgrade, against the real systemd or launchd: the running process is the new binary
 ├── scripts/test-install-ps1.ps1  # install.ps1 piped through iex against a local release layout, under Windows PowerShell 5.1 and 7
 ├── scripts/fake-claude.sh      # A stand-in `claude` CLI for the connect tests on Unix and the install gate: records argv and stdin, keeps plugin state
+├── scripts/record-claude-plugin-cli.sh  # Prints a real Claude Code's answers to the connector's commands, in the plugin's sandbox: what both stand-ins copy
 ├── scripts/check-installer-copies.sh  # Fails when docs/install.sh or docs/install.ps1 differs from the root installer; `make installer-copies` refreshes them
 ├── scripts/readme-budget.sh    # The README's command budget: one install command, per-section and total limits, 300 lines
 ├── scripts/demo_seed.py        # Fills a throwaway flightdeck with invented agents, for the README's images
@@ -15205,7 +15206,11 @@ command 'configure'` and `error: unknown option '--json'` on stderr
 with exit status 1). On Unix a parity test runs both stand-ins through
 one sequence of the connector's commands and faults, in both modes, and requires the
 same output, exit status, log and state files from each, so neither
-drifts from the other. The Windows run also drives a real `claude.cmd`,
+drifts from the other. What they answer is copied from a real Claude Code:
+`scripts/record-claude-plugin-cli.sh`, run inside
+`plugin/tests/tools/claude-sandbox.sh`, prints the answers of the version
+it is given to every command the connector runs (the steps are in
+`plugin/tests/tools/README.md`). The Windows run also drives a real `claude.cmd`,
 as npm installs Claude Code, from a directory with and without a space
 in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
@@ -15288,6 +15293,22 @@ what the plugin records by default, prompts, responses, tool results
 and sanitised tool inputs (see Content Capture), the server it sends
 them to, and that `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps the content
 back.
+
+**The Node.js check.** The plugin's hooks run on Node.js 22 or later
+(`engines.node` in `plugin/package.json`). A `node` that is missing leaves
+no plugin code to say so, and Claude Code then reports every hook as
+failed. So once a connect is planned, the connector looks for `node` on
+`PATH` and runs `node --version` (10 s, through the same runner as the
+`claude` commands). When there is none, or an older one, one more line
+goes with the plan's notice and, so that a run that shows no plan (under
+`--yes`, or without a terminal) says it too, after the line that closes
+the run: ``The plugin's hooks run on Node.js 22 or later, and this shell
+finds none; install it, or Claude Code will report every hook as failed.``
+(`finds v18.19.0` for an old one). It is a warning and never a refusal,
+and changes no exit status: the shell that runs connect and the one that
+runs Claude Code can have different `PATH`s. A `node` that does not
+answer in time, or answers with no version, draws no line: the check does
+not guess.
 
 **The installers' query.** `flightdeck connect --detected` prints one
 line per connector whose agent is found: `<id>`, a tab, `connected`,

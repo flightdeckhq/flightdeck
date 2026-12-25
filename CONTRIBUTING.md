@@ -218,9 +218,12 @@ The sensor, plugin and integration suites ignore the `FLIGHTDECK_*` variables
 in your shell (only the integration suite's own `FLIGHTDECK_TEST_*` and the
 plugin's `FLIGHTDECK_LIVE_CLAUDE` count). A run of the sensor or plugin suite
 therefore never reports to the Flightdeck you use. The integration suite does
-write to a Flightdeck: the stack under test, by default the dev stack on
-`localhost:4000`. If that stack is the one you use, the run adds its fixtures and
-test sessions to your data.
+write to a Flightdeck: the stack under test, by default this checkout's dev stack
+on `localhost:4000` (or on `FLIGHTDECK_DEV_PORT`). When this checkout did not
+start the stack on that address, the suite, the seed scripts and the browser suite
+stop before their first request and say whose stack it is and how to start or name
+another; a stack you name with `FLIGHTDECK_TEST_BASE_URL` is used as it is. If the
+stack is the one you use, the run adds its fixtures and test sessions to your data.
 
 `make test-integration` runs against the dev stack on whichever database it was
 started with (CI runs it on Postgres 16, Postgres 18 and SQLite). It seeds the

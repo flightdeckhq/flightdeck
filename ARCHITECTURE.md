@@ -14504,11 +14504,12 @@ directory that may be gone at the next login (the temporary directory; a
 `%LOCALAPPDATA%\uv\cache`, as `uvx` runs it; the cache of `pipx run`,
 `.cache` under `PIPX_HOME` or its default homes, or `pipx` in the user's
 cache directory), exit 4; when a file not written by
-`flightdeck service install` is at the service's path (the unit's first line and the plist's first comment say who wrote
-it, and a file that does not open with that line is never changed or
-removed), exit 1; when another `flightdeck`, not this service, holds the
-data dir's lock (its PID is named), exit 1; and when another process
-listens on the port, unless it is this service on the same address, exit 1.
+`flightdeck service install` is at the service's path (the unit's first
+line and the plist's first comment say who wrote it, and a file that
+does not open with that line is never changed or removed), exit 1; when
+another `flightdeck`, not this service, holds the data dir's lock (its
+PID is named), exit 1; and when another process listens on the port,
+unless it is this service on the same address, exit 1.
 Once the manager has started the service, `install` waits for it: it
 is up when its health routes answer and the PID in the data dir's lock
 file is the one the manager started, so a `flightdeck` that took the

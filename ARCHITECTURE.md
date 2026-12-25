@@ -7887,6 +7887,16 @@ estimated cost leaves calls unpriced and a token policy's `degrade_to`
 is rejected. A rebuild that keeps failing for another reason is
 retried every 30 s and logged each time.
 
+The rebuild is one transaction, and the server already takes events
+while it runs. On SQLite it therefore holds the only writer, and every
+event POST that arrives meanwhile waits for it, the first hook of a
+coding agent included, whose plugin gives a POST two seconds. So the
+rows go in 25 to an `INSERT`: SQLite looks each `$N` parameter up in a
+list of the statement's parameters, which makes a statement's time grow
+with the square of their number. About 900 rows take 0.05 s this way
+and 0.43 s at 500 rows to an `INSERT` (measured). A start whose prices
+have not changed writes nothing.
+
 ### `token_policies`
 
 ```sql

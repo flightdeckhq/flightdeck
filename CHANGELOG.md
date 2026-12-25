@@ -301,6 +301,12 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A coding agent's first event right after a start no longer waits for
+  the price list.** The first start after an install or an upgrade
+  writes the built-in prices into the database, and on SQLite every
+  event that arrived meanwhile waited for it. The write took about 0.4 s
+  on a fast machine and could outlast the Claude Code plugin's two
+  seconds on a slow or busy one; it now takes about a tenth of that.
 - A run no longer shows "Shutdown in progress" because a stop is still
   pending for another run of the same flavor: `has_pending_directive` on
   `GET /v1/sessions/{id}` now counts only stops that will reach that

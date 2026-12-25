@@ -18,7 +18,9 @@
 //     child's turns;
 //   * a subagent that hands its report back ends after its last call, or
 //     stays open when it was resumed meanwhile, and a stop for a subagent
-//     that never existed sends nothing.
+//     that never existed sends nothing;
+//   * a subagent that was interrupted, which gets no SubagentStop, is ended
+//     by the parent's Interrupt, Stop or SessionEnd.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -37,11 +39,13 @@ import { join } from "node:path";
 
 import { INGESTION_MAX_PAST_MS, postCallEventId, refusedForGood } from "../hooks/scripts/claude_code/post_call.mjs";
 import {
+  RESUME_PROMPT_WAIT_MS,
   SUBAGENT_FINAL_TURN_WAIT_MS,
   _subagentChildSessionId,
   subagentResumedAfterFinalTurn,
   subagentResumeMessage,
   waitForFinalTurn,
+  waitForResumePrompt,
 } from "../hooks/scripts/claude_code/subagent.mjs";
 import { SESSION_END_WORKER_FLAG } from "../hooks/scripts/claude_code/session_end.mjs";
 import { markerKeyFor } from "../hooks/scripts/core/state.mjs";
@@ -55,6 +59,8 @@ import {
 } from "./contract_harness.mjs";
 
 const now = () => new Date().toISOString();
+/** The time ``seconds`` from now. */
+const at = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
 
 function userRecord(content, at = now()) {
   return { type: "user", timestamp: at, message: { role: "user", content } };
@@ -760,6 +766,76 @@ describe("the message a subagent is resumed with", () => {
     assert.equal(subagentResumeMessage(idle), null, "nothing after its last turn");
     assert.equal(subagentResumedAfterFinalTurn(idle), false);
   });
+
+  it("is waited for while it is not on disk yet", async () => {
+    for (const [record, message] of [
+      [resumeRecord("count them again"), `${RESUME_PREFIX}count them again`],
+      [wakeRecord(), null],
+    ]) {
+      const run = { ...transcriptOf(ran()), since: Date.now() + 1 };
+      const started = Date.now();
+      const waiting = waitForResumePrompt(run); // looks once before it returns
+      append(run.subagentTranscript, [record]);
+      await waiting;
+      assert.ok(Date.now() - started < RESUME_PROMPT_WAIT_MS, "no longer than it takes");
+      assert.equal(subagentResumeMessage(run), message);
+    }
+  });
+
+  it("is found when the subagent has answered it already, and never waited for by a new one", async () => {
+    const before = [userRecord("count the files", at(-60)), assistantRecord(msgId(), at(-50))];
+    const run = { ...transcriptOf([...before, resumeRecord("again"), assistantRecord(msgId())]), since: Date.parse(at(-40)) };
+    assert.equal(subagentResumeMessage(run), `${RESUME_PREFIX}again`);
+    const spawned = { ...transcriptOf(ran()), since: Date.parse(at(-40)) };
+    const started = Date.now();
+    await waitForResumePrompt(run);
+    await waitForResumePrompt(spawned);
+    assert.ok(Date.now() - started < RESUME_PROMPT_WAIT_MS);
+    assert.equal(subagentResumeMessage(spawned), null);
+  });
+
+  describe("in SubagentStart", () => {
+    let capture;
+    before(async () => {
+      capture = await startFaultyServer();
+    });
+    after(() => {
+      capture.server.closeAllConnections();
+      capture.server.close();
+    });
+
+    /** Runs SubagentStart for a resume whose message never comes; returns how long it took and the start. */
+    async function startWithoutMessage(conv, env) {
+      const started = Date.now();
+      await run(agentHook(conv, "SubagentStart"), env);
+      const starts = ofConversation(capture.accepted(), conv).filter((b) => b.event_type === "session_start" && b.parent_session_id);
+      return { took: Date.now() - started, start: starts.at(-1), count: starts.length };
+    }
+
+    it("a resume waits for the message, and starts without it when it never comes", async () => {
+      const conv = conversation();
+      const box = machine(capture.port);
+      await run(rootHook(conv, "SessionStart", { source: "startup" }), box.env);
+      append(conv.sub, [userRecord("count the files")]);
+      await run(agentHook(conv, "SubagentStart"), box.env);
+      const id = msgId();
+      append(conv.sub, [assistantRecord(id)]);
+      await run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${id}` }), box.env);
+      const { took, start, count } = await startWithoutMessage(conv, box.env);
+      assert.ok(took >= RESUME_PROMPT_WAIT_MS);
+      assert.equal(count, 2);
+      assert.equal("incoming_message" in start, false);
+    });
+
+    it("so does the first start under a new session of a subagent that ran before it", async () => {
+      const conv = conversation();
+      const box = machine(capture.port);
+      append(conv.sub, [userRecord("count the files", at(-60)), assistantRecord(msgId(), at(-50))]);
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      const { took } = await startWithoutMessage(conv, box.env);
+      assert.ok(took >= RESUME_PROMPT_WAIT_MS);
+    });
+  });
 });
 
 describe("the final turn of a subagent that hands its report back", () => {
@@ -907,12 +983,178 @@ describe("SubagentStop of a subagent that hands its report back", () => {
     });
   }
 
+  it("a resumed subagent that ends in plain text reports it, not its earlier hand-back, on a retry too", async () => {
+    const { conv, box, bodies, stop } = await startedSubagent();
+    const [first, second] = [msgId(), msgId()];
+    append(conv.sub, handbackRecords(first));
+    await stop();
+    append(conv.sub, [resumeRecord("the capital of France?")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    append(conv.sub, [assistantRecord(second)]);
+    capture.fail((b) => b.event_type === "session_end" && b.session_id === bodies()[0].session_id);
+    await stop(`turn ${second}`);
+    const reports = () => bodies().filter((b) => b.event_type === "session_end").map((b) => b.outgoing_message.body);
+    assert.deepEqual(reports(), [REPORT], "the second end's POST failed");
+    // The retry reads the transcript, which holds the next resume's prompt.
+    append(conv.sub, [resumeRecord("and of Italy?")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    assert.deepEqual(reports(), [REPORT, `turn ${second}`]);
+  });
+
+  /** The hand-back's PostToolUse, which Claude Code runs after SubagentStop. */
+  const handbackHook = (conv, id) =>
+    agentHook(conv, "PostToolUse", {
+      tool_name: "SubagentHandback",
+      tool_use_id: `toolu_${id}`,
+      tool_input: { message: REPORT },
+      tool_response: "Report delivered.",
+    });
+  const isBefore = (a, b) => assert.ok(Date.parse(a.timestamp) < Date.parse(b.timestamp), `${a.timestamp} < ${b.timestamp}`);
+
+  it("the hand-back's own tool call reaches the server before the end, and is dated before it", async () => {
+    const { conv, box, sid, bodies, events, stop } = await startedSubagent();
+    const id = msgId();
+    append(conv.sub, handbackRecords(id));
+    const stopping = stop();
+    await pollUntil(() => existsSync(join(box.stateDir, `subagent-ends-${sid}.json`)), "SubagentStop at work");
+    await run(handbackHook(conv, id), box.env);
+    await stopping;
+    assert.deepEqual(events(), ["session_start", postCallEventId(id), "tool_call", "session_end"]);
+    isBefore(bodies().at(-2), bodies().at(-1));
+  });
+
+  it("a tool event sent after the end is dated before it and starts nothing", async () => {
+    const { conv, box, bodies, events, stop } = await startedSubagent();
+    const id = msgId();
+    append(conv.sub, handbackRecords(id));
+    await stop();
+    await run(handbackHook(conv, id), box.env);
+    await run(agentHook(conv, "PostToolUse", toolUse()), box.env);
+    assert.deepEqual(events(), ["session_start", postCallEventId(id), "session_end", "tool_call", "tool_call"]);
+    const end = bodies()[2];
+    for (const late of bodies().slice(3)) isBefore(late, end);
+  });
+
   it("ends the child when only a queued notification follows the hand-back", async () => {
     const { conv, events, stop } = await startedSubagent();
     const handback = msgId();
     append(conv.sub, [...handbackRecords(handback), queuedNotification()]);
     await stop();
     assert.deepEqual(events(), ["session_start", postCallEventId(handback), "session_end"]);
+  });
+});
+
+describe("a subagent that was interrupted", () => {
+  let capture;
+  before(async () => {
+    capture = await startFaultyServer();
+  });
+  after(() => {
+    capture.server.closeAllConnections();
+    capture.server.close();
+  });
+
+  // The records 2.1.358 ends an interrupted subagent's transcript with.
+  const markerRecord = () => userRecord([{ type: "text", text: "[Request interrupted by user for tool use]" }]);
+  const cutOff = (id) => {
+    const call = assistantRecord(id);
+    call.message.content.push({ type: "tool_use", id: `toolu_${id}`, name: "Bash", input: { command: "sleep 40" } });
+    const result = userRecord([{ type: "tool_result", tool_use_id: `toolu_${id}`, content: "stopped", is_error: true }]);
+    return [call, { ...result, toolCallEnded: "stopped_during_run" }];
+  };
+
+  /** A subagent at work, and what its child session has received so far. */
+  async function working() {
+    const conv = conversation();
+    const box = machine(capture.port);
+    await run(rootHook(conv, "SessionStart", { source: "startup" }), box.env);
+    const [sid] = rootStarts(ofConversation(capture.accepted(), conv)).map((b) => b.session_id);
+    const child = _subagentChildSessionId(sid, conv.agent);
+    append(conv.sub, [userRecord("count the files")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    const bodies = () => ofSession(ofConversation(capture.accepted(), conv), child);
+    const events = () => bodies().map((b) => (b.event_type === "post_call" ? b.id : b.event_type));
+    const hook = (name, extra) => run(rootHook(conv, name, extra), box.env);
+    return { conv, box, sid, child, bodies, events, hook };
+  }
+  const INTERRUPT = { source: "user", reason: "stop", via: "client" };
+
+  for (const [name, extra] of [
+    ["Interrupt", INTERRUPT],
+    ["Stop", {}],
+    ["SessionEnd", { reason: "other" }],
+  ]) {
+    it(`is ended by the parent's ${name}, after its last call, once`, async () => {
+      const { conv, bodies, events, hook } = await working();
+      const id = msgId();
+      const marker = markerRecord();
+      append(conv.sub, [...cutOff(id), marker]);
+      await hook(name, extra);
+      const ended = ["session_start", postCallEventId(id), "session_end"];
+      assert.deepEqual(events(), ended);
+      await hook("Stop");
+      assert.deepEqual(events(), ended, "not again by a later hook");
+      const end = bodies().at(-1);
+      assertIngestionContract(end);
+      assert.equal(end.end_reason, "interrupted");
+      assert.equal(end.timestamp, marker.timestamp);
+      assert.equal(end.agent_role, conv.agentType);
+      assert.equal("outgoing_message" in end, false, "it reported nothing");
+    });
+  }
+
+  it("is ended by the Interrupt hook although its marker is written after the hook started", async () => {
+    const { conv, box, sid, events, hook } = await working();
+    const [id, spawn] = [msgId(), msgId()];
+    append(conv.sub, cutOff(id));
+    // The parent's stopped Agent call, which the hook records just before it
+    // looks at the subagents.
+    append(conv.parent, [...cutOff(spawn), markerRecord()]);
+    const interrupting = hook("Interrupt", INTERRUPT);
+    await pollUntil(() => existsSync(join(box.stateDir, `tool-calls-${sid}.json`)), "the hook at work");
+    append(conv.sub, [markerRecord()]);
+    await interrupting;
+    assert.deepEqual(events(), ["session_start", postCallEventId(id), "session_end"]);
+  });
+
+  it("is not a background subagent that runs on, which its own SubagentStop ends", async () => {
+    const { conv, box, bodies, events, hook } = await working();
+    const id = msgId();
+    append(conv.sub, [assistantRecord(id)]);
+    await hook("Interrupt", INTERRUPT);
+    await hook("Stop");
+    assert.deepEqual(events(), ["session_start"]);
+    await run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${id}` }), box.env);
+    assert.deepEqual(events(), ["session_start", postCallEventId(id), "session_end"]);
+    assert.equal("end_reason" in bodies().at(-1), false);
+  });
+
+  it("is not one that was resumed since", async () => {
+    const { conv, events, hook } = await working();
+    append(conv.sub, [...cutOff(msgId()), markerRecord(), resumeRecord("go on")]);
+    await hook("Stop");
+    assert.deepEqual(events(), ["session_start"]);
+  });
+
+  it("keeps its reason when the end's POST fails, and can be resumed", async () => {
+    const { conv, box, child, bodies, events, hook } = await working();
+    const [first, second] = [msgId(), msgId()];
+    append(conv.sub, [...cutOff(first), markerRecord()]);
+    capture.fail((b) => b.event_type === "session_end" && b.session_id === child);
+    await hook("Interrupt", INTERRUPT);
+    assert.deepEqual(events(), ["session_start", postCallEventId(first)]);
+    await hook("Stop");
+    assert.equal(bodies().at(-1).end_reason, "interrupted");
+    append(conv.sub, [resumeRecord("go on")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    assert.equal(bodies().at(-1).incoming_message.body, `${RESUME_PREFIX}go on`);
+    append(conv.sub, [assistantRecord(second)]);
+    await run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${second}` }), box.env);
+    assert.deepEqual(events(), [
+      ...["session_start", postCallEventId(first), "session_end"],
+      ...["session_start", postCallEventId(second), "session_end"],
+    ]);
+    assert.equal("end_reason" in bodies().at(-1), false);
   });
 });
 

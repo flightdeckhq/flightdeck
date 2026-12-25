@@ -11,6 +11,7 @@ import {
   cacheSessionModel,
   claimStartFailureNotice,
   clearGitCache,
+  isSubagentEnded,
   markerKeyFor,
   pruneStateDir,
   readSessionMintTime,
@@ -22,7 +23,7 @@ import { withCompactionCalls } from "./compaction_calls.mjs";
 import { safeCollectContext } from "./context.mjs";
 import { GATE_FLAG, finishControl, gateDecision, recordDirective, sendPendingControlEvents } from "./control.mjs";
 import { CLAUDE_CODE_EVENTS } from "./events.mjs";
-import { finalTurns, oweInterruptedToolCalls, waitForInterruptedTurn } from "./interrupt.mjs";
+import { INTERRUPT_SETTLE_MS, finalTurns, oweInterruptedToolCalls, waitForInterruptedTurn } from "./interrupt.mjs";
 import { buildMcpToolCallPayload, resolveMcpToolIdentity } from "./mcp.mjs";
 import {
   dispatchMcpPolicyPostToolUse,
@@ -47,11 +48,14 @@ import { SESSION_END_WORKER_DEADLINE_MS, spawnDetachedSessionEnd } from "./sessi
 import { SIGNAL_HOOKS, buildSignalEvent } from "./signals.mjs";
 import { buildStopFailureEvent, failedTurnFor } from "./stop_failure.mjs";
 import {
+  HANDBACK_TOOL,
   _subagentChildSessionId,
   _subagentCorrelator,
   _subagentInteriorContext,
   emitSubagentEvent,
   finishSubagentsAtSessionEnd,
+  lateToolEventTime,
+  oweInterruptedSubagentEnds,
   ownSubagentTurns,
   sendOwedSubagentEnds,
   subagentStaysEnded,
@@ -530,7 +534,10 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // reopen the child.
   const ended =
     sessionHasEnded(hookEvent, outerSessionId) ||
-    (interiorCtx !== null && (await subagentStaysEnded(sessionId)));
+    (interiorCtx !== null &&
+      // A hand-back's own hook runs as its execution ends, and SubagentStop
+      // waits for it: it does not look out for a resume.
+      (hookEvent.tool_name === HANDBACK_TOOL ? isSubagentEnded(sessionId) : await subagentStaysEnded(sessionId)));
   if (!ended) {
     await ensureSessionStarted(cfg.server, cfg.token, sessionId, basePayload, {
       model: isRealModel(hookEvent.model) ? hookEvent.model : null,
@@ -601,6 +608,9 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // for subsequent UserPromptSubmit hooks on older Claude Code versions
   // that do not carry model on SessionStart.
   if (hookName === "Stop") {
+    // Subagents the model stopped with TaskStop, or an interrupt stopped
+    // whose own hook did not see it.
+    if (!interiorCtx) await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript: transcriptPath });
     await flushTurns();
     // The per-session MCP policy cache deliberately survives Stop:
     // Stop fires after every assistant turn, and PreToolUse reads the
@@ -631,9 +641,10 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   }
 
   // Interrupt: someone stopped the turn, and Claude Code fires this
-  // instead of Stop. The turns and the tool calls the interrupt stopped go
-  // first, then the signal, which is sent whatever became of them and
-  // carries the time this hook started, not the time of its own POST.
+  // instead of Stop. The turns, the tool calls the interrupt stopped and
+  // the ends of the subagents it cut off go first, then the signal, which
+  // is sent whatever became of them and carries the time this hook
+  // started, not the time of its own POST.
   if (hookName === "Interrupt") {
     const signal = {
       ...buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts: cfg.capturePrompts }),
@@ -642,6 +653,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     try {
       await waitForInterruptedTurn(readOwnTurns, transcriptPath);
       oweInterruptedToolCalls({ cfg, sessionId, basePayload, hookEvent, transcriptPath });
+      await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript: hookEvent.transcript_path, waitMs: INTERRUPT_SETTLE_MS });
       await flushTurns(() => finalTurns(readOwnTurns()));
     } catch (err) {
       process.stderr.write(`flightdeck: flush on ${hookName} failed: ${err?.message || err}\n`);
@@ -792,6 +804,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // MCP_TOOL_CALL payload empty. The MCP path captures the raw
   // arguments verbatim under the existing ``captureToolInputs`` knob.
   const mcpIdentity = resolveMcpToolIdentity(hookEvent, toolName);
+  const toolEventTime = interiorCtx ? lateToolEventTime(sessionId, hookStartedAt) : undefined;
   if (mcpIdentity) {
     if (!mcpIdentity.parsed) {
       process.stderr.write(
@@ -808,6 +821,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
       hookEvent,
       hookName,
       mcpIdentity,
+      timestamp: toolEventTime,
     });
     await sendToolEvent({
       cfg,
@@ -822,7 +836,16 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // guard keeps a future unmapped hook from POSTing event_type=undefined.
   if (!eventType) return;
 
-  const payload = buildToolCallPayload({ cfg, hookName, hookEvent, eventType, toolName, basePayload, sessionId });
+  const payload = buildToolCallPayload({
+    cfg,
+    hookName,
+    hookEvent,
+    eventType,
+    toolName,
+    basePayload,
+    sessionId,
+    timestamp: toolEventTime,
+  });
   await sendToolEvent({
     cfg,
     sessionId,

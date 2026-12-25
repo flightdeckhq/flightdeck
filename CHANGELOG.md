@@ -770,6 +770,19 @@ All notable changes to Flightdeck are documented here.
   sent stays in the event's requested model. Rows stored before the
   upgrade keep the tag.
 
+- **A Claude Code sub-agent that is resumed or interrupted is reported as
+  it ran.** One that had handed its report back, was resumed and then
+  answered in plain text sent the old report again. The message a
+  sub-agent was resumed with was missing from its new start, and one
+  resumed after a `claude --resume` showed the prompt it was first given
+  instead: Claude Code writes the message a moment after the hook runs, so
+  the plugin now waits for it, at most a second. The `SubagentHandback`
+  call was listed after the end of the sub-agent's session and now comes
+  before it, as does any other tool event sent late. A sub-agent cut off by
+  an interrupt, or stopped with `TaskStop`, stayed active until it went
+  stale, because Claude Code reports no stop for it; the plugin now ends
+  its session, with `end_reason` `interrupted`.
+
 ## v0.11.0 — 2026-11-15
 
 Choosing a port is one flag: `flightdeck --port 4100` serves on port

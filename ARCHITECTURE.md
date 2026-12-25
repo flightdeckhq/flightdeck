@@ -4323,9 +4323,9 @@ pass.
 subagent it cut off: one that was running when someone interrupted the
 turn, or one the model stopped with `TaskStop`. It writes the interrupt
 marker (`[Request interrupted`) as the last record of the subagent's
-transcript instead. So the parent's `Interrupt` and `Stop` hooks look at
-each subagent of the session that has started and not ended, and one
-whose transcript ends in that marker is ended as `SubagentStop` would
+transcript instead. So the parent's `Interrupt` and `Stop` hooks, and the
+`SessionEnd` worker last, look at each subagent of the session that has
+started and not ended, and one whose transcript ends in that marker is ended as `SubagentStop` would
 have ended it: its unsent turns, the tool events it owes, then a child
 `session_end`, dated when the marker was written, with `end_reason`
 `interrupted` and no `outgoing_message`, since it reported nothing.

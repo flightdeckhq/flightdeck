@@ -1,7 +1,8 @@
 """Recorded Claude Code OTLP exports land as the OTLP ingest contract says.
 
 Each test replays one recorded scenario (tests/fixtures/otlp/
-claude-code-2.1.316) into the live stack, as Claude Code sent it
+claude-code-2.1.358, and 2.1.316 for a signed-in user, whom the newer
+recordings do not have) into the live stack, as Claude Code sent it
 (protobuf gzipped, or OTLP JSON), with a fresh Claude Code session id,
 timestamps moved to the moment of the replay and a flavor of its own
 (``flightdeck.flavor``, as an operator sets it), then reads the sessions
@@ -41,9 +42,10 @@ from .conftest import (
     wait_until,
 )
 
-FIXTURES = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "otlp" / "claude-code-2.1.316"
-)
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "otlp"
+VERSION = "claude-code-2.1.358"
+# Recorded on a login: its records name the user.
+SIGNED_IN_VERSION = "claude-code-2.1.316"
 NAMESPACE_FLIGHTDECK = uuid.UUID("ee22ab58-26fc-54ef-91b4-b5c0a97f9b61")
 JSON = "application/json"
 PROTOBUF = "application/x-protobuf"
@@ -61,10 +63,11 @@ def otlp_session_id(claude_code_session_id: str, agent_id: str = "") -> str:
     return str(uuid.uuid5(NAMESPACE_FLIGHTDECK, name))
 
 
-def _log_requests(scenario: str) -> list[dict[str, Any]]:
-    manifest = json.loads((FIXTURES / scenario / "manifest.json").read_text())
+def _log_requests(scenario: str, version: str) -> list[dict[str, Any]]:
+    folder = FIXTURES / version / scenario
+    manifest = json.loads((folder / "manifest.json").read_text())
     return [
-        {**r, "body": (FIXTURES / scenario / r["file"]).read_bytes()}
+        {**r, "body": (folder / r["file"]).read_bytes()}
         for r in manifest["requests"]
         if r["path"] == "/v1/logs"
     ]
@@ -111,11 +114,18 @@ def _rejected(content_type: str, body: bytes) -> tuple[int, str]:
 class Replay:
     """One replay of a scenario under a fresh Claude Code session id."""
 
-    def __init__(self, scenario: str, flavor: str, **resource_attrs: str) -> None:
+    def __init__(
+        self,
+        scenario: str,
+        flavor: str,
+        *,
+        version: str = VERSION,
+        **resource_attrs: str,
+    ) -> None:
         self.scenario = scenario
         self.claude_code_session_id = str(uuid.uuid4())
         self.session_id = otlp_session_id(self.claude_code_session_id)
-        self.requests = _log_requests(scenario)
+        self.requests = _log_requests(scenario, version)
         self.attrs = {"flightdeck.flavor": flavor, **resource_attrs}
         records = [
             a
@@ -239,20 +249,21 @@ def test_bash_export_lands_as_a_claude_code_session(flavor: str) -> None:
         for e in _of(events, "post_call")
         if e["payload"]["provider_metadata"]["request_id"] == first["request_id"]
     )
-    # The bash recording's first model call: 10 uncached input tokens,
-    # 14595 cache reads, 7474 cache writes (all 1-hour), 155 output.
-    assert call["tokens_input"] == 10 + 14595 + 7474
-    assert call["tokens_output"] == 155
-    assert call["tokens_total"] == 10 + 14595 + 7474 + 155
-    assert call["tokens_cache_read"] == 14595
-    assert call["tokens_cache_creation"] == 7474
-    assert call["payload"]["tokens_cache_creation_1h"] == 7474
+    # The bash recording's first model call: 2 uncached input tokens,
+    # 12026 cache reads, 6425 cache writes, 78 output.
+    assert call["tokens_input"] == 2 + 12026 + 6425
+    assert call["tokens_output"] == 78
+    assert call["tokens_total"] == 2 + 12026 + 6425 + 78
+    assert call["tokens_cache_read"] == 12026
+    assert call["tokens_cache_creation"] == 6425
     assert call["cost_source"] == "agent"
-    assert call["cost_reported"] == pytest.approx(0.0171925)
+    assert call["cost_reported"] == pytest.approx(0.000962585)
     assert call["billing_mode"] == "subscription"
     assert call["provider"] == "anthropic"
+    assert call["payload"]["speed"] == "standard"
+    assert call["payload"]["effort"] == "medium"
     assert call["payload"]["streaming"] == {
-        "ttft_ms": 1062,
+        "ttft_ms": 593,
         "final_outcome": "completed",
     }
 
@@ -271,9 +282,91 @@ def test_protobuf_gzip_export_lands_the_same(flavor: str) -> None:
         lambda ev: len(_of(ev, "post_call")) == replay.count("api_request"),
     )
     assert len(_of(events, "pre_call")) == 1
-    assert len(_of(events, "tool_call")) == 1
+    assert len(_of(events, "tool_call")) == replay.count("tool_result")
     assert len(_of(events, "session_signal")) == 1
     assert all(e["cost_source"] == "agent" for e in _of(events, "post_call"))
+
+
+def test_an_older_version_with_a_signed_in_user_lands(flavor: str) -> None:
+    """A client that has not been updated is mapped as before, one-hour
+    cache writes included, under the user its records name."""
+    replay = Replay("bash-json-prompts", flavor, version=SIGNED_IN_VERSION).send()
+    assert replay.rejected == replay.unmapped, replay.messages
+    events = _events_when(
+        replay.session_id,
+        lambda ev: len(_of(ev, "post_call")) == replay.count("api_request"),
+    )
+    session = get_session_detail(replay.session_id)["session"]
+    assert session["agent_name"] == "user@example.com@unknown"
+    assert session["context"]["claude_code_version"] == "2.1.316"
+    first = min(_of(events, "post_call"), key=lambda e: e["occurred_at"])
+    assert first["tokens_input"] == 10 + 14595 + 7474
+    assert first["payload"]["tokens_cache_creation_1h"] == 7474
+
+
+def test_a_renamed_service_is_a_flavor(flavor: str) -> None:
+    """Claude Code is recognised by its scope: with a ``service.name`` of
+    the user's own its session lands under that name."""
+    replay = Replay("effort-json", flavor)
+    del replay.attrs["flightdeck.flavor"]
+    for r in replay.requests:
+        assert b'"claude-code"' in r["body"], r["file"]
+        r["body"] = r["body"].replace(b'"claude-code"', json.dumps(flavor).encode())
+    replay.send()
+    assert replay.rejected == replay.unmapped, replay.messages
+    events = _events_when(
+        replay.session_id,
+        lambda ev: len(_of(ev, "post_call")) == replay.count("api_request"),
+    )
+    session = get_session_detail(replay.session_id)["session"]
+    assert session["flavor"] == flavor
+    assert session["client_type"] == "claude_code"
+    assert session["context"]["claude_code_version"] == "2.1.358"
+    assert {e["payload"]["effort"] for e in _of(events, "post_call")} == {"high"}
+
+
+@pytest.mark.parametrize(
+    ("scenario", "outcomes"),
+    [
+        (
+            "stream-broken-json",
+            [("aborted", "error_mid_stream"), ("completed", None)],
+        ),
+        ("stream-cancelled-json", [("aborted", "client_aborted")]),
+    ],
+)
+def test_a_reply_cut_short_stays_a_metered_call(
+    scenario: str, outcomes: list[tuple[str, str | None]], flavor: str
+) -> None:
+    replay = Replay(scenario, flavor).send()
+    events = _events_when(
+        replay.session_id, lambda ev: len(_of(ev, "post_call")) == len(outcomes)
+    )
+    calls = sorted(_of(events, "post_call"), key=lambda e: e["occurred_at"])
+    streams = [c["payload"]["streaming"] for c in calls]
+    assert [(s["final_outcome"], s.get("abort_reason")) for s in streams] == outcomes
+    assert all(c["tokens_output"] > 0 and c["cost_reported"] > 0 for c in calls)
+    assert _of(events, "llm_error") == []
+
+
+def test_startup_checks_open_no_session(flavor: str) -> None:
+    """The scenario's first export holds only start-up checks, the rest a
+    prompt and its reply (its manifest says the checks are edited
+    records)."""
+    replay = Replay("startup-checks-json", flavor)
+    replay.send(last=1)
+    # Every record is rejected in the answer, so none was published.
+    assert replay.rejected == 6, replay.messages
+    assert "start-up check" in replay.messages[0]
+    assert not _session_exists(replay.session_id)
+
+    replay.send(first=1)
+    events = _events_when(replay.session_id, lambda ev: len(_of(ev, "post_call")) == 1)
+    assert sorted(e["event_type"] for e in events) == [
+        "post_call",
+        "pre_call",
+        "session_start",
+    ]
 
 
 def test_subagent_is_a_child_session_ended_by_subagent_completed(flavor: str) -> None:
@@ -372,7 +465,10 @@ def test_api_error_is_an_llm_error_without_its_text(flavor: str) -> None:
     assert error["error_type"] == "not_found"
     assert error["http_status"] == 404
     assert error["error_message"] == "Claude Code API error (HTTP 404)"
-    assert "terminal" not in _of(events, "llm_error")[0]["payload"]
+    # The request of the prompt itself, which Claude Code gave up on.
+    payload = _of(events, "llm_error")[0]["payload"]
+    assert payload["terminal"] is True
+    assert payload["provider_metadata"] == {"query_source": "sdk"}
 
 
 def test_session_the_plugin_reports_is_not_reported_again(flavor: str) -> None:

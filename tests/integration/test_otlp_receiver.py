@@ -1,6 +1,6 @@
 """The OTLP/HTTP receiver answers recorded Claude Code exports.
 
-Every request under tests/fixtures/otlp/claude-code-2.1.316 is replayed
+Every request under tests/fixtures/otlp/claude-code-2.1.358 is replayed
 through the edge proxy as Claude Code sent it (protobuf gzipped, or OTLP
 JSON), and the answer must be a 200 export response in the request's
 encoding whose partial_success counts the records Flightdeck does not
@@ -42,7 +42,7 @@ from .conftest import (
 )
 
 FIXTURES = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "otlp" / "claude-code-2.1.316"
+    Path(__file__).resolve().parents[1] / "fixtures" / "otlp" / "claude-code-2.1.358"
 )
 
 PROTOBUF = "application/x-protobuf"
@@ -319,7 +319,7 @@ def test_same_logs_in_both_encodings_and_compressions(
     """One log export, sent as protobuf and as JSON, each plain and
     gzipped: the encoding and the compression are independent."""
     if content_type == PROTOBUF:
-        raw = (FIXTURES / "bash-protobuf-gzip" / "006-logs.pb").read_bytes()
+        raw = (FIXTURES / "bash-protobuf-gzip" / "005-logs.pb").read_bytes()
     else:
         raw = (FIXTURES / "bash-json-prompts" / "008-logs.json").read_bytes()
     unmapped = _unmapped(content_type, raw)

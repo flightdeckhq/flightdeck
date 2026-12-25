@@ -316,6 +316,12 @@ All notable changes to Flightdeck are documented here.
   `mcp_server` filter and the agent drawer, for the runs stored before
   too. No other value a client puts in its context fails the list, or
   keeps a server attached later out of the session.
+- **An event the server cannot read is refused, not lost.** A field of
+  the wrong JSON type, for example a number in `originating_event_id` or
+  `5.0` in `latency_ms`, was answered 200 and the event was then dropped.
+  `POST /v1/events` and `POST /v1/heartbeat` now answer 400 and name the
+  field and the type it takes. What the released sensor and Claude Code
+  plugin send is accepted as before.
 - **A request the query API fails is in the log.** The sessions list, the
   events list and its facets, and search answered 500 without a word
   about why.

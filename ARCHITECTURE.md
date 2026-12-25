@@ -386,6 +386,7 @@ flightdeck/
 │   │   ├── handlers/
 │   │   │   ├── events.go       # POST /v1/events: validate, publish NATS, return directive
 │   │   │   ├── event_fields.go # Exact-case field-name check on every event key (the worker's decoder ignores case)
+│   │   │   ├── event_types.go  # The event with the worker's Go types; a body that does not decode into it is a 400
 │   │   │   ├── streaming_fields.go # Streaming and llm_error sub-object validation; out-of-vocabulary diagnostic values kept as a catch-all
 │   │   │   ├── token_cost.go   # Validation of the token, model and cost fields
 │   │   │   ├── heartbeat.go    # POST /v1/heartbeat
@@ -5269,6 +5270,7 @@ may send it on:
 The ingestion handler rejects events with 400 when:
 
 - A key differs from a field name only in case (see below).
+- A field holds a JSON type the worker cannot decode into it (see below).
 - `agent_id` is missing or not a UUID.
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
@@ -5378,6 +5380,39 @@ in `streaming` and its `inter_chunk_ms`, and in an `llm_error`'s
 `error`. A key that folds to no field name is published as sent. Tests
 read the field names from the worker's event structure and from the
 sensor's stream and error builders.
+
+Every field has a JSON type, on every event type. The worker drops an
+event it cannot decode, for good, so a value of the wrong type is refused
+with a 400 that names the field and the type it takes
+(`originating_event_id must be a string`). Ingestion runs the worker's own
+decode: its handlers package declares the event with the Go types of the
+worker's `EventPayload` and `SubagentMessage`, and decodes each body into
+it. What that means for a client:
+
+- An integer field (`tokens_input`, `latency_ms`, `count`, ...) takes a
+  whole number written without a fraction or an exponent, that fits 64
+  bits: `5`, not `5.0`, `5e0` or `"5"`.
+- `server_tool_use`, `policy_actions_summary` and `output_dimensions` hold
+  integers, `interceptor_versions` strings, `item_names` a list of
+  strings, and `context`, `provider_metadata`, `policy_snapshot` and
+  `policy_entries_orphaned` are objects whose values are not checked, so
+  `context.mcp_servers` may hold objects, names or anything else.
+- In `incoming_message` and `outgoing_message`, `captured_at` is a string,
+  `has_content` a boolean and `content_bytes` an integer; `body` is any
+  JSON.
+- The fields the worker keeps as raw JSON (`content`, `error`, `result`,
+  `arguments`, `rendered`, `streaming`, `mcp_server`, `signal_data`,
+  `protocol_version`, `capabilities` and the `policy_decision` blocks)
+  take any type here; the other rules in this section narrow some of them.
+- Null is accepted for every field and counts as absent, unless another
+  rule here or the event type requires the field.
+
+The same check runs on the events the OTLP receiver builds and on the body
+of `POST /v1/heartbeat`, which reaches the worker the same way. A test
+builds the worker's types from its source, sends every field values of
+every JSON type, and fails when ingestion accepts one the worker cannot
+decode, so a field added to the worker's structure is covered or the test
+fails.
 
 A `session_end` for a `session_id` Flightdeck has never seen (an orphan
 `session_end`) is **not** rejected at ingestion — the event is accepted and
@@ -5612,7 +5647,9 @@ the `session_id` it was addressed to. It takes no
 `directive_session_ids` and returns no `features`. The
 Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
-signal at the cadence it produces them).
+signal at the cadence it produces them). The body needs a `session_id`;
+any event field beside it must have its JSON type (see Validation rules),
+or the answer is 400.
 
 `GET /health` returns `{"status":"ok","service":"ingestion"}`.
 `GET /docs/index.html` serves the Swagger UI. Request latency is served

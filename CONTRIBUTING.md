@@ -214,6 +214,11 @@ make -C api test
 make -C dashboard test
 ```
 
+The sensor, plugin and integration suites ignore the `FLIGHTDECK_*` variables
+in your shell (only the integration suite's own `FLIGHTDECK_TEST_*` and the
+plugin's `FLIGHTDECK_LIVE_CLAUDE` count), so a test run never reports to the
+Flightdeck you use.
+
 `make test-integration` runs against the dev stack on whichever database it was
 started with (CI runs it on Postgres 16, Postgres 18 and SQLite). It seeds the
 canonical fixtures, then runs the suite in two phases. The parallel phase runs under [pytest-xdist](https://pypi.org/project/pytest-xdist/)

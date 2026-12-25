@@ -14,7 +14,7 @@ through it, except the recorder of Claude Code. Linux and macOS.
 | A real Claude Code, with or without the plugin | `plugin/tests/tools/claude-sandbox.sh`, which runs a copy of a Claude Code binary you name |
 | Claude Code, to record its telemetry | `tests/otlp/record_claude_code.py --claude <copy>`, which isolates each run itself |
 
-The two do not overlap: this one refuses the real Claude Code, and the
+The two sandboxes do not overlap: this one refuses the real Claude Code, and the
 shell script knows no other agent. Both refuse port 4000, where your own
 Flightdeck listens, and both use a throwaway home.
 

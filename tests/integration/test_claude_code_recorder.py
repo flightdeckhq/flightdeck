@@ -415,14 +415,14 @@ def test_a_recording_that_lacks_its_record_is_refused(scenario: rec.Scenario) ->
 REPLY = [
     b'event: message_start\ndata: {"type":"message_start"}\n\n',
     b'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hm"}}\n\n',
-    # The first text arrives in two pieces.
+    # The first text arrives in two pieces, the second with more behind it.
     b'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_',
-    b'delta","text":"One"}}\n\n',
-    b'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":" two"}}\n\n',
+    b'delta","text":"One"}}\n\nevent: content_block_delta\n',
+    b'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":" two"}}\n\n',
     b'event: message_stop\ndata: {"type":"message_stop"}\n\n',
 ]
 WHOLE = b"".join(REPLY)
-UP_TO_FIRST_TEXT = b"".join(REPLY[:4])
+UP_TO_FIRST_TEXT = WHOLE[: WHOLE.index(b'"One"}}\n\n') + len(b'"One"}}\n\n')]
 
 
 class _Api(http.server.ThreadingHTTPServer):
@@ -543,6 +543,8 @@ def test_the_proxy_holds_a_reply_until_it_is_closed(api: _Api) -> None:
         client = threading.Thread(target=lambda: got.append(_send(proxy)), daemon=True)
         client.start()
         assert proxy.held.wait(LIMIT_SECS)
+        # Time enough for the first reply to end, were it not held.
+        assert _send(proxy) == (200, WHOLE, True)
         assert got == [] and client.is_alive()
     client.join(LIMIT_SECS)
     assert got == [(200, UP_TO_FIRST_TEXT, False)]

@@ -435,6 +435,35 @@ def test_a_first_turn_without_a_time_leaves_it_out_of_the_seconds_share(cleared:
     assert shares == [(0.1, None), (0.2, None), (0.1, 100)]
 
 
+@pytest.mark.parametrize(
+    ("command", "share"),
+    [
+        ({}, 300),
+        ({"num_turns": 1}, None),
+        ({"is_error": True}, None),
+        ({"total_cost_usd": 0.2}, None),
+        ({"total_cost_usd": None}, None),
+    ],
+)
+def test_only_a_command_that_ran_no_model_leaves_the_next_time_known(
+    command: dict[str, Any], share: int | None
+) -> None:
+    ledger = UsageLedger()
+    _shares(ledger, (0.1, 700))
+    idle = {"num_turns": 0, "is_error": False, "total_cost_usd": 0.1, "duration_api_ms": 0}
+    assert ledger.turn_shares(SimpleNamespace(**{**idle, **command}))[1] is None
+    assert _shares(ledger, (0.3, 1000))[0][1] == share
+
+
+def test_a_time_after_a_clear_is_the_turns_own() -> None:
+    """Its result comes after the reset, and states no cost and no time."""
+    ledger = UsageLedger()
+    ledger.turn_shares(
+        SimpleNamespace(num_turns=0, is_error=False, total_cost_usd=0, duration_api_ms=0)
+    )
+    assert _shares(ledger, (0.1, 60)) == [(0.1, 60)]
+
+
 def test_totals_of_an_unknown_past_only_set_the_start() -> None:
     assert _shares(UsageLedger(resumed=True), (5.0, 9000), (5.5, 9100)) == [
         (None, None),

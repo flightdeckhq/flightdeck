@@ -211,6 +211,12 @@ class UsageLedger:
         when its result does not say."""
         total = getattr(result, "total_cost_usd", None)
         cost = _more_than(total, self._cost)
+        # A /clear or another local command: no model ran.
+        idle = (
+            getattr(result, "num_turns", None) == 0
+            and not getattr(result, "is_error", False)
+            and total == self._cost
+        )
         if total:
             # A result without a cost leaves its turn's to the next share,
             # so that the shares add up to the total.
@@ -219,7 +225,7 @@ class UsageLedger:
         api_ms = _more_than(total_ms, self._api_ms)
         if total_ms:
             self._api_ms = total_ms
-        else:
+        elif not idle:
             # A time is the turn's own or nothing: the next share would
             # hold this turn's too.
             self._api_ms = None

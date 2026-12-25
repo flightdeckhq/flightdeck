@@ -5284,7 +5284,9 @@ control plane honours end-to-end:
    guard so subsequent envelopes do not duplicate the log.
 5. **Dashboard — an attachment badge per recorded attachment.**
    `GET /v1/sessions/:id` returns an `attachments: []time` array, each
-   entry the time ingestion recorded the attach. The run drawer shows
+   entry the time ingestion recorded the attach; the run rows of
+   `GET /v1/fleet` and `GET /v1/sessions` carry the newest 100 of them
+   (see `AgentSummary.recent_sessions`). The run drawer shows
    each re-attaching `session_start` with an ATTACH badge in place of
    its event-type pill (tooltip "Agent re-attached with the same
    session ID"), and the timeline draws that start's node in the
@@ -8092,8 +8094,8 @@ authoritative parameter-level reference.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
-| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
+| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
+| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), and `attachments` (their times, oldest first, the newest 100, always an array) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
@@ -9102,7 +9104,18 @@ the run's `session_end` events (always an array): a run the
 orphan-timeout reaper closed has been silent for at least the orphan
 timeout (24 h by default), so it is older than the Fleet's 24 h
 sessions page and this rollup is where the swimlane learns it was
-reaped. The array, `capture_enabled` and the parent's agent id are
+reaped. And it carries `attachments`, the times the run was
+re-attached, oldest first (always an array), so a client can mark a
+re-attached start (see Session attachment flow) without asking for the
+run. One further query reads them for all the runs of the page
+(`store.attachmentsBySession`, on `session_attachments_session_idx`),
+and `GET /v1/sessions` fills the same field of its rows, the parents
+`include_parents` adds included, through it. A row holds the newest
+`store.MaxListedAttachments` (100) of them: a scheduled job re-attaches
+one session id for months, and both listings are read on every page
+load. `attachment_count` counts all of them, and
+`GET /v1/sessions/:id` returns all of them. `close_reasons`,
+`capture_enabled` and the parent's agent id are
 computed in the outer query, for the kept rows only: the inner query
 ranks every run of the page's agents and carries only the columns
 the rank and the row need. The other heavy correlated-subquery columns of

@@ -1695,3 +1695,20 @@ rollup (nine dimensions, the filters and repricing need a key close to one
 row per run and model); a cost stored per event (prices freeze, see D208);
 a request's statements side by side (faster for one chart, slower for the
 Analytics page on SQLite, 3.3-3.9 s against 2.3-3.4 s).
+
+## D-S3 -- A page asks for its rows' data once, never once per row
+
+**Date:** 2026-12-25
+**Decision:** the run rows of `/v1/fleet` and `/v1/sessions` carry
+`attachments` (the newest 100), and the swimlane draws from them, the
+window's events and the live stream. `GET /v1/agents/summaries` answers
+for up to 100 named agents. The Fleet loads its window's events, and
+nothing else, once more when the live stream first opens, for the events
+stored between the load and the open.
+**Why:** the Fleet sent about 320 requests per load and the Agents page
+61. The Fleet's went to runs with nothing in view, and the runs in view
+got no attachment times, so a re-attached start was not marked.
+**Rejected alternative:** a cap on the per-run fetch (as many requests); a
+batched events endpoint (the window load has those events); summaries
+inside `/v1/fleet` (every Fleet load pays for them); a full resync on the
+first open (it sends the roster, the run list and the directives twice).

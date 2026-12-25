@@ -79,6 +79,11 @@ All notable changes to Flightdeck are documented here.
 - `--database-url-file` (`FLIGHTDECK_DATABASE_URL_FILE`) reads the
   database URL from a file at every start, so a Postgres password stays
   off the command line; the service takes its database this way.
+- The run rows of `GET /v1/fleet` (`recent_sessions`) and
+  `GET /v1/sessions` carry `attachments`, the times the run was
+  re-attached, oldest first: always an array, the newest 100.
+  `attachment_count` still counts all of them, and
+  `GET /v1/sessions/{id}` still returns all of them.
 - The agent drawer's **Open in swimlane** reads `Open in swimlane ·
   3 runs`, in the accent of the Fleet row's runs chip, when the agent
   has two or more runs at once in the window the swimlane opens on, so

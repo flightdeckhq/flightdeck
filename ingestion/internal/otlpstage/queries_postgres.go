@@ -58,6 +58,13 @@ func postgresQueries(d storage.Dialect) queries {
 			       FOR UPDATE SKIP LOCKED) old
 			WHERE c.token_key = old.token_key AND c.trace_id = old.trace_id
 			  AND c.span_id = old.span_id AND c.kind = old.kind`,
+		sweepAllContent: `
+			DELETE FROM otlp_span_content c
+			USING (SELECT token_key, trace_id, span_id, kind FROM otlp_span_content
+			       LIMIT $1
+			       FOR UPDATE SKIP LOCKED) staged
+			WHERE c.token_key = staged.token_key AND c.trace_id = staged.trace_id
+			  AND c.span_id = staged.span_id AND c.kind = staged.kind`,
 		keyArgs: func(ids [][]byte, kinds []int16) []any {
 			return []any{ids, kinds}
 		},

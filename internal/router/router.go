@@ -136,13 +136,15 @@ func withDeadlines(h http.Handler, read, write time.Duration, exempt func(*http.
 // over-cap body (413) is. net/http drains only 256 KiB of leftover body
 // before it closes the connection, and a client still sending the rest
 // then sees a reset instead of the status, where a reverse proxy in
-// front would have read the whole body itself. 16 MiB is the receivers' inflated
-// body cap, four times the 4 MiB they accept as sent, so every body a
-// well-behaved exporter could send is drained and the status reaches it;
-// past that the connection closes, as it would otherwise. The drain
+// front would have read the whole body itself. An exporter takes a reset
+// for a network fault and sends the same body again, while a 413 tells it
+// to stop. 64 MiB is four times the 16 MiB the OTLP receiver accepts:
+// with a drain of only 16 MiB, a client that sends its whole body before
+// it reads got a broken connection for bodies of 31 MiB and more. Past
+// 64 MiB the connection closes, as it would otherwise. The drain
 // runs under the request's read deadline (withDeadlines), so a stalled
 // client cannot hold it open.
-const edgeDrainBytes = 16 << 20
+const edgeDrainBytes = 64 << 20
 
 // drainRefusedBody reads what the handler left of the request body, up
 // to edgeDrainBytes, so the client receives the response that was

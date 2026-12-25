@@ -235,10 +235,13 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 	if err != nil {
 		return fail(rt, "install", ExitFailed, "%v", err)
 	}
-	var running Config
-	if existed && st.running {
+	var before, running Config
+	if existed {
 		if argv, err := m.argv(previous); err == nil {
-			running, _ = configOf(argv)
+			before, _ = configOf(argv)
+		}
+		if st.running {
+			running = before
 		}
 	}
 	if pid, held, err := datadir.Holder(lockPath(c)); err != nil {
@@ -258,8 +261,17 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 		}
 	}
 	content := m.render(c)
+	// Every flag not given again is dropped; this one kept content out, so
+	// dropping it is said.
+	contentOnAgain := func() {
+		if before.OTLPContentOff && !c.OTLPContentOff {
+			_, _ = fmt.Fprintln(rt.Stderr, "flightdeck service install: the service ran with --otlp-content off and this command does not: "+
+				"content that OpenTelemetry exporters declare is stored again. To keep it out, run install again with --otlp-content off")
+		}
+	}
 	if dryRun {
 		describe(rt, m, c, content, existed)
+		contentOnAgain()
 		return ExitOK
 	}
 	if _, ok := m.(*launchd); ok {
@@ -305,6 +317,7 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 	hint("flightdeck service status", "whether it runs and answers")
 	hint(m.logHint(c), "its log")
 	hint("flightdeck service remove", "stops and removes it; the data in "+c.DataDir+" stays")
+	contentOnAgain()
 	for _, note := range m.notes(ctx) {
 		_, _ = fmt.Fprintln(rt.Stdout, note)
 	}

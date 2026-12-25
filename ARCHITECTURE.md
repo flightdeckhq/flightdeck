@@ -399,6 +399,7 @@ flightdeck/
 │   │   │   ├── otlp_json.go    # OTLP JSON decoding (streaming in-place hex id rewrite)
 │   │   │   ├── otlp_dialect.go # OTLPDialect: decoded export request → events to publish + rejected count
 │   │   │   ├── otlp_attrs.go   # OTLP attribute reads whatever the value's sent type
+│   │   │   ├── otlp_declared.go # X-Flightdeck-Attributes: resource attributes declared in a request header, folded into every resource
 │   │   │   ├── otlp_claude_code.go # Claude Code dialect: log records → events, content bounds, event ids
 │   │   │   ├── otlp_claude_code_session.go # Session reads the Claude Code dialect makes before it publishes
 │   │   │   ├── otlp_publish.go # The receiver's publish path (token stamp, attachment check, start sequence), shared with the GenAI assembler
@@ -496,7 +497,7 @@ flightdeck/
 │   │   │   ├── store.go            # Store on storage.DB; fleet, session detail, session events, token policies,
 │   │   │   │                       # directives, custom directives, event content, context facets (database/sql)
 │   │   │   ├── queries_postgres.go # The SQL fragments that differ per backend beyond the Dialect (price lookup,
-│   │   │   ├── queries_sqlite.go   # framework unnest, context facets, row lock), one implementation each
+│   │   │   ├── queries_sqlite.go   # framework unnest, row lock), one implementation each
 │   │   │   ├── sessions.go         # Listing + filters (framework, error_type)
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
@@ -4186,8 +4187,9 @@ that count. The api defines the predicate once (`errorEventFilter` in
 swimlane's red `llm_error` node colour, and `has_terminal_error`. A
 failed `mcp_tool_call` keeps its own `mcp_error_types[]` indicator and
 is not an `errors` count: MCP failures carry the JSON-RPC taxonomy, not
-the LLM one. Without `OTEL_LOG_TOOL_DETAILS=1`, though, an MCP failure
-reported over OTLP is stored as a `tool_call` named `mcp_tool`, so it
+the LLM one. Without `OTEL_LOG_TOOL_NAMES=1` or
+`OTEL_LOG_TOOL_DETAILS=1`, though, an MCP failure Claude Code reports over
+OTLP is stored as a `tool_call` named `mcp_tool`, so it
 does count in `errors`. In the session drawer a
 failed `tool_call` row carries the same red error indicator as a failed
 MCP row, its detail reads `<tool> · failed`, and the expanded row lists
@@ -5781,7 +5783,9 @@ control plane honours end-to-end:
    guard so subsequent envelopes do not duplicate the log.
 5. **Dashboard — an attachment badge per recorded attachment.**
    `GET /v1/sessions/:id` returns an `attachments: []time` array, each
-   entry the time ingestion recorded the attach. The run drawer shows
+   entry the time ingestion recorded the attach; the run rows of
+   `GET /v1/fleet` and `GET /v1/sessions` carry the newest 100 of them
+   (see `AgentSummary.recent_sessions`). The run drawer shows
    each re-attaching `session_start` with an ATTACH badge in place of
    its event-type pill (tooltip "Agent re-attached with the same
    session ID"), and the timeline draws that start's node in the
@@ -5887,35 +5891,50 @@ uncompressed body). Authentication is the bearer token every
 ingestion route takes; an exporter sends it with
 `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ftd_..."`.
 
-**Limits and responses.** A request body over 4 MiB, or one that
-decompresses past 16 MiB, is refused with 413 before it is parsed (the
-edge proxy must allow 4 MiB on `/ingest/`). A gzip body is inflated
-into a buffer sized from its size trailer: a trailer declaring more than
-16 MiB is a 413 before anything is inflated, and a stream that inflates
-to anything but what its trailer declares is not valid gzip (400).
-Decoding can take far more memory than the body (a two-byte protobuf
-message decodes to a few hundred bytes), so before decoding, a single
-allocation-free pass over the body estimates what decoding will
-allocate: the body plus a fixed cost per message and per scalar
-element, the costs measured over the OTLP message types and rounded
-up. A request whose estimate passes 48 MiB is refused with 413; real
-exports estimate well under that (a full 512-record batch of Claude
+**Limits and responses.** A request body may be 16 MiB uncompressed. A
+gzip body may be 4 MiB as sent and inflate to 16 MiB. A larger one is
+refused with 413 before it is parsed, and unread when its
+`Content-Length` says so. The edge proxy must allow 16 MiB on `/ingest/`.
+The uncompressed limit is the higher one because some agents (Gemini CLI)
+can neither compress nor split an export, and one of their model calls
+repeats the whole conversation, images included.
+
+The first 4 MiB of any body are read at once. Reading further takes one
+of two places, held until the body has been decoded and mapped, so bodies
+over 4 MiB add at most 32 MiB of buffers whatever the traffic, and
+exports up to 4 MiB never wait for them, however slowly the large ones
+arrive. A request that finds no place free within 2 seconds is answered
+503 with `Retry-After: 1`. The place is asked for only once 4 MiB have
+arrived, so declaring a large body and sending nothing holds none. The
+whole body must arrive within the server's 10-second read timeout,
+whatever its size: 16 MiB takes a link of about 14 Mbit/s.
+
+A gzip body is inflated into a buffer sized from its size trailer: a
+trailer declaring more than 16 MiB is a 413 before anything is inflated,
+and a stream that inflates to anything but what its trailer declares is
+not valid gzip (400). Decoding can take far more memory than the body (a
+two-byte protobuf message decodes to a few hundred bytes), so before
+decoding, a single allocation-free pass over the body estimates what
+decoding will allocate: the body plus a fixed cost per message and per
+scalar element, the costs measured over the OTLP message types and
+rounded up. A request whose estimate passes 48 MiB is refused with 413;
+real exports estimate well under that (a full 512-record batch of Claude
 Code log records at about 20 MiB). A request nested more than 128
 objects, arrays or messages deep is 400. Inflating, decoding and mapping
-run under a global limit of concurrent decodes, sized so that the
-worst admitted requests together stay within 256 MiB (half the Helm
-chart's default 512 MiB ingestion memory limit, which gives 3 at once;
-decoding is CPU-bound and a pod runs on at most one CPU, so more would
-not add throughput). The budget covers inflating, decoding and mapping
-only: the body as sent (up to 4 MiB) is read before a slot is taken, so
-requests being read or waiting for a slot are outside it, bounded like
-`POST /v1/events` bodies by the server's read timeout and the number of
-connections (taking the slot first would let slow uploads hold every
-slot). A slot is given back however its request ends, a panic
-included. A request that finds none free within 2 seconds is
-answered 503 with `Retry-After: 1`, which OTLP exporters honour. A body
-that does not decode is 400; any other media type is 415. A body that
-decodes is answered 200
+run under a global limit of concurrent decodes, sized so that the worst
+admitted requests together stay within 256 MiB (half the Helm chart's
+default 512 MiB ingestion memory limit, which gives 3 at once; decoding
+is CPU-bound and a pod runs on at most one CPU, so more would not add
+throughput). The budget covers inflating, decoding and mapping only: the
+body as sent is read before a slot is taken, so requests being read or
+waiting for a slot are outside it. Their first 4 MiB are bounded like
+`POST /v1/events` bodies, by the server's read timeout and the number of
+connections, and what is past that by the two places above (taking the
+slot first would let slow uploads hold every slot). A slot is given back
+however its request ends, a panic included. A request that finds none
+free within 2 seconds is answered 503 with `Retry-After: 1`, which OTLP
+exporters honour. A body that does not decode is 400; any other media
+type is 415. A body that decodes is answered 200
 with the OTLP export response, in the request's encoding, even when some
 of its records are not used: `partial_success` counts the records
 Flightdeck did not map (`rejected_log_records`, `rejected_spans` or
@@ -5934,8 +5953,10 @@ exporters retry; the deterministic event ids make the retry safe. So is a
 failed session read (below): the request publishes nothing, is charged
 nothing, and is answered 503.
 A request whose records are all used carries no `partial_success`,
-unless content it declared was withheld (Content, below): the message
-then says so, with a rejected count of 0, the form OTLP gives a warning
+unless content it declared was withheld (Content, below) or its
+`X-Flightdeck-Attributes` header was ignored (Declared attributes, below):
+the message then says so, with a rejected count of 0, the form OTLP
+gives a warning
 (an exporter does not resend because of it).
 A request carrying GenAI records is answered 200 only once they are
 staged, and 503 with `Retry-After: 1` when staging fails (see GenAI
@@ -5961,7 +5982,8 @@ happens for a request whose records cannot fit the token's budget
 
 A request is checked in this order: bearer token (401), the token's
 minute budget (429), media type and `Content-Encoding` (415 for anything
-but `gzip`, `identity` or none), the size as sent (413), then, holding a decode slot
+but `gzip`, `identity` or none), the size as sent (413) and, past 4 MiB,
+a place for a large body (503), then, holding a decode slot
 (503), the inflated size and the decode estimate (413) and decoding
 (400), the budget check before any session read (413 or 429, below), a
 failed or late session read (503), then the charge for its events (413
@@ -5975,7 +5997,8 @@ a streaming pass rewrites its hex trace and span ids as base64 in place;
 an id must be empty, 8 bytes or 16 bytes (16 or 32 hex characters), and
 unknown fields are ignored. Every export, answered or refused, is logged
 with its signal, status and counts (events published, units staged,
-records rejected, records whose content was withheld) or reason, since an
+records rejected, records whose content was withheld, and why an
+`X-Flightdeck-Attributes` header was ignored) or reason, since an
 exporter seldom reports what the receiver answered: at info level, except a missing or
 invalid token (401), which is logged at debug so a flood of
 unauthenticated requests cannot flood the log.
@@ -6006,13 +6029,74 @@ whose publish then fails (503) is not refunded, so an exporter that
 retries it is charged again for the same events. The budget is the one
 `POST /v1/events` draws on, one per token.
 
+**Declared attributes.** What Flightdeck cannot learn from the telemetry
+itself, the exporter declares in resource attributes, which an
+OpenTelemetry SDK takes from `OTEL_RESOURCE_ATTRIBUTES`:
+
+| Attribute | Declares |
+|---|---|
+| `flightdeck.capture_prompts` | `true` lets content be kept (Content, below) |
+| `flightdeck.flavor` | the agent's flavor |
+| `flightdeck.billing_mode` | `metered`, `subscription` or `local` |
+| `flightdeck.user` | the user of the agent's identity, before any user the telemetry names; trimmed, cut to 256 bytes, and a blank one names nobody |
+| `host.name` | the host of the agent's identity |
+
+Some agents let a user configure the headers of their export and no
+resource attribute, or send a `host.name` of their own. For them the same
+five attributes can be sent in a request header, on all three routes:
+
+```
+X-Flightdeck-Attributes: flightdeck.capture_prompts=true,flightdeck.user=ana
+```
+
+(`flightdeck.agent_type`, which the GenAI dialect alone reads, is taken
+from the resource only.) The syntax is that of
+`OTEL_RESOURCE_ATTRIBUTES`: `key=value` items separated by commas, spaces
+around a key or a value ignored, keys and values percent-encoded UTF-8, so a `,` or a `%` in a value is written
+`%2C` or `%25`. Empty items are skipped, a header sent more than once is
+read as one list, and an empty header is no header. It may be 2 KiB long
+in all. Any other key is ignored.
+
+The receiver folds the attributes into every resource of the request, one
+that has none included, before the server's content setting is applied and
+before a dialect is chosen, so everything after it reads them as if the
+exporter had put them on the resource. A key in the header replaces the
+resource's, because the header is set by whoever configured the export,
+while a resource can be set by a repository or by an
+`OTEL_RESOURCE_ATTRIBUTES` meant for another program. One with an empty
+value replaces it too, and the dialect's default then applies, as if
+neither side had named the key. Capture is the exception, and can only be
+narrowed: a header that names it turns capture on only when it says
+`true` and the resource says `true` or nothing. So
+`flightdeck.capture_prompts=false` wins from either side, and `--otlp-content off` wins over both.
+
+A header that is longer, has an item without `=` or without a key, is not
+valid percent-encoded UTF-8, or names one of the five keys twice is
+ignored whole. It may have said `false`, so the request is then mapped
+without capture, whatever its resources declare, and `partial_success`
+says why (`X-Flightdeck-Attributes ignored, so this request is read
+without capture: an item is not key=value`), as does the export's log line
+in `attributes_ignored`. The request is not refused: an exporter would
+drop its records. Neither message quotes the header.
+
+The header speaks for every resource of its request, so it does not
+belong on a collector that forwards the telemetry of several machines or
+users: they would all become one agent.
+
 **Dialects.** A resource is mapped by the dialect its instrumentation
-scope names. Claude Code (`service.name=claude-code`, or a scope under
-`com.anthropic.claude_code`) is mapped from its log records; its spans
+scope names. Claude Code (a scope under `com.anthropic.claude_code`) is
+mapped from its log records; its spans
 and metrics are counted as rejected. Claude Code is matched first,
 because its own `claude_code.tool` spans carry the GenAI operation name
-`execute_tool` and would otherwise be mapped a second time. A resource
-carrying one of the GenAI scopes `pydantic-ai`,
+`execute_tool` and would otherwise be mapped a second time. Its
+`service.name` does not matter: Claude Desktop's Code tab sends
+`claude-code-desktop`, and an Agent SDK app or a user can choose any name
+with `OTEL_SERVICE_NAME`. The one exception is `service.name=cowork`,
+Anthropic's Cowork, which is no coding agent: under a Claude Code scope
+its records are counted as rejected (`source "cowork" is not mapped`).
+Under any other scope it is treated as any other resource: mapped when
+the scope is a GenAI one, otherwise rejected with the scope named. A
+resource carrying one of the GenAI scopes `pydantic-ai`,
 `strands.telemetry.tracer`, `opentelemetry.instrumentation.openai_agents`
 or `gcp.vertex.agent` is mapped by the GenAI dialect (below) from its
 spans and, for Google ADK, its `gen_ai.client.inference.operation.details`
@@ -6025,24 +6109,26 @@ never selects the GenAI dialect: two of the frameworks send
 does a `gen_ai.*` operation name on its own: a framework is mapped only
 once a recording of its telemetry has fixed what its spans mean. Metric
 data points of every source are counted as rejected (`metrics repeat
-span usage`; a Claude Code resource's spans and metrics keep the Claude
-Code dialect's `source "claude-code" is not mapped`), and so is every
-record of any other resource, with a message naming its scope (`scope
-"<name>" is not mapped`).
+span usage`; a Claude Code resource's spans and metrics are answered
+`source "<service.name>" is not mapped`), and so is every
+record of any other resource, one named `claude-code` included, with a
+message naming its scope (`scope "<name>" is not mapped`).
 
 **Content.** Content that arrives over OTLP is kept only when two things
 hold. The exporter declares it: the resource carries
-`flightdeck.capture_prompts=true`. And the server allows it: it runs
+`flightdeck.capture_prompts=true`, sent on it or in the request header
+(Declared attributes, above). And the server allows it: it runs
 with `--otlp-content declared` (`FLIGHTDECK_OTLP_CONTENT`), the default.
 With `--otlp-content off` the receiver removes the attribute, every
 occurrence of it, from every resource of a logs or traces request before
-a dialect reads the request. Everything after that runs as for an
+a dialect reads the request. A declaration in the request header (Declared
+attributes, above) has been folded into the resources by then, so it goes with the rest. Everything after that runs as for an
 exporter that never declared capture: each session a request starts says
 `capture_prompts=false`, its events carry no content or error text, and
 GenAI records are staged as metadata only, which also turns off a trace
 that was being staged with content and deletes what it had staged. The
-setting belongs to the server's operator: no request, resource attribute,
-token or API call changes it, and it can only withhold content, never
+setting belongs to the server's operator: no request, header, resource
+attribute, token or API call changes it, and it can only withhold content, never
 turn capture on. Any other value refuses the start, naming the two, so a
 typo cannot leave content on. It covers the OTLP routes; the sensor and
 the plugin declare capture on `POST /v1/events`. The binary hands what
@@ -6062,9 +6148,9 @@ Content that was staged before the setting changed is not stored either.
 With `off` the assembler takes every trace as one without capture,
 whatever posture its row has, so its sessions say `capture_prompts=false`
 and its events, whose ids do not change, carry no content, sub-agent
-message or error text. The content sweep deletes staged content of any
-age instead of waiting a day, once when the assembler starts and then
-every minute (GenAI dialect, below).
+message or error text. The content sweep deletes all staged content,
+whatever its timestamp, instead of waiting a day, once when the
+assembler starts and then every minute (GenAI dialect, below).
 
 Nor is content that was published to the message bus before the restart,
 which can wait there for days while no worker runs. With `off` the
@@ -6121,7 +6207,8 @@ again.
 Many agents send content whatever their own switches say, so what arrives
 never counts as a declaration. Every dialect follows these rules:
 
-1. Only the resource attribute declares capture. That a record carries
+1. Only the resource attribute declares capture, sent on the resource or
+   in `X-Flightdeck-Attributes`. That a record carries
    content, or that the agent has a content switch of its own and it is
    on, is never a declaration.
 2. A dialect reads by allowlist: it names every attribute it reads and
@@ -6161,9 +6248,10 @@ counts as no content, as does the `[REDACTED]` other exporters send.
 | Claude Code log record | Event |
 |---|---|
 | `claude_code.user_prompt` | `pre_call` |
-| `claude_code.api_request` | `post_call`: `model`, `model_requested` and `model_served`, `provider=anthropic`, `tokens_input` (`input_tokens` + `cache_read_tokens` + `cache_creation_tokens`), `tokens_output`, `tokens_cache_read`, `tokens_cache_creation`, `tokens_cache_creation_1h` (`cache_creation_1h_tokens`), `latency_ms` (`duration_ms`), a `streaming` block holding only `ttft_ms` and `final_outcome=completed` (Claude Code reports neither chunk counts nor gaps, and the dashboard renders a block without them), `cost_usd` as `cost_reported` with `cost_source=agent`, `provider_metadata.request_id` and `provider_metadata.query_source` |
-| `claude_code.api_error` | `llm_error`: `model`, `error.http_status` (`status_code`), `error.request_id`, `retry_attempt` (`attempt`), `provider=anthropic`, classified from the status code and message as the sensor classifies Anthropic's errors (400 `invalid_request`, or `context_overflow` / `quota_exceeded` when the text says so; 401 `authentication`, 402 `quota_exceeded`, 403 `permission`, 404 `not_found`, 408 and 504 `timeout`, 413 `request_too_large`, 429 `rate_limit` or `quota_exceeded`, 529 `overloaded`, other 5xx `api_error`); `error.error_message` is `Claude Code API error (HTTP <status>)`, with the record's text cut to 200 characters appended only when capture is on; `terminal` is not set, since Claude Code reports each failed attempt |
-| `claude_code.tool_result` | `tool_call` with `tool_name`, `tool_use_id`, `duration_ms` (also as `latency_ms`, as the plugin sends it) and, when `success=false`, the error block `{error_type: other, error_class: ClaudeCodeToolError, message}`. With capture on, the message is the record's `error` text, line breaks kept, cut to its first 1000 characters with `…` appended when longer (enough for a multi-line shell error; `tool failed (Claude Code reported no error detail)` when the record carries none); while capture is off it is `<redacted>`. A record with `tool_name=mcp_tool` is an `mcp_tool_call` whose `server_name` and `tool_name` are its `tool_parameters.mcp_server_name` and `mcp_tool_name` (present only when the exporter sets Claude Code's `OTEL_LOG_TOOL_DETAILS=1`; without them it stays a `tool_call` named `mcp_tool`). Nothing else of `tool_parameters` is read: for other tools it holds their input |
+| `claude_code.api_request` | `post_call`: `model`, `model_requested` and `model_served`, `provider=anthropic`, `tokens_input` (`input_tokens` + `cache_read_tokens` + `cache_creation_tokens`), `tokens_output`, `tokens_cache_read`, `tokens_cache_creation`, `tokens_cache_creation_1h` (`cache_creation_1h_tokens`), `latency_ms` (`duration_ms`), `speed` (`normal` becomes `standard`, any other value as sent) and `effort` as sent (absent for a model without effort levels), each cut to 256 bytes, a `streaming` block holding only `ttft_ms`, `final_outcome` and `abort_reason` (Replies cut short, below; Claude Code reports neither chunk counts nor gaps, and the dashboard renders a block without them), `cost_usd` as `cost_reported` with `cost_source=agent`, `provider_metadata.request_id` and `provider_metadata.query_source`. `model_served` is the record's `model`, or its `canonical_model` (cut to 256 bytes) when `model` names no Claude model (no `claude` in it, in any case), such as a Foundry deployment or a Bedrock application profile, which the price table does not know |
+| `claude_code.api_error` | `llm_error`: `model`, `error.http_status` (`status_code`), `error.request_id`, `retry_attempt` (`attempt`), `provider=anthropic`, classified from the status code and message as the sensor classifies Anthropic's errors (400 `invalid_request`, or `context_overflow` / `quota_exceeded` when the text says so; 401 `authentication`, 402 `quota_exceeded`, 403 `permission`, 404 `not_found`, 408 and 504 `timeout`, 413 `request_too_large`, 429 `rate_limit` or `quota_exceeded`, 529 `overloaded`, other 5xx `api_error`); `error.error_message` is `Claude Code API error (HTTP <status>)`, with the record's text cut to 200 characters appended only when capture is on; `provider_metadata.query_source`; and `terminal=true` on a request of the session's own conversation (Conversation requests, below) |
+| `claude_code.api_request` or `claude_code.api_error` of a start-up check | counted as rejected (Start-up checks, below) |
+| `claude_code.tool_result` | `tool_call` with `tool_name`, `tool_use_id`, `duration_ms` (also as `latency_ms`, as the plugin sends it) and, when `success=false`, the error block `{error_type: other, error_class: ClaudeCodeToolError, message}`. With capture on, the message is the record's `error` text, line breaks kept, cut to its first 1000 characters with `…` appended when longer (enough for a multi-line shell error; `tool failed (Claude Code reported no error detail)` when the record carries none); while capture is off it is `<redacted>`. A record with `tool_name=mcp_tool` is an `mcp_tool_call` whose `server_name` and `tool_name` are its `tool_parameters.mcp_server_name` and `mcp_tool_name` (present only when the exporter sets Claude Code's `OTEL_LOG_TOOL_NAMES=1`, which sends names without inputs, or `OTEL_LOG_TOOL_DETAILS=1`; without them it stays a `tool_call` named `mcp_tool`). Nothing else of `tool_parameters` is read: for other tools it holds their input |
 | `claude_code.tool_decision` with `decision=reject` | `session_signal` `permission_denied`, as the plugin reports a denied tool; its `signal_data` is `tool_name`, `tool_use_id`, `reason` (the record's `source`, such as `config`) and, for an MCP tool, `mcp_server` (with `tool_name` the MCP tool's name), and never the tool's input |
 | `claude_code.subagent_completed` | the sub-agent's `session_end` (`close_reason=normal_exit`), one per run of the sub-agent (Sub-agent resumes, below) |
 | any other record | counted as rejected; `claude_code.assistant_response` among them, since it can only be joined to its `post_call` by state kept across requests |
@@ -6171,6 +6259,42 @@ counts as no content, as does the `[REDACTED]` other exporters send.
 An event's id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/event/<session.id>/<event.name>/<event.sequence>/<time_unix_nano>")`,
 so an exporter retrying a request stores nothing twice.
+
+**Replies cut short.** Claude Code sends one `api_request` per attempt,
+with `request_status` when the reply did not arrive whole:
+
+| `request_status` | `streaming.final_outcome` | `streaming.abort_reason` |
+|---|---|---|
+| absent | `completed` | absent |
+| `cancelled` (Claude Code stopped reading) | `aborted` | `client_aborted` |
+| `failed` (the stream broke) | `aborted` | `error_mid_stream` |
+| any other value | `other` | absent |
+
+Each stays a `post_call`, unlike a broken stream the sensor sees, which is
+an `llm_error` alone: the record carries the cache split and Claude Code's
+own cost, which an `llm_error` cannot, and when Claude Code gives up on the
+request it sends an `api_error` of its own, without tokens. So a billed
+token is on one event and a failure is counted once. On an aborted call
+`tokens_output` can be Claude Code's estimate.
+
+**Start-up checks.** When it starts, Claude Code may check its key, its
+quota or a model with a request of a few tokens. The `api_request` or
+`api_error` of such a check, one whose `query_source` is
+`model_validation`, `quota_check` or `verify_api_key`, is counted as
+rejected (`"claude_code.api_error" of a start-up check ("verify_api_key")
+is not mapped`) before its session is looked at, so a check neither opens
+a session nor puts a model the user did not choose on one. A failure that
+matters fails the user's own request too, which has its own `api_error`.
+
+**Conversation requests.** `query_source` tells the requests of a
+session's conversation from those Claude Code makes in the background
+(`compact`, and others it does not list). In a root session it is `sdk`
+under `claude -p` and the Agent SDK, or starts with `repl_main_thread` in
+a terminal; in a sub-agent's session it starts with `agent:`. Claude Code
+sends one `api_error` per request, after its last attempt (`attempt`
+counts them), so the `api_error` of a conversation request ended a turn
+and is `terminal`. That of any other request leaves the field out: the
+conversation went on.
 
 **Sessions.** The Flightdeck session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>")`, never the Claude
@@ -6214,10 +6338,12 @@ started before the child, so the child's parent row carries the
 session's context and capture posture rather than being a stub. A read
 that fails fails the request (503). The synthetic `session_start` is
 dated one microsecond before the record it precedes, so it sorts first at
-the database's microsecond precision, and sets `sensor_version` to the
-resource's `service.version`, `capture_prompts` to the session's
+the database's microsecond precision, and sets `sensor_version` and
+`context.claude_code_version` to the version of the record's
+instrumentation scope, else the resource's `service.version` (which is the
+Desktop app's version in a Claude Desktop session), `capture_prompts` to the session's
 posture (below), and `context` to `claude_code_session_id`
-(`session.id`), `claude_code_version`, `os`, `arch`, `terminal_type`,
+(`session.id`), that version, `os`, `arch`, `terminal_type`,
 `telemetry=otlp` and `supports_directives=false`.
 
 A Claude Code session another Flightdeck client already reports is not
@@ -6293,13 +6419,18 @@ closes, and their tokens are never added. The run's next record mapped
 after the worker has processed the end re-attaches the row; a resumed
 run that also ends before then is never re-attached.
 
-**Identity and billing.** `agent_type` is `coding`; the flavor is
-`claude-code` unless the resource sets `flightdeck.flavor`; the user is
-the record's `user.email`, else `user.account_id`, else `unknown` (an
+**Identity and billing.** `agent_type` is `coding`; the flavor is the
+resource's `flightdeck.flavor`, else the `service.name` its user chose
+(anything but `claude-code`, `claude-code-desktop` and
+`unknown_service*`), cut to 256 bytes at a UTF-8 boundary, else
+`claude-code`; the user is
+the resource's `flightdeck.user`, else the record's `user.email`, else
+`user.account_id`, else `unknown` (an
 email address, unlike the plugin's OS user, so it is personal data in
 `agents.user_name`); the host is the resource's `host.name`, else
-`unknown` (Claude Code sends none; operators set one with
-`OTEL_RESOURCE_ATTRIBUTES`); `agent_name` is `{user}@{host}`; the agent id
+`unknown` (Claude Code sends none unless `OTEL_RESOURCE_INCLUDE_HOST=1`
+is set; operators can also set one with
+`OTEL_RESOURCE_ATTRIBUTES` or the request header); `agent_name` is `{user}@{host}`; the agent id
 is derived from them as for every client, by the Go port of the
 derivation (`ingestion/identity`).
 `contracts/identity_vectors.json`, generated from the sensor by
@@ -6332,9 +6463,10 @@ column through the tool-capture envelope the sensor and plugin use
 error text on its error block; content is cut to fit the 768 KiB event
 body limit as the plugin cuts it. Claude Code sends the prompt only when
 `OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a failed tool's error
-text only when `OTEL_LOG_TOOL_DETAILS=1`. A repository's project
+text only when `OTEL_LOG_TOOL_DETAILS=1`; `OTEL_LOG_TOOL_NAMES=1` sends
+the names of MCP servers and tools alone. A repository's project
 settings can set `OTEL_RESOURCE_ATTRIBUTES` (and with it
-`flightdeck.capture_prompts`) and `OTEL_SERVICE_NAME` through their
+`flightdeck.capture_prompts`) through their
 `env`, which Claude Code applies over the shell, but not the
 `OTEL_LOG_*` switches, which Claude Code ignores there; only managed
 settings, or `--settings`, outrank a repository's settings.
@@ -6539,10 +6671,10 @@ assembly and 24 hours after any other, so late ancestry can still be
 used while its session can still be re-attached; a sweep every 10
 minutes deletes expired traces, and one every minute deletes staged
 content more than 24 hours and 30 seconds after it was staged. On a
-server that keeps no OTLP content the second sweep deletes staged content
-of any age and also runs when the assembler starts. A record that
-arrives after its trace's rows were deleted starts a new trace row with
-no ancestry: it is assembled as a trace whose root never arrived, its
+server that keeps no OTLP content the second sweep deletes all staged
+content, reading no timestamp, and also runs when the assembler starts.
+A record that arrives after its trace's rows were deleted starts a new
+trace row with no ancestry: it is assembled as a trace whose root never arrived, its
 calls going to the unattributed session, and a record already assembled
 before is published under the same ids again, which the worker drops as
 copies.
@@ -6681,8 +6813,9 @@ is `coding` or `production`, else `production`. The flavor is
 agent's `agent_name` is `<flavor>/<agent name>`, a child's is `<root
 agent_name>/<role>`, and the unattributed session's is the flavor, so
 agents of the same name in different frameworks or apps stay apart when
-the flavor differs. User and host come from the resource's `user.id`
-(else `user.name`) and `host.name`, else `unknown`; ADK's per-record
+the flavor differs. User and host come from the resource's
+`flightdeck.user` (else `user.id`, else `user.name`) and `host.name`,
+else `unknown`; ADK's per-record
 `user.id` names the application's user and is not read. The agent id is
 derived from them as for every client (see Identity model), every part
 cut to 256 bytes at a UTF-8 boundary first, a child's from its root's `agent_name` and
@@ -6737,9 +6870,9 @@ Captured content is the one content Flightdeck writes outside
 `otlp_span_content` while its trace is assembled, is written only when
 the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
-seconds (at any age when the server keeps no OTLP content). With capture
-off nothing is staged, and no content reaches any table. Assembled
-content lands in `event_content` like any other, stored as the framework
+seconds (all of it at every sweep when the server keeps no OTLP
+content). With capture off nothing is staged, and no content reaches any
+table. Assembled content lands in `event_content` like any other, stored as the framework
 sent it, never converted to a provider's format, with
 `provider=otel_genai`. A `post_call` carries content when its call has
 input messages, output messages or system instructions (tool definitions
@@ -7608,7 +7741,7 @@ the same result:
 | `Placeholder(n)` | `$n` | `$n` |
 | `Now()` | `NOW()` | `strftime('%Y-%m-%dT%H:%M:%fZ','now')` |
 | `AddInterval(ts, secs)` | `ts + (secs) * INTERVAL '1 second'` | `strftime(…, ts, (secs) \|\| ' seconds')` |
-| `DateTrunc(unit, ts)` (hour, day, week, month; weeks start Monday; always UTC) | `date_trunc('unit', ts, 'UTC')` | `strftime` with the unit's fields zeroed; week via `'-6 days', 'weekday 1'` |
+| `DateTrunc(unit, ts)` (hour, day, week, month; weeks start Monday; always UTC) | `date_trunc('unit', ts, 'UTC')` | hour and day: `substr(ts, 1, 13)` / `substr(ts, 1, 10)` with the rest of the timestamp appended as zeros; week and month: `strftime` with the unit's fields zeroed, week via `'-6 days', 'weekday 1'` |
 | `ILike(expr, pattern)` | `lower(CAST(expr AS TEXT) COLLATE "C") LIKE lower(CAST(pattern AS TEXT) COLLATE "C") ESCAPE '\'` | `lower(expr) LIKE lower(pattern) ESCAPE '\'` |
 | `InArray(expr, param)` + `ArrayArg(values)` | `expr = ANY($n)` with a `[]string` (`text[]`) | `expr IN (SELECT value FROM json_each($n))` with the JSON array text |
 | `InUUIDArray(expr, param)` | `expr = ANY(CAST($n AS uuid[]))`, so the uuid column's index is used | same as `InArray` (UUIDs are text) |
@@ -7618,7 +7751,7 @@ the same result:
 | `InsertionOrder(alias, idCol)` (an `ORDER BY` tie-break after a server-stamped timestamp) | `alias.idCol` | `alias.rowid` |
 | `Percentile(fraction, expr)` | `PERCENTILE_CONT(f) WITHIN GROUP (ORDER BY expr)` | `percentile_cont(expr, f)`, the registered aggregate below |
 | `SecondsBetween(a, b)` | `EXTRACT(EPOCH FROM (a - b))` | `ROUND((julianday(a) - julianday(b)) * 86400, 3)` (exact to the millisecond both carry) |
-| `DateOf(ts)` | `CAST(ts AS DATE)` | `date(ts)` |
+| `DateOf(ts)` (always UTC) | `CAST((ts) AT TIME ZONE 'UTC' AS DATE)` | `substr(ts, 1, 10)` |
 | `JSONTypeOf(col, keys…)` | `jsonb_typeof(col->'a'->'b')` | `json_type(col, '$.a.b')`, mapped onto Postgres' names (`boolean`, `number`, `string`) |
 | `JSONIsTrue(col, keys…)` | `(col->>'k') = 'true'` (a JSON `true` or the string `"true"`) | `json_type(…) = 'true' OR json_extract(…) = 'true'` |
 | `JSONBoolText(col, keys…)` | `col->>'k'` | a `CASE` rendering a JSON boolean as `'true'` / `'false'` (`json_extract` yields 1 / 0) |
@@ -7635,8 +7768,12 @@ cannot make `'ÉCOLE'` match `'école'` on one engine and not the other.
 A plain `LIKE` is case-sensitive on both (SQLite connections set
 `case_sensitive_like`), so a store that wants case folding says so with
 `ILike`. `DateTrunc` truncates to UTC boundaries whatever the session
-time zone; its argument is a column or function, since a bare
-placeholder has no type on Postgres (`CAST($n AS TIMESTAMPTZ)`).
+time zone. The argument of `DateTrunc` and `DateOf` is a stored
+timestamp column or another `Dialect` timestamp expression, nothing
+else: SQLite cuts the text at a fixed position, which is right only for
+the one shape every stored timestamp has (`YYYY-MM-DDTHH:MM:SS.mmmZ`),
+and text of another shape is cut wrongly without an error. A bare
+placeholder has no type on Postgres either (`CAST($n AS TIMESTAMPTZ)`).
 `JSONText` is for string-valued keys: Postgres `->>` yields text for
 every scalar, SQLite `json_extract` yields the JSON value's own type.
 
@@ -8120,7 +8257,8 @@ CREATE INDEX sessions_parent_session_id_idx ON sessions (parent_session_id)
 -- key (os, arch, hostname, user, git_branch, git_repo, orchestration,
 -- python_version, process_name), each named sessions_context_<key>_idx
 -- ON ((context->>'<key>')) WHERE (context->>'<key>') IS NOT NULL. They
--- back the /events runtime-context facet filters and counts; the GIN
+-- back the /events runtime-context filters and, on SQLite, the counts
+-- of the Fleet's context facets; the GIN
 -- index does not serve ->> equality predicates.
 ```
 
@@ -8259,7 +8397,7 @@ CREATE INDEX events_session_idx ON events (session_id, occurred_at);
 CREATE INDEX events_flavor_idx  ON events (flavor, occurred_at);
 CREATE INDEX events_type_idx    ON events (event_type, occurred_at);
 -- Plus partial expression indexes backing the /events event-grain
--- facet filters and counts: one on `model`, one per payload-JSONB
+-- filters: one on `model`, one per payload-JSONB
 -- facet key, each `WHERE (<expr>) IS NOT NULL` so the index stays
 -- small (only the minority of events carrying the field is indexed).
 CREATE INDEX events_held_content_idx ON events (occurred_at, has_content)
@@ -8492,8 +8630,10 @@ in. The partial indexes keep the due-trace claim and the retention sweep
 on the rows they need: `pending` traces by `resolve_at`, finished ones
 by `assembled_at`; `otlp_span_content_staged_idx` serves the content
 backstop sweep, which deletes rows whose `staged_at` is more than 24
-hours and 30 seconds old, or every row staged before the sweep when
-ingestion runs with `FLIGHTDECK_OTLP_CONTENT=off`. Deleting a trace row
+hours and 30 seconds old. When ingestion runs with
+`FLIGHTDECK_OTLP_CONTENT=off` the sweep deletes every row and compares no
+timestamp: a row staged in the same clock tick as the sweep, or by a
+process whose clock is ahead, goes too. Deleting a trace row
 removes its records and their content by cascade.
 
 ### `model_pricing` (prices for estimated cost, written by the API)
@@ -8725,8 +8865,8 @@ schema this history reaches at 000036.
 | 000020 | Drop `mcp_policy_versions` table + `mcp_policies.version` column |
 | 000021 | `event_content.tool_input` + `tool_output` JSONB columns for tool / prompt capture |
 | 000022 | `event_content.embedding_output` JSONB column for embeddings vector capture |
-| 000023 | `events` partial expression indexes (`model` + payload-JSONB facet keys) for `/events` event-grain facet filtering and counts |
-| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for `/events` runtime-context facet filtering and counts |
+| 000023 | `events` partial expression indexes (`model` + payload-JSONB facet keys) for the `/events` event-grain filters |
+| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for the `/events` runtime-context filters and the Fleet's context facets |
 | 000025 | `sessions (agent_id, started_at DESC)` composite index backing the per-agent latest-session lookup |
 | 000026 | `sessions.capture_prompts` nullable BOOLEAN: server-authoritative capture posture written once from `session_start` |
 | 000027 | `sessions.start_seq` and `sessions.closed_seq` nullable BIGINT: NATS stream sequence of the `session_start` that opened the current run and of the `session_end` that closed it, so the worker orders a session's start and end without holding events back |
@@ -8756,8 +8896,8 @@ authoritative parameter-level reference.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
-| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
+| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
+| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), and `attachments` (their times, oldest first, the newest 100, always an array) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
@@ -9113,15 +9253,24 @@ At that size:
 
 | Requests | SQLite | Postgres |
 |---|---|---|
-| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.9 s | up to 1.2 s |
-| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 1.1-1.9 s | 0.5-0.8 s |
+| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.7 s | up to 0.8 s |
+| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 0.7-1.3 s | 0.4-1.0 s |
 | the sub-agent metrics, any window | 0.5-0.8 s | under 0.3 s |
-| `estimated_cost`, 7 / 30 / 90 days | 0.3 / 1.2 / 2.9-3.4 s | 0.3 / 1.0 / 2.4-2.5 s |
+| `estimated_cost` by event dimensions, 7 / 30 / 90 days | 0.1 / 0.5 / 1.2-1.4 s | 0.1 / 0.3 / 0.8 s |
+| `estimated_cost` by `framework`, 90 days | 2.2 s | 1.5 s |
 
-At 100,000 events every analytics request takes under 0.35 s on both.
-`estimated_cost` grows with the number of metered calls in the window
-because each call looks up its price row (`queries.priceJoin`). The
-Postgres figures are as the `flightdeck` binary connects: every pool
+At 100,000 events every analytics request takes under 0.25 s on both.
+These are requests sent alone. The Analytics page sends thirteen, six
+at a time, and on SQLite queries that run at the same time slow each
+other down, so its last chart is there later than its slowest request
+alone would be. A request runs its window and then the
+window before it (for `period_change_pct`), one statement after the
+other. The previous window of `tokens`, `policy_events` and
+`estimated_cost` is a single total; the averages, the percentiles and
+`sessions` need it per bucket, because their total is a sum of bucket
+values. `estimated_cost` by `framework` is the slowest request: each
+call is joined to its run, counted under each of the run's frameworks,
+and priced. The Postgres figures are as the `flightdeck` binary connects: every pool
 of its process carries the query API's `jit=off` and the workers' lock
 timeout (`cmd/flightdeck` `connectionURL`), and the scale check opens
 its database the same way.
@@ -9509,17 +9658,27 @@ The cost is computed at query time rather than stored per event, so a
 price correction, a new override or a new alias applies to past events
 as well as new ones. Each LLM event is joined to its `model_pricing`
 row (exact id, then the undated id; the platform family's row, then
-`direct`) through a lateral lookup that Postgres memoises per distinct
-model and platform, and the formula is summed over the events. The
-multipliers and server-tool fees from `pricing.yaml` are written into
-the query as constants (numbers and quoted literals from the API's own
-configuration, never request input). The `models_unpriced` probe
-collects the window's distinct model and platform pairs first and
-checks only those against the table. The API's database connections
+`direct`), and the formula is summed over the events. The price row is
+found once per model and platform, not once per event. On Postgres the
+lookup is a lateral join whose only inputs are the event's model and
+platform, so Postgres caches it; a further column in it (an event's
+token count, for example) becomes part of the cache key and defeats the
+cache. On SQLite, which caches no correlated subquery, the query first
+lists the models `events` holds by stepping through `events_model_idx`,
+resolves each against `model_pricing` for each platform family, and
+joins the events to that short list. A chart works out each event's cost
+before it groups the rows, so the payload is not carried through the
+sort. `models_unpriced` and `billing_modes` come from the same rows when
+the chart has no filter, and from one more read of the whole window when
+it has one; the per-agent summary always takes that second form,
+narrowed to the agent. The multipliers and server-tool fees from
+`pricing.yaml` are written into the query as constants (numbers and
+quoted literals from the API's own configuration, never request input).
+The API's database connections
 run with Postgres's JIT disabled: compiling the long cost expression
 costs more than it saves for interactive queries. An estimated-cost
-query over 100,000 LLM calls in its window answers in about half a
-second.
+chart over 90 days that hold 170,000 LLM calls, with as long a window
+before them, answers in about 1.4 s on SQLite and 0.8 s on Postgres.
 
 Every response that carries a cost also says what the number leaves
 out, with three keys: `partial_estimate` is true when `models_unpriced`
@@ -9671,14 +9830,13 @@ session-level `agent_name` and `framework` resolved through a
 facet-count path, `q` narrows the `facets=true` chip counts as well
 as the row list.
 
-`facets=true` runs one grouped count per dimension over the filtered
-events. A dimension that lives on the run (the agent, the framework,
-the runtime-context keys) counts the filtered events per run first
-and joins each run's `sessions` row once, so a context key is read
-once per run, not once per event. Over 30 days of 1,000,000 events
-the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
-7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
-endpoint).
+`facets=true` is one statement: the filtered window is read once and
+grouped by run and by the values of the event-level dimensions; the
+run-level dimensions (the agent, the framework, the runtime-context
+keys) join the runs of that result to `sessions` once. Each dimension
+then returns its 50 highest counts. Over 30 days of 1,000,000 events the
+facets take about 0.8 s on SQLite and 0.2 s on Postgres, over 7 days
+about 0.1 s on both (the scale check, see Analytics endpoint).
 
 ### Swagger specifications
 
@@ -9714,20 +9872,31 @@ left on a request with nothing to read would answer a slow query with a
 
 ### Context facets
 
-`api/internal/store/store.go::GetContextFacets(ctx)` runs the
-per-backend `contextFacets` query (`queries_postgres.go`,
-`queries_sqlite.go`): every key of every session's `context`, one row
-per element for an array-valued key (`jsonb_array_elements_text` /
-`json_each`), the scalar's text otherwise (a boolean renders as `true`
-/ `false` on both engines), counted and ordered by key, then count
-descending, then value:
+`api/internal/store/store.go::GetContextFacets(ctx)` counts the
+sessions per value of the nine runtime-context keys
+(`runtimeContextKeys`: `os`, `arch`, `hostname`, `user`, `git_branch`,
+`git_repo`, `orchestration`, `python_version`, `process_name`), the same
+keys `/events` filters and counts by, and returns the 50 highest counts
+of each (`facetTopN`), then by value. A key no session has is absent. A
+session's `context` holds more: a process id, a commit, a client's own
+session id. Those differ for almost every run, so counting them would
+send a list as long as the history. The frameworks a fleet uses are
+counted by the Analytics page (`sessions` by `framework`).
+
+It is one statement on both engines, one member per key:
 
 ```sql
-SELECT key, value, COUNT(*) AS count
-FROM <one row per (key, element or scalar) over sessions.context>
-GROUP BY key, value
-ORDER BY key ASC, count DESC, value ASC
+SELECT * FROM (
+  SELECT 'os' AS key, <context key as text> AS value, COUNT(*) AS count
+  FROM sessions s WHERE <context key as text> IS NOT NULL
+  GROUP BY <context key as text>
+  ORDER BY count DESC, value ASC LIMIT 50
+) x_os
+UNION ALL ...
 ```
+
+On SQLite each member walks the key's partial index
+(`sessions_context_<key>_idx`).
 
 Returns `map[string][]ContextFacetValue` keyed by context field name.
 Sessions of every state count: the panel describes the fleet's
@@ -9761,7 +9930,18 @@ the run's `session_end` events (always an array): a run the
 orphan-timeout reaper closed has been silent for at least the orphan
 timeout (24 h by default), so it is older than the Fleet's 24 h
 sessions page and this rollup is where the swimlane learns it was
-reaped. The array, `capture_enabled` and the parent's agent id are
+reaped. And it carries `attachments`, the times the run was
+re-attached, oldest first (always an array), so a client can mark a
+re-attached start (see Session attachment flow) without asking for the
+run. One further query reads them for all the runs of the page
+(`store.attachmentsBySession`, on `session_attachments_session_idx`),
+and `GET /v1/sessions` fills the same field of its rows, the parents
+`include_parents` adds included, through it. A row holds the newest
+`store.MaxListedAttachments` (100) of them: a scheduled job re-attaches
+one session id for months, and both listings are read on every page
+load. `attachment_count` counts all of them, and
+`GET /v1/sessions/:id` returns all of them. `close_reasons`,
+`capture_enabled` and the parent's agent id are
 computed in the outer query, for the kept rows only: the inner query
 ranks every run of the page's agents and carries only the columns
 the rank and the row need. The other heavy correlated-subquery columns of
@@ -11765,9 +11945,9 @@ section headers (uppercase tracked), fleet overview, session states
 (large counts), flavor list (active border), policy events, directive
 activity, and CONTEXT facets.
 
-CONTEXT facets render one filterable group per `context_facets` key
-with 2+ values (single-value facets are skipped); click-to-toggle with
-`onContextFilter`; clear-all `X` in the header when filters are
+The CONTEXT section shows `os`, `hostname`, `user`, `git_repo` and
+`orchestration`, each with at least one value; click-to-toggle with
+`onContextFilter`; a clear button in the header while filters are
 active.
 
 Each sidebar row is an agent, keyed by its `agent_id`, while a sensor
@@ -12171,7 +12351,7 @@ Operator-actionable enrichment additionally carries:
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
   a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
-  ingest). The plugin sets it only on the call that compacted a
+  ingest), where a Claude Code `llm_error` carries it too. The plugin sets it only on the call that compacted a
   conversation, to `compact` (see Plugin > Per-turn flush).
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
@@ -12207,9 +12387,11 @@ When `stream=true` on the underlying request, the payload also carries:
 ```
 
 A `post_call` reported over OTLP carries a `streaming` block with only
-`ttft_ms` and `final_outcome` (`completed`): Claude Code reports no chunk
-counts or inter-chunk timings, so `chunk_count`, `inter_chunk_ms` and
-`abort_reason` are absent and readers treat them as optional.
+`ttft_ms`, `final_outcome` and, on an aborted Claude Code call,
+`abort_reason`: Claude Code reports no chunk counts or inter-chunk
+timings, so `chunk_count` and `inter_chunk_ms` are absent and readers
+treat them as optional. On such an aborted call `tokens_output` can be
+Claude Code's estimate (see Ingestion API > OTLP ingest).
 
 `final_outcome` is `"completed"` when the response was read in full: the
 stream reached its end, the caller stopped at the event that ends the
@@ -12225,7 +12407,8 @@ response opened. A stream obtained by parsing an Anthropic raw or
 streaming view (`with_raw_response.create(stream=True)`) is timed from
 the `parse()` call, where the guard opens, not from the request. A stream
 that fails emits `llm_error` instead (`abort_reason` `error_before_stream`,
-`error_mid_stream` or `timeout`). The streaming sub-object is omitted
+`error_mid_stream` or `timeout`); only Claude Code's, over OTLP, stays an
+aborted `post_call` with `error_mid_stream`. The streaming sub-object is omitted
 entirely for non-streaming calls. Ingestion stores a `final_outcome` or
 `abort_reason` outside these values as `other` (see Validation rules).
 
@@ -12617,8 +12800,9 @@ totals, the `tokens` metric, `estimated_cost` and the per-agent summary
 as a completed call's tokens do. Each billed token is reported by one
 event: a stream that completes, or that the caller leaves early, is
 reported by its `post_call` and never by an `llm_error`; a stream that
-fails is reported by the `llm_error` alone (the guard settles a stream
-once, so no `post_call` follows); a retry is a new call with its own
+fails under the sensor is reported by the `llm_error` alone (the guard
+settles a stream once, so no `post_call` follows), and one that fails in a
+Claude Code session reported over OTLP by its aborted `post_call`; a retry is a new call with its own
 event; and the `llm_error` that accompanies a billed `post_call` (an
 HTTP 200 refusal, a `parse()` failure) carries no `partial_tokens_*`.
 
@@ -12769,7 +12953,10 @@ Operator-actionable retry-chain context:
 - `terminal`: bool. `True` when the classifier marks the error
   non-retryable (best-effort signal for "did the retry chain
   finally give up"). `False` for transient classes the caller is
-  expected to retry.
+  expected to retry. A Claude Code session reported over OTLP sets it by
+  another rule: `true`, whatever the class, when Claude Code gave up on a
+  request of the conversation, and absent otherwise (see Ingestion API >
+  OTLP ingest).
 
 ### Shared `policy_decision` payload block
 
@@ -14221,9 +14408,10 @@ sent (the services strip their own prefix; see Public path prefixes).
 A bare `/v1/...` is answered 404 with a hint naming the two prefixes, so
 a sensor pointed at the origin without `/ingest` learns why. When the
 ingestion handler answers without reading the request body (a body
-over the receivers' 4 MiB cap is refused with 413 unread), the router
-drains up to 16 MiB of it, the receivers' inflated-body cap, so the
-client receives the status rather than a connection reset. The
+over the receivers' cap is refused with 413 unread), the router
+drains up to 64 MiB of it, four times the largest body a receiver
+accepts, so the client receives the status rather than a connection
+reset, which an exporter would take for a network fault and retry. The
 dashboard responses carry browser security headers (`X-Frame-Options:
 DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, a
 same-origin `Content-Security-Policy`). The server has a 15-second header read
@@ -15239,7 +15427,9 @@ written out, made absolute; the listen address is written as `--port
 `--otlp-content off` is written as the flag, not as a variable of the
 service, and only when it is `off`: an older binary put in its place
 then refuses to start on a flag it does not know, where it would ignore
-a variable and store content. Nothing else of the shell reaches the
+a variable and store content. Installing again without it turns content
+back on, as every flag left out is dropped, and `install` then says so
+on stderr. Nothing else of the shell reaches the
 service: the manager starts it in its own environment. A Postgres URL
 holds a password, so it is never written into the file: `install`
 refuses `--database-url` and `FLIGHTDECK_DATABASE_URL` and names
@@ -16937,9 +17127,10 @@ has the steps. The rest of this section is about the other two trees.
 Each scenario has one `manifest.json` that lists its files. For a coding
 agent it also states the agent, the version, the system, the commands,
 whether content was on, and `source`: `recorded` (this repository's
-recorder ran the real program), `third-party capture` (with the project
-and its licence) or `written from source` (with what it was written
-from). A guide or a changelog calls a behaviour supported only when a
+recorder ran the real program), `edited recording` (with the scenarios
+it was `edited_from` and what the `edits` are), `third-party capture`
+(with the project and its licence) or `written from source` (with what it
+was written from). A guide or a changelog calls a behaviour supported only when a
 scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 

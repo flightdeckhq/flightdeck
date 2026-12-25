@@ -1125,8 +1125,11 @@ jobs:
         timeout-minutes: 5
         run: |
           if [ "${{ matrix.stack }}" = split ]; then
-            docker compose -p flightdeck-split -f docker/docker-compose.split.yml ps -a || true
-            docker compose -p flightdeck-split -f docker/docker-compose.split.yml logs --tail=300 || true
+            # Bounded and cut as scripts/dev-stack.sh dump does it: the
+            # runner takes minutes over one line of a megabyte, and
+            # Postgres quotes a failed statement's values whole.
+            timeout -k 2 10 docker compose -p flightdeck-split -f docker/docker-compose.split.yml ps -a || true
+            timeout -k 2 10 docker compose -p flightdeck-split -f docker/docker-compose.split.yml logs --tail=300 2>&1 | cut -c 1-2000 || true
           else
             scripts/dev-stack.sh dump || true
           fi

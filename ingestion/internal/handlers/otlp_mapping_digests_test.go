@@ -74,16 +74,27 @@ func exportScenario(
 	declarations []*commonpb.AnyValue, edit func(*collogs.ExportLogsServiceRequest),
 ) exported {
 	t.Helper()
+	var attrs []*commonpb.KeyValue
+	for _, v := range declarations {
+		attrs = append(attrs, &commonpb.KeyValue{Key: otlpAttrCapturePrompts, Value: v})
+	}
+	return exportDeclaring(t, router, stager, dir, attrs, nil, edit)
+}
+
+// exportDeclaring is exportScenario with any attributes added to each
+// resource, and header as the request's X-Flightdeck-Attributes lines.
+func exportDeclaring(
+	t *testing.T, router *OTLPRouter, stager *fakeStager, dir string,
+	added []*commonpb.KeyValue, header []string, edit func(*collogs.ExportLogsServiceRequest),
+) exported {
+	t.Helper()
 	var log bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(prev)
 
 	declare := func(attrs []*commonpb.KeyValue) []*commonpb.KeyValue {
-		for _, v := range declarations {
-			attrs = append(attrs, &commonpb.KeyValue{Key: otlpAttrCapturePrompts, Value: v})
-		}
-		return attrs
+		return append(attrs, added...)
 	}
 	pub := &recordingPublisher{}
 	logs := OTLPLogsHandler(tokenValidator{}, pub, &fakeAttacher{}, router, nil)
@@ -94,7 +105,7 @@ func exportScenario(
 		if err != nil {
 			t.Fatal(err)
 		}
-		w := postOTLP(h, otlpMediaProtobuf, false, body)
+		w := postOTLPDeclaring(h, otlpMediaProtobuf, header, body)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", dir, w.Code, w.Body)
 		}
@@ -240,14 +251,7 @@ const (
 // source means rewrites that source's entries on purpose
 // (FLIGHTDECK_UPDATE_OTLP_DIGESTS=1) and says why.
 func TestOTLPMappingDigests(t *testing.T) {
-	ccScenarios, err := os.ReadDir(ccFixtureRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dirs := genaiScenarioDirs(t)
-	for _, e := range ccScenarios {
-		dirs = append(dirs, filepath.Join(ccFixtureRoot, e.Name()))
-	}
+	dirs := append(genaiScenarioDirs(t), ccScenarioDirs(t)...)
 	got := map[string]mappingDigest{}
 	for _, dir := range dirs {
 		for posture, declarations := range map[string][]*commonpb.AnyValue{

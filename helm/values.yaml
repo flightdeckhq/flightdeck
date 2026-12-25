@@ -382,7 +382,7 @@ ingress:
   enabled: false
   className: ""
   # The OpenTelemetry receiver under /ingest accepts request bodies up
-  # to 4 MiB; an ingress controller with a smaller default (ingress-nginx:
+  # to 16 MiB; an ingress controller with a smaller default (ingress-nginx:
   # 1m) needs its body-size annotation raised, as values.prod.yaml does.
   annotations: {}
   host: flightdeck.local

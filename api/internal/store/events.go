@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
@@ -119,10 +118,8 @@ type EventFacets struct {
 	OriginatingCallContext []EventFacetValue `json:"originating_call_context"`
 	MCPServer              []EventFacetValue `json:"mcp_server"`
 	Terminal               []EventFacetValue `json:"terminal"`
-	// Runtime-context dimensions sourced from sessions.context.
-	// Each one is computed via the existing sessions JOIN; partial
-	// expression indexes on the context keys back the GROUP BY
-	// scans.
+	// Runtime-context dimensions (runtimeContextKeys), read from the
+	// context of each run in the window.
 	OS            []EventFacetValue `json:"os"`
 	Arch          []EventFacetValue `json:"arch"`
 	Hostname      []EventFacetValue `json:"hostname"`
@@ -134,22 +131,37 @@ type EventFacets struct {
 	ProcessName   []EventFacetValue `json:"process_name"`
 }
 
-// facetTopN caps each facet dimension's returned values. The sidebar
-// shows the highest-count values; an operator who needs a rarer one
-// types it into the filter directly.
+// facetTopN caps the values returned per facet, of the `/events` sidebar
+// and of the Fleet's context facets. The sidebars show the highest-count
+// values; an operator who needs a rarer one types it into the filter
+// directly.
 const facetTopN = 50
+
+// runtimeContextKeys are the keys of sessions.context that are facets:
+// they describe the machine and the checkout a run used, so many runs
+// share a value. The other keys of a context (a process id, a commit, a
+// client's own session id) differ for almost every run, and counting
+// them returns a list as long as the history. Each key has a partial
+// expression index on sessions (sessions_context_<key>_idx).
+var runtimeContextKeys = []string{
+	"os", "arch", "hostname", "user", "git_branch", "git_repo",
+	"orchestration", "python_version", "process_name",
+}
+
+// contextKeyExpr is the text of a runtime-context key of the sessions
+// row aliased s, spelled as the key's index has it.
+func (s *Store) contextKeyExpr(key string) string { return s.d.JSONText("s.context", key) }
 
 // eventFacetExprs is the exhaustive set of SQL value expressions
 // GetEventFacets may GROUP BY, keyed by facet name. These are column
 // names and JSON paths, which cannot be bound as query parameters —
 // interpolating an out-of-list (e.g. request-derived) expression would
-// be SQL injection. Every groupBy / groupBySessionsCol call MUST pass
-// a key of this map; a miss fails the request closed. The expressions
-// over `payload` read the filtered event set `f`; those over `s.`
-// read the joined sessions row.
+// be SQL injection. Every facet of eventFacetDims MUST be a key of this
+// map; a miss fails the request closed. The expressions over `s.` read
+// the run's sessions row; the others read the event.
 func (s *Store) eventFacetExprs() map[string]string {
 	d := s.d
-	return map[string]string{
+	exprs := map[string]string{
 		"event_type":               "event_type",
 		"model":                    "model",
 		"error_type":               d.JSONText("payload", "error", "error_type"),
@@ -161,19 +173,43 @@ func (s *Store) eventFacetExprs() map[string]string {
 		"matched_entry_id":         d.JSONText("payload", "policy_decision", "matched_entry_id"),
 		"agent_id":                 "CAST(s.agent_id AS TEXT)",
 		"framework":                "s.framework",
-		// Runtime-context dimensions sourced from sessions.context.
-		// Each expression is also a partial-index key; the GROUP BY
-		// scan rides those indexes.
-		"os":             d.JSONText("s.context", "os"),
-		"arch":           d.JSONText("s.context", "arch"),
-		"hostname":       d.JSONText("s.context", "hostname"),
-		"user":           d.JSONText("s.context", "user"),
-		"git_branch":     d.JSONText("s.context", "git_branch"),
-		"git_repo":       d.JSONText("s.context", "git_repo"),
-		"orchestration":  d.JSONText("s.context", "orchestration"),
-		"python_version": d.JSONText("s.context", "python_version"),
-		"process_name":   d.JSONText("s.context", "process_name"),
 	}
+	for _, key := range runtimeContextKeys {
+		exprs[key] = s.contextKeyExpr(key)
+	}
+	return exprs
+}
+
+// eventFacetDim is one dimension of EventFacets.
+type eventFacetDim struct {
+	name string // key of eventFacetExprs
+	// ofRun marks a dimension read from the event's run: every event of
+	// a run has the run's value.
+	ofRun bool
+	dest  func(*EventFacets) *[]EventFacetValue
+}
+
+var eventFacetDims = []eventFacetDim{
+	{"event_type", false, func(f *EventFacets) *[]EventFacetValue { return &f.EventType }},
+	{"model", false, func(f *EventFacets) *[]EventFacetValue { return &f.Model }},
+	{"error_type", false, func(f *EventFacets) *[]EventFacetValue { return &f.ErrorType }},
+	{"close_reason", false, func(f *EventFacets) *[]EventFacetValue { return &f.CloseReason }},
+	{"estimated_via", false, func(f *EventFacets) *[]EventFacetValue { return &f.EstimatedVia }},
+	{"matched_entry_id", false, func(f *EventFacets) *[]EventFacetValue { return &f.MatchedEntryID }},
+	{"originating_call_context", false, func(f *EventFacets) *[]EventFacetValue { return &f.OriginatingCallContext }},
+	{"mcp_server", false, func(f *EventFacets) *[]EventFacetValue { return &f.MCPServer }},
+	{"terminal", false, func(f *EventFacets) *[]EventFacetValue { return &f.Terminal }},
+	{"agent_id", true, func(f *EventFacets) *[]EventFacetValue { return &f.AgentID }},
+	{"framework", true, func(f *EventFacets) *[]EventFacetValue { return &f.Framework }},
+	{"os", true, func(f *EventFacets) *[]EventFacetValue { return &f.OS }},
+	{"arch", true, func(f *EventFacets) *[]EventFacetValue { return &f.Arch }},
+	{"hostname", true, func(f *EventFacets) *[]EventFacetValue { return &f.Hostname }},
+	{"user", true, func(f *EventFacets) *[]EventFacetValue { return &f.User }},
+	{"git_branch", true, func(f *EventFacets) *[]EventFacetValue { return &f.GitBranch }},
+	{"git_repo", true, func(f *EventFacets) *[]EventFacetValue { return &f.GitRepo }},
+	{"orchestration", true, func(f *EventFacets) *[]EventFacetValue { return &f.Orchestration }},
+	{"python_version", true, func(f *EventFacets) *[]EventFacetValue { return &f.PythonVersion }},
+	{"process_name", true, func(f *EventFacets) *[]EventFacetValue { return &f.ProcessName }},
 }
 
 // buildEventsWhere assembles the shared WHERE clause + args for both
@@ -267,7 +303,7 @@ func (s *Store) buildEventsWhere(params EventsParams) (conditions []string, args
 			return
 		}
 		expr, ok := facetExprs[key]
-		if !ok || expr != d.JSONText("s.context", key) {
+		if !ok || expr != s.contextKeyExpr(key) {
 			// Defensive — every call site below passes a
 			// hardcoded key that IS in the allowlist. A miss
 			// here means someone added a new context filter
@@ -445,126 +481,90 @@ func (s *Store) GetEvents(ctx context.Context, params EventsParams) (*EventsResp
 
 // GetEventFacets returns per-dimension chip counts for the `/events`
 // facet sidebar, computed over the same filter set GetEvents would
-// apply. Each dimension is one GROUP BY over the filtered event set;
-// agent_id, framework and the context dimensions join `sessions`. All
-// run in one read-only snapshot so the counts are mutually consistent.
+// apply. It is one statement, so every count describes one snapshot.
 func (s *Store) GetEventFacets(ctx context.Context, params EventsParams) (*EventFacets, error) {
 	conditions, args := s.buildEventsWhere(params)
-	where := "WHERE " + strings.Join(conditions, " AND ")
-	// The filtered event set, reused by every dimension query.
-	filtered := fmt.Sprintf("(SELECT * FROM events %s)", where)
-	exprs := s.eventFacetExprs()
-
-	tx, err := s.readTx(ctx)
+	query, err := s.eventFacetsSQL(conditions)
 	if err != nil {
-		return nil, fmt.Errorf("begin tx: %w", err)
+		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	// groupBy runs one facet GROUP BY: the named dimension's
-	// expression evaluated over the filtered event set `f`.
-	groupBy := func(name string) ([]EventFacetValue, error) {
-		valueExpr, ok := exprs[name]
-		if !ok {
-			return nil, fmt.Errorf("facet expression not allowlisted: %q", name)
-		}
-		q := fmt.Sprintf(`
-			SELECT v, COUNT(*) AS c FROM (
-				SELECT %s AS v FROM %s f
-			) d
-			WHERE v IS NOT NULL AND v <> ''
-			GROUP BY v
-			ORDER BY c DESC, v ASC
-			LIMIT %d
-		`, valueExpr, filtered, facetTopN)
-		return scanFacet(ctx, tx, q, args)
-	}
-	// groupBySessionsCol runs a facet GROUP BY over a `sessions`
-	// expression reached by joining the filtered event set on
-	// session_id.
-	groupBySessionsCol := func(name string) ([]EventFacetValue, error) {
-		col, ok := exprs[name]
-		if !ok {
-			return nil, fmt.Errorf("facet expression not allowlisted: %q", name)
-		}
-		// The window's events are counted per run first, and each run
-		// is joined to its sessions row once: every expression here
-		// reads the run only, so a value's count is the sum of its
-		// runs' counts. Joining every event instead extracts the same
-		// context key once per event (300-600 ms per facet over 30 days
-		// of 1,000,000 events on SQLite, measured).
-		q := fmt.Sprintf(`
-			SELECT v, CAST(SUM(n) AS BIGINT) AS c FROM (
-				SELECT %s AS v, f.n AS n
-				FROM (SELECT session_id, COUNT(*) AS n FROM %s ev GROUP BY session_id) f
-				JOIN sessions s ON s.session_id = f.session_id
-			) d
-			WHERE v IS NOT NULL AND v <> ''
-			GROUP BY v
-			ORDER BY c DESC, v ASC
-			LIMIT %d
-		`, col, filtered, facetTopN)
-		return scanFacet(ctx, tx, q, args)
-	}
-
 	facets := &EventFacets{}
-	for _, dim := range []struct {
-		dest *[]EventFacetValue
-		name string
-		run  func(string) ([]EventFacetValue, error)
-	}{
-		{&facets.EventType, "event_type", groupBy},
-		{&facets.Model, "model", groupBy},
-		{&facets.ErrorType, "error_type", groupBy},
-		{&facets.CloseReason, "close_reason", groupBy},
-		{&facets.EstimatedVia, "estimated_via", groupBy},
-		{&facets.MatchedEntryID, "matched_entry_id", groupBy},
-		{&facets.OriginatingCallContext, "originating_call_context", groupBy},
-		{&facets.MCPServer, "mcp_server", groupBy},
-		{&facets.Terminal, "terminal", groupBy},
-		{&facets.AgentID, "agent_id", groupBySessionsCol},
-		{&facets.Framework, "framework", groupBySessionsCol},
-		{&facets.OS, "os", groupBySessionsCol},
-		{&facets.Arch, "arch", groupBySessionsCol},
-		{&facets.Hostname, "hostname", groupBySessionsCol},
-		{&facets.User, "user", groupBySessionsCol},
-		{&facets.GitBranch, "git_branch", groupBySessionsCol},
-		{&facets.GitRepo, "git_repo", groupBySessionsCol},
-		{&facets.Orchestration, "orchestration", groupBySessionsCol},
-		{&facets.PythonVersion, "python_version", groupBySessionsCol},
-		{&facets.ProcessName, "process_name", groupBySessionsCol},
-	} {
-		values, err := dim.run(dim.name)
-		if err != nil {
-			return nil, err
-		}
-		*dim.dest = values
+	dests := make(map[string]*[]EventFacetValue, len(eventFacetDims))
+	for _, dim := range eventFacetDims {
+		dest := dim.dest(facets)
+		*dest = []EventFacetValue{}
+		dests[dim.name] = dest
 	}
 
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit tx: %w", err)
-	}
-	return facets, nil
-}
-
-func scanFacet(
-	ctx context.Context, tx *sql.Tx, query string, args []any,
-) ([]EventFacetValue, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := s.reader().QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("event facet query: %w", err)
+		return nil, fmt.Errorf("event facets query: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := []EventFacetValue{}
 	for rows.Next() {
+		var name string
 		var fv EventFacetValue
-		if err := rows.Scan(&fv.Value, &fv.Count); err != nil {
+		if err := rows.Scan(&name, &fv.Value, &fv.Count); err != nil {
 			return nil, fmt.Errorf("scan event facet: %w", err)
 		}
-		out = append(out, fv)
+		dest, ok := dests[name]
+		if !ok {
+			return nil, fmt.Errorf("event facets: unknown facet %q", name)
+		}
+		*dest = append(*dest, fv)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("event facet rows: %w", err)
 	}
-	return out, nil
+	return facets, nil
+}
+
+// eventFacetsSQL is the statement behind GetEventFacets: (facet, value,
+// count), a facet's values by count descending, then by value. It reads
+// the filtered events once, grouped by run and by the values of the
+// event dimensions; the run dimensions come from joining each run of
+// that result to its sessions row once. A grouped scan per facet
+// instead reads the window and its payloads twenty times (3.1 s over 30
+// days of 1,000,000 events on SQLite).
+func (s *Store) eventFacetsSQL(conditions []string) (string, error) {
+	exprs := s.eventFacetExprs()
+	var ofEvent, ordinals, ofRun, members []string
+	for _, dim := range eventFacetDims {
+		expr, ok := exprs[dim.name]
+		if !ok {
+			return "", fmt.Errorf("facet expression not allowlisted: %q", dim.name)
+		}
+		// The prefix keeps the names off SQL keywords: an unquoted
+		// column reference "user" is the database role on Postgres.
+		col := "f_" + dim.name
+		from := "window_values"
+		if dim.ofRun {
+			from = "run_values"
+			ofRun = append(ofRun, expr+" AS "+col)
+		} else {
+			ofEvent = append(ofEvent, expr+" AS "+col)
+			// 1 is session_id.
+			ordinals = append(ordinals, strconv.Itoa(len(ofEvent)+1))
+		}
+		members = append(members, fmt.Sprintf(`SELECT * FROM (
+			SELECT '%[1]s' AS facet, %[2]s AS v, CAST(SUM(n) AS BIGINT) AS c
+			FROM %[3]s WHERE %[2]s IS NOT NULL AND %[2]s <> ''
+			GROUP BY %[2]s ORDER BY c DESC, v ASC LIMIT %[4]d
+		) x_%[1]s`, dim.name, col, from, facetTopN))
+	}
+	return `
+		WITH window_values AS MATERIALIZED (
+			SELECT session_id, ` + strings.Join(ofEvent, ", ") + `, COUNT(*) AS n
+			FROM events WHERE ` + strings.Join(conditions, " AND ") + `
+			GROUP BY 1, ` + strings.Join(ordinals, ", ") + `
+		),
+		runs AS MATERIALIZED (
+			SELECT session_id, SUM(n) AS n FROM window_values GROUP BY session_id
+		),
+		run_values AS MATERIALIZED (
+			SELECT runs.n AS n, ` + strings.Join(ofRun, ", ") + `
+			FROM runs JOIN sessions s ON s.session_id = runs.session_id
+		)
+		` + strings.Join(members, "\n\t\tUNION ALL\n\t\t") + `
+		ORDER BY facet, c DESC, v ASC`, nil
 }

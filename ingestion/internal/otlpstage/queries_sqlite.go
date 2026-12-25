@@ -65,6 +65,11 @@ func sqliteQueries(d storage.Dialect) queries {
 			      SELECT token_key, trace_id, span_id, kind FROM otlp_span_content
 			      WHERE staged_at < $1
 			      LIMIT $2)`,
+		sweepAllContent: `
+			DELETE FROM otlp_span_content
+			WHERE (token_key, trace_id, span_id, kind) IN (
+			      SELECT token_key, trace_id, span_id, kind FROM otlp_span_content
+			      LIMIT $1)`,
 		keyArgs:       sqliteKeyArgs,
 		insertFacts:   sqliteInsertFacts,
 		insertContent: sqliteInsertContent,

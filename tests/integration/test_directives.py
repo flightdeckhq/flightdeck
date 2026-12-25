@@ -164,10 +164,12 @@ def _delete_custom_directive_by_fingerprint(fingerprint: str) -> None:
     )
 
 
-def _start_session(flavor: str) -> str:
-    """Create a new active session by POSTing session_start. Returns sid."""
+def _start_session(flavor: str, parent: str | None = None) -> str:
+    """Create a new active session, a sub-agent of ``parent`` when one is
+    given, by POSTing session_start. Returns sid."""
     sid = str(uuid.uuid4())
-    post_event(make_event(sid, flavor, "session_start"))
+    link = {"parent_session_id": parent, "agent_role": "helper"} if parent else {}
+    post_event(make_event(sid, flavor, "session_start", **link))
     wait_until(
         lambda: session_exists_in_fleet(sid),
         timeout=10,
@@ -302,6 +304,72 @@ def test_custom_directive_flavor_fanout() -> None:
         )
     finally:
         _delete_custom_directive_by_fingerprint(fp)
+
+
+def test_custom_directive_by_flavor_skips_sub_agents() -> None:
+    """action=custom with a flavor reaches the root alone, and answers 404
+    when only a sub-agent is live; shutdown_flavor still stops sub-agents."""
+    flavor = f"test-dir-subagent-{uuid.uuid4().hex[:6]}"
+    fp = _unique_fingerprint()
+    root = _start_session(flavor)
+    child = _start_session(flavor, parent=root)
+    code, _ = _register_directive(flavor, fp, name="test_action")
+    assert code == 200
+    custom = {
+        "action": "custom",
+        "directive_name": "test_action",
+        "fingerprint": fp,
+        "flavor": flavor,
+    }
+
+    def actions(sid: str) -> list[str]:
+        return [r["action"] for r in _query_directives_for_session(sid)]
+
+    try:
+        code, body = _post_directive_action(custom)
+        assert code == 201, f"create flavor directive returned {code}: {body}"
+        assert (actions(root), actions(child)) == (["custom"], [])
+
+        post_event(make_event(root, flavor, "session_end"))
+        wait_until(
+            lambda: get_session(root)["session"]["state"] == "closed",
+            timeout=10,
+            msg=f"session {root} did not close",
+        )
+        code, body = _post_directive_action(custom)
+        assert code == 404, f"expected 404, got {code}: {body}"
+        assert actions(child) == []
+
+        code, body = _post_directive_action(
+            {"action": "shutdown_flavor", "flavor": flavor}
+        )
+        assert code == 201, f"flavor stop returned {code}: {body}"
+        assert actions(child) == ["shutdown"]
+    finally:
+        _delete_custom_directive_by_fingerprint(fp)
+
+
+def test_pending_stop_marks_only_the_session_it_is_for() -> None:
+    """has_pending_directive follows delivery: two runs of a flavor each get
+    their own row from shutdown_flavor, and collecting one run's stop
+    clears that run's flag and not the other's."""
+    flavor = f"test-dir-pending-{uuid.uuid4().hex[:6]}"
+    first, second = _start_session(flavor), _start_session(flavor)
+
+    def pending() -> tuple[bool, bool]:
+        return tuple(
+            get_session(sid)["session"]["has_pending_directive"]
+            for sid in (first, second)
+        )
+
+    assert pending() == (False, False)
+    code, body = _post_directive_action({"action": "shutdown_flavor", "flavor": flavor})
+    assert code == 201, f"flavor stop returned {code}: {body}"
+    assert pending() == (True, True)
+
+    envelope = post_event(make_event(first, flavor, "post_call", tokens_total=10))
+    assert envelope["directive"]["action"] == "shutdown"
+    assert pending() == (False, True)
 
 
 def test_custom_directive_unknown_fingerprint() -> None:

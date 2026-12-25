@@ -91,6 +91,17 @@ export function assertIngestionContract(p) {
       assert.match(p.parent_session_id, UUID_RE, "parent_session_id must be a canonical UUID");
     }
   }
+  if (p.directive_session_ids != null) {
+    assert.ok(Array.isArray(p.directive_session_ids), "directive_session_ids must be a list");
+    assert.ok(p.directive_session_ids.length <= 16, "directive_session_ids exceeds 16 entries");
+    for (const id of p.directive_session_ids) {
+      assert.match(id, UUID_RE, "directive_session_ids must hold canonical UUIDs");
+    }
+  }
+  if (p.turn_id != null) {
+    assert.equal(typeof p.turn_id, "string", "turn_id must be a string");
+    assert.match(p.turn_id, /^[!-~]{1,128}$/, "turn_id must be 1 to 128 printable ASCII characters without spaces");
+  }
   if (p.agent_role != null) {
     assert.equal(typeof p.agent_role, "string", "agent_role must be a string");
     assert.ok(p.agent_role.length <= 256, "agent_role exceeds 256 characters");

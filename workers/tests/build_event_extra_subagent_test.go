@@ -2,6 +2,7 @@ package tests
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/flightdeckhq/flightdeck/workers/internal/consumer"
@@ -250,5 +251,29 @@ func TestBuildEventExtra_PreservesBodyShape(t *testing.T) {
 				t.Errorf("body round-trip: want %s, got %s", wantJSON, gotJSON)
 			}
 		})
+	}
+}
+
+// directive_session_ids is for ingestion's directive lookup only. The
+// worker decodes an event that carries it, and what it stores is what it
+// stores without it.
+func TestBuildEventExtra_DirectiveSessionIDsAreNotStored(t *testing.T) {
+	const event = `{"session_id":"child-uuid","event_type":"post_call","parent_session_id":"parent-uuid","agent_role":"Researcher"%s}`
+	extra := func(field string) string {
+		var e consumer.EventPayload
+		if err := json.Unmarshal(fmt.Appendf(nil, event, field), &e); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if field != "" && len(e.DirectiveSessionIDs) != 1 {
+			t.Fatalf("DirectiveSessionIDs = %v, want the one listed", e.DirectiveSessionIDs)
+		}
+		out, err := processor.BuildEventExtra(e)
+		if err != nil {
+			t.Fatalf("BuildEventExtra: %v", err)
+		}
+		return string(out)
+	}
+	if with, without := extra(`,"directive_session_ids":["root-uuid"]`), extra(""); with != without {
+		t.Errorf("stored payload\n%s\nwant, as without the field,\n%s", with, without)
 	}
 }

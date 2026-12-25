@@ -127,6 +127,35 @@ func TestBuildEventExtra_ToolUseID_ProjectsWhenPresent(t *testing.T) {
 	}
 }
 
+// turn_id is projected on any event type, decoded from the wire name, and
+// the key is absent when the client sent none or null.
+func TestBuildEventExtra_TurnID(t *testing.T) {
+	const turn = "0c1e6b52-7f0b-4c1e-9a55-3f1f0d2b9e77"
+	for _, eventType := range []string{
+		"pre_call", "post_call", "embeddings", "llm_error", "tool_call",
+		"mcp_tool_call", "policy_warn", "session_signal", "session_start",
+	} {
+		for name, tc := range map[string]struct {
+			field string
+			want  any
+		}{
+			"sent":     {`,"turn_id":"` + turn + `"`, turn},
+			"not sent": {``, nil},
+			"null":     {`,"turn_id":null`, nil},
+		} {
+			var e consumer.EventPayload
+			wire := `{"session_id":"x","event_type":"` + eventType + `","stop_reason":"tool_use"` + tc.field + `}`
+			if err := json.Unmarshal([]byte(wire), &e); err != nil {
+				t.Fatalf("decode %s: %v", wire, err)
+			}
+			got, present := buildExtra(t, e)["turn_id"]
+			if got != tc.want || present != (tc.want != nil) {
+				t.Errorf("%s, %s: turn_id = %v (present %v), want %v", eventType, name, got, present, tc.want)
+			}
+		}
+	}
+}
+
 func TestBuildEventExtra_MCPServer_ReattachedAsOneDocument(t *testing.T) {
 	e := consumer.EventPayload{
 		SessionID:  "x",

@@ -136,8 +136,8 @@ type directiveAdapter struct {
 	store *directive.Store
 }
 
-func (a *directiveAdapter) LookupPending(ctx context.Context, sessionID string) (*handlers.DirectiveResponse, error) {
-	d, err := a.store.LookupPending(ctx, sessionID)
+func (a *directiveAdapter) LookupPending(ctx context.Context, sessionIDs []string) (*handlers.DirectiveResponse, error) {
+	d, err := a.store.LookupPending(ctx, sessionIDs)
 	if err != nil || d == nil {
 		return nil, err
 	}
@@ -147,6 +147,7 @@ func (a *directiveAdapter) LookupPending(ctx context.Context, sessionID string) 
 	// to the registered handler.
 	return &handlers.DirectiveResponse{
 		ID:            d.ID,
+		SessionID:     d.SessionID,
 		Action:        d.Action,
 		Reason:        d.Reason,
 		DegradeTo:     d.DegradeTo,

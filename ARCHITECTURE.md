@@ -3926,7 +3926,9 @@ in it is escaped as RFC 6901 says (`~1`, `~0`).
 dashboard can distinguish sub-agent spawns from regular tool calls.
 Consumed alongside `parent_session_id` by the dashboard's
 swimlane connectors and the SessionDrawer Sub-agents tab to render
-the parent's spawn event as the anchor for child rows.
+the parent's spawn event as the anchor for child rows. The call belongs
+to the session that made it, so its `parent_session_id` is that
+session's own parent: null when the main session made the call.
 
 ### Tool output
 
@@ -4857,6 +4859,8 @@ fields. Sub-agent sessions additionally carry
   "content": null,
   "parent_session_id": null,
   "agent_role": null,
+  "turn_id": "0c1e6b52-7f0b-4c1e-9a55-3f1f0d2b9e77",
+  "originating_event_id": null,
   "timestamp": "2026-04-07T10:00:00Z"
 }
 ```
@@ -4874,6 +4878,17 @@ cap, and a body that leaves the event over the 768 KiB body limit is
 cut to fit (see Content Capture). When `capture_prompts=false` both
 fields are absent and
 `has_content=false`.
+
+Any event may also carry `directive_session_ids`: a list of at most 16
+session ids besides the event's own whose pending directive this client
+will act on. A client that runs sub-agents in one process sends a
+sub-agent's ancestors, so a directive for the run reaches it on whichever
+session's event it sends next; a client whose chain is deeper sends the
+root and the nearest 15. The sensor and the Claude Code plugin do not send
+it. Only ingestion's directive lookup reads the field (see Response
+envelope). It is a field of the worker's event structure so that a case
+variant of its name is refused like any other, and the worker stores it
+nowhere.
 
 Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
@@ -4957,6 +4972,42 @@ feeds is described under Cost estimation.
 `provider_metadata.request_id` (see `post_call`) completes the set. The worker copies each payload field
 above into `events.payload` under the same key.
 
+#### Turn and call links
+
+Two optional fields say where an event sits in its run. Both are
+identifiers, never content, and are sent whatever the capture setting;
+the worker stores each in `events.payload` under its own name, and every
+endpoint that returns events returns them there.
+
+`turn_id` names the turn: everything one user prompt, or one top-level run
+of an agent framework, caused. It is an opaque string of 1 to 128
+printable ASCII characters without spaces, unique within a run. A
+sub-agent's events carry it under the same value as its parent's, so the
+value ties the two runs together; a sub-agent that is resumed or woken by
+a later prompt carries that prompt's turn from then on. An event sent late
+carries the turn it happened in, not the one it was sent in.
+
+| Carries the turn | Belongs to no turn, so carries none |
+|---|---|
+| `pre_call`, `post_call`, `embeddings`, `llm_error`, `tool_call`, `mcp_tool_*`, `mcp_resource_*`, `mcp_prompt_*`, `policy_*`, `mcp_policy_user_remembered`, `session_signal`, and the `session_start` of a sub-agent | the `session_start` of a root run, `session_end`, `directive_result`, `mcp_server_attached`, `mcp_server_name_changed` |
+
+The client keeps this table. Ingestion checks the form of the value alone,
+on every event type, and the form also keeps text out of the field. The
+sensor, the Claude Code plugin and the OTLP receiver do not send
+`turn_id`. An event sent without one is stored without the key, and no
+migration fills it in on stored rows. There is no column or index for it:
+a run's events are read whole through `events_session_idx`.
+
+`originating_event_id` names the event this one follows from. Besides the
+events listed under Event Types > `originating_event_id` chain, a client
+may send it on:
+
+| On | It names |
+|---|---|
+| a `tool_call` or `mcp_tool_call` | the `post_call` whose response asked for the tool |
+| a sub-agent's `session_start` | the event in the parent's run that started it: the tool call, else the model call |
+| a `post_call` of a sub-agent reported inside its parent's session | the `tool_call` it ran inside |
+
 ### Validation rules
 
 The ingestion handler rejects events with 400 when:
@@ -4966,6 +5017,11 @@ The ingestion handler rejects events with 400 when:
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
 - `session_id` does not match the UUID regex.
+- `parent_session_id` is not a UUID.
+- `directive_session_ids` is not a list, holds more than 16 entries, or
+  holds one that is not a UUID.
+- `turn_id` is not a string of 1 to 128 printable ASCII characters
+  without spaces.
 - `occurred_at` is more than 48h in the past (`maxClockSkewPast`) OR
   more than 5m in the future (`maxClockSkewFuture`). The 48h past
   bound accommodates retry-after-long-outage windows.
@@ -4994,8 +5050,17 @@ The ingestion handler rejects events with 400 when:
   `partial_tokens_input` or `partial_tokens_output` is not an integer
   from 0 to 2^53.
 
-A JSON null counts as absent for each of these. A stream outcome, abort
-reason or error type outside its vocabulary is not rejected:
+A JSON null counts as absent for each of these.
+
+A `parent_session_id` equal to the event's own `session_id` (ignoring
+case) also counts as absent: a session is not its own parent, and the
+worker would meet a loop in the tree. `POST /v1/events` publishes the
+event with the field set to null rather than refusing it, because the
+Claude Code plugin up to 0.11 names the session itself on the `tool_call`
+of a tool called `Task`, and it does not resend an event that got a 400.
+
+A stream outcome, abort reason or error type outside its vocabulary is
+not rejected:
 `streaming.final_outcome` (`completed`, `aborted`), `streaming.abort_reason`
 and an `llm_error`'s `error.abort_reason` (`client_aborted`,
 `error_before_stream`, `error_mid_stream`, `timeout`) and `error.error_type`
@@ -5089,24 +5154,51 @@ listener, and logs it.
 ### Response envelope
 
 ```json
-{ "status": "ok", "directive": null, "attached": false }
+{ "status": "ok", "directive": null, "attached": false, "features": ["child_directives"] }
 ```
 
 ```json
 {
   "status": "ok",
   "directive": {
+    "id": "uuid",
+    "session_id": "uuid",
     "action": "shutdown",
     "reason": "kill_switch_activated",
     "grace_period_ms": 5000
   },
-  "attached": false
+  "attached": false,
+  "features": ["child_directives"]
 }
 ```
 
 Directives are delivered in the HTTP response envelope of the sensor's next
 `POST /v1/events` call. Delivery latency equals the time between LLM calls.
 Idle agents do not receive directives until they make their next LLM call.
+
+`directive.session_id` is the session the directive was addressed to, in
+the spelling the request used. For a directive addressed to a flavor and
+to no session it is the event's own session. It differs from the event's
+`session_id` only when the event asked for other sessions' directives
+with `directive_session_ids`: the response then carries the oldest
+directive pending for the event's session, its flavor or any listed
+session. Age alone decides, so an older directive for an ancestor comes
+before one for the event's own session, which the next event gets.
+When it hands out another session's directive, ingestion logs both ids
+and the directive's id at info level, so an operator can see which
+session's event took a Stop.
+
+An event that names only a `parent_session_id` never receives its parent's
+directive. A directive is delivered once, and a client that does not ask
+for its ancestors' directives may discard the response to a sub-agent's
+event, as the sensor does for a child's start and end; handing it the
+parent's Stop there would lose the Stop.
+
+`features` lists what this server does that a client must not assume of
+every server, and is on every 200 response of `POST /v1/events`. Its one
+value, `child_directives`, says the server honours
+`directive_session_ids`. A client that finds the value or the list
+missing is talking to a server that ignores the field.
 
 The `attached` boolean is `true` exclusively on `session_start` responses
 whose `session_id` matches a pre-existing `sessions` row in any state.
@@ -5259,7 +5351,9 @@ a `session_end` closes an open one.
 ### Heartbeat and health
 
 `POST /v1/heartbeat` advances `last_seen_at` without an event payload
-and returns the session's pending directive, as an event POST does. The
+and returns the session's pending directive, as an event POST does, with
+the `session_id` it was addressed to. It takes no
+`directive_session_ids` and returns no `features`. The
 Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
 signal at the cadence it produces them).
@@ -7579,7 +7673,8 @@ verbatim ones (see Cost estimation).
 
 `payload` JSONB carries event-type-specific extras: streaming sub-object on
 `post_call`, the token and cost fields that are not columns (see
-`POST /v1/events`), error taxonomy fields on `llm_error`, `directive_name` /
+`POST /v1/events`), `turn_id` and `originating_event_id` (see Turn and
+call links), error taxonomy fields on `llm_error`, `directive_name` /
 `fingerprint` / `parameters` on `directive`, `tool_use_id` /
 `duration_ms` / `error` (and `mcp_server` on MCP calls) on the Claude
 Code plugin's tool events, `end_reason` on a plugin `session_end`, etc.
@@ -7831,13 +7926,17 @@ CREATE INDEX directives_session_pending_idx ON directives (session_id) WHERE del
 CREATE INDEX directives_flavor_pending_idx ON directives (flavor) WHERE delivered_at IS NULL;
 ```
 
-`LookupPending(sessionID)` does an atomic UPDATE...RETURNING that combines
-lookup and mark-delivered in a single operation: the oldest pending
-directive addressed to the session, or addressed to its flavor with no
-session, is returned and stamped `delivered_at = NOW` so it is not
-re-delivered on subsequent POSTs. A row for another session of the same
-flavor is never returned, so a stop for one session cannot reach
-another (a `shutdown_flavor` fans out into one row per session).
+`LookupPending(sessionIDs)` does an atomic UPDATE...RETURNING that combines
+lookup and mark-delivered in a single operation. The first id is the
+event's own session; the others are the ones it listed in
+`directive_session_ids`. The oldest pending directive addressed to any of
+them, or addressed to the first one's flavor with no session, is returned
+with the session it was addressed to and stamped `delivered_at = NOW` so
+it is not re-delivered on subsequent POSTs. A row for any other session of
+the same flavor is never returned, so a stop for one session cannot reach
+another (a `shutdown_flavor` fans out into one row per session). It is one
+statement whatever the number of ids, because on SQLite each UPDATE takes
+the write lock.
 
 A request with `agent_id` fans out the same way, in the API, to each
 live (active or idle) session of the agent that can act on the
@@ -7855,10 +7954,21 @@ from another origin can read it.
 
 A `custom` request names its targets one of three ways: `session_id`
 for one session (a `flavor` beside it only narrows the fingerprint
-check), `flavor` for every live session of the flavor, or `agent_id`
-for the agent's runs as above, which a `flavor` narrows to the runs of
-that flavor. A request that reaches no session answers 404, and a
-fingerprint no flavor registered (or not the given one) answers 422.
+check), `flavor` for every live session of the flavor that is not a
+sub-agent, or `agent_id` for the agent's runs as above, which a `flavor`
+narrows to the runs of that flavor. By flavor a sub-agent (a session with
+a `parent_session_id`) is left out because it runs in its parent's
+process, so reaching both would run the handler there once per live
+sub-agent; name its `session_id` to address one. A `shutdown_flavor`
+stops sub-agents too. A request that reaches no session answers 404, and
+a fingerprint no flavor registered (or not the given one) answers 422.
+
+`has_pending_directive` on `GET /v1/sessions/:id` says that an undelivered
+stop will reach the session: one addressed to it, or one addressed to its
+flavor with no session. It is the rule ingestion delivers by for a
+session's own event, so a stop pending for another session of the flavor
+(a flavor stop stores the flavor on each session's row, as a budget stop
+does) does not mark this one.
 
 ### `custom_directives`
 
@@ -7979,7 +8089,7 @@ authoritative parameter-level reference.
 |---|---|---|
 | `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
 | `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
-| `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has) + chronological events (always an array, empty until the first event row lands) + attachments array |
+| `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
 | `GET` | `/v1/events` | Bulk events query: `from` (required), `to` (omitted, no upper bound on `occurred_at`, the client's timestamp, which ingestion accepts up to five minutes ahead of its clock), `flavor`, `event_type`, `session_id`, `agent_id`, `model`, payload-JSONB facet filters (`error_type`, `close_reason`, `estimated_via`, `matched_entry_id`, `originating_call_context`, `mcp_server`, `terminal`), `framework` (`agent_id` + `framework` resolve via a `sessions` subquery), session-context facet filters (`os`, `arch`, `host`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — resolved via the sessions JOIN against partial expression indexes on `sessions((context->>'<key>'))` from migration 000024), `q` (free-text ILIKE search across event_type / model / session_id / agent_name / framework), `before` + optional `before_id` (keyset cursor on `occurred_at`, then `id`) + `order` (`asc`/`desc`) for newest-first drawer pagination, `facets=true` to return per-dimension chip counts over the filtered set instead of the event list, `limit` (default 500, max 2000), `offset` (max 100000) |
@@ -7990,7 +8100,7 @@ authoritative parameter-level reference.
 | `PUT` | `/v1/policies/:id` | Update a policy; the same validation as `POST`, except that an unchanged `degrade_to` is not re-checked |
 | `DELETE` | `/v1/policies/:id` | Delete a policy |
 | `GET` | `/v1/pricing/models` | The models a policy may degrade to: `model_pricing` rows priced on the provider's own API (the sensor passes `degrade_to` to the SDK as the model id, so a cloud-platform-only id would fail), with an output price (embedding models have none), that are not an operator alias from `pricing.yaml` or an `ft:<base>` fine-tune price key (a callable fine-tune id adds an org and suffix), and whose `deprecated_on` date (from the catalogue or a `pricing.yaml` override) has not passed; `[{model_id, provider}]` ordered by provider then model id |
-| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor, or an agent's runs); `X-Directive-Count` carries how many rows were created |
+| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); `X-Directive-Count` carries how many rows were created |
 | `GET` | `/v1/directives/custom` | List registered custom directives; optional `flavor` filter |
 | `DELETE` | `/v1/directives/custom` | Delete custom directives by name prefix (`name_prefix` query param). Registered only when `ENVIRONMENT=dev`; the route does not exist otherwise |
 | `POST` | `/v1/directives/sync` | Sensor uploads its registered fingerprints; returns unknowns |
@@ -10977,7 +11087,7 @@ failures are swallowed.
 `Select` + search input. Renders one card per known custom directive
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
-flavor or one run picked by id.
+flavor that is not a sub-agent, or one run picked by id.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -12020,6 +12130,10 @@ holds that turn), and `tool_call` and `mcp_tool_call` (from the
 id, so the worker generates one, and it stamps no
 `originating_event_id`.
 
+The field may name an event of another run: a sub-agent's `session_start`
+can name the event of its parent's run that started it (see `POST
+/v1/events` > Turn and call links).
+
 ### `policy_warn`
 
 Emitted when token-budget enforcement crosses the warn threshold.
@@ -12548,7 +12662,7 @@ string, a list of content blocks, or null (see Database >
 
 | Action | Source | Sensor behaviour |
 |---|---|---|
-| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Raises `DirectiveError` after `grace_period_ms`; triggers `session.teardown` |
+| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
 | `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to`; subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
@@ -12576,9 +12690,11 @@ state. See "Event Types → policy_block".
 ### Delivery
 
 Directives are delivered in the HTTP response envelope of the sensor's
-next `POST /v1/events` call. `LookupPending(sessionID)` does an atomic
+next `POST /v1/events` call. `LookupPending(sessionIDs)` does an atomic
 UPDATE...RETURNING that combines lookup and mark-delivered in a single
-operation — directives are delivered exactly once.
+operation — directives are delivered exactly once. The response names the
+session a directive is for, and an event can ask for the directives of
+other sessions as well as its own (see Ingestion API > Response envelope).
 
 ### Sensor acknowledgement
 
@@ -15746,7 +15862,9 @@ CONTRIBUTING.md has the commands. The suite covers:
   `GET /v1/events` (offset, both directions, and the `before` /
   `before_id` keyset) without a gap or a repeat
 - `test_enforcement.py` — WARN, DEGRADE, BLOCK threshold crossings
-- `test_killswitch.py` — single-agent + flavor-wide directive delivery
+- `test_killswitch.py` — single-agent + flavor-wide directive delivery, a
+  root's directive through a sub-agent's event, and the recorded requests
+  of the 0.11 sensor and plugin
 - `test_prompt_capture.py` — `event_content` round-trip
 - `test_analytics.py` — analytics GROUP BY queries
 - `test_event_shapes.py` — embeddings, llm_error, streaming,

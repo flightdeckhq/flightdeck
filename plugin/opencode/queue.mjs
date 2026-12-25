@@ -40,6 +40,8 @@ export class Queue {
   #entries = [];
   #bytes = 0;
   // Per session id: { target, open, captures }, see started() and #compose().
+  // Kept after the session_end: every close of a folder ends its sessions, and
+  // one that runs again still has the posture of its first start.
   #sessions = new Map();
   // The target of the settings the entries were last checked against.
   #target;
@@ -205,10 +207,8 @@ export class Queue {
       this.#waits.delete(sessionId);
       const session = this.#sessions.get(sessionId);
       // Not when the server changed meanwhile: the answer was the old one's.
-      if (session && session.target === entry.target) {
-        if (event.event_type === "session_start") session.captures = body.capture_prompts;
-        // Nothing more to know of an ended session, unless it runs again.
-        if (event.event_type === "session_end" && !session.open) this.#sessions.delete(sessionId);
+      if (event.event_type === "session_start" && session?.target === entry.target) {
+        session.captures = body.capture_prompts;
       }
     } else if (still && !refusedForGood(sent, event.timestamp, Date.now())) {
       const failures = (this.#waits.get(sessionId)?.failures ?? 0) + 1;

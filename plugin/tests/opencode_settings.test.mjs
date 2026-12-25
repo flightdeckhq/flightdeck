@@ -203,6 +203,32 @@ describe("a change while OpenCode runs", () => {
     assert.deepEqual([start.capture_prompts, call2.content.text], [true, "secret words"]);
   });
 
+  for (const began of [false, true]) {
+    it(`capture turned ${began ? "off and on" : "on"} after the session_end: resumed, the session is as it began`, async (t) => {
+      const box = opencodeHome(t);
+      box.save({ server: url(first), capture_prompts: began });
+      const settings = new Settings(box.files.settings, {});
+      const queue = new Queue(settings);
+      const s = `s${(count += 1)}`;
+      const push = async (...types) => {
+        await settings.current();
+        for (const type of types) queue.push({ event: eventOf(s, type), content: type === "post_call" ? { content: { text: "secret words" } } : null });
+        await until(() => queue.size === 0, `${types} accepted`);
+      };
+      await push("session_start", "session_end");
+      assert.equal(queue.started(s), false);
+      box.save({ server: url(first), capture_prompts: !began });
+      await push("session_start", "post_call", "session_end");
+      box.save({ server: url(first) });
+      await push("session_start", "post_call");
+      const got = first.accepted().filter((b) => b.session_id === s);
+      assert.deepEqual(got.filter((b) => b.event_type === "session_start").map((b) => b.capture_prompts), [began, began, began]);
+      // Never what the session began without, and nothing while capture is off.
+      const calls = got.filter((b) => b.event_type === "post_call").map((b) => b.content?.text);
+      assert.deepEqual(calls, [undefined, began ? "secret words" : undefined]);
+    });
+  }
+
   it("a session whose start was never pushed gets no content", async (t) => {
     const { queue, s, release } = await waiting(t);
     queue.push({ event: eventOf(`${s}-x`, "post_call"), content: { content: { text: "secret words" } } });

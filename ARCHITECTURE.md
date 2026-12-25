@@ -4627,7 +4627,7 @@ asks for the current settings:
 | Change | Effect in a running OpenCode |
 |---|---|
 | capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again |
-| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture |
+| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, also when it has ended and is started again, as the server keeps a session's first posture |
 | another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
 | enforcement turned on or off | the next decision follows it; waiting events are sent |
 | the file is gone | the plugin is quiet: waiting events are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |

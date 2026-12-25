@@ -242,6 +242,19 @@ func TestEmbeddedCatalogue_KeepsRetiredModels(t *testing.T) {
 	}
 }
 
+// Fast mode was withdrawn for claude-opus-4-8, not repriced: the calls
+// stored from before were billed at twice the standard rate.
+func TestEmbeddedCatalogue_KeepsAWithdrawnFastMultiplier(t *testing.T) {
+	rows, err := catalogueRows()
+	if err != nil {
+		t.Fatalf("embedded catalogue: %v", err)
+	}
+	row, ok := rowsByKey(t, rows)[rowKey{"claude-opus-4-8", platformDirect}]
+	if !ok || row.FastMultiplier == nil || !approx(*row.FastMultiplier, 2) {
+		t.Errorf("claude-opus-4-8 = %+v (found %v), want a fast multiplier of 2", row, ok)
+	}
+}
+
 func TestParseCatalogue_ACurrentKeyBeatsARetiredOne(t *testing.T) {
 	rows, err := parseCatalogue([]byte(`{"models": {
 	 "azure/gpt-x": {"litellm_provider": "azure", "mode": "chat", "retired": true,

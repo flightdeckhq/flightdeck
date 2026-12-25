@@ -245,7 +245,9 @@ All notable changes to Flightdeck are documented here.
   gpt-5-mini or gemini-2.5-flash, is no longer accepted as a new
   `degrade_to`. A refresh now keeps the models litellm has stopped
   listing, so sessions recorded on a retired model keep their cost, and
-  refreshing the list is a required step of every release.
+  the fast-mode premium of a model that no longer offers fast mode, such
+  as claude-opus-4-8, so its recorded fast-mode calls keep theirs.
+  Refreshing the list is a required step of every release.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

@@ -218,7 +218,7 @@ func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
 	//
 	// With content off all three drop it: the receiver takes no
 	// declaration, the assembler publishes no content staged before the
-	// restart, and the store's content sweep deletes it at any age.
+	// restart, and the store's content sweep deletes all of it.
 	otlpContent := config.OTLPContentDeclared
 	var routerOpts []handlers.RouterOption
 	var storeOpts []otlpstage.Option
@@ -226,7 +226,7 @@ func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
 	if cfg.OTLPContentOff {
 		otlpContent = config.OTLPContentOff
 		routerOpts = append(routerOpts, handlers.WithContentOff())
-		storeOpts = append(storeOpts, otlpstage.WithContentBackstop(0))
+		storeOpts = append(storeOpts, otlpstage.WithContentOff())
 		assemblerOpts = append(assemblerOpts, assembler.WithContentOff())
 	}
 	slog.Info("otlp content capture", "setting", otlpContent)

@@ -5807,9 +5807,9 @@ Content that was staged before the setting changed is not stored either.
 With `off` the assembler takes every trace as one without capture,
 whatever posture its row has, so its sessions say `capture_prompts=false`
 and its events, whose ids do not change, carry no content, sub-agent
-message or error text. The content sweep deletes staged content of any
-age instead of waiting a day, once when the assembler starts and then
-every minute (GenAI dialect, below).
+message or error text. The content sweep deletes all staged content,
+whatever its timestamp, instead of waiting a day, once when the
+assembler starts and then every minute (GenAI dialect, below).
 
 Nor is content that was published to the message bus before the restart,
 which can wait there for days while no worker runs. With `off` the
@@ -6283,8 +6283,9 @@ assembly and 24 hours after any other, so late ancestry can still be
 used while its session can still be re-attached; a sweep every 10
 minutes deletes expired traces, and one every minute deletes staged
 content more than 24 hours and 30 seconds after it was staged. On a
-server that keeps no OTLP content the second sweep deletes staged content
-of any age and also runs when the assembler starts. A record that
+server that keeps no OTLP content the second sweep deletes all staged
+content, reading no timestamp, and also runs when the assembler starts.
+A record that
 arrives after its trace's rows were deleted starts a new trace row with
 no ancestry: it is assembled as a trace whose root never arrived, its
 calls going to the unattributed session, and a record already assembled
@@ -6481,7 +6482,8 @@ Captured content is the one content Flightdeck writes outside
 `otlp_span_content` while its trace is assembled, is written only when
 the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
-seconds (at any age when the server keeps no OTLP content). With capture
+seconds (all of it at every sweep when the server keeps no OTLP
+content). With capture
 off nothing is staged, and no content reaches any table. Assembled
 content lands in `event_content` like any other, stored as the framework
 sent it, never converted to a provider's format, with
@@ -8140,8 +8142,10 @@ in. The partial indexes keep the due-trace claim and the retention sweep
 on the rows they need: `pending` traces by `resolve_at`, finished ones
 by `assembled_at`; `otlp_span_content_staged_idx` serves the content
 backstop sweep, which deletes rows whose `staged_at` is more than 24
-hours and 30 seconds old, or every row staged before the sweep when
-ingestion runs with `FLIGHTDECK_OTLP_CONTENT=off`. Deleting a trace row
+hours and 30 seconds old. When ingestion runs with
+`FLIGHTDECK_OTLP_CONTENT=off` the sweep deletes every row and compares no
+timestamp: a row staged in the same clock tick as the sweep, or by a
+process whose clock is ahead, goes too. Deleting a trace row
 removes its records and their content by cascade.
 
 ### `model_pricing` (prices for estimated cost, written by the API)

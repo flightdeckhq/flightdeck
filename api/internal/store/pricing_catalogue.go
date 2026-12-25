@@ -131,6 +131,14 @@ func (e catalogueEntry) text(field string) string {
 	return v
 }
 
+func (e catalogueEntry) flag(field string) bool {
+	var v bool
+	if raw, ok := e[field]; ok {
+		_ = json.Unmarshal(raw, &v)
+	}
+	return v
+}
+
 func ptr[T any](v T) *T { return &v }
 
 // catalogueRows maps the embedded catalogue onto model_pricing rows.
@@ -151,11 +159,14 @@ var regionSegments = map[string]bool{
 // Key ranks, lowest preferred: a key that names no region carries the
 // standard price; a global one is next; a regional one (data-zone or
 // region pricing, often at a premium) is used only when nothing else
-// prices the model.
+// prices the model. rankRetired is added to the rank of an entry the
+// refresh carried over after litellm dropped it, so any current key
+// wins over it.
 const (
 	rankStandard = iota
 	rankGlobal
 	rankRegional
+	rankRetired
 )
 
 // keyRank classifies a raw catalogue key by the region it names, from
@@ -184,7 +195,7 @@ func keyRank(key string) int {
 // per canonical model id and platform family. Several litellm keys can
 // canonicalise to the same row (a Bedrock model and its regional
 // inference profiles, an Azure model and its eu / us data-zone keys);
-// the best-ranked key wins (see keyRank), then the alphabetically first,
+// the best-ranked key wins (see keyRank and rankRetired), then the alphabetically first,
 // so the result does not depend on map order.
 func parseCatalogue(doc []byte) ([]PriceRow, error) {
 	var file catalogueFile
@@ -218,6 +229,9 @@ func parseCatalogue(doc []byte) ([]PriceRow, error) {
 		}
 		k := rowKey{row.ModelID, row.Platform}
 		rank := keyRank(key)
+		if entry.flag("retired") {
+			rank += rankRetired
+		}
 		if prev, seen := chosen[k]; seen && prev.rank <= rank {
 			continue
 		}

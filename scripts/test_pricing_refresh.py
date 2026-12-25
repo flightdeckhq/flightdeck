@@ -5,6 +5,7 @@ python3 -m unittest scripts/test_pricing_refresh.py
 
 from __future__ import annotations
 
+import datetime
 import json
 import sys
 import tempfile
@@ -75,6 +76,49 @@ class PruneTest(unittest.TestCase):
             source.write_text(json.dumps({"dall-e-3": SAMPLE["dall-e-3"]}))
             self.assertEqual(pricing_refresh.main([*args, "--min-models", "1"]), 1)
             self.assertEqual(len(json.loads(output.read_text())["models"]), 2, "kept the old file")
+
+    def test_a_model_litellm_drops_is_kept_as_retired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.json"
+            output = Path(tmp) / "catalogue.json"
+            args = ["--source", str(source), "--output", str(output), "--min-models", "1"]
+            today = datetime.date.today().isoformat()
+
+            def entry(rate: float, **extra: str) -> dict[str, object]:
+                return {
+                    "litellm_provider": "openai",
+                    "mode": "chat",
+                    "input_cost_per_token": rate,
+                    "output_cost_per_token": rate,
+                    **extra,
+                }
+
+            def refresh(catalogue: dict[str, object]) -> dict[str, dict[str, object]]:
+                source.write_text(json.dumps(catalogue))
+                self.assertEqual(pricing_refresh.main(args), 0)
+                return json.loads(output.read_text())["models"]
+
+            current = {"current": entry(1e-06)}
+            refresh(
+                {
+                    **current,
+                    "undated": entry(2e-06),
+                    "past": entry(3e-06, deprecation_date="2025-06-06"),
+                    "future": entry(4e-06, deprecation_date="2999-01-01"),
+                }
+            )
+            dropped = refresh(current)
+            self.assertEqual(sorted(dropped), ["current", "future", "past", "undated"])
+            self.assertNotIn("retired", dropped["current"])
+            self.assertEqual(
+                dropped["undated"], entry(2e-06, deprecation_date=today) | {"retired": True}
+            )
+            self.assertEqual(dropped["past"]["deprecation_date"], "2025-06-06")
+            self.assertEqual(dropped["future"]["deprecation_date"], today)
+            self.assertEqual(refresh(current), dropped, "a second refresh changes nothing")
+
+            relisted = refresh({**current, "undated": entry(5e-06)})
+            self.assertEqual(relisted["undated"], entry(5e-06), "litellm's entry replaces it")
 
 
 if __name__ == "__main__":

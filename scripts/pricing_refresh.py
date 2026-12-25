@@ -18,6 +18,10 @@ cost model knows (Anthropic, OpenAI, Google, xAI, Mistral, DeepSeek,
 Meta) on their own APIs, Amazon Bedrock, Google Vertex AI, Azure OpenAI
 and Microsoft Foundry. Every other provider, mode and field is dropped,
 which also keeps the embedded file small.
+
+A model litellm no longer lists is carried over from the catalogue being
+replaced, marked retired: cost is computed when it is read, so dropping
+the entry would leave the calls stored on that model without a price.
 """
 
 from __future__ import annotations
@@ -117,6 +121,28 @@ def prune(catalogue: dict[str, Any]) -> dict[str, Any]:
     return dict(sorted(out.items()))
 
 
+def retire_dropped(
+    models: dict[str, Any], previous: dict[str, Any], today: str
+) -> tuple[dict[str, Any], list[str]]:
+    """``models`` plus the entries only ``previous`` has, marked retired,
+    and the ids retired by this refresh.
+
+    A retired entry's deprecation date is never in the future, because a
+    token policy may degrade to a model until that date.
+    """
+    out = dict(models)
+    newly_retired = []
+    for model_id, entry in previous.items():
+        if model_id in models:
+            continue
+        kept = {**entry, "retired": True}
+        kept["deprecation_date"] = min(entry.get("deprecation_date") or today, today)
+        out[model_id] = dict(sorted(kept.items()))
+        if not entry.get("retired"):
+            newly_retired.append(model_id)
+    return dict(sorted(out.items())), sorted(newly_retired)
+
+
 def load(source: str | None) -> dict[str, Any]:
     if source:
         return json.loads(Path(source).read_text(encoding="utf-8"))
@@ -143,18 +169,30 @@ def main(argv: list[str] | None = None) -> int:
             "refusing to replace the catalogue"
         )
         return 1
+    today = datetime.date.today().isoformat()
+    output = Path(args.output)
+    previous: dict[str, Any] = {}
+    if output.exists():
+        previous = json.loads(output.read_text(encoding="utf-8"))["models"]
+    models, newly_retired = retire_dropped(models, previous, today)
     document = {
         "source": args.source or SOURCE_URL,
-        "refreshed": datetime.date.today().isoformat(),
+        "refreshed": today,
         "models": models,
     }
     # Written beside the target and renamed into place, so a failed run
     # never leaves a truncated catalogue.
-    output = Path(args.output)
     partial = output.with_suffix(output.suffix + ".tmp")
     partial.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
     partial.replace(output)
     print(f"pricing_refresh: wrote {len(models)} models to {args.output}")
+    if newly_retired:
+        print(
+            f"pricing_refresh: {len(newly_retired)} models litellm no longer lists were kept "
+            "as retired:"
+        )
+        for model_id in newly_retired:
+            print(f"  {model_id}")
     return 0
 
 

@@ -11,16 +11,27 @@ behind and then, next, a test with the strict modules' warning marks that
 makes an async litellm call and forces a collection. It fails without the
 fixture and passes with it. litellm answers from ``mock_response``: nothing
 leaves the machine.
+
+litellm 1.113 runs a sync call's fallbacks in the calling thread, with no
+loop of its own, so that call no longer leaves the worker behind and the
+test is skipped there; the SDK-floors lane (litellm 1.83) runs it. The
+fixture stays in every lane: an async call run with ``asyncio.run`` still
+leaves its handler queued on a closed loop.
 """
 
 from __future__ import annotations
 
+import importlib.metadata
 import os
 from pathlib import Path
 
 import pytest
 
 pytest_plugins = ["pytester"]
+
+# The first litellm line measured (1.113.2) to run a sync call's fallbacks
+# in the calling thread; 1.83.0 and 1.104.2 run them on a loop of their own.
+FALLBACKS_IN_THE_CALLING_THREAD = (1, 113)
 
 # sensor/, so the inner session imports the suite's own retirement helper.
 _SENSOR_DIR = Path(__file__).resolve().parents[2]
@@ -94,6 +105,9 @@ def test_a_worker_left_on_a_closed_loop_fails_the_next_strict_test_unless_retire
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, retired: bool
 ) -> None:
     pytest.importorskip("litellm")
+    release = tuple(int(part) for part in importlib.metadata.version("litellm").split(".")[:2])
+    if release >= FALLBACKS_IN_THE_CALLING_THREAD:
+        pytest.skip("this litellm runs a sync call's fallbacks without a loop of its own")
     path = [str(_SENSOR_DIR), os.environ.get("PYTHONPATH", "")]
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, path)))
     monkeypatch.setenv("RETIRE_LITELLM_WORKER", "1" if retired else "0")

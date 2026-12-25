@@ -138,8 +138,8 @@ jobs:
         python-version: ["3.11", "3.14"]
     # The job above installs the framework packages, whose pins hold the
     # provider SDKs below their current majors. This lane installs the
-    # sensor with the newest anthropic and openai releases (2.x / 3.x and
-    # later, built on httpx2), mcp 2.x and no frameworks (the lock's
+    # sensor with the newest anthropic, openai and google-genai releases
+    # (2.x / 3.x / 3.x and later, built on httpx2), mcp 2.x and no frameworks (the lock's
     # sdk-majors group), so a fresh
     # `pip install flightdeck-sensor[anthropic,openai]` is tested too, on
     # the oldest and newest supported Python. Framework tests skip here;
@@ -167,7 +167,7 @@ jobs:
         run: uv sync --locked --inexact --extra test --extra anthropic --extra openai --group sdk-majors
 
       - name: Installed SDK versions
-        run: pip list | grep -iE "^(anthropic|openai|litellm|httpx2?|mcp) "
+        run: pip list | grep -iE "^(anthropic|openai|google-genai|litellm|httpx2?|mcp) "
 
       # The frameworks are not installed in this lane, so their optional
       # imports cannot resolve; everything else is checked strictly.
@@ -305,7 +305,7 @@ jobs:
         python-version: ["3.11", "3.14"]
     # The Google ADK wrap's lane (the lock's google-adk group, with litellm
     # and the provider SDKs). Every google-adk 2.x release holds websockets
-    # below 16, and 2.13 holds OpenTelemetry below 1.45, older than the
+    # below 16, and 2.16 holds OpenTelemetry at 1.45, older than the
     # framework lane resolves, so ADK is not in the dev extra: it would move
     # both for every framework test there. The whole unit suite runs, on
     # the oldest and newest supported Python; the other frameworks' tests
@@ -1527,7 +1527,7 @@ jobs:
       # metadata check and build byte-identical wheels twice.
       - name: ruff, twine and reproducibility of the wheel builder
         run: |
-          pip install --quiet ruff==0.17.1 twine==7.0.0
+          pip install --quiet ruff==0.17.7 twine==7.0.0
           ruff check --config sensor/pyproject.toml packaging/pypi scripts/release_notes.py scripts/test_release_notes.py \
             scripts/e2e_retried_tests.py scripts/test_e2e_retried_tests.py scripts/demo_seed.py scripts/test_demo_seed.py
           ruff format --check --config sensor/pyproject.toml packaging/pypi scripts/release_notes.py scripts/test_release_notes.py \

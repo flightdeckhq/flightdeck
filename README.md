@@ -148,7 +148,7 @@ Flightdeck is an observability and control plane for AI agents that you host you
 | LLM SDKs | Anthropic (`messages.create`, `.stream`, `.parse`, on every client class: first-party, Bedrock, Vertex, Foundry), OpenAI (Chat Completions, Responses, embeddings), Gemini through `google-genai` (`generate_content`, `generate_content_stream`, `embed_content`, chats; the Gemini API and Vertex AI) and litellm, sync, async and streaming. Not yet: boto3 Bedrock Converse ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)). |
 | Coding agents | Claude Code, through the plugin or its own OpenTelemetry export. |
 | Sub-agents | A child session per sub-agent, linked to its parent: Claude Code sub-agents, CrewAI agents, LangGraph nodes and nested graph runs, Deep Agents sub-agents, LlamaIndex agent workflows, OpenAI Agents SDK agents, Google ADK sub-agents. |
-| MCP | Tool calls, resource reads and prompt fetches through the official `mcp` SDK (1.28 and later, and 2.x), whichever framework drives it; tool calls for Claude Code. |
+| MCP | Tool calls, resource reads and prompt fetches through the official `mcp` SDK (1.30 and later, and 2.x), whichever framework drives it; tool calls for Claude Code. |
 
 The sensor meters every LLM call a framework makes through the Anthropic, OpenAI or google-genai SDK or litellm, live, and can stop or budget the run. For some frameworks it also opens a session per sub-agent, and some export OpenTelemetry spans that Flightdeck maps after the run, observe-only. Report a run one way: both paths together count it twice.
 

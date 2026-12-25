@@ -70,6 +70,8 @@ plugin, its first start in a new home installs an npm package.
 | `stop-in-context`, `stop-in-compaction` | 2.6.7 | a throw in those hooks: the run ends with our message and the totals do not move |
 | `stop-in-params` | 1.19.6 | the same for a throw in `chat.params` |
 | `compaction-and-delete` | 2.6.7 | a compaction by hand, whose tokens reach the totals before `session.compaction.ended`; then `session.deleted` |
+| `archived` | 2.6.7 | a session archived after its first prompt, then resumed with a second: `session.archived`, and nothing says that it goes on |
+| `moved` | 2.6.7 | a session moved to another folder, then resumed there: `session.moved` on the first instance, the next hooks on the second |
 | `switch-model` | 2.6.7 | `session.switchModel` during a run: the next step uses the new model |
 | `two-folders` | 2.6.7 | one server, a session in each of two folders: an instance per folder, hooks only on its own, events on both |
 | `reload-in-answer` | 2.6.7 | the plugin's file replaced during an answer: the old instance closes, then the new one gets the rest |
@@ -95,4 +97,4 @@ that has no events and no sessions.
 `[opaque]` stands for a provider's own blob, such as encrypted reasoning.
 
 Not recorded: a login with a plan, OpenCode Desktop, `session.generate`, a
-session that is moved, forked or archived.
+session that is forked.

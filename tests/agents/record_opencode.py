@@ -116,6 +116,8 @@ _OPAQUE = re.compile(r"[A-Za-z0-9+/_=-]{120,}")
 NOTES = "alpha line one\nbeta line two\ngamma line three\n"
 READ = "Read the file notes.txt and tell me its second line, nothing else."
 OK = "Reply with the single word ok"
+# A session named beforehand, so that a second run can go on with it.
+RESUMED = "ses_d52e00000ffeRecordedTwice0001"
 # On a free port: the default one may be a developer's own OpenCode.
 SERVE = ("opencode", "serve", "--port", "0")
 
@@ -569,6 +571,35 @@ SCENARIOS = [
         fails=None,
         serve_until=("event session.deleted", 1),
         shows={"event session.compaction.ended": 1},
+    ),
+    Scenario(
+        "archived",
+        "a session that is archived, and then goes on with a second prompt",
+        (V26,),
+        runs=(("--session", RESUMED, OK), ("--session", RESUMED, OK)),
+        folders=("work", "work"),
+        stub=(chat_message("ok"), chat_message("ok")),
+        acts=({"on": "event session.execution.succeeded", "do": "archive"},),
+        serve_until=("event session.execution.succeeded", 2),
+        shows={"event session.archived": 1, STEP: 2},
+    ),
+    Scenario(
+        "moved",
+        "a session that is moved to another folder and goes on there: that folder's instance gets its hooks",
+        (V26,),
+        runs=(("--session", RESUMED, OK), ("--session", RESUMED, OK)),
+        folders=("work", "other"),
+        stub=(chat_message("ok"), chat_message("ok")),
+        acts=(
+            {
+                "on": "event session.execution.succeeded",
+                "do": "move",
+                "folder": "other",
+            },
+        ),
+        serve_until=("event session.execution.succeeded", 3),
+        shows={"event session.moved": 1, "setup setup": 2},
+        expect=_two_folders,
     ),
     Scenario(
         "switch-model",

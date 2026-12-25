@@ -3729,8 +3729,8 @@ else differs between agents is passed in:
   from the agent's words: its name, the name of its integration, what a
   stop does to the session, what a budget warning told the user, and what
   became of a `degrade`. `contracts/directive_events.json` holds words, a
-  directive and the exact events for each case, for this builder and any
-  other implementation of it to assert. The sentence a stop refuses with
+  directive and the exact events for each case, for this builder and the
+  hook runner's (`internal/agenthook/directive.go`) to assert. The sentence a stop refuses with
   opens with `Flightdeck: `; Claude Code's opens with `Stopped by
   Flightdeck: ` (see Enforcement).
 - **Tool content.** `core/tool_content.mjs` holds the input whitelist, the
@@ -4869,7 +4869,8 @@ out where the contract gives none (the `session_start` of a root session,
 the contract's form. It is also the one place that decides about content:
 a handler gives what a person, a model or a tool wrote apart from the
 event's other fields, and it is sent only while content is on. In an
-event's `error`, `message`, `error_message` and `data` count as such text.
+event's `error`, `message`, `error_message` and `data` count as such text;
+the `error` of a `directive_result` is the runner's own sentence.
 `tool_input`, `arguments` and the error text of a tool or MCP event, which
 can quote the input, also need tool inputs on. The runner does not look
 inside other fields: a handler that puts a tool's input into `content` or
@@ -4883,7 +4884,9 @@ them before its own event and has its whole time for it, less the quarter
 of a second above. A hook whose answer the agent waits for decides and
 sends its own event first, then spends at most 100 ms on kept ones in all
 and stops at the first that does not finish in that time; the rest stay
-for a later hook. A kept event that cannot be read holds up the ones after
+for a later hook. Its `session_end` is the exception: while events are
+kept it is kept behind them, because a call the server gets after the end
+is not counted. A kept event that cannot be read holds up the ones after
 it for a minute, is then passed over, and is deleted after 47 hours. Past
 200 the oldest goes. Kept is what a later attempt can deliver: after no answer, a
 refused token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a
@@ -4896,9 +4899,10 @@ and 0600 for its files:
 | Path | Holds |
 |---|---|
 | `agent.json` | until when requests pause, when the server last refused the token, when the folder was last cleaned |
-| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, and what the agent's handler keeps |
+| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, directives whose events were not sent or whose notice was not shown yet, and what the agent's handler keeps |
 | `owed/` | one file per event that could not be sent |
-| `stops/<the same SHA-256>` | the session was stopped; created once and never rewritten |
+| `stops/<the same SHA-256>` | the session was stopped: the directive's id, action and reason; created once and never rewritten |
+| `stops/<the same SHA-256>.ended` | the stopped session's end was sent |
 | `state.lock`, `owed.lock` | locks: a change to a JSON file is made under the first and by a rename, and one hook at a time sends the kept events |
 
 Files nobody touched for 30 days are deleted, at most once a day, and a
@@ -4912,6 +4916,57 @@ again.
 
 A hook costs the start of one process per event. The CI jobs that run on
 Windows and macOS print that time for each shell.
+
+### Stops
+
+Stops and token budgets are on for an agent once connect saved
+`enforcement` for it (`--enforce`). With them off, a directive in an
+answer is ignored and nothing is asked. For the agents that run a hook
+command, `internal/agenthook/directive.go` holds what is the same:
+
+1. **A stop is learned** from the answer to any event, or to a heartbeat
+   the gate sends when the server last answered for the session more than
+   5 seconds ago (never before it accepted the session's start). It is
+   stored first, in a file created exclusively, so of two hooks that learn
+   of a stop at once, or of two stops of one session, one is kept and
+   reported.
+2. **It is acknowledged at once:** `directive_result`, and `policy_block`
+   when a token budget caused it. A hook that is handed the stop of another
+   session, in the answer to a kept event, stores it, and that session's
+   next hook reports it.
+3. **The agent is held.** The gate refuses with one sentence, which opens
+   with `Flightdeck: ` and says who stopped the session and how to go on. A
+   sub-agent obeys the stop of every session above it that its handler
+   names. This needs no server: a stop already stored survives an outage.
+4. **The end follows the last call that can still be reported.** The
+   agent's handler says when: `session_end` with
+   `close_reason=directive_shutdown` goes out once, in place of any other
+   end of that session. The worker leaves a call published after the end
+   out of the totals, and those calls are paid for.
+5. **After the end nothing more is sent** for the session, nor for its
+   sub-agents but their own ends, until the stop is lifted. A refused prompt
+   or tool causes one more event, which must not reopen the session.
+
+| Agent | How it is held | The end is sent | What lifts the stop |
+|---|---|---|---|
+| Codex CLI | every tool denied, the next prompt blocked | by its `Stop` hook; at once when no turn is open | starting the session again (`codex resume`) |
+| Gemini CLI | the run ends, sub-agents too | at once; calls dated before it still count (Session state machine) | `/clear`, or a new `gemini`, `--resume` included |
+| GitHub Copilot | every tool denied | when the turn or the session ends, after its log's last records | a new or resumed session |
+| Cursor | every tool denied, the next prompt refused | by the turn's `stop` hook, after its tokens | a new chat, or `--no-enforce` |
+| OpenCode | the run is interrupted; prompts, titles and compactions refused | after the interrupted run's last call | a new session, or `--no-enforce` |
+
+A stop holds for the run. Where starting again by hand is a new run, the
+agent's handler lifts it there; a Cursor chat and an OpenCode session have
+no end, so there it holds until stops are turned off. The session's next
+hook with stops off deletes the stored stop, so turning them on again does
+not bring it back, and a session whose end was sent then counts as not
+started.
+
+A budget's `warn` and `degrade` send their events at once (`policy_warn`;
+`policy_degrade` with a `directive_result`) and are kept until a hook that
+can show the user a notice takes them. `custom` is answered with an error.
+The events are those of `core/directives.mjs`, built from the agent's own
+words; `contracts/directive_events.json` holds them for both languages.
 
 ---
 

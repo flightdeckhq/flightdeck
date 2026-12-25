@@ -288,7 +288,7 @@ var knownOverBudget = []knownSlow{
 	{storage.SQLite, "1m", "estimated_cost by model,provider 90d", 5 * time.Second, false,
 		"each metered call looks up its price row (3.02-3.37 s)"},
 	{storage.SQLite, "1m", "tokens by framework 90d", 2700 * time.Millisecond, false,
-		"every event joins its run and unnests context.frameworks (1.76-1.78 s)"},
+		"every event joins its run and unnests context.frameworks (1.76-1.87 s)"},
 	{storage.SQLite, "1m", "fleet", 2200 * time.Millisecond, true,
 		"the context facets count every run's context (1.42-1.49 s here, 1.52 s seen under contention)"},
 	{storage.Postgres, "1m", "estimated_cost by flavor 90d", 3600 * time.Millisecond, false,

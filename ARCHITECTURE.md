@@ -14173,7 +14173,7 @@ install` says so and exits 4).
 | Starts | at login (`WantedBy=default.target`, enabled), and at boot when lingering is on | at login (`RunAtLoad`) |
 | Starts again | 5 s after a crash, a kill or a non-zero exit, with no limit on attempts (`Restart=on-failure`, `RestartSec=5`, `StartLimitIntervalSec=0`); a clean exit (a stop) is not restarted | the same (`KeepAlive` with `SuccessfulExit` false), at most every 10 s, launchd's throttle |
 | Stops | SIGTERM, then a kill after 75 s (`TimeoutStopSec=75`): the binary's stop is two steps of at most 30 s each | the same (`ExitTimeOut` 75) |
-| Log | the user's journal, `journalctl --user -u flightdeck` | `<data dir>/flightdeck.log`, stdout and stderr appended, never rotated |
+| Log | the user's journal, `journalctl --user -u flightdeck` | `<data dir>/flightdeck.log`, stdout and stderr appended, capped by the server itself (The log on macOS, below) |
 
 The file is 0644 and holds no secret. It runs the absolute path of the
 binary that ran `install`, symbolic links resolved (on a Homebrew
@@ -14202,7 +14202,7 @@ or `$` in its name is written as it is.
 
 | Command | What it does |
 |---|---|
-| `flightdeck service install [flags]` | Checks, writes the file, loads it and (re)starts the service, then waits up to 90 s for it to answer, and prints the dashboard's address. Run again, it rewrites the file with the flags given now and restarts the service: the way new settings or a new binary take effect. |
+| `flightdeck service install [flags]` | Checks, writes the file, loads it and (re)starts the service, then waits for it to answer (How long the wait is, below), and prints the dashboard's address. Run again, it rewrites the file with the flags given now and restarts the service: the way new settings or a new binary take effect. |
 | `flightdeck service status` | The file, the manager's state (running with its PID, starting, stopped or failed, and whether it starts at login), the command it runs, whether the service's own process answers its health routes as `flightdeck health` asks them (an answer on its port while the service does not run, or from another PID, is said to be something else's), the dashboard's address and where the log is. A file that is gone while the manager still runs or enables the service is reported as that, not as "not installed". |
 | `flightdeck service restart` | The manager's restart (`systemctl --user restart`, `launchctl kickstart -k`), then the same wait as `install`. |
 | `flightdeck service remove` | Stops the service, unloads it and removes the file (`systemctl --user disable --now`, `launchctl bootout`), and nothing else: the data dir, its database and the log file in it stay as they are. A unit whose file was deleted by hand cannot be disabled: it is stopped, and the link that enabled it (`default.target.wants/flightdeck.service`, when it points at the unit's path) is removed. `remove` then checks with the manager that nothing runs and nothing is left, and says what is when something is. |
@@ -14238,7 +14238,7 @@ unless it is this service on the same address, exit 1. Once the manager has star
 `install` waits for it: it is up when its health routes answer and the
 PID in the data dir's lock file is the one the manager started, so a
 `flightdeck` that took the port in between does not pass for it. A
-service that does not come up within 90 s, and one whose wait is
+service that does not come up within its allowance, and one whose wait is
 interrupted (Ctrl+C, SIGTERM), is rolled back: the last lines of its
 log are printed, and the file it replaced is written back and started
 again, or, on a first install, the service is removed, the link that
@@ -14251,6 +14251,38 @@ command that clears it. A loopback service is then asked where the coding agents
 machine report, as a loopback start does (Agents that report elsewhere,
 above), and each line is printed, with the `flightdeck connect` command
 that points the agent at the service.
+
+**How long the wait is.** `install` and `restart` give the service 90 s
+to answer: the binary's own minute for a database that does not answer
+yet, and the migrations. A start that migrates a SQLite database copies
+it first (A copy before each migration, above), and a large file takes a
+while to copy (about 7 s per GB on a laptop's disk), so the allowance
+grows by one second for every 50 MB of `flightdeck.db` and its
+write-ahead log in the service's data dir, less than half the slowest
+rate measured: 139 s for 2.45 GB. A service on `--database-url-file` gets 300 s, the Helm chart's
+start-up allowance: the command does not open that database, so it does
+not know its size, and an `install` that gave up would stop the server
+inside a migration, where an interrupted `CREATE INDEX CONCURRENTLY`
+leaves a schema every later start refuses. When the allowance is above
+90 s the command says so in one line before it starts the service, with
+the database's size when it knows it. The allowance is only a limit: the
+wait ends as soon as the service answers, and a process that exited is
+reported at once.
+
+**The log on macOS.** launchd appends the server's output to
+`<data dir>/flightdeck.log` and never cuts it, so the server does. At
+start, before its first line, and once an hour, a log above 10 MiB is
+copied to `flightdeck.log.1`, over the one before, and emptied, so the
+two together stay near 20 MiB. Of a log that has grown past 20 MiB (one
+from before the server capped it) only the last 20 MiB are copied, from
+the start of a line. The server does this only when its own standard output is that very file, a regular one, opened for append,
+as launchd opens it: only then does the next write land at the start of
+the emptied file. A file a user redirected the output into, a pipe, a
+terminal and the log of Homebrew's own service are never touched. Lines
+written between the end of the copy and the emptying, milliseconds, are
+lost. When the copy cannot be made (a full disk), the log is left as it
+is, with a warning, and tried again an hour later. On Linux the journal
+keeps its own limits.
 
 One instance runs per data dir: the service is one more process the
 data dir's lock refuses a second of. A `flightdeck` started while the
@@ -14852,7 +14884,7 @@ beyond the status, while a handshake that fails for want of a
 certificate still fails the check. On an instance that has no
 certificate cached yet, the first probe's handshake is what makes
 `autocert` request one, which can take longer than the probe's three
-seconds; the image's 60-second start period covers that issuance. It
+seconds; the image's 300-second start period covers that issuance. It
 sends no token (the health routes need none), opens neither the data
 dir nor the database, and gives itself three seconds for both probes.
 A mistyped flag prints one line, the error, and exits 1, because
@@ -14860,10 +14892,13 @@ Docker reserves exit status 2 of a health check command and keeps the
 output in the container's health log.
 
 The image declares the check (`HEALTHCHECK --interval=10s --timeout=5s
---start-period=60s --retries=3 CMD ["/usr/local/bin/flightdeck",
+--start-period=300s --retries=3 CMD ["/usr/local/bin/flightdeck",
 "health"]`): the timeout is above the command's own three seconds, so
-the command reports why it failed, and the start period covers the
-minute the binary waits for a database that is still starting. A
+the command reports why it failed, and the start period, the Helm
+chart's start-up allowance, covers the minute the binary waits for a
+database that is still starting and then the copy and the migration of a
+large one after an upgrade. It delays nothing: a container that answers
+sooner is healthy sooner, and one that fails to start exits. A
 Compose service that overrides it, and one that waits for it with
 `depends_on: condition: service_healthy`, uses the same command:
 
@@ -14872,7 +14907,7 @@ healthcheck:
   test: ["CMD", "flightdeck", "health"]
   interval: 10s
   timeout: 5s
-  start_period: 60s
+  start_period: 300s
   retries: 3
 ```
 
@@ -14885,7 +14920,7 @@ startupProbe:
   exec: {command: ["flightdeck", "health"]}
   periodSeconds: 2
   timeoutSeconds: 5
-  failureThreshold: 45   # 90 s: the wait for a database, then the migrations
+  failureThreshold: 150   # 300 s: the wait for a database, the copy before a migration, the migration
 readinessProbe:
   exec: {command: ["flightdeck", "health"]}
   periodSeconds: 10

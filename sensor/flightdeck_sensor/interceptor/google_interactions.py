@@ -281,16 +281,27 @@ def _events_of(answer: Any) -> Any:
         return None
 
 
+def _settle_completed(guard: Any) -> None:
+    """Settle ``guard`` once it has read the event that completes the
+    answer, before the caller gets it: Google ADK runs the tools the answer
+    asks for before it reads on, and the call would be reported after what
+    they did, their time in its latency."""
+    if guard._saw_terminal_chunk:
+        guard.settle_closed()
+
+
 # Neither generator settles the guard as it is closed: the collector closes
 # the generator of an abandoned stream, and nothing may be settled inside a
 # collection. It lets go of the guard, whose own finalizer queues the settle.
 def _through(guard: Any) -> Iterator[Any]:
-    for event in guard:  # noqa: UP028 - ``yield from`` would close the guard
+    for event in guard:
+        _settle_completed(guard)
         yield event
 
 
 async def _through_async(guard: Any) -> AsyncIterator[Any]:
     async for event in guard:
+        _settle_completed(guard)
         yield event
 
 

@@ -511,6 +511,35 @@ def test_closing_a_stream_early_settles_it_and_closes_its_response(
     assert sensor.types() == ["pre_call", "post_call"]
 
 
+@each_client
+def test_a_stream_is_reported_before_its_last_event_is_handed_over(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    """A reader that acts on the last event before it reads on (Google ADK
+    runs the tools the answer asks for) does so after the call's report."""
+    sensor.start()
+    client = _client(gemini)
+    reported: list[bool] = []
+
+    def _read() -> None:
+        reported.append("post_call" in sensor.types())
+
+    if is_async:
+
+        async def _run() -> None:
+            async for _event in await client.aio.interactions.create(**_plain_form(stream=True)):
+                _read()
+
+        asyncio.run(_run())
+    else:
+        for _event in client.interactions.create(**_plain_form(stream=True)):
+            _read()
+    assert reported == [False] * 5 + [True]
+    assert sensor.types() == ["pre_call", "post_call"]
+    streaming = sensor.events[1]["streaming"]
+    assert (streaming["chunk_count"], streaming["final_outcome"]) == (6, "completed")
+
+
 def test_closing_an_async_stream_early_settles_it(sensor: Sensor, gemini: Gemini) -> None:
     sensor.start()
 

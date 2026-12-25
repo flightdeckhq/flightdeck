@@ -1,0 +1,85 @@
+{
+ "scenario": "stop-in-params",
+ "about": "a plugin that throws in `chat.params`, for every agent: the run ends before any model call",
+ "agent": "opencode",
+ "version": "1.19.6",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "Reply with the single word ok"
+  ]
+ ],
+ "config": {
+  "autoupdate": false,
+  "share": "disabled",
+  "permission": {
+   "*": "allow",
+   "read": "allow"
+  },
+  "mcp": {},
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "Stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     },
+     "small": {
+      "name": "small",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     }
+    }
+   }
+  }
+ },
+ "acts": [
+  {
+   "on": "hook chat.params",
+   "do": "throw",
+   "always": true,
+   "message": "Flightdeck: stopped for the recording"
+  }
+ ],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 1,
+   "errors": [
+    {
+     "name": "UnknownError",
+     "data": {
+      "message": "Flightdeck: stopped for the recording"
+     }
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

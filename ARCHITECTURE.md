@@ -610,12 +610,14 @@ flightdeck/
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
+│       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
 │       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
 │       │                       # organization's id); 2.1.358 also times the transcript around two hooks
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
-│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run)
+│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run),
+│                               # opencode-recorder (the plugin that records OpenCode from inside it)
 │
 ├── playground/                 # Working examples per supported framework
 │   ├── _helpers.py             # init_sensor with required flavor + capture defaults
@@ -643,7 +645,10 @@ flightdeck/
 ├── tests/
 │   ├── integration/            # Full-pipeline pytest suite against the dev stack, on Postgres and on SQLite
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
-│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api)
+│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
+│   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
+│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
 ```
@@ -16012,6 +16017,121 @@ CONTRIBUTING.md has the commands. The suite covers:
   with its captured input served by the content endpoint, a `post_call`
   carrying `provider_metadata.request_id`, and a `post_call` carrying a
   prompt-cache read as `tokens_cache_read`
+
+### Recorded payloads
+
+What an agent or a framework really sends is recorded by a script,
+scrubbed, checked and committed, and the mappers are tested against
+those files:
+
+- `tests/fixtures/otlp/<agent>-<version>/<scenario>/` holds the OTLP
+  requests of the agents and frameworks that export OpenTelemetry, with
+  the payloads their hooks received in the same run under `hooks/`;
+- `tests/fixtures/agents/<agent>-<version>/<scenario>/` holds the
+  payloads of the coding agents that report another way.
+
+Each scenario has one `manifest.json` that lists its files. For a coding
+agent it also states the agent, the version, the system, the commands,
+whether content was on, and `source`: `recorded` (this repository's
+recorder ran the real program), `third-party capture` (with the project
+and its licence) or `written from source` (with what it was written
+from). A guide or a changelog calls a behaviour supported only when a
+scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
+recording without these fields; it is older than they are.
+
+`tests/otlp/fixture_checks.py` walks both trees, in the recorder before
+it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
+the committed files. It refuses an unlisted file, an incomplete
+manifest, a home path, an email address, a provider's request id and
+anything shaped like a credential. The recorder also refuses the host
+name and the user name of its own machine, and the value of any
+credential in its environment.
+`tests/fixtures/otlp/README.md` has the scenarios and the commands.
+Recording runs by hand, never in CI.
+
+`tests/otlp/record_claude_code.py` runs the real Claude Code, which the
+agent sandbox below refuses, so it has an isolation of its own. The
+program is named by its path and has to be a copy: the recorder refuses
+the `claude` on `PATH`, one in a folder Claude Code's installers use, and
+a Windows executable. Each scenario starts with an environment built from
+scratch, a throwaway home and configuration folder outside the
+developer's home, updates off, an API key, and its telemetry pointed at
+the recorder. No developer's login, settings, plugin or memory file is
+read.
+
+`tests/otlp/anthropic_fault_proxy.py` stands between Claude Code and the
+Anthropic API in the scenarios that need a failure: it answers 529, breaks
+a streamed reply after its first text, or holds it there until the run is
+interrupted. It does so only to the requests that carry the scenario's own
+prompt and tools, and forwards every other one, so a request Claude Code
+makes by itself neither fails nor uses a fault up. It listens on the
+loopback interface and prints nothing, because the API key passes through
+it.
+
+`tests/otlp/compare_recordings.py <old> <new>` names what two versions of
+one agent send differently, scenario by scenario: scopes, resource keys,
+record, span and metric names, and per name the attribute keys that were
+added, removed or changed in type. It prints keys and never a value.
+Recordings of older versions stay in the tree, since clients in the field
+still send what they show.
+
+`tests/agents/record_opencode.py` records OpenCode, whose adapter is code
+that runs inside it. A recorder plugin
+(`plugin/tests/tools/opencode-recorder/recorder.js`) runs in the real
+OpenCode and writes one line per event, hook and answer it is given, with
+the number of the plugin instance; for some scenarios it also refuses a
+tool, stops a run or switches the model. Most scenarios run against the
+stub model below and need no key. A run of base64 in a record (a provider's
+encrypted reasoning) is replaced, because it can hold an account's id.
+`plugin/tests/opencode_replay.mjs` plays a recording to a plugin in place
+of OpenCode: in the recorded order, on the recorded instances, reloads
+included, with OpenCode's recorded answers to what the plugin asks. It can
+move the times of a recording, because ingestion refuses old events.
+
+### The agent sandbox
+
+`tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
+with nothing of the caller's: a built-from-scratch environment, and a
+home, configuration folder, working directory and temporary directory of
+its own, with the agent's updates and its vendor's telemetry off. It
+runs on Linux and macOS.
+
+- `PATH` is one folder the sandbox makes, then `/usr/bin:/bin`. The
+  folder holds the stand-in `claude` (`scripts/fake-claude.sh`) and links
+  to `node` and to the agents the run asked for. The caller's `PATH` is
+  never extended, because the folder that holds `node` on a developer's
+  machine often holds the real `claude`, which `flightdeck connect` runs.
+- Before every start it resolves `claude` in that environment and stops
+  unless the answer is the stand-in.
+- It refuses an agent found on the caller's `PATH` inside the caller's
+  home (an agent there is named by its path), one on a Windows drive and a
+  Windows executable.
+- It refuses the real Claude Code, as the program and as any argument that
+  names an existing file or folder (`node <folder>/cli.js`). It knows
+  Claude Code by its name and by the paths its installers use, links
+  followed. It does not know a copy under another name in another folder,
+  nor what a program starts by itself.
+- The working directory is a project of its own: the sandbox's folder and
+  the working directory each hold an empty `.git`, and git is told not to
+  look above them (`GIT_CEILING_DIRECTORIES`). The sandbox is below the
+  caller's home, and an agent such as Codex reads instruction files
+  (`AGENTS.md`) from the nearest `.git` down. An agent that looks further
+  up whatever it finds, or opens a path outside, is not stopped: the
+  sandbox is no file system jail.
+- It refuses port 4000, the developer's own Flightdeck, in a variable, an
+  argument or a configuration file of the sandbox's home, and
+  `flightdeck connect <agent>` without `--server` or `--port`, which could
+  fall back to it.
+- It refuses a home or a configuration folder outside its own, and a
+  credential in an argument, where other processes can read it.
+- Every run has a time limit, and its whole process group is stopped at
+  the end.
+
+`tests/agents/stub_model.py` answers as a model provider does, from a
+script of replies (OpenAI's Responses and Chat Completions APIs), so an
+agent can run a whole turn without a key. A reply can be held in the
+middle, and requests that offer the model no tool, such as the one for a
+session's title, are answered outside the script.
 
 ### Image and compose smoke
 

@@ -292,17 +292,23 @@ flightdeck/
 │   │   │   ├── raw_views.py    # Deferred metering of the SDKs' raw and streaming response views
 │   │   │   ├── anthropic.py    # SensorAnthropic + resource-level patch of the SDK's Messages classes
 │   │   │   ├── openai.py       # SensorOpenAI + chat / responses / embeddings descriptors
+│   │   │   ├── google_genai.py # google-genai Models / AsyncModels request-method patch
 │   │   │   ├── litellm.py      # SensorLitellm: module-level completion / embedding patch
+│   │   │   ├── _litellm_requests.py # Tells litellm's own provider request from any other SDK call made during a litellm call
 │   │   │   ├── mcp.py          # mcp.client.session.ClientSession patch: every MCP operation, every transport
 │   │   │   ├── mcp_identity.py # MCP server identity: canonical URL form + SHA-256 fingerprint
 │   │   │   ├── crewai.py       # CrewAI Agent.execute_task patch → one child session per agent turn
 │   │   │   ├── langgraph.py    # LangGraph StateGraph.add_node and Pregel.stream/astream patches → one child session per run of a hand-built graph's node and per graph run started inside another
 │   │   │   ├── llama_index.py  # LlamaIndex instrumentation span handler → one child session per agent of an agent workflow run
+│   │   │   ├── openai_agents.py # OpenAI Agents SDK wrap → one child session per agent, hand-offs, guardrail tripwires
+│   │   │   ├── google_adk.py   # Google ADK runner plugin → one child session per sub-agent run, hand-offs
+│   │   │   ├── _child_posts.py # Child-session events posted off the event loop, in order (LangGraph and Google ADK wraps)
 │   │   │   └── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
 │   │   ├── providers/
 │   │   │   ├── protocol.py     # Provider Protocol: token estimation, usage extraction (incl. in-stream usage), call details, endpoint vendor / locality, content extraction
 │   │   │   ├── anthropic.py    # AnthropicProvider: handles system, messages, tools, response
 │   │   │   ├── openai.py       # OpenAIProvider: handles messages, tools, response, embeddings input
+│   │   │   ├── google.py       # Gemini provider: usage and content of google-genai requests
 │   │   │   └── litellm.py      # LitellmProvider: ModelResponse usage / tool-invocation extraction
 │   │   └── compat/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
@@ -6895,23 +6901,24 @@ those: a file named like one that it did not write (a person's own
 `before-….db`, one with a stamp in the future) or one changed since it
 was recorded is never removed and never counted among the two, and an
 entry whose file is gone is dropped. The copy is
-the way back after an upgrade: `flightdeck restore` of it under the
-release before. A fresh database (version 0) has nothing to keep. When
-the file system of `backups/` has less free space than twice the
-database (with its write-ahead log), the copy is skipped with a
-warning, in the log and in the start-up block, naming the space and
-`flightdeck backup`, and the start migrates: refusing to start would
-drop the events of every agent until someone made room. A copy that
-fails otherwise is the same warning; a `backups/` the server's user
+the way back after an upgrade: `flightdeck restore` of it, with the
+newer release still installed, then the older release in its place. A
+release without the `restore` command needs the copy put in place by
+hand (`guides/self-hosting.md` has the steps). A fresh database (version
+0) has nothing to keep. When the file system of `backups/` has less free
+space than twice the database (with its write-ahead log), the copy is
+skipped with a warning, in the log and in the start-up block, naming the
+space and `flightdeck backup`, and the start migrates: refusing to start
+would drop the events of every agent until someone made room. A copy
+that fails otherwise is the same warning; a `backups/` the server's user
 cannot write in (one another user made, as a root `install -D` into a
-volume makes it) is named in it with its owner and mode and the user
-the server runs as, as `flightdeck backup` names it when it cannot
-write there. The start-up block of a start that
-migrated says which copy was kept. The copy reads the whole database, so
-it adds roughly the time `flightdeck backup` takes to a start that
-migrates, and only to that start; a start with nothing to migrate does
-not copy. Postgres is not copied: its operators back it up with
-`pg_dump`.
+volume makes it) is named in it with its owner and mode and the user the
+server runs as, as `flightdeck backup` names it when it cannot write
+there. The start-up block of a start that migrated says which copy was
+kept. The copy reads the whole database, so it adds roughly the time
+`flightdeck backup` takes to a start that migrates, and only to that
+start; a start with nothing to migrate does not copy. Postgres is not
+copied: its operators back it up with `pg_dump`.
 
 ### Bus
 

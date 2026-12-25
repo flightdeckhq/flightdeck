@@ -1447,3 +1447,38 @@ mid-stream fallback ran.
 litellm's methods run unguarded); assigning `__class__` on litellm's
 object (the guard in its `__dict__` is a cycle, delaying a left-early
 stream's report to the cyclic collector); patching `Router`.
+
+## D299 -- The GenAI receiver maps a source only from a recording of its export; OpenInference and OpenLLMetry are not built until a user asks
+
+**Date:** 2026-12-25
+**Decision:** extends D246 and D256. The GenAI dialect maps four recorded
+scopes (Pydantic AI, Strands, OpenAI Agents, Google ADK); Claude Code has
+its own dialect. Spans and log records under any other scope, OpenInference's
+and OpenLLMetry's included, are accepted and counted as rejected, naming the
+scope. OpenLLMetry's OpenAI Agents package shares the mapped scope's name, so
+its spans are read as that source without a recording of their own. A source
+is added when a user asks for it, from a recording.
+**Why:** the four exports already differ in what a span means and where the
+version is, so an unrecorded mapping is a guess that could store wrong
+tokens. Agno, Haystack and smolagents, the frameworks in view, are already
+metered and enforced through their SDK calls; only structure is missing.
+**Rejected alternative:** an OpenInference dialect for those three
+(observe-only; #278 tracks them by demand); mapping any `gen_ai.*` span by
+operation name (D246 rejected it).
+
+## D300 -- The sensor's SDK floors stay low, and the Anthropic Middleware adapter is not built
+
+**Date:** 2026-12-25
+**Decision:** supersedes D175's floors and its `Middleware` clause; its
+resource-layer patch stands, as D192 refined it. The extras stay at
+`anthropic>=0.86` (D192) and `openai>=1.26` (D250). The guard on the SDK's
+private layout is the canary `test_sdk_layout_the_patch_relies_on`, run on
+the 0.86.0 floor and, in the SDK-majors lane, on the locked 2.x release.
+**Why:** the resource patch already covers every client class from the
+floor up, and a layout change fails a named test when the lock moves to
+that release. The SDK takes middleware per client, when it is built, so an
+adapter would still have to patch the client class to reach the user's.
+**Rejected alternative:** `anthropic>=1` with a `Middleware` adapter. It
+would rest on a public hook instead of private modules, but it drops users
+on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
+release breaks the layout in a way the patch cannot follow.

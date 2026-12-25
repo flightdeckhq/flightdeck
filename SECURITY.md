@@ -7,8 +7,8 @@ latest released minor version only.
 
 | Version | Supported |
 | ------- | --------- |
-| 0.5.x   | ✅         |
-| < 0.5   | ❌         |
+| The minor version of the [latest release](https://github.com/flightdeckhq/flightdeck/releases/latest) | Yes |
+| Any older minor version | No |
 
 ## Reporting a Vulnerability
 

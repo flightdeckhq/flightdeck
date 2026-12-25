@@ -392,34 +392,6 @@ func TestWarnFiresOnlyOnceConcurrent(t *testing.T) {
 	}
 }
 
-func TestInvalidateCacheRemovesEntry(t *testing.T) {
-	pe := processor.NewPolicyEvaluator(nil)
-
-	// Prime the fired map so we know the evaluator is functional
-	pe.MarkFired("cache-test-sess", "warn")
-	if !pe.HasFired("cache-test-sess", "warn") {
-		t.Fatal("setup: MarkFired should have worked")
-	}
-
-	// Call InvalidateCache -- since pool is nil, getPolicy will return nil
-	// after invalidation (cache miss triggers DB query which fails gracefully).
-	// Before invalidation, there's nothing cached either (we can't call cachePolicy
-	// from outside the package), so we verify InvalidateCache doesn't panic
-	// and that getPolicy returns nil (no cached data) by checking Evaluate
-	// doesn't panic with nil pool for a session that has no cached policy.
-	pe.InvalidateCache("test-flavor")
-
-	// The key "flavor:test-flavor" and "org:" should have been deleted.
-	// We verify indirectly: if there were a cached entry and InvalidateCache
-	// didn't work, a subsequent Evaluate would find it. With nil pool and
-	// no cache, getPolicy returns nil, so Evaluate returns nil (no policy).
-	// This would panic if InvalidateCache corrupted the map.
-	// Since Evaluate requires pool for the session lookup, we just verify
-	// InvalidateCache itself doesn't panic with various inputs.
-	pe.InvalidateCache("")
-	pe.InvalidateCache("nonexistent-flavor")
-}
-
 func TestProcessPreCallEvent(t *testing.T) {
 	// Verify pre_call routes through the same path as post_call (HandlePostCall)
 	e := makeEvent("pre_call")

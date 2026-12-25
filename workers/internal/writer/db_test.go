@@ -21,6 +21,10 @@ func TestDatabaseURL_SetsTheLockTimeoutOnPostgresOnly(t *testing.T) {
 	if err != nil || !strings.Contains(kept, "lock_timeout=100") || strings.Contains(kept, "8000") {
 		t.Fatalf("an operator's lock_timeout must be kept: %q, %v", kept, err)
 	}
+	kept, err = DatabaseURL("postgres://u:p@localhost/fd?options=-c%20lock_timeout%3D100")
+	if err != nil || kept != "postgres://u:p@localhost/fd?options=-c%20lock_timeout%3D100" {
+		t.Fatalf("a lock_timeout inside options must be kept: %q, %v", kept, err)
+	}
 	sqlite, err := DatabaseURL("sqlite:///var/lib/flightdeck/fd.db")
 	if err != nil || sqlite != "sqlite:///var/lib/flightdeck/fd.db" {
 		t.Fatalf("a sqlite url must be returned unchanged: %q, %v", sqlite, err)
@@ -30,9 +34,9 @@ func TestDatabaseURL_SetsTheLockTimeoutOnPostgresOnly(t *testing.T) {
 	}
 }
 
-// The runtime parameter reaches the server: every connection of a pool
-// opened on the worker's URL reports the lock timeout. SQLite has no
-// such parameter, so that half of the run has nothing to check.
+// The setting reaches the server: every connection of a pool opened on
+// the worker's URL reports the lock timeout. SQLite has no such
+// parameter, so that half of the run has nothing to check.
 func TestDatabaseURL_LockTimeoutReachesPostgres(t *testing.T) {
 	each(t, func(t *testing.T, db *storage.DB) {
 		if db.Backend != storage.Postgres {

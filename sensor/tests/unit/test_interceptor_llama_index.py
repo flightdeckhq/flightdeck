@@ -720,6 +720,56 @@ def test_control_flow_step_drops_are_not_failures(llama: Any) -> None:
     assert "state" not in end
 
 
+@pytest.mark.parametrize("ends", ["exit", "drop", "close"])
+@pytest.mark.parametrize("at", ["reading its event", "entering its scope"])
+def test_a_step_that_enters_as_its_run_ends_leaves_nothing_behind(
+    llama: Any, monkeypatch: pytest.MonkeyPatch, at: str, ends: str
+) -> None:
+    """A sync step enters on a worker thread, so the run can end between
+    any two of its steps' own: the step then opens no child (nothing would
+    end it), and leaves neither a step entry nor its scope."""
+    prior = flightdeck_sensor._session
+    rec = _Recorder()
+    try:
+        tracker, run_id = _followed_run(llama, rec)
+
+        def end_run() -> None:
+            if ends == "exit":
+                tracker.exit(run_id, None)
+            elif ends == "drop":
+                tracker.drop(run_id, RuntimeError("the run failed"))
+            else:
+                tracker.close()
+
+        class _EndsTheRun:
+            @property
+            def current_agent_name(self) -> str:
+                end_run()
+                return "next"
+
+        event: Any = _EndsTheRun()
+        if at == "entering its scope":
+            event = _AgentInput("solo")
+            enter_scope = rec.session.enter_subagent_scope
+
+            def enter_then_end(scope: Any) -> Any:
+                token = enter_scope(scope)
+                end_run()
+                return token
+
+            monkeypatch.setattr(rec.session, "enter_subagent_scope", enter_then_end)
+        tracker.enter("BaseWorkflowAgent.run_agent_step-1", _Bound(ev=event), None, run_id)
+        assert tracker._steps == {}
+        assert rec.session.active_subagent_scope() is None
+        # The step's own exit, later, finds nothing to do.
+        tracker.exit("BaseWorkflowAgent.run_agent_step-1", None)
+    finally:
+        flightdeck_sensor._session = prior
+    assert [e["agent_role"] for e in rec.of("session_start")] == ["solo"]
+    assert [e["agent_role"] for e in rec.of("session_end")] == ["solo"]
+    assert rec.of("session_signal") == []
+
+
 def test_a_span_outside_a_followed_run_is_ignored(llama: Any) -> None:
     prior = flightdeck_sensor._session
     rec = _Recorder()

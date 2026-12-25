@@ -349,6 +349,13 @@ func TestConnectionURL_CarriesEveryServicesPostgresParameters(t *testing.T) {
 	if err != nil || !strings.Contains(got, "jit=on") || !strings.Contains(got, "lock_timeout=500") {
 		t.Errorf("connectionURL = %q, %v; the operator's settings must win", got, err)
 	}
+	// So is the rest of the URL: a space in options stays %20, which is
+	// the only space pgx reads.
+	const options = "postgres://u@h/fd?options=-c%20work_mem%3D64MB%20-c%20statement_timeout%3D0"
+	got, err = connectionURL(options)
+	if want := options + "&lock_timeout=8000&jit=off"; err != nil || got != want {
+		t.Errorf("connectionURL = %q, %v, want %q", got, err, want)
+	}
 	for _, same := range []string{
 		"sqlite:///home/o m/a#b/x?y/50%/flightdeck.db",
 		`sqlite://C:\Users\omria\AppData\Local\flightdeck\flightdeck.db`,

@@ -8,7 +8,6 @@ turn pulls the envelope, runs the handler, emits `directive_result`.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 import urllib.request
@@ -23,11 +22,10 @@ except ImportError:
 import flightdeck_sensor
 from flightdeck_sensor import Parameter, Provider
 
-from _helpers import assert_event_landed, init_sensor, print_result
+from _helpers import API_TOKEN, API_URL, assert_event_landed, init_sensor, print_result
 
-API = os.environ.get("FLIGHTDECK_API_URL", "http://localhost:4000/api")
 HEADERS = {
-    "Authorization": f"Bearer {os.environ.get('FLIGHTDECK_TOKEN', 'tok_dev')}",
+    "Authorization": f"Bearer {API_TOKEN}",
     "Content-Type": "application/json",
 }
 called = {"msg": None}
@@ -45,7 +43,7 @@ def handler(ctx, msg=""):
 
 def _api(method, path, body=None):
     data = json.dumps(body).encode() if body else None
-    req = urllib.request.Request(API + path, data=data, method=method, headers=HEADERS)
+    req = urllib.request.Request(API_URL + path, data=data, method=method, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=5) as resp:
         return json.loads(resp.read() or b"null")
 

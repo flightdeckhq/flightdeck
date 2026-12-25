@@ -214,3 +214,36 @@ func TestOTLPRefusalMessagesNameAcceptedSets(t *testing.T) {
 		t.Errorf("content encoding refusal = %q, want %q", otlpContentEncodingRefusal, want)
 	}
 }
+
+// "Try it out" in the Swagger UI sends its request to the spec's server.
+// A path names the origin that served the UI, whatever that is, and
+// /ingest is where every deployment publishes the service. The token's
+// scheme is in the spec too, or every call would be refused 401.
+func TestSwaggerServerIsThePublicPath(t *testing.T) {
+	var spec struct {
+		Servers []struct {
+			URL string `json:"url"`
+		} `json:"servers"`
+		Security   []map[string][]string `json:"security"`
+		Components struct {
+			SecuritySchemes map[string]struct {
+				Type   string `json:"type"`
+				Scheme string `json:"scheme"`
+			} `json:"securitySchemes"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(docs.SwaggerJSON, &spec); err != nil {
+		t.Fatalf("decode swagger.json: %v", err)
+	}
+	if len(spec.Servers) != 1 || spec.Servers[0].URL != "/ingest" {
+		t.Errorf("servers = %+v, want /ingest alone", spec.Servers)
+	}
+	if len(spec.Security) != 1 {
+		t.Fatalf("security = %v, want one requirement", spec.Security)
+	}
+	for name := range spec.Security[0] {
+		if s := spec.Components.SecuritySchemes[name]; s.Type != "http" || s.Scheme != "bearer" {
+			t.Errorf("securitySchemes[%q] = %+v, want an HTTP bearer token", name, s)
+		}
+	}
+}

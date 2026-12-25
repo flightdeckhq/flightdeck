@@ -20,6 +20,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -76,6 +77,18 @@ def test_the_claude_on_path_is_refused_under_any_name(machine: Path) -> None:
     ):
         with pytest.raises(SystemExit, match="on your PATH"):
             rec.check_program(path)
+
+
+def test_a_second_claude_on_path_is_refused(
+    machine: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An npm install that another claude hides, as a stand-in does."""
+    first = _program(machine / "stand-in" / "claude")
+    npm = machine / "home" / "npm" / "bin"
+    gone = machine / "gone"
+    monkeypatch.setenv("PATH", f"{gone}:{first.parent}:{npm}")
+    with pytest.raises(SystemExit, match="on your PATH"):
+        rec.check_program(npm / "claude")
 
 
 @pytest.mark.parametrize(
@@ -268,7 +281,11 @@ def test_a_recording_that_does_not_show_its_scenario_is_not_written(
     assert not (tmp_path / "claude-code-9.9.9").exists()
 
 
-def test_a_program_that_hangs_is_killed_with_what_it_started(tmp_path: Path) -> None:
+def test_a_program_that_hangs_is_killed_with_what_it_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time limit is over as soon as the child runs, however long that
+    takes on a loaded machine."""
     started = tmp_path / "child"
     program = _program(
         tmp_path / "claude",
@@ -277,8 +294,14 @@ def test_a_program_that_hangs_is_killed_with_what_it_started(tmp_path: Path) -> 
         f"open({str(started)!r}, 'w').write(str(child.pid))\n"
         "time.sleep(600)\n",
     )
+
+    def clock() -> float:
+        running = started.exists() and started.read_text()
+        return time.monotonic() + (LIMIT_SECS if running else 0)
+
+    monkeypatch.setattr(rec, "time", SimpleNamespace(monotonic=clock, sleep=time.sleep))
     with pytest.raises(rec.subprocess.TimeoutExpired):
-        rec.run([str(program)], {}, tmp_path, timeout=5.0)
+        rec.run([str(program)], {}, tmp_path, timeout=LIMIT_SECS)
     pid = started.read_text()
     deadline = time.monotonic() + LIMIT_SECS
     while _alive(pid):

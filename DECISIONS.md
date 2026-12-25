@@ -1731,3 +1731,70 @@ did not choose, once per start.
 sends (prices cache reads as input and counts the failure twice); mapping
 the checks (a session per start, with a wrong model on it); `terminal` on
 every `api_error` (a failed background request would mark the session).
+## D-R1 -- A committed Claude Code recording holds structure and usage, not the text of a session
+
+**Date:** 2026-12-25
+**Decision:** a recording under `plugin/tests/fixtures/` keeps the fields the
+plugin reads, the prompts the recorder sends, the texts its tests assert on
+and the starts of text the plugin matches. A placeholder with a length stands
+for every other text. The recorder writes only this form, and a test refuses
+any other. Recordings of other agents and of telemetry are not covered.
+**Why:** a transcript carries far more than the plugin reads: Claude Code's
+own instructions, the model's prose, tool output. One held an account id
+inside a thinking signature, where no search of the text finds it. The
+plugin's events from the reduced recordings differ only in the text.
+**Rejected alternative:** whole transcripts with known identifiers scrubbed
+(a list of what to remove misses what the next version adds); transcripts
+written by hand (they show what we expect, not what Claude Code writes);
+rewriting published history to drop the earlier files.
+## D-M10 -- Flightdeck's own Postgres settings are set after connecting, not at startup
+
+**Date:** 2026-12-25
+**Decision:** every Postgres connection runs `set_config` for `jit` and
+`lock_timeout` right after it is up; the `storage` module takes both out
+of the startup packet. Parameters the operator put in the URL stay there.
+**Why:** PgBouncer refuses a connection whose startup packet holds a
+parameter it does not track, so with its default settings Flightdeck could
+not connect through one, while the guide and the chart suggest a pooler.
+**Rejected alternative:** documenting `ignore_startup_parameters` alone: the
+pooler then drops both settings without a word, so the workers wait on a row
+lock past their own deadline and Postgres compiles every analytics query.
+Moving every URL parameter after the connection was rejected too: `options`
+cannot be set that way, and some settings are accepted only at startup.
+
+## D-M11 -- Capture off wins over the plugin's tool-input knob
+
+**Date:** 2026-12-25
+**Decision:** `captureToolInputs` only narrows a run whose capture is on.
+When the run's stored capture is off, the worker drops the tool input a
+`permission_requested`, `permission_denied` or `skill_command_requested`
+signal carries, as it does a `tool_call`'s, and keeps a fixed list of
+metadata keys. This supersedes the two-knob amendment of D103, which
+allowed tool inputs with `capturePrompts=false`.
+**Why:** capture off means that no prompt and no tool input or output is
+stored. A command line can hold a secret as a prompt can, and one setting
+that settles it can be checked on the server for every client.
+**Rejected alternative:** two independent knobs (the tool inputs of a run
+with capture off were already dropped everywhere but here); withholding
+the fields in the plugin alone (installed versions, and other clients,
+would still send them); a list of input keys to remove (a key a newer
+client adds would be stored until the list caught up).
+
+## D-M02A -- Retention removes captured content by event age and sessions by whole tree, on by default
+
+**Date:** 2026-12-25
+**Decision:** captured content goes 30 days after its event, inline copies
+in the payload included, with a marker on the event; a session goes 365
+days after the last sign of life in its sub-agent tree. Both windows can
+be set, 0 keeps everything, and a database that already holds events loses
+nothing for seven days, by a date the migration stores.
+`events.holds_content`, set by the worker, says which rows to look at.
+**Why:** content is most of the bytes and the sensitive part; metadata
+keeps a year of cost analytics.
+**Rejected alternative:** content per finished session (an agent that runs
+for months would keep its content for ever); keeping everything by
+default, or a size cap (deletes unpredictably); deleting single events of
+a kept session (its totals would no longer add up); an index condition
+that lists the JSON fields (each new field needs a migration, and rows of
+runs with capture off never leave the index); a few minutes of notice
+after each start (nobody reads a service's log).

@@ -309,7 +309,9 @@ postgres:
   # characters in the password (`@` as %40): the URL's user:password
   # part ends at the first `@`. Each flightdeck pod opens at most 80
   # connections, so the server needs max_connections of 80 per pod plus
-  # what else connects, or a pooler in front; the chart cannot check it.
+  # what else connects, or a pooler in session mode in front with a pool
+  # of 80 per pod (guides/self-hosting.md, "A connection pooler"); the
+  # chart cannot check it. In options, write a space as %20, not +.
   externalUrl: ""
   # The same URL from a Secret you created, instead of externalUrl.
   externalUrlSecret:

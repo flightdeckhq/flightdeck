@@ -1,0 +1,8 @@
+{
+ "session_id": "6dba14cb-b6c5-43d7-aee5-d2030d421bfc",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-31-6dba14cb.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeAgent",
+ "timestamp": "2026-12-25T13:31:15.144Z",
+ "prompt": "first prompt"
+}

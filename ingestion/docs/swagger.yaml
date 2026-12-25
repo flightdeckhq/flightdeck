@@ -115,6 +115,10 @@ components:
           example: "2"
           type: string
       type: object
+  securitySchemes:
+    BearerAuth:
+      scheme: bearer
+      type: http
 externalDocs:
   description: ""
   url: ""
@@ -689,5 +693,7 @@ paths:
       summary: Export OTLP traces
       tags:
       - otlp
+security:
+- BearerAuth: []
 servers:
-- url: localhost:8080/
+- url: /ingest

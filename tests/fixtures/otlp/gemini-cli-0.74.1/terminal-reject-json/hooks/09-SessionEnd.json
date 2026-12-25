@@ -1,0 +1,8 @@
+{
+ "session_id": "7d7432f2-af93-4029-b454-89ce4adece56",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-31-7d7432f2.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "SessionEnd",
+ "timestamp": "2026-12-25T13:31:38.961Z",
+ "reason": "exit"
+}

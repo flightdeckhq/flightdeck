@@ -34,8 +34,9 @@ type Config struct {
 	Hosts HostPolicy
 	// IngestReadTimeout and IngestWriteTimeout are the per-request
 	// deadlines on /ingest, the ingestion service's own; APIReadTimeout
-	// is the read deadline on /api other than the WebSocket. Zero leaves
-	// a deadline unset.
+	// is the read deadline on /api other than the WebSocket. A read
+	// deadline applies only to a request that has a body (withDeadlines).
+	// Zero leaves a deadline unset.
 	IngestReadTimeout  time.Duration
 	IngestWriteTimeout time.Duration
 	APIReadTimeout     time.Duration
@@ -99,6 +100,14 @@ func New(c Config) http.Handler {
 // listeners allowed. The deadlines come from the services' named
 // constants; the one server here cannot carry them server-wide because
 // the query API's WebSocket must stay open.
+//
+// The read deadline is set only on a request that has a body. While a
+// handler runs, net/http keeps a read pending on the connection to
+// notice a client that goes away, and when that read fails it cancels
+// the request: a deadline left on a request with nothing to read ends a
+// slow query at the deadline, answered 503 with no body, instead of at
+// the service's own request timeout. net/http clears the deadline
+// itself once a body has been read to its end.
 func withDeadlines(h http.Handler, read, write time.Duration, exempt func(*http.Request) bool) http.Handler {
 	if read == 0 && write == 0 {
 		return h
@@ -107,7 +116,7 @@ func withDeadlines(h http.Handler, read, write time.Duration, exempt func(*http.
 		if exempt == nil || !exempt(r) {
 			rc := http.NewResponseController(w)
 			now := time.Now()
-			if read > 0 {
+			if read > 0 && r.Body != nil && r.Body != http.NoBody {
 				if err := rc.SetReadDeadline(now.Add(read)); err != nil {
 					slog.Debug("read deadline not supported on this connection", "err", err)
 				}

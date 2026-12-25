@@ -212,7 +212,7 @@
         },
         "/v1/events": {
             "post": {
-                "description": "Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row. An event may list up to 16 other session ids in directive_session_ids; the response then carries the oldest directive pending for the event's own session or any of them, and directive.session_id names the one it is for. features lists what this server supports: child_directives means it honours directive_session_ids.",
+                "description": "Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row. An event may list up to 16 other session ids in directive_session_ids; the response then carries the oldest directive pending for the event's own session or any of them, and directive.session_id names the one it is for. features lists what this server supports: child_directives means it honours directive_session_ids. An event may name the turn of its run it belongs to in turn_id, a string of 1 to 128 printable ASCII characters without spaces.",
                 "parameters": [
                     {
                         "description": "Bearer token",

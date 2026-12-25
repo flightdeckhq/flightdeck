@@ -130,6 +130,16 @@ const (
 	maxSignalDataValueLen = 256
 )
 
+// maxTurnIDLen caps turn_id. The ids clients have for a turn are a UUID
+// (36 characters) or a trace id (32); 128 leaves room for an
+// application's own request id without admitting a blob.
+const maxTurnIDLen = 128
+
+// turnIDRegex is a turn_id's form: printable ASCII with no space. An
+// opaque id needs nothing else, and running text does not pass, so the
+// field cannot carry a prompt whatever the capture setting.
+var turnIDRegex = regexp.MustCompile(fmt.Sprintf(`^[!-~]{1,%d}$`, maxTurnIDLen))
+
 // uuidRegex matches the canonical 8-4-4-4-12 hex form. Any version
 // (v1/v4/v5) and any variant bits are accepted -- the identity
 // derivation produces v5 UUIDs and legacy session_ids may be v4, but
@@ -229,7 +239,7 @@ type EventRequest map[string]any
 // EventsHandler handles POST /v1/events.
 //
 // @Summary      Submit agent event
-// @Description  Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row. An event may list up to 16 other session ids in directive_session_ids; the response then carries the oldest directive pending for the event's own session or any of them, and directive.session_id names the one it is for. features lists what this server supports: child_directives means it honours directive_session_ids.
+// @Description  Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row. An event may list up to 16 other session ids in directive_session_ids; the response then carries the oldest directive pending for the event's own session or any of them, and directive.session_id names the one it is for. features lists what this server supports: child_directives means it honours directive_session_ids. An event may name the turn of its run it belongs to in turn_id, a string of 1 to 128 printable ASCII characters without spaces.
 // @Tags         events
 // @Accept       json
 // @Produce      json
@@ -556,6 +566,9 @@ func validateEventPayload(payload map[string]any, now time.Time) string {
 	if msg := validateDirectiveSessionIDs(payload); msg != "" {
 		return msg
 	}
+	if msg := validateTurnID(payload); msg != "" {
+		return msg
+	}
 	if rawRole, ok := payload["agent_role"]; ok && rawRole != nil {
 		role, isStr := rawRole.(string)
 		if !isStr {
@@ -739,6 +752,24 @@ func validateDirectiveSessionIDs(payload map[string]any) string {
 		if id, ok := v.(string); !ok || !uuidRegex.MatchString(id) {
 			return "directive_session_ids must hold canonical UUIDs"
 		}
+	}
+	return ""
+}
+
+// validateTurnID enforces the form of the optional turn_id on every event
+// type; which types carry one is the client's rule. Null counts as
+// absent. The message does not quote the value: a refused one may be
+// text.
+func validateTurnID(payload map[string]any) string {
+	raw, present := payload["turn_id"]
+	if !present || raw == nil {
+		return ""
+	}
+	if id, ok := raw.(string); !ok || !turnIDRegex.MatchString(id) {
+		return fmt.Sprintf(
+			"turn_id must be a string of 1 to %d printable ASCII characters without spaces when present",
+			maxTurnIDLen,
+		)
 	}
 	return ""
 }

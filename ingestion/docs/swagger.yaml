@@ -147,7 +147,8 @@ paths:
         the response then carries the oldest directive pending for the event''s own
         session or any of them, and directive.session_id names the one it is for.
         features lists what this server supports: child_directives means it honours
-        directive_session_ids.'
+        directive_session_ids. An event may name the turn of its run it belongs to
+        in turn_id, a string of 1 to 128 printable ASCII characters without spaces.'
       parameters:
       - description: Bearer token
         in: header

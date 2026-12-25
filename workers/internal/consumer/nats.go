@@ -315,6 +315,12 @@ type EventPayload struct {
 	OriginatingEventID     string          `json:"originating_event_id,omitempty"`
 	OriginatingCallContext string          `json:"originating_call_context,omitempty"`
 
+	// TurnID names the turn of the run the event belongs to: what one
+	// user prompt, or one top-level run of an agent framework, caused.
+	// An opaque id, the same on a sub-agent's events as on its parent's;
+	// absent when the client does not report turns.
+	TurnID string `json:"turn_id,omitempty"`
+
 	// MCP discovery family carries the list
 	// of identifiers the server returned. Sensor caps at 100 +
 	// stamps Truncated when over the cap. Operationally key for

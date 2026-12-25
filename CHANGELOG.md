@@ -366,6 +366,11 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A reported cost is the same on both databases.** The API returned
+  `cost_reported` rounded to eight decimal places on Postgres and with
+  every decimal the client sent on SQLite. Flightdeck now rounds it to
+  eight places before it stores it, on both. Events already in a SQLite
+  database keep the value they have.
 - **Claude Desktop's Code tab, and Claude Code under a service name of
   your own, are accepted over OpenTelemetry.** Flightdeck knew Claude Code
   by `service.name=claude-code` and rejected every session with another

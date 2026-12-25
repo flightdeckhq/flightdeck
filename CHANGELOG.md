@@ -227,7 +227,8 @@ All notable changes to Flightdeck are documented here.
   file is a `skill_command_requested` signal, its text only while tool
   inputs are captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
-  or later, skill commands 2.1.332.
+  or later, the tool call an interrupt stopped 2.1.339, skill commands
+  2.1.332.
 
 ### Changed
 
@@ -307,6 +308,17 @@ All notable changes to Flightdeck are documented here.
   event that arrived meanwhile waited for it. The write took about 0.4 s
   on a fast machine and could outlast the Claude Code plugin's two
   seconds on a slow or busy one; it now takes about a tenth of that.
+- **A compaction's tokens count in a Claude Code session.** The model call
+  that writes a compaction's summary is in no transcript, so the plugin
+  missed it: about 20,000 tokens for a short session, more for a long
+  one. It is now a `post_call` on the session, or on the sub-agent that
+  was compacted, with its model, tokens and cache split, and
+  `provider_metadata.query_source` set to `compact`. An interrupted
+  compaction is still not counted: Claude Code records no usage for it.
+- **The Claude Code plugin leaves no stray folder on Windows.** The first
+  MCP server a user approved made a folder in `~/.claude/flightdeck` named
+  like the approvals file without its last letter. One that is there
+  already is empty and can be deleted.
 - A run no longer shows "Shutdown in progress" because a stop is still
   pending for another run of the same flavor: `has_pending_directive` on
   `GET /v1/sessions/{id}` now counts only stops that will reach that
@@ -814,6 +826,19 @@ All notable changes to Flightdeck are documented here.
   listed both. The workers now drop the tag from a Claude id; the id as
   sent stays in the event's requested model. Rows stored before the
   upgrade keep the tag.
+
+- **A Claude Code sub-agent that is resumed or interrupted is reported as
+  it ran.** One that had handed its report back, was resumed and then
+  answered in plain text sent the old report again. The message a
+  sub-agent was resumed with was missing from its new start, and one
+  resumed after a `claude --resume` showed the prompt it was first given
+  instead: Claude Code writes the message a moment after the hook runs, so
+  the plugin now waits for it, at most a second. The `SubagentHandback`
+  call was listed after the end of the sub-agent's session and now comes
+  before it, as does any other tool event sent late. A sub-agent cut off by
+  an interrupt, or stopped with `TaskStop`, stayed active until it went
+  stale, because Claude Code reports no stop for it; the plugin now ends
+  its session, with `end_reason` `interrupted`.
 
 ## v0.11.0 — 2026-11-15
 

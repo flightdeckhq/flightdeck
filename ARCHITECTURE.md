@@ -575,9 +575,13 @@ flightdeck/
 │   │   └── scripts/
 │   │       ├── observe_cli.mjs           # Hook entry: reads + parses stdin, hands the event to claude_code/dispatch.mjs;
 │   │       │                             # re-invoked with --session-end-worker as the detached SessionEnd worker
-│   │       ├── core/                     # Client-agnostic hook-adapter pieces
+│   │       ├── core/                     # Client-agnostic hook-adapter pieces (Shared modules, below)
 │   │       │   ├── config.mjs            # FLIGHTDECK_* resolution, value bounds, plugin version
+│   │       │   ├── log.mjs               # Where the shared modules' messages go: stderr, or what the integration sets
 │   │       │   ├── poster.mjs            # Event POST with timeout + one-line failure logging
+│   │       │   ├── directives.mjs        # The events a directive owes and the sentence a stop refuses with
+│   │       │   ├── tool_content.mjs      # Tool-input sanitiser, tool-output bound, tool error block
+│   │       │   ├── cut.mjs               # Cut marks and the pointers that name a cut value
 │   │       │   ├── state.mjs             # The state directory: every on-disk marker and cache, pruning
 │   │       │   └── events.mjs            # Hook-name -> event_type alias table a binding supplies
 │   │       ├── claude_code/              # Claude Code binding
@@ -587,11 +591,12 @@ flightdeck/
 │   │       │   ├── session.mjs           # Native + Flightdeck session id, marker clearing, session_start backstop
 │   │       │   ├── context.mjs           # Runtime context and Claude Code run-mode signals (entrypoint, CI, remote)
 │   │       │   ├── transcript.mjs        # Transcript JSONL reader: per-call turns, tokens, latency
+│   │       │   ├── compaction_calls.mjs  # The model calls Claude Code made to compact, from its record of its own calls
 │   │       │   ├── post_call.mjs         # Session billing endpoint, cost fields, deduplicated post_call flush
 │   │       │   ├── stop_failure.mjs      # StopFailure -> llm_error: Claude Code's API-error codes in the shared taxonomy
 │   │       │   ├── interrupt.mjs         # Interrupt: the wait for the cut-off turn, the tool calls it stopped
 │   │       │   ├── signals.mjs           # Compaction, model-switch, notification, permission, command, skill-command, task, teammate, cwd, directory, config, elicitation and interrupt hooks -> session_signal
-│   │       │   ├── tools.mjs             # Tool-input sanitiser, tool duration, tool error block
+│   │       │   ├── tools.mjs             # Tool duration, tool event id, tool_call payload
 │   │       │   ├── tool_events.mjs       # Tool event delivery: owed record kept until the POST is answered, rebuild of a failed POST
 │   │       │   ├── mcp.mjs               # MCP tool-name parsing, server fingerprints, mcp_tool_call emission
 │   │       │   ├── mcp_policy_dispatch.mjs  # MCP policy at SessionStart, PreToolUse decision, PostToolUse approval
@@ -603,13 +608,14 @@ flightdeck/
 │   │       ├── uuid5.mjs                 # RFC 4122 v5 UUID, no npm dependency
 │   │       ├── mcp_identity.mjs          # MCP server identity (Node twin of sensor interceptor/mcp_identity.py)
 │   │       ├── mcp_policy.mjs            # MCP policy fetch, per-session policy cache, per-server classification
-│   │       └── remembered_decisions.mjs  # Per-token cache of operator approvals for unknown MCP servers
+│   │       └── remembered_decisions.mjs  # Per-token cache of the user's approvals for unknown MCP servers, in a folder per agent
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract* (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
-│       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
+│       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
+│       │                       # mcp_identity, mcp_policy, remembered_decisions
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
 │       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
@@ -3580,6 +3586,48 @@ With enforcement off the two gate commands end before they start this
 script, so what they print does not depend on the host: `{}` from
 PowerShell, nothing from a POSIX shell (see Hook configuration).
 
+### Shared modules
+
+The modules in `plugin/hooks/scripts/core/`, and the ones beside
+`observe_cli.mjs` (`agent_id`, `mcp_identity`, `mcp_policy`,
+`remembered_decisions`, `uuid5`), are written for any coding agent whose
+integration runs JavaScript. They import nothing from `claude_code/`, and
+neither does any other integration: `plugin/tests/shared_modules.test.mjs`
+fails when one does. So a change to the Claude Code binding cannot change
+the files another agent runs.
+
+`billing.mjs` stands beside them and keeps to the same import boundary,
+but it answers for Claude Code only: it runs `claude auth status` and reads
+`.claude.json` and Claude Code's own variables. Another integration does
+not use it.
+
+Two shared modules read variables Claude Code sets, and use a default
+where they are absent. `core/config.mjs` takes the server, the token and
+enforcement from `CLAUDE_PLUGIN_OPTION_*` when the `FLIGHTDECK_*` variable
+is not set, and has prompt and tool input capture on unless a
+`FLIGHTDECK_*` variable turns it off. `core/state.mjs` keeps its files
+under `CLAUDE_PLUGIN_DATA`, or in the system temp folder without it. What
+else differs between agents is passed in:
+
+- **Messages.** The shared modules write through `core/log.mjs`: one line
+  each, to stderr unless the integration sets another place with
+  `setLog`. A log that cannot be written is ignored.
+- **Directives.** `core/directives.mjs` builds the events a directive owes
+  from the agent's words: its name, the name of its integration, what a
+  stop does to the session, what a budget warning told the user, and what
+  became of a `degrade`. `contracts/directive_events.json` holds words, a
+  directive and the exact events for each case, for this builder and any
+  other implementation of it to assert. The sentence a stop refuses with
+  opens with `Flightdeck: `; Claude Code's opens with `Stopped by
+  Flightdeck: ` (see Enforcement).
+- **Tool content.** `core/tool_content.mjs` holds the input whitelist, the
+  output bound and the error block, with their limits (see Tool input
+  sanitisation, Tool output, Tool calls and failures).
+- **Approvals.** `remembered_decisions.mjs` takes the folder its file is
+  in, Claude Code's by default, so a server approved in one agent is not
+  approved in another (see MCP Protection Policy, Plugin remembered
+  decisions).
+
 ### Hook configuration
 
 `plugin/hooks/hooks.json` registers twenty-seven hooks, each running
@@ -3597,10 +3645,11 @@ Each value is sized for the hook's normal worst case:
 | `PreToolUse` | 10 | local reads only (the policy cache, remembered decisions and, with enforcement on, the control state), plus a 2 s heartbeat when the session has been quiet for 5 s |
 | `UserPromptSubmit` (the enforcement gate) | 10 | the same control-state read and heartbeat |
 | `PostToolUse`, `PostToolUseFailure`, `Stop`, `StopFailure` | 30 | the transcript flush: up to two `claude auth status` runs (5 s each) for a session whose billing mode is not settled, then 2 s per unsent turn |
-| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, the same flush, the tool calls the interrupt stopped, then the signal's POST (2 s) |
+| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, and up to 1 s more while a subagent is still running, the same flush, the tool calls the interrupt stopped, the ends of the subagents it cut off, then the signal's POST (2 s) |
+| `PostCompact` | 30 | the same flush, the compaction's own model call included, then the signal's POST (2 s) |
 | `SubagentStop` | 30 | up to 2 s for the subagent's final turn to reach its transcript, the same flush over that transcript, then the child `session_end` |
-| `SubagentStart` | 15 | up to 1 s for the subagent's files, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
-| `PreCompact`, `PostCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
+| `SubagentStart` | 15 | up to 1 s for the subagent's files, and on a resume up to 1 s for the message that resumed it, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
+| `PreCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
 
 Claude Code cancels a synchronous hook that runs out of time and carries on, as for
 any non-blocking error. What the hook had not done by then is deferred
@@ -3663,7 +3712,9 @@ These stay synchronous:
   approval the next call's `PreToolUse` reads;
 - `SessionEnd` hands off to its worker inside Claude Code's exit budget;
 - `PreCompact`, `PostCompact` and `PostModelSwitch` are rare and send one
-  event each, and in a print-mode run a compaction or a `/model` switch
+  event each (`PostCompact` after the transcript flush, which seldom finds
+  more to send than the compaction's own call, but also sends what earlier
+  hooks still owe), and in a print-mode run a compaction or a `/model` switch
   is often the run's last act, so Claude Code would cancel them as
   pending async hooks at exit. Claude Code holds the next request up to
   five seconds for a `PostModelSwitch` hook's output; the plugin's
@@ -3736,7 +3787,9 @@ The same lateness applies to a subagent: its interior hooks run async,
 so on a slow server an interior `tool_call` can reach the worker after
 the child's `session_end` (sent by `SubagentStop`) and be stored without
 side effects. Such a late hook never sends the child's `session_start`
-again (see Subagent hooks), so it cannot reopen the child.
+again (see Subagent hooks), so it cannot reopen the child, and it dates
+its tool event when it started, or a millisecond before the child's end
+when that is earlier, so the timeline shows the end last.
 
 ### Session identity
 
@@ -3942,7 +3995,7 @@ session's own parent: null when the main session made the call.
 With `capturePrompts` on, a `tool_call`'s content carries the tool's
 response as one `tool_result` block under `response`, whose `content` is
 a string of at most 2000 characters (`TOOL_OUTPUT_MAX_CHARS` in
-`tools.mjs`). The bound keeps a preview: the head of a command's output
+`core/tool_content.mjs`). The bound keeps a preview: the head of a command's output
 or of a file read shows what the tool returned, while the whole response
 would be stored again on every tool call of a session. The bound counts
 characters (code points), so a cut never splits one.
@@ -4144,10 +4197,12 @@ the parent's `Agent` tool call. Both exist by the time the asynchronous
   so parallel subagents each get their own; without a meta file it is
   the subagent transcript's first user message given as a string, and
   a fork has none.
-- The outgoing message is the `message` of the subagent's last
-  `SubagentHandback` call (the tool a subagent reports back through),
-  else the hook's `last_assistant_message`, else the text of the
-  subagent's last assistant turn.
+- The outgoing message is the `message` of the last `SubagentHandback`
+  call (the tool a subagent reports back through) of the execution that
+  ends, else the hook's `last_assistant_message`, else the text of that
+  execution's last assistant turn. An execution starts at the last prompt
+  before the subagent's last turn, so a resumed subagent that answers in
+  plain text does not repeat the report of an earlier execution.
 - A hook that carries `tool_input.prompt` or `tool_response` itself
   (older Claude Code versions) uses those.
 
@@ -4177,7 +4232,10 @@ record too, with the origin `task-notification`, but its text is Claude
 Code's notice of the task rather than a message to the subagent, so a
 wake's start carries no message, neither the notice nor the spawn's
 prompt. The first start of a subagent that ran before, under an earlier
-parent session, carries the resume's message the same way. A
+parent session, carries the resume's message the same way. Claude Code
+runs `SubagentStart` about a tenth of a second before that record is on
+disk, so the hook of a subagent that ran before waits for it, up to one
+second; without capture there is no message to wait for. A
 hook of the child that runs while the marker is in place, an async hook
 of an execution that has ended, never sends a `session_start`, so it
 cannot reopen the child; it first waits up to one second for a resume's
@@ -4217,14 +4275,25 @@ and costs the background hook the full two seconds. The check for a
 resume's prompt after the final turn (above) then runs as for any other
 final turn, except that a queued command after a hand-back is not taken
 for a resume, since it can be a notification that arrived with the
-hand-back's own result. Until it is accepted the end is owed:
+hand-back's own result.
+
+Claude Code runs `SubagentStop` for a hand-back before `PostToolUse` for
+the `SubagentHandback` call itself. The call still reaches the server
+before the child's end: its hook does not wait for a resume's
+`SubagentStart` as other late hooks do, and is done well inside the two
+seconds `SubagentStop` waits after a hand-back. It is dated just before
+the end (see Hook configuration). When that hook takes more than two
+seconds to start, the call is stored on the closed child, in the same
+place in the timeline.
+
+Until it is accepted the end is owed:
 `SubagentStop` records it in `subagent-ends-<outer session id>.json`
 before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
-`Stop`, `StopFailure` or `SubagentStop`) sends the remaining turns and
-the end, and the `SessionEnd` worker does so last; as with a turn's
-claim, an entry whose process is alive is left to it. An end still owed
+`Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
+the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
+turn's claim, an entry whose process is alive is left to it. An end still owed
 when its subagent is resumed is sent before the resume's
 `session_start`, and dropped if that fails, so that it cannot close the
 resumed child.
@@ -4259,10 +4328,26 @@ read from its meta file's `agentType`), taking over orphaned claims, and
 sends the ends still owed. A session without a mint time skips that
 pass.
 
+**Interrupted subagents.** Claude Code runs no `SubagentStop` for a
+subagent it cut off: one that was running when someone interrupted the
+turn, or one the model stopped with `TaskStop`. It writes the interrupt
+marker (`[Request interrupted`) as the last record of the subagent's
+transcript instead. So the parent's `Interrupt` and `Stop` hooks, and the
+`SessionEnd` worker last, look at each subagent of the session that has
+started and not ended, and one whose transcript ends in that marker is ended as `SubagentStop` would
+have ended it: its unsent turns, the tool events it owes, then a child
+`session_end`, dated when the marker was written, with `end_reason`
+`interrupted` and no `outgoing_message`, since it reported nothing.
+`Interrupt` waits up to a second for the marker while a subagent is still
+running. A background subagent the interrupt left alone gets no marker
+and stays open for its own `SubagentStop`. An interrupted subagent that
+is resumed later is a resume like any other. The end is owed like any
+other too, so a failed POST is sent by a later hook.
+
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child
 `session_end` (disambiguation). Subagent crashes that never
-reach a clean `SubagentStop` fall through the worker's existing
+reach a clean `SubagentStop`, and leave no interrupt marker, fall through the worker's existing
 state-revival path: the child session ages from
 `active` to `stale` to `lost`, and the next event for the
 `session_id` (or the reconciler) closes the loop.
@@ -4310,6 +4395,41 @@ turns included); a subagent's counts only its own turns. The plugin
 sends no `cost_reported`: Claude Code's transcript holds its cost only
 as occasional cumulative session totals, so its calls are priced from
 the pricing table like any other.
+
+**Compaction calls.** The model call that writes a compaction's summary is
+in no transcript. Claude Code keeps it in
+`<parent>/subagents/model-calls/calls.jsonl.record`, one file for the
+session and all its subagents, as a chain of three records: the request
+(`attachment.sent`: the model, the reasoning effort, and in `from.runs` the
+stretches of conversation it was made from), the instruction, and the
+outcome (`attachment.came`: the request id, stop reason and usage). The
+outcome is on disk before `PostCompact` runs, and a later `--resume`
+appends to the same file. In the versions checked (2.1.339 to 2.1.358) only
+compactions are recorded there (`attachment.source` is `compact`); a
+version that writes no such file has its compactions' tokens uncounted.
+
+Every flush reads the file together with the transcript and sends each
+compaction call among the turns, in time order and under the same rules
+(once, retried, bounded by the session's mint time), so it counts in
+`tokens_used_session` too. Its `post_call` has the request's model as
+`model` and `model_requested`, no `model_served` (the record does not name
+the model that answered), `provider_metadata.query_source` = `compact`, the
+outcome's time as its timestamp, and the time since the request as
+`latency_ms`. Its event id is derived from the outcome record's `uuid`,
+which stands in for the message id Claude Code does not record.
+`PostCompact` flushes, so the call shows when the compaction ends, before
+its `context_compacted` signal.
+
+A call belongs to the conversation that was compacted. The last of
+`from.runs` that is not the instruction's own (`agentId` `model-calls`)
+names it: a subagent by its `agentId`, the main conversation by having
+none. So a subagent's compaction is reported on its child session. A call
+is not sent when its request record is missing, because its session is then
+unknown; when its outcome has no usage, which is how Claude Code records a
+compaction that was interrupted; or when its `source` is anything but
+`compact`, because such a call could be in a transcript as well. The event
+carries no content, with capture on either: the record holds no response,
+and the summary is on the `context_compacted` signal.
 
 A turn whose every record carries Claude Code's `<synthetic>` model is
 not a model call: Claude Code writes one, with zero usage, for a turn
@@ -4485,6 +4605,9 @@ enforcement on, the plugin applies it to the session's control state
 | `warn` | The next gated hook shows Claude Code's user a message (`systemMessage`) that the session crossed the token policy's warn threshold; `policy_warn` is sent. |
 | `degrade` | A hook cannot change Claude Code's model, so a degrade is advisory: the user is told the session crossed the degrade threshold and how to switch (`/model <degrade_to>`); `policy_degrade` and an `acknowledged` `directive_result` are sent. |
 | `custom` | Not supported: `directive_result` with `directive_status=error`. |
+
+The events are built by the shared `core/directives.mjs` from Claude
+Code's words, which `claude_code/control.mjs` holds (see Shared modules).
 
 A subagent's hooks also apply the control state of the session that
 spawned it, so stopping a session stops its subagents.
@@ -11498,8 +11621,10 @@ Operator-actionable enrichment:
   reason, passed through as sent and bounded to 64 characters (known
   values include `clear`, `resume`, `logout`, `prompt_input_exit` and
   `other`), carried next to `close_reason`, which stays `normal_exit`
-  for all of them. Ingestion rejects a non-string. Stored in
-  `payload.end_reason`.
+  for all of them. On the child session of a subagent that was
+  interrupted it is `interrupted`, the plugin's own word, and there is no
+  `close_reason`, as on every child end the plugin sends. Ingestion
+  rejects a non-string. Stored in `payload.end_reason`.
 
 ### `pre_call`
 
@@ -11561,8 +11686,9 @@ Operator-actionable enrichment additionally carries:
   same reply report the same id.
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
-  a UTF-8 boundary and set only on calls reported over OTLP (see
-  Ingestion API > OTLP ingest).
+  a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
+  ingest). The plugin sets it only on the call that compacted a
+  conversation, to `compact` (see Plugin > Per-turn flush).
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
   `azure` for Azure OpenAI hosts; an Anthropic call reports `anthropic`, `bedrock`, `bedrock-mantle`, `aws`,
@@ -12610,7 +12736,7 @@ search patterns, and prompt strings on tools that accept one.
 
 Every tool_input passes through the sanitiser before emission. The
 sanitiser is a strict whitelist implemented in
-`plugin/hooks/scripts/claude_code/tools.mjs::sanitizeToolInput`:
+`plugin/hooks/scripts/core/tool_content.mjs::sanitizeToolInput`:
 
 - Keys kept: `file_path`, `command`, `query`, `pattern`, `prompt`. Every
   other field is dropped at the source; structured inputs that don't map
@@ -13230,7 +13356,9 @@ is the local cache of de-facto approvals — servers the user said
 The file path is per-token: `<tokenPrefix>` is the first 16 hex
 characters of `sha256(token)`, matching the access-token prefix
 indexing pattern used by the API. Two operators on the same
-machine using different bearer tokens see distinct files.
+machine using different bearer tokens see distinct files. The folder is
+a parameter of the module, and `~/.claude/flightdeck` is Claude Code's:
+another agent's integration keeps its approvals in a folder of its own.
 
 File schema:
 

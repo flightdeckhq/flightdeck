@@ -27,13 +27,15 @@ import {
   readOwedSubagentEnds,
   releaseOwedSubagentEnd,
   releaseSessionStart,
+  subagentEndedAt,
   takeOwedSubagentEnd,
 } from "../core/state.mjs";
 import { uuid5 } from "../uuid5.mjs";
+import { withCompactionCalls } from "./compaction_calls.mjs";
 import { finishControl } from "./control.mjs";
 import { defaultFlushDeadline, flushPostCallTurns, readTurnsBounded, refusedForGood } from "./post_call.mjs";
 import { sendOwedToolCalls } from "./tool_events.mjs";
-import { INTERRUPT_MARKER_RE, readTurns } from "./transcript.mjs";
+import { INTERRUPT_MARKER_RE, isInterruptMarker, readTurns } from "./transcript.mjs";
 
 // ---------------------------------------------------------------------
 // SubagentStart / SubagentStop emission.
@@ -521,11 +523,14 @@ export function subagentIncomingMessage({ hookEvent, subagentTranscript, parentT
   return null;
 }
 
+/** The tool a subagent hands its report back through. */
+export const HANDBACK_TOOL = "SubagentHandback";
+
 /** The report a SubagentHandback call in ``record`` carries, or null. */
 function handbackMessage(record) {
   for (const block of contentBlocks(record)) {
     const message = block?.input?.message;
-    if (block?.type === "tool_use" && block.name === "SubagentHandback" && typeof message === "string" && message.trim() !== "") {
+    if (block?.type === "tool_use" && block.name === HANDBACK_TOOL && typeof message === "string" && message.trim() !== "") {
       return message;
     }
   }
@@ -549,10 +554,12 @@ function lastAssistantText(records) {
 
 /**
  * A subagent's report back to its parent: the hook's own
- * ``tool_response`` (older Claude Code), else the ``message`` of its
- * last SubagentHandback call, else the hook's
- * ``last_assistant_message``, else its last assistant message's text.
- * A fork's copied history is not the subagent's.
+ * ``tool_response`` (older Claude Code), else the ``message`` of the last
+ * SubagentHandback call of the execution that ends, else the hook's
+ * ``last_assistant_message``, else the text of that execution's last
+ * assistant message. The execution starts at the last prompt before the
+ * subagent's last turn: what an earlier one reported is not repeated. A
+ * fork's copied history is not the subagent's.
  */
 export function subagentOutgoingMessage({ hookEvent, subagentTranscript, parentTranscript, role }) {
   if (hookEvent?.tool_response != null) return hookEvent.tool_response;
@@ -560,7 +567,10 @@ export function subagentOutgoingMessage({ hookEvent, subagentTranscript, parentT
   const copied = isForkSubagent(role, subagentTranscript)
     ? copiedMessageIds(records, subagentTranscript, parentTranscript)
     : new Set();
-  const own = records.filter((record) => record.type === "assistant" && !copied.has(record.message?.id));
+  const isOwn = (record) => record.type === "assistant" && !copied.has(record.message?.id);
+  const lastOwn = records.findLastIndex(isOwn);
+  const start = records.slice(0, Math.max(lastOwn, 0)).findLastIndex((record) => promptText(record) !== null);
+  const own = records.slice(start + 1).filter(isOwn);
   for (let i = own.length - 1; i >= 0; i--) {
     const message = handbackMessage(own[i]);
     if (message !== null) return message;
@@ -701,11 +711,12 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
     // wake by a task notification has none), a resume carries no message
     // rather than repeat the spawn's, and a first start carries the prompt
     // it was spawned with.
-    const resumeMessage = subagentResumeMessage({
-      subagentTranscript,
-      parentTranscript: hookEvent.transcript_path,
-      role,
-    });
+    const run = { subagentTranscript, parentTranscript: hookEvent.transcript_path, role };
+    // When the subagent ran last, for one that has: under this session (its
+    // ended marker) or, with turns older than it, under an earlier one.
+    const since = resumed ? subagentEndedAt(childSessionId) : bounds.notBefore;
+    if (since !== null) await waitForResumePrompt({ ...run, since });
+    const resumeMessage = subagentResumeMessage({ ...run, since });
     if (resumeMessage !== null) {
       promptBody = resumeMessage;
     } else if (!resumed) {
@@ -933,6 +944,11 @@ function promptText(record) {
   return text.trim() === "" || INTERRUPT_MARKER_RE.test(text.trim()) ? null : text;
 }
 
+/** Whether ``record`` is the marker Claude Code writes when it cuts a run off. */
+function isInterruptRecord(record) {
+  return record.type === "user" && isInterruptMarker(record.message?.content);
+}
+
 // How the meta user record opens that Claude Code writes when a subagent
 // that must report through SubagentHandback ended its turn without it.
 const HANDBACK_DEMAND_RE = /^\[handback-send-enforce\]/;
@@ -964,15 +980,51 @@ async function handbackDemandedSoon(run) {
   }
 }
 
-/** The records of a subagent transcript's tail after its last assistant record of its own; null when it has none. */
-function recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role }) {
+/**
+ * The records of a subagent transcript's tail after its last assistant
+ * record of its own; null when it has none. With ``since`` (epoch
+ * milliseconds), after the last such record from before that time and up
+ * to the next one, when there is one from before it: a subagent that was
+ * resumed may have answered already.
+ */
+function recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role, since = null }) {
   if (!subagentTranscript) return null;
   const records = readLines(subagentTranscript, PARENT_TAIL_BYTES).map(parseLine).filter(Boolean);
   const copied = isForkSubagent(role, subagentTranscript)
     ? copiedMessageIds(readRecords(subagentTranscript), subagentTranscript, parentTranscript)
     : new Set();
-  const last = records.findLastIndex((record) => record.type === "assistant" && !copied.has(record.message?.id));
+  const isOwn = (record) => record.type === "assistant" && !copied.has(record.message?.id);
+  const earlier = since === null ? -1 : records.findLastIndex((r) => isOwn(r) && Date.parse(r.timestamp) < since);
+  if (earlier >= 0) {
+    const after = records.slice(earlier + 1);
+    const next = after.findIndex(isOwn);
+    return next < 0 ? after : after.slice(0, next);
+  }
+  const last = records.findLastIndex(isOwn);
   return last < 0 ? null : records.slice(last + 1);
+}
+
+// How long a resume's SubagentStart waits for the message that resumed the
+// subagent. Claude Code runs the hook first: the record was on disk 0.1 to
+// 0.15 s after the hook started, in the runs seen. As long as the wait for
+// a new subagent's files, and for the same reason: a slow disk.
+export const RESUME_PROMPT_WAIT_MS = SUBAGENT_FILES_WAIT_MS;
+
+/**
+ * Wait, up to RESUME_PROMPT_WAIT_MS, until a prompt (a message, or a
+ * wake's notice) follows the turns a subagent made before ``since``. At
+ * once for a subagent with no such turn, which is new, and for one that
+ * has already answered.
+ */
+export async function waitForResumePrompt({ since, ...run }) {
+  const deadline = Date.now() + RESUME_PROMPT_WAIT_MS;
+  const turns = ownSubagentTurns(readTurns(run.subagentTranscript), run);
+  if (!turns.some((turn) => Date.parse(turn.lastTimestamp) < since)) return;
+  for (;;) {
+    if (recordsAfterOwnTurns({ ...run, since })?.some((record) => promptText(record) !== null)) return;
+    if (Date.now() >= deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, SUBAGENT_FILES_POLL_MS));
+  }
 }
 
 // The origin Claude Code names on the meta user record a finished
@@ -986,10 +1038,10 @@ const TASK_NOTIFICATION_ORIGIN = "task-notification";
  * The message a subagent that has run before was resumed with: the text of
  * the last user prompt after its last turn of its own other than a task
  * notification's wake, or null when it has no turn yet (a spawn) or no
- * such prompt follows one.
+ * such prompt follows one. ``since`` as for recordsAfterOwnTurns.
  */
-export function subagentResumeMessage({ subagentTranscript, parentTranscript, role }) {
-  const after = recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role });
+export function subagentResumeMessage({ subagentTranscript, parentTranscript, role, since = null }) {
+  const after = recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role, since });
   if (!after) return null;
   for (let i = after.length - 1; i >= 0; i--) {
     if (after[i].origin?.kind === TASK_NOTIFICATION_ORIGIN) continue;
@@ -1042,11 +1094,14 @@ export async function finishSubagentExecution({ cfg, childBase, entry, bounds = 
     try {
       const { turns, notAfter } = readTurnsBounded(
         () =>
-          ownSubagentTurns(readTurns(entry.transcript), {
-            role: entry.role,
-            subagentTranscript: entry.transcript,
-            parentTranscript: entry.parentTranscript,
-          }),
+          withCompactionCalls(
+            ownSubagentTurns(readTurns(entry.transcript), {
+              role: entry.role,
+              subagentTranscript: entry.transcript,
+              parentTranscript: entry.parentTranscript,
+            }),
+            entry.transcript,
+          ),
         laterMint,
       );
       const flushed = await flushPostCallTurns({
@@ -1098,7 +1153,10 @@ export async function finishSubagentExecution({ cfg, childBase, entry, bounds = 
   return sent.accepted || refusedForGood(sent, entry.at) ? "sent" : "failed";
 }
 
-/** The session_end of one subagent execution, dated when its SubagentStop ran. */
+// The end_reason of a subagent that was interrupted.
+const INTERRUPTED_END_REASON = "interrupted";
+
+/** The session_end of one subagent execution, dated when its SubagentStop ran or when it was interrupted. */
 function subagentEndPayload({ cfg, childBase, entry, hookEvent }) {
   const payload = {
     ...childBase,
@@ -1111,9 +1169,11 @@ function subagentEndPayload({ cfg, childBase, entry, hookEvent }) {
     has_content: false,
     content: null,
   };
+  // An interrupted subagent reported nothing.
+  if (entry.interrupted) payload.end_reason = INTERRUPTED_END_REASON;
   // The subagent's report back to its parent (cross-agent message
   // capture). A retry has no hook event and reads it from the transcript.
-  const report = cfg.capturePrompts
+  const report = cfg.capturePrompts && !entry.interrupted
     ? subagentOutgoingMessage({
         hookEvent: hookEvent ?? {},
         subagentTranscript: entry.transcript,
@@ -1128,6 +1188,63 @@ function subagentEndPayload({ cfg, childBase, entry, hookEvent }) {
     payload.content = contentEnvelope;
   }
   return payload;
+}
+
+/**
+ * When the subagent of a transcript was interrupted: the time of the
+ * interrupt marker that ends it, or null when a turn or a prompt follows
+ * the marker, or there is none.
+ */
+function interruptedAt(subagentTranscript) {
+  const records = readLines(subagentTranscript, PARENT_TAIL_BYTES).map(parseLine).filter(Boolean);
+  for (let i = records.length - 1; i >= 0; i--) {
+    const record = records[i];
+    if (isInterruptRecord(record)) return typeof record.timestamp === "string" ? record.timestamp : new Date().toISOString();
+    if (record.type === "assistant" || promptText(record) !== null) return null;
+  }
+  return null;
+}
+
+/**
+ * Record as owed the ends of the session's subagents that were
+ * interrupted, for which Claude Code runs no SubagentStop: each that has
+ * started and not ended, and whose transcript ends in the interrupt
+ * marker. The flush that follows sends them (sendOwedSubagentEnds). Waits
+ * up to ``waitMs`` for the marker of one that has none yet; one still
+ * without it is running on, and its own SubagentStop ends it.
+ */
+export async function oweInterruptedSubagentEnds({ outerSessionId, parentTranscript, waitMs = 0 }) {
+  const dir = subagentTranscriptsDir(parentTranscript);
+  let running = [];
+  try {
+    running = (dir ? readdirSync(dir) : [])
+      .map((name) => /^agent-(.+)\.jsonl$/.exec(name)?.[1])
+      .filter(Boolean)
+      .map((agent) => ({ agent, child: _subagentChildSessionId(outerSessionId, agent), transcript: join(dir, `agent-${agent}.jsonl`) }))
+      .filter(({ child }) => isSessionStarted(child));
+  } catch {
+    return; // no subagents
+  }
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    running = running.filter(({ agent, child, transcript }) => {
+      if (isSubagentEnded(child)) return false;
+      const at = interruptedAt(transcript);
+      if (at === null) return true;
+      // The child's agent id joins the subagent's type, which only the meta
+      // file gives outside its hooks; without it the child cannot be named.
+      const meta = readSubagentMeta(transcript);
+      // Without the marker the next Stop would end the child again.
+      if (!meta || !markSubagentEnded(child, at)) return false;
+      const role = typeof meta.agentType === "string" ? meta.agentType : "";
+      oweSubagentEnd(outerSessionId, child, { agent, role, transcript, parentTranscript, at, ended: true, interrupted: true });
+      // Not held: the flush that follows, or any later one, sends it.
+      releaseOwedSubagentEnd(outerSessionId, child);
+      return false;
+    });
+    if (running.length === 0 || Date.now() >= deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, SUBAGENT_FILES_POLL_MS));
+  }
 }
 
 /**
@@ -1200,9 +1317,9 @@ export async function sendOwedSubagentEnds({
 /**
  * The SessionEnd worker's last pass over the session's subagents, their
  * last chance to be reported under their own child sessions: the ends
- * still owed, then the unsent turns of every subagent transcript written
- * since the session was minted (a subagent the user stopped, or one
- * killed with the session, has no SubagentStop to send them), then once
+ * still owed, an interrupted subagent's included, then the unsent turns
+ * of every subagent transcript written since the session was minted (one
+ * killed with the session has no SubagentStop to send them), then once
  * more any end left waiting for a tool event a live hook was still
  * sending. Only for a session with a mint time: without that bound the
  * pass could send an earlier session's turns under this session's
@@ -1224,6 +1341,7 @@ export async function finishSubagentsAtSessionEnd({
   if (notBefore == null) return;
   const identity = { basePayload, outerSessionId, agentName, identityUser, identityHostname };
   const owedEnds = { cfg, ...identity, notBefore, laterMint, deadline };
+  await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript });
   const ends = await sendOwedSubagentEnds(owedEnds);
   if (ends.failed) return;
   const dir = subagentTranscriptsDir(parentTranscript);
@@ -1250,7 +1368,11 @@ export async function finishSubagentsAtSessionEnd({
     const role = typeof meta.agentType === "string" ? meta.agentType : "";
     const childBase = subagentChildBase({ ...identity, correlator: match[1], role });
     const { turns, notAfter } = readTurnsBounded(
-      () => ownSubagentTurns(readTurns(transcript), { role, subagentTranscript: transcript, parentTranscript }),
+      () =>
+        withCompactionCalls(
+          ownSubagentTurns(readTurns(transcript), { role, subagentTranscript: transcript, parentTranscript }),
+          transcript,
+        ),
       laterMint,
     );
     const flushed = await flushPostCallTurns({
@@ -1307,4 +1429,17 @@ export async function subagentStaysEnded(childSessionId) {
     if (!isSubagentEnded(childSessionId)) return false;
   }
   return true;
+}
+
+/**
+ * The time of a tool event whose hook started at ``startedAt`` in the child
+ * session ``childSessionId``, or undefined (now) while the child runs. An
+ * event of an execution that has ended is a late hook's, or a hand-back's,
+ * whose PostToolUse Claude Code runs after SubagentStop: it is dated when
+ * the hook started, and before the child's end.
+ */
+export function lateToolEventTime(childSessionId, startedAt) {
+  const endedAt = subagentEndedAt(childSessionId);
+  // One millisecond: events of one time are listed in no set order.
+  return endedAt === null ? undefined : new Date(Math.min(Date.parse(startedAt), endedAt - 1)).toISOString();
 }

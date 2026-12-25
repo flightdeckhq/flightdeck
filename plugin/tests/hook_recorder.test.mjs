@@ -77,19 +77,33 @@ describe("what a recorded transcript keeps", () => {
     ]);
   });
 
-  it("keeps the outcome of a call Claude Code made for itself, not its request or prompt", () => {
+  it("keeps the outcome of a call Claude Code made for itself, and what the plugin reads of its request", () => {
     const came = {
       type: "attachment",
       uuid: "3",
       agentId: "model-calls",
       attachment: { type: "model_call", source: "compact", came: { usage: { output_tokens: 5 } } },
     };
+    const read = { model: "claude-x", output_config: { effort: "low" }, from: { runs: [{ first: "a", last: "b", count: 2 }] } };
+    const sent = {
+      ...read,
+      output_config: { ...read.output_config, format: "f" },
+      from: { ...read.from, edited: ["e"] },
+      betas: ["a-beta"],
+    };
     const text = jsonl([
-      { type: "attachment", agentId: "model-calls", attachment: { type: "model_call", sent: { betas: ["a-beta"] } } },
-      { type: "user", agentId: "model-calls", message: { content: "a prompt of Claude Code" } },
+      { type: "attachment", uuid: "1", agentId: "model-calls", attachment: { type: "model_call", source: "compact", sent } },
+      { type: "user", uuid: "2", parentUuid: "1", agentId: "model-calls", message: { content: "a prompt of Claude Code" } },
       came,
     ]);
-    assert.equal(fixtureTranscript(text, same), jsonl([came]));
+    assert.equal(
+      fixtureTranscript(text, same),
+      jsonl([
+        { omitted: true, type: "attachment", uuid: "1", attachment: { type: "model_call", source: "compact", sent: read } },
+        { omitted: true, type: "user", uuid: "2", parentUuid: "1" },
+        came,
+      ]),
+    );
   });
 });
 

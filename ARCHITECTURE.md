@@ -16290,10 +16290,11 @@ test-integration`: the binary built from the checkout, on the database
 the stack was started with. CI runs it on Postgres 16, on Postgres 18
 and on SQLite. The helpers that read and write the database directly
 (`tests/shared/fixtures.py`) learn the stack's database and log file
-from the state file the dev stack writes (`.dev/stack.env`) and use
-`psql` in the Postgres container or, on SQLite, Python's `sqlite3` on
-the stack's `flightdeck.db`; a stack at any other address describes
-itself through `FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_DB` or
+from the state file the dev stack writes (`.dev/stack.env`; `Which stack
+a test run writes to` below has the rule) and use `psql` in the Postgres
+container or, on SQLite, Python's `sqlite3` on the stack's
+`flightdeck.db`; a stack at any other address describes itself through
+`FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_DB` or
 `FLIGHTDECK_TEST_SQLITE_DB`, and the fixtures refuse to run when
 nothing names the database. A test that needs something only Postgres
 has (a row lock held from a second database session) is marked
@@ -16301,7 +16302,28 @@ has (a row lock held from a second database session) is marked
 pauses the worker container skips against the binary, which has none,
 and runs against the split test stack (`make test-split`, a CI leg of
 its own, which runs the `exclusive` phase those tests belong to).
-CONTRIBUTING.md has the commands. The suite covers:
+CONTRIBUTING.md has the commands.
+
+**Which stack a test run writes to.** The integration suite, the seed
+scripts (`tests/e2e-fixtures/`) and the browser suite write sessions
+into the stack they run against. A stack named with
+`FLIGHTDECK_TEST_BASE_URL` is the caller's decision and is used as it
+is; the `make` targets name the checkout's own stack that way. A run
+that names none asks `scripts/dev-stack.sh check` about the default
+address (`http://localhost:4000`, or the port in `FLIGHTDECK_DEV_PORT`)
+and goes ahead only when the binary that serves there was started from
+its own checkout: the dev dir's state file records that address, and the
+process in its pid file is a `flightdeck` listening there on the data dir
+the state file records. Otherwise the run stops before its first request,
+and the message names the `flightdeck` that listens there, if there is
+one, and the ways to start or name another stack. The check sends nothing
+to the address. A run is never moved to the checkout's own stack on
+another port: it stops and says how to name it, so that a run always
+writes to the default address or to a named one. The reason for the
+rule: with several checkouts on one machine, the default address may be
+the Flightdeck someone works with.
+
+The suite covers:
 
 - `test_pipeline.py` — POST event → fleet → session detail → events
 - `test_session_states.py` — active → idle → stale → lost → revive
@@ -16523,13 +16545,15 @@ theme-specific selectors or computed colour values.
 
 The specs take the stack's origin, its Postgres container and its
 database from `_stack.ts`, which follows the integration fixtures'
-rules: on the dev stack's address they come from the state file the
-dev stack writes, and a stack at any other address names them in
+rules, the check of a run that names no stack included: on the dev
+stack's address they come from the state file the dev stack writes, and
+a stack at any other address names them in
 `FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_POSTGRES_CONTAINER` and
 `FLIGHTDECK_TEST_DB`, which `make test-e2e` sets from the dev stack's
 state. So the suite of a second stack reads and writes that stack
-only. `globalSetup` stops the run, with the reason, when the stack is
-on SQLite or when another address comes without both names; nothing
+only. `globalSetup` stops the run, with the reason, when the default
+stack is not the checkout's own, when the stack is on SQLite or when
+another address comes without both names; nothing
 then falls back to the dev stack's container.
 
 `globalSetup` seeds every fixture before a spec starts, the long-run

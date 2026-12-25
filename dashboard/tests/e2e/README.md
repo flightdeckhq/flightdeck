@@ -154,19 +154,21 @@ source is newer than it. The suite does not run against the stack on
 SQLite (`make dev DB=sqlite`): the seeder backdates rows with Postgres
 SQL, and three files run `psql` in the stack's Postgres container.
 
-The specs take the stack from `_stack.ts`. On `http://localhost:4000`
-the Postgres container and the database come from `.dev/stack.env`,
-which `make dev` writes. A stack at another address names itself with
-`FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_POSTGRES_CONTAINER` and
-`FLIGHTDECK_TEST_DB`: `make test-e2e` sets them from the dev stack's
-state, so a second dev stack's run stays on that stack; before `npm
-run test:e2e` or `npx playwright test` against a second stack, run
+The specs take the stack from `_stack.ts`. By default that is the dev
+stack on `http://localhost:4000` (or on `FLIGHTDECK_DEV_PORT`), and only
+when this checkout started it; the Postgres container and the database
+then come from `.dev/stack.env`, which `make dev` writes. A stack at
+another address names itself with `FLIGHTDECK_TEST_BASE_URL`,
+`FLIGHTDECK_TEST_POSTGRES_CONTAINER` and `FLIGHTDECK_TEST_DB`:
+`make test-e2e` sets them from the dev stack's state, so a second dev
+stack's run stays on that stack; before `npm run test:e2e` or
+`npx playwright test` against a second stack, run
 `eval "$(scripts/dev-stack.sh env)"` from the repo root with that
 stack's `FLIGHTDECK_DEV_*` variables set. `globalSetup` stops the run,
-saying why, on a stack on SQLite and on another address that does not
-name both its container and its database: nothing falls back to
-`docker-postgres-1`. A spec never writes a literal `localhost:4000` or
-container name.
+saying why, on a default stack another checkout started, on a stack on
+SQLite and on another address that does not name both its container and
+its database: nothing falls back to `docker-postgres-1`. A spec never
+writes a literal `localhost:4000` or container name.
 
 ```bash
 # Boot the stack (idempotent — re-running is safe)

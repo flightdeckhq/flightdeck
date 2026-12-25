@@ -428,6 +428,7 @@ flightdeck/
 │   │   │   ├── event.go        # Route incoming event to session, writer, policy evaluator
 │   │   │   ├── model_fields.go # Write-path model rules: billing-mode default, model_requested / model_served, canonical id
 │   │   │   ├── failed_stream.go # A failed stream's delivered and billed tokens on its llm_error, counted like a post_call
+│   │   │   ├── otlp_content.go # The content of OTLP sessions' events removed when the server keeps none
 │   │   │   ├── session.go      # State machine: active/idle/stale/closed/lost + reconciler
 │   │   │   └── policy.go       # Threshold evaluation, directive emission
 │   │   └── writer/
@@ -4771,7 +4772,9 @@ delivery the retry budget allows (an event carrying content waits for
 its session's posture first; see Worker > NATS consumer), is dropped
 and `has_content` is forced false on the stored row. This prevents a forged
 event on the message bus from persisting prompt content for a
-capture-off session. When `capture_prompts=true` for the session, the
+capture-off session. On a server set to keep no OTLP content the workers
+drop an OTLP session's content whatever its row says (OTLP ingest >
+Content). When `capture_prompts=true` for the session, the
 `content` field contains a `PromptContent` object the worker stores in
 `event_content`, setting `has_content=true` on the event row. Its
 `system` is the call's system prompt as the provider received it, by
@@ -5341,8 +5344,10 @@ setting belongs to the server's operator: no request, resource attribute,
 token or API call changes it, and it can only withhold content, never
 turn capture on. Any other value refuses the start, naming the two, so a
 typo cannot leave content on. It covers the OTLP routes; the sensor and
-the plugin declare capture on `POST /v1/events`. Ingestion logs the
-setting once at start (`otlp content capture`).
+the plugin declare capture on `POST /v1/events`. Ingestion and the
+workers read the same variable and each logs it once at start (`otlp
+content capture`), so a deployment that runs them apart shows whether
+they agree.
 
 An exporter whose declaration is not honoured is told in
 `partial_success`: `content not stored: content capture is off on this
@@ -5359,14 +5364,52 @@ message or error text. The content sweep deletes staged content of any
 age instead of waiting a day, once when the assembler starts and then
 every minute (GenAI dialect, below).
 
+Nor is content that was published to the message bus before the restart,
+which can wait there for days while no worker runs. With `off` the
+workers remove it from every event of a session that came over OTLP,
+right after the duplicate check and before anything else reads the event:
+
+| Field | What is left |
+|---|---|
+| `content`, `has_content` | nothing, `false` |
+| `incoming_message`, `outgoing_message` | nothing |
+| `arguments`, `result`, `rendered` of an MCP event | nothing |
+| `error.message` of a `tool_call` or `mcp_tool_call` | `<redacted>` |
+| `error.message` of a `session_end` | nothing |
+| `error.error_message` of an `llm_error` | the summary in front of the first `: ` |
+| `capture_prompts` of a `session_start` | `false` |
+
+An `error` on these events that is not an object is content whole: a
+tool's becomes `<redacted>`, the others' is removed. Tokens, costs,
+names, types and ids stay. The rules do not ask what the session's row
+says about capture, so they also hold on a session that began with
+capture on. Whether a session came over OTLP is decided like this:
+
+- an event whose `client_type` is `otlp` did, and one whose `client_type`
+  is `flightdeck_sensor` did not;
+- a `session_start` says so itself, in `context.telemetry`: `otlp`, or a
+  value that begins with `otlp+` (hooks that report beside the agent's own
+  telemetry), so a session such a hook starts is stored with
+  `capture_prompts=false` too;
+- any other event goes by the `context.telemetry` stored on its session's
+  row. When the row is missing or has no capture posture yet, the event is
+  redelivered as one that waits for its posture is (Worker > NATS
+  consumer). On the last delivery an answer that is still missing, or a
+  read that fails, counts as OTLP.
+
+Only an event that has something to remove is asked about, and the
+sessions of the sensor and of the Claude Code plugin keep their content.
+With `declared` none of this runs and no query is added.
+
 What the setting does not reach: each replica applies it to the requests
-it receives and the traces it assembles, so it holds for all traffic
-once every replica has restarted with it. Content already in
-`event_content` stays, and content published to the message bus before
-the restart is still stored. A trace whose content was swept and that is
-assembled only after the server went back to `declared` keeps its own
-posture: its sessions say capture is on, and only what was staged since
-has content. A session that began with capture on keeps
+it receives, the traces it assembles and the events it stores, so it
+holds for all traffic once every replica, of the workers as well as of
+ingestion, has restarted with it. Content already in `event_content`
+stays, and a published message stays in the bus's file until the stream's
+age limit, where no API reads it. A trace whose content was swept and
+that is assembled only after the server went back to `declared` keeps its
+own posture: its sessions say capture is on, and only what was staged
+since has content. A session that began with capture on keeps
 `capture_prompts=true` on its row, which is written once; its later
 events carry no content. A session that began under `off` stays without
 content after the server goes back to `declared`; new sessions capture
@@ -5397,10 +5440,10 @@ never counts as a declaration. Every dialect follows these rules:
    that holds a command line, a path or a URL is content.
 7. Where an `llm_error` carries the provider's text, the text follows a
    summary and `: `, and the summary alone (`Claude Code API error (HTTP
-   529)`) is what is left with capture off.
+   529)`) is what is left with capture off. The workers cut there too.
 8. Every synthetic `session_start` carries `context.telemetry`: `otlp`, or
    a value that begins with `otlp+` for a source that adds another channel
-   to its telemetry.
+   to its telemetry. The workers recognise the session by it.
 9. Every source the router maps has a case, from its own recordings, in
    the test that sends declared content to a server set to `off` and looks
    for it in every event, staged record, answer and log line. The test
@@ -6237,7 +6280,10 @@ redelivery of an early `session_end` does, each after one second and
 after two:
 
 - an event carrying content whose row is missing or has no capture
-  posture, before the worker falls back to lazy creation;
+  posture, before the worker falls back to lazy creation. With
+  `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message or
+  error text waits the same way, since the row also says whether the
+  session came over OTLP (OTLP ingest > Content);
 - a token-bearing event (a `post_call`, `embeddings`, or an `llm_error`
   carrying partial tokens, with `tokens_total` above zero) that finds
   its row closed with its stream sequence above a known `closed_seq`,
@@ -14083,8 +14129,9 @@ fails CI when a compose file other than the dev stack's renders as
 integration tests that pause the worker container to make an ordering
 between a session's events reproducible: the binary's workers are
 goroutines of the one process, where nothing can be paused alone, so
-those tests skip against the dev stack and run here. Nothing ships
-this topology.
+those tests skip against the dev stack and run here. The stack passes
+`FLIGHTDECK_OTLP_CONTENT` from the shell to ingestion and the workers.
+Nothing ships this topology.
 
 **Public path prefixes.** Clients reach ingestion under `/ingest` and
 the query API under `/api` on one origin, and each service also accepts
@@ -14557,6 +14604,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_WORKER_POOL_SIZE` | NATS consumer goroutine count (default 10) |
 | `FLIGHTDECK_MIGRATE_ONLY` | `true` applies the pending embedded migrations of the database's backend and exits without consuming |
 | `FLIGHTDECK_RECONCILER_INTERVAL_SECS` | Seconds between reconciler ticks, 1 to 3600 (default 60); the worker refuses to start outside that range. The dev stack sets 5 so the integration tests that wait for a tick stay short |
+| `FLIGHTDECK_OTLP_CONTENT` | The setting of the ingestion API's variable of this name; give both services the same value. With `off` the workers store no content of a session that came over OTLP, whatever was queued before the change. The worker refuses to start on a value other than `declared` or `off`. See OTLP ingest > Content |
 | `FLIGHTDECK_ORPHAN_TIMEOUT_HOURS` | Silence window after which a `lost` session is closed with `close_reason=orphan_timeout` (default 24, must be above 0; the worker refuses to start otherwise) |
 | `FLIGHTDECK_METRICS_PORT` | Port of the metrics listener that serves `/metrics` (default 9102; `0` turns it off; the worker refuses to start outside 0 to 65535) |
 | `SHUTDOWN_TIMEOUT_SECS` | Graceful shutdown deadline (default 30) |

@@ -49,6 +49,7 @@ from flightdeck_sensor import BudgetExceededError, Provider
 from flightdeck_sensor.core.policy import PolicyCache
 
 from _helpers import (
+    GEMINI_TIMEOUT_S,
     MS_PER_S,
     assert_token_cost_fields,
     fetch_event_content,
@@ -77,12 +78,8 @@ UNAVAILABLE_STATUSES = frozenset({429, 503, 504})
 # models have answered 504 at a 45 s deadline. Two attempts and the rest
 # of the script (about 30 s) stay inside run_all.py's 180 s budget.
 THINKING_TIMEOUT_MS = 60_000
-# Every other call's client timeout. They answer in a few seconds; without
-# one a stalled request waits for ever, and run_all.py's kill then reports
-# a bare timeout instead of the call that stalled.
-CALL_TIMEOUT_MS = 30_000
-# Attempts per call: a busy model answers a single 503, and the SDK's own
-# retry gets past it. The sensor counts the call, not its attempts, so the
+# Attempts per call: a busy model answers a single 503, or not at all, and
+# the SDK's own retry gets past it. The sensor counts the call, not its attempts, so the
 # counts checked below stay the script's own.
 CALL_ATTEMPTS = 3
 EMBED_MODEL = "gemini-embedding-001"
@@ -202,7 +199,7 @@ def main() -> None:
     print(f"[playground:43_google_genai] session_id={session_id}")
     client = genai.Client(
         http_options=types.HttpOptions(
-            timeout=CALL_TIMEOUT_MS,
+            timeout=GEMINI_TIMEOUT_S * MS_PER_S,
             retry_options=types.HttpRetryOptions(attempts=CALL_ATTEMPTS),
         )
     )

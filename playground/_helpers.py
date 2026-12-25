@@ -614,6 +614,12 @@ def wait_for_streamed_post_calls(
 EVENTS_LANDED_DEADLINE_S = 30.0
 # Poll gap while waiting for them: prompt, without hammering the API.
 EVENTS_POLL_S = 0.5
+# The client timeout of one Gemini call. Calls answer in a second or two,
+# a busy model has taken 37 s, and now and then the API accepts a request
+# and never answers it: litellm and google-genai then wait for minutes or
+# for ever, and run_all.py's kill reports a bare timeout instead of the
+# call that stalled.
+GEMINI_TIMEOUT_S = 40
 # The platform the sensor reports for a google-genai client on the
 # Gemini API (Vertex AI's is "vertex").
 GEMINI_API_PLATFORM = "gemini-api"

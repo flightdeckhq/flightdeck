@@ -1,5 +1,6 @@
 // The recordings of OpenCode, and the helper that plays them to a plugin
 // (opencode_replay.mjs). What a mapper makes of them is tested elsewhere.
+import "./clean_env.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

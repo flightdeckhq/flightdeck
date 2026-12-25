@@ -1507,8 +1507,11 @@ the root module (two derivations that can drift).
 litellm no longer lists over from the previous catalogue with its last
 rates, `retired: true` and a passed `deprecation_date`. A retired entry
 prices a row only when no current entry does, and is no `degrade_to` target.
+A listed model keeps its last fast-mode multiplier when litellm drops it.
 **Why:** cost is computed when it is read, so dropping an id makes its
-stored calls unpriced. The refresh of 2026-12-25 would have dropped 30.
+stored calls unpriced (the refresh of 2026-12-25 would have dropped 30), and
+dropping a multiplier halves stored fast-mode calls (claude-opus-4-8). The
+priority rate is not carried: one that vanished was an upstream error.
 **Rejected alternative:** adding each dropped model to `pricing.yaml` by
 hand, as D210 did for six. The file is not in the release archives and an
 operator's own file replaces it, so most installs would lose the prices, and

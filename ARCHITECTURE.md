@@ -8230,7 +8230,11 @@ Prices come from two layers, merged at API startup into the
    has passed, because cost is computed when it is read and stored calls
    on that model would otherwise become unpriced. A retired entry prices
    a row only when no current entry does, and a token policy cannot
-   degrade to it. It loses the mark if litellm lists it again.
+   degrade to it. It loses the mark if litellm lists it again. For the
+   same reason a model keeps its fast-mode multiplier when litellm stops
+   listing one: the provider has withdrawn fast mode for the model, and
+   the calls made while it was served were billed at the premium. Every
+   other field of a listed model is litellm's current one.
 2. **Overrides**: `pricing.yaml` (located through
    `FLIGHTDECK_PRICING_PATH`, then `/etc/flightdeck/`, then the working
    directory). An entry there replaces the catalogue's entry for the

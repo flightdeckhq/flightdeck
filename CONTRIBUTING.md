@@ -764,8 +764,10 @@ The script starts from the catalogue in the tree. A model litellm has
 stopped listing keeps its last rates, marked `"retired": true` with a
 deprecation date, so sessions recorded on it keep their cost and no
 token policy degrades to it; the script prints the models it retired.
-To remove an entry that was never right, delete it from the file by
-hand.
+A listed model that no longer has a fast-mode multiplier keeps its last
+one, so stored fast-mode calls keep their cost; the script prints those
+models too. To remove an entry or a multiplier that was never right,
+delete it from the file by hand.
 
 Commit the regenerated `pricing_catalogue.json` in a PR titled
 `pricing: refresh catalogue`. The diff shows every price that moved;

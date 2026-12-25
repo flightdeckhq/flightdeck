@@ -156,6 +156,9 @@ func TestLogCap_LeavesEveryOtherOutputAlone(t *testing.T) {
 			f := openOutput(t, path, 0)
 			return f, f
 		}, maxLogBytes},
+		{"stdout on it not opened for append", func(t *testing.T, path string) (*os.File, *os.File) {
+			return openOutput(t, path, 0), openOutput(t, path, os.O_APPEND)
+		}, maxLogBytes},
 		{"stderr on it not opened for append", func(t *testing.T, path string) (*os.File, *os.File) {
 			return openOutput(t, path, os.O_APPEND), openOutput(t, path, 0)
 		}, maxLogBytes},

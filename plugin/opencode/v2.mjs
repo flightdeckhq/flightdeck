@@ -195,7 +195,8 @@ export class Reporter {
         // Nothing to end where nothing was started.
         if (!this.#instance.queue.started(sessionIdOf(id))) continue;
       } else {
-        await this.#ensureStarted(run, settings, { unique: event.id, at: report.at, newRun: false });
+        // A millisecond before the event, so that a list by time has it first.
+        await this.#ensureStarted(run, settings, { unique: event.id, at: report.at - 1, newRun: false });
       }
       run.lastAt = report.at;
       this.#instance.push({ event: { ...baseEvent(run, settings, report), ...fields }, content, toolInput });

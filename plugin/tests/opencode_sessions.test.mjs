@@ -199,6 +199,7 @@ describe("a reload in the middle of an answer", () => {
       "session_start", "pre_call", "post_call", "session_end", "session_start", "post_call", "session_end",
     ]);
     const call = ofType(events, "post_call").at(-1);
+    assert.ok(ofType(events, "session_start")[1].timestamp < call.timestamp, "in a list by time too");
     const hook = load(name).records.find((r) => r.name === "session.context").data.event;
     assert.deepEqual(call.content.system.map((part) => part.text), hook.system.map((part) => part.text));
     assert.equal(call.content.messages[0].content, "Reply with the single word ok");

@@ -24,7 +24,7 @@ import pytest
 from .conftest import (
     API_URL,
     auth_headers,
-    get_session_detail,
+    get_session_event_count,
     post_event,
     session_events,
     wait_for_state,
@@ -62,9 +62,7 @@ def _post(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     for sid in dict.fromkeys(e["session_id"] for e in events):
         sent = sum(e["session_id"] == sid for e in events)
         wait_until(
-            lambda sid=sid, sent=sent: (
-                len(session_events(get_session_detail(sid))) == sent
-            ),
+            lambda sid=sid, sent=sent: get_session_event_count(sid) == sent,
             timeout=20,
             msg=f"{sent} events of session {sid}",
         )

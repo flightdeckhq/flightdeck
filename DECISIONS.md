@@ -1660,3 +1660,19 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-M32.3 -- An OpenCode session is one Flightdeck session for its whole life
+
+**Date:** 2026-12-25
+**Decision:** the session id is derived from OpenCode's. The session ends
+when it is archived or deleted and whenever OpenCode closes the plugin, for
+whatever reason, and the next activity sends a `session_start` that re-opens
+it.
+**Why:** OpenCode keeps conversations for days on a background server, so
+there is no invocation to key on, and tokens sent to a closed session do not
+count.
+**Rejected alternative:** a new Flightdeck session per run (one conversation
+becomes dozens of rows); never sending an end (every session, `opencode run`
+included, stays lost until the reaper closes it); working out why the plugin
+is closed, to keep sessions open over a reload (OpenCode's shutdown event
+reaches the wrong instance or comes too late).

@@ -131,7 +131,15 @@ flightdeck restore <file>
 
 It refuses while Flightdeck runs, naming its process, and refuses a file that is not a Flightdeck backup, is damaged or cut short, or comes from a newer release, with nothing changed. It keeps the database it replaces, with its write-ahead log, as `flightdeck.db.replaced-<time>` beside it, and puts that back if any step fails; remove it once Flightdeck shows what you expect. A service of [`flightdeck service`](#running-in-the-background) is stopped with `flightdeck service remove` (a process of it that is killed is started again by the service manager) and started again with `flightdeck service install` and the flags it had, which `flightdeck service status` shows first; `restore` says so when the service is what holds the database.
 
-A start that upgrades the database's schema first keeps a copy of it in `backups/before-<release>-<time>.db`, the two latest, and the start-up block names it: with the release before, `flightdeck restore` of that copy is the way back. An older release does not start on a database a newer one has migrated; it says so, with the copies it finds. A backup from an older release is restored as it is, and the next start migrates it forward.
+A start that upgrades the database's schema first keeps a copy of it in `backups/before-<release>-<time>.db`, the two latest, and the start-up block names it. An older release does not start on a database a newer one has migrated; it says so, with the copies it finds. A backup from an older release is restored as it is, and the next start migrates it forward.
+
+**Going back to an older release** uses that copy, or a backup you took before the upgrade. What was recorded after the copy is not in it; it stays in the database the restore sets aside. With the newer release still installed, stop Flightdeck (a service with `flightdeck service remove`), run `flightdeck restore <file>`, install the older release without starting the newer one again (that would migrate the copy too), and start it. In the image, run the restore below with the newer tag, then start the older tag on the same volume.
+
+v0.11.0 and older have no `flightdeck restore`, and on a migrated database they stop with only `no migration found for version …`. If one of them is already installed, put the copy in place by hand:
+
+1. Stop Flightdeck, and keep the copy in `backups/` where it is.
+2. In the data dir, rename `flightdeck.db` to `flightdeck.db.newer`, and `flightdeck.db-wal` and `flightdeck.db-shm`, if they are there, to `flightdeck.db.newer-wal` and `flightdeck.db.newer-shm`. Neither may stay under its old name: they belong to the database you renamed, and SQLite would apply that log to the copy.
+3. Copy `backups/before-<release>-<time>.db` to `flightdeck.db`, as the user Flightdeck runs as, and start Flightdeck.
 
 **In the image** the data dir is `/data`, on the container's volume. The commands below write `<container>` and `<volume>` for their names: `flightdeck` and `flightdeck` with the README's `docker run`, `flightdeck-flightdeck-1` and `flightdeck_data` under Compose, and otherwise what `docker ps -a` and `docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' <container>` print. A backup runs in the running container, onto its volume, and `docker cp` copies it out:
 

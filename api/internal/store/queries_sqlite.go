@@ -1,5 +1,7 @@
 package store
 
+import "strings"
+
 type sqliteQueries struct{}
 
 func (sqliteQueries) jsonArrayAgg(expr string) string {
@@ -8,19 +10,44 @@ func (sqliteQueries) jsonArrayAgg(expr string) string {
 
 func (sqliteQueries) forUpdate() string { return "" }
 
-// priceJoin: SQLite has no LATERAL, so the row is chosen by a
-// correlated subquery on its rowid, evaluated per event like the
-// Postgres LATERAL; the same preference order picks the row.
+// priceJoin: SQLite caches no correlated subquery, so the prices are
+// worked out first (priceCTE) and joined.
 func (sqliteQueries) priceJoin() string {
-	return `LEFT JOIN model_pricing mp ON mp.rowid = (
-		SELECT p.rowid FROM model_pricing p
-		WHERE ` + costEventFilter + `
-		  AND p.model_id IN (e.model, ` + undatedModelSQL + `)
-		  AND p.platform IN (` + platformFamilySQL + `, 'direct')
-		ORDER BY (p.model_id = e.model) DESC, (p.platform = 'direct') ASC
-		LIMIT 1
+	return `LEFT JOIN priced mp ON mp.price_model = e.model AND mp.price_family = ` + platformFamilySQL
+}
+
+// priceCTE: priced holds one row per model and platform family that has
+// a price, chosen in the order the Postgres LATERAL uses. event_models
+// lists the models events holds by stepping from one to the next in
+// events_model_idx, which takes as many index seeks as there are models.
+//
+// The casts give the two key columns the TEXT affinity of e.model: a
+// column computed with MIN has none, and SQLite then leaves it out of
+// the automatic index it builds on priced, so every event would read
+// the prices of all models of its family.
+func (sqliteQueries) priceCTE() string {
+	return `event_models(model) AS (
+		SELECT MIN(model) FROM events WHERE model IS NOT NULL
+		UNION ALL
+		SELECT (SELECT MIN(n.model) FROM events n WHERE n.model > m.model)
+		FROM event_models m WHERE m.model IS NOT NULL
+	),
+	priced AS MATERIALIZED (
+		SELECT CAST(m.model AS TEXT) AS price_model, CAST(f.family AS TEXT) AS price_family, p.*
+		FROM event_models m
+		CROSS JOIN (SELECT '` + strings.Join(platformFamilies, "' AS family UNION ALL SELECT '") + `') f
+		JOIN model_pricing p ON p.rowid = (
+			SELECT q.rowid FROM model_pricing q
+			WHERE q.model_id IN (m.model, ` + undatedModelSQL("m.model") + `)
+			  AND q.platform IN (f.family, 'direct')
+			ORDER BY (q.model_id = m.model) DESC, (q.platform = 'direct') ASC
+			LIMIT 1
+		)
+		WHERE m.model IS NOT NULL
 	)`
 }
+
+func (sqliteQueries) noPriceRow() string { return "mp.price_model IS NULL" }
 
 // sqliteFrameworkLabel is the label of one frameworks entry (json_each
 // alias fw): the text before the first "/", or the whole entry.

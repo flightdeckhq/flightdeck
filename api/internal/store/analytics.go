@@ -233,8 +233,10 @@ type metricSpec struct {
 	// agg is the SQL aggregate expression.
 	agg string
 	// fromExtras is a FROM-clause fragment the aggregate needs (the
-	// price lookup for estimated_cost), appended after every join.
+	// price lookup for estimated_cost), appended after every join, and
+	// cte the common table expression that fragment reads, if any.
 	fromExtras string
+	cte        string
 	// timeCol is the column used for the time-bucket and window
 	// filter, qualified by alias.
 	timeCol string
@@ -339,6 +341,7 @@ func (s *Store) metricSpecs() map[string]metricSpec {
 			baseTable: "events", alias: "e",
 			agg:         s.costAggregateSQL(),
 			fromExtras:  s.q.priceJoin(),
+			cte:         s.q.priceCTE(),
 			timeCol:     "e.occurred_at",
 			whereClause: costEventFilter,
 			additive:    true,
@@ -471,45 +474,63 @@ func scanSeriesRows(rows interface {
 	return rows.Err()
 }
 
+// seriesFold folds a series query's rows, which arrive ordered by
+// dimension, bucket and sub-dimension, into the response series, in
+// first-seen dimension order, labelling buckets with layout.
+type seriesFold struct {
+	hasSecondary bool
+	layout       string
+	series       map[string]*AnalyticsSeries
+	order        []string
+	total        float64
+}
+
+func newSeriesFold(hasSecondary bool, layout string) *seriesFold {
+	return &seriesFold{hasSecondary: hasSecondary, layout: layout, series: map[string]*AnalyticsSeries{}}
+}
+
+func (f *seriesFold) add(r seriesRow) {
+	series, exists := f.series[r.dim]
+	if !exists {
+		series = &AnalyticsSeries{Dimension: r.dim}
+		f.series[r.dim] = series
+		f.order = append(f.order, r.dim)
+	}
+	if f.hasSecondary {
+		appendBreakdownPoint(series, r.bucket, f.layout, r.subDim, r.value)
+	} else {
+		series.Data = append(series.Data, DataPoint{
+			Date:  r.bucket.Format(f.layout),
+			Value: r.value,
+		})
+	}
+	series.Total += r.value
+	f.total += r.value
+}
+
+// result returns the series and the grand total.
+func (f *seriesFold) result() ([]AnalyticsSeries, float64) {
+	series := make([]AnalyticsSeries, 0, len(f.order))
+	for _, d := range f.order {
+		series = append(series, *f.series[d])
+	}
+	return series, f.total
+}
+
 // foldSeries runs a series query and folds its rows into the response
-// series, in first-seen dimension order, labelling buckets with
-// layout, and returns the grand total.
+// series, and returns the grand total.
 func (s *Store) foldSeries(ctx context.Context, query string, args []any, hasSecondary bool, layout string) ([]AnalyticsSeries, float64, error) {
 	rows, err := s.reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
-
-	seriesMap := make(map[string]*AnalyticsSeries)
-	var order []string
-	var grandTotal float64
-	err = scanSeriesRows(rows, hasSecondary, func(r seriesRow) {
-		series, exists := seriesMap[r.dim]
-		if !exists {
-			series = &AnalyticsSeries{Dimension: r.dim}
-			seriesMap[r.dim] = series
-			order = append(order, r.dim)
-		}
-		if hasSecondary {
-			appendBreakdownPoint(series, r.bucket, layout, r.subDim, r.value)
-		} else {
-			series.Data = append(series.Data, DataPoint{
-				Date:  r.bucket.Format(layout),
-				Value: r.value,
-			})
-		}
-		series.Total += r.value
-		grandTotal += r.value
-	})
-	if err != nil {
+	fold := newSeriesFold(hasSecondary, layout)
+	if err := scanSeriesRows(rows, hasSecondary, fold.add); err != nil {
 		return nil, 0, err
 	}
-	series := make([]AnalyticsSeries, 0, len(order))
-	for _, d := range order {
-		series = append(series, *seriesMap[d])
-	}
-	return series, grandTotal, nil
+	series, total := fold.result()
+	return series, total, nil
 }
 
 // QueryAnalytics runs the analytics query and returns the full response.
@@ -746,7 +767,21 @@ func (s *Store) QueryAnalytics(ctx context.Context, params AnalyticsParams) (*An
 	// whitelist; spec strings come from the metricSpecs map;
 	// params.Granularity is validated by the handler and bucketSQL.
 	var seriesSQL string
-	if hasSecondary {
+	isCost := params.Metric == "estimated_cost"
+	// The coverage of a cost chart describes the whole window, whatever
+	// the chart's filters (ARCHITECTURE.md, Cost estimation), so a
+	// filtered chart may name a model or mode outside its filter. The
+	// series query reads the whole window only when there is no filter.
+	filtered := filterSQL != ""
+	switch {
+	case isCost:
+		var sub string
+		if hasSecondary {
+			sub = "COALESCE(" + secDimExpr + ", 'unknown')"
+		}
+		seriesSQL = s.costSeriesSQL("COALESCE("+dimExpr+", 'unknown')", sub, bucket, fromClause,
+			fmt.Sprintf("%s%s >= $1 AND %s < $2 %s", whereAnd, spec.timeCol, spec.timeCol, filterSQL), !filtered)
+	case hasSecondary:
 		seriesSQL = fmt.Sprintf(`
 			SELECT COALESCE(%s, 'unknown') AS dimension,
 			       COALESCE(%s, 'unknown') AS sub_dimension,
@@ -759,7 +794,7 @@ func (s *Store) QueryAnalytics(ctx context.Context, params AnalyticsParams) (*An
 		`, dimExpr, secDimExpr, bucket,
 			spec.agg, fromClause, whereAnd, spec.timeCol,
 			spec.timeCol, filterSQL)
-	} else {
+	default:
 		seriesSQL = fmt.Sprintf(`
 			SELECT COALESCE(%s, 'unknown') AS dimension,
 			       %s AS bucket,
@@ -772,7 +807,14 @@ func (s *Store) QueryAnalytics(ctx context.Context, params AnalyticsParams) (*An
 			whereAnd, spec.timeCol, spec.timeCol, filterSQL)
 	}
 
-	series, grandTotal, err := s.foldSeries(ctx, seriesSQL, filterArgs, hasSecondary, layout)
+	var series []AnalyticsSeries
+	var grandTotal float64
+	var coverage CostCoverage
+	if isCost {
+		series, grandTotal, coverage, err = s.costSeries(ctx, seriesSQL, filterArgs, hasSecondary, layout)
+	} else {
+		series, grandTotal, err = s.foldSeries(ctx, seriesSQL, filterArgs, hasSecondary, layout)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("analytics query: %w", err)
 	}
@@ -786,8 +828,8 @@ func (s *Store) QueryAnalytics(ctx context.Context, params AnalyticsParams) (*An
 	prevArgs := append([]any{prevStart, start}, filterArgs[2:]...)
 	var prevTotal float64
 	if spec.additive {
-		totalSQL := fmt.Sprintf("SELECT %s FROM %s WHERE %s%s >= $1 AND %s < $2 %s",
-			spec.agg, fromClause, whereAnd, spec.timeCol, spec.timeCol, filterSQL)
+		totalSQL := withCTEs(fmt.Sprintf("SELECT %s FROM %s WHERE %s%s >= $1 AND %s < $2 %s",
+			spec.agg, fromClause, whereAnd, spec.timeCol, spec.timeCol, filterSQL), spec.cte)
 		err = s.reader().QueryRowContext(ctx, totalSQL, prevArgs...).Scan(&prevTotal)
 	} else {
 		prevTotal, err = s.sumSeriesValues(ctx, seriesSQL, prevArgs, hasSecondary)
@@ -816,13 +858,12 @@ func (s *Store) QueryAnalytics(ctx context.Context, params AnalyticsParams) (*An
 
 	// For estimated_cost, say what the number leaves out: the models
 	// of metered calls with no price, and the billing modes in use.
-	// Separate round trips over the whole window: they are not narrowed
-	// by the chart's filters (ARCHITECTURE.md, Cost estimation), so a
-	// filtered chart may name a model or mode outside its filter.
-	if params.Metric == "estimated_cost" {
-		coverage, err := s.costCoverage(ctx, start, end, "", "")
-		if err != nil {
-			return nil, err
+	if isCost {
+		if filtered {
+			coverage, err = s.costCoverage(ctx, start, end, "", "")
+			if err != nil {
+				return nil, err
+			}
 		}
 		resp.ModelsUnpriced = coverage.ModelsUnpriced
 		resp.PartialEstimate = len(coverage.ModelsUnpriced) > 0

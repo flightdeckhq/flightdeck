@@ -75,7 +75,7 @@ services:
 
   ingestion:
     logging: *split-logging
-    image: golang:1.27.4-alpine
+    image: golang:1.27.5-alpine
     working_dir: /app
     command: ["go", "run", "./cmd/"]
     volumes:
@@ -110,7 +110,7 @@ services:
 
   workers:
     logging: *split-logging
-    image: golang:1.27.4-alpine
+    image: golang:1.27.5-alpine
     working_dir: /app
     command: ["go", "run", "./cmd/"]
     volumes:
@@ -134,7 +134,7 @@ services:
 
   api:
     logging: *split-logging
-    image: golang:1.27.4-alpine
+    image: golang:1.27.5-alpine
     working_dir: /app
     command: ["go", "run", "./cmd/"]
     volumes:

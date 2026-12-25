@@ -1,6 +1,6 @@
 module github.com/flightdeckhq/flightdeck/workers
 
-go 1.27.4
+go 1.27.5
 
 // The storage module lives in this repository; the services build
 // against the checkout, not a published version.

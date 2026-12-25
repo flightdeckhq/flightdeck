@@ -262,6 +262,12 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A coding agent's first event right after a start no longer waits for
+  the price list.** The first start after an install or an upgrade
+  writes the built-in prices into the database, and on SQLite every
+  event that arrived meanwhile waited for it. The write took about 0.4 s
+  on a fast machine and could outlast the Claude Code plugin's two
+  seconds on a slow or busy one; it now takes about a tenth of that.
 - **Current models have prices again.** The built-in price list dated
   from 2026-10-25, so metered calls on claude-opus-5-6,
   claude-sonnet-5-6, claude-fable-5-2, gpt-6.1-terra, gpt-6.2-sol,

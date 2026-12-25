@@ -4717,11 +4717,17 @@ the event is redelivered whole. An event that sets
 `has_content` without a `content` blob is stored with
 `has_content=false`.
 
-`session_start` events additionally carry an optional top-level `context`
-field with the runtime context dict (orchestration, git, frameworks, etc.).
-Other event types omit it. The worker writes it once to `sessions.context`
-via `UpsertSession ON CONFLICT` deliberately omitting `context` on
-subsequent writes (set-once semantics).
+Events may carry an optional top-level `context` field with the runtime
+context dict (orchestration, git, frameworks, etc.). The sensor sends it
+on `session_start` only; other clients may send it on any event. The
+worker reads it on every type but `session_end`. For every client but two
+it is stored once: the first non-empty context, whichever event brings
+it, becomes `sessions.context`, and the context of a later event does not
+change it. The exception is Codex CLI (`codex`) and Gemini CLI
+(`gemini_cli`): the worker merges the context of each of their events
+into the stored one key by key, and a later `session_start` from their
+hooks replaces the keys it carries (see Session state machine > A context
+from two sources).
 
 #### Token, model and cost fields
 
@@ -6365,6 +6371,12 @@ milliseconds on SQLite). The rule is limited to these clients because old
 versions of the Claude Code plugin send a call again under a new id,
 which it would count twice.
 
+One call can be left out although its run is open: with several worker
+replicas, a resumed run's call can be handled before the `session_start`
+that re-attaches the session. It is then compared with the previous run's
+end, is dated after it, and is not redelivered. The hook sends that start
+when the run begins, normally seconds before the first call.
+
 **A context from two sources.** The same two clients describe a session
 from two sides: Flightdeck's hooks know the directory, the Git state and
 `supports_directives`, the telemetry knows the client's version and
@@ -6378,7 +6390,8 @@ every other client's is written once and kept whole:
 - the context of any other event, a `session_start` that telemetry
   caused included, adds the keys the row lacks and never changes one that
   is there. This also happens on a closed session, because in a short run
-  the first record can arrive after the end.
+  the first record can arrive after the end. A `session_end` is the one
+  event whose context is not read.
 
 ### Handlers
 
@@ -10882,9 +10895,12 @@ Protection Policy, Event taxonomy) and the rest of the
 
 Carries the identity 5-tuple plus `flavor`, `framework`, `model`,
 `agent_type`, and an optional `context` dict (orchestration, git,
-frameworks, hostname, OS, Python version, k8s details). Set-once: the
-worker's `UpsertSession ON CONFLICT` deliberately omits `context` on
-subsequent writes.
+frameworks, hostname, OS, Python version, k8s details). The worker
+stores the context once: a later `session_start` does not change a stored
+one. The exception is a `codex` or `gemini_cli` session, whose context is
+merged key by key from its `session_start` events and its other events,
+so a later `session_start` can change it (see Session state machine > A
+context from two sources).
 
 Operator-actionable enrichment:
 

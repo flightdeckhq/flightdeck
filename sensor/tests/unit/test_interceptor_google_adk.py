@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
+import weakref
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -52,6 +54,9 @@ SUBPROCESS_TIMEOUT_S = 120
 # after this ran them one after another, and the test fails instead of
 # hanging.
 MEET_BOUND_S = 30.0
+# The bound on a live run whose consumer leaves: tens of milliseconds
+# normally; past this it waits on something that never came.
+LIVE_BOUND_S = 30.0
 # What the scripted model answers when its script is used up.
 DEFAULT_ANSWER = "done"
 
@@ -92,6 +97,19 @@ class _Hold:
 
     async def hold(self) -> None:
         self.entered.set()
+        await asyncio.Event().wait()
+
+
+class _Waiting:
+    """A scripted live-connection step that sends nothing: it says that the
+    agent has taken what the script sent before it and is back waiting on
+    its connection, and the connection stays open there."""
+
+    def __init__(self) -> None:
+        self.reached = asyncio.Event()
+
+    async def wait(self) -> None:
+        self.reached.set()
         await asyncio.Event().wait()
 
 
@@ -205,6 +223,8 @@ class ADK:
                 for step in self.script:
                     if isinstance(step, _Hold):
                         await step.hold()
+                    if isinstance(step, _Waiting):
+                        await step.wait()
                     yield LlmResponse(content=types.Content(role="model", parts=[part(step)]))
                 yield LlmResponse(turn_complete=True)
                 await asyncio.Event().wait()
@@ -567,12 +587,6 @@ def test_a_workflow_opens_no_child_and_its_agents_do(adk: ADK, patched: Any) -> 
 # ----------------------------------------------------------------------
 
 
-# Turns of the event loop a live consumer spends on an event: enough for
-# ADK's task to go back to waiting on the agent's live connection (it takes
-# a handful), so that closing the run finds the agent mid-wait.
-HANDLING_LOOP_TURNS = 50
-
-
 def _live_tree(adk: ADK, *b_script: Any) -> Any:
     b = adk.live_agent("b_agent", *b_script)
     return adk.live_agent(
@@ -630,49 +644,80 @@ def test_run_live_is_watched_and_its_events_unchanged(
     assert handoff["signal_data"] == {"from": "root_agent", "to": "b_agent"}
 
 
-@pytest.mark.parametrize("leaves", ["cancelled", "timed out", "breaks", "raises"])
+@pytest.mark.parametrize("closes", [True, False], ids=["aclosing", "plain loop"])
+@pytest.mark.parametrize(
+    "leaves", ["cancelled", "a sibling fails", "timed out", "breaks", "raises"]
+)
 def test_a_live_consumer_that_leaves_while_handling_an_event(
-    adk: ADK, patched: Any, leaves: str
+    adk: ADK, patched: Any, leaves: str, closes: bool
 ) -> None:
     """The consumer awaits something of its own for an event (a websocket
-    send), so the agent waits on its live connection, and leaves from
+    send) while the agent waits on its live connection, and leaves from
     there. ADK closes the run by cancelling the agent either way: the child
     ends in error when the consumer's task was cancelled, and normally when
-    the consumer chose to leave."""
+    the consumer chose to leave. A plain loop's stream is closed by the
+    event loop in another task, once the consumer is gone: a cancelled
+    consumer is known there too, but ``asyncio.timeout`` has taken its
+    cancellation back by then, so that one ends normally."""
     session, client = patched
-    runner = adk.InMemoryRunner(agent=_live_tree(adk, "from b"), app_name=APP)
+    waiting = _Waiting()
+    runner = adk.InMemoryRunner(agent=_live_tree(adk, "from b", waiting), app_name=APP)
     handling = asyncio.Event()
     deadlines: list[Any] = []
+
+    async def on_b_event() -> bool:
+        handling.set()
+        if leaves in ("cancelled", "a sibling fails", "timed out"):
+            await asyncio.Event().wait()
+        await waiting.reached.wait()
+        if leaves == "raises":
+            raise LookupError("the application's own")
+        return True
 
     async def consume() -> None:
         adk_session = await runner.session_service.create_session(app_name=APP, user_id=USER)
         queue = adk.LiveRequestQueue()
         queue.send_content(adk.message("hi"))
-        async with (
-            asyncio.timeout(None) as deadline,
-            contextlib.aclosing(
-                runner.run_live(user_id=USER, session_id=adk_session.id, live_request_queue=queue)
-            ) as agen,
-        ):
+        run = {"user_id": USER, "session_id": adk_session.id, "live_request_queue": queue}
+        async with asyncio.timeout(None) as deadline:
             deadlines.append(deadline)
-            async for event in agen:
-                if event.author != "b_agent":
-                    continue
-                handling.set()
-                if leaves in ("cancelled", "timed out"):
-                    await asyncio.Event().wait()
-                # The agent's task runs on to its connection meanwhile.
-                for _ in range(HANDLING_LOOP_TURNS):
-                    await asyncio.sleep(0)
-                if leaves == "raises":
-                    raise LookupError("the application's own")
-                break
+            if closes:
+                async with contextlib.aclosing(runner.run_live(**run)) as events:
+                    async for event in events:
+                        if event.author == "b_agent" and await on_b_event():
+                            break
+            else:
+                async for event in runner.run_live(**run):
+                    if event.author == "b_agent" and await on_b_event():
+                        break
+
+    async def leave() -> None:
+        await handling.wait()
+        await waiting.reached.wait()
+        raise ConnectionError("the sibling's own")
+
+    async def in_a_group() -> None:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(consume())
+            group.create_task(leave())
 
     async def main() -> None:
+        async with asyncio.timeout(LIVE_BOUND_S):
+            await consumed()
+            # The event loop closes the stream a plain loop dropped in a
+            # task of its own, and ADK's tasks end with it.
+            while adks := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(adks)
+
+    async def consumed() -> None:
+        if leaves == "a sibling fails":
+            with pytest.raises(ExceptionGroup):
+                await in_a_group()
+            return
         task = asyncio.create_task(consume())
         await handling.wait()
-        for _ in range(HANDLING_LOOP_TURNS):
-            await asyncio.sleep(0)
+        if leaves in ("cancelled", "timed out"):
+            await waiting.reached.wait()
         if leaves == "cancelled":
             task.cancel()
         elif leaves == "timed out":
@@ -688,10 +733,62 @@ def test_a_live_consumer_that_leaves_while_handling_an_event(
 
     asyncio.run(main())
     child = _one(_children(_posted(session, client)), "b_agent")
-    if leaves in ("cancelled", "timed out"):
+    cancelled = leaves in ("cancelled", "a sibling fails") or (leaves == "timed out" and closes)
+    if cancelled:
         assert _errored(child, "CancelledError")
     else:
         assert _closed(child)
+
+
+def test_noting_the_consumer_does_not_keep_its_task() -> None:
+    """A stream that notes its consumer, as a run does, is not what keeps a
+    failed consumer alive: with the stream in one of the frames the failure
+    keeps, the task is freed once nobody holds it, without a garbage
+    collection. (A stream of its own: ADK's tasks can hold the consumer's.)"""
+
+    async def stream() -> Any:
+        consumer = wrap._Consumer()
+        while True:
+            consumer.reading()
+            yield "event"
+
+    async def fails(events: Any) -> None:
+        async for _ in events:
+            raise LookupError("the application's own")
+
+    async def main() -> bool:
+        task = asyncio.create_task(fails(stream()))
+        await asyncio.wait({task})
+        task.exception()
+        gone = weakref.ref(task)
+        gc.disable()
+        try:
+            del task
+            return gone() is None
+        finally:
+            gc.enable()
+
+    assert asyncio.run(main())
+
+
+def test_a_run_that_ended_leaves_no_callback_on_its_consumers_task(adk: ADK, patched: Any) -> None:
+    def noted() -> int:
+        callbacks = getattr(asyncio.current_task(), "_callbacks", None) or ()
+        owners = [getattr(callback, "__self__", None) for callback, _context in callbacks]
+        return sum(isinstance(owner, wrap._Consumer) for owner in owners)
+
+    async def main() -> tuple[set[int], int]:
+        runner = adk.InMemoryRunner(agent=adk.agent("root_agent", "hi"), app_name=APP)
+        adk_session = await runner.session_service.create_session(app_name=APP, user_id=USER)
+        during = {
+            noted()
+            async for _ in runner.run_async(
+                user_id=USER, session_id=adk_session.id, new_message=adk.message("hi")
+            )
+        }
+        return during, noted()
+
+    assert asyncio.run(main()) == ({1}, 0)
 
 
 def test_a_live_run_that_times_out_ends_the_open_child_in_error(adk: ADK, patched: Any) -> None:

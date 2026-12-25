@@ -40,8 +40,8 @@ Ends. A child closes when its agent ends (``after_agent``); it ends with
 (``on_agent_error``) or its task is cancelled (``after_agent`` running
 under a cancellation). ADK also cancels a live run's agents to close a
 stream its consumer stopped reading; that ends them normally, unless the
-consumer closed the stream because its own task is being cancelled. An
-agent that ends without ``after_agent`` (one
+consumer stopped because its own task is being cancelled
+(:class:`_Consumer`). An agent that ends without ``after_agent`` (one
 that transfers, on ADK's node runtime; one whose run ends the invocation
 or is closed early) is closed when the run ends: normally, or in error
 with the run's exception.
@@ -88,6 +88,7 @@ import importlib
 import logging
 import threading
 import uuid
+import weakref
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -421,17 +422,61 @@ def _task_cancelled() -> bool:
     return task is not None and task.cancelling() > 0
 
 
-def _closed_by_choice() -> bool:
-    """Whether the consumer now closing a run's stream chose to: it left
-    its loop, or an error of its own did. Not when its task is being
-    cancelled (a timeout around the run, a cancelled request), which closes
-    the stream on the way out. The consumer's task closes the stream it
-    used ``aclosing`` on; one it dropped is closed by the event loop, in a
-    task nothing cancelled."""
-    try:
-        return not _task_cancelled()
-    except RuntimeError:  # no asyncio loop: nothing cancelled it
-        return True
+class _Consumer:
+    """The task reading a run's stream, and whether it was cancelled.
+
+    A stream the consumer closes itself (``aclosing``) is closed in its
+    task, but one it only drops (a plain ``async for`` it leaves) is closed
+    by the event loop in a new task, moments after the consumer may have
+    ended, so the consumer's own task is what tells a cancelled consumer
+    from one that chose to leave.
+
+    The task is held weakly: a task that failed keeps its frames, which can
+    hold the stream, and the stream holding the task would close the cycle
+    and keep ADK's connection open until a garbage collection. A task that
+    ends leaves its answer here through a done-callback, whose scheduled
+    call keeps the task alive until it has run, so the answer is never
+    missed."""
+
+    def __init__(self) -> None:
+        self._task: weakref.ref[asyncio.Task[Any]] | None = None
+        self._cancelled = False
+
+    def reading(self) -> None:
+        """Note the current task as the one reading the stream."""
+        try:
+            task = asyncio.current_task()
+            if task is None or (self._task is not None and self._task() is task):
+                return
+            self.forget()
+            self._cancelled = False
+            self._task = weakref.ref(task)
+            # An empty context: the callback would otherwise hold a copy of
+            # the consumer's.
+            task.add_done_callback(self._ended, context=contextvars.Context())
+        except Exception:  # noqa: BLE001 - fail open: the closing task alone decides
+            _log.debug("Google ADK run's consumer not noted", exc_info=True)
+
+    def _ended(self, task: asyncio.Task[Any]) -> None:
+        self._cancelled = task.cancelling() > 0
+
+    def forget(self) -> None:
+        """Take the callback off the noted task."""
+        task = self._task() if self._task is not None else None
+        if task is not None:
+            task.remove_done_callback(self._ended)
+
+    def chose_to_leave(self) -> bool:
+        """Whether the stream now being closed was left by the consumer's
+        own choice (it left its loop, or an error of its own did), not on
+        the way out of a cancellation of the task reading it or of the one
+        closing it."""
+        try:
+            task = self._task() if self._task is not None else None
+            cancelled = self._cancelled if task is None else task.cancelling() > 0
+            return not (cancelled or _task_cancelled())
+        except Exception:  # noqa: BLE001 - fail open: nothing says it was cancelled
+            return True
 
 
 def _agent_cancelled() -> bool:
@@ -643,9 +688,11 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
             return
         scope = watched.parent
         error: BaseException | None = None
+        consumer = _Consumer()
         try:
             _check_shutdown(session)
             while True:
+                consumer.reading()
                 tokens = _enter_step(watched, scope)
                 try:
                     event = await agen.__anext__()
@@ -658,12 +705,13 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
                     _exit_step(tokens)
                 yield event
         except GeneratorExit:
-            watched.closing = _closed_by_choice()
+            watched.closing = consumer.chose_to_leave()
             raise
         except BaseException as exc:
             error = exc
             raise
         finally:
+            consumer.forget()
             tokens = _enter_step(watched, scope)
             try:
                 await agen.aclose()

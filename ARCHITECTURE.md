@@ -2798,9 +2798,16 @@ the same plugin callbacks.
   invocation, and the agents still open when the consumer closes the
   run's stream early or a timeout cancels it. To close
   a live run ADK cancels its agents, which does not make them errors: they
-  end normally when the consumer closed the stream by its own choice, and
-  in error with `CancelledError` when the consumer's own task is being
-  cancelled (a timeout around the run), also while it handles an event.
+  end normally when the consumer stopped reading by its own choice, and in
+  error with `CancelledError` when its task was cancelled, also while it
+  handles an event. A consumer that uses `contextlib.aclosing` closes the
+  stream inside the cancellation, so every cancellation is seen. One that
+  leaves a plain `async for` has its stream closed by the event loop
+  later, in another task, and the sensor goes by the task that last read
+  the stream: a cancelled task is known, but `asyncio.timeout`, or a task
+  group whose own body reads the stream, has taken the cancellation back
+  by then, and a task made per read never had it, so there the agents end
+  normally. `aclosing` avoids that.
 - **Messages.** With capture on, a run's first child takes the run's new
   message (its text) as `incoming_message`, and each child its agent's
   last final response (its text) as `outgoing_message`. With capture off

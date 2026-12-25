@@ -248,8 +248,11 @@ All notable changes to Flightdeck are documented here.
   2.16, on 2.13 when the application had awaited something since the last
   event), so an agent open when the application stopped reading was
   reported as failed with `CancelledError`. When the application's own
-  task is cancelled or times out, while it waits for an event or handles
-  one, its open agents still end in error.
+  task is cancelled, while it waits for an event or handles one, its open
+  agents still end in error. Read the stream under `contextlib.aclosing`
+  to have that for every cancellation: after a plain `async for`, one that
+  `asyncio.timeout` made while the application was handling an event can
+  no longer be seen when the stream closes, and the agents end normally.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

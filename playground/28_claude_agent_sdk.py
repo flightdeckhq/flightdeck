@@ -7,10 +7,11 @@ itself, so ``flightdeck_sensor.patch()`` reports the run from the SDK's
 message stream: the ``init`` message opens a session keyed by the
 Claude Code session id, every assistant message is a ``post_call``, every
 tool it asked for is a ``tool_call`` (``mcp_tool_call`` for an MCP tool)
-with its result, its failure and its time, and the end of the run (or the
-client's disconnect) closes it.
+with its result, its failure and its time, every turn's result is a
+``turn_ended`` signal, and the end of the run (or the client's
+disconnect) closes it.
 
-Twelve sections:
+Fourteen sections:
 
 1. ``query()`` -- one run that lists a scratch directory with Bash.
 2. ``ClaudeSDKClient`` -- two turns on one connection, one session.
@@ -33,12 +34,20 @@ Twelve sections:
    stream does not show included.
 10. Partial messages -- each call has its own output count, no estimate.
 11. Resumed run -- its session is not billed the first run's tokens again.
-12. Capture off -- the same tokens, and no content on any event.
+12. The ends of turns -- one that answers, one that compacts the
+    conversation, one the script interrupts, and one more: their
+    outcomes and durations, the ``context_compacted`` signal, and
+    Flightdeck's estimate printed beside the cost the SDK states.
+13. A model that does not exist -- the turn's failed call is an
+    ``llm_error``.
+14. Capture off -- the same tokens, and no content on any event.
 
-Sections 1, 2, 9, 10 and 12 also hold the run's events, summed per model,
+Sections 1, 2, 9, 10 and 14 also hold the run's events, summed per model,
 to the ``model_usage`` of the last ``ResultMessage`` the script itself
 read: input and cache counts are equal, and output is equal or high by no
-more than the counts marked ``estimated``.
+more than the counts marked ``estimated``. They, and section 12, hold the
+turns' reported costs to the SDK's total (a run on a Claude login reports
+none), and sections 1, 2 and 10 each call's latency to its turn's duration.
 
 Each run loads this repository's Claude Code plugin with the dev stack's
 address in its environment, then checks that no ``claude_code`` session
@@ -104,6 +113,13 @@ PLUGIN_DIR = Path(__file__).resolve().parent.parent / "plugin"
 PLUGIN_SERVER = INGESTION_URL.removesuffix("/ingest")
 # Each run is a few model turns; a cap keeps a confused run cheap.
 MAX_TURNS = 4
+# How far the turns' costs may add up from the SDK's total, in USD: the
+# noise of adding them, far below the price of a token.
+COST_TOLERANCE = 1e-6
+# What a call's latency may read over its turn's own duration: the call
+# ends when this script reads its last message, a moment after Claude Code
+# wrote it.
+READ_DELAY_MS = 250
 
 
 def _options(cwd: str) -> Any:
@@ -135,6 +151,50 @@ def _refusals(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The ``signal_data`` of the run's ``permission_denied`` signals."""
     payloads = [e.get("payload") or {} for e in events if e["event_type"] == "session_signal"]
     return [p.get("signal_data") or {} for p in payloads if p.get("signal") == "permission_denied"]
+
+
+def _turns(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ``signal_data`` of the run's ``turn_ended`` signals."""
+    payloads = [e.get("payload") or {} for e in events if e["event_type"] == "session_signal"]
+    return [p.get("signal_data") or {} for p in payloads if p.get("signal") == "turn_ended"]
+
+
+def _cost_problems(events: list[dict[str, Any]], result: Any) -> list[str]:
+    """The turns' costs add up to the total the run's last result states,
+    and no call carries one."""
+    costs = [t.get("cost_reported") for t in _turns(events)]
+    problems = []
+    if any((e.get("payload") or {}).get("cost_reported") is not None for e in _calls(events)):
+        problems.append("a post_call carries a reported cost")
+    if {c.get("billing_mode") for c in _calls(events)} != {"metered"}:
+        if any(c is not None for c in costs):
+            problems.append(f"a run that is not metered reports costs: {costs}")
+    elif abs(sum(c or 0 for c in costs) - result.total_cost_usd) > COST_TOLERANCE:
+        problems.append(f"turns cost {costs}, Claude Code states {result.total_cost_usd}")
+    return problems
+
+
+def _latency_problems(events: list[dict[str, Any]]) -> list[str]:
+    """Every call of a run without sub-agents is timed, within its turn."""
+    problems = []
+    waiting: list[Any] = []
+    for event in events:
+        if event["event_type"] == "post_call" and not _is_unlisted(event):
+            waiting.append(event.get("latency_ms"))
+        elif (event.get("payload") or {}).get("signal") == "turn_ended":
+            longest = event["payload"]["signal_data"]["duration_ms"] + READ_DELAY_MS
+            if any(ms is None or not 0 < ms <= longest for ms in waiting):
+                problems.append(f"latencies {waiting} in a turn of {longest - READ_DELAY_MS} ms")
+            waiting = []
+    if waiting:
+        problems.append("calls after the last turn_ended")
+    return problems
+
+
+def _times_line(events: list[dict[str, Any]]) -> str:
+    latencies = [e.get("latency_ms") for e in _calls(events)]
+    keys = ("outcome", "duration_ms", "duration_api_ms", "cost_reported")
+    return f"latencies={latencies} turns={[[t.get(k) for k in keys] for t in _turns(events)]}"
 
 
 def _misdated(events: list[dict[str, Any]]) -> list[str]:
@@ -243,7 +303,9 @@ def _tokens_line(events: list[dict[str, Any]], result: Any) -> str:
     return f"reported={_reported(events)} stated={_stated(result)} calls={marks}"
 
 
-def _check_session(label: str, result: Any, started: float, *, since: str, min_calls: int) -> None:
+def _check_session(
+    label: str, result: Any, started: float, *, since: str, min_calls: int, turns: int = 1
+) -> None:
     sdk_session = result.session_id
     events = fetch_events_for_session(
         sdk_session,
@@ -255,6 +317,14 @@ def _check_session(label: str, result: Any, started: float, *, since: str, min_c
     calls = [e for e in events if e["event_type"] == "post_call"]
     tools = [e for e in events if e["event_type"] == "tool_call"]
     problems = _misdated(events) + _token_problems(events, result)
+    problems += _cost_problems(events, result) + _latency_problems(events)
+    ended = _turns(events)
+    if [t.get("outcome") for t in ended] != ["success"] * turns:
+        problems.append(f"turn_ended signals {ended}, want {turns} that succeeded")
+    # A running total would count the first turn twice.
+    elapsed = (time.monotonic() - started) * 1000
+    if sum(t["duration_ms"] for t in ended) > elapsed:
+        problems.append(f"the turns' durations add up to more than the {elapsed:.0f} ms they took")
     listed = [c for c in calls if not _is_unlisted(c)]
     if len(starts) != 1:
         problems.append(f"{len(starts)} session_start events")
@@ -290,7 +360,7 @@ def _check_session(label: str, result: Any, started: float, *, since: str, min_c
         int((time.monotonic() - started) * 1000),
         f"session={sdk_session} events={kinds} billing={sorted(b or '' for b in billing)} "
         f"framework={row.get('framework')} frameworks={frameworks} "
-        f"{_tokens_line(events, result)}",
+        f"{_tokens_line(events, result)} {_times_line(events)}",
     )
     if problems:
         raise AssertionError(f"{label}: {problems}")
@@ -445,6 +515,9 @@ def _check_stop(sdk_session: str, denials: list[str], started: float) -> None:
         problems.append("no directive_result")
     if not stopped:
         problems.append(f"no tool call was denied (denials: {denials})")
+    outcomes = [t.get("outcome") for t in _turns(events)]
+    if outcomes != ["interrupted"]:
+        problems.append(f"turn outcomes {outcomes}, want one that was interrupted")
     print_result(
         "a stop from the API denies the run's next tool call",
         not problems,
@@ -667,11 +740,15 @@ def _check_sub_agent(sdk_session: str, started: float) -> None:
         problems.append(f"no timed, failed Bash call from the sub-agent: {failed}")
     if not any(t.get("tool_name") == "Agent" for t in _tool_events(events)):
         problems.append("no Agent tool_call")
+    latencies = [c.get("latency_ms") for c in _calls(events) if not _is_unlisted(c)]
+    if not all(latencies):
+        problems.append(f"a call without a latency, the sub-agent's included: {latencies}")
     _report(
         "a tool that fails inside a sub-agent",
         problems,
         started,
-        f"session={sdk_session} failed={[f.get('duration_ms') for f in failed]}ms",
+        f"session={sdk_session} failed={[f.get('duration_ms') for f in failed]}ms "
+        f"latencies={latencies}",
     )
 
 
@@ -719,7 +796,7 @@ async def _one_hour_run(cwd: str) -> Any:
 
 def _check_one_hour(result: Any, started: float) -> None:
     events = _ended_events(result.session_id)
-    problems = _token_problems(events, result)
+    problems = _token_problems(events, result) + _cost_problems(events, result)
     if not sum(counts["write_1h"] for counts in _stated(result).values()):
         problems.append("Claude Code states no one-hour cache writes")
     # The sub-agent's report is text only, which the stream leaves out.
@@ -741,7 +818,8 @@ async def _partial_run(cwd: str) -> Any:
 
 def _check_partial(result: Any, started: float) -> None:
     events = _ended_events(result.session_id)
-    problems = _token_problems(events, result)
+    problems = _token_problems(events, result) + _cost_problems(events, result)
+    problems += _latency_problems(events)
     marked = [c["id"] for c in _calls(events) if _metadata(c).get("output_tokens_source")]
     if marked:
         problems.append(f"calls with a mark although the stream stated their output: {marked}")
@@ -789,9 +867,101 @@ def _check_resumed(first: Any, second: Any, started: float) -> None:
     )
 
 
+async def _turns_run(cwd: str) -> list[Any]:
+    """The results of four turns on one connection."""
+    results = []
+    async with sdk.ClaudeSDKClient(options=_options(cwd)) as client:
+        for prompt in (
+            "Run `ls` with Bash, then name the files.",
+            "/compact",
+            "Write 400 words about files.",
+            "Say goodbye in five words.",
+        ):
+            await client.query(prompt)
+            async for message in client.receive_response():
+                if isinstance(message, sdk.AssistantMessage) and len(results) == 2:
+                    await client.interrupt()
+                if isinstance(message, sdk.ResultMessage):
+                    results.append(message)
+    return results
+
+
+def _flavor_estimate() -> float:
+    """Flightdeck's estimate of this flavor's cost in the last hour."""
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+    until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))
+    answer = _api(
+        "GET",
+        "/v1/analytics?metric=estimated_cost&group_by=model&granularity=day&range=custom"
+        f"&from={since}&to={until}&filter_flavor={FLAVOR}",
+    )
+    return float(answer["totals"]["grand_total"])
+
+
+def _check_turns(results: list[Any], estimated_before: float, started: float) -> None:
+    events = _ended_events(results[-1].session_id)
+    problems = _cost_problems(events, results[-1]) + _latency_problems(events)
+    ended = _turns(events)
+    outcomes = [t.get("outcome") for t in ended]
+    if outcomes != ["success", "success", "interrupted", "success"]:
+        problems.append(f"turn outcomes {outcomes}")
+    if [t.get("duration_ms") for t in ended] != [r.duration_ms for r in results]:
+        problems.append("the turns' durations are not the results'")
+    compacted = [
+        e["payload"].get("signal_data") or {}
+        for e in events
+        if (e.get("payload") or {}).get("signal") == "context_compacted"
+    ]
+    if [c.get("trigger") for c in compacted] != ["manual"] or not compacted[0]["context_tokens"]:
+        problems.append(f"context_compacted signals {compacted}")
+    # Two tables priced it, so the figures are printed and not compared.
+    _report(
+        "how each turn ended",
+        problems,
+        started,
+        f"session={results[-1].session_id} compacted={compacted} {_times_line(events)} "
+        f"flightdeck_estimate=${_flavor_estimate() - estimated_before:.6f} "
+        f"sdk_total=${results[-1].total_cost_usd:.6f}",
+    )
+
+
+async def _failed_run(cwd: str) -> Any:
+    options = _options(cwd)
+    options.model = "claude-that-does-not-exist"
+    result = None
+    # The SDK raises after the result of a run that failed.
+    with contextlib.suppress(Exception):
+        async for message in sdk.query(prompt="hi", options=options):
+            if isinstance(message, sdk.ResultMessage):
+                result = message
+    return result
+
+
+def _check_failed(result: Any, started: float) -> None:
+    events = _ended_events(result.session_id)
+    errors = [e.get("payload") or {} for e in events if e["event_type"] == "llm_error"]
+    problems = []
+    want = {
+        "error_type": "not_found",
+        "http_status": 404,
+        "provider_error_code": "model_not_found",
+        "is_retryable": False,
+    }
+    if len(errors) != 1 or {k: errors[0]["error"].get(k) for k in want} != want:
+        problems.append(f"llm_error events {errors}, want one of {want}")
+    if [t.get("api_error_status") for t in _turns(events)] != [404]:
+        problems.append(f"turn_ended signals {_turns(events)}")
+    _report(
+        "a turn a failed model call ended",
+        problems,
+        started,
+        f"session={result.session_id} error={[e.get('error') for e in errors]}",
+    )
+
+
 def _check_capture_off(result: Any, started: float) -> None:
     events = _ended_events(result.session_id)
-    problems = _token_problems(events, result)
+    problems = _token_problems(events, result) + _cost_problems(events, result)
     held = [e["event_type"] for e in events if e.get("has_content")]
     if held:
         problems.append(f"events with content: {held}")
@@ -860,6 +1030,7 @@ def _main() -> None:
             started,
             since=since,
             min_calls=2,
+            turns=2,
         )
 
         started = time.monotonic()
@@ -892,6 +1063,13 @@ def _main() -> None:
         started = time.monotonic()
         first, second = asyncio.run(_resumed_run(cwd))
         _check_resumed(first, second, started)
+
+        started = time.monotonic()
+        before = _flavor_estimate()
+        _check_turns(asyncio.run(_turns_run(cwd)), before, started)
+
+        started = time.monotonic()
+        _check_failed(asyncio.run(_failed_run(cwd)), started)
 
         # Last, on a sensor of its own: what a run reports without capture.
         flightdeck_sensor.teardown()

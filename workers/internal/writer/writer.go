@@ -524,10 +524,22 @@ type EventRow struct {
 	Payload []byte
 }
 
-// InsertEvent inserts a new event record (metadata only) and returns the
-// event ID.
+// holdsContent is the row's events.holds_content: whether it is stored
+// with captured content anywhere, in event_content or inline in the
+// payload. A payload that cannot be read counts as holding some.
+func (row EventRow) holdsContent() bool {
+	if row.HasContent {
+		return true
+	}
+	_, held, err := RemoveInlineContent(row.EventType, row.Payload)
+	return held || err != nil
+}
+
+// InsertEvent inserts a new event record without an event_content row
+// and returns the event ID.
 func (w *Writer) InsertEvent(ctx context.Context, row EventRow) (string, error) {
-	return insertEvent(ctx, w.db, row)
+	eventID, _, err := insertEvent(ctx, w.db, row)
+	return eventID, err
 }
 
 // InsertEventWithContent inserts an event and its captured content in
@@ -541,6 +553,12 @@ func (w *Writer) InsertEvent(ctx context.Context, row EventRow) (string, error) 
 // transient failure of the content insert, is returned unwrapped with
 // nothing written, so the caller's redelivery can retry the whole
 // event.
+//
+// When the event is already stored under this id, its content row is
+// written only while the stored event has has_content. A copy that
+// arrives after the event's content was removed, or for an event stored
+// without any, would otherwise put content beside an event that says it
+// has none, where nothing serves it and nothing removes it.
 func (w *Writer) InsertEventWithContent(ctx context.Context, row EventRow, content json.RawMessage) (string, error) {
 	c, err := parseEventContent(content)
 	if err != nil {
@@ -552,9 +570,18 @@ func (w *Writer) InsertEventWithContent(ctx context.Context, row EventRow, conte
 	}
 	// A no-op once Commit has succeeded.
 	defer func() { _ = tx.Rollback() }()
-	eventID, err := insertEvent(ctx, tx, row)
+	eventID, inserted, err := insertEvent(ctx, tx, row)
 	if err != nil {
 		return "", err
+	}
+	if !inserted {
+		var hasContent bool
+		if err := tx.QueryRowContext(ctx, w.q.storedHasContent, eventID, row.OccurredAt).Scan(&hasContent); err != nil {
+			return "", fmt.Errorf("read the stored copy of event %s: %w", eventID, err)
+		}
+		if !hasContent {
+			return eventID, nil
+		}
 	}
 	if err := insertEventContent(ctx, tx, eventID, row.SessionID, c); err != nil {
 		if storage.IsDataError(err) {
@@ -569,7 +596,10 @@ func (w *Writer) InsertEventWithContent(ctx context.Context, row EventRow, conte
 	return eventID, nil
 }
 
-func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
+// insertEvent inserts the row and returns its id. inserted is false when
+// an event with this id and time is already stored, which leaves the
+// stored one as it is.
+func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inserted bool, err error) {
 	// Cache columns are NOT NULL DEFAULT 0; coalesce nil pointers to 0 rather
 	// than relying on a NULL insert, which the column definition rejects.
 	cacheRead := int64(0)
@@ -586,19 +616,19 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 	// (id, occurred_at) DO NOTHING gives idempotent retry semantics —
 	// a sensor flush retried after a transient ingestion failure lands
 	// cleanly even if the first attempt's commit raced.
-	id := canonicalUUID(row.SensorEventID)
+	id = canonicalUUID(row.SensorEventID)
 	if id == "" {
 		id = NewUUID()
 	}
 	var eventID string
-	err := q.QueryRowContext(ctx, `
+	err = q.QueryRowContext(ctx, `
 		INSERT INTO events (
 			id, session_id, flavor, event_type, model,
 			tokens_input, tokens_output, tokens_total,
 			tokens_cache_read, tokens_cache_creation, tokens_reasoning,
 			model_requested, model_served, provider, billing_mode, platform,
 			cost_reported, cost_source,
-			latency_ms, tool_name, has_content, occurred_at, payload
+			latency_ms, tool_name, has_content, occurred_at, payload, holds_content
 		)
 		VALUES (
 			$1, $2, $3, $4, NULLIF($5, ''),
@@ -606,7 +636,7 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 			$9, $10, $11,
 			NULLIF($12, ''), NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''),
 			$17, NULLIF($18, ''),
-			$19, $20, $21, $22, $23
+			$19, $20, $21, $22, $23, $24
 		)
 		ON CONFLICT (id, occurred_at) DO NOTHING
 		RETURNING CAST(id AS TEXT)
@@ -617,6 +647,7 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 		row.ModelRequested, row.ModelServed, row.Provider, row.BillingMode, row.Platform,
 		row.CostReported, row.CostSource,
 		row.LatencyMs, row.ToolName, row.HasContent, row.OccurredAt, jsonArg(row.Payload),
+		row.holdsContent(),
 	).Scan(&eventID)
 	if err != nil {
 		// ON CONFLICT DO NOTHING suppresses the insert and returns no
@@ -624,11 +655,11 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 		// back to the caller so downstream notify + content writes
 		// reference the canonical row that already exists.
 		if errors.Is(err, sql.ErrNoRows) {
-			return id, nil
+			return id, false, nil
 		}
-		return "", fmt.Errorf("insert event: %w", err)
+		return "", false, fmt.Errorf("insert event: %w", err)
 	}
-	return eventID, nil
+	return eventID, true, nil
 }
 
 // InsertEventContent inserts prompt capture content into event_content.
@@ -1424,6 +1455,9 @@ type queries struct {
 	reapOrphans string
 	// backfillSelect claims a batch of events to rewrite.
 	backfillSelect string
+	// storedHasContent reads has_content of the stored event with an id
+	// and time.
+	storedHasContent string
 }
 
 // nowMarker and cutoffMarker stand, in the shared statements, for the

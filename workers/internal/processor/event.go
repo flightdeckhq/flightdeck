@@ -21,7 +21,7 @@ import (
 // when the session's stored capture posture is off. The same
 // placeholder the plugin uses when its own capture knobs are off, so a
 // dashboard reader sees one marker either way.
-const RedactedToolErrorMessage = "<redacted>"
+const RedactedToolErrorMessage = writer.RedactedText
 
 // ToolErrorStrippingClientTypes are the client types whose tool error
 // text the worker withholds on a session with capture off: every type
@@ -105,20 +105,12 @@ func stripExtraContent(extra []byte) []byte {
 	return out
 }
 
-// permissionSignalMetadata are the signal_data keys of a permission
-// signal that say what was asked or refused without quoting the call.
-// Every other key (command, file_path, query, pattern, prompt, and
-// truncated, which names cut ones) comes from the tool's input. The list
-// names what may stay, so a key a newer client adds is withheld from a
-// run with capture off until it is listed here.
-var permissionSignalMetadata = []string{"tool_name", "tool_use_id", "reason", "mcp_server"}
-
 // permissionInputNeedsCaptureCheck reports whether the event is a
 // permission signal whose signal_data holds more than metadata: the tool
 // input the Claude Code plugin adds under its own knob, which is content
 // and is stored only for a run whose capture is on.
 func permissionInputNeedsCaptureCheck(e consumer.EventPayload) bool {
-	if e.EventType != "session_signal" || (e.Signal != "permission_requested" && e.Signal != "permission_denied") {
+	if e.EventType != "session_signal" || !writer.IsPermissionSignal(e.Signal) {
 		return false
 	}
 	if len(e.SignalData) == 0 {
@@ -131,7 +123,7 @@ func permissionInputNeedsCaptureCheck(e consumer.EventPayload) bool {
 		return true
 	}
 	for key := range data {
-		if !slices.Contains(permissionSignalMetadata, key) {
+		if !slices.Contains(writer.PermissionSignalMetadata, key) {
 			return true
 		}
 	}
@@ -139,7 +131,7 @@ func permissionInputNeedsCaptureCheck(e consumer.EventPayload) bool {
 }
 
 // permissionMetadataOnly returns a permission signal's signal_data
-// without the tool input: the permissionSignalMetadata keys, their
+// without the tool input: the writer.PermissionSignalMetadata keys, their
 // values byte for byte. Returns nil when nothing is left, so the stored
 // payload carries no signal_data.
 func permissionMetadataOnly(signalData json.RawMessage) json.RawMessage {
@@ -148,7 +140,7 @@ func permissionMetadataOnly(signalData json.RawMessage) json.RawMessage {
 		return nil
 	}
 	for key := range data {
-		if !slices.Contains(permissionSignalMetadata, key) {
+		if !slices.Contains(writer.PermissionSignalMetadata, key) {
 			delete(data, key)
 		}
 	}
@@ -171,6 +163,9 @@ func permissionMetadataOnly(signalData json.RawMessage) json.RawMessage {
 // and enrichment fields on their event types, and the Claude Code
 // plugin's tool_use_id / mcp_server / end_reason -- omitting any field
 // that is empty/nil.
+//
+// A field added here that can hold captured content is also added to
+// writer.RemoveInlineContent, which says whether a stored event holds any.
 //
 // This is an exported helper so it can be unit-tested directly without
 // needing to wire a mock writer through the Processor.
@@ -484,7 +479,7 @@ func BuildEventExtra(e consumer.EventPayload) ([]byte, error) {
 	// small (KB at most), high-cardinality, and dashboards render it
 	// inline without an extra fetch round-trip. See dashboard contract
 	// in dashboard/tests/e2e/fixtures/README.md.
-	if !e.HasContent && len(e.Content) > 0 && isMCPEventType(e.EventType) {
+	if !e.HasContent && len(e.Content) > 0 && writer.IsMCPEventType(e.EventType) {
 		var v interface{}
 		if err := json.Unmarshal(e.Content, &v); err == nil {
 			extra["content"] = v
@@ -558,23 +553,6 @@ func subagentMessageToMap(m *consumer.SubagentMessage) map[string]interface{} {
 		out["captured_at"] = m.CapturedAt
 	}
 	return out
-}
-
-// isMCPEventType reports whether “eventType“ is one of the six
-// MCP event types. Used by BuildEventExtra to gate the MCP-content
-// projection: “content“ on MCP_RESOURCE_READ goes inline into
-// events.payload (small, render-inline), whereas “content“ on LLM
-// events routes via HasContent into the event_content table (large,
-// fetch-on-demand). Centralising the membership test keeps every
-// MCP-specific branch in BuildEventExtra and Process self-consistent.
-func isMCPEventType(eventType string) bool {
-	switch eventType {
-	case "mcp_tool_list", "mcp_tool_call",
-		"mcp_resource_list", "mcp_resource_read",
-		"mcp_prompt_list", "mcp_prompt_get":
-		return true
-	}
-	return false
 }
 
 // Processor routes incoming events to the session processor, writer,

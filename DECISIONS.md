@@ -1521,3 +1521,20 @@ out too, although it has a process of its own; it can be addressed by
 handler once per process (the API would count and leave pending rows no
 handler runs for); leaving them out of `shutdown_flavor` as well (a flavor
 stop would miss a sub-agent whose parent has another flavor).
+
+## D-M50a -- Every event of a turn says which one (`turn_id`), kept in the payload
+
+**Date:** 2026-12-25
+**Decision:** events gain an optional `turn_id`: 1 to 128 printable ASCII
+characters, opaque, the same on a sub-agent's events as on its parent's. A
+client sends its source's own id: Claude Code's prompt id, the trace id for
+OpenTelemetry GenAI frameworks. `originating_event_id` is widened: a child's
+`session_start` may name the event of the parent's run that started it. Both
+live in `events.payload`.
+**Why:** a run could not be split into prompts, nor a tool tied to its call. A
+run is read whole through its existing index; 20,000 events take about 0.1 s,
+so an index on the field would serve no query.
+**Rejected alternative:** a column with an index (a write on every event and a
+migration no query needs); deriving turns from time gaps (wrong as soon as two
+requests overlap); backfilling old rows (they lack the ids); a new id recipe
+for OTLP calls (a retry across the upgrade stores twice).

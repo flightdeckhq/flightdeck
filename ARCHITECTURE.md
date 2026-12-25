@@ -4680,6 +4680,8 @@ fields. Sub-agent sessions additionally carry
   "content": null,
   "parent_session_id": null,
   "agent_role": null,
+  "turn_id": "0c1e6b52-7f0b-4c1e-9a55-3f1f0d2b9e77",
+  "originating_event_id": null,
   "timestamp": "2026-04-07T10:00:00Z"
 }
 ```
@@ -4785,6 +4787,42 @@ feeds is described under Cost estimation.
 `provider_metadata.request_id` (see `post_call`) completes the set. The worker copies each payload field
 above into `events.payload` under the same key.
 
+#### Turn and call links
+
+Two optional fields say where an event sits in its run. Both are
+identifiers, never content, and are sent whatever the capture setting;
+the worker stores each in `events.payload` under its own name, and every
+endpoint that returns events returns them there.
+
+`turn_id` names the turn: everything one user prompt, or one top-level run
+of an agent framework, caused. It is an opaque string of 1 to 128
+printable ASCII characters without spaces, unique within a run. A
+sub-agent's events carry it under the same value as its parent's, so the
+value ties the two runs together; a sub-agent that is resumed or woken by
+a later prompt carries that prompt's turn from then on. An event sent late
+carries the turn it happened in, not the one it was sent in.
+
+| Carries the turn | Belongs to no turn, so carries none |
+|---|---|
+| `pre_call`, `post_call`, `embeddings`, `llm_error`, `tool_call`, `mcp_tool_*`, `mcp_resource_*`, `mcp_prompt_*`, `policy_*`, `mcp_policy_user_remembered`, `session_signal`, and the `session_start` of a sub-agent | the `session_start` of a root run, `session_end`, `directive_result`, `mcp_server_attached`, `mcp_server_name_changed` |
+
+The client keeps this table. Ingestion checks the form of the value alone,
+on every event type, and the form also keeps text out of the field. The
+sensor, the Claude Code plugin and the OTLP receiver do not send
+`turn_id`. An event sent without one is stored without the key, and no
+migration fills it in on stored rows. There is no column or index for it:
+a run's events are read whole through `events_session_idx`.
+
+`originating_event_id` names the event this one follows from. Besides the
+events listed under Event Types > `originating_event_id` chain, a client
+may send it on:
+
+| On | It names |
+|---|---|
+| a `tool_call` or `mcp_tool_call` | the `post_call` whose response asked for the tool |
+| a sub-agent's `session_start` | the event in the parent's run that started it: the tool call, else the model call |
+| a `post_call` of a sub-agent reported inside its parent's session | the `tool_call` it ran inside |
+
 ### Validation rules
 
 The ingestion handler rejects events with 400 when:
@@ -4797,6 +4835,8 @@ The ingestion handler rejects events with 400 when:
 - `parent_session_id` is not a UUID.
 - `directive_session_ids` is not a list, holds more than 16 entries, or
   holds one that is not a UUID.
+- `turn_id` is not a string of 1 to 128 printable ASCII characters
+  without spaces.
 - `occurred_at` is more than 48h in the past (`maxClockSkewPast`) OR
   more than 5m in the future (`maxClockSkewFuture`). The 48h past
   bound accommodates retry-after-long-outage windows.
@@ -7265,7 +7305,8 @@ verbatim ones (see Cost estimation).
 
 `payload` JSONB carries event-type-specific extras: streaming sub-object on
 `post_call`, the token and cost fields that are not columns (see
-`POST /v1/events`), error taxonomy fields on `llm_error`, `directive_name` /
+`POST /v1/events`), `turn_id` and `originating_event_id` (see Turn and
+call links), error taxonomy fields on `llm_error`, `directive_name` /
 `fingerprint` / `parameters` on `directive`, `tool_use_id` /
 `duration_ms` / `error` (and `mcp_server` on MCP calls) on the Claude
 Code plugin's tool events, `end_reason` on a plugin `session_end`, etc.
@@ -11635,6 +11676,10 @@ holds that turn), and `tool_call` and `mcp_tool_call` (from the
 `tool_use_id`, when the hook carries one). Its other events carry no
 id, so the worker generates one, and it stamps no
 `originating_event_id`.
+
+The field may name an event of another run: a sub-agent's `session_start`
+can name the event of its parent's run that started it (see `POST
+/v1/events` > Turn and call links).
 
 ### `policy_warn`
 

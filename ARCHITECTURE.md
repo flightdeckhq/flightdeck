@@ -12756,7 +12756,8 @@ display label and the tamper-evidence axis: when an agent declares a
 server with a known URL under a new name, the sensor emits a
 `mcp_server_name_changed` event so operators can see drift. The sensor,
 the plugin and the API's resolve endpoint all match this way, so a
-dashboard preview agrees with enforcement.
+dashboard preview agrees with enforcement, apart from the addresses named
+under Matching below.
 
 One written algorithm computes the identity, implemented three times:
 `api/mcpidentity` (Go: the API and the `flightdeck` binary),

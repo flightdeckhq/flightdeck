@@ -2123,11 +2123,11 @@ original generator, the stream's `generator` becomes one that reads the
 guard, and its `close` settles the guard before it closes the response. A
 stream is reported once its `interaction.completed` event is read, before
 the caller gets that event: Google ADK runs the tools the answer asks for
-before it reads on, and their time is not the call's. A
-stream dropped unread or part read is reported at the session's next call
-or its end. The SDK can close a later request's stream inside a garbage
-collection, so a close that finds one of the sensor's locks taken queues
-the settle instead of waiting.
+before it reads on, and their time is not the call's. A stream dropped
+unread or part read is reported at the session's next call or its end.
+The SDK can close a later request's stream inside a garbage collection, so
+a close that finds one of the sensor's locks taken queues the settle
+instead of waiting.
 
 *Views.* `with_raw_response` reads the body, so the call is reported at
 once from the response's `parse()`, which is local and which the SDK keeps

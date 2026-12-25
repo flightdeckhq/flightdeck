@@ -124,8 +124,9 @@ def main() -> int:
         # runs, about ten model calls; 41_langgraph_runnable_nodes three
         # graph runs, five or more; 42_deepagents two Deep Agent runs,
         # four or more model calls each; 38_google_adk two runs per
-        # provider, about eight model calls each; 43_google_genai a dozen
-        # Gemini calls, one of them on a thinking model (up to 20s).
+        # section (two of its sections on Gemini), about eight model calls
+        # each; 43_google_genai a dozen Gemini calls, one of them on a
+        # thinking model (up to 20s).
         # 03_langchain, 04_langgraph, 06_crewai, 44_litellm_router,
         # 45_litellm_callback_sdk_calls and 52_google_interactions make
         # several Gemini calls in a row, and a busy Gemini model has taken

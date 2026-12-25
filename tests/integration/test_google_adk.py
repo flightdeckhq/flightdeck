@@ -263,7 +263,8 @@ def _sessions(flavor: str) -> list[dict[str, Any]]:
 def _events(flavor: str) -> list[dict[str, Any]]:
     return query_rows(
         "SELECT id::text, session_id::text, event_type, provider, model, tool_name, has_content,"
-        " tokens_input, tokens_output, tokens_total, payload FROM events WHERE flavor = :'flavor' ORDER BY occurred_at",
+        " tokens_input, tokens_output, tokens_total, payload"
+        " FROM events WHERE flavor = :'flavor' ORDER BY occurred_at",
         flavor=flavor,
     )
 

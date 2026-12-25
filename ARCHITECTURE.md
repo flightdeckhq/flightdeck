@@ -4076,8 +4076,9 @@ that count. The api defines the predicate once (`errorEventFilter` in
 swimlane's red `llm_error` node colour, and `has_terminal_error`. A
 failed `mcp_tool_call` keeps its own `mcp_error_types[]` indicator and
 is not an `errors` count: MCP failures carry the JSON-RPC taxonomy, not
-the LLM one. Without `OTEL_LOG_TOOL_DETAILS=1`, though, an MCP failure
-reported over OTLP is stored as a `tool_call` named `mcp_tool`, so it
+the LLM one. Without `OTEL_LOG_TOOL_NAMES=1` or
+`OTEL_LOG_TOOL_DETAILS=1`, though, an MCP failure Claude Code reports over
+OTLP is stored as a `tool_call` named `mcp_tool`, so it
 does count in `errors`. In the session drawer a
 failed `tool_call` row carries the same red error indicator as a failed
 MCP row, its detail reads `<tool> · failed`, and the expanded row lists
@@ -5719,11 +5720,17 @@ belong on a collector that forwards the telemetry of several machines or
 users: they would all become one agent.
 
 **Dialects.** A resource is mapped by the dialect its instrumentation
-scope names. Claude Code (`service.name=claude-code`, or a scope under
-`com.anthropic.claude_code`) is mapped from its log records; its spans
+scope names. Claude Code (a scope under `com.anthropic.claude_code`) is
+mapped from its log records; its spans
 and metrics are counted as rejected. Claude Code is matched first,
 because its own `claude_code.tool` spans carry the GenAI operation name
-`execute_tool` and would otherwise be mapped a second time. A resource
+`execute_tool` and would otherwise be mapped a second time. Its
+`service.name` does not matter: Claude Desktop's Code tab sends
+`claude-code-desktop`, and an Agent SDK app or a user can choose any name
+with `OTEL_SERVICE_NAME`. The one exception is `service.name=cowork`,
+Anthropic's Cowork, which is no coding agent: its records are counted as
+rejected (`source "cowork" is not mapped`) whatever scope they use. A
+resource
 carrying one of the GenAI scopes `pydantic-ai`,
 `strands.telemetry.tracer`, `opentelemetry.instrumentation.openai_agents`
 or `gcp.vertex.agent` is mapped by the GenAI dialect (below) from its
@@ -5737,10 +5744,10 @@ never selects the GenAI dialect: two of the frameworks send
 does a `gen_ai.*` operation name on its own: a framework is mapped only
 once a recording of its telemetry has fixed what its spans mean. Metric
 data points of every source are counted as rejected (`metrics repeat
-span usage`; a Claude Code resource's spans and metrics keep the Claude
-Code dialect's `source "claude-code" is not mapped`), and so is every
-record of any other resource, with a message naming its scope (`scope
-"<name>" is not mapped`).
+span usage`; a Claude Code resource's spans and metrics are answered
+`source "<service.name>" is not mapped`), and so is every
+record of any other resource, one named `claude-code` included, with a
+message naming its scope (`scope "<name>" is not mapped`).
 
 **Content.** Content that arrives over OTLP is kept only when two things
 hold. The exporter declares it: the resource carries
@@ -5875,9 +5882,10 @@ counts as no content, as does the `[REDACTED]` other exporters send.
 | Claude Code log record | Event |
 |---|---|
 | `claude_code.user_prompt` | `pre_call` |
-| `claude_code.api_request` | `post_call`: `model`, `model_requested` and `model_served`, `provider=anthropic`, `tokens_input` (`input_tokens` + `cache_read_tokens` + `cache_creation_tokens`), `tokens_output`, `tokens_cache_read`, `tokens_cache_creation`, `tokens_cache_creation_1h` (`cache_creation_1h_tokens`), `latency_ms` (`duration_ms`), a `streaming` block holding only `ttft_ms` and `final_outcome=completed` (Claude Code reports neither chunk counts nor gaps, and the dashboard renders a block without them), `cost_usd` as `cost_reported` with `cost_source=agent`, `provider_metadata.request_id` and `provider_metadata.query_source` |
-| `claude_code.api_error` | `llm_error`: `model`, `error.http_status` (`status_code`), `error.request_id`, `retry_attempt` (`attempt`), `provider=anthropic`, classified from the status code and message as the sensor classifies Anthropic's errors (400 `invalid_request`, or `context_overflow` / `quota_exceeded` when the text says so; 401 `authentication`, 402 `quota_exceeded`, 403 `permission`, 404 `not_found`, 408 and 504 `timeout`, 413 `request_too_large`, 429 `rate_limit` or `quota_exceeded`, 529 `overloaded`, other 5xx `api_error`); `error.error_message` is `Claude Code API error (HTTP <status>)`, with the record's text cut to 200 characters appended only when capture is on; `terminal` is not set, since Claude Code reports each failed attempt |
-| `claude_code.tool_result` | `tool_call` with `tool_name`, `tool_use_id`, `duration_ms` (also as `latency_ms`, as the plugin sends it) and, when `success=false`, the error block `{error_type: other, error_class: ClaudeCodeToolError, message}`. With capture on, the message is the record's `error` text, line breaks kept, cut to its first 1000 characters with `…` appended when longer (enough for a multi-line shell error; `tool failed (Claude Code reported no error detail)` when the record carries none); while capture is off it is `<redacted>`. A record with `tool_name=mcp_tool` is an `mcp_tool_call` whose `server_name` and `tool_name` are its `tool_parameters.mcp_server_name` and `mcp_tool_name` (present only when the exporter sets Claude Code's `OTEL_LOG_TOOL_DETAILS=1`; without them it stays a `tool_call` named `mcp_tool`). Nothing else of `tool_parameters` is read: for other tools it holds their input |
+| `claude_code.api_request` | `post_call`: `model`, `model_requested` and `model_served`, `provider=anthropic`, `tokens_input` (`input_tokens` + `cache_read_tokens` + `cache_creation_tokens`), `tokens_output`, `tokens_cache_read`, `tokens_cache_creation`, `tokens_cache_creation_1h` (`cache_creation_1h_tokens`), `latency_ms` (`duration_ms`), `speed` (`normal` becomes `standard`, any other value as sent) and `effort` as sent (absent for a model without effort levels), a `streaming` block holding only `ttft_ms`, `final_outcome` and `abort_reason` (Replies cut short, below; Claude Code reports neither chunk counts nor gaps, and the dashboard renders a block without them), `cost_usd` as `cost_reported` with `cost_source=agent`, `provider_metadata.request_id` and `provider_metadata.query_source`. `model_served` is the record's `model`, or its `canonical_model` when `model` names no Claude model (no `claude` in it, in any case), such as a Foundry deployment or a Bedrock application profile, which the price table does not know |
+| `claude_code.api_error` | `llm_error`: `model`, `error.http_status` (`status_code`), `error.request_id`, `retry_attempt` (`attempt`), `provider=anthropic`, classified from the status code and message as the sensor classifies Anthropic's errors (400 `invalid_request`, or `context_overflow` / `quota_exceeded` when the text says so; 401 `authentication`, 402 `quota_exceeded`, 403 `permission`, 404 `not_found`, 408 and 504 `timeout`, 413 `request_too_large`, 429 `rate_limit` or `quota_exceeded`, 529 `overloaded`, other 5xx `api_error`); `error.error_message` is `Claude Code API error (HTTP <status>)`, with the record's text cut to 200 characters appended only when capture is on; `provider_metadata.query_source`; and `terminal=true` on a request of the session's own conversation (Conversation requests, below) |
+| `claude_code.api_request` or `claude_code.api_error` of a start-up check | counted as rejected (Start-up checks, below) |
+| `claude_code.tool_result` | `tool_call` with `tool_name`, `tool_use_id`, `duration_ms` (also as `latency_ms`, as the plugin sends it) and, when `success=false`, the error block `{error_type: other, error_class: ClaudeCodeToolError, message}`. With capture on, the message is the record's `error` text, line breaks kept, cut to its first 1000 characters with `…` appended when longer (enough for a multi-line shell error; `tool failed (Claude Code reported no error detail)` when the record carries none); while capture is off it is `<redacted>`. A record with `tool_name=mcp_tool` is an `mcp_tool_call` whose `server_name` and `tool_name` are its `tool_parameters.mcp_server_name` and `mcp_tool_name` (present only when the exporter sets Claude Code's `OTEL_LOG_TOOL_NAMES=1`, which sends names without inputs, or `OTEL_LOG_TOOL_DETAILS=1`; without them it stays a `tool_call` named `mcp_tool`). Nothing else of `tool_parameters` is read: for other tools it holds their input |
 | `claude_code.tool_decision` with `decision=reject` | `session_signal` `permission_denied`, as the plugin reports a denied tool; its `signal_data` is `tool_name`, `tool_use_id`, `reason` (the record's `source`, such as `config`) and, for an MCP tool, `mcp_server` (with `tool_name` the MCP tool's name), and never the tool's input |
 | `claude_code.subagent_completed` | the sub-agent's `session_end` (`close_reason=normal_exit`), one per run of the sub-agent (Sub-agent resumes, below) |
 | any other record | counted as rejected; `claude_code.assistant_response` among them, since it can only be joined to its `post_call` by state kept across requests |
@@ -5885,6 +5893,42 @@ counts as no content, as does the `[REDACTED]` other exporters send.
 An event's id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/event/<session.id>/<event.name>/<event.sequence>/<time_unix_nano>")`,
 so an exporter retrying a request stores nothing twice.
+
+**Replies cut short.** Claude Code sends one `api_request` per attempt,
+with `request_status` when the reply did not arrive whole:
+
+| `request_status` | `streaming.final_outcome` | `streaming.abort_reason` |
+|---|---|---|
+| absent | `completed` | absent |
+| `cancelled` (Claude Code stopped reading) | `aborted` | `client_aborted` |
+| `failed` (the stream broke) | `aborted` | `error_mid_stream` |
+| any other value | `other` | absent |
+
+Each stays a `post_call`, unlike a broken stream the sensor sees, which is
+an `llm_error` alone: the record carries the cache split and Claude Code's
+own cost, which an `llm_error` cannot, and when Claude Code gives up on the
+request it sends an `api_error` of its own, without tokens. So a billed
+token is on one event and a failure is counted once. On an aborted call
+`tokens_output` can be Claude Code's estimate.
+
+**Start-up checks.** When it starts, Claude Code may check its key, its
+quota or a model with a request of a few tokens. The `api_request` or
+`api_error` of such a check, one whose `query_source` is
+`model_validation`, `quota_check` or `verify_api_key`, is counted as
+rejected (`"claude_code.api_error" of a start-up check ("verify_api_key")
+is not mapped`) before its session is looked at, so a check neither opens
+a session nor puts a model the user did not choose on one. A failure that
+matters fails the user's own request too, which has its own `api_error`.
+
+**Conversation requests.** `query_source` tells the requests of a
+session's conversation from those Claude Code makes in the background
+(`compact`, and others it does not list). In a root session it is `sdk`
+under `claude -p` and the Agent SDK, or starts with `repl_main_thread` in
+a terminal; in a sub-agent's session it starts with `agent:`. Claude Code
+sends one `api_error` per request, after its last attempt (`attempt`
+counts them), so the `api_error` of a conversation request ended a turn
+and is `terminal`. That of any other request leaves the field out: the
+conversation went on.
 
 **Sessions.** The Flightdeck session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>")`, never the Claude
@@ -5928,10 +5972,12 @@ started before the child, so the child's parent row carries the
 session's context and capture posture rather than being a stub. A read
 that fails fails the request (503). The synthetic `session_start` is
 dated one microsecond before the record it precedes, so it sorts first at
-the database's microsecond precision, and sets `sensor_version` to the
-resource's `service.version`, `capture_prompts` to the session's
+the database's microsecond precision, and sets `sensor_version` and
+`context.claude_code_version` to the version of the record's
+instrumentation scope, else the resource's `service.version` (which is the
+Desktop app's version in a Claude Desktop session), `capture_prompts` to the session's
 posture (below), and `context` to `claude_code_session_id`
-(`session.id`), `claude_code_version`, `os`, `arch`, `terminal_type`,
+(`session.id`), that version, `os`, `arch`, `terminal_type`,
 `telemetry=otlp` and `supports_directives=false`.
 
 A Claude Code session another Flightdeck client already reports is not
@@ -6007,13 +6053,17 @@ closes, and their tokens are never added. The run's next record mapped
 after the worker has processed the end re-attaches the row; a resumed
 run that also ends before then is never re-attached.
 
-**Identity and billing.** `agent_type` is `coding`; the flavor is
-`claude-code` unless the resource sets `flightdeck.flavor`; the user is
+**Identity and billing.** `agent_type` is `coding`; the flavor is the
+resource's `flightdeck.flavor`, else the `service.name` its user chose
+(anything but `claude-code`, `claude-code-desktop` and
+`unknown_service*`), cut to 256 bytes at a UTF-8 boundary, else
+`claude-code`; the user is
 the resource's `flightdeck.user`, else the record's `user.email`, else
 `user.account_id`, else `unknown` (an
 email address, unlike the plugin's OS user, so it is personal data in
 `agents.user_name`); the host is the resource's `host.name`, else
-`unknown` (Claude Code sends none; operators set one with
+`unknown` (Claude Code sends none unless `OTEL_RESOURCE_INCLUDE_HOST=1`
+is set; operators can also set one with
 `OTEL_RESOURCE_ATTRIBUTES` or the request header); `agent_name` is `{user}@{host}`; the agent id
 is derived from them as for every client, by the Go port of the
 derivation (`ingestion/identity`).
@@ -6047,9 +6097,10 @@ column through the tool-capture envelope the sensor and plugin use
 error text on its error block; content is cut to fit the 768 KiB event
 body limit as the plugin cuts it. Claude Code sends the prompt only when
 `OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a failed tool's error
-text only when `OTEL_LOG_TOOL_DETAILS=1`. A repository's project
+text only when `OTEL_LOG_TOOL_DETAILS=1`; `OTEL_LOG_TOOL_NAMES=1` sends
+the names of MCP servers and tools alone. A repository's project
 settings can set `OTEL_RESOURCE_ATTRIBUTES` (and with it
-`flightdeck.capture_prompts`) and `OTEL_SERVICE_NAME` through their
+`flightdeck.capture_prompts`) through their
 `env`, which Claude Code applies over the shell, but not the
 `OTEL_LOG_*` switches, which Claude Code ignores there; only managed
 settings, or `--settings`, outrank a repository's settings.
@@ -11766,7 +11817,7 @@ Operator-actionable enrichment additionally carries:
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
   a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
-  ingest). The plugin sets it only on the call that compacted a
+  ingest), where a Claude Code `llm_error` carries it too. The plugin sets it only on the call that compacted a
   conversation, to `compact` (see Plugin > Per-turn flush).
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
@@ -11802,9 +11853,11 @@ When `stream=true` on the underlying request, the payload also carries:
 ```
 
 A `post_call` reported over OTLP carries a `streaming` block with only
-`ttft_ms` and `final_outcome` (`completed`): Claude Code reports no chunk
-counts or inter-chunk timings, so `chunk_count`, `inter_chunk_ms` and
-`abort_reason` are absent and readers treat them as optional.
+`ttft_ms`, `final_outcome` and, on an aborted Claude Code call,
+`abort_reason`: Claude Code reports no chunk counts or inter-chunk
+timings, so `chunk_count` and `inter_chunk_ms` are absent and readers
+treat them as optional. On such an aborted call `tokens_output` can be
+Claude Code's estimate (see Ingestion API > OTLP ingest).
 
 `final_outcome` is `"completed"` when the response was read in full: the
 stream reached its end, the caller stopped at the event that ends the
@@ -11820,7 +11873,8 @@ response opened. A stream obtained by parsing an Anthropic raw or
 streaming view (`with_raw_response.create(stream=True)`) is timed from
 the `parse()` call, where the guard opens, not from the request. A stream
 that fails emits `llm_error` instead (`abort_reason` `error_before_stream`,
-`error_mid_stream` or `timeout`). The streaming sub-object is omitted
+`error_mid_stream` or `timeout`); only Claude Code's, over OTLP, stays an
+aborted `post_call` with `error_mid_stream`. The streaming sub-object is omitted
 entirely for non-streaming calls. Ingestion stores a `final_outcome` or
 `abort_reason` outside these values as `other` (see Validation rules).
 
@@ -12211,8 +12265,9 @@ totals, the `tokens` metric, `estimated_cost` and the per-agent summary
 as a completed call's tokens do. Each billed token is reported by one
 event: a stream that completes, or that the caller leaves early, is
 reported by its `post_call` and never by an `llm_error`; a stream that
-fails is reported by the `llm_error` alone (the guard settles a stream
-once, so no `post_call` follows); a retry is a new call with its own
+fails under the sensor is reported by the `llm_error` alone (the guard
+settles a stream once, so no `post_call` follows), and one that fails in a
+Claude Code session reported over OTLP by its aborted `post_call`; a retry is a new call with its own
 event; and the `llm_error` that accompanies a billed `post_call` (an
 HTTP 200 refusal, a `parse()` failure) carries no `partial_tokens_*`.
 
@@ -12339,7 +12394,10 @@ Operator-actionable retry-chain context:
 - `terminal`: bool. `True` when the classifier marks the error
   non-retryable (best-effort signal for "did the retry chain
   finally give up"). `False` for transient classes the caller is
-  expected to retry.
+  expected to retry. A Claude Code session reported over OTLP sets it by
+  another rule: `true`, whatever the class, when Claude Code gave up on a
+  request of the conversation, and absent otherwise (see Ingestion API >
+  OTLP ingest).
 
 ### Shared `policy_decision` payload block
 
@@ -16283,9 +16341,10 @@ those files:
 Each scenario has one `manifest.json` that lists its files. For a coding
 agent it also states the agent, the version, the system, the commands,
 whether content was on, and `source`: `recorded` (this repository's
-recorder ran the real program), `third-party capture` (with the project
-and its licence) or `written from source` (with what it was written
-from). A guide or a changelog calls a behaviour supported only when a
+recorder ran the real program), `edited recording` (with the scenarios
+it was `edited_from` and what the `edits` are), `third-party capture`
+(with the project and its licence) or `written from source` (with what it
+was written from). A guide or a changelog calls a behaviour supported only when a
 scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 

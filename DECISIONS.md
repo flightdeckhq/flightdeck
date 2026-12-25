@@ -1697,3 +1697,37 @@ uploads would hold all three and stop every export); a place taken from
 the `Content-Length` (a client that declares 16 MiB and sends nothing
 would hold it); 16 MiB for gzip as sent (it may inflate to 16 MiB,
 and OTLP compresses several times over).
+
+## D-M18d -- Claude Code is recognised over OTLP by its instrumentation scope
+
+**Date:** 2026-12-25
+**Decision:** a resource with a scope under `com.anthropic.claude_code` is
+Claude Code's whatever its `service.name`, except `cowork`. A
+`service.name` the user chose becomes the flavor, below
+`flightdeck.flavor`. The Claude Code version is the scope's.
+**Why:** Claude Desktop reports its Code tab as `claude-code-desktop` with
+the Desktop app's version, and Anthropic's Agent SDK guide tells users to
+rename the service. Every such session was refused.
+**Rejected alternative:** a list of known service names (the next rename
+drops sessions again, and a user's own name can never be on it); keeping
+`service.name=claude-code` as a second way in (a framework's spans sent
+from a shell that exports that name would be refused, though their scope
+says whose they are).
+
+## D-M18d-2 -- A Claude Code reply that was cut short stays a post_call; its start-up checks are not calls
+
+**Date:** 2026-12-25
+**Decision:** over OTLP, `request_status` maps to
+`streaming.final_outcome=aborted` with `client_aborted` or
+`error_mid_stream`, on the `post_call`. An `api_request` or `api_error` of
+`model_validation`, `quota_check` or `verify_api_key` is counted as
+rejected. An `api_error` is `terminal` only for the session's own
+conversation.
+**Why:** the record carries the cache split and Claude Code's cost, which
+an `llm_error` cannot, and a failure Claude Code gives up on arrives as an
+`api_error` of its own. The checks are a few tokens on a model the user
+did not choose, once per start.
+**Rejected alternative:** an `llm_error` with partial tokens, as the sensor
+sends (prices cache reads as input and counts the failure twice); mapping
+the checks (a session per start, with a wrong model on it); `terminal` on
+every `api_error` (a failed background request would mark the session).

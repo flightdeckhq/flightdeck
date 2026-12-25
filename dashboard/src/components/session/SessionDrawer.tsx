@@ -75,6 +75,10 @@ export function tabContentView(tab: DrawerTab, selectedPromptEventId: string | n
   return selectedPromptEventId ? `prompts-call:${selectedPromptEventId}` : "prompts-list";
 }
 
+/** The Back button of a call open in the Prompts tab, which the drawer
+ *  finds by this id to give it focus when the call opens. */
+const PROMPTS_CALL_BACK_TEST_ID = "prompts-call-back";
+
 /** The Prompts list's row of the call ``eventId`` in the tab content
  *  ``container``, when the list shows it. */
 function promptsRowIn(container: HTMLElement, eventId: string): HTMLElement | null {
@@ -443,6 +447,21 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
   const [focusedPromptEventId, setFocusedPromptEventId] = useState<
     string | null
   >(null);
+  // Internal detail event — set when user clicks "Open full detail" within the drawer
+  const [internalDetailEvent, setInternalDetailEvent] = useState<AgentEvent | null>(null);
+  // When user clicks back, dismiss the direct event detail locally
+  const [directDismissed, setDirectDismissed] = useState(false);
+  // What is open belongs to its run: a call or an event's detail left
+  // open would show under the next run's header. Adjusted during render,
+  // so no frame of the next run shows it.
+  const [openedInSessionId, setOpenedInSessionId] = useState(sessionId);
+  if (sessionId !== openedInSessionId) {
+    setOpenedInSessionId(sessionId);
+    setSelectedEventId(null);
+    setFocusedPromptEventId(null);
+    setInternalDetailEvent(null);
+    setDirectDismissed(false);
+  }
   const [runtimeExpanded, setRuntimeExpanded] = useState(false);
   const [mcpServersExpanded, setMcpServersExpanded] = useState(false);
 
@@ -473,6 +492,11 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
   // Prompts →", scrolls its highlighted row into view; then focuses it,
   // or the Prompts tab when the row is no longer in the list.
   const openedPromptRow = useRef<{ id: string; offsetTop: number | null } | null>(null);
+  // Set while a call the user just opened waits to be shown: the control
+  // that opened it goes away with the view it was in, so focus moves to
+  // the call's Back button instead of falling to the page. Not set when
+  // the user returns to the Prompts tab with a call still open.
+  const focusOpenedCall = useRef(false);
   const promptsTabRef = useRef<HTMLButtonElement | null>(null);
   // As the tab content's ref: the previous run's drawer, animating out,
   // must not clear the next run's tab.
@@ -487,11 +511,18 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
   useLayoutEffect(() => {
     scrollPositions.current = new Map();
     openedPromptRow.current = null;
+    focusOpenedCall.current = false;
   }, [sessionId]);
   useLayoutEffect(() => {
     const el = tabContentRef.current;
     if (!el) return;
     el.scrollTop = scrollPositions.current.get(contentView) ?? 0;
+    if (focusOpenedCall.current) {
+      focusOpenedCall.current = false;
+      const back = el.querySelector<HTMLElement>(`[data-testid="${PROMPTS_CALL_BACK_TEST_ID}"]`);
+      (back ?? promptsTabRef.current)?.focus({ preventScroll: true });
+      return;
+    }
     const opened = openedPromptRow.current;
     if (contentView !== tabContentView("prompts", null) || !opened) return;
     openedPromptRow.current = null;
@@ -571,11 +602,6 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
 
   const showSubAgentsTab =
     !!data?.session.parent_session_id || hasChildren;
-
-  // Internal detail event — set when user clicks "Open full detail" within the drawer
-  const [internalDetailEvent, setInternalDetailEvent] = useState<AgentEvent | null>(null);
-  // When user clicks back, dismiss the direct event detail locally
-  const [directDismissed, setDirectDismissed] = useState(false);
 
   // Derive active detail event from props OR internal state
   const activeDetailEvent = directDismissed
@@ -717,6 +743,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
     // is no place in it to return to).
     scrollPositions.current.delete(tabContentView("prompts", eventId));
     openedPromptRow.current = { id: eventId, offsetTop: null };
+    focusOpenedCall.current = true;
     setSelectedEventId(eventId);
     setFocusedPromptEventId(eventId);
   }
@@ -1179,6 +1206,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                         const el = tabContentRef.current;
                         const row = el ? promptsRowIn(el, id) : null;
                         openedPromptRow.current = { id, offsetTop: el && row ? offsetIn(el, row) : null };
+                        focusOpenedCall.current = true;
                       }
                       setSelectedEventId(id);
                       // Clear the focused-row treatment only when
@@ -2380,7 +2408,15 @@ export function PromptsTab({
     return (
       <div className="flex flex-col">
         <div className="px-3 py-2" style={{ borderBottom: "1px solid var(--border)" }}>
-          <Button variant="ghost" size="sm" className="text-xs" onClick={() => onSelectEvent(null)}>← Back to event list</Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-xs"
+            data-testid={PROMPTS_CALL_BACK_TEST_ID}
+            onClick={() => onSelectEvent(null)}
+          >
+            ← Back to event list
+          </Button>
         </div>
         <PromptViewer
           eventId={selectedEventId}

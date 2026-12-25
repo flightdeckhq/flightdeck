@@ -9588,6 +9588,14 @@ a call opened from it) keeps its own scroll position for the run: a
 tab opens at its top the first time and where it was left after that,
 and a newly opened call opens at its top.
 
+What is open in the drawer belongs to its run. When the drawer switches
+to another run or closes, it drops the call open in the Prompts tab, the
+row the Prompts list highlights and the event opened in Mode 2, so the
+next run shows its own list or Timeline, and so does the first run when
+the user returns to it. The selected tab carries over (an `initialTab`
+from the caller replaces it). Fleet, which owns `directEventDetail`,
+clears it whenever it switches the drawer to a run without an event.
+
 The drawer reads its run through its own fetch (`useSession`), and the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
@@ -9649,7 +9657,11 @@ loaded events (the ones its Timeline holds) that stored content of the
 types `post_call`, `tool_call`, `mcp_tool_call`, `mcp_prompt_get` and
 `embeddings`, newest first, one row each with its event-type badge,
 its time and its model (a tool call's tool name), each opening in
-`PromptViewer`; "← Back to event list" returns to the opened call's
+`PromptViewer`. Opening a call, from the list or with the Timeline's
+"View Prompts →", removes the control that opened it, so keyboard focus
+goes to the call's "← Back to event list" button and stays in the
+drawer; returning to the Prompts tab with a call open moves no focus.
+"← Back to event list" returns to the opened call's
 row: back at the distance from the top of the view it had when the
 call was opened (calls that arrived at the list's top meanwhile do not
 move it), brought into view if it would be outside it, and holding

@@ -234,6 +234,16 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **Switching the run drawer to another run closes the call that was
+  open in it.** A call opened in the Prompts tab, or an event opened with
+  "Open full detail →" or from its Fleet circle, stayed open under the
+  next run's header, so one run appeared to hold another run's call. The
+  next run now shows its own Prompts list or Timeline.
+- **Opening a call in the run drawer keeps keyboard focus in the
+  drawer.** Opening a call from the Prompts list, or with "View
+  Prompts →", dropped focus to the page behind the drawer. Focus now goes
+  to the call's "← Back to event list" button, so Enter returns to the
+  call's row and Tab goes on into the call.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

@@ -889,6 +889,8 @@ export function Fleet() {
         onClose={() => setSelectedEvent(null)}
         onViewRun={(sessionId) => {
           setSelectedEvent(null);
+          // The run itself, not the event a circle opened before it.
+          setDirectEventDetail(null);
           selectSession(sessionId);
         }}
       />

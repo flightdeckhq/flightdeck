@@ -1,5 +1,7 @@
 // One instance of the plugin: OpenCode makes one per folder, all in one
 // process, and closes each on its own (ARCHITECTURE.md, Plugin (OpenCode)).
+// It evaluates these files for each folder, so a variable of a module is one
+// folder's; what is the process's is on globalThis.
 
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -28,6 +30,14 @@ const KEPT_LOG_BYTES = MAX_LOG_BYTES / 2;
 // changes with the shape of the data: a reload can bring other code.
 const LEFT_BEHIND = Symbol.for("flightdeck.opencode");
 const LEFT_BEHIND_VERSION = 1;
+
+// What the instances of all folders share, by version and settings file. The
+// number changes when code from before the change could not use what code
+// from after it made, or the other way round: with what others call on
+// Settings and Queue, and with the shape of a session (v2.mjs) or its run
+// (runs.mjs).
+const SHARED = Symbol.for("flightdeck.opencode.shared");
+const SHARED_VERSION = 1;
 
 /**
  * Where an installed plugin's files are, from the place of this one:
@@ -64,11 +74,15 @@ export function fileLog(state) {
   };
 }
 
-// By settings file: { settings, queue, sessions }, one for every instance of
-// the process. `sessions` belongs to what reports them (v2.mjs).
-const shared = new Map();
-
+/**
+ * { settings, queue, sessions }, one for every instance of the process that
+ * has these files. `sessions` belongs to what reports them (v2.mjs). What
+ * code of another version shares is left to it.
+ */
 function sharedFor(files, env) {
+  const versions = (globalThis[SHARED] ??= new Map());
+  if (!versions.has(SHARED_VERSION)) versions.set(SHARED_VERSION, new Map());
+  const shared = versions.get(SHARED_VERSION);
   if (!shared.has(files.settings)) {
     const settings = new Settings(files.settings, env);
     shared.set(files.settings, { settings, queue: new Queue(settings), sessions: new Map() });

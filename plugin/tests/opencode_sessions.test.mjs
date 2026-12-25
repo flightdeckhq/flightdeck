@@ -253,6 +253,22 @@ describe("several instances", () => {
     assert.deepEqual(repo(other.accepted()), [to, "repo-b"]);
   });
 
+  it("do not end a session that goes on in another folder when its old one closes", async (t) => {
+    const recording = load("2.6.7/moved");
+    const { records } = recording;
+    const closing = records.filter((r) => r.kind === "cleanup" && r.inst === 0);
+    assert.equal(closing.length, 2);
+    recording.records = records.filter((r) => !closing.includes(r));
+    // In the middle of the run in the new folder.
+    const at = recording.records.findIndex((r) => r.inst === 1 && r.name === "session.step.started");
+    recording.records.splice(at + 1, 0, ...closing);
+    const { events } = await report(t, server, recording);
+    assert.deepEqual(types(events), [
+      "session_start", "pre_call", "post_call", "post_call", "session_signal", "pre_call", "post_call", "session_end",
+    ]);
+    assert.equal(tokens(events), 321);
+  });
+
   it("end a session that was moved and not used there", async (t) => {
     const name = "2.6.7/moved";
     const moved = load(name).records.find((r) => r.name === "session.moved").n;

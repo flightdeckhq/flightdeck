@@ -4601,13 +4601,26 @@ A copy anywhere else, such as a checkout, has no settings and stays quiet.
 OpenCode shows nobody what a plugin writes to stderr, so every message
 goes to that log: a line when the server stops answering, refuses the
 token or answers again, when events are dropped, when the settings cannot
-be read, and the first time a part of the plugin fails. No line holds
+be read, and the first time a part of the plugin fails in a folder. No line holds
 content, the token or an error's own text, which can quote content.
 
-OpenCode 2 runs one process for all folders with an instance for each. The
-settings, the queue and what is known of each session are the process's,
-shared by its instances; a session belongs to one instance at a time (see
+OpenCode 2 runs one process for all folders with an instance for each, and
+evaluates the plugin's files again for each: a variable of a module is one
+folder's. The settings, the queue and what is known of each session are the
+process's: one set per settings file, in
+`globalThis[Symbol.for("flightdeck.opencode.shared")]`, used by the
+instances of all folders. A session belongs to one instance at a time (see
 Sessions).
+
+The set outlives the instances, so a session keeps its capture posture over
+a reload. It is stored under a version number, which changes whenever code
+of one version could not use a set made by the other. A reload can bring
+newer code while OpenCode runs. With the same number it uses the set that is
+there, whose queue and settings then run the code they were made with until
+OpenCode restarts. With another number it makes a set of its own and leaves
+the old one to the instances that still use it. The new set begins like a
+restarted OpenCode's: it knows no session and no posture. While instances of
+both are open, the two do not know of each other's sessions.
 
 No failure of the plugin reaches OpenCode: every function OpenCode calls
 is wrapped (`guarded`). A hook only notes what it was given and returns;
@@ -4637,7 +4650,7 @@ asks for the current settings:
 | Change | Effect in a running OpenCode |
 |---|---|
 | capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again |
-| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture: also when it has ended and is started again, or when the token changed or the file was gone in between. Another server, or a restarted OpenCode, knows no posture yet |
+| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture: also when it has ended and is started again, or when the token changed or the file was gone in between. Another server, a restarted OpenCode, or plugin code that shares nothing with the code before it (see Loading) knows no posture yet |
 | another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
 | enforcement turned on or off | the next decision follows it; waiting events are sent |
 | the file is gone | the plugin is quiet: waiting events are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
@@ -4670,7 +4683,7 @@ folder or reloads the plugin:
    the queue, children before their parents.
 2. What is known of the sessions with a model call still running goes into
    `globalThis[Symbol.for("flightdeck.opencode")]`, under the folder, as
-   plain data with a version number. A reload keeps `globalThis`, and the
+   plain data with a version number of its own. A reload keeps `globalThis`, and the
    next instance of the folder takes the data out, so a call cut by the
    reload keeps its tokens and its content. The data never leaves the
    process, and holds content only while capture is on.

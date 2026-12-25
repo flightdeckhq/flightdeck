@@ -17,6 +17,7 @@ import { eventOf, opencodeHome, until } from "./opencode_home.mjs";
 import { load, recordings, Replay } from "./opencode_replay.mjs";
 
 const LEFT_BEHIND = Symbol.for("flightdeck.opencode");
+const SHARED = Symbol.for("flightdeck.opencode.shared");
 const FOLDER = "/home/ana/project";
 
 let capture;
@@ -194,6 +195,40 @@ describe("what a closing instance leaves the next one", () => {
     const { instance } = await instanceWith(t, {});
     assert.equal(instance.inherited, null);
     assert.equal(FOLDER in globalThis[LEFT_BEHIND], false);
+  });
+});
+
+describe("what the instances of a process share", () => {
+  /** What the plugin's modules, evaluated once more, open for `folder`. */
+  async function openedBy(box, hash, folder) {
+    await box.load(hash);
+    const url = pathToFileURL(join(box.agent, "code", hash, "opencode", "instance.mjs")).href;
+    return (await import(url)).openInstance(folder, { env: {} });
+  }
+
+  it("is one queue, one look at the settings and one list of sessions, however often the modules are loaded", async (t) => {
+    const box = opencodeHome(t);
+    box.save({ server: server() });
+    const [one, two] = [await openedBy(box, "a", FOLDER), await openedBy(box, "b", "/home/ana/other")];
+    assert.notEqual(one.constructor, two.constructor, "two copies");
+    for (const part of ["queue", "settings", "sessions"]) assert.equal(one[part], two[part], part);
+  });
+
+  it("is kept apart from what another version of the code shares, and that is left alone", async (t) => {
+    const box = opencodeHome(t);
+    box.save({ server: server() });
+    const before = globalThis[SHARED];
+    t.after(() => {
+      globalThis[SHARED] = before;
+    });
+    const theirs = { queue: "in another shape" };
+    globalThis[SHARED] = new Map([[99, new Map([[box.files.settings, theirs]])]]);
+    const instance = await openedBy(box, "a", FOLDER);
+    instance.push({ event: eventOf("own-set", "session_start") });
+    await instance.close();
+    assert.equal(capture.accepted().filter((b) => b.session_id === "own-set").length, 1);
+    assert.equal(globalThis[SHARED].get(99).get(box.files.settings), theirs);
+    assert.deepEqual(theirs, { queue: "in another shape" });
   });
 });
 

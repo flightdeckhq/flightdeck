@@ -123,6 +123,25 @@ describe("with tool inputs off", () => {
   });
 });
 
+describe("capture turned on after a session began without", () => {
+  for (const [what, name, moment] of [
+    ["moved to another folder", "2.6.7/moved", "event session.moved"],
+    ["cut by a reload", "2.6.7/reload-in-answer", "cleanup end"],
+  ]) {
+    it(`sends none of its content when it is ${what}`, async (t) => {
+      const { replay, save, sent } = await reporting(t, server, marked(name), { saved: { capture_prompts: false } });
+      await replay.until(moment);
+      save({ capture_prompts: true });
+      await replay.run();
+      const starts = ofType(sent(), "session_start");
+      assert.ok(starts.length > 0);
+      for (const start of starts) assert.equal(start.capture_prompts, false);
+      assert.ok(ofType(sent(), "post_call").length > 1);
+      assert.deepEqual(found(sent()), []);
+    });
+  }
+});
+
 describe("capture turned off in the middle of a run", () => {
   it("nothing leaves from then on, of what waits either, nor of a step that had begun", async (t) => {
     const { replay, save, sent } = await reporting(t, server, marked("2.6.7/read-file"));

@@ -47,7 +47,8 @@ func (discardPublisher) Publish(string, []byte) (uint64, error) { return 1, nil 
 // root that is pending while the sub-agent's events are posted is not
 // handed to any of them (the sensor discards the response to a child's
 // start and end, so it would be lost), and the root's own next request
-// gets it, with every field 0.11 reads.
+// gets it, with every field 0.11 reads. The plugin's Task call names the
+// root as its own parent and is accepted like the rest.
 func TestDirectives_0_11ClientsStillReceiveTheRootsStop(t *testing.T) {
 	raw, err := os.ReadFile(recordedClients)
 	if err != nil {
@@ -81,7 +82,7 @@ func replayStop(t *testing.T, db *storage.DB, server http.Handler, client record
 	var stopID string
 	childEvents := 0
 	for i, request := range client.Requests {
-		if request.Body["parent_session_id"] == client.Root {
+		if request.Body["session_id"] == client.Child {
 			childEvents++
 			if stopID == "" {
 				if err := db.QueryRowContext(ctx, `

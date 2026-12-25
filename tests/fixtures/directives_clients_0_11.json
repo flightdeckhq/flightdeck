@@ -1,5 +1,5 @@
 {
- "about": "What the 0.11.0 sensor and Claude Code plugin posted in a run that started a sub-agent and was then stopped, up to the request whose response brought the Stop. Recorded from the v0.11.0 sources against a live stack: the Stop on the root was issued just before the first request that names a parent. Host, user, directory and process id are replaced, so agent_id no longer derives from the identity beside it. ingestion/app/directives_0_11_db_test.go and tests/integration/test_killswitch.py replay it.",
+ "about": "What the 0.11.0 sensor and Claude Code plugin posted in a run that started a sub-agent and was then stopped, up to the request whose response brought the Stop. Recorded from the v0.11.0 sources against a live stack: the Stop on the root was issued just before the child's first request. The plugin's Task call, whose parent_session_id is its own session, was recorded from the same sources in a second run and placed here with this run's root and a time between its neighbours. Host, user, directory and process id are replaced, so agent_id no longer derives from the identity beside it. ingestion/app/directives_0_11_db_test.go and tests/integration/test_killswitch.py replay it.",
  "clients": [
   {
    "client": "sensor 0.11.0",
@@ -342,6 +342,72 @@
       "timestamp": "2026-12-25T09:33:18.893Z",
       "sensor_version": "flightdeck-plugin/0.11.0",
       "capture_prompts": false
+     }
+    },
+    {
+     "path": "/v1/events",
+     "body": {
+      "session_id": "b57796c3-2fcf-49c4-b2f4-7baa5c52c60f",
+      "flavor": "claude-code",
+      "agent_type": "coding",
+      "agent_id": "034fe9d7-fd83-5e3a-93d7-1853eae2c054",
+      "agent_name": "client-0-11-plugin",
+      "client_type": "claude_code",
+      "user": "dev",
+      "hostname": "dev-host",
+      "host": "dev-host",
+      "framework": "claude-code",
+      "model": null,
+      "tokens_input": 0,
+      "tokens_output": 0,
+      "tokens_total": 0,
+      "tokens_cache_read": 0,
+      "tokens_cache_creation": 0,
+      "tokens_used_session": 0,
+      "token_limit_session": null,
+      "has_content": true,
+      "content": {
+       "provider": "anthropic",
+       "model": "",
+       "system": null,
+       "messages": [],
+       "tools": [
+        {
+         "type": "tool_use",
+         "name": "Task",
+         "input": {
+          "prompt": "list the files"
+         }
+        }
+       ],
+       "response": []
+      },
+      "context": {
+       "pid": 4242,
+       "process_name": "claude-code",
+       "os": "Linux",
+       "arch": "x64",
+       "hostname": "dev-host",
+       "user": "dev",
+       "node_version": "v24.15.0",
+       "working_dir": "/work",
+       "frameworks": [
+        "claude-code"
+       ],
+       "claude_code_session_id": "b290bd78-020a-416a-a6b4-c48f3d2d1fa6",
+       "supports_directives": true
+      },
+      "event_type": "tool_call",
+      "tool_name": "Task",
+      "tool_input": "{\"prompt\":\"list the files\"}",
+      "tool_result": null,
+      "is_subagent_call": true,
+      "parent_session_id": "b57796c3-2fcf-49c4-b2f4-7baa5c52c60f",
+      "latency_ms": null,
+      "duration_ms": null,
+      "timestamp": "2026-12-25T09:33:19.020Z",
+      "id": "d7b25d38-940e-5257-85d7-2a7a629dce92",
+      "tool_use_id": "toolu_0"
      }
     },
     {

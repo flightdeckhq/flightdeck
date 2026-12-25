@@ -313,12 +313,13 @@ func EventsHandler(
 		// vocabulary is stored as the catch-all rather than refused (see
 		// normalizeDiagnosticValues), so the event's tokens still count.
 		edits := normalizeDiagnosticValues(payload)
+		edits = append(edits, dropSelfParent(payload)...)
 
 		// On session_start, attach the resolved token id/name so the
 		// worker's UpsertSession can persist them onto the new session
 		// row. Subsequent events carry no token fields -- a
 		// session belongs to whichever token opened it. The body is
-		// rewritten only when this branch or the normalisation above
+		// rewritten only when this branch or an edit above
 		// changed it, to avoid paying the cost on the hot
 		// post_call/heartbeat path, and then only the edited fields
 		// are re-encoded (see patchJSON).
@@ -551,11 +552,6 @@ func validateEventPayload(payload map[string]any, now time.Time) string {
 		if parentID != "" && !uuidRegex.MatchString(parentID) {
 			return "parent_session_id must be a canonical UUID"
 		}
-		// A session that is its own parent would be a loop in the tree
-		// every walk up or down it meets.
-		if strings.EqualFold(parentID, sessionID) {
-			return "parent_session_id must not be the event's own session_id"
-		}
 	}
 	if msg := validateDirectiveSessionIDs(payload); msg != "" {
 		return msg
@@ -710,6 +706,20 @@ func patchJSON(body []byte, edits []rawEdit) ([]byte, error) {
 	return json.Marshal(top)
 }
 
+// dropSelfParent returns the edit that nulls the parent_session_id of a
+// validated event naming its own session as its parent, which would be a
+// loop in the session tree. The event is kept: the Claude Code plugin up
+// to 0.11 sends this on the tool_call of a tool named Task, and does not
+// resend an event that was refused.
+func dropSelfParent(payload map[string]any) []rawEdit {
+	parentID, _ := payload["parent_session_id"].(string)
+	sessionID, _ := payload["session_id"].(string)
+	if !strings.EqualFold(parentID, sessionID) {
+		return nil
+	}
+	return []rawEdit{{path: []string{"parent_session_id"}, value: nil}}
+}
+
 // validateDirectiveSessionIDs enforces the shape of the optional
 // directive_session_ids: a list of at most maxDirectiveSessionIDs
 // canonical UUIDs. Null counts as absent.
@@ -764,7 +774,9 @@ func buildResponse(ctx context.Context, dirStore DirectiveLookup, sessionID stri
 	}
 	if d != nil {
 		if !strings.EqualFold(d.SessionID, sessionID) {
-			slog.Debug("directive of another session delivered",
+			// The one trace of a Stop that another session's event took,
+			// so at the level the server prints by default.
+			slog.Info("directive of another session delivered",
 				"event_session_id", sessionID,
 				"directive_session_id", d.SessionID,
 				"directive_id", d.ID,

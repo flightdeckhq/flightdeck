@@ -270,15 +270,14 @@ def test_a_0_11_clients_run_still_receives_the_roots_stop(
     root before the sub-agent's events is on none of their responses, and
     on the response to the root's own next request."""
     text = json.dumps(client["requests"])
-    for old in (client["root"], client["child"]):
-        text = text.replace(old, str(uuid.uuid4()))
+    root, child = str(uuid.uuid4()), str(uuid.uuid4())
+    text = text.replace(client["root"], root).replace(client["child"], child)
     requests = json.loads(text)
-    root = requests[0]["body"]["session_id"]
     stop: dict[str, Any] | None = None
     envelopes = []
     for request in requests:
         body = request["body"]
-        if stop is None and body.get("parent_session_id"):
+        if stop is None and body["session_id"] == child:
             wait_until(
                 lambda: session_exists_in_fleet(root),
                 timeout=10,

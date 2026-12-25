@@ -89,11 +89,6 @@ export function assertIngestionContract(p) {
     if (p.parent_session_id !== "") {
       assert.match(p.parent_session_id, UUID_RE, "parent_session_id must be a canonical UUID");
     }
-    assert.notEqual(
-      p.parent_session_id.toLowerCase(),
-      p.session_id.toLowerCase(),
-      "parent_session_id must not be the event's own session_id",
-    );
   }
   if (p.directive_session_ids != null) {
     assert.ok(Array.isArray(p.directive_session_ids), "directive_session_ids must be a list");

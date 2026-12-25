@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -94,33 +96,110 @@ func TestEventsHandler_LooksUpTheSessionsTheEventLists(t *testing.T) {
 	}
 }
 
-// A malformed directive_session_ids, and a session that names itself as
-// its parent in either case, is a 400 naming the field; nothing is
+// A malformed directive_session_ids is a 400 naming the field; nothing is
 // published and no directive is used up.
-func TestEventsHandler_RefusesBadDirectiveSessionsAndASelfParent(t *testing.T) {
-	const list, parent = "directive_session_ids", "parent_session_id"
+func TestEventsHandler_RefusesBadDirectiveSessions(t *testing.T) {
+	const list = "directive_session_ids"
 	for _, tc := range []struct {
 		name  string
-		field string
 		value any
 	}{
-		{"a string", list, dirRootID},
-		{"an object", list, map[string]any{"0": dirRootID}},
-		{"a bad id", list, []any{dirRootID, "not-a-uuid"}},
-		{"a number in the list", list, []any{42}},
-		{"a null in the list", list, []any{nil}},
-		{"seventeen ids", list, uuids(17)},
-		{"itself", parent, dirChildID},
-		{"itself in upper case", parent, strings.ToUpper(dirChildID)},
+		{"a string", dirRootID},
+		{"an object", map[string]any{"0": dirRootID}},
+		{"a bad id", []any{dirRootID, "not-a-uuid"}},
+		{"a number in the list", []any{42}},
+		{"a null in the list", []any{nil}},
+		{"seventeen ids", uuids(17)},
 	} {
-		t.Run(tc.field+" "+tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			store := &mockDirStore{}
-			code, resp, published := postDirectiveEvent(t, store, childCall(map[string]any{tc.field: tc.value}))
-			if msg, _ := resp["error"].(string); code != http.StatusBadRequest || !strings.Contains(msg, tc.field) {
-				t.Errorf("status %d, body %v; want 400 naming %s", code, resp, tc.field)
+			code, resp, published := postDirectiveEvent(t, store, childCall(map[string]any{list: tc.value}))
+			if msg, _ := resp["error"].(string); code != http.StatusBadRequest || !strings.Contains(msg, list) {
+				t.Errorf("status %d, body %v; want 400 naming %s", code, resp, list)
 			}
 			if len(published) != 0 || len(store.asked) != 0 {
 				t.Errorf("a refused event published %d and looked up %v", len(published), store.asked)
+			}
+		})
+	}
+}
+
+// An event that names its own session as its parent, in either case, is
+// accepted and published without a parent, its other fields unchanged. A
+// real parent is published as sent.
+func TestEventsHandler_PublishesASelfParentAsNoParent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		parent any
+		want   any
+	}{
+		{"itself", dirChildID, nil},
+		{"itself in upper case", strings.ToUpper(dirChildID), nil},
+		{"another session", dirRootID, dirRootID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := childCall(map[string]any{
+				"event_type": "tool_call", "tool_name": "Task", "parent_session_id": tc.parent,
+			})
+			code, resp, published := postDirectiveEvent(t, &mockDirStore{}, sent)
+			if code != http.StatusOK || len(published) != 1 {
+				t.Fatalf("status %d, %d published: %v", code, len(published), resp)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(published[0], &got); err != nil {
+				t.Fatal(err)
+			}
+			sent["parent_session_id"] = tc.want
+			if !maps.Equal(got, sent) {
+				t.Errorf("published %v, want %v", got, sent)
+			}
+		})
+	}
+}
+
+// Handing out another session's directive leaves one log line, at the
+// default level, with both ids; the event's own directive leaves none,
+// whatever the case of its id.
+func TestEventsHandler_LogsADirectiveTakenForAnotherSession(t *testing.T) {
+	const line = "directive of another session delivered"
+	for _, tc := range []struct {
+		name      string
+		addressee string
+		want      int
+	}{
+		{"the root's", dirRootID, 1},
+		{"its own", dirChildID, 0},
+		{"its own in upper case", strings.ToUpper(dirChildID), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			store := &mockDirStore{directive: &handlers.DirectiveResponse{
+				ID: "directive-1", SessionID: tc.addressee, Action: "shutdown",
+			}}
+			code, resp, _ := postDirectiveEvent(t, store, childCall(map[string]any{
+				"directive_session_ids": []string{dirRootID},
+			}))
+			if code != http.StatusOK || resp["directive"] == nil {
+				t.Fatalf("status %d: %v", code, resp)
+			}
+			if n := strings.Count(logs.String(), line); n != tc.want {
+				t.Fatalf("%d lines, want %d: %q", n, tc.want, logs.String())
+			}
+			if tc.want == 0 {
+				return
+			}
+			for _, field := range []string{
+				"event_session_id=" + dirChildID,
+				"directive_session_id=" + dirRootID,
+				"directive_id=directive-1",
+			} {
+				if !strings.Contains(logs.String(), field) {
+					t.Errorf("the line lacks %s: %q", field, logs.String())
+				}
 			}
 		})
 	}

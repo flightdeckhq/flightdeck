@@ -1659,3 +1659,25 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-M40a -- One written algorithm computes every MCP server identity, and a URL it cannot read is not guessed at
+
+**Date:** 2026-12-25
+**Decision:** extends D127 and D196. Identity follows one algorithm, held by
+`contracts/mcp_identity_vectors.json`, not each language's URL parser. A URL
+that common parsers read differently matches no entry and takes the
+strictest decision the policy holds; the API refuses to save one. The API
+stores `${NAME}` references as typed and never expands them; what leaves a
+process shows them unexpanded. A server known only by name is
+`named://<authority>/<name>`.
+**Why:** the three parsers disagreed on encoded, non-ASCII and IPv6 URLs, so
+a deny entry could match no client. For
+`https://evil.example\@allowed.example/mcp` Node connects to one host and
+httpx to the other, so either reading is a bypass somewhere. D127 rejected
+identity by name because an impostor inherits the decision; that stands
+wherever a URL is known.
+**Rejected alternative:** the WHATWG rules in all three languages (wrong for
+the Python clients, and they need an IDNA table the sensor does not ship);
+rewriting stored entries in a migration (older clients would stop matching
+them); matching a command as an exact argument list (invalidates every
+stored command, for a difference only an argument with a space can show).

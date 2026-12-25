@@ -15221,6 +15221,22 @@ Swagger UI matches the latest annotations.
 
 ## Testing strategy
 
+The sensor's and the plugin's test suites never report to a Flightdeck
+the developer runs. Each starts by removing the shell's `FLIGHTDECK_*`
+variables, because the sensor and the plugin let them win over what a
+test passes, and keeps only the suite's own settings
+(`FLIGHTDECK_TEST_*` for the integration suite, `FLIGHTDECK_LIVE_CLAUDE`
+for the plugin's live suite). A test that needs a server starts a
+listener of its own and names it. With nothing configured both products
+report to `localhost:4000`, where a developer's Flightdeck listens, so
+the sensor's unit suite also refuses every connection to port 4000, in
+the test process and in the children it starts
+(`sensor/tests/network_guard.py`), and the plugin's suite replaces that
+default with an address nothing listens on (`plugin/tests/clean_env.mjs`,
+the first import of every plugin test file). Tests in each suite run a
+part of it with the variables naming a listener and fail when a request
+arrives.
+
 ### Unit tests
 
 - **Sensor (Python):** pytest under `sensor/tests/unit/`. No real API

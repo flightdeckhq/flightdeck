@@ -10,7 +10,7 @@ tool it asked for is a ``tool_call`` (``mcp_tool_call`` for an MCP tool)
 with its result, its failure and its time, and the end of the run (or the
 client's disconnect) closes it.
 
-Eight sections:
+Twelve sections:
 
 1. ``query()`` -- one run that lists a scratch directory with Bash.
 2. ``ClaudeSDKClient`` -- two turns on one connection, one session.
@@ -28,6 +28,17 @@ Eight sections:
 8. Refusals over two turns -- one by the script's own ``PreToolUse`` hook,
    one by Claude Code. Each is one signal, and each result lists its own
    turn's only.
+9. One-hour cache writes -- a run with a sub-agent under
+   ``ENABLE_PROMPT_CACHING_1H=1`` states them, those of the calls the
+   stream does not show included.
+10. Partial messages -- each call has its own output count, no estimate.
+11. Resumed run -- its session is not billed the first run's tokens again.
+12. Capture off -- the same tokens, and no content on any event.
+
+Sections 1, 2, 9, 10 and 12 also hold the run's events, summed per model,
+to the ``model_usage`` of the last ``ResultMessage`` the script itself
+read: input and cache counts are equal, and output is equal or high by no
+more than the counts marked ``estimated``.
 
 Each run loads this repository's Claude Code plugin with the dev stack's
 address in its environment, then checks that no ``claude_code`` session
@@ -46,6 +57,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import sys
 import tempfile
 import time
@@ -158,9 +170,81 @@ def _plugin_sessions_for(sdk_session: str, since: str) -> list[str]:
     ]
 
 
-def _check_session(
-    label: str, sdk_session: str, started: float, *, since: str, min_calls: int
-) -> None:
+def _metadata(call: dict[str, Any]) -> dict[str, Any]:
+    return (call.get("payload") or {}).get("provider_metadata") or {}
+
+
+def _is_unlisted(call: dict[str, Any]) -> bool:
+    """An event for calls the SDK's stream did not show: no content, and
+    it can carry output only."""
+    return _metadata(call).get("query_source") == "unlisted"
+
+
+# The event's name of each count, and model_usage's.
+_COUNTS = {
+    "input": "inputTokens",
+    "read": "cacheReadInputTokens",
+    "write": "cacheCreationInputTokens",
+    "write_1h": "cacheCreationEphemeral1hInputTokens",
+    "output": "outputTokens",
+}
+
+
+def _stated(result: Any) -> dict[str, dict[str, int]]:
+    """The run's totals per model as Claude Code states them, without the
+    context-window tag a model's name can carry."""
+    return {
+        re.sub(r"\[\w+\]$", "", model): {k: entry.get(v, 0) for k, v in _COUNTS.items()}
+        for model, entry in (result.model_usage or {}).items()
+    }
+
+
+def _reported(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """The run's events, summed per model, with the output that is an
+    estimate."""
+    out: dict[str, dict[str, int]] = {}
+    for call in (e for e in events if e["event_type"] == "post_call"):
+        read, write = call.get("tokens_cache_read") or 0, call.get("tokens_cache_creation") or 0
+        output = call.get("tokens_output") or 0
+        estimated = _metadata(call).get("output_tokens_source") == "estimated"
+        counts = {
+            "input": (call.get("tokens_input") or 0) - read - write,
+            "read": read,
+            "write": write,
+            "write_1h": (call.get("payload") or {}).get("tokens_cache_creation_1h") or 0,
+            "output": output,
+            "estimated": output if estimated else 0,
+        }
+        so_far = out.setdefault(call["model"], dict.fromkeys(counts, 0))
+        for key, count in counts.items():
+            so_far[key] += count
+    return out
+
+
+def _token_problems(events: list[dict[str, Any]], result: Any) -> list[str]:
+    stated, reported = _stated(result), _reported(events)
+    problems = []
+    if set(stated) != set(reported):
+        problems.append(f"models {sorted(reported)}, Claude Code states {sorted(stated)}")
+    for model in set(stated) & set(reported):
+        want, got = stated[model], reported[model]
+        wrong = [k for k in ("input", "read", "write", "write_1h") if got[k] != want[k]]
+        if wrong or not 0 <= got["output"] - want["output"] <= got["estimated"]:
+            problems.append(f"{model}: reported {got}, Claude Code states {want}")
+    return problems
+
+
+def _tokens_line(events: list[dict[str, Any]], result: Any) -> str:
+    marks = [
+        "unlisted" if _is_unlisted(e) else _metadata(e).get("output_tokens_source") or "exact"
+        for e in events
+        if e["event_type"] == "post_call"
+    ]
+    return f"reported={_reported(events)} stated={_stated(result)} calls={marks}"
+
+
+def _check_session(label: str, result: Any, started: float, *, since: str, min_calls: int) -> None:
+    sdk_session = result.session_id
     events = fetch_events_for_session(
         sdk_session,
         timeout_s=30.0,
@@ -170,8 +254,8 @@ def _check_session(
     starts = [e for e in events if e["event_type"] == "session_start"]
     calls = [e for e in events if e["event_type"] == "post_call"]
     tools = [e for e in events if e["event_type"] == "tool_call"]
-    problems = []
-    problems += _misdated(events)
+    problems = _misdated(events) + _token_problems(events, result)
+    listed = [c for c in calls if not _is_unlisted(c)]
     if len(starts) != 1:
         problems.append(f"{len(starts)} session_start events")
     # Checked after the sensor's events landed; the plugin would have
@@ -181,11 +265,11 @@ def _check_session(
         problems.append(f"the plugin also reported the run: {plugin_sessions}")
     if "session_end" not in kinds:
         problems.append("no session_end")
-    if len(calls) < min_calls:
-        problems.append(f"{len(calls)} post_call events, want >= {min_calls}")
-    if any(not c.get("has_content") for c in calls):
+    if len(listed) < min_calls:
+        problems.append(f"{len(listed)} post_call events, want >= {min_calls}")
+    if any(not c.get("has_content") for c in listed):
         problems.append("a post_call without captured content")
-    if any(not c.get("tokens_input") for c in calls):
+    if any(not c.get("tokens_input") for c in listed):
         problems.append("a post_call without input tokens")
     if not any(t.get("tool_name") == "Bash" for t in tools):
         problems.append(f"no Bash tool_call (tools: {[t.get('tool_name') for t in tools]})")
@@ -205,7 +289,8 @@ def _check_session(
         not problems,
         int((time.monotonic() - started) * 1000),
         f"session={sdk_session} events={kinds} billing={sorted(b or '' for b in billing)} "
-        f"framework={row.get('framework')} frameworks={frameworks}",
+        f"framework={row.get('framework')} frameworks={frameworks} "
+        f"{_tokens_line(events, result)}",
     )
     if problems:
         raise AssertionError(f"{label}: {problems}")
@@ -218,8 +303,8 @@ def _require_plugin_loaded(message: Any) -> None:
         raise AssertionError(f"the repository plugin did not load (plugins: {plugins})")
 
 
-async def _query_run(cwd: str) -> str:
-    sdk_session = ""
+async def _query_run(cwd: str) -> Any:
+    result = None
     async for message in sdk.query(
         prompt="List the files in the current directory with `ls`, then say how many there are.",
         options=_options(cwd),
@@ -227,8 +312,8 @@ async def _query_run(cwd: str) -> str:
         if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
             _require_plugin_loaded(message)
         if isinstance(message, sdk.ResultMessage):
-            sdk_session = message.session_id
-    return sdk_session
+            result = message
+    return result
 
 
 def _api(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
@@ -406,12 +491,18 @@ def _check_mcp_block(sdk_session: str, denials: list[str], started: float) -> No
         raise AssertionError(f"mcp policy: {problems}")
 
 
-async def _run(prompt: str, options: Any) -> str:
-    sdk_session = ""
+async def _result_of(prompt: str, options: Any) -> Any:
+    """The run's last ``ResultMessage``."""
+    result = None
     async for message in sdk.query(prompt=prompt, options=options):
         if isinstance(message, sdk.ResultMessage):
-            sdk_session = message.session_id
-    return sdk_session
+            result = message
+    return result
+
+
+async def _run(prompt: str, options: Any) -> str:
+    result = await _result_of(prompt, options)
+    return str(result.session_id)
 
 
 async def _outcomes_run(cwd: str) -> str:
@@ -603,8 +694,121 @@ def _check_refused_twice(sdk_session: str, listed: list[list[str]], started: flo
     )
 
 
-async def _client_run(cwd: str) -> str:
-    sdk_session = ""
+def _calls(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [e for e in events if e["event_type"] == "post_call"]
+
+
+async def _one_hour_run(cwd: str) -> Any:
+    options = _options(cwd)
+    options.allowed_tools = ["Agent", "Bash(ls:*)"]
+    options.env["ENABLE_PROMPT_CACHING_1H"] = "1"
+    options.agents = {
+        "lister": sdk.AgentDefinition(
+            description="Lists files and reports on them",
+            prompt="Run `ls` once with Bash, then report on the files in four sentences.",
+            tools=["Bash"],
+            model="inherit",
+        )
+    }
+    return await _result_of(
+        "Use the Agent tool once with subagent_type lister and the prompt 'list the "
+        "files', in the foreground. Then stop.",
+        options,
+    )
+
+
+def _check_one_hour(result: Any, started: float) -> None:
+    events = _ended_events(result.session_id)
+    problems = _token_problems(events, result)
+    if not sum(counts["write_1h"] for counts in _stated(result).values()):
+        problems.append("Claude Code states no one-hour cache writes")
+    # The sub-agent's report is text only, which the stream leaves out.
+    if not any(_is_unlisted(c) for c in _calls(events)):
+        problems.append("no unlisted call for the sub-agent's report")
+    _report(
+        "a sub-agent's hidden calls and one-hour cache writes",
+        problems,
+        started,
+        f"session={result.session_id} {_tokens_line(events, result)}",
+    )
+
+
+async def _partial_run(cwd: str) -> Any:
+    options = _options(cwd)
+    options.include_partial_messages = True
+    return await _result_of("Run `ls` with Bash, then describe the files.", options)
+
+
+def _check_partial(result: Any, started: float) -> None:
+    events = _ended_events(result.session_id)
+    problems = _token_problems(events, result)
+    marked = [c["id"] for c in _calls(events) if _metadata(c).get("output_tokens_source")]
+    if marked:
+        problems.append(f"calls with a mark although the stream stated their output: {marked}")
+    _report(
+        "partial messages give each call its own output",
+        problems,
+        started,
+        f"session={result.session_id} {_tokens_line(events, result)}",
+    )
+
+
+async def _resumed_run(cwd: str) -> tuple[Any, Any]:
+    first = await _result_of("Say hello in five words.", _options(cwd))
+    options = _options(cwd)
+    options.resume = first.session_id
+    return first, await _result_of("Now say goodbye in five words.", options)
+
+
+def _check_resumed(first: Any, second: Any, started: float) -> None:
+    """Both runs are one Flightdeck session, whose events may not exceed
+    the running totals, and add the second run's calls to the first's."""
+    deadline = time.monotonic() + 30
+    events: list[dict[str, Any]] = []
+    while sum(e["event_type"] == "session_end" for e in events) < 2:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(0.3)
+        events = _ended_events(second.session_id)
+    problems = []
+    if first.session_id != second.session_id:
+        problems.append("the resumed run has another session id")
+    before, after, got = _stated(first), _stated(second), _reported(events)
+    for model, counts in got.items():
+        for key in ("input", "read", "write", "output"):
+            low, high = before.get(model, {}).get(key, 0), after.get(model, {}).get(key, 0)
+            if not low <= counts[key] <= high:
+                problems.append(f"{model} {key}: {counts[key]} is outside {low}..{high}")
+    if sum(c["output"] for c in got.values()) <= sum(c["output"] for c in before.values()):
+        problems.append("the resumed run added no output")
+    _report(
+        "a resumed run does not repeat the session's tokens",
+        problems,
+        started,
+        f"session={second.session_id} first={before} {_tokens_line(events, second)}",
+    )
+
+
+def _check_capture_off(result: Any, started: float) -> None:
+    events = _ended_events(result.session_id)
+    problems = _token_problems(events, result)
+    held = [e["event_type"] for e in events if e.get("has_content")]
+    if held:
+        problems.append(f"events with content: {held}")
+    # The tool's output, the prompt and the model's reply name the files.
+    for word in ("alpha", "current directory"):
+        if word in json.dumps(events):
+            problems.append(f"{word!r} left the process")
+    _report(
+        "capture off reports the same tokens and no content",
+        problems,
+        started,
+        f"session={result.session_id} {_tokens_line(events, result)}",
+    )
+
+
+async def _client_run(cwd: str) -> Any:
+    result = None
     async with sdk.ClaudeSDKClient(options=_options(cwd)) as client:
         for prompt in (
             "Run `ls` here and tell me the first file name.",
@@ -613,8 +817,8 @@ async def _client_run(cwd: str) -> str:
             await client.query(prompt)
             async for message in client.receive_response():
                 if isinstance(message, sdk.ResultMessage):
-                    sdk_session = message.session_id
-    return sdk_session
+                    result = message
+    return result
 
 
 def main() -> None:
@@ -639,20 +843,20 @@ def _main() -> None:
             Path(cwd, name).write_text(name)
 
         started = time.monotonic()
-        sdk_session = asyncio.run(_query_run(cwd))
+        result = asyncio.run(_query_run(cwd))
         _check_session(
             "query() run is one claude_agent_sdk session",
-            sdk_session,
+            result,
             started,
             since=since,
             min_calls=1,
         )
 
         started = time.monotonic()
-        sdk_session = asyncio.run(_client_run(cwd))
+        result = asyncio.run(_client_run(cwd))
         _check_session(
             "ClaudeSDKClient turns share one session",
-            sdk_session,
+            result,
             started,
             since=since,
             min_calls=2,
@@ -678,6 +882,23 @@ def _main() -> None:
         started = time.monotonic()
         sdk_session, listed = asyncio.run(_refused_twice_run(cwd))
         _check_refused_twice(sdk_session, listed, started)
+
+        started = time.monotonic()
+        _check_one_hour(asyncio.run(_one_hour_run(cwd)), started)
+
+        started = time.monotonic()
+        _check_partial(asyncio.run(_partial_run(cwd)), started)
+
+        started = time.monotonic()
+        first, second = asyncio.run(_resumed_run(cwd))
+        _check_resumed(first, second, started)
+
+        # Last, on a sensor of its own: what a run reports without capture.
+        flightdeck_sensor.teardown()
+        init_sensor(str(uuid.uuid4()), flavor=FLAVOR, capture_prompts=False)
+        flightdeck_sensor.patch(quiet=True, providers=[Provider.CLAUDE_AGENT_SDK])
+        started = time.monotonic()
+        _check_capture_off(asyncio.run(_query_run(cwd)), started)
 
     flightdeck_sensor.teardown()
 

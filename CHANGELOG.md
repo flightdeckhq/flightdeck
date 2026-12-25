@@ -312,10 +312,10 @@ All notable changes to Flightdeck are documented here.
   servers.** A Claude Agent SDK run that uses MCP servers reports them by
   name. On SQLite, once one such run was stored, `GET /v1/sessions`
   answered 500 and the dashboard listed no sessions at all; on Postgres
-  the run showed no MCP servers. The names now count: the list, its
-  `mcp_server` filter and the MCP server facet show them, for the runs
-  stored before too. No other value a client puts in its context fails
-  the list, or keeps a server attached later out of the session.
+  the run showed no MCP servers. The names now count, in the list, its
+  `mcp_server` filter and the agent drawer, for the runs stored before
+  too. No other value a client puts in its context fails the list, or
+  keeps a server attached later out of the session.
 - **A request the query API fails is in the log.** The sessions list, the
   events list and its facets, and search answered 500 without a word
   about why.

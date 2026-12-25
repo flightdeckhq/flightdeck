@@ -404,6 +404,12 @@ export interface EventPayloadFields {
     };
   };
   close_reason?: CloseReason;
+  /**
+   * session_end, Claude Code plugin only: Claude Code's own exit reason
+   * as sent (``clear``, ``logout``, ...), or ``interrupted`` on a
+   * sub-agent's run that someone cut off.
+   */
+  end_reason?: string;
   policy_actions_summary?: PolicyActionsSummary;
   last_event_id?: string;
   policy_decision_at_attach?: PolicyDecisionBlock;

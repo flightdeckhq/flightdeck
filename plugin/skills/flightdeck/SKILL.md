@@ -16,7 +16,8 @@ Every hook Claude Code exposes runs the same script, so the session is
 reported from start to end:
 
 - Session start and end, including sub-agent sessions spawned through the
-  Agent tool (reported under their own session id, linked to the parent).
+  Agent tool (reported under their own session id, linked to the parent,
+  and marked interrupted when someone cut them off).
 - Every tool call by name, successful or failed, with Claude Code's
   measured duration and `tool_use_id`, a structured error on failure
   (its text only while both capture flags are on; `<redacted>`
@@ -43,7 +44,10 @@ reported from start to end:
   prompts and auto-mode denials, slash commands and MCP prompts (their
   arguments while `FLIGHTDECK_CAPTURE_PROMPTS` is on), tasks created and
   completed, idle agent-team teammates, working-directory and settings
-  changes, and MCP servers' requests for input with your response (the
+  changes, directories added to the ones Claude may work in, interrupted
+  turns with who stopped them, shell commands embedded in a skill or
+  command file (the command's text only while
+  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` is on), and MCP servers' requests for input with your response (the
   text and what you entered only while `FLIGHTDECK_CAPTURE_PROMPTS` is
   on), as `session_signal` events; the MCP servers declared in
   `.mcp.json`.

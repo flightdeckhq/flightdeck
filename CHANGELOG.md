@@ -228,7 +228,10 @@ All notable changes to Flightdeck are documented here.
   inputs are captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
-  2.1.332.
+  2.1.332. In the dashboard they are lines of the run's Timeline, of the
+  Live feed and of the Events page, such as `turn interrupted · by user`,
+  `skill command · /pr-summary · Bash` and `directory added ·
+  /work/other-repo`.
 
 ### Changed
 
@@ -839,7 +842,9 @@ All notable changes to Flightdeck are documented here.
   before it, as does any other tool event sent late. A sub-agent cut off by
   an interrupt, or stopped with `TaskStop`, stayed active until it went
   stale, because Claude Code reports no stop for it; the plugin now ends
-  its session, with `end_reason` `interrupted`.
+  its session, with `end_reason` `interrupted`, and the dashboard shows
+  it: `closed · interrupted` in the run drawer and in its parent's
+  Sub-agents tab, `run ended · interrupted` in the Timeline.
 
 ## v0.11.0 — 2026-11-15
 

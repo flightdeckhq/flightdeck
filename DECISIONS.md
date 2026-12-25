@@ -1660,3 +1660,19 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-V2 -- An element of `context.mcp_servers` may be the server's name alone
+
+**Date:** 2026-12-25
+**Decision:** a string in `context.mcp_servers` counts as that server's
+name wherever an object with a `name` does. Any other JSON there is
+accepted, stored as sent and names no server. The API's and the worker's
+SQL looks at an element's type before it reads a key of it.
+**Why:** the released Claude Agent SDK interceptor sends names. On SQLite
+one such session made `GET /v1/sessions` answer 500 for every session; on
+Postgres its servers were missing.
+**Rejected alternative:** refusing the shape at ingestion (a 400 loses the
+`session_start` of every installed sensor that sends it); rewriting names
+into objects in the worker (rows stored before it would still fail the
+list, and the stored context would no longer be what the client sent);
+fixing the sensor only (installed sensors keep sending names).

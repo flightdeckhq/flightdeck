@@ -5184,6 +5184,19 @@ context of each of their events into the stored one key by key, and a
 later `session_start` from their hooks replaces the keys it carries (see
 Session state machine > A context from two sources).
 
+`context.mcp_servers` is an array with one element per MCP server of the
+run. An element is an object whose `name` is the server's name (the
+server fingerprint MCP event types describes, or fewer of its keys), or a
+string, which is the server's name alone: the Claude Agent SDK
+interceptor sends the names only. Ingestion does not check the context's
+values, so a reader takes any JSON there. An element of another type, or
+an object without a `name`, names no server; a value that is not an array
+lists none. The stored document keeps what the client sent, except that a
+value that is not an array is replaced by one when the worker adds a
+server from an `mcp_server_attached` event. SQL that walks a
+client-supplied array, this one or `context.frameworks`, never fails on
+an element of an unexpected type.
+
 #### Token, model and cost fields
 
 LLM events (`post_call`, `embeddings`) carry these fields; every one is
@@ -7351,7 +7364,9 @@ the same result:
 | `JSONNumber(col, keys…)` | `CAST(col->>'k' AS NUMERIC)` | `CAST(json_extract(…) AS NUMERIC)` |
 | `JSONArray(col, keys…)` | the array at the path, `'[]'::jsonb` when absent or not an array | same with `json_type` / `json_extract` |
 | `JSONArrayElements(arr, alias)` | `jsonb_array_elements(arr) AS alias(value)` (a FROM item; may reference a preceding table) | `json_each(arr) AS alias` |
-| `JSONElementText(alias)` | `alias.value #>> '{}'` | `alias.value` |
+| `JSONElementText(alias)` (an element as text, whatever its type; NULL for a JSON null) | `alias.value #>> '{}'` | a `CASE` on `alias.type`: a boolean as `'true'` / `'false'`, else `CAST(alias.value AS TEXT)` |
+| `JSONElementType(alias)` | `jsonb_typeof(alias.value)` | `alias.type`, mapped onto Postgres' names |
+| `JSONElementField(alias, keys…)` (a key of an object element as text; NULL for an element of another type) | `alias.value->>'k'` | `JSONBoolText` of `alias.value` when `alias.type` is `'object'` |
 | `Least(a, b)` / `Greatest(a, b)` | `LEAST` / `GREATEST` | the scalar `MIN` / `MAX` |
 
 Case-insensitive matching uses `lower()` on both sides on both engines
@@ -7365,6 +7380,10 @@ time zone; its argument is a column or function, since a bare
 placeholder has no type on Postgres (`CAST($n AS TIMESTAMPTZ)`).
 `JSONText` is for string-valued keys: Postgres `->>` yields text for
 every scalar, SQLite `json_extract` yields the JSON value's own type.
+An array element is never read with it: `json_each` yields a string
+element as plain text, which `json_extract` refuses as malformed JSON and
+so fails the whole query. `JSONElementField` looks at the element's type
+first.
 
 **SQL functions the SQLite connections carry** so the common SQL can
 name them as Postgres does: `regexp_like(text, pattern)` and
@@ -8400,6 +8419,10 @@ Each endpoint carries full swaggo annotations on the handler; the Swagger
 UI at `/api/docs/index.html` (and `/ingest/docs/index.html`) is the
 authoritative parameter-level reference.
 
+A query API request that fails on the server's side is answered 500 with
+a generic message, and the cause goes to the log first (`slog.Error`), so
+no 500 leaves the operator without a reason.
+
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
@@ -9343,8 +9366,8 @@ WebSocket stream is not killed by a global write deadline.
 per-backend `contextFacets` query (`queries_postgres.go`,
 `queries_sqlite.go`): every key of every session's `context`, one row
 per element for an array-valued key (`jsonb_array_elements_text` /
-`json_each`), the scalar's text otherwise (a boolean renders as `true`
-/ `false` on both engines), counted and ordered by key, then count
+`json_each`), the scalar's text otherwise (a boolean, in an array or
+not, renders as `true` / `false` on both engines), counted and ordered by key, then count
 descending, then value:
 
 ```sql
@@ -13579,9 +13602,11 @@ entries.
   `protocol_version`, `version`, `capabilities`, `instructions`,
   `attached_at`. The worker projects it into
   `sessions.context.mcp_servers` via an idempotent UPSERT-with-dedup
-  on `(name, server_url)`; the dashboard's SessionDrawer re-fetches
-  the session detail when one arrives so the MCP SERVERS panel
-  populates live for in-flight sessions.
+  on `(name, server_url)`, compared with the object elements only: an
+  element that is a name alone does not keep the fingerprint out. The
+  dashboard's SessionDrawer re-fetches the session detail when one
+  arrives so the MCP SERVERS panel populates live for in-flight
+  sessions.
 - **`mcp_policy_user_remembered`** — emitted by the Claude Code
   plugin when it records a remembered approval (see Plugin
   remembered decisions). Payload: `fingerprint`,

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -90,11 +91,14 @@ def _messages(
             usage=usage,
         ),
         sdk.AssistantMessage(
-            content=[sdk.ToolUseBlock(id="toolu_1", name="Bash", input={"command": "ls"})],
+            content=[sdk.ToolUseBlock(id=f"toolu_{turn}", name="Bash", input={"command": "ls"})],
             model="claude-opus-5-5",
             message_id=f"msg_{turn}_1",
             usage=usage,
             stop_reason="tool_use",
+        ),
+        sdk.UserMessage(
+            content=[sdk.ToolResultBlock(tool_use_id=f"toolu_{turn}", content="alpha.txt")]
         ),
         sdk.AssistantMessage(
             content=[sdk.TextBlock(text="Done.")],
@@ -160,7 +164,7 @@ def test_a_query_run_is_its_own_claude_agent_sdk_session(
 
     yielded = _run_query(sdk, options=caller_options)
 
-    assert len(yielded) == 5, "the caller sees every message, unchanged"
+    assert len(yielded) == 6, "the caller sees every message, unchanged"
     assert caller_options.env == {"KEEP": "1"}, "the caller's options are not mutated"
     assert seen["options"].env == {"KEEP": "1", "FLIGHTDECK_SDK_OBSERVED": "1"}
     kinds = [e["event_type"] for e in queue.events]
@@ -181,7 +185,17 @@ def test_a_query_run_is_its_own_claude_agent_sdk_session(
     start = queue.events[0]
     assert start["context"]["supports_directives"] is True
     assert start["context"]["claude_code_version"] == "2.1.316"
-    assert start["context"]["mcp_servers"] == ["github"]
+    assert start["context"]["mcp_servers"] == [
+        {
+            "name": "github",
+            "transport": None,
+            "protocol_version": "",
+            "version": None,
+            "capabilities": {},
+            "instructions": None,
+            "server_url": "",
+        }
+    ], "the object every client sends, never a bare name"
     assert start["capture_prompts"] is True
 
 
@@ -232,7 +246,10 @@ def test_a_streamed_assistant_message_is_one_post_call_with_its_tool_calls(
     assert [b["type"] for b in first["content"]["response"]["content"]] == ["text", "tool_use"]
     assert tool["tool_name"] == "Bash"
     assert tool["originating_event_id"] == first["id"]
+    assert tool["tool_use_id"] == "toolu_1"
     assert tool["content"]["tool_input"] == {"command": "ls"}
+    assert tool["content"]["tool_output"] == "alpha.txt"
+    assert "error" not in tool
     assert second["content"]["messages"] == [], "the prompt belongs to the first call only"
     assert second["tokens_used_session"] == 270
 
@@ -247,6 +264,7 @@ def test_capture_off_sends_no_content(patched: Any, monkeypatch: pytest.MonkeyPa
         assert event["has_content"] is False
         assert event["content"] is None
     assert "list the repo" not in repr(queue.events)
+    assert "alpha.txt" not in repr(queue.events)
 
 
 def test_a_claude_login_is_a_subscription_and_a_failed_run_ends_in_error(
@@ -260,7 +278,7 @@ def test_a_claude_login_is_a_subscription_and_a_failed_run_ends_in_error(
     assert queue.events[1]["billing_mode"] == "subscription"
     end = queue.events[-1]
     assert end["state"] == "error"
-    assert end["error"]["message"] == "max turns reached"
+    assert end["error"] == {"type": "error_max_turns", "message": "max turns reached"}
 
 
 def test_a_run_that_stops_without_a_result_still_ends_and_the_error_reaches_the_caller(
@@ -309,7 +327,7 @@ def test_a_query_imported_before_patch_is_still_observed(monkeypatch: pytest.Mon
         asyncio.run(go())
     finally:
         sdk_mod.unpatch_claude_agent_sdk()
-    assert seen["n"] == 5
+    assert seen["n"] == 6
     assert [e["event_type"] for e in queue.events][0] == "session_start"
 
 
@@ -325,7 +343,7 @@ def test_a_reporting_failure_never_reaches_the_caller(
     session.event_queue = MagicMock(enqueue=broken)
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     seen["messages"] = _messages(sdk)
-    assert len(_run_query(sdk)) == 5
+    assert len(_run_query(sdk)) == 6
 
 
 def test_a_client_session_spans_turns_and_ends_at_disconnect(
@@ -626,7 +644,7 @@ def test_options_the_interceptor_cannot_copy_run_unobserved(
         internal = sdk_mod._internal_client()
         return len([m async for m in internal.process_query("hi", options)])
 
-    assert asyncio.run(go()) == 5
+    assert asyncio.run(go()) == 6
     assert seen["options"] is options
     assert queue.events == []
 
@@ -765,7 +783,7 @@ def test_warn_and_degrade_tell_the_run_once_and_send_their_events(
         outputs.append(await _hook(options, "PreToolUse")(_bash(), "t1", None))
         outputs.append(await _hook(options, "UserPromptSubmit")({"prompt": "hi"}, None, None))
 
-    seen["messages"] = [*_messages(sdk)[:4], step, *_messages(sdk)[4:]]
+    seen["messages"] = [*_messages(sdk)[:5], step, *_messages(sdk)[5:]]
     _run_query(sdk)
     message = outputs[0]["systemMessage"]
     assert outputs[0]["hookSpecificOutput"]["additionalContext"] == message, "the model sees it too"
@@ -1092,3 +1110,685 @@ def test_claude_codes_config_is_read_once_per_working_directory(
     _gate_tools(sdk, seen, [{"tool_name": "mcp__a__t", "cwd": str(work)}] * 3)
     _run_query(sdk)
     assert reads == [str(work)]
+
+
+# -- tool outcomes ---------------------------------------------------------
+
+
+def _ask(
+    sdk: Any,
+    tool_id: str,
+    name: str = "Bash",
+    *,
+    message_id: str | None = None,
+    chain: str | None = None,
+    **tool_input: Any,
+) -> Any:
+    """An assistant message that asks for one tool."""
+    return sdk.AssistantMessage(
+        content=[sdk.ToolUseBlock(id=tool_id, name=name, input=tool_input)],
+        model="claude-opus-5-5",
+        message_id=message_id or f"msg_{tool_id}",
+        usage={"input_tokens": 10, "output_tokens": 5},
+        parent_tool_use_id=chain,
+    )
+
+
+def _answer(sdk: Any, tool_id: str, content: Any = "ok", *, is_error: bool | None = None) -> Any:
+    return sdk.UserMessage(
+        content=[sdk.ToolResultBlock(tool_use_id=tool_id, content=content, is_error=is_error)]
+    )
+
+
+def _turn_result(sdk: Any, *, denials: list[Any] | None = None, **fields: Any) -> Any:
+    return sdk.ResultMessage(
+        **{
+            "subtype": "success",
+            "duration_ms": 1,
+            "duration_api_ms": 1,
+            "is_error": False,
+            "num_turns": 1,
+            "session_id": SDK_SESSION,
+            "permission_denials": denials,
+            **fields,
+        }
+    )
+
+
+def _denied_message(sdk: Any, tool_id: str, name: str = "Bash", reason: str = "rule") -> Any:
+    return sdk.SystemMessage(
+        subtype="permission_denied",
+        data={
+            "tool_name": name,
+            "tool_use_id": tool_id,
+            "decision_reason_type": reason,
+            "message": "SECRET denial text",
+        },
+    )
+
+
+def _calls_hook(event: str, tool_id: str, name: str = "Bash", **data: Any) -> Any:
+    """A step of the run: the CLI calling the interceptor's callback."""
+
+    async def step(options: Any) -> None:
+        payload = {"hook_event_name": event, "tool_name": name, "tool_use_id": tool_id, **data}
+        out = await _hook(options, event)(payload, tool_id, None)
+        if event != "PreToolUse":
+            assert out == {}
+
+    return step
+
+
+def _tools(queue: _Queue) -> list[dict[str, Any]]:
+    return [e for e in queue.events if e["event_type"] in ("tool_call", "mcp_tool_call")]
+
+
+def _signals(queue: _Queue) -> list[dict[str, Any]]:
+    return [e for e in queue.events if e["event_type"] == "session_signal"]
+
+
+@pytest.fixture()
+def play(patched: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Run the given messages and steps after an init message; the queue
+    of what was reported, which a step can read as ``run.queue``."""
+    sdk, seen = patched
+
+    def run(*steps: Any, options: Any = None, capture_prompts: bool = True) -> _Queue:
+        session, queue = _session(capture_prompts=capture_prompts)
+        run.queue = queue  # type: ignore[attr-defined]
+        monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+        seen["messages"] = [_messages(sdk)[0], *steps]
+        _run_query(sdk, options=options)
+        return queue
+
+    return sdk, run
+
+
+def test_a_tool_that_worked_has_its_output_id_and_time(play: Any) -> None:
+    sdk, run = play
+    blocks = [{"type": "text", "text": "alpha.txt"}]
+    queue = run(
+        _ask(sdk, "t1", command="ls"),
+        _calls_hook("PreToolUse", "t1"),
+        _calls_hook("PostToolUse", "t1", duration_ms=42, tool_response={"stdout": "x"}),
+        _answer(sdk, "t1", blocks),
+        _assistant(sdk, "m2", "done"),
+        _turn_result(sdk),
+    )
+    assert [e["event_type"] for e in queue.events] == [
+        "session_start",
+        "post_call",
+        "tool_call",
+        "post_call",
+        "session_end",
+    ]
+    (tool,) = _tools(queue)
+    assert tool["tool_use_id"] == "t1"
+    assert (tool["duration_ms"], tool["latency_ms"]) == (42, 42)
+    assert tool["content"]["tool_output"] == blocks, "as the model received it"
+    assert "error" not in tool
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_failed_tool_carries_the_callbacks_error(play: Any, late: bool) -> None:
+    sdk, run = play
+    failure = _calls_hook(
+        "PostToolUseFailure", "t1", error="No such file", is_interrupt=False, duration_ms=7
+    )
+    answer = _answer(sdk, "t1", "Exit code 1", is_error=True)
+    sent: list[int] = []
+
+    async def count(options: Any) -> None:
+        sent.append(len(_tools(run.queue)))
+
+    after = [_assistant(sdk, "m2", "hm"), count]
+    steps = [answer, *after, failure, count] if late else [failure, answer, *after]
+    queue = run(_ask(sdk, "t1"), _calls_hook("PreToolUse", "t1"), *steps, _turn_result(sdk))
+    assert sent == ([0, 1] if late else [1]), "sent once the failure is known, before the result"
+    (tool,) = _tools(queue)
+    assert tool["error"] == {
+        "error_type": "other",
+        "error_class": "AgentSdkToolError",
+        "message": "No such file",
+        "interrupted": False,
+    }
+    assert tool["duration_ms"] == 7
+    assert _signals(queue) == []
+
+
+@pytest.mark.parametrize("sign", ["message", "result list", "both"])
+def test_a_refused_call_is_a_signal_and_not_an_error(play: Any, sign: str) -> None:
+    sdk, run = play
+    denials = [{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "SECRET"}}]
+    queue = run(
+        _ask(sdk, "t1"),
+        _calls_hook("PreToolUse", "t1"),
+        *([] if sign == "result list" else [_denied_message(sdk, "t1")]),
+        _answer(sdk, "t1", "Permission denied", is_error=True),
+        _assistant(sdk, "m2", "refused"),
+        _turn_result(sdk, denials=None if sign == "message" else denials),
+        # A later result that repeats the list adds nothing.
+        _turn_result(sdk, denials=denials),
+    )
+    (tool,) = _tools(queue)
+    assert "error" not in tool
+    (signal,) = _signals(queue)
+    assert signal["signal"] == "permission_denied"
+    reason = {} if sign == "result list" else {"reason": "rule"}
+    assert signal["signal_data"] == {"tool_name": "Bash", "tool_use_id": "t1", **reason}
+    assert "SECRET" not in repr(queue.events)
+
+
+def test_a_call_flightdeck_denied_is_neither_an_error_nor_a_signal(
+    play: Any, monkeypatch: pytest.MonkeyPatch, isolated_home: Any
+) -> None:
+    from flightdeck_sensor.core.mcp_policy import MCPPolicyCache
+
+    monkeypatch.setattr(MCPPolicyCache, "evaluate", lambda self, **kwargs: _decision("block"))
+    sdk, run = play
+
+    async def stop(options: Any) -> None:
+        assert sdk_mod.route_directive(SDK_SESSION, _directive("shutdown"))
+
+    denials = [
+        {"tool_name": "mcp__x__y", "tool_use_id": "t1"},
+        {"tool_name": "Bash", "tool_use_id": "t2"},
+    ]
+    queue = run(
+        _ask(sdk, "t1", "mcp__x__y"),
+        _calls_hook("PreToolUse", "t1", "mcp__x__y"),
+        _answer(sdk, "t1", "blocked by policy", is_error=True),
+        _ask(sdk, "t2"),
+        stop,
+        _calls_hook("PreToolUse", "t2"),
+        _answer(sdk, "t2", "stopped", is_error=True),
+        _turn_result(sdk, denials=denials),
+        options=sdk.ClaudeAgentOptions(mcp_servers={"x": {"command": "srv"}}),
+    )
+    assert [(t["event_type"], "error" in t) for t in _tools(queue)] == [
+        ("mcp_tool_call", False),
+        ("tool_call", False),
+    ]
+    assert _signals(queue) == []
+    kinds = [e["event_type"] for e in queue.events]
+    assert kinds.count("policy_mcp_block") == 1
+    assert kinds.count("directive_result") == 1
+
+
+@pytest.mark.parametrize(
+    ("ran", "reason", "error_class", "interrupted"),
+    [
+        (True, None, "AgentSdkToolError", None),
+        (False, None, "AgentSdkToolRejected", None),
+        (True, "aborted_tools", "AgentSdkToolError", True),
+        (True, "aborted_streaming", "AgentSdkToolError", True),
+        (True, "completed", "AgentSdkToolError", None),
+    ],
+)
+def test_an_error_nothing_explains_waits_for_the_result_and_is_a_failure(
+    play: Any, ran: bool, reason: str | None, error_class: str, interrupted: bool | None
+) -> None:
+    sdk, run = play
+    queue = run(
+        _ask(sdk, "t1"),
+        *([_calls_hook("PreToolUse", "t1")] if ran else []),
+        _answer(sdk, "t1", [{"type": "text", "text": "bad"}, {"type": "image"}], is_error=True),
+        _assistant(sdk, "m2", "hm"),
+        _turn_result(sdk, terminal_reason=reason),
+    )
+    kinds = [e["event_type"] for e in queue.events]
+    assert kinds == ["session_start", "post_call", "post_call", "tool_call", "session_end"], (
+        "held until the result"
+    )
+    (tool,) = _tools(queue)
+    assert tool["error"]["error_class"] == error_class
+    assert tool["error"]["message"] == "bad"
+    assert tool["error"].get("interrupted") is interrupted
+
+
+def test_a_tool_without_a_result_is_sent_when_the_run_ends(play: Any) -> None:
+    sdk, run = play
+    queue = run(_ask(sdk, "t1", command="sleep"), _turn_result(sdk))
+    assert [e["event_type"] for e in queue.events] == [
+        "session_start",
+        "post_call",
+        "tool_call",
+        "session_end",
+    ]
+    (tool,) = _tools(queue)
+    assert tool["content"]["tool_input"] == {"command": "sleep"}
+    assert tool["content"]["tool_output"] is None
+    assert tool["duration_ms"] is None
+    assert "error" not in tool
+
+
+def test_capture_off_sends_no_tool_text(play: Any) -> None:
+    sdk, run = play
+    queue = run(
+        _ask(sdk, "t1", command="SECRET"),
+        _calls_hook("PreToolUse", "t1", tool_input={"command": "SECRET"}),
+        _calls_hook("PostToolUseFailure", "t1", error="SECRET stderr", tool_input={"a": "SECRET"}),
+        _answer(sdk, "t1", "SECRET output", is_error=True),
+        _ask(sdk, "t2", command="SECRET"),
+        _answer(sdk, "t2", "SECRET output", is_error=True),
+        _turn_result(sdk),
+        capture_prompts=False,
+    )
+    assert [t["error"]["message"] for t in _tools(queue)] == ["<redacted>", "<redacted>"]
+    assert "SECRET" not in repr(queue.events)
+    assert all(e["has_content"] is False and e["content"] is None for e in queue.events)
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_a_long_error_is_cut_and_an_empty_one_says_so(play: Any, capture: bool) -> None:
+    sdk, run = play
+    queue = run(
+        _ask(sdk, "t1"),
+        _answer(sdk, "t1", "é" * 1001, is_error=True),
+        _ask(sdk, "t2"),
+        _answer(sdk, "t2", None, is_error=True),
+        _turn_result(sdk),
+        capture_prompts=capture,
+    )
+    messages = [t["error"]["message"] for t in _tools(queue)]
+    if capture:
+        assert messages == ["é" * 1000 + "…", sdk_mod._NO_ERROR_DETAIL]
+    else:
+        assert messages == ["<redacted>"] * 2
+
+
+@pytest.mark.parametrize("capture", [True, False])
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        # A refusal: the result holds the model's words.
+        (
+            {"result": "SECRET refusal", "terminal_reason": "refusal"},
+            {"type": "refusal"},
+        ),
+        (
+            {"result": "API Error: 529", "api_error_status": 529, "terminal_reason": "api_error"},
+            {"type": "api_error", "http_status": 529, "message": "API Error: 529"},
+        ),
+        (
+            {"subtype": "error_during_execution", "errors": ["boom", "bang"]},
+            {"type": "error_during_execution", "message": "boom, bang"},
+        ),
+    ],
+)
+def test_a_failed_runs_error_never_holds_the_models_words(
+    play: Any, capture: bool, fields: dict[str, Any], error: dict[str, Any]
+) -> None:
+    sdk, run = play
+    queue = run(_turn_result(sdk, is_error=True, **fields), capture_prompts=capture)
+    end = queue.events[-1]
+    assert end["state"] == "error"
+    assert end["error"] == {k: v for k, v in error.items() if capture or k != "message"}
+    assert "SECRET" not in repr(queue.events)
+
+
+def test_a_sub_agents_tools_and_a_block_after_the_result_are_each_one_event(play: Any) -> None:
+    """A result closes a background sub-agent's chain while its message
+    is still streaming: the tool it goes on to ask for is reported against
+    the same call, whose tokens are not counted again."""
+    sdk, run = play
+    queue = run(
+        _ask(sdk, "agent", "Agent"),
+        _answer(sdk, "agent", "started"),
+        _ask(sdk, "c1", "Read", message_id="child", chain="agent"),
+        _assistant(sdk, "m2", "it runs in the background"),
+        _turn_result(sdk),
+        _ask(sdk, "c2", "Grep", message_id="child", chain="agent"),
+        # The same block again is not a second call.
+        _ask(sdk, "c2", "Grep", message_id="child", chain="agent"),
+        _answer(sdk, "c1", "one"),
+        _answer(sdk, "c2", "two"),
+        _answer(sdk, "c2", "again"),
+        _turn_result(sdk),
+    )
+    calls = {
+        e["content"]["response"]["id"]: e for e in queue.events if e["event_type"] == "post_call"
+    }
+    assert set(calls) == {"msg_agent", "child", "m2"}
+    assert queue.events[-1]["tokens_used_session"] == 45, "three messages of 15 tokens"
+    tools = {t["tool_use_id"]: t for t in _tools(queue)}
+    assert len(_tools(queue)) == 3
+    assert {k: t["content"]["tool_output"] for k, t in tools.items()} == {
+        "agent": "started",
+        "c1": "one",
+        "c2": "two",
+    }
+    child = calls["child"]["id"]
+    assert tools["c1"]["originating_event_id"] == child
+    assert tools["c2"]["originating_event_id"] == child
+
+
+class _Clock:
+    """The wall clock the interceptor reads, moved by the test."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.start = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        self.seconds = 0
+        monkeypatch.setattr(sdk_mod, "_now", lambda: self.start + timedelta(seconds=self.seconds))
+
+    def at(self, seconds: int) -> Any:
+        async def step(options: Any) -> None:
+            self.seconds = seconds
+
+        return step
+
+    def of(self, event: dict[str, Any]) -> float:
+        return (datetime.fromisoformat(event["timestamp"]) - self.start).total_seconds()
+
+
+def test_a_call_is_dated_when_it_ended_and_a_tool_when_its_result_came(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    queue = run(
+        clock.at(10),
+        _ask(sdk, "t1"),
+        clock.at(70),
+        _answer(sdk, "t1"),
+        clock.at(75),
+        _assistant(sdk, "m2", "done"),
+        clock.at(80),
+        _turn_result(sdk),
+    )
+    dated = [(e["event_type"], clock.of(e)) for e in queue.events]
+    assert dated == [
+        ("session_start", 0),
+        ("post_call", 10),
+        ("tool_call", 70),
+        ("post_call", 75),
+        ("session_end", 80),
+    ]
+
+
+def test_a_tool_that_ran_mid_message_is_dated_after_its_call(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    queue = run(
+        _ask(sdk, "t1", message_id="m"),
+        clock.at(1),
+        _answer(sdk, "t1"),
+        clock.at(3),
+        _ask(sdk, "t2", message_id="m"),
+        clock.at(9),
+        _answer(sdk, "t2"),
+        _turn_result(sdk),
+    )
+    call = next(e for e in queue.events if e["event_type"] == "post_call")
+    first, second = _tools(queue)
+    assert clock.of(call) == 3, "the message's last block"
+    assert 3 < clock.of(first) < 3.001
+    assert clock.of(second) == 9
+
+
+def test_a_tools_state_goes_when_its_event_is_sent(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    seen: dict[str, Any] = {}
+
+    async def look(options: Any) -> None:
+        live = _hook(options, "PreToolUse").__self__
+        seen["run"] = live
+        seen["state"] = (dict(live._tools), dict(live._waiting), set(live._agent_started))
+
+    fresh = _messages(sdk)[0]
+    fresh.data["session_id"] = "11111111-2222-4333-8444-555555555555"
+    run(
+        _ask(sdk, "a1", "Agent"),
+        _calls_hook("PreToolUse", "a1", "Agent"),
+        _calls_hook("PostToolUse", "a1", "Agent"),
+        _answer(sdk, "a1", "x" * 10_000),
+        _ask(sdk, "t1"),
+        _calls_hook("PreToolUse", "t1"),
+        _answer(sdk, "t1", "x" * 10_000),
+        # A result for a tool no message asked for.
+        _answer(sdk, "stray", "x" * 10_000),
+        _turn_result(sdk),
+        look,
+        # The new session's first tool starts before its init is read.
+        _calls_hook("PreToolUse", "n1", session_id=fresh.data["session_id"]),
+        _calls_hook("PreToolUse", "old", session_id=SDK_SESSION),
+        fresh,
+    )
+    tools, waiting, started = seen["state"]
+    assert (tools, waiting) == ({}, {})
+    assert started == {"a1"}, "a sub-agent that starts later needs it"
+    live = seen["run"]
+    assert live._agent_started == {}
+    assert live._sent_tools == set()
+
+
+def test_a_new_session_keeps_only_its_own_early_callbacks(
+    play: Any,
+) -> None:
+    sdk, run = play
+    fresh = _messages(sdk)[0]
+    fresh.data["session_id"] = "11111111-2222-4333-8444-555555555555"
+    queue = run(
+        _calls_hook("PreToolUse", "n1", session_id=fresh.data["session_id"]),
+        fresh,
+        _ask(sdk, "n1"),
+        _answer(sdk, "n1", "bad", is_error=True),
+        _turn_result(sdk),
+    )
+    (tool,) = _tools(queue)
+    assert tool["session_id"] == fresh.data["session_id"]
+    assert tool["error"]["error_class"] == "AgentSdkToolError", "its PreToolUse is remembered"
+
+
+@pytest.mark.parametrize(
+    ("name", "hint", "server", "tool"),
+    [
+        ("mcp__a__b__run", {"name": "a", "source": "user"}, "a", "b__run"),
+        ("mcp__plugin_p_s__go", {"name": "plugin:p:s"}, "plugin:p:s", "go"),
+        ("mcp__a__b__run", None, "a__b", "run"),
+        ("mcp__git_hub__issue", None, "git.hub", "issue"),
+        ("mcp__unknown__x__y", None, "unknown", "x__y"),
+        ("mcp__a__b__run", {"name": "a" * 257}, "a__b", "run"),
+    ],
+)
+def test_an_mcp_call_names_its_server(
+    play: Any,
+    isolated_home: Any,
+    name: str,
+    hint: dict[str, Any] | None,
+    server: str,
+    tool: str,
+) -> None:
+    sdk, run = play
+    init = _messages(sdk)[0]
+    init.data["session_id"] = "11111111-2222-4333-8444-555555555555"
+    init.data["mcp_servers"] = [{"name": n} for n in ("a", "a__b", "git.hub")]
+    extra = {"mcp_server": hint} if hint else {}
+    queue = run(
+        init,
+        _ask(sdk, "t1", name, q=1),
+        _calls_hook("PreToolUse", "t1", name, **extra),
+        _calls_hook("PostToolUseFailure", "t1", name, error="boom", duration_ms=3, **extra),
+        _answer(sdk, "t1", "boom", is_error=True),
+        _turn_result(sdk),
+        options=sdk.ClaudeAgentOptions(
+            mcp_servers={
+                "a": {"type": "sse", "url": "http://127.0.0.1:1/a"},
+                "a__b": {"command": "ab"},
+                "git.hub": {"type": "http", "url": "http://127.0.0.1:1/g"},
+            }
+        ),
+    )
+    (event,) = _tools(queue)
+    assert event["event_type"] == "mcp_tool_call"
+    assert (event["server_name"], event["tool_name"]) == (server, tool)
+    transports = {"a": "sse", "a__b": "stdio", "git.hub": "http"}
+    assert event["transport"] == transports.get(server)
+    assert event.get("mcp_server") == (hint if server == (hint or {}).get("name") else None)
+    assert event["duration_ms"] == 3
+    assert event["tool_use_id"] == "t1"
+    assert event["error"]["message"] == "boom"
+    assert event["content"]["tool_input"] == {"q": 1}
+    assert event["content"]["tool_output"] == "boom"
+
+
+def test_a_signals_strings_fit_the_servers_bound(play: Any) -> None:
+    sdk, run = play
+    long = "mcp__srv__" + "é" * 300
+    queue = run(_denied_message(sdk, "t" * 300, long, reason="r" * 299 + "é"))
+    (signal,) = _signals(queue)
+    data = signal["signal_data"]
+    assert data["mcp_server"] == "srv"
+    assert data["tool_name"] == "mcp__srv__" + "é" * 123
+    assert all(len(v.encode()) <= 256 for v in data.values())
+
+
+# -- options ---------------------------------------------------------------
+
+
+async def _callers_hook(input_data: Any, tool_use_id: Any, context: Any) -> dict[str, Any]:
+    return {}
+
+
+@pytest.mark.parametrize("client", [False, True])
+@pytest.mark.parametrize(
+    ("cap", "transport", "registered", "sent_cap"),
+    [
+        (None, None, True, 256 * 1024 * 1024),
+        (5_000_000, None, False, 5_000_000),
+        (None, object(), False, None),
+    ],
+)
+def test_result_callbacks_come_only_with_a_line_cap_that_fits_them(
+    patched: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    client: bool,
+    cap: int | None,
+    transport: Any,
+    registered: bool,
+    sent_cap: int | None,
+) -> None:
+    sdk, seen = patched
+    session, _ = _session()
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    seen["messages"] = _messages(sdk)
+    matcher = sdk.HookMatcher(matcher="Bash", hooks=[_callers_hook])
+    options = sdk.ClaudeAgentOptions(max_buffer_size=cap, hooks={"PostToolUse": [matcher]})
+    if client:
+        observed = sdk.ClaudeSDKClient(options=options, transport=transport).options
+    else:
+
+        async def go() -> None:
+            _ = [m async for m in sdk.query(prompt="hi", options=options, transport=transport)]
+
+        asyncio.run(go())
+        observed = seen["options"]
+    assert observed.max_buffer_size == sent_cap
+    assert observed.hooks["PostToolUse"][0] is matcher, "the caller's hook stays, and first"
+    assert len(observed.hooks["PostToolUse"]) == (2 if registered else 1)
+    assert ("PostToolUseFailure" in observed.hooks) is registered
+    assert len(observed.hooks["PreToolUse"]) == 1
+    assert options.max_buffer_size == cap, "the caller's options are not changed"
+    assert options.hooks == {"PostToolUse": [matcher]}
+
+
+def test_a_callback_that_fails_answers_nothing(play: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk, run = play
+
+    def broken(self: Any, *args: Any) -> Any:
+        raise RuntimeError("no state")
+
+    monkeypatch.setattr(sdk_mod.SdkRun, "_hook_tool", broken)
+    # _calls_hook asserts the post callbacks' ``{}``.
+    run(
+        _calls_hook("PreToolUse", "t1"),
+        _calls_hook("PostToolUse", "t1"),
+        _calls_hook("PostToolUseFailure", "t1"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("env", "transport", "expected"),
+    [
+        ({}, None, "sdk-py"),
+        ({"CLAUDE_CODE_ENTRYPOINT": "my-app"}, None, "my-app"),
+        ({"CLAUDE_CODE_ENTRYPOINT": "x" * 64}, None, "x" * 64),
+        ({"CLAUDE_CODE_ENTRYPOINT": "x" * 65}, None, None),
+        ({"CLAUDE_CODE_ENTRYPOINT": "a\nb"}, None, None),
+        ({"CLAUDE_CODE_ENTRYPOINT": ""}, None, None),
+        ({}, object(), None),
+    ],
+)
+def test_the_entrypoint_is_the_one_the_sdk_gives_the_cli(
+    patched: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, str],
+    transport: Any,
+    expected: str | None,
+) -> None:
+    sdk, seen = patched
+    # An application started from inside Claude Code inherits this one.
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    session, queue = _session()
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    seen["messages"] = _messages(sdk)
+
+    async def go() -> None:
+        options = sdk.ClaudeAgentOptions(env=env)
+        _ = [m async for m in sdk.query(prompt="hi", options=options, transport=transport)]
+
+    asyncio.run(go())
+    assert queue.events[0]["context"].get("entrypoint") == expected
+
+
+@pytest.mark.parametrize("through_receive_messages", [True, False])
+def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
+    patched: Any, monkeypatch: pytest.MonkeyPatch, through_receive_messages: bool
+) -> None:
+    """``receive_response()`` reads the SDK's queue itself when it waits
+    for background agents, and goes through ``receive_messages()``
+    otherwise."""
+    sdk, _ = patched
+    session, queue = _session()
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    turn = _messages(sdk)
+
+    async def fake_receive(self: Any) -> Any:
+        for message in turn:
+            yield message
+
+    async def fake_response(self: Any) -> Any:
+        async for message in (
+            self.receive_messages() if through_receive_messages else (fake_receive(self))
+        ):
+            yield message
+
+    async def fake_disconnect(self: Any) -> None:
+        return None
+
+    sdk_mod.unpatch_claude_agent_sdk()
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_messages", fake_receive)
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_response", fake_response)
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "disconnect", fake_disconnect)
+    sdk_mod.patch_claude_agent_sdk(quiet=True)
+
+    async def go() -> int:
+        client = sdk.ClaudeSDKClient()
+        read = len([m async for m in client.receive_response()])
+        await client.disconnect()
+        return read
+
+    assert asyncio.run(go()) == len(turn)
+    assert [e["event_type"] for e in queue.events] == [
+        "session_start",
+        "post_call",
+        "tool_call",
+        "post_call",
+        "session_end",
+    ]
+    sdk_mod.unpatch_claude_agent_sdk()
+    assert sdk.ClaudeSDKClient.receive_response is fake_response

@@ -158,9 +158,9 @@ func BuildEventExtra(e consumer.EventPayload) ([]byte, error) {
 	if e.DurationMs != nil {
 		extra["duration_ms"] = *e.DurationMs
 	}
-	// Claude Code's tool_use_id, sent by the plugin on tool_call and
-	// mcp_tool_call so an event maps back to the exact tool invocation
-	// in the transcript. Sensor events never carry it.
+	// Claude Code's tool_use_id, sent by the plugin and by the sensor's
+	// Claude Agent SDK interceptor on tool_call and mcp_tool_call so an
+	// event maps back to the exact tool invocation in the transcript.
 	if e.ToolUseID != "" {
 		extra["tool_use_id"] = e.ToolUseID
 	}

@@ -52,7 +52,7 @@ The sensor reaches a framework's LLM calls through the clients it builds:
 | LlamaIndex       | `llama-index-llms-anthropic`, `llama-index-llms-openai` | inherits |
 | CrewAI 1.14+     | `LLM(model=...).call()` via native Anthropic / OpenAI / Gemini (`google.genai`; verified live on 1.15 by `playground/06_crewai.py`) provider classes | inherits |
 | bifrost          | multi-protocol LLM gateway (point the matching SDK at bifrost's `base_url`) | multi-protocol |
-| Claude Agent SDK | `query()` and `ClaudeSDKClient`: each run is its own `claude_agent_sdk` session, reported from the SDK's message stream, that the dashboard can stop and the MCP policy holds (`pip install flightdeck-sensor[claude-agent-sdk]`) | n/a |
+| Claude Agent SDK | `query()` and `ClaudeSDKClient`: each run is its own `claude_agent_sdk` session, reported from the SDK's message stream, that the dashboard can stop and the MCP policy holds (`pip install flightdeck-sensor[claude-agent-sdk]`). Sensors after v0.11.0 also report each tool's result, failure and time, MCP calls under their server, and refused calls as a `permission_denied` signal; tool times are absent when you set `max_buffer_size` or pass a custom transport | n/a |
 
 The per-event `framework` field carries the bare name (`langchain`, `crewai`, etc.). Higher-level framework wins over SDK transport: a LangChain pipeline routing through litellm reports `framework=langchain`.
 

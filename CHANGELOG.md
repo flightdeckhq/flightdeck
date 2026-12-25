@@ -212,6 +212,18 @@ All notable changes to Flightdeck are documented here.
   Node.js, or one older than 22, which the plugin's hooks run on: a line
   with the plan and after the closing line. It connects all the same.
 
+- **Claude Agent SDK runs show what each tool did.** A tool call in a run
+  observed by `flightdeck_sensor.patch()` now carries its result (with
+  `capture_prompts` on), whether it failed, and how long it took, and it
+  counts in the error facets when it failed. A call that was refused is
+  not an error: it adds a "permission denied" line to the run's feed.
+  Calls to an MCP server appear as MCP tool calls under the server's
+  name, so the MCP filters find them; before, they were plain tool calls
+  named `mcp__server__tool`. The run's context says how it was started
+  (`entrypoint`, `sdk-py` by default). To read results the sensor raises
+  the SDK's `max_buffer_size` when you did not set it; with your own
+  value, or a custom transport, tool times are left out.
+
 ### Changed
 
 - The Docker image's health check gives a start 300 seconds before a
@@ -302,6 +314,14 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **Claude Agent SDK runs: four corrections.** A `ClaudeSDKClient` run
+  with the SDK's `wait_for_background_agents` option is reported; it was
+  missing. A model call is dated when it ended, not when the next message
+  arrived, which was after its tools had run. With `capture_prompts` off,
+  a failed run's error no longer carries the model's own words (a
+  refusal's text). The run's MCP servers are listed as objects, like every
+  other client's, so the run drawer's MCP servers panel shows them and the
+  session list works on SQLite.
 - **A coding agent's first event right after a start no longer waits for
   the price list.** The first start after an install or an upgrade
   writes the built-in prices into the database, and on SQLite every

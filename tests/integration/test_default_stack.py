@@ -27,12 +27,13 @@ _CHILD_TIMEOUT_SECS = 120.0
 
 
 class Listener:
-    """Accepts connections on a free loopback port and counts them."""
+    """Accepts connections on a free loopback port and records the port each
+    came from, in the order they were made."""
 
     def __init__(self) -> None:
         self._socket = socket.create_server(("127.0.0.1", 0))
         self.port: int = self._socket.getsockname()[1]
-        self.accepted = 0
+        self.peers: list[int] = []
         self.changed = threading.Condition()
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
@@ -40,12 +41,12 @@ class Listener:
     def _serve(self) -> None:
         while True:
             try:
-                conn, _ = self._socket.accept()
+                conn, peer = self._socket.accept()
             except OSError:
                 return
             conn.close()
             with self.changed:
-                self.accepted += 1
+                self.peers.append(peer[1])
                 self.changed.notify_all()
 
     def close(self) -> None:
@@ -126,8 +127,12 @@ def test_a_default_stack_of_another_checkout_receives_nothing(
     assert "FLIGHTDECK_DEV_PROJECT, FLIGHTDECK_DEV_PORT" in output
     assert "FLIGHTDECK_TEST_BASE_URL" in output
 
-    # The listener does count: this connection is its first.
-    socket.create_connection(("127.0.0.1", listener.port), timeout=5).close()
-    with listener.changed:
-        assert listener.changed.wait_for(lambda: listener.accepted > 0, timeout=5)
-        assert listener.accepted == 1
+    # Connections are accepted in order: once this one is recorded, any the
+    # child made is recorded before it.
+    with socket.create_connection(("127.0.0.1", listener.port), timeout=5) as own:
+        own_port = own.getsockname()[1]
+        with listener.changed:
+            assert listener.changed.wait_for(
+                lambda: own_port in listener.peers, timeout=5
+            )
+            assert listener.peers == [own_port]

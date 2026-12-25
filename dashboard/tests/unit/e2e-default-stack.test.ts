@@ -6,8 +6,9 @@
  * before anything is sent: the stack there may be the Flightdeck
  * someone works with.
  */
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { connect, createServer, type Server } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,11 +32,12 @@ afterEach(() => {
 
 describe("a default stack this checkout did not start", () => {
   let server: Server;
-  let connections = 0;
+  // The port each connection came from, in the order they were made.
+  let peers: (number | undefined)[] = [];
   beforeEach(async () => {
-    connections = 0;
+    peers = [];
     server = createServer((socket) => {
-      connections += 1;
+      peers.push(socket.remotePort);
       socket.destroy();
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -52,7 +54,14 @@ describe("a default stack this checkout did not start", () => {
     await expect(globalSetup(config)).rejects.toThrow(
       `http://localhost:${port}, was not started from this checkout`,
     );
-    expect(connections).toBe(0);
+    // Connections are accepted in order: once this one is recorded, any
+    // made before the refusal is recorded before it.
+    const own = connect(port, "127.0.0.1");
+    await once(own, "connect");
+    const ownPort = own.localPort;
+    await vi.waitFor(() => expect(peers).toContain(ownPort));
+    own.destroy();
+    expect(peers).toEqual([ownPort]);
   });
 
   it("leaves the specs no address and no container to fall back to", async () => {

@@ -11497,9 +11497,11 @@ state metadata. Always included regardless of `capture_prompts`.
 Required fields on every policy event:
 
 - `policy_id` — UUID of the policy row, `"local"` for sensor-side
-  init(limit=...) thresholds, or `"server"` when a warn / degrade
-  directive arrives for a policy the sensor never fetched (one created
-  after the session started).
+  init(limit=...) thresholds and for the block that
+  `init(mcp_block_on_uncertainty=True)` makes when no MCP policy could
+  be fetched, or `"server"` when a warn / degrade directive arrives for
+  a policy the sensor never fetched (one created after the session
+  started).
 - `scope` — `"org"` / `"flavor:<v>"` / `"session:<v>"` /
   `"global"` / `"local_failsafe"` / `"fail_open"` / `"server"` (the
   same unfetched-policy case as `policy_id="server"`).
@@ -12382,9 +12384,15 @@ lifetime. A `policy_update` directive received in a response envelope
 refreshes the cache in place; the new policy applies at the next
 `session_start` (in-flight sessions keep the policy that was active at
 their start). Fail-open: if the control plane is unreachable AND
-`FLIGHTDECK_UNAVAILABLE_POLICY=continue` AND `block_on_uncertainty`
-is not in force on a relevant flavor, the agent proceeds with no
-enforcement.
+`FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with no
+MCP enforcement, unless it was started with
+`init(mcp_block_on_uncertainty=True)`. A flavor's `block_on_uncertainty`
+cannot apply there, because it is part of the policy that was not
+fetched. With the init argument every MCP server is blocked until a
+policy is fetched, and each block is a `policy_mcp_block` event with
+`policy_id="local"`, `scope="local_failsafe"` and
+`decision_path="mode_default"`, which lands when ingestion can be
+reached (the API can be down on its own in the split deployment).
 
 **Plugin (Claude Code).** The `SessionStart` hook fetches the policy
 applicable to the active flavor. Cached on disk at
@@ -12626,7 +12634,8 @@ entries.
 
 - **`policy_mcp_warn`** — emitted when an evaluation resolves to
   `warn`. Payload: `server_url`, `server_name`, `fingerprint`,
-  `tool_name`, `policy_id`, `scope` (`global` or `flavor:<value>`),
+  `tool_name`, `policy_id`, `scope` (`global`, `flavor:<value>`, or
+  `local_failsafe` on a block made without a fetched policy),
   `decision_path` (one of `flavor_entry`, `global_entry`,
   `mode_default`).
 - **`policy_mcp_block`** — emitted when an evaluation resolves to
@@ -15310,7 +15319,11 @@ on any box.
 `playground/_helpers.py` carries the shared bootstrap (`init_sensor`,
 `require_env`, `wait_for_dev_stack`, `mcp_server_params`,
 `fetch_events_for_session`, `assert_event_landed`) so each demo stays
-focused on what it's demonstrating. Scripts assert payload shape
+focused on what it's demonstrating. It is also the only place that
+reads the server's address and token (`FLIGHTDECK_SERVER`,
+`FLIGHTDECK_API_URL`, `FLIGHTDECK_TOKEN`): a script takes `API_URL`,
+`INGESTION_URL` and `API_TOKEN` from it, so a run pointed at one stack
+never writes to another. Scripts assert payload shape
 inline using `print_result` + `raise AssertionError`; `run_all.py`
 exits 0 only when every script returned 0 (PASS) or 2 (SKIP).
 

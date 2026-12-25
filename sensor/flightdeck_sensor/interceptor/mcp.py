@@ -637,6 +637,11 @@ def _build_mcp_policy_reason(decision: Any, server_name: str) -> str:
     if path == "global_entry":
         return f"Server {label} {verb} by global entry, enforcement={decision.decision}"
     # mode_default
+    if decision.scope == "local_failsafe":
+        return (
+            f"Server {label} {verb} by init(mcp_block_on_uncertainty=True); "
+            f"no MCP policy could be fetched"
+        )
     if decision.decision == "block" and decision.block_on_uncertainty:
         return (
             f"Server {label} {verb} by allow-list mode default; "

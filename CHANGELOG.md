@@ -281,6 +281,13 @@ All notable changes to Flightdeck are documented here.
   1.113's streams have `close()` and a `with` block, and the chat stream
   has had `aclose()` in every release; a call left that way was reported
   only at the application's next model call, or when its session ended.
+- **A block by `init(mcp_block_on_uncertainty=True)` reaches the
+  server.** When no MCP policy could be fetched the sensor blocked the
+  call as asked, but its `policy_mcp_block` event carried an empty
+  `policy_id`, so ingestion refused it with a 400 and the block showed
+  nowhere. It now carries `policy_id="local"`, as the sensor's own token
+  limit does, and a reason that names the init argument instead of an
+  allow list.
 - **A copy of a litellm stream reports the request it sends.** A Gemini
   stream sends its request when it is first read, so a `copy.copy` of an
   unread one sends a second, which no event reported and no policy

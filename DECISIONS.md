@@ -1516,6 +1516,7 @@ priority rate is not carried: one that vanished was an upstream error.
 hand, as D210 did for six. The file is not in the release archives and an
 operator's own file replaces it, so most installs would lose the prices, and
 every refresh would need the step remembered.
+
 ## D-M19a -- A plugin gate is one command for two shells, and lets the call through when it fails
 
 **Date:** 2026-12-25

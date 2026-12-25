@@ -52,8 +52,15 @@ binary=~/.local/share/claude/versions/<version>
      milliseconds from the hook's start. The plugin waits for the transcript
      in these two hooks, and its waits rest on these numbers.
 
-   The raw recording is only ever in a temporary directory, which the
-   recorder deletes after each scenario. Machine paths are replaced. When a
+   The raw recording is in two temporary places. The hook payloads and
+   timings are in the recorder's own directory, which it deletes after each
+   scenario. The transcripts, most of a session's text, are in the sandbox's
+   configuration directory, which `claude-sandbox.sh` deletes when the whole
+   run ends. If a process of the sandbox is still running 30 seconds later,
+   the script leaves its scratch directory in place and prints the path:
+   delete it yourself.
+
+   Machine paths are replaced. When a
    user name, host name, email address, home path or API key is still in the
    recording, it names them and writes nothing.
    `env FD_RECORD_ONLY="<scenario>"` runs one scenario and prints the
@@ -182,6 +189,10 @@ What stays as it was:
     leads it, `^[1-5]\d\d\b`
   - the record of a `/compact` command:
     `^<command-name>\/compact<\/command-name>`
+
+  The usage limit's start allows three words before "limit", where the plugin
+  allows any number, so that no longer run of prose stays. A message with
+  more words there loses its start, and its replay gives another error type.
 
 When the plugin starts to read another field, or to match another text, add
 it to `contract.mjs` and to this list. The recordings of older versions do not

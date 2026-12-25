@@ -10,8 +10,8 @@
 // permission and one that runs, an MCP tool call, a sub-agent, and a slash
 // command. 2.1.358 adds eleven, whose payloads and transcripts are pinned
 // too. A recording holds structure and usage: but for the texts
-// tools/hook-recorder/contract.mjs lists, a placeholder of the same length
-// stands where each text was.
+// tools/hook-recorder/contract.mjs lists, a placeholder that states its
+// length stands where each text was.
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";

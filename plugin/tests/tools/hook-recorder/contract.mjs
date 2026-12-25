@@ -95,6 +95,8 @@ export const MARKERS = [
   // stop_failure.mjs: the failures Claude Code only names in its message,
   // and the HTTP status that leads the details of any other.
   { pattern: /^prompt is too long/i },
+  // The plugin allows any number of words before "limit"; three here, on
+  // purpose, so that no longer run of prose stays.
   { pattern: /^you've hit your (?:[a-z]+ ){0,3}?limit/i },
   { pattern: /^api error: usage credits required/i },
   { pattern: /^[1-5]\d\d\b/, kind: "error" },

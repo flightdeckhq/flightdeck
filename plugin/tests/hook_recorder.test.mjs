@@ -76,7 +76,7 @@ describe("what a recorded transcript keeps", () => {
     assert.deepEqual(reducedRecord(record), read);
   });
 
-  it("puts a placeholder of the same length where a text was, one word too", () => {
+  it("puts a placeholder with the text's length where a text was, one word too", () => {
     const { message } = reducedRecord({
       type: "assistant",
       uuid: "1",

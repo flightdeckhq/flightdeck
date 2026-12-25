@@ -16352,9 +16352,13 @@ other. Where a text was, a placeholder says what it was and how long
 (`[model text: 33 characters]`). Only three kinds of text stay: the prompts
 the recorder sends, the exact texts a test asserts on, and the starts the
 plugin knows a text by, such as `[Request interrupted`. The recorder writes
-only this form; the raw recording stays in a temporary directory that it
-deletes. `plugin/tests/hook_recorder.test.mjs` fails on a committed recording
-that holds anything else. `plugin/tests/tools/README.md` lists the fields and
+only this form. The raw hook payloads are in a temporary directory of its own,
+which it deletes after each scenario. The raw transcripts, most of a session's
+text, are in the configuration directory of the sandbox Claude Code runs in.
+`claude-sandbox.sh` deletes that when the whole run ends; if a process of the
+sandbox is still running 30 seconds later, it leaves the directory in place
+and prints its path. `plugin/tests/hook_recorder.test.mjs` fails on a committed
+recording that holds anything else. `plugin/tests/tools/README.md` lists the fields and
 has the steps. The rest of this section is about the other two trees.
 
 Each scenario has one `manifest.json` that lists its files. For a coding

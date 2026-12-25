@@ -12,8 +12,8 @@
 // changes, never in CI, and only through claude-sandbox.sh (it refuses
 // otherwise); README.md in tests/tools has the command.
 //
-// Nothing else of a session is written anywhere: its text never reaches the
-// repository.
+// Nothing else of a session is written to the repository. README.md says
+// where the raw recording is during a run, and what deletes it.
 //
 // FD_RECORD_PYTHON names a Python with the `mcp` package for the MCP
 // scenario, by absolute path (default: python3). FD_RECORD_ONLY, a scenario
@@ -298,7 +298,9 @@ async function watchersDone(recordFile) {
 
 /** Runs one scenario; adds its reduced files to ``files`` (path to text). */
 async function recordScenario(scenario, files) {
-  // The only place the raw records are; it goes at the end.
+  // The raw hook payloads and timings; deleted below. The raw transcripts are
+  // in the sandbox's CLAUDE_CONFIG_DIR, which claude-sandbox.sh deletes when
+  // the whole run ends, or names when it has to leave it.
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "fd-record-")));
   try {
     const project = join(scratch, "project");

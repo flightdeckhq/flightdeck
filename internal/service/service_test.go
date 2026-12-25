@@ -112,6 +112,42 @@ func TestInstall_BakesTheServerFlagsAndTheirVariables(t *testing.T) {
 	}
 }
 
+// The setting that keeps OpenTelemetry content out reaches the service as
+// a flag from the flag or from the shell's variable, and nothing is
+// written when the flag or the default leaves content on.
+func TestInstall_CarriesOTLPContentOff(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  string
+		off  bool
+	}{
+		{"nothing", nil, "", false},
+		{"the flag", []string{"--otlp-content", "off"}, "", true},
+		{"the variable", nil, "off", true},
+		{"the flag over the variable", []string{"--otlp-content", "declared"}, "off", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newTestEnv(t, "linux")
+			te.env = map[string]string{"FLIGHTDECK_OTLP_CONTENT": tc.env}
+			port, data := freePort(t), te.dataDir("d")
+			if code := te.main(append([]string{"install", "--port", port, "--data-dir", data}, tc.args...)...); code != ExitOK {
+				t.Fatalf("install exited %d:\n%s", code, te.output())
+			}
+			want := []string{te.binary, "--port", port, "--data-dir", data}
+			if tc.off {
+				want = append(want, "--otlp-content", "off")
+			}
+			if got := unitArgv(t, te, systemdOf(te)); !reflect.DeepEqual(got, want) {
+				t.Errorf("the unit runs %q, want %q", got, want)
+			}
+			if code := te.main("status"); code != ExitOK || strings.Contains(te.stdout.String(), "--otlp-content off") != tc.off {
+				t.Errorf("status exited %d and should show the setting: %v\n%s", code, tc.off, te.output())
+			}
+		})
+	}
+}
+
 func TestInstall_ARelativeDataDirIsMadeAbsolute(t *testing.T) {
 	te := newTestEnv(t, "linux")
 	t.Chdir(te.rt.Home)
@@ -223,6 +259,8 @@ func TestInstall_RefusesWhatItWillNotBake(t *testing.T) {
 		{"--domain", []string{"--domain", "fd.example.com"}, nil, "443"},
 		{"FLIGHTDECK_NATS_URL", nil, map[string]string{"FLIGHTDECK_NATS_URL": "nats://tok@h:4222"}, "embedded bus"},
 		{"a control character", []string{"--data-dir", "/tmp/a\nb"}, nil, "control character"},
+		{"a typo in --otlp-content", []string{"--otlp-content", "of"}, nil, "declared"},
+		{"a typo in FLIGHTDECK_OTLP_CONTENT", nil, map[string]string{"FLIGHTDECK_OTLP_CONTENT": "Off"}, "declared"},
 		{"an unknown flag", []string{"--bogus"}, nil, "flag provided but not defined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -501,8 +539,10 @@ func TestInstall_OnAHomebrewInstall(t *testing.T) {
 	if code := te.main("install", "--port", freePort(t), "--data-dir", data); code != ExitUnsupported {
 		t.Fatalf("install on Homebrew exited %d:\n%s", code, te.output())
 	}
-	if !strings.Contains(te.stderr.String(), "brew services start flightdeck") || !strings.Contains(te.stderr.String(), "--no-brew") {
-		t.Errorf("the advice lacks brew services or --no-brew:\n%s", te.output())
+	for _, want := range []string{"brew services start flightdeck", "--no-brew", "--otlp-content off"} {
+		if !strings.Contains(te.stderr.String(), want) {
+			t.Errorf("the advice lacks %q:\n%s", want, te.output())
+		}
 	}
 	assertNothingWritten(t, te)
 
@@ -516,11 +556,15 @@ func TestInstall_OnAHomebrewInstall(t *testing.T) {
 	assertNothingWritten(t, te)
 
 	te.sys.brewActive = false
-	if code := te.main("install", "--no-brew", "--port", freePort(t), "--data-dir", data); code != ExitOK {
+	if code := te.main("install", "--no-brew", "--port", freePort(t), "--data-dir", data, "--otlp-content", "off"); code != ExitOK {
 		t.Fatalf("install --no-brew exited %d:\n%s", code, te.output())
 	}
-	if got := unitArgv(t, te, systemdOf(te))[0]; got != filepath.Join(opt, "bin", "flightdeck") {
+	argv := unitArgv(t, te, systemdOf(te))
+	if got := argv[0]; got != filepath.Join(opt, "bin", "flightdeck") {
 		t.Errorf("the unit runs %s, want Homebrew's opt path %s", got, filepath.Join(opt, "bin", "flightdeck"))
+	}
+	if c, err := configOf(argv); err != nil || !c.OTLPContentOff {
+		t.Errorf("the unit does not carry --otlp-content off: %q (%v)", argv, err)
 	}
 }
 

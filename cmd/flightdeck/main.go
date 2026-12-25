@@ -899,6 +899,9 @@ func setServiceEnv(opts cli.Options, databaseURL string, dev bool, secrets *data
 		// the URL of either backend.
 		"FLIGHTDECK_POSTGRES_URL": databaseURL,
 		"FLIGHTDECK_JWT_SECRET":   secrets.JWTSecret,
+		// Set whatever it is, so a variable the flag overrode does not
+		// reach the services.
+		cli.OTLPContentEnv: opts.OTLPContent,
 	}
 	if opts.NatsURL != "" {
 		set["FLIGHTDECK_NATS_URL"] = opts.NatsURL

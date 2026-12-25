@@ -1696,6 +1696,60 @@ becomes dozens of rows); never sending an end (every session, `opencode run`
 included, stays lost until the reaper closes it); working out why the plugin
 is closed, to keep sessions open over a reload (OpenCode's shutdown event
 reaches the wrong instance or comes too late).
+## D-M30.1 -- A connector may write files of its own, edit the agent's settings, and compare a version when nothing else tells
+
+**Date:** 2026-12-25
+**Decision:** extends D275 and D279. A connector whose agent has no command
+that installs an integration writes files: its own in the data dir's
+`agents` folder, and the agent's settings, keeping comments and every
+other key. What it replaces is saved and restored. It compares a version
+only when no help text shows the need and the agent's documentation names
+the version. Its status and its removal read files and work after the agent
+was uninstalled.
+**Why:** only Claude Code has a command that installs an integration. A
+connector that could not remove without its agent would leave a saved token
+in the settings of a program that is gone.
+**Rejected alternative:** printing instructions for the user to follow; a
+minimum version for every agent (D279's reasons); removing through the
+agent's own command only (`flightdeck uninstall` would stop at an agent
+that is gone).
+
+## D-M30.2 -- What `flightdeck connect` saved decides; a variable can only make a run report or enforce less
+
+**Date:** 2026-12-25
+**Decision:** hooks and plugins of the coding agents other than Claude Code
+take the server, the token, the user, the host, capture and stops from one
+file per agent in the built-in data dir. Connect reads the environment
+once. During a run a variable can turn content or stops off, nothing else.
+**Why:** `FLIGHTDECK_SERVER` and `FLIGHTDECK_CAPTURE_PROMPTS=true` are
+exported for the Python sensor. Followed by a hook, they would send a
+developer's own chats to the company's server, or content that was turned
+off. An agent's own telemetry cannot follow a variable, so half a run would
+go elsewhere.
+**Rejected alternative:** the Claude Code plugin's rule, where variables win
+(it predates connect and has no other place for some settings); the data
+dir from `FLIGHTDECK_DATA_DIR` (the server, the shell and the desktop that
+starts the agent often differ).
+
+## D-M30.4b -- A coding agent is read from its own record, and Flightdeck's hooks add structure and control
+
+**Date:** 2026-12-25
+**Decision:** numbers and content come from what the agent itself writes:
+its OpenTelemetry logs (Codex, Gemini CLI), its session log (Copilot), its
+hooks' payloads (Cursor), or a plugin in its process (OpenCode). Each fact
+has one source. Hooks of agents other than Claude Code are a subcommand of
+the binary, `flightdeck agent-hook`, which always exits 0 behind a command
+string that turns any failure into "no decision". Supersedes D179: the
+order is Codex, OpenCode, Gemini CLI, Copilot, Cursor, and Cursor needs no
+Admin API for tokens.
+**Why:** telemetry needs no approval and no code in the agent. The binary
+is on every machine that ran connect; Node is not.
+**Rejected alternative:** hook packages on the JavaScript core for every
+agent (needs Node; a second copy of what telemetry says); one event from
+two sources, merged on the server (counted twice whenever the merge
+misses); a plain command string (the previous release answers it with exit
+2, on which Codex blocked every prompt and repeated model calls without
+end).
 ## D-M30.8 -- An uncompressed OTLP body may be 16 MiB, and two large ones are read at a time
 
 **Date:** 2026-12-25

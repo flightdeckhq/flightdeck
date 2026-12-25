@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The Node.js check of a connect. The stand-in claude answers for Claude
@@ -44,11 +43,11 @@ func (n *fakeNode) connector() *ClaudeCode {
 			}
 			return testNodePath, nil
 		},
-		func(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, []byte, error) {
+		func(ctx context.Context, call Call, path string, args ...string) ([]byte, []byte, error) {
 			if path != testNodePath {
-				return Exec(ctx, timeout, stdin, path, args...)
+				return Exec(ctx, call, path, args...)
 			}
-			n.asked = append(n.asked, fmt.Sprintf("%s %s", timeout, strings.Join(args, " ")))
+			n.asked = append(n.asked, fmt.Sprintf("%s %s", call.Timeout, strings.Join(args, " ")))
 			return []byte(n.stdout), nil, n.err
 		})
 }

@@ -19,6 +19,7 @@
 #   disabled      ... and turned off
 #   server        the saved server option
 #   token         the saved token (Claude Code keeps it in its credential store)
+#   enforcement   the saved enforcement option, true or false
 # Every call appends "argv: <arguments>" to $FAKE_CLAUDE_STATE/calls.log,
 # and a call that reads stdin appends "stdin: <what it read>".
 #
@@ -266,11 +267,14 @@ JSON
     set --
     [ -z "$server" ] || set -- "$@" server
     [ ! -e "$state/token" ] || set -- "$@" token
+    enforcement=false
+    [ ! -e "$state/enforcement" ] || { enforcement="$(cat "$state/enforcement")"; set -- "$@" enforcement; }
     configured="$(json_list "$@")"
     set --
     [ -n "$server" ] || set -- "$@" server
     [ -e "$state/token" ] || set -- "$@" token
-    unconfigured="$(json_list "$@" enforcement)"
+    [ -e "$state/enforcement" ] || set -- "$@" enforcement
+    unconfigured="$(json_list "$@")"
     cat <<JSON
 {
   "pluginId": "$plugin",
@@ -293,7 +297,7 @@ JSON
   "inputs": {
     "server": "$server",
     "token": "",
-    "enforcement": "false"
+    "enforcement": "$enforcement"
   },
   "choices": {
     "enforcement": [
@@ -328,16 +332,22 @@ JSON
       printf '%s' "$token" >"$state/token"
       set -- "$@" token
     fi
+    enforcement="$(printf '%s' "$body" | json_value enforcement)"
+    if [ -n "$enforcement" ]; then
+      printf '%s' "$enforcement" >"$state/enforcement"
+      set -- "$@" enforcement
+    fi
     saved="$(json_list "$@")"
     set --
     [ -s "$state/server" ] || set -- "$@" server
     [ -e "$state/token" ] || set -- "$@" token
+    [ -e "$state/enforcement" ] || set -- "$@" enforcement
     printf '{\n  "pluginId": "%s",\n  "displayName": "flightdeck",\n  "saved": %s,\n  "unconfigured": %s\n}\n' \
-      "$plugin" "$saved" "$(json_list "$@" enforcement)"
+      "$plugin" "$saved" "$(json_list "$@")"
     ;;
   uninstall)
     [ -e "$state/installed" ] || fail "Plugin \"$plugin\" not found in installed plugins" not_installed
-    rm -f "$state/installed" "$state/disabled" "$state/server" "$state/token"
+    rm -f "$state/installed" "$state/disabled" "$state/server" "$state/token" "$state/enforcement"
     printf '{"command":"uninstall","outcome":"ok","plugin":"%s","pluginId":"%s","scope":"user","keptData":false,"message":"Successfully uninstalled plugin: flightdeck (scope: user)"}\n' \
       "$plugin" "$plugin"
     ;;

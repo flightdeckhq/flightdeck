@@ -24,6 +24,7 @@ import (
 
 	apiapp "github.com/flightdeckhq/flightdeck/api/app"
 	ingestionapp "github.com/flightdeckhq/flightdeck/ingestion/app"
+	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 	"github.com/flightdeckhq/flightdeck/internal/backup"
 	"github.com/flightdeckhq/flightdeck/internal/bootstrap"
 	"github.com/flightdeckhq/flightdeck/internal/cli"
@@ -110,7 +111,24 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// hookAgents are the coding agents whose hooks `flightdeck agent-hook` can
+// handle. No agent has a handler yet; the tests add one of their own.
+var hookAgents []agenthook.Agent
+
 func run(args []string, stdout, stderr *os.File) int {
+	if len(args) > 0 && args[0] == agenthook.Subcommand {
+		// First and apart: a coding agent runs it before every tool call and
+		// reads any other exit status as a refusal.
+		agenthook.Main(args[1:], agenthook.IO{
+			Agents:  hookAgents,
+			Version: version,
+			Getenv:  os.Getenv,
+			Stdin:   os.Stdin,
+			Stdout:  stdout,
+			Exit:    os.Exit,
+		})
+		return 0
+	}
 	if len(args) > 0 && args[0] == cli.ConnectCommand {
 		// Ctrl+C or SIGTERM cancels the command, which ends the agent CLI
 		// it runs: that CLI is in a process group of its own, which the
@@ -119,6 +137,7 @@ func run(args []string, stdout, stderr *os.File) int {
 		defer stop()
 		return connect.Main(ctx, args[1:], connect.IO{
 			Registry: connect.Default(),
+			Version:  version,
 			Getenv:   os.Getenv,
 			Stdin:    os.Stdin,
 			Stdout:   stdout,

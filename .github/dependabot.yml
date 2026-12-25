@@ -130,6 +130,14 @@ updates:
     ignore:
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+      # simple-icons 16.39.0 replaces Docker's whale with the logo Docker
+      # introduced in November 2026. The dashboard shows the mark beside
+      # hostnames in a colour of its own, so taking the new logo is a
+      # design decision (shape and colour together), not a routine
+      # update. package.json holds the package at ~16.36.0 until then;
+      # remove this entry with that change.
+      - dependency-name: simple-icons
+        versions: [">=16.39.0"]
     commit-message:
       prefix: chore
       include: scope
@@ -154,6 +162,14 @@ updates:
     groups:
       uv-minor-patch:
         update-types: [minor, patch]
+    # CrewAI through 1.15.52 holds pydantic below 2.13, so a newer minor
+    # has no resolution in the dev extra and the whole job fails on it.
+    # Patches and security updates still arrive. Drop this once
+    # sensor/uv.lock holds crewai 1.15.53 or later, which admits every
+    # pydantic 2.
+    ignore:
+      - dependency-name: pydantic
+        update-types: [version-update:semver-minor]
     commit-message:
       prefix: chore
       include: scope

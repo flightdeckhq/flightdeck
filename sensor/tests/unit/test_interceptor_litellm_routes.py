@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.metadata
 import inspect
 import json
 import types
@@ -702,7 +703,11 @@ def test_responses_stream_exhausted_without_a_terminal_event_settles_on_the_snap
     ``response.in_progress`` counts as complete (it was read to its end),
     so the snapshot is passed as the whole message. It names no tool
     call and no stop reason, and the tokens stay what the events
-    delivered: none carried usage, so the pre-call estimate stands."""
+    delivered: none carried usage, so the pre-call estimate stands.
+
+    litellm 1.113 raises at that end instead (1.104 stops): the caller gets
+    litellm's error after the same events, and the call is one
+    ``llm_error`` with no ``post_call``."""
     routes = _HttpRoutes(responses_sse=_responses_sse_without_terminal())
     stream = litellm.responses(
         model="gpt-4o-mini",
@@ -712,8 +717,21 @@ def test_responses_stream_exhausted_without_a_terminal_event_settles_on_the_snap
         client=_handler(routes),
         api_key="k",
     )
-    kinds = [event.type for event in stream]
+    kinds: list[str] = []
+    raises = _litellm_release() >= (1, 113)
+    with (
+        pytest.raises(litellm.exceptions.MidStreamFallbackError, match="any terminal event")
+        if raises
+        else contextlib.nullcontext()
+    ):
+        kinds.extend(event.type for event in stream)
     assert kinds == ["response.created", "response.in_progress"]
+    if raises:
+        (error,) = _events_of(capture_session, "llm_error")
+        assert error["error"]["error_type"] == "stream_error"
+        assert _post_calls(capture_session) == []
+        assert _events_of(capture_session, "tool_call") == []
+        return
     (pc,) = _post_calls(capture_session)
     assert pc["streaming"]["final_outcome"] == "completed"
     assert _events_of(capture_session, "tool_call") == []
@@ -992,7 +1010,14 @@ def test_a_call_every_fallback_fails_is_reported_once_as_an_error(
     assert len(_events_of(session, "llm_error")) == 1
 
 
+def _litellm_release() -> tuple[int, ...]:
+    return tuple(int(part) for part in importlib.metadata.version("litellm").split(".")[:2])
+
+
 @pytest.mark.xfail(
+    # Measured on 1.83.0 and 1.104.2, which do, and 1.113.2, which runs the
+    # attempts in the calling thread.
+    _litellm_release() < (1, 113),
     strict=True,
     reason=(
         "stated limitation: with an event loop running in its thread, litellm "

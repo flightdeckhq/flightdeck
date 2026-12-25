@@ -530,7 +530,10 @@ def test_a_router_stream_made_with_no_session_is_litellms_own(
     finally:
         unpatch_litellm_functions(quiet=True)
     assert isinstance(stream, CustomStreamWrapper)
-    assert type(stream).__qualname__.endswith("FallbackStreamWrapper")
+    # The Router's own wrapper: a class of ``litellm.router``, or on 1.113
+    # of ``litellm.router_rust``.
+    assert type(stream).__module__.startswith("litellm.router")
+    assert type(stream) is not CustomStreamWrapper
     assert "".join(c.choices[0].delta.content or "" for c in chunks) == "".join(TEXT)
     del stream
     gc.collect()

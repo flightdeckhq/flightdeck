@@ -578,6 +578,7 @@ flightdeck/
 │   │       │   ├── state.mjs             # The state directory: every on-disk marker and cache, pruning
 │   │       │   └── events.mjs            # Hook-name -> event_type alias table a binding supplies
 │   │       ├── claude_code/              # Claude Code binding
+│   │       │   ├── host.mjs              # Whether another program than Claude Code runs the hook (the plugin then does nothing)
 │   │       │   ├── dispatch.mjs          # Routes one hook event to its emission
 │   │       │   ├── events.mjs            # Claude Code hook -> event_type table (EVENT_MAP)
 │   │       │   ├── session.mjs           # Native + Flightdeck session id, marker clearing, session_start backstop
@@ -600,10 +601,16 @@ flightdeck/
 │   │       ├── mcp_policy.mjs            # MCP policy fetch, per-session policy cache, per-server classification
 │   │       └── remembered_decisions.mjs  # Per-token cache of operator approvals for unknown MCP servers
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
-│   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract (recorded
-│       │                       # Claude Code hooks replayed against the ingestion contract),
+│   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract* (recorded
+│       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
+│       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
+│       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
-│       └── fixtures/           # hook payloads recorded from Claude Code 2.1.306
+│       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
+│       │                       # with their transcripts; 2.1.358 also times the transcript around two hooks
+│       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
+│                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
+│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run)
 │
 ├── playground/                 # Working examples per supported framework
 │   ├── _helpers.py             # init_sensor with required flavor + capture defaults
@@ -1507,7 +1514,8 @@ past the OpenAI SDK's and the sensor's frames, then past any frames a
 proxy around the client adds to forward an attribute lookup or a call
 (`__getattr__`, `__getattribute__`, `__get__`, `__call__` outside those
 two packages), the next frame is one of `LITELLM_SDK_REQUESTS` in
-`interceptor/_litellm_requests.py` (measured on litellm 1.83 and 1.104);
+`interceptor/_litellm_requests.py` (measured on litellm 1.83, 1.104 and
+1.113);
 an SDK or sensor frame met after a forwarding frame means the call is not
 litellm's. So a callback's own frame stops the walk, through a proxy of
 its own or not, and so does a credential provider the SDK calls while it
@@ -1559,7 +1567,7 @@ cannot be told apart; a sync call with `fallbacks` made while an event
 loop is running in its thread (a notebook, a sync call inside async
 code), whose attempts litellm runs in a worker thread it starts without
 copying the context, so the mark does not reach them and every attempt is reported as a call of its own beside the outer call (for a failed primary and one fallback: three `pre_call`s, two `post_call`s and one `llm_error`)
-(pinned by a strict `xfail` test); and every re-issued call when an instrumentation library
+(pinned by a strict `xfail` test; litellm 1.113 runs the attempts in the calling thread, and the call is reported once there); and every re-issued call when an instrumentation library
 replaces a litellm entry point after `flightdeck_sensor.patch()`, which
 puts its own frame where the re-issue check looks. Three more come from
 how litellm's own SDK request is told apart, each reported as an SDK
@@ -1667,6 +1675,11 @@ be had that way, in three tiers by the route litellm takes:
   other SDK call made under the mark, from a litellm callback, guardrail
   or health check, is an ordinary call, metered as one and asked for
   nothing here) when the body the SDK sends does not ask for usage.
+  litellm sends that request through the SDK resource's `create`, or, for
+  the OpenAI route's chat requests on 1.113, through the client's own
+  `post("/chat/completions", ...)`. The interceptor hooks both, and on
+  `post` acts only when litellm's request function calls it itself, so a
+  request sent through `create`, which posts in turn, is taken once.
   That body is litellm's arguments with `extra_body`
   merged over them key by key, as the SDK merges it, so a
   `stream_options` in `extra_body` replaces the argument whole; the ask
@@ -1777,9 +1790,11 @@ call. Each of these classes has a protocol of its own, and the stream
 the caller gets is an instance of the class litellm returned, with its
 protocol: `CustomStreamWrapper` and `TextCompletionStreamWrapper`
 iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
-and `ResponsesAPIStreamingIterator` only with `async for`. None is a
-context manager or has `close()`, so the guard is used as a plain
-iterator; a loop left early is reported once the stream is collected, or
+and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
+`CustomStreamWrapper` is a context manager, sync and async, with
+`close()`, and the sync Responses stream has `close()`; on 1.83 and 1.104
+neither is so. Closing is litellm's own and does not report the call: a
+stream left early, closed or not, is reported once it is collected, or
 when its session ends. litellm's `text_completion` stream sends its
 request at its first read, while the sensor polices it and emits its
 `pre_call` at the call, so a `text_completion` stream never read reports
@@ -1806,7 +1821,8 @@ the provider's response headers.
 `patch()` (`Provider.GOOGLE_GENAI`) patches google-genai 1.64 and later
 once `google.genai.models` is imported (which `import google.genai`
 does). CI's SDK-floors lane runs the unit suite against 1.64.0, the
-framework and Google ADK lanes against the release they resolve (2.34).
+SDK-majors, framework and Google ADK lanes against the 3.x release they
+resolve (3.9).
 
 **Interception points.** Every Gemini call the SDK makes goes through
 `google.genai.models.Models` (`client.models`) or `AsyncModels`
@@ -1959,7 +1975,7 @@ turn, a list of strings into one turn of several parts, a Python
 function into a function declaration, a PIL image into inline data,
 bytes into URL-safe base64. Its spelling is the REST API's names for most
 fields and its own for some, and depends on its release and the
-platform: google-genai 2.x sends `inlineData` with `mime_type` inside it
+platform: google-genai 2.x and 3.x send `inlineData` with `mime_type` inside it
 and a function's declaration as `parameters_json_schema`; 1.64 sends
 `mimeType` and a `parameters` schema (`"type": "STRING"`) on the Gemini
 API, `inline_data` and `mime_type` on Vertex AI. So the sensor reads
@@ -1984,7 +2000,7 @@ pieces:
   `system` is text or a list (see `event_content`), so the Content
   around the parts is not stored, and with it its `role`: `user` when
   the SDK builds the Content from text or parts, the caller's own (a
-  `model` role included, which google-genai 1.64 and 2.x send as given)
+  `model` role included, which google-genai 1.64, 2.x and 3.x send as given)
   when the caller passes a Content.
 - `tools`: the body's `tools` (`functionDeclarations`, `googleSearch`,
   `codeExecution`, ...).
@@ -2167,7 +2183,7 @@ wrapping.
 |---|---|
 | LangChain | `ChatAnthropic.invoke` (langchain-anthropic); `ChatOpenAI.invoke` (langchain-openai 0.3+ sends it through `chat.completions.with_raw_response.create`, which is intercepted as a non-streaming chat call); `OpenAIEmbeddings.embed_*` (transitive). `ChatOpenAI.stream` calls `chat.completions.create(stream=True)` and is metered from the stream; with `include_response_headers=True` it goes through the raw view with `stream=True` and parses the response at once, so it is metered from the stream as well. `chat.completions.parse()`, `responses.parse()` and `responses.with_raw_response.create()` / `.parse()` are intercepted when a framework uses them. `ChatGoogleGenerativeAI.invoke` and `.stream` (langchain-google-genai 4.x, through google-genai; verified live on 4.4) |
 | LangGraph | Transitive via LangChain — graphs routing through `ChatAnthropic` / `ChatOpenAI` / `ChatGoogleGenerativeAI`, including tool loops built from a model node and `ToolNode`, and LangChain's `create_agent` (built on LangGraph) |
-| LlamaIndex | `llama-index-llms-anthropic.complete`, `llama-index-llms-openai.complete`. llama-index-llms-anthropic (through 0.12.3) always sends `temperature`, which anthropic 1.x's `Messages.create` rejects, so that pairing fails inside the SDK with or without the sensor |
+| LlamaIndex | `llama-index-llms-anthropic.complete`, `llama-index-llms-openai.complete`. llama-index-llms-anthropic before 0.13.1 fails on current anthropic SDKs with or without the sensor: through 0.12.3 it always sends `temperature`, which `Messages.create` rejects from anthropic 1.x on, and 0.13.0 fails inside its own response parsing on anthropic 2.x. From 0.13.1 it leaves `temperature` out for the models that take none (the Claude 5 generation, Opus 4.7 and 4.8) and still sends it for older ones, whose calls the SDK rejects |
 | CrewAI 1.14+ | `LLM(model=...).call` via the native Anthropic, OpenAI and Gemini (`gemini/...`, `GeminiCompletion`, through google-genai) provider classes. Model strings without a native-provider prefix (e.g. `openrouter/`, `deepseek/`) fall through to litellm |
 | Google ADK 2.13+ | The default `Gemini` model through google-genai's `aio.models.generate_content` / `generate_content_stream`, one call per model turn; `LiteLlm` and `AnthropicLlm` / `Claude` through the litellm and Anthropic patches |
 | litellm | `litellm.completion` / `acompletion`, `text_completion` / `atext_completion` and `responses` / `aresponses`, `stream=True` included (sync and async; chat and text streams metered from the provider's counts: asked for at the OpenAI SDK, or in the provider body on litellm's OpenAI-shaped handlers, and read from what litellm shows or keeps, the estimate only where none of these has them; Responses streams from the terminal event); each call is reported once, by the wrapper of the entry point used, also where litellm serves it through the OpenAI SDK or its own `completion`; `embedding` / `aembedding` |
@@ -2740,8 +2756,8 @@ deduplicated.
 #### Google ADK
 
 `patch()` (`Provider.GOOGLE_ADK`) wraps Google ADK 2.13 and later (CI's
-Google ADK lane runs the wrap's tests on 2.13.0; they also pass on
-2.14.1) once `google.adk.runners` is imported (nothing of ADK is imported before the
+Google ADK lane runs the wrap's tests on 2.16.1; they also pass on
+2.13.0) once `google.adk.runners` is imported (nothing of ADK is imported before the
 application imports it). It patches `Runner.__init__`, so every runner
 built afterwards (`Runner`, `InMemoryRunner`, the runner an `AgentTool`
 builds for each call) gets the sensor's plugin, named
@@ -2795,7 +2811,18 @@ the same plugin callbacks.
   with the run's exception: an agent that transfers (on ADK's node
   runtime it never gets `after_agent`), an agent whose run ends the
   invocation, and the agents still open when the consumer closes the
-  run's stream early or a timeout cancels it.
+  run's stream early or a timeout cancels it. To close
+  a live run ADK cancels its agents, which does not make them errors: they
+  end normally when the consumer stopped reading by its own choice, and in
+  error with `CancelledError` when its task was cancelled, also while it
+  handles an event. A consumer that uses `contextlib.aclosing` closes the
+  stream inside the cancellation, so every cancellation is seen. One that
+  leaves a plain `async for` has its stream closed by the event loop
+  later, in another task, and the sensor goes by the task that last read
+  the stream: a cancelled task is known, but `asyncio.timeout`, or a task
+  group whose own body reads the stream, has taken the cancellation back
+  by then, and a task made per read never had it, so there the agents end
+  normally. `aclosing` avoids that.
 - **Messages.** With capture on, a run's first child takes the run's new
   message (its text) as `incoming_message`, and each child its agent's
   last final response (its text) as `outgoing_message`. With capture off
@@ -3509,6 +3536,37 @@ place of the cut text. Keys, block structure and the metadata outside
 the limit), the event is sent with `has_content=false` and no content.
 Either case writes one warning line to the hook's stderr.
 
+### Other hosts
+
+Other coding agents load plugins in Claude Code's format and set
+`CLAUDE_PLUGIN_ROOT` for their hooks; Grok Build finds this one in Claude
+Code's own list of installed plugins. Each also gives itself away: it sets
+a variable of its own to the same path (`COPILOT_PLUGIN_ROOT`,
+`DROID_PLUGIN_ROOT`, `GROK_PLUGIN_ROOT`, `CURSOR_PLUGIN_ROOT`, or plain
+`PLUGIN_ROOT` for Codex), or it marks its payload (`cursor_version` for
+Cursor, a top-level `hookEventName` for Grok Build). The plugin treats any
+`PLUGIN_ROOT` or `<NAME>_PLUGIN_ROOT` whose value equals
+`CLAUDE_PLUGIN_ROOT` that way, `CLAUDE_` and `FLIGHTDECK_` names excepted,
+so a host it has never heard of is covered too; for such a name it writes
+one line to stderr, since the variable could also be the user's own.
+
+Under another host the plugin does nothing: no event, no decision, no
+file, and no output except `{}`, an empty answer, for Cursor, whose hooks
+can decide an action and which can take silence from one for a failure.
+Those programs' payloads and transcripts are not Claude Code's, so a
+session reported from them would carry the wrong client, identity and
+billing mode. A variable with another value is ignored: it belongs to
+something else, such as an agent whose terminal Claude Code was started
+in. A Claude Code that sets no variable of its own is still reported,
+because losing its sessions silently would be worse than a mislabelled
+one. The one known host that cannot be told apart is VS Code's Local
+harness, which sets no second variable.
+
+`observe_cli.mjs` asks `foreignHost` (`claude_code/host.mjs`) as soon as it
+has parsed stdin, before the configuration is read and before the
+enforcement gate, so nothing else has run. It drops a leading byte-order
+mark from stdin first, which Cursor has been reported to send on Windows.
+
 ### Hook configuration
 
 `plugin/hooks/hooks.json` registers the twenty-four hooks, each running
@@ -3550,6 +3608,27 @@ Claude Code's exit; the hook instead hands its network work to a
 detached worker (see `SessionEnd`). `PreToolUse` matches `^mcp__`, the
 MCP tools the policy gate decides on; no process starts for any other
 tool call. The other tool hooks match every tool.
+
+A hook command is run by `sh`, by Git Bash on Windows, or by PowerShell
+on Windows without Git Bash. The two enforcement gates test an option
+before starting Node, so their command is written to be valid in both
+languages: a POSIX shell runs the first part and exits, PowerShell reads
+that part as a comment. With enforcement off the PowerShell part answers
+`{}`, an empty answer, because another program that runs this plugin's
+hooks on Windows can take silence from a permission hook for a failure.
+Every `PreToolUse` handler sets `onFailure: "continue"`, since on Windows
+without Git Bash a hook that fails would otherwise block the tool call.
+`plugin/tests/hook_commands.test.mjs` runs both commands in every shell
+the machine has, and CI runs it on Windows with all four.
+
+Claude Code shows the user a hook that fails, an asynchronous one
+included. Every hook therefore exits 0 and shows nothing whatever the
+server does, `SessionStart`'s one notice aside
+(`plugin/tests/quiet_hooks.test.mjs` runs every registered handler
+against a refused port, a server that never answers, one that answers
+500, and a state directory that cannot be written). The exception is a
+missing or unusable `node`, where no plugin code runs and the failure
+Claude Code shows is the useful message.
 
 The hooks that only report run with `async: true`: `UserPromptSubmit`,
 `PostToolUse` for every tool but MCP tools (matcher `^(?!mcp__)`),
@@ -4208,8 +4287,9 @@ record's.
 consecutive fetches in a single script invocation crash Node on Windows
 with `STATUS_STACK_BUFFER_OVERRUN` (`0xC0000409`) if `process.exit` fires
 while undici is mid-cleanup; letting `main` return lets the connection
-pool drain. An exception that escapes `main` is logged as one stderr
-line and the hook still exits 0.
+pool drain. An exception or a rejected promise, inside `main` or outside
+it, is logged as one stderr line and the hook still exits 0; a write to a
+stdout or stderr nobody reads any more is ignored.
 
 Sessions carry `flavor=claude-code`, `agent_type=coding`, and
 `client_type=claude_code` (identity); the entrypoint, attended, CI and
@@ -4293,9 +4373,11 @@ every prompt applies the session's control state. Two hooks registered
 for this run only when enforcement is on: `PreToolUse` for every tool
 but MCP tools (the MCP `PreToolUse` hook gates as well) and a second,
 synchronous `UserPromptSubmit`. Their command first checks the option in
-the shell, so with enforcement off Node is never started and the cost is
-a few milliseconds per tool call; with it on, each gated call pays one
-hook process (about 0.2 s).
+the shell, POSIX or PowerShell (see Hook configuration), so with
+enforcement off Node is never started and the cost is that of starting
+the shell: a few milliseconds per tool call for a POSIX shell, more for
+PowerShell. With it on, each gated call pays one hook process (about
+0.2 s).
 
 **Directives.** The ingestion API returns a session's pending directive
 in the response to any of its event POSTs or to `POST /v1/heartbeat`.
@@ -6708,7 +6790,8 @@ own (`json_group_array`, `json_each`, `json_set`, string functions).
   `IMMEDIATE`, taking the write lock at `BEGIN` so a read-then-write
   transaction cannot fail with `SQLITE_BUSY` halfway. `DB.Reader()` is a
   pool of eight `query_only` connections for statements that only read
-  (a write through it fails); in WAL mode they neither block the writer
+  (a write through it fails), each replaced after an hour (see the
+  planner's statistics below); in WAL mode they neither block the writer
   nor wait for it. A read that must see a transaction's own uncommitted
   rows runs on the transaction. Because the writer is one connection, a
   statement issued on the writer while the same goroutine holds an open
@@ -6745,6 +6828,53 @@ own (`json_group_array`, `json_each`, `json_set`, string functions).
   30 seconds, and a warning names the log's size after ten attempts
   in a row. Closing the database stops the loop, and the last
   connection to close folds the log into the file and removes it.
+- **The planner's statistics are kept by the writer.** SQLite chooses
+  among a table's indexes by the statistics `ANALYZE` stores in
+  `sqlite_stat1`; with none it rates every index that matches an
+  equality alike. On `events` that guess reads a run's close reasons
+  (`session_id = ? AND event_type = 'session_end'`) through the event
+  type index, every `session_end` of the fleet once per run a page
+  lists, instead of the run's own events through the session index.
+  The statistics come from `PRAGMA optimize=0x10002` on the writer,
+  which analyzes only the tables never analyzed and those whose size
+  has changed tenfold since (the mask makes it consider every table,
+  since the dashboard's queries run on the read pools, not on the
+  writer). The writer's connection sets `analysis_limit=1000`, so
+  `ANALYZE` samples each index, but it still reads every page of a
+  table and its indexes to count their rows: its time grows with the
+  table and with how little of it the page cache holds. On a database
+  of 1,000,000 events with no statistics it takes about 0.15 s when
+  the file is in the page cache and 13.7 s when it is read from disk;
+  with nothing to do, about 0.1 ms. So it runs in two ways:
+  - **At start**, `DB.GatherStatistics`, which the `flightdeck`
+    binary calls after its migrations (so an index a migration made is
+    analyzed, and the copy kept before migrating is the file the release
+    before left) and before it shares the handle with the services (so
+    their read connections plan with the statistics; any read
+    connection already open is closed when idle and reopens with them).
+    Nothing writes yet, so it takes as long as the file needs, up to
+    30 seconds, inside the 60 s a container gets to answer its health
+    check; past that it is interrupted and left to the refreshes below.
+    When it takes two seconds or more the start-up block says so in a
+    `Statistics` line with the time.
+  - **While serving**, the writer refreshes them every hour, and an
+    attempt never holds the writer longer than 750 ms: the statement
+    is interrupted there, since every write waits behind it and the
+    OTLP staging write's statement timeout is 2 s. An interrupted
+    attempt has read pages into the page cache, so the next one, two
+    seconds later, gets further; after 30 interrupted attempts in a row
+    the writer waits the hour again. A table too large to analyze
+    within the bound is tried again at the next start, for up to the
+    30 seconds a start allows; one that needs longer than that keeps
+    the statistics it has, or none. On a cold file
+    of 1,000,000 events with no statistics, refreshed while writes ran
+    at about 150 requests a second, eleven attempts were interrupted at
+    751-753 ms and the twelfth completed in 615 ms; no request waited
+    longer than 1 s and none failed.
+  A connection reads the statistics when it opens and does not see an
+  `ANALYZE` another connection ran, so a read connection is replaced
+  after an hour. A failed run is a warning, and the database works on
+  the planner's guesses until the next one succeeds.
 - **Timestamps** are `TEXT` in columns declared `TIMESTAMP`, always
   `YYYY-MM-DDTHH:MM:SS.sssZ` (RFC 3339, UTC, exactly three fractional
   digits, `storage.TimeLayout`): the text sorts chronologically byte for
@@ -7966,7 +8096,32 @@ the same scope. The recursion is bounded by the actual tree depth
 the size of the parent's descendant set. The traversal is accurate
 but unindexed at the deep-recursion frontier, so analytics over
 large historical windows on parents with many descendants pay a
-seq-scan-like cost on the recursive step.
+seq-scan-like cost on the recursive step. The anchor of the walk is
+every run, whatever the window, so the sub-agent metrics cost about
+the same over 7 days as over 90.
+
+**Measured speed.** The scale check (`make test-scale`, CONTRIBUTING.md)
+times every request the dashboard sends, warm, through the handlers,
+on a seeded year of a fleet: 1,000,000 events in 60,000 runs (Claude
+Code with sub-agents beside Python-sensor agents, capture on for about
+40% of the runs, 320,000 content rows; 2.4 GB as a SQLite file), on a
+32-thread WSL2 machine with Postgres 16 in a container capped at 3 GB.
+At that size:
+
+| Requests | SQLite | Postgres |
+|---|---|---|
+| `tokens`, `sessions`, the latency metrics, `policy_events`, by event dimensions, 7 to 90 days | up to 0.9 s | up to 1.2 s |
+| `tokens` by `framework`, `host`, `agent_type`, `agent_role` or `parent_session_id` (a join to `sessions`), 90 days | 1.1-1.9 s | 0.5-0.8 s |
+| the sub-agent metrics, any window | 0.5-0.8 s | under 0.3 s |
+| `estimated_cost`, 7 / 30 / 90 days | 0.3 / 1.2 / 2.9-3.4 s | 0.3 / 1.0 / 2.4-2.5 s |
+
+At 100,000 events every analytics request takes under 0.35 s on both.
+`estimated_cost` grows with the number of metered calls in the window
+because each call looks up its price row (`queries.priceJoin`). The
+Postgres figures are as the `flightdeck` binary connects: every pool
+of its process carries the query API's `jit=off` and the workers' lock
+timeout (`cmd/flightdeck` `connectionURL`), and the scale check opens
+its database the same way.
 
 ### Per-agent activity summary
 
@@ -8502,6 +8657,15 @@ session-level `agent_name` and `framework` resolved through a
 facet-count path, `q` narrows the `facets=true` chip counts as well
 as the row list.
 
+`facets=true` runs one grouped count per dimension over the filtered
+events. A dimension that lives on the run (the agent, the framework,
+the runtime-context keys) counts the filtered events per run first
+and joins each run's `sessions` row once, so a context key is read
+once per run, not once per event. Over 30 days of 1,000,000 events
+the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
+7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
+endpoint).
+
 ### Server timeouts
 
 `withRESTTimeout` middleware wraps every REST handler in
@@ -8562,8 +8726,10 @@ the run's `session_end` events (always an array): a run the
 orphan-timeout reaper closed has been silent for at least the orphan
 timeout (24 h by default), so it is older than the Fleet's 24 h
 sessions page and this rollup is where the swimlane learns it was
-reaped. The array is computed in the outer query, for the kept rows
-only. The other heavy correlated-subquery columns of
+reaped. The array, `capture_enabled` and the parent's agent id are
+computed in the outer query, for the kept rows only: the inner query
+ranks every run of the page's agents and carries only the columns
+the rank and the row need. The other heavy correlated-subquery columns of
 `SessionListItem` (error_types, policy_event_types, mcp_server_names,
 ...) are intentionally absent so the per-agent rollup stays cheap on
 fleet pages with 50+ agents.

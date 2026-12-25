@@ -504,17 +504,23 @@ def mcp_server_params(module: str) -> Any:
 # ---------------------------------------------------------------------
 
 
-# The newest llama-index-llms-anthropic release known to send
-# ``temperature``, which anthropic 1.x's Messages.create rejects.
-LLAMA_INDEX_ANTHROPIC_LAST_INCOMPATIBLE = (0, 12, 3)
+# The newest llama-index-llms-anthropic release known to fail on current
+# anthropic SDKs whatever the model: releases through 0.12.3 send
+# ``temperature``, which anthropic 1.x's Messages.create rejects, and
+# 0.13.0 fails inside its own response parsing on anthropic 2.x.
+LLAMA_INDEX_ANTHROPIC_LAST_INCOMPATIBLE = (0, 13, 0)
+# The model the LlamaIndex scripts call. From 0.13.1 the adapter leaves
+# ``temperature`` out for the models that take none (this one), and still
+# sends it for older ones (claude-haiku-4-5), whose calls the SDK rejects.
+LLAMA_INDEX_ANTHROPIC_MODEL = "claude-haiku-5-5"
 
 
 def llama_index_anthropic_incompatibility() -> str | None:
-    """Why LlamaIndex's Anthropic LLM cannot run against the installed
-    ``anthropic`` SDK, or None. llama-index-llms-anthropic (through
-    0.12.3) always sends ``temperature``, which anthropic 1.x's
-    ``Messages.create`` no longer accepts; the call fails inside the SDK
-    with or without the sensor."""
+    """Why LlamaIndex's Anthropic LLM cannot call
+    :data:`LLAMA_INDEX_ANTHROPIC_MODEL` through the installed ``anthropic``
+    SDK, or None. llama-index-llms-anthropic through 0.13.0 fails on an
+    SDK whose ``Messages.create`` takes no ``temperature`` (anthropic 1.x
+    and later), with or without the sensor."""
     import inspect
     from importlib import metadata
 
@@ -524,7 +530,7 @@ def llama_index_anthropic_incompatibility() -> str | None:
         return None
     if "temperature" in inspect.signature(Messages.create).parameters:
         return None
-    # Scoped to the releases known to send it, so a fixed release runs.
+    # Scoped to the releases known to fail, so a fixed release runs.
     try:
         adapter = metadata.version("llama-index-llms-anthropic")
     except metadata.PackageNotFoundError:
@@ -535,8 +541,8 @@ def llama_index_anthropic_incompatibility() -> str | None:
     import anthropic
 
     return (
-        f"anthropic {anthropic.__version__} rejects the temperature argument "
-        "llama-index-llms-anthropic always sends"
+        f"llama-index-llms-anthropic {adapter} does not work with anthropic "
+        f"{anthropic.__version__}; install 0.13.1 or later"
     )
 
 

@@ -47,10 +47,12 @@ if TYPE_CHECKING:
 # The litellm functions that send a provider request through the OpenAI
 # SDK, as (module, function): the chat completion, legacy completion and
 # embedding requests of litellm's OpenAI and Azure routes, streamed or
-# not, sync or async (measured on litellm 1.83.0 and 1.104.2; 1.104 sends
-# an OpenAI embedding with its own HTTP handler, so its OpenAI embedding
-# functions are 1.83's). The OpenAI-compatible providers litellm serves
-# with the SDK send through the OpenAI route's functions.
+# not, sync or async (measured on litellm 1.83.0, 1.104.2 and 1.113.2; from
+# 1.104 an OpenAI embedding goes through litellm's own HTTP handler, so its
+# OpenAI embedding functions are 1.83's, and on 1.113 its OpenAI chat
+# functions call the client's ``post`` rather than ``create``). The
+# OpenAI-compatible providers litellm serves with the SDK send through the
+# OpenAI route's functions.
 LITELLM_SDK_REQUESTS = frozenset(
     {
         ("litellm.llms.openai.openai", "make_sync_openai_chat_completion_request"),
@@ -106,6 +108,26 @@ def requested_by_litellm(frame: FrameType | None) -> bool:
             continue
         if frame.f_code.co_name in _FORWARDING:
             forwarded = True
+            frame = frame.f_back
+            continue
+        return (name, frame.f_code.co_name) in LITELLM_SDK_REQUESTS
+    return False
+
+
+def posted_by_litellm(frame: FrameType | None) -> bool:
+    """Whether one of :data:`LITELLM_SDK_REQUESTS` called the SDK client's
+    ``post`` itself, seen from ``frame`` (a frame of the sensor). As
+    :func:`requested_by_litellm`, except that an OpenAI SDK frame on the way
+    means the SDK is posting for a resource method (``create``), which is
+    where that request is taken."""
+    while frame is not None:
+        name = frame.f_globals.get("__name__", "")
+        if not isinstance(name, str):
+            return False
+        package = name.split(".", 1)[0]
+        if package == "openai":
+            return False
+        if package == "flightdeck_sensor" or frame.f_code.co_name in _FORWARDING:
             frame = frame.f_back
             continue
         return (name, frame.f_code.co_name) in LITELLM_SDK_REQUESTS

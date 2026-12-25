@@ -4696,6 +4696,17 @@ cut to fit (see Content Capture). When `capture_prompts=false` both
 fields are absent and
 `has_content=false`.
 
+Any event may also carry `directive_session_ids`: a list of at most 16
+session ids besides the event's own whose pending directive this client
+will act on. A client that runs sub-agents in one process sends a
+sub-agent's ancestors, so a directive for the run reaches it on whichever
+session's event it sends next; a client whose chain is deeper sends the
+root and the nearest 15. The sensor and the Claude Code plugin do not send
+it. Only ingestion's directive lookup reads the field (see Response
+envelope). It is a field of the worker's event structure so that a case
+variant of its name is refused like any other, and the worker stores it
+nowhere.
+
 Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
 write-once onto `sessions.capture_prompts` (the first authoritative
@@ -4781,6 +4792,10 @@ The ingestion handler rejects events with 400 when:
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
 - `session_id` does not match the UUID regex.
+- `parent_session_id` is not a UUID, or is the event's own `session_id`
+  (ignoring case): a session is not its own parent.
+- `directive_session_ids` is not a list, holds more than 16 entries, or
+  holds one that is not a UUID.
 - `occurred_at` is more than 48h in the past (`maxClockSkewPast`) OR
   more than 5m in the future (`maxClockSkewFuture`). The 48h past
   bound accommodates retry-after-long-outage windows.
@@ -4904,24 +4919,50 @@ listener, and logs it.
 ### Response envelope
 
 ```json
-{ "status": "ok", "directive": null, "attached": false }
+{ "status": "ok", "directive": null, "attached": false, "features": ["child_directives"] }
 ```
 
 ```json
 {
   "status": "ok",
   "directive": {
+    "id": "uuid",
+    "session_id": "uuid",
     "action": "shutdown",
     "reason": "kill_switch_activated",
     "grace_period_ms": 5000
   },
-  "attached": false
+  "attached": false,
+  "features": ["child_directives"]
 }
 ```
 
 Directives are delivered in the HTTP response envelope of the sensor's next
 `POST /v1/events` call. Delivery latency equals the time between LLM calls.
 Idle agents do not receive directives until they make their next LLM call.
+
+`directive.session_id` is the session the directive was addressed to, in
+the spelling the request used. For a directive addressed to a flavor and
+to no session it is the event's own session. It differs from the event's
+`session_id` only when the event asked for other sessions' directives
+with `directive_session_ids`: the response then carries the oldest
+directive pending for the event's session, its flavor or any listed
+session. Age alone decides, so an older directive for an ancestor comes
+before one for the event's own session, which the next event gets.
+Ingestion logs both ids at debug level when it hands out another
+session's directive.
+
+An event that names only a `parent_session_id` never receives its parent's
+directive. A directive is delivered once, and a client that does not ask
+for its ancestors' directives may discard the response to a sub-agent's
+event, as the sensor does for a child's start and end; handing it the
+parent's Stop there would lose the Stop.
+
+`features` lists what this server does that a client must not assume of
+every server, and is on every 200 response of `POST /v1/events`. Its one
+value, `child_directives`, says the server honours
+`directive_session_ids`. A client that finds the value or the list
+missing is talking to a server that ignores the field.
 
 The `attached` boolean is `true` exclusively on `session_start` responses
 whose `session_id` matches a pre-existing `sessions` row in any state.
@@ -5074,7 +5115,9 @@ a `session_end` closes an open one.
 ### Heartbeat and health
 
 `POST /v1/heartbeat` advances `last_seen_at` without an event payload
-and returns the session's pending directive, as an event POST does. The
+and returns the session's pending directive, as an event POST does, with
+the `session_id` it was addressed to. It takes no
+`directive_session_ids` and returns no `features`. The
 Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
 signal at the cadence it produces them).
@@ -7463,13 +7506,17 @@ CREATE INDEX directives_session_pending_idx ON directives (session_id) WHERE del
 CREATE INDEX directives_flavor_pending_idx ON directives (flavor) WHERE delivered_at IS NULL;
 ```
 
-`LookupPending(sessionID)` does an atomic UPDATE...RETURNING that combines
-lookup and mark-delivered in a single operation: the oldest pending
-directive addressed to the session, or addressed to its flavor with no
-session, is returned and stamped `delivered_at = NOW` so it is not
-re-delivered on subsequent POSTs. A row for another session of the same
-flavor is never returned, so a stop for one session cannot reach
-another (a `shutdown_flavor` fans out into one row per session).
+`LookupPending(sessionIDs)` does an atomic UPDATE...RETURNING that combines
+lookup and mark-delivered in a single operation. The first id is the
+event's own session; the others are the ones it listed in
+`directive_session_ids`. The oldest pending directive addressed to any of
+them, or addressed to the first one's flavor with no session, is returned
+with the session it was addressed to and stamped `delivered_at = NOW` so
+it is not re-delivered on subsequent POSTs. A row for any other session of
+the same flavor is never returned, so a stop for one session cannot reach
+another (a `shutdown_flavor` fans out into one row per session). It is one
+statement whatever the number of ids, because on SQLite each UPDATE takes
+the write lock.
 
 A request with `agent_id` fans out the same way, in the API, to each
 live (active or idle) session of the agent that can act on the
@@ -12087,7 +12134,7 @@ string, a list of content blocks, or null (see Database >
 
 | Action | Source | Sensor behaviour |
 |---|---|---|
-| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Raises `DirectiveError` after `grace_period_ms`; triggers `session.teardown` |
+| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
 | `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to`; subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
@@ -12115,9 +12162,11 @@ state. See "Event Types → policy_block".
 ### Delivery
 
 Directives are delivered in the HTTP response envelope of the sensor's
-next `POST /v1/events` call. `LookupPending(sessionID)` does an atomic
+next `POST /v1/events` call. `LookupPending(sessionIDs)` does an atomic
 UPDATE...RETURNING that combines lookup and mark-delivered in a single
-operation — directives are delivered exactly once.
+operation — directives are delivered exactly once. The response names the
+session a directive is for, and an event can ask for the directives of
+other sessions as well as its own (see Ingestion API > Response envelope).
 
 ### Sensor acknowledgement
 
@@ -15220,7 +15269,9 @@ CONTRIBUTING.md has the commands. The suite covers:
   `GET /v1/events` (offset, both directions, and the `before` /
   `before_id` keyset) without a gap or a repeat
 - `test_enforcement.py` — WARN, DEGRADE, BLOCK threshold crossings
-- `test_killswitch.py` — single-agent + flavor-wide directive delivery
+- `test_killswitch.py` — single-agent + flavor-wide directive delivery, a
+  root's directive through a sub-agent's event, and the recorded requests
+  of the 0.11 sensor and plugin
 - `test_prompt_capture.py` — `event_content` round-trip
 - `test_analytics.py` — analytics GROUP BY queries
 - `test_event_shapes.py` — embeddings, llm_error, streaming,

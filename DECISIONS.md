@@ -1482,3 +1482,21 @@ adapter would still have to patch the client class to reach the user's.
 would rest on a public hook instead of private modules, but it drops users
 on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
 release breaks the layout in a way the patch cannot follow.
+
+## D-PC1 -- A client asks for its ancestors' directives, and a directive names its session
+
+**Date:** 2026-12-25
+**Decision:** an event may list up to 16 other sessions in
+`directive_session_ids`; ingestion answers with the oldest directive pending
+for any of them or its own session. The response names the addressee in
+`directive.session_id`, and `features` says the server does this.
+**Why:** when only a run's sub-agents make calls, a Stop on the root needs a
+way to arrive. A directive is delivered once, and sensors up to 0.11 discard
+the response to a child's start and end.
+**Cost accepted:** a valid token can use up the directives of 16 sessions
+with one event. It already could by posting as each; the take is logged at
+debug level.
+**Rejected alternative:** falling back for every event with a parent (older
+sensors would lose the kill switch); walking `sessions` in ingestion (the
+rows may not exist yet); a heartbeat for the root after each child event (a
+second request per event).

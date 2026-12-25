@@ -1660,3 +1660,17 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-M12b -- A block by the MCP failsafe carries policy_id=local
+
+**Date:** 2026-12-25
+**Decision:** when `mcp_block_on_uncertainty` blocks a call because no
+policy could be fetched, the `policy_mcp_block` event carries
+`policy_id="local"` and `scope="local_failsafe"`. Ingestion keeps
+refusing a policy event with an empty `policy_id`.
+**Why:** the event was sent with an empty id and answered 400, so the one
+block an operator most needs to see never landed. `local` is the value the
+sensor's own token threshold already uses.
+**Rejected alternative:** accepting an empty id at ingestion. The check
+catches a client that forgot the policy, and every reader would then need a
+meaning for "no id".

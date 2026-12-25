@@ -132,7 +132,8 @@ class ErrorClassification:
 # must stay install-optional (a user with ``openai`` but not ``anthropic``
 # installed cannot pay a hard import cost).
 #
-# Exception class names (SDK, stdlib and httpx) that mean the request or
+# Exception class names (SDK, stdlib and httpx; litellm's is ``Timeout``)
+# that mean the request or
 # the response timed out. Shared with the stream guard, which reports such
 # a failure with ``abort_reason=timeout`` whatever its classification.
 TIMEOUT_EXCEPTION_NAMES: tuple[str, ...] = (
@@ -143,6 +144,7 @@ TIMEOUT_EXCEPTION_NAMES: tuple[str, ...] = (
     "ReadTimeout",
     "WriteTimeout",
     "PoolTimeout",
+    "Timeout",
 )
 
 
@@ -237,6 +239,12 @@ _CLASS_TO_TYPE: list[tuple[tuple[str, ...], ErrorType]] = [
     # filter replacing the completion.
     (("LengthFinishReasonError",), ErrorType.INVALID_REQUEST),
     (("ContentFilterFinishReasonError",), ErrorType.CONTENT_FILTER),
+    # litellm raises these three, subclasses of its BadRequestError, for a
+    # prompt over the model's window, a provider's content filter and a
+    # parameter the model does not take.
+    (("ContextWindowExceededError",), ErrorType.CONTEXT_OVERFLOW),
+    (("ContentPolicyViolationError",), ErrorType.CONTENT_FILTER),
+    (("UnsupportedParamsError",), ErrorType.INVALID_REQUEST),
     (("NotFoundError",), ErrorType.NOT_FOUND),
     (("UnprocessableEntityError",), ErrorType.INVALID_REQUEST),
     (("BadRequestError",), ErrorType.INVALID_REQUEST),

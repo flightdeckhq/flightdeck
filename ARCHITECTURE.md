@@ -12264,7 +12264,10 @@ the error it carries (`original_exception`), and, on 1.83, a 404 of the
 providers it has no mapping for (Ollama, Voyage) as an
 `APIConnectionError` with a status of 500 the provider never sent,
 classified as the 404 it was raised from. `error_message` names the class
-the caller sees. By message, for Anthropic
+the caller sees. litellm's own classes are mapped by name too: `Timeout`
+is `timeout`, `ContextWindowExceededError` `context_overflow`,
+`ContentPolicyViolationError` `content_filter` and
+`UnsupportedParamsError` `invalid_request`. By message, for Anthropic
 exceptions only: a 429 or 400 whose provider message contains the
 phrase `spend limit`, `spending limit`, `spend cap` or `credit balance`
 is `quota_exceeded` rather than `rate_limit` or `invalid_request`, since
@@ -13559,14 +13562,14 @@ entries.
 
 - **`policy_mcp_warn`** — emitted when an evaluation resolves to
   `warn`. Payload: `server_url`, `server_name`, `fingerprint`,
-  `tool_name`, `policy_id`, `scope` (`global`, `flavor:<value>`, or
-  `local_failsafe` on a block made without a fetched policy),
+  `tool_name`, `policy_id`, `scope` (`global` or `flavor:<value>`),
   `decision_path` (one of `flavor_entry`, `global_entry`,
   `mode_default`).
 - **`policy_mcp_block`** — emitted when an evaluation resolves to
   `block`. Same payload as warn, plus `block_on_uncertainty`
   (true/false — distinguishes the explicit-block-list case from the
-  uncertainty-fallback case).
+  uncertainty-fallback case). A block made without a fetched policy
+  has `policy_id` `local` and `scope` `local_failsafe`.
 - **`mcp_server_name_changed`** — emitted by the sensor when an agent
   declares a server whose canonical URL is already known under a
   different name. Payload: `server_url_canonical`, `fingerprint_old`,

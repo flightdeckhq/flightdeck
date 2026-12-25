@@ -3638,10 +3638,10 @@ Each value is sized for the hook's normal worst case:
 | `PreToolUse` | 10 | local reads only (the policy cache, remembered decisions and, with enforcement on, the control state), plus a 2 s heartbeat when the session has been quiet for 5 s |
 | `UserPromptSubmit` (the enforcement gate) | 10 | the same control-state read and heartbeat |
 | `PostToolUse`, `PostToolUseFailure`, `Stop`, `StopFailure` | 30 | the transcript flush: up to two `claude auth status` runs (5 s each) for a session whose billing mode is not settled, then 2 s per unsent turn |
-| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, the same flush, the tool calls the interrupt stopped, then the signal's POST (2 s) |
+| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, and up to 1 s more while a subagent is still running, the same flush, the tool calls the interrupt stopped, the ends of the subagents it cut off, then the signal's POST (2 s) |
 | `PostCompact` | 30 | the same flush, the compaction's own model call included, then the signal's POST (2 s) |
 | `SubagentStop` | 30 | up to 2 s for the subagent's final turn to reach its transcript, the same flush over that transcript, then the child `session_end` |
-| `SubagentStart` | 15 | up to 1 s for the subagent's files, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
+| `SubagentStart` | 15 | up to 1 s for the subagent's files, and on a resume up to 1 s for the message that resumed it, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
 | `PreCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
 
 Claude Code cancels a synchronous hook that runs out of time and carries on, as for
@@ -3780,7 +3780,9 @@ The same lateness applies to a subagent: its interior hooks run async,
 so on a slow server an interior `tool_call` can reach the worker after
 the child's `session_end` (sent by `SubagentStop`) and be stored without
 side effects. Such a late hook never sends the child's `session_start`
-again (see Subagent hooks), so it cannot reopen the child.
+again (see Subagent hooks), so it cannot reopen the child, and it dates
+its tool event when it started, or a millisecond before the child's end
+when that is earlier, so the timeline shows the end last.
 
 ### Session identity
 
@@ -4186,10 +4188,12 @@ the parent's `Agent` tool call. Both exist by the time the asynchronous
   so parallel subagents each get their own; without a meta file it is
   the subagent transcript's first user message given as a string, and
   a fork has none.
-- The outgoing message is the `message` of the subagent's last
-  `SubagentHandback` call (the tool a subagent reports back through),
-  else the hook's `last_assistant_message`, else the text of the
-  subagent's last assistant turn.
+- The outgoing message is the `message` of the last `SubagentHandback`
+  call (the tool a subagent reports back through) of the execution that
+  ends, else the hook's `last_assistant_message`, else the text of that
+  execution's last assistant turn. An execution starts at the last prompt
+  before the subagent's last turn, so a resumed subagent that answers in
+  plain text does not repeat the report of an earlier execution.
 - A hook that carries `tool_input.prompt` or `tool_response` itself
   (older Claude Code versions) uses those.
 
@@ -4219,7 +4223,10 @@ record too, with the origin `task-notification`, but its text is Claude
 Code's notice of the task rather than a message to the subagent, so a
 wake's start carries no message, neither the notice nor the spawn's
 prompt. The first start of a subagent that ran before, under an earlier
-parent session, carries the resume's message the same way. A
+parent session, carries the resume's message the same way. Claude Code
+runs `SubagentStart` about a tenth of a second before that record is on
+disk, so the hook of a subagent that ran before waits for it, up to one
+second; without capture there is no message to wait for. A
 hook of the child that runs while the marker is in place, an async hook
 of an execution that has ended, never sends a `session_start`, so it
 cannot reopen the child; it first waits up to one second for a resume's
@@ -4259,7 +4266,18 @@ and costs the background hook the full two seconds. The check for a
 resume's prompt after the final turn (above) then runs as for any other
 final turn, except that a queued command after a hand-back is not taken
 for a resume, since it can be a notification that arrived with the
-hand-back's own result. Until it is accepted the end is owed:
+hand-back's own result.
+
+Claude Code runs `SubagentStop` for a hand-back before `PostToolUse` for
+the `SubagentHandback` call itself. The call still reaches the server
+before the child's end: its hook does not wait for a resume's
+`SubagentStart` as other late hooks do, and is done well inside the two
+seconds `SubagentStop` waits after a hand-back. It is dated just before
+the end (see Hook configuration). When that hook takes more than two
+seconds to start, the call is stored on the closed child, in the same
+place in the timeline.
+
+Until it is accepted the end is owed:
 `SubagentStop` records it in `subagent-ends-<outer session id>.json`
 before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. When a POST fails, the next hook of the
@@ -4301,10 +4319,26 @@ read from its meta file's `agentType`), taking over orphaned claims, and
 sends the ends still owed. A session without a mint time skips that
 pass.
 
+**Interrupted subagents.** Claude Code runs no `SubagentStop` for a
+subagent it cut off: one that was running when someone interrupted the
+turn, or one the model stopped with `TaskStop`. It writes the interrupt
+marker (`[Request interrupted`) as the last record of the subagent's
+transcript instead. So the parent's `Interrupt` and `Stop` hooks look at
+each subagent of the session that has started and not ended, and one
+whose transcript ends in that marker is ended as `SubagentStop` would
+have ended it: its unsent turns, the tool events it owes, then a child
+`session_end`, dated when the marker was written, with `end_reason`
+`interrupted` and no `outgoing_message`, since it reported nothing.
+`Interrupt` waits up to a second for the marker while a subagent is still
+running. A background subagent the interrupt left alone gets no marker
+and stays open for its own `SubagentStop`. An interrupted subagent that
+is resumed later is a resume like any other. The end is owed like any
+other too, so a failed POST is sent by a later hook.
+
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child
 `session_end` (disambiguation). Subagent crashes that never
-reach a clean `SubagentStop` fall through the worker's existing
+reach a clean `SubagentStop`, and leave no interrupt marker, fall through the worker's existing
 state-revival path: the child session ages from
 `active` to `stale` to `lost`, and the next event for the
 `session_id` (or the reconciler) closes the loop.
@@ -11361,8 +11395,10 @@ Operator-actionable enrichment:
   reason, passed through as sent and bounded to 64 characters (known
   values include `clear`, `resume`, `logout`, `prompt_input_exit` and
   `other`), carried next to `close_reason`, which stays `normal_exit`
-  for all of them. Ingestion rejects a non-string. Stored in
-  `payload.end_reason`.
+  for all of them. On the child session of a subagent that was
+  interrupted it is `interrupted`, the plugin's own word, and there is no
+  `close_reason`, as on every child end the plugin sends. Ingestion
+  rejects a non-string. Stored in `payload.end_reason`.
 
 ### `pre_call`
 

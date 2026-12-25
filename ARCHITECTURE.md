@@ -493,6 +493,8 @@ flightdeck/
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
 │   │   │   ├── agent_summary.go    # Per-agent windowed activity summary
+│   │   │   ├── turns.go            # A run's events, sub-agents and their spend, read for its turns
+│   │   │   ├── turns_build.go      # Arranges those rows into turns (pure, no database)
 │   │   │   ├── agents_reconcile.go # Recompute agents.total_sessions / total_tokens rollups
 │   │   │   ├── analytics.go        # GROUP BY queries across all dimensions
 │   │   │   ├── pricing.go          # Cost SQL: joins events to model_pricing, applies the billing-mode rules and multipliers
@@ -4996,7 +4998,8 @@ on every event type; running text, which has spaces, does not pass. The
 sensor, the Claude Code plugin and the OTLP receiver do not send
 `turn_id`. An event sent without one is stored without the key, and no
 migration fills it in on stored rows. There is no column or index for it:
-a run's events are read whole through `events_session_idx`.
+a run's events are read whole through `events_session_idx` and grouped in
+memory (see API > Turns of a run).
 
 `originating_event_id` names the event this one follows from. Besides the
 events listed under Event Types > `originating_event_id` chain, a client
@@ -8849,6 +8852,10 @@ costs more than it saves for interactive queries. An estimated-cost
 query over 100,000 LLM calls in its window answers in about half a
 second.
 
+The cost of a single call, which a run's turns show, is the same
+expression without the sum. It is null for a call that is not metered or
+has no price, where a sum counts 0.
+
 Every response that carries a cost also says what the number leaves
 out, with three keys: `partial_estimate` is true when `models_unpriced`
 (the canonical ids of metered calls in the window that had neither a
@@ -9007,6 +9014,95 @@ once per run, not once per event. Over 30 days of 1,000,000 events
 the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
 7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
 endpoint).
+
+### Turns of a run
+
+`Store.GetSessionTurns` (`api/internal/store/turns.go`) arranges a run into
+turns, newest first: each turn with its prompt, model calls, tools,
+sub-agents, policy events, errors and signals, and what they cost. No route
+serves it. The server works the turns out on every read, from stored events
+and today's prices; nothing about them is stored.
+
+**Reading.** One read-only transaction (as in Bulk events) runs up to five
+statements: the run's row; its newest 20,000 events, each call with its own
+cost; its 5,000 newest sub-agent runs with their `session_start` events;
+every run below those, with the time of its last event; and, for the
+sub-agents active while the chosen turns ran, their spend per run,
+`turn_id`, model and billing mode. The last statement takes the run ids as
+an array. Joined to the recursive walk that finds them, Postgres cannot tell
+how few runs the walk returns and reads the whole events table.
+`session_start`, `session_end`, `mcp_server_attached`,
+`mcp_server_name_changed` and the sensor's own `pre_call` (the one with
+`estimated_via`, which the call after it repeats) are not read as rows.
+
+**Which turn an event is in.** Events and sub-agent starts are walked by the
+time they began (`occurred_at` minus the latency), then id.
+
+- One with a `turn_id` is in that turn (`source` `reported`). A sub-agent's
+  start alone is enough to make a turn.
+- A submitted prompt without one (a `pre_call` without `estimated_via`)
+  begins an `inferred` turn, and everything without a `turn_id` that follows
+  is in it, until another turn begins.
+- After a reported turn began, an event without a `turn_id` that is neither a
+  model call nor a tool is in the newest turn that had begun.
+- The rest is in one group, `source` `none`.
+
+A turn's `key` says how it was found: `turn:<turn_id>`, `prompt:<event id>`
+or `none`.
+
+**What an event sits under.** `parent_id` names a row of the same turn, or is
+null for a row directly on the turn.
+
+- A tool (`tool_call`, the `mcp_*` operations, `policy_mcp_warn` and
+  `policy_mcp_block`) sits under the event its `originating_event_id` names;
+  else under the call with the same `provider_metadata.request_id`; else
+  under the newest call of its turn that had ended when it began, compared to
+  the millisecond. A tool placed by one of the two ids is in that event's
+  turn, whatever its own `turn_id` says.
+- An `mcp_tool_call` goes under a `tool_call` of the same model call when that
+  one's name is the MCP tool's, or ends with `__` and it: the model asked and
+  the client ran it. Each `tool_call` takes one, and the pair counts as one
+  tool call.
+- A model call or `llm_error` sits on the turn, unless its
+  `originating_event_id` names a tool: then it is under that tool, in its
+  turn. Token policy events, directive results and signals sit on the turn.
+- A chain of parents that loops is cut, and the event moves to the turn.
+
+**Sub-agents.** A sub-agent run has one row in each turn it worked in, with
+what it and every run below it spent there. Spend whose `turn_id` is a turn
+of this run goes to that turn; spend without a `turn_id`, or with an unknown
+one, goes to the turn the sub-agent first ran in, so a sub-agent that reports
+none is counted whole, once. The row sits under the event its `session_start`
+in that turn names, when that event is in the turn, else on the turn. A first
+start without a `turn_id` follows the event it names, else is in the turn that
+was running; a later start without one adds nothing. `continued` marks every
+row but the first, and `turn_key` is the turn's key in the sub-agent's own
+turns, null when none of its own events carry the id. A run whose
+`session_start` was lost is dated by its row's `started_at`.
+
+**Limits.** A page is 20 turns by default and 50 at most, and ends early at
+2,000 rows, though never before its first turn. A turn over 2,000 rows keeps
+its newest top-level rows, each with everything under it; when the newest one
+alone is over, its newest rows with all their ancestors. `nodes_omitted`
+counts the rest, and the turn's counts and totals cover all of it. When the
+run has more than 20,000 events, `events_cut_before` is the time of the oldest
+one read, turns have no `number`, the turn holding that event is `partial`,
+and a sub-agent's spend in turns that were not read is not shown.
+
+**Figures.** `totals` of the run and of a turn are the run's own calls (over
+the events read); `sub_agent_totals` is the sum of the turn's sub-agent rows.
+`cost_usd` of a call is null when it is not metered or has no price, and
+tokens, `billing_mode` and `cost_usd` are null on a row that is not a call. The three
+coverage keys (see Cost estimation) cover the run's own calls and the
+sub-agent rows returned. `latency_ms` is the event's own, or
+`payload.duration_ms` on a tool. `errors` counts `llm_error` events and
+failed tools, MCP operations included.
+
+**No captured text.** Rows list named fields. `payload` is never passed
+through, and of an error only its type and class are returned. `signal_data` is
+cut to a fixed list of keys per signal (`turnSignalKeys`), none for a signal
+not on it; `command`, `query`, `pattern`, `prompt` and `file_path` are on no
+list. `has_content` says whether `GET /v1/events/:id/content` has more.
 
 ### Server timeouts
 

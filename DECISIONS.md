@@ -1681,3 +1681,20 @@ the Python clients, and they need an IDNA table the sensor does not ship);
 rewriting stored entries in a migration (older clients would stop matching
 them); matching a command as an exact argument list (invalidates every
 stored command, for a difference only an argument with a space can show).
+
+## D-M51a -- The API works out a run's turns on every read; the browser does not
+
+**Date:** 2026-12-25
+**Decision:** the query API arranges a run into turns, newest first, each
+with its calls, tools, sub-agent runs, latency, typed tokens and cost, priced
+by the expression every other cost uses. A sub-agent is counted per turn:
+each turn gets what the sub-agent spent in it. The answer holds ids, names
+and figures, never content, tool input or error text.
+**Why:** the run drawer holds at most 100 events of a run, so it would cut
+turns anywhere; it has no prices; and it would need a request per sub-agent.
+**Rejected alternative:** a cost field on every event of the list endpoints
+(prices every row of every page for one view); storing the tree (a second
+copy to keep in step with late and replayed events, while prices change); a
+sub-agent's whole total on the turn that started it (a later prompt's spend
+lands on an earlier one); a view built from OpenTelemetry spans (covers one
+source).

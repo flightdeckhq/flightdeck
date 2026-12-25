@@ -465,6 +465,7 @@ flightdeck/
 │   │   │   ├── fleet.go            # GET /v1/fleet
 │   │   │   ├── sessions.go         # GET /v1/sessions/:id
 │   │   │   ├── sessions_list.go    # GET /v1/sessions (filters, sort, pagination)
+│   │   │   ├── turns.go            # GET /v1/sessions/:id/turns
 │   │   │   ├── agents.go           # GET /v1/agents, /v1/agents/:id/summary
 │   │   │   ├── content.go          # GET /v1/events/:id/content
 │   │   │   ├── search.go           # GET /v1/search
@@ -4999,7 +5000,7 @@ sensor, the Claude Code plugin and the OTLP receiver do not send
 `turn_id`. An event sent without one is stored without the key, and no
 migration fills it in on stored rows. There is no column or index for it:
 a run's events are read whole through `events_session_idx` and grouped in
-memory (see API > Turns of a run).
+memory by `GET /v1/sessions/:id/turns` (see API > Turns of a run).
 
 `originating_event_id` names the event this one follows from. Besides the
 events listed under Event Types > `originating_event_id` chain, a client
@@ -8093,6 +8094,7 @@ authoritative parameter-level reference.
 | `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
 | `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
+| `GET` | `/v1/sessions/:id/turns` | A run arranged into turns, newest first: each with its prompt, model calls, tools, sub-agents, errors, policy events and signals, their latency, tokens and cost, and no captured text; params `limit` (1 to 50, default 20), `before`, `turn` (see Turns of a run) |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
 | `GET` | `/v1/events` | Bulk events query: `from` (required), `to` (omitted, no upper bound on `occurred_at`, the client's timestamp, which ingestion accepts up to five minutes ahead of its clock), `flavor`, `event_type`, `session_id`, `agent_id`, `model`, payload-JSONB facet filters (`error_type`, `close_reason`, `estimated_via`, `matched_entry_id`, `originating_call_context`, `mcp_server`, `terminal`), `framework` (`agent_id` + `framework` resolve via a `sessions` subquery), session-context facet filters (`os`, `arch`, `host`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — resolved via the sessions JOIN against partial expression indexes on `sessions((context->>'<key>'))` from migration 000024), `q` (free-text ILIKE search across event_type / model / session_id / agent_name / framework), `before` + optional `before_id` (keyset cursor on `occurred_at`, then `id`) + `order` (`asc`/`desc`) for newest-first drawer pagination, `facets=true` to return per-dimension chip counts over the filtered set instead of the event list, `limit` (default 500, max 2000), `offset` (max 100000) |
@@ -9017,11 +9019,23 @@ endpoint).
 
 ### Turns of a run
 
-`Store.GetSessionTurns` (`api/internal/store/turns.go`) arranges a run into
-turns, newest first: each turn with its prompt, model calls, tools,
-sub-agents, policy events, errors and signals, and what they cost. No route
-serves it. The server works the turns out on every read, from stored events
-and today's prices; nothing about them is stored.
+`GET /v1/sessions/:id/turns` returns a run arranged into turns, newest first:
+each turn with its prompt, model calls, tools, sub-agents, policy events,
+errors and signals, and what they cost. The server works the turns out on
+every read (`Store.GetSessionTurns`, `api/internal/store/turns.go`), from
+stored events and today's prices; nothing about them is stored.
+
+| Parameter | Meaning |
+|---|---|
+| `limit` | how many turns, 1 to 50, default 20 |
+| `before` | the `key` of the oldest turn already held: the page is the turns before it |
+| `turn` | one `key`: only that turn. Not together with `before` |
+
+A `turn_id` may hold `&`, `%`, `#`, `;` or `+`, so a client URL-encodes the
+key. A query string that does not decode is refused, not read without the
+parameter that broke it. The answers are 400 (the id is not a UUID, `limit`
+is out of range, a key has none of the three forms below or names no turn of
+the run, or both keys are given), 401, 404 (no such run) and 500.
 
 **Reading.** One read-only transaction (as in Bulk events) runs up to six
 statements: the run's row; its newest 20,000 events, each call with its own

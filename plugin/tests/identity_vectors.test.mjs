@@ -10,9 +10,9 @@ import { readFileSync } from "node:fs";
 import { NAMESPACE_FLIGHTDECK, deriveAgentId, trimRole } from "../hooks/scripts/agent_id.mjs";
 import { uuid5 } from "../hooks/scripts/uuid5.mjs";
 
-const vectors = JSON.parse(
-  readFileSync(new URL("../../contracts/identity_vectors.json", import.meta.url), "utf8"),
-);
+const readContract = (name) =>
+  JSON.parse(readFileSync(new URL(`../../contracts/${name}`, import.meta.url), "utf8"));
+const vectors = readContract("identity_vectors.json");
 
 describe("contracts/identity_vectors.json", () => {
   it("names the plugin's namespace", () => {
@@ -25,6 +25,26 @@ describe("contracts/identity_vectors.json", () => {
       assert.equal(uuid5(v.namespace, v.name), v.uuid, v.name);
     }
   });
+
+  // Claude Code keeps names of its own (ARCHITECTURE.md, Identity model).
+  const codingAgents = readContract("client_types.json").client_types.filter(
+    (c) => c.agent_type === "coding" && c.id !== "claude_code",
+  );
+  assert.ok(codingAgents.length > 0);
+  for (const { id } of codingAgents) {
+    it(`uuid5 reproduces a session, a sub-agent and an event of ${id}`, () => {
+      const prefix = `flightdeck://${id.replaceAll("_", "-")}`;
+      const named = (start) => vectors.uuid5.filter((v) => v.name.startsWith(start));
+      const sessions = named(`${prefix}/session/`);
+      assert.equal(sessions.length, 2, "a session and a sub-agent");
+      const session = sessions[0].name.slice(`${prefix}/session/`.length);
+      const events = named(`${prefix}/event/${session}/`);
+      assert.equal(events.length, 1, "an event of that session");
+      for (const v of [...sessions, ...events]) {
+        assert.equal(uuid5(NAMESPACE_FLIGHTDECK, v.name), v.uuid, v.name);
+      }
+    });
+  }
 
   it("trimRole removes exactly what the sensor's str.strip() removes", () => {
     const want = new Set(vectors.role_trim_code_points);

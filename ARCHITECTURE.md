@@ -562,7 +562,7 @@ flightdeck/
 │   │   └── styles/             # globals.css (Tailwind import, @theme colour tokens), themes.css
 │   └── tests/                  # unit (Vitest + RTL), e2e (Playwright), setup.ts
 │
-├── plugin/                     # Claude Code hook plugin
+├── plugin/                     # The Claude Code hook plugin, and the plugin for OpenCode that shares its modules
 │   ├── README.md               # Install, configuration, what gets reported
 │   ├── package.json            # Zero runtime dependencies
 │   ├── .claude-plugin/plugin.json  # Plugin manifest (name, version, author)

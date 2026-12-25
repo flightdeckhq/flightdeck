@@ -13933,10 +13933,9 @@ instance therefore says so at start. It asks, once its start-up block
 is printed, where the coding agents on this machine report: a
 goroutine started just before the listener serves asks each connector
 (see Connecting coding agents) whether its agent is found and
-connected and to which server, and logs one warning per agent whose
-integration reports to
-an `http://` address on this machine (`localhost`, `127.0.0.0/8`,
-`::1`) that is not this instance's:
+connected and to which server, and logs a warning for each agent whose
+integration reports to an `http://` address on this machine
+(`localhost`, `127.0.0.0/8`, `::1`) that is not this instance's:
 
 ```
 WARN Claude Code reports to http://localhost:4000, not to this server at http://localhost:4100: its sessions are not recorded here. To report here, run: flightdeck connect claude-code --port 4100
@@ -13971,9 +13970,12 @@ or when a command fails, which is logged at debug level. A command is
 run only for a connector that needs one to tell (`Traits.StatusRunsCLI`:
 Claude Code), with the connector's own timeouts. For one that reads its
 status from files the check reads those files and starts nothing, not
-even the agent's `--version`, and has two more lines: that what is
-installed is older than what this binary writes, and that the
-integration is installed and turned off, with what turns it on. Claude
+even the agent's `--version`, and there are two more warnings: that what
+is installed is older than what this binary writes, with the command
+that updates it, and that the integration is installed and turned off,
+with what turns it on. One that is turned off has that line alone; one
+that is out of date and also reports elsewhere has both lines, the
+update first, because each names something else to put right. Claude
 Code's plugin turned off has none: that is its user's own switch. An
 agent that is gone from the machine has no line, whatever it left
 behind, because nothing reports. The check never delays or fails the
@@ -13988,8 +13990,9 @@ stay out of the agent's CLI and of whatever it starts. In `--public` and
 `--domain` mode it does not run and no agent's command is started: such
 an instance serves other machines. There is no switch to turn it off:
 where no agent is installed (a container, a CI runner) it costs one
-failed `PATH` lookup, and where one is, it logs at most one line per
-agent and start.
+failed `PATH` lookup, and where one is, it logs one line per agent and
+start at most, or two for an integration that is both out of date and
+reporting elsewhere.
 
 **Tuning.** The services' tuning variables keep their names and
 defaults under the binary (`FLIGHTDECK_RATE_LIMIT_PER_MINUTE`,
@@ -14497,10 +14500,10 @@ over SSH alone), exit 4; when the binary runs from a temporary or a cache
 directory that may be gone at the next login (the temporary directory; a
 `go-build` directory of `go run`; uv's cache, an `archive-v<n>` or
 `environments-v<n>` bucket or anywhere under `UV_CACHE_DIR`,
-`$XDG_CACHE_HOME/uv`, `~/.cache/uv` or `~/Library/Caches/uv`, as `uvx`
-runs it; the cache of `pipx run`, `.cache` under `PIPX_HOME` or its
-default homes, or `pipx` in the user's cache directory), exit 4; when a
-file not written by `flightdeck service install` is at the service's
+`$XDG_CACHE_HOME/uv`, `~/.cache/uv`, `~/Library/Caches/uv` or
+`%LOCALAPPDATA%\uv\cache`, as `uvx` runs it; the cache of `pipx run`,
+`.cache` under `PIPX_HOME` or its default homes, or `pipx` in the user's
+cache directory), exit 4; when a file not written by `flightdeck service install` is at the service's
 path (the unit's first line and the plist's first comment say who wrote
 it, and a file that does not open with that line is never changed or
 removed), exit 1; when another `flightdeck`, not this service, holds the
@@ -15440,7 +15443,10 @@ see what is left and take it out:
 
 An agent whose only command belongs to another system on this machine (a
 program on a Windows drive, seen from WSL) is not found; its block has
-one line, `elsewhere`, that says where it is and what to run there.
+the line `elsewhere`, in place of `not found`, that says where it is and
+what to run there. When Flightdeck's files remain on this side,
+`left behind` follows it, and `status unknown` when they cannot be read,
+as for any agent that is gone.
 
 **The connector contract.** What every connector guarantees, so a new
 one behaves as the first does:
@@ -15449,24 +15455,20 @@ one behaves as the first does:
   connect can save for the agent (stops, content, billing mode), whether
   reading its status starts the agent's command (true for Claude Code
   alone), and why the integration is a preview, when it is one.
-
 - **Detect** finds the agent's command on `PATH`, reads its version
   and checks that it has the commands and options the connector runs.
   The check asks the CLI itself (its own help) and caches nothing
   between runs. It compares a version number only when no help text shows
   the need and the agent's documentation names the version. An agent that
-  lacks
-  them is found but **outdated**: the listing shows the version and
+  lacks them is found but **outdated**: the listing shows the version and
   what to do (update the agent, or install the integration from inside
   it), the installers' query reports it as `outdated` (`connected` once
   its integration is installed and turned on from inside it), and a
-  connect answers
-  or refuses before reading anything else (exit status 5 when it
-  refuses; an agent connected from inside it with nothing asked is
-  already connected, exit 0). A check
-  that cannot answer (the help command fails or prints no help) is an
-  error naming that command, never a guess either way. Detect changes
-  nothing and starts nothing else.
+  connect answers or refuses before reading anything else (exit status 5
+  when it refuses; an agent connected from inside it with nothing asked
+  is already connected, exit 0). A check that cannot answer (the help
+  command fails or prints no help) is an error naming that command, never
+  a guess either way. Detect changes nothing and starts nothing else.
 - **Status** reads the agent's configuration and never writes it. An
   agent is connected only when Flightdeck's integration is installed
   for the user and enabled; a saved token is reported as present, and

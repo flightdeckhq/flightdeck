@@ -331,12 +331,13 @@ func joinLines(lines ...string) string {
 // here. An agent that is not found, not connected, connected here, or
 // connected to a server beyond this machine or an https:// one has no
 // line. A connector that reads files (Traits.StatusRunsCLI false) is
-// asked for its status alone, so nothing is started for it, and has two
-// more lines: an update that is due, and an integration that is off,
-// since it is off only when something it needs is gone. Claude Code's
-// plugin is off because its user turned it off, and has none. The errors
-// of the agents' commands are returned apart, for a debug log; a
-// cancelled ctx ends the check, and its commands with it.
+// asked for its status alone, so nothing is started for it, and can have
+// two more lines: an update that is due, which comes before the line on
+// where it reports when both apply, and an integration that is off, which
+// stands alone, since it is off only when something it needs is gone.
+// Claude Code's plugin is off because its user turned it off, and has
+// none. The errors of the agents' commands are returned apart, for a
+// debug log; a cancelled ctx ends the check, and its commands with it.
 func CheckReporting(ctx context.Context, reg Registry, listen string) (lines []string, errs []error) {
 	here, ok := serverFor(listen)
 	if !ok {

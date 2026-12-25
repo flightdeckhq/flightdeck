@@ -737,6 +737,12 @@ func TestCheckReporting_AConnectorThatReadsFilesStartsNothing(t *testing.T) {
 				"To report here, run: flightdeck connect test-agent --port 4100"}},
 		{"an update is due", on(func(st *Status) { st.Update = "hooks of 0.11.0; this flightdeck brings 0.12.0" }), []string{
 			"Flightdeck's integration for Test Agent is out of date (hooks of 0.11.0; this flightdeck brings 0.12.0). To update it, run: flightdeck connect test-agent"}},
+		{"an update is due, and connected elsewhere on this machine", on(func(st *Status) {
+			st.Update, st.Server = "hooks of 0.11.0; this flightdeck brings 0.12.0", ""
+		}), []string{
+			"Flightdeck's integration for Test Agent is out of date (hooks of 0.11.0; this flightdeck brings 0.12.0). To update it, run: flightdeck connect test-agent",
+			"Test Agent reports to http://localhost:4000, not to this server at http://localhost:4100: its sessions are not recorded here. " +
+				"To report here, run: flightdeck connect test-agent --port 4100"}},
 		{"what connect saved is gone", on(func(st *Status) {
 			st.Enabled, st.TurnOn = false, "its saved server is gone; run flightdeck connect test-agent"
 		}), []string{"Test Agent does not report to Flightdeck: its saved server is gone; run flightdeck connect test-agent"}},

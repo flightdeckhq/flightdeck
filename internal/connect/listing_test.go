@@ -236,6 +236,22 @@ func TestMain_AnAgentThatIsGone(t *testing.T) {
 	if r := runRegistry(t, reg, "codex", "--remove", "--yes"); r.code != ExitOK || !removed {
 		t.Fatalf("--remove: %+v", r)
 	}
+
+	// Another system's command on this machine does not hide what is left.
+	gemini.det = Detection{Elsewhere: "on Windows, at /mnt/c/npm/gemini"}
+	copilot.det = Detection{Elsewhere: "on Windows, at /mnt/c/npm/copilot"}
+	want = listingHead + `
+  Gemini CLI (gemini-cli)
+    elsewhere      on Windows, at /mnt/c/npm/gemini
+    left behind    Flightdeck's telemetry is still in /home/ana/.gemini/settings.json; take it out with: flightdeck connect gemini-cli --remove
+
+  GitHub Copilot (copilot)
+    elsewhere      on Windows, at /mnt/c/npm/copilot
+    status unknown read /home/ana/.copilot/hooks/flightdeck.json: permission denied
+` + listingTail
+	if r := runRegistry(t, Registry{gemini, copilot}); r.code != ExitOK || r.stdout != want {
+		t.Fatalf("exit %d, listing:\n%s\nwant:\n%s", r.code, r.stdout, want)
+	}
 }
 
 func TestMain_DetectedMarksAPreview(t *testing.T) {

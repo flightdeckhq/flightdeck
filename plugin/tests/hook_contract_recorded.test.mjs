@@ -10,6 +10,7 @@
 // permission and one that runs, an MCP tool call, a sub-agent, and a slash
 // command. 2.1.358 adds eight, whose raw payloads and transcripts are
 // pinned too: what a hook carries that the plugin does not read yet.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

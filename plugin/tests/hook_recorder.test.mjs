@@ -1,6 +1,7 @@
 // The tools that record the contract fixtures: what a recording keeps, the
 // check that it names nobody, the watch on a transcript, the driver of a
 // streamed run, and the comparison of the hook types. No Claude Code runs.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

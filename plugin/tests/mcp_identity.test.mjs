@@ -5,6 +5,7 @@
 // Plus standalone tests for edge cases not in fixtures: empty
 // inputs, Unicode in name, type errors.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

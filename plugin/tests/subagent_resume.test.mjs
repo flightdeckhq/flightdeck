@@ -16,6 +16,7 @@
 //     child again;
 //   * a child session_end that failed is sent by a later hook, after the
 //     child's turns.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

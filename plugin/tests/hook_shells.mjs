@@ -6,6 +6,8 @@ import { accessSync, constants, mkdirSync, readFileSync, symlinkSync } from "nod
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { NO_SERVER } from "./clean_env.mjs";
+
 export const WINDOWS = process.platform === "win32";
 export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -107,7 +109,7 @@ export function hookProcessEnv(binDir, extra = {}) {
     }
     env.PATH = [binDir, "/usr/bin", "/bin"].join(delimiter);
   }
-  return { ...env, ...extra };
+  return { ...env, FLIGHTDECK_SERVER: NO_SERVER, ...extra };
 }
 
 /**

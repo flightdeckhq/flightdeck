@@ -1,6 +1,7 @@
 // tools/claude-sandbox.sh: every live check of the plugin runs through it,
 // so these are the rules that keep such a run away from the developer's own
 // Claude Code and Flightdeck. A shell script stands in for the binary.
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

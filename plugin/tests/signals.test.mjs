@@ -1,6 +1,7 @@
 // claude_code/signals.mjs: compaction and model-switch hooks become
 // session_signal events with bounded metadata and capture-gated text.
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 

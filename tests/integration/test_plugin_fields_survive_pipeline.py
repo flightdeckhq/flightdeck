@@ -217,6 +217,58 @@ def test_session_signals_land_and_a_model_switch_moves_the_session_model() -> No
     assert detail["session"]["model"] == "claude-opus-5"
 
 
+def test_a_context_window_tag_does_not_split_a_sessions_model() -> None:
+    """Claude Code's hooks name the model with a context-window tag
+    (``claude-opus-5-5[1m]``) and its model calls without one. The
+    session and all its events keep one model, and the id as sent stays
+    in ``model_requested``."""
+    model = "claude-opus-5-5"
+    tagged = f"{model}[1m]"
+    sid = str(uuid.uuid4())
+    flavor = f"test-plugin-model-tag-{uuid.uuid4().hex[:6]}"
+
+    def post(event_type: str, event_model: str, **fields: Any) -> None:
+        post_event(
+            make_event(
+                sid,
+                flavor,
+                event_type,
+                client_type="claude_code",
+                model=event_model,
+                **fields,
+            )
+        )
+
+    def wait_for_events(count: int) -> None:
+        wait_until(
+            lambda: get_session_event_count(sid) >= count,
+            timeout=10,
+            msg=f"expected {count} events for session {sid}",
+        )
+
+    post("session_start", tagged, sensor_version="flightdeck-plugin/test")
+    wait_until(
+        lambda: session_exists_in_fleet(sid),
+        timeout=10,
+        msg=f"session {sid} did not appear",
+    )
+    assert get_session_detail(sid)["session"]["model"] == model
+
+    # Each step is read back before the next one is sent: the last event
+    # alone would name the untagged model whatever the tagged one did.
+    steps = [("post_call", model), ("tool_call", tagged), ("post_call", model)]
+    for landed, (event_type, sent) in enumerate(steps, start=2):
+        extra = {"tool_name": "Bash"} if event_type == "tool_call" else {}
+        post(event_type, sent, **extra)
+        wait_for_events(landed)
+        assert get_session_detail(sid)["session"]["model"] == model
+
+    events = get_session_detail(sid)["events"]
+    assert {e["model"] for e in events} == {model}
+    tool_call = next(e for e in events if e["event_type"] == "tool_call")
+    assert tool_call["model_requested"] == tagged
+
+
 def test_a_malformed_session_signal_is_rejected() -> None:
     sid = str(uuid.uuid4())
     flavor = f"test-plugin-signals-{uuid.uuid4().hex[:6]}"

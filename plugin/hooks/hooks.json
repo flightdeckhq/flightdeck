@@ -116,6 +116,17 @@
         ]
       }
     ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/observe_cli.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -143,7 +154,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/observe_cli.mjs\"",
-            "timeout": 15
+            "timeout": 30
           }
         ]
       }
@@ -207,6 +218,18 @@
         ]
       }
     ],
+    "PreSkillShellCommand": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/observe_cli.mjs\"",
+            "timeout": 15,
+            "async": true
+          }
+        ]
+      }
+    ],
     "TaskCreated": [
       {
         "hooks": [
@@ -244,6 +267,18 @@
       }
     ],
     "CwdChanged": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/observe_cli.mjs\"",
+            "timeout": 15,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "DirectoryAdded": [
       {
         "hooks": [
           {

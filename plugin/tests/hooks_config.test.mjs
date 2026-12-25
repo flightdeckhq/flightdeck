@@ -2,6 +2,7 @@
 // normal worst case, and PreToolUse runs only for MCP tools (the only
 // tools the plugin gates).
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
@@ -26,18 +27,21 @@ const EXPECTED_TIMEOUTS = {
   PostToolUseFailure: 30,
   Stop: 30,
   StopFailure: 30,
+  Interrupt: 30,
   SubagentStop: 30,
   PreCompact: 15,
-  PostCompact: 15,
+  PostCompact: 30,
   PostModelSwitch: 15,
   Notification: 15,
   PermissionRequest: 15,
   PermissionDenied: 15,
   UserPromptExpansion: 15,
+  PreSkillShellCommand: 15,
   TaskCreated: 15,
   TaskCompleted: 15,
   TeammateIdle: 15,
   CwdChanged: 15,
+  DirectoryAdded: 15,
   ConfigChange: 15,
   Elicitation: 15,
   ElicitationResult: 15,
@@ -69,7 +73,7 @@ describe("hooks.json", () => {
 
   it("the flushing hooks' timeouts cover the auth probes and a few turns", () => {
     const probes = MAX_AUTH_PROBES * AUTH_STATUS_TIMEOUT_MS;
-    for (const event of ["PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SubagentStop"]) {
+    for (const event of ["PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "Interrupt", "PostCompact", "SubagentStop"]) {
       assert.ok(timeoutOf(event) * 1000 >= probes + 5 * TIMEOUT_MS, event);
     }
   });
@@ -130,10 +134,12 @@ describe("hooks.json", () => {
       "PermissionRequest",
       "PermissionDenied",
       "UserPromptExpansion",
+      "PreSkillShellCommand",
       "TaskCreated",
       "TaskCompleted",
       "TeammateIdle",
       "CwdChanged",
+      "DirectoryAdded",
       "ConfigChange",
       "ElicitationResult",
       "SubagentStart",

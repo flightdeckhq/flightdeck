@@ -184,6 +184,62 @@ func TestParse_BadMetricsEnv(t *testing.T) {
 	}
 }
 
+func TestParse_OTLPContent(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		env  string
+		want string
+	}{
+		{nil, "", "declared"},
+		{nil, "declared", "declared"},
+		{nil, "off", "off"},
+		{[]string{"--otlp-content", "off"}, "", "off"},
+		{[]string{"--otlp-content=off"}, "declared", "off"},
+		{[]string{"--otlp-content", "declared"}, "off", "declared"},
+		// The flag decides, so the variable's typo does not matter.
+		{[]string{"--otlp-content", "off"}, "of", "off"},
+	} {
+		o, err := Parse(c.args, envOf(map[string]string{"FLIGHTDECK_OTLP_CONTENT": c.env}), &bytes.Buffer{})
+		if err != nil || o.OTLPContent != c.want {
+			t.Errorf("Parse(%q) with FLIGHTDECK_OTLP_CONTENT=%q: %q, %v; want %q", c.args, c.env, o.OTLPContent, err, c.want)
+		}
+	}
+	// A value that is neither never falls back to the one that lets
+	// content in: an empty flag (an unset variable in the caller's own
+	// script) and another spelling are refused with both values named.
+	for _, c := range []struct {
+		args []string
+		env  string
+	}{
+		{[]string{"--otlp-content", "of"}, ""},
+		{[]string{"--otlp-content", "of"}, "off"},
+		{[]string{"--otlp-content="}, "off"},
+		{nil, "of"},
+		{nil, "OFF"},
+		{nil, "false"},
+		{nil, " off"},
+	} {
+		_, err := Parse(c.args, envOf(map[string]string{"FLIGHTDECK_OTLP_CONTENT": c.env}), &bytes.Buffer{})
+		if err == nil {
+			t.Errorf("Parse(%q) with FLIGHTDECK_OTLP_CONTENT=%q was accepted", c.args, c.env)
+			continue
+		}
+		for _, want := range []string{"--otlp-content", "FLIGHTDECK_OTLP_CONTENT", "declared", "off (it is never stored)"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("Parse(%q) with %q: the error lacks %q: %v", c.args, c.env, want, err)
+			}
+		}
+	}
+	// A health check asks whether the instance serves; the setting is
+	// the server's to report.
+	if o, err := Parse([]string{"health", "--otlp-content", "off"}, envOf(map[string]string{"FLIGHTDECK_OTLP_CONTENT": "of"}), &bytes.Buffer{}); err != nil || !o.Health {
+		t.Errorf("health: %+v, %v", o, err)
+	}
+	if o, err := Parse([]string{"health"}, envOf(map[string]string{"FLIGHTDECK_OTLP_CONTENT": "of"}), &bytes.Buffer{}); err != nil || !o.Health {
+		t.Errorf("health with a typo in the variable: %+v, %v", o, err)
+	}
+}
+
 func TestParse_VersionNeedsNoDatabase(t *testing.T) {
 	o, err := Parse([]string{"--version"}, envOf(nil), &bytes.Buffer{})
 	if err != nil || !o.Version {

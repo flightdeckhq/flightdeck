@@ -5,6 +5,7 @@
 // Uses only Node.js built-in modules (global fetch, AbortController).
 
 import { displayServerUrl, HIDDEN_SERVER, redactServerUrl, truncateUtf8 } from "./config.mjs";
+import { log } from "./log.mjs";
 
 // Abort the fire-and-forget event POST after 2s. The hook runs inline in the
 // Claude Code tool lifecycle, so a hung or unreachable control plane must
@@ -40,8 +41,8 @@ export const TIMEOUT_MS = 2000;
  * is bounded by the number of POST attempts per hook (at most two).
  */
 export function logUnreachable(server, shortError) {
-  process.stderr.write(
-    `[flightdeck] cannot reach ${displayServerUrl(server)}: ${redactUserinfo(shortError)}. events dropped for this session.\n`,
+  log(
+    `[flightdeck] cannot reach ${displayServerUrl(server)}: ${redactUserinfo(shortError)}. events dropped for this session.`,
   );
 }
 
@@ -167,9 +168,9 @@ export function serializeEvent(payload) {
   if (size <= MAX_EVENT_BODY_BYTES || payload.content == null) return body;
   const bare = JSON.stringify(withoutContent(payload));
   if (encodedBytes(bare) > MAX_EVENT_BODY_BYTES) {
-    process.stderr.write(
+    log(
       `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes and over the event ` +
-        "size limit without its content; it is sent as it is.\n",
+        "size limit without its content; it is sent as it is.",
     );
     return body;
   }
@@ -177,9 +178,9 @@ export function serializeEvent(payload) {
   // not fit, no cap does; that skips the search (each step serialises
   // the whole event).
   if (encodedBytes(serializeCut(payload, 0)) > MAX_EVENT_BODY_BYTES) {
-    process.stderr.write(
+    log(
       `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes and its content cannot be cut ` +
-        "to fit the event size limit; the event is sent without it.\n",
+        "to fit the event size limit; the event is sent without it.",
     );
     return bare;
   }
@@ -201,15 +202,15 @@ export function serializeEvent(payload) {
     }
   }
   if (best !== null) {
-    process.stderr.write(
+    log(
       `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes; ` +
-        `content strings over ${bestCap} bytes were cut to fit the event size limit.\n`,
+        `content strings over ${bestCap} bytes were cut to fit the event size limit.`,
     );
     return best;
   }
-  process.stderr.write(
+  log(
     `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes and its content cannot be cut ` +
-      "to fit the event size limit; the event is sent without it.\n",
+      "to fit the event size limit; the event is sent without it.",
   );
   return bare;
 }
@@ -399,7 +400,7 @@ async function deliverDirective(sessionId, response) {
   try {
     await directiveSink(sessionId, directive);
   } catch (err) {
-    process.stderr.write(`[flightdeck] WARN: applying a directive failed: ${shortErrorFrom(err)}\n`);
+    log(`[flightdeck] WARN: applying a directive failed: ${shortErrorFrom(err)}`);
   }
 }
 

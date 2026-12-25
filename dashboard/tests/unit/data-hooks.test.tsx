@@ -123,6 +123,109 @@ describe("useSession review regressions", () => {
   });
 });
 
+describe("useSession with refetchOnOpen", () => {
+  const inState = (id: string, state: string) => ({ ...detail(id), session: { session_id: id, state } });
+
+  it("reads a session again on every opening, and marks what it shows meanwhile outdated", async () => {
+    for (const id of ["s-open", "s-next"]) invalidateSessionCache(id);
+    api.fetchSession.mockImplementation(async (id: string) => inState(id, "active"));
+    const { result, rerender, unmount } = renderHook(
+      ({ id }: { id: string | null }) => useSession(id, 100, 0, true),
+      { initialProps: { id: "s-open" as string | null } },
+    );
+    await waitFor(() => expect(result.current.data?.session.state).toBe("active"));
+    expect(result.current.outdated).toBe(false);
+
+    // Closed and opened again; then another session in between; then a
+    // new mount (another page's drawer). Each asks again.
+    for (const reopen of [
+      () => rerender({ id: null }),
+      () => rerender({ id: "s-next" }),
+    ]) {
+      reopen();
+      await act(async () => {});
+      let answer: (v: unknown) => void = () => {};
+      api.fetchSession.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+      rerender({ id: "s-open" });
+      expect(result.current.data?.session.session_id).toBe("s-open");
+      expect(result.current.outdated).toBe(true);
+      expect(result.current.loading).toBe(true);
+      await act(async () => answer(inState("s-open", "closed")));
+      expect(result.current.data?.session.state).toBe("closed");
+      expect(result.current.outdated).toBe(false);
+    }
+    unmount();
+    const calls = api.fetchSession.mock.calls.length;
+    const again = renderHook(() => useSession("s-open", 100, 0, true));
+    expect(again.result.current.outdated).toBe(true);
+    await waitFor(() => expect(again.result.current.outdated).toBe(false));
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it("a refetch while the session stays open is not outdated", async () => {
+    invalidateSessionCache("s-live");
+    api.fetchSession.mockResolvedValue(inState("s-live", "active"));
+    const { result, rerender } = renderHook(({ rk }) => useSession("s-live", 100, rk, true), {
+      initialProps: { rk: 0 },
+    });
+    await waitFor(() => expect(result.current.outdated).toBe(false));
+    rerender({ rk: 1 });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.outdated).toBe(false);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+  });
+});
+
+describe("useSession with two callers on one session", () => {
+  // Fleet's own run drawer and the per-agent modal's can show the same
+  // run, and Fleet's clock re-renders both every second.
+  const RENDERS = 5;
+  async function renderBoth(...callers: Array<() => void>) {
+    for (let i = 0; i < RENDERS; i++) {
+      for (const render of callers) {
+        render();
+        await act(async () => {});
+      }
+    }
+  }
+
+  it("reads the session once per opening, however often both re-render", async () => {
+    invalidateSessionCache("s-two");
+    api.fetchSession.mockImplementation(async (id: string) => detail(id));
+    const calls = api.fetchSession.mock.calls.length;
+    const first = renderHook(() => useSession("s-two", 100, 0, true));
+    await waitFor(() => expect(first.result.current.outdated).toBe(false));
+    const second = renderHook(() => useSession("s-two", 100, 0, true));
+    await waitFor(() => expect(second.result.current.outdated).toBe(false));
+
+    await renderBoth(first.rerender, second.rerender);
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls + 2);
+    expect(first.result.current.outdated).toBe(false);
+    expect(second.result.current.outdated).toBe(false);
+  });
+
+  it("settles when one has refetched for a live change and the other has not", async () => {
+    invalidateSessionCache("s-two-live");
+    api.fetchSession.mockImplementation(async (id: string) => detail(id));
+    const calls = api.fetchSession.mock.calls.length;
+    const first = renderHook(({ rk }) => useSession("s-two-live", 100, rk, true), {
+      initialProps: { rk: 0 },
+    });
+    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    first.rerender({ rk: 1 });
+    await waitFor(() => expect(first.result.current.loading).toBe(false));
+    const second = renderHook(() => useSession("s-two-live", 100, 0, true));
+    await waitFor(() => expect(second.result.current.outdated).toBe(false));
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls + 3);
+
+    // The second's read does not say it follows the first's change, so
+    // the first reads once more; that read serves both.
+    await renderBoth(() => first.rerender({ rk: 1 }), second.rerender);
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls + 4);
+    expect(second.result.current.outdated).toBe(false);
+  });
+});
+
 describe("useSession and the events cache", () => {
   it("merges a newest-N fetch into a longer cached list instead of skipping it", async () => {
     invalidateSessionCache("s-merge");

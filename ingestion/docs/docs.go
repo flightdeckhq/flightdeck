@@ -27,6 +27,9 @@ const docTemplate = `{
                     },
                     "reason": {
                         "type": "string"
+                    },
+                    "session_id": {
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -50,6 +53,13 @@ const docTemplate = `{
                     },
                     "directive": {
                         "$ref": "#/components/schemas/handlers.DirectiveResponse"
+                    },
+                    "features": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
                     },
                     "status": {
                         "type": "string"
@@ -215,7 +225,7 @@ const docTemplate = `{
         },
         "/v1/events": {
             "post": {
-                "description": "Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row.",
+                "description": "Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row. An event may list up to 16 other session ids in directive_session_ids; the response then carries the oldest directive pending for the event's own session or any of them, and directive.session_id names the one it is for. features lists what this server supports: child_directives means it honours directive_session_ids. An event may name the turn of its run it belongs to in turn_id, a string of 1 to 128 printable ASCII characters without spaces.",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -300,7 +310,7 @@ const docTemplate = `{
         },
         "/v1/heartbeat": {
             "post": {
-                "description": "Validates bearer token, publishes heartbeat to NATS, returns directive envelope",
+                "description": "Validates bearer token, publishes heartbeat to NATS, returns directive envelope. A directive names the session it was addressed to in session_id.",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -376,7 +386,7 @@ const docTemplate = `{
         },
         "/v1/logs": {
             "post": {
-                "description": "OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).",
+                "description": "OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -744,7 +754,7 @@ const docTemplate = `{
         },
         "/v1/traces": {
             "post": {
-                "description": "OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).",
+                "description": "OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).",
                 "parameters": [
                     {
                         "description": "Bearer token",

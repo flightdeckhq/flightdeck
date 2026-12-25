@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/otlpstage"
 )
 
@@ -507,7 +507,9 @@ func partialCount(m map[string]any, key string) (int64, bool) {
 func (r *resolver) tool(s *session, n *node) map[string]any {
 	p := r.base(s, "tool_call", r.id(idEvent, n.spanHex()), n.fact.EndNs)
 	if name := metaText(n.meta, attrToolName); name != "" {
-		p["tool_name"] = name
+		// A name is metadata, kept with capture off, so it is bounded as
+		// the other names are.
+		p["tool_name"] = truncateUTF8(name, maxIdentityBytes)
 	}
 	if id := metaText(n.meta, attrToolCallID); id != "" && id != adkNotSpecifiedID {
 		p["tool_use_id"] = id

@@ -82,7 +82,7 @@ Stop Flightdeck (Ctrl+C), then run the install command again. It replaces `fligh
 
 On the machine that runs Flightdeck, the Claude Code plugin and the Python sensor find it at `http://localhost:4000` with the development token: install them as the [README](../README.md#connect-your-agents) shows and set nothing.
 
-- **Claude Code:** `flightdeck connect claude-code` installs the plugin (the PowerShell installer offers to when it finds Claude Code, and `$env:FLIGHTDECK_CONNECT = "claude-code"` before it connects without asking) and points it at the Flightdeck running on this machine, on whichever port; when none runs yet, it says to start it. The plugin's hooks run `node`, so Node.js 22 or later must be on your `PATH`.
+- **Claude Code:** `flightdeck connect claude-code` installs the plugin (the PowerShell installer offers to when it finds Claude Code, and `$env:FLIGHTDECK_CONNECT = "claude-code"` before it connects without asking) and points it at the Flightdeck running on this machine, on whichever port; when none runs yet, it says to start it. The plugin's hooks run `node`, so Node.js 22 or later must be on your `PATH`; in releases after v0.11.0 the command says so when it is missing or older.
 - **Python agents:** the sensor supports Python 3.11 to 3.14. With the Python launcher: `py -m pip install flightdeck-sensor`.
 
 For a Flightdeck on another machine, give the agent its address and a token minted under **Settings → Access tokens**. The plugin and the sensor take the same two values: the server's address (`https://flightdeck.example.com`; the ingestion URL its start-up block prints, ending in `/ingest`, works too) and the token. In PowerShell, for the current window:

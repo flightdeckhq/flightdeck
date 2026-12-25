@@ -3,6 +3,7 @@
 // case runs the entry script itself against a server that records what it
 // is sent, and the cases at the end prove that Claude Code is still
 // reported where its environment or payload only resembles another host.
+import "./clean_env.mjs";
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -227,7 +228,17 @@ describe("Claude Code is still reported", () => {
     });
   }
 
-  for (const recording of ["claude-code-2.1.306-hooks.jsonl", join("claude-code-2.1.316", "hooks.jsonl")]) {
+  // These catch a payload mark or a known variable that Claude Code itself
+  // sends. They cannot catch a second plugin-root variable: when these were
+  // recorded, the recorder kept a fixed list of names with only
+  // CLAUDE_PLUGIN_ROOT of that kind. It now keeps every such name, so a
+  // later recording can. The evidence until then is the strings of the
+  // 2.1.339, 2.1.353 and 2.1.358 binaries, which hold no other such name.
+  for (const recording of [
+    "claude-code-2.1.306-hooks.jsonl",
+    join("claude-code-2.1.316", "hooks.jsonl"),
+    join("claude-code-2.1.358", "hooks.jsonl"),
+  ]) {
     it(`in every hook of ${recording}`, () => {
       const lines = readFileSync(join(PLUGIN_ROOT, "tests", "fixtures", recording), "utf8").trim().split("\n");
       assert.ok(lines.length > 0);

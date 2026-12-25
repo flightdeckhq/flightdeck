@@ -4,6 +4,7 @@
 // nothing, except SessionStart's one notice. A missing Node.js is another
 // matter: no plugin code runs then, and the failure shown is the message.
 // The handlers are read from hooks.json, so one added later is covered.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -23,7 +24,7 @@ import { HANDLERS, PLUGIN_ROOT, SHELLS, WINDOWS, hookProcessEnv, runHookCommand 
 const SHELL = SHELLS.find((shell) => shell.name === (WINDOWS ? "powershell" : "sh"));
 const SCRIPT = join(PLUGIN_ROOT, "hooks", "scripts", "observe_cli.mjs");
 
-// 27 handlers against four servers, up to six seconds each: run in
+// 30 handlers against four servers, up to six seconds each: run in
 // sequence they take minutes. Eight at once keeps the file under a minute
 // without starving the hooks' own two-second request timeout of CPU.
 const CONCURRENCY = 8;
@@ -106,6 +107,8 @@ function payloadFor({ event, matcher }) {
     task_subject: "a task",
     old_cwd: root,
     new_cwd: root,
+    directory: root,
+    command_name: "probe",
     mcp_server_name: "reference",
     ...(event.startsWith("Subagent")
       ? { agent_id: "agent-1", agent_type: "Explore", agent_transcript_path: transcript, last_assistant_message: "done" }

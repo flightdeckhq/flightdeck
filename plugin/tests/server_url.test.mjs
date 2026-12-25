@@ -7,6 +7,7 @@
 // systemMessage. The run against the real binary is in
 // cmd/flightdeck/plugin_test.go.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -108,6 +108,41 @@ def test_litellm_stream_through_the_openai_sdk_lands_one_post_call_with_trailing
         assert streaming["ttft_ms"] is not None
 
 
+@pytest.mark.skipif(
+    not hasattr(CustomStreamWrapper, "close"), reason="this litellm's streams have no close()"
+)
+def test_a_litellm_stream_closed_early_lands_when_it_closes(
+    sensor_reset: None,
+    unique_flavor: str,
+) -> None:
+    """The stream is still held and no other call is made, so only its
+    ``close()`` can have reported the call."""
+    flavor = unique_flavor
+    with respx.mock(assert_all_called=False, assert_all_mocked=True) as rmock:
+        rmock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=_openai_chat_sse()
+        )
+        flightdeck_sensor.init(server=INGESTION_URL, token=TOKEN)
+        flightdeck_sensor.patch(quiet=True)
+        stream = litellm.completion(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": "Hello"}],
+            stream=True,
+            api_key="test-key",
+        )
+        next(stream)
+        stream.close()
+
+        def _landed() -> bool:
+            events = _query_events_for_flavor(flavor)
+            return any(e["event_type"] == "post_call" for e in events)
+
+        wait_until(_landed, timeout=20, msg="the closed stream's post_call")
+        assert stream is not None
+        post_call = _teardown_and_expect_one(flavor, "post_call")
+        assert post_call["payload"]["streaming"]["final_outcome"] == "aborted"
+
+
 # The two deployments of the Router test: hosts under .invalid, which no
 # resolver answers, mocked by respx.
 PRIMARY_BASE = "https://primary.invalid/v1"

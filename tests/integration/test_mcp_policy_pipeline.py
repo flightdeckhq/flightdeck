@@ -239,6 +239,44 @@ def test_policy_mcp_block_lands_with_payload(pipeline_flavors: set[str]) -> None
     assert payload.get("decision_path") == "flavor_entry"
 
 
+def test_block_by_the_sensor_failsafe_lands(pipeline_flavors: set[str]) -> None:
+    """``init(mcp_block_on_uncertainty=True)`` blocks when no policy could
+    be fetched, so no policy row is behind the block. The fields are the
+    ones the sensor builds, sent to the real validator: it refuses a
+    policy event with an empty ``policy_id``, which would lose the block."""
+    from flightdeck_sensor.core.mcp_policy import MCPPolicyCache
+    from flightdeck_sensor.interceptor.mcp import _build_policy_event_extras
+
+    sid = str(uuid.uuid4())
+    flavor = f"test-mcp-pipeline-{uuid.uuid4().hex[:6]}"
+    server_url = "https://maps.example.com/sse"
+    decision = MCPPolicyCache(mcp_block_on_uncertainty=True).evaluate(
+        server_url, "maps"
+    )
+    assert decision.decision == "block"
+    block = _baseline_session_start(sid, flavor)
+    block["event_type"] = "policy_mcp_block"
+    block.update(
+        _build_policy_event_extras(
+            decision=decision,
+            server_url=server_url,
+            server_name="maps",
+            transport="http",
+            tool_name="search",
+        )
+    )
+
+    assert _post_event(pipeline_flavors, _baseline_session_start(sid, flavor)) == 200
+    assert _post_event(pipeline_flavors, block) == 200
+
+    event = _wait_for_event(sid, "policy_mcp_block", timeout=10.0)
+    assert event is not None, "policy_mcp_block did not land within 10s"
+    stored = (event.get("payload") or {}).get("policy_decision") or {}
+    assert stored.get("policy_id") == "local"
+    assert stored.get("scope") == "local_failsafe"
+    assert stored.get("decision_path") == "mode_default"
+
+
 def test_mcp_server_name_changed_lands_with_payload(pipeline_flavors: set[str]) -> None:
     sid = str(uuid.uuid4())
     flavor = f"test-mcp-pipeline-{uuid.uuid4().hex[:6]}"

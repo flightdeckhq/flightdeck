@@ -31,6 +31,8 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { log } from "./log.mjs";
+
 // Name of the plugin's directory under the system temp root, the
 // fallback location.
 export const STATE_DIR_NAME = "flightdeck-plugin";
@@ -332,9 +334,7 @@ export function clearSessionMarkers(markerKey, sessionId = "", { recordEnded = f
       unlinkSync(join(dir, name));
     } catch (err) {
       if (!err || err.code !== "ENOENT") {
-        process.stderr.write(
-          `[flightdeck] WARN: clearSessionCacheFiles unlink ${name}: ${err.message}\n`,
-        );
+        log(`[flightdeck] WARN: clearSessionCacheFiles unlink ${name}: ${err.message}`);
       }
     }
   }
@@ -555,7 +555,8 @@ export function claimStartFailureNotice(sessionId) {
 }
 
 // ---------------------------------------------------------------------
-// Ended subagent marker. SubagentStop leaves it for the child session;
+// Ended subagent marker. SubagentStop, or the parent's Interrupt or Stop
+// for an interrupted subagent, leaves it for the child session;
 // a later SubagentStart of the same child (a SendMessage resume, or a
 // finished background task waking the subagent) removes it and sends
 // the child's session_start again, re-attaching the closed row. While it
@@ -582,6 +583,19 @@ export function markSubagentEnded(childSessionId, at = new Date().toISOString())
 /** Whether ``childSessionId`` ended and was not resumed since. */
 export function isSubagentEnded(childSessionId) {
   return existsSync(join(stateDir(), `subagent-ended-${childSessionId}.txt`));
+}
+
+/**
+ * When ``childSessionId`` ended, in epoch milliseconds, or null when it is
+ * not ended (or its marker cannot be read).
+ */
+export function subagentEndedAt(childSessionId) {
+  try {
+    const at = Date.parse(readFileSync(join(stateDir(), `subagent-ended-${childSessionId}.txt`), "utf8").trim());
+    return Number.isFinite(at) ? at : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Forget that ``childSessionId`` ended (it is resumed). */

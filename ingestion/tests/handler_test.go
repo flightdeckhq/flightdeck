@@ -53,10 +53,17 @@ func (m *mockPublisher) Publish(_ string, data []byte) (uint64, error) {
 	return uint64(len(m.published)), nil
 }
 
-type mockDirStore struct{ directive *handlers.DirectiveResponse }
+// mockDirStore answers every lookup with directive and err, and keeps the
+// sessions each lookup asked for.
+type mockDirStore struct {
+	directive *handlers.DirectiveResponse
+	err       error
+	asked     [][]string
+}
 
-func (m *mockDirStore) LookupPending(_ context.Context, _ string) (*handlers.DirectiveResponse, error) {
-	return m.directive, nil
+func (m *mockDirStore) LookupPending(_ context.Context, sessionIDs []string) (*handlers.DirectiveResponse, error) {
+	m.asked = append(m.asked, sessionIDs)
+	return m.directive, m.err
 }
 
 // mockSessAttacher satisfies handlers.SessionAttacher. attached and
@@ -1568,5 +1575,81 @@ func TestEventsHandler_SessionSignal(t *testing.T) {
 				t.Errorf("body should mention %q, got %s", tc.says, body)
 			}
 		})
+	}
+}
+
+// --- turn_id ---
+
+// turn_id is optional on every event type and checked for its form: an
+// opaque printable ASCII id without spaces. An accepted value reaches the
+// bus as sent; a refused one publishes nothing and is not echoed.
+func TestEventsHandler_TurnID(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  int
+	}{
+		{"a UUID", "0c1e6b52-7f0b-4c1e-9a55-3f1f0d2b9e77", http.StatusOK},
+		{"one character", "7", http.StatusOK},
+		{"128 characters", strings.Repeat("t", 128), http.StatusOK},
+		{"the first and last printable characters", "!&#%~", http.StatusOK},
+		{"null counts as absent", nil, http.StatusOK},
+		{"empty", "", http.StatusBadRequest},
+		{"129 characters", strings.Repeat("t", 129), http.StatusBadRequest},
+		{"a space", "fix the bug", http.StatusBadRequest},
+		{"a trailing newline", "turn-1\n", http.StatusBadRequest},
+		{"a tab", "turn\t1", http.StatusBadRequest},
+		{"a NUL", "turn\x001", http.StatusBadRequest},
+		{"DEL", "turn\x7f1", http.StatusBadRequest},
+		{"a non-ASCII letter", "tour-é", http.StatusBadRequest},
+		{"a number", 42, http.StatusBadRequest},
+		{"a boolean", true, http.StatusBadRequest},
+		{"an object", map[string]any{"id": "x"}, http.StatusBadRequest},
+		{"a list", []any{"x"}, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := pluginEventPayload("post_call")
+			payload["turn_id"] = tc.value
+			body, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatalf("encode: %v", err)
+			}
+			code, resp, published := postCapturing(t, body)
+			if code != tc.want {
+				t.Fatalf("status %d, want %d (body %s)", code, tc.want, resp)
+			}
+			if tc.want == http.StatusOK {
+				if !bytes.Equal(published, body) {
+					t.Errorf("published %s, want it as sent: %s", published, body)
+				}
+				return
+			}
+			if !strings.Contains(resp, "turn_id must be a string of 1 to 128") {
+				t.Errorf("response %s does not state the rule", resp)
+			}
+			if text, ok := tc.value.(string); ok && text != "" && strings.Contains(resp, text) {
+				t.Errorf("response %s quotes the refused value", resp)
+			}
+			if published != nil {
+				t.Errorf("published a refused event: %s", published)
+			}
+		})
+	}
+}
+
+// The form is checked whatever the event type, those that belong to no
+// turn included.
+func TestEventsHandler_TurnID_CheckedOnEveryEventType(t *testing.T) {
+	for _, eventType := range []string{
+		"pre_call", "post_call", "embeddings", "tool_call", "mcp_tool_call",
+		"session_end", "directive_result",
+	} {
+		for value, want := range map[string]int{"turn-1": http.StatusOK, "not a turn id": http.StatusBadRequest} {
+			payload := pluginEventPayload(eventType)
+			payload["turn_id"] = value
+			if code, body := runEventValidationTest(t, payload); code != want {
+				t.Errorf("%s with turn_id %q: status %d, want %d (body %s)", eventType, value, code, want, body)
+			}
+		}
 	}
 }

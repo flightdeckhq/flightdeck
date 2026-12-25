@@ -606,7 +606,7 @@ const docTemplate = `{
         },
         "/v1/directives": {
             "post": {
-                "description": "Issues a shutdown or custom directive. Targets: one session (session_id); every live (active or idle) session of a flavor (shutdown_flavor, or custom with flavor); or every live run of an agent that can act on it (agent_id, with shutdown or custom). A run takes a shutdown when its context.supports_directives is true, or when it omits the flag and its client type supports directives by default (a run with no client type does unless it is marked Claude Code). A custom directive also needs a client type that runs custom handlers and a run flavor that registered the fingerprint; with agent_id, an optional flavor keeps the agent's runs of that flavor. A custom directive with session_id goes to that session alone, and a flavor beside it only narrows the fingerprint check. All rows of a fan-out are inserted in one transaction. The body is the last row created, and the X-Directive-Count header says how many were created.",
+                "description": "Issues a shutdown or custom directive. Targets: one session (session_id); every live (active or idle) session of a flavor (shutdown_flavor); every live session of a flavor that is not a sub-agent (custom with flavor); or every live run of an agent that can act on it (agent_id, with shutdown or custom). A run takes a shutdown when its context.supports_directives is true, or when it omits the flag and its client type supports directives by default (a run with no client type does unless it is marked Claude Code). A custom directive also needs a client type that runs custom handlers and a run flavor that registered the fingerprint; with agent_id, an optional flavor keeps the agent's runs of that flavor. A custom directive with session_id goes to that session alone, and a flavor beside it only narrows the fingerprint check. All rows of a fan-out are inserted in one transaction. The body is the last row created, and the X-Directive-Count header says how many were created.",
                 "consumes": [
                     "application/json"
                 ],
@@ -654,7 +654,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "No live session of the flavor or the agent can take the directive",
+                        "description": "No live session of the flavor (for custom, none that is not a sub-agent) or of the agent can take the directive",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2688,7 +2688,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "flavor": {
-                    "description": "shutdown_flavor: the flavor to stop. custom: every live session of\nthe flavor; with agent_id, keeps the agent's runs of this flavor;\nwith session_id, only narrows the fingerprint check. Empty for\nshutdown.",
+                    "description": "shutdown_flavor: the flavor to stop. custom: every live session of\nthe flavor that is not a sub-agent; with agent_id, keeps the\nagent's runs of this flavor; with session_id, only narrows the\nfingerprint check. Empty for shutdown.",
                     "type": "string"
                 },
                 "grace_period_ms": {
@@ -3953,7 +3953,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "has_pending_directive": {
-                    "description": "HasPendingDirective is true when an undelivered shutdown directive exists.",
+                    "description": "HasPendingDirective is true when an undelivered shutdown will reach\nthis session: one addressed to it, or to its flavor with no\nsession. One addressed to another session of the flavor does not\ncount.",
                     "type": "boolean"
                 },
                 "host": {

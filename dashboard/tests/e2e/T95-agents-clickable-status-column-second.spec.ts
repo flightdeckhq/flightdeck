@@ -50,9 +50,9 @@ test.describe("T95 — /agents STATUS column second + clickable chip", () => {
     // 2. Row geometry. Wait for the table to populate, then
     // sample the first canonical row and walk its <td> list.
     await expect(
-      page.locator('[data-testid^="agent-row-"]').first(),
+      page.locator('[data-testid^="agent-row-"][data-agent-id]').first(),
     ).toBeVisible({ timeout: 10_000 });
-    const firstRow = page.locator('[data-testid^="agent-row-"]').first();
+    const firstRow = page.locator('[data-testid^="agent-row-"][data-agent-id]').first();
     const agentId = await firstRow.getAttribute("data-agent-id");
     expect(agentId).toBeTruthy();
     const cells = firstRow.locator("td");

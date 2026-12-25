@@ -29,7 +29,7 @@ binary=~/.local/share/claude/versions/<version>
    `hook-recorder/hooks/hooks.json` or a scenario to
    `hook-recorder/record-scenarios.mjs`.
 
-2. **Record the hooks.** About thirty-five short model calls:
+2. **Record the hooks.** About fifty model calls:
 
    ```bash
    "$sandbox" "$binary" -- env FD_RECORD_PYTHON=/path/to/python-with-mcp \
@@ -40,7 +40,8 @@ binary=~/.local/share/claude/versions/<version>
    `plugin/tests/fixtures/claude-code-<version>/`:
 
    - `hooks.jsonl`: every hook payload, with the scenario's name, the hook's
-     start time and the Claude Code variables the plugin reads;
+     start time, the Claude Code variables the plugin reads and any other
+     `<NAME>_PLUGIN_ROOT`;
    - `transcripts/`: the sessions' transcripts. Turns are kept whole; of any
      other record only its type and its place in the chain is
      (`"omitted": true`), because Claude Code also writes down the tools on
@@ -57,11 +58,36 @@ binary=~/.local/share/claude/versions/<version>
    nothing. `env FD_RECORD_ONLY="<scenario>"` runs one scenario and prints
    the recording instead.
 
-3. **Replay the recording.** Add the version to
+3. **Record the plugin commands** that `flightdeck connect` runs. No model
+   call; it installs the released plugin from GitHub into the sandbox:
+
+   ```bash
+   "$sandbox" "$binary" -- "$repo/scripts/record-claude-plugin-cli.sh"
+   ```
+
+   It prints what each command answered: exit status, stdout and stderr,
+   with the sandbox's directory as `$SANDBOX`. Bring both stand-ins,
+   `scripts/fake-claude.sh` and `internal/connect/fakeclaude/fakeclaude.go`,
+   up to date with it, and the version they answer with (`standInVersion` in
+   `internal/connect/claudecode_test.go`). Then compare the shell one, which
+   answers the same script:
+
+   ```bash
+   state=$(mktemp -d)
+   FAKE_CLAUDE_STATE=$state "$sandbox" "$repo/scripts/fake-claude.sh" -- \
+     "$repo/scripts/record-claude-plugin-cli.sh"
+   ```
+
+   It refuses two commands the connector never runs (`plugin disable`, and
+   adding a marketplace that does not exist), and its answers are shorter
+   where its header says so. `go test ./internal/connect/...` then holds the
+   Go one to the shell one.
+
+4. **Replay the recording.** Add the version to
    `../hook_contract_recorded.test.mjs`, then run `make test-plugin`. Keep
    the recordings of older versions: users have those installed.
 
-4. **Run the live suite**, which loads the plugin itself:
+5. **Run the live suite**, which loads the plugin itself:
 
    ```bash
    "$sandbox" "$binary" -- env FLIGHTDECK_LIVE_CLAUDE=1 \

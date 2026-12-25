@@ -787,11 +787,12 @@ jobs:
   # and PowerShell 7, the last two with the rewrite and the statements
   # Claude Code adds, and fails when one of the four is not installed;
   # quiet_hooks runs every registered handler through PowerShell against a
-  # broken server. No Claude Code runs here.
+  # broken server; remembered_decisions writes the approvals file under a
+  # Windows path. No Claude Code runs here.
   plugin-windows:
     name: Plugin hook commands on Windows
     runs-on: windows-2022
-    # Both files take about half a minute; ten minutes ends a hung hook.
+    # The files take about half a minute; ten minutes ends a hung hook.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -802,10 +803,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Hook commands in every shell, and quiet hooks
+      - name: Hook commands in every shell, quiet hooks, and the approvals file
         shell: pwsh
         working-directory: plugin
-        run: node --test tests/hook_commands.test.mjs tests/quiet_hooks.test.mjs
+        run: node --test tests/hook_commands.test.mjs tests/quiet_hooks.test.mjs tests/remembered_decisions.test.mjs
 
   # Known-vulnerability scan of the npm (dashboard, plugin) and pip
   # (sensor) dependencies; the Go job's govulncheck covers the Go
@@ -1392,9 +1393,12 @@ jobs:
   helm:
     name: Helm chart lint
     runs-on: ubuntu-24.04
-    # Under a minute: lint, and the chart test's renders and refusals.
-    # Ten bounds a download of Helm that hangs.
+    # A minute or two: lint, the chart test's renders and refusals, and
+    # the schema check's self-test. Ten bounds a download that hangs and
+    # leaves room for the pauses between tries of a schema download.
     timeout-minutes: 10
+    env:
+      KUBECONFORM_VERSION: v0.8.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -1409,7 +1413,6 @@ jobs:
       # release publishes before anything in it runs.
       - name: Install kubeconform
         env:
-          KUBECONFORM_VERSION: v0.8.0
           KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
         run: |
           curl -sSfL -o "$RUNNER_TEMP/kubeconform.tar.gz" \
@@ -1419,9 +1422,31 @@ jobs:
           tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C "$RUNNER_TEMP/bin" kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # A schema download that fails is tried again, and nothing else
+      # is: the rules, against a stand-in kubeconform.
+      - name: The schema check against a stand-in kubeconform
+        run: scripts/test-helm-schema-check.sh
+
+      # The Kubernetes schemas kubeconform downloads, kept between runs
+      # so a run needs raw.githubusercontent.com only for a schema it
+      # has not seen. The key changes with what decides which schemas
+      # are needed: the kubeconform version, the chart test (it holds
+      # the Kubernetes versions) and the templates (the kinds). A new
+      # key starts from the newest older cache of the same kubeconform:
+      # each file is named after its schema's URL, Kubernetes version
+      # included, so an old one is never used for another version. The
+      # cache is saved only when the job passes.
+      - name: Kubernetes schemas from earlier runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kubernetes-schemas
+          key: kubernetes-schemas-kubeconform-${{ env.KUBECONFORM_VERSION }}-${{ hashFiles('scripts/helm-chart-test.sh', 'helm/templates/**') }}
+          restore-keys: kubernetes-schemas-kubeconform-${{ env.KUBECONFORM_VERSION }}-
+
       - name: helm lint, every supported shape and every refusal, and their schemas
         env:
           REQUIRE_KUBECONFORM: "1"
+          KUBECONFORM_CACHE: ${{ runner.temp }}/kubernetes-schemas
         run: scripts/helm-chart-test.sh
 
   # Schema-validate the Claude Code plugin marketplace manifest. The
@@ -1481,7 +1506,7 @@ jobs:
           shellcheck scripts/install-gate.sh scripts/test-install-gate.sh scripts/test-install-sh.sh \
             scripts/check-script-modes.sh scripts/test-check-script-modes.sh scripts/fake-claude.sh \
             scripts/service-gate.sh scripts/installer-service-gate.sh \
-            plugin/tests/tools/claude-sandbox.sh
+            plugin/tests/tools/claude-sandbox.sh scripts/record-claude-plugin-cli.sh
           shellcheck scripts/check-installer-copies.sh scripts/test-check-installer-copies.sh
 
       # A script the Makefile or a workflow runs by its path must be
@@ -1510,7 +1535,8 @@ jobs:
       - name: shellcheck on the dev stack, chart and compose scripts
         run: |
           shellcheck scripts/dev-stack.sh scripts/test-dev-stack.sh scripts/go-db-tests.sh \
-            scripts/helm-chart-test.sh scripts/compose-smoke.sh scripts/check-compose-projects.sh
+            scripts/helm-chart-test.sh scripts/helm-schema-check.sh scripts/test-helm-schema-check.sh \
+            scripts/compose-smoke.sh scripts/check-compose-projects.sh
 
       # The dev stack script on the paths where a mistake costs a
       # running stack or a database: a failing build, the move from the
@@ -1726,13 +1752,13 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/connect, race detector
+      - name: internal/connect and internal/jsonfile, race detector
         shell: pwsh
         env:
           CGO_ENABLED: "1"
         run: |
           gcc --version | Select-Object -First 1
-          go test -race -count=1 ./internal/connect/...
+          go test -race -count=1 ./internal/connect/... ./internal/jsonfile/...
 
       - name: The connect command through the binary
         shell: pwsh
@@ -1790,8 +1816,8 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/service, internal/cli and internal/datadir on macOS
-        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/...
+      - name: internal/service, internal/cli, internal/datadir and internal/jsonfile on macOS
+        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/...
 
       - name: Build bin/flightdeck
         run: CGO_ENABLED=0 go build -trimpath -o bin/flightdeck ./cmd/flightdeck

@@ -6,6 +6,8 @@ import { accessSync, constants, mkdirSync, readFileSync, symlinkSync } from "nod
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { NO_SERVER } from "./clean_env.mjs";
+
 export const WINDOWS = process.platform === "win32";
 export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -84,10 +86,10 @@ function shellArgs(shell, command) {
 
 /**
  * The environment of a hook process: this one's without any Claude Code,
- * Anthropic, Flightdeck or Node.js setting, plus ``extra``. PATH holds this Node.js and
- * the system directories only, so a hook that asks `claude` for its login
- * never runs the developer's own. ``binDir`` is a directory to put the
- * link to Node.js in.
+ * Anthropic, Flightdeck or Node.js setting, plus ``extra``. PATH holds
+ * this Node.js and the system directories only, so a hook that asks
+ * `claude` for its login never runs the developer's own. ``binDir`` is a
+ * directory to put the link to Node.js in.
  */
 export function hookProcessEnv(binDir, extra = {}) {
   const env = {};
@@ -107,7 +109,7 @@ export function hookProcessEnv(binDir, extra = {}) {
     }
     env.PATH = [binDir, "/usr/bin", "/bin"].join(delimiter);
   }
-  return { ...env, ...extra };
+  return { ...env, FLIGHTDECK_SERVER: NO_SERVER, ...extra };
 }
 
 /**

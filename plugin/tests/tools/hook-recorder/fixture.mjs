@@ -15,7 +15,8 @@ const FAKE_RECORDER = `${FAKE_CONFIG}/plugins/cache/fd-hook-recorder`;
  * Code made for itself (request id, stop reason and usage). Claude Code
  * also writes records of the requests it sent (the tools on offer, the
  * user's connectors, account context), and beside such a call of its own
- * the prompt it used; those never do.
+ * the prompt it used; those never do, but linkOnly keeps a few fields of
+ * the request of a call of its own.
  */
 function kept(record) {
   if (record.agentId === "model-calls" && record.type !== "attachment") return false;
@@ -36,13 +37,27 @@ function linkOnly(record) {
     if (record[key] !== undefined) link[key] = record[key];
   }
   if (record.attachment?.type) link.attachment = { type: record.attachment.type };
+  // What the plugin reads of the request of a call Claude Code made for
+  // itself: its model, its effort and whose conversation it was made from.
+  if (record.agentId === "model-calls" && record.attachment?.sent) {
+    const { model, output_config, from } = record.attachment.sent;
+    link.attachment.source = record.attachment.source;
+    link.attachment.sent = {
+      model,
+      output_config: { effort: output_config?.effort },
+      from: { runs: from?.runs },
+    };
+  }
   return link;
 }
 
 // The signature of a thinking block. Some models' signatures hold, in
 // base64, the id of the API organization the call was billed to, where a
-// search of the text cannot find it. Nothing reads them, so all go.
-const SIGNATURE = /"signature":"[^"]*"/g;
+// search of the text cannot find it. Nothing reads them, so all go, one in
+// JSON inside a string too, where every quote has the same backslashes
+// before it. The value is base64, so it ends at the first quote or
+// backslash, also where the string around it was cut off inside it.
+const SIGNATURE = /(\\*)"signature\1":(\s*)\1"[^"\\]*/g;
 
 /** A transcript with only what a fixture keeps, scrubbed. */
 export function fixtureTranscript(text, scrub) {
@@ -55,7 +70,7 @@ export function fixtureTranscript(text, scrub) {
       continue;
     }
     if (kept(record)) {
-      out += `${line.replace(SIGNATURE, '"signature":""')}\n`;
+      out += `${line.replace(SIGNATURE, '$1"signature$1":$2$1"')}\n`;
       continue;
     }
     const link = linkOnly(record);

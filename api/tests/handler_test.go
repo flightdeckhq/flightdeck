@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -431,19 +432,37 @@ func (m *mockStore) CreateDirectives(_ context.Context, tmpl store.Directive, se
 }
 
 func (m *mockStore) GetActiveSessionIDsByFlavor(_ context.Context, flavor string) ([]string, error) {
+	return mockLiveSessions(flavor, true), nil
+}
+
+func (m *mockStore) GetCustomDirectiveTargetsForFlavor(_ context.Context, flavor string) ([]string, error) {
+	return mockLiveSessions(flavor, false), nil
+}
+
+var mockParentSessionID = "s4"
+
+func mockLiveSessions(flavor string, subAgents bool) []string {
 	fixture := map[string][]store.Session{
 		"research-agent": {
 			{SessionID: "s1", State: "active"},
 			{SessionID: "s2", State: "closed"},
 		},
+		// Live sub-agents only; crew-agent also has a live root.
+		"sub-agents-only": {
+			{SessionID: "s3", State: "active", ParentSessionID: &mockParentSessionID},
+		},
+		"crew-agent": {
+			{SessionID: "s4", State: "active"},
+			{SessionID: "s5", State: "idle", ParentSessionID: &mockParentSessionID},
+		},
 	}
 	var ids []string
 	for _, s := range fixture[flavor] {
-		if s.State == "active" || s.State == "idle" {
+		if (s.State == "active" || s.State == "idle") && (subAgents || s.ParentSessionID == nil) {
 			ids = append(ids, s.SessionID)
 		}
 	}
-	return ids, nil
+	return ids
 }
 
 func (m *mockStore) Search(_ context.Context, query string) (*store.SearchResults, error) {
@@ -1857,6 +1876,44 @@ func TestCreateDirective_CountHeaderOnEveryCreate(t *testing.T) {
 			}
 			if len(s.directives) != 1 {
 				t.Errorf("expected 1 row, got %d", len(s.directives))
+			}
+		})
+	}
+}
+
+func TestCreateDirective_CustomByFlavorSkipsSubAgentsAndAStopDoesNot(t *testing.T) {
+	const custom = `{"action":"custom","flavor":"%s","directive_name":"reset","fingerprint":"fp-reset"}`
+	const stop = `{"action":"shutdown_flavor","flavor":"%s"}`
+	for _, tc := range []struct {
+		name, body, flavor string
+		want               []string // nil: 404 and no row
+	}{
+		{"custom reaches the root alone", custom, "crew-agent", []string{"s4"}},
+		{"custom with only sub-agents live", custom, "sub-agents-only", nil},
+		{"a stop reaches sub-agents", stop, "crew-agent", []string{"s4", "s5"}},
+		{"a stop with only sub-agents live", stop, "sub-agents-only", []string{"s3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &mockStore{customDirectives: []store.CustomDirective{
+				{ID: "cd-reset", Fingerprint: "fp-reset", Name: "reset", Flavor: tc.flavor},
+			}}
+			w := postDirective(t, s, fmt.Sprintf(tc.body, tc.flavor))
+			wantCode := http.StatusCreated
+			if tc.want == nil {
+				wantCode = http.StatusNotFound
+			}
+			if w.Code != wantCode {
+				t.Fatalf("status = %d, want %d: %s", w.Code, wantCode, w.Body.String())
+			}
+			if tc.want == nil && !contains(w.Body.String(), "skips sub-agents") {
+				t.Errorf("404 body = %s, want it to say sub-agents are skipped", w.Body.String())
+			}
+			var got []string
+			for _, d := range s.directives {
+				got = append(got, *d.SessionID)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("rows for %v, want %v", got, tc.want)
 			}
 		})
 	}

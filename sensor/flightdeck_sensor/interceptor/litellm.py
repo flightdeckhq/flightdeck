@@ -104,9 +104,8 @@ streaming iterator) with the sensor's stream guard
 gets that stream as an instance of litellm's own class sharing its
 attributes, read through the guard (:func:`_handed_over`):
 ``CustomStreamWrapper`` iterates both ways (``for chunk in ...`` and
-``async for chunk in ...``, whichever call made it) and is no context
-manager, and so is what the caller gets; either way of reading it is
-metered once. A litellm ``Router``, which checks for
+``async for chunk in ...``, whichever call made it), and so does what the
+caller gets; either way of reading it is metered once. A litellm ``Router``, which checks for
 ``CustomStreamWrapper``, wraps it for its mid-stream fallbacks and sends a
 lazily-sent stream's request with ``fetch_sync_stream`` /
 ``fetch_stream``, does so as without the sensor; each deployment attempt
@@ -139,11 +138,13 @@ session active finds its session at that first read
 (:class:`_SessionAtFirstRead`). A stream's reads, and its
 ``fetch_sync_stream`` / ``fetch_stream``, run under the call's mark, so
 the request a first read or a fetch sends is the call's. The guard
-is used as a plain iterator (litellm's stream wrappers have no
-``close()`` before 1.113, whose ``close()`` and ``with`` stay litellm's
-own); the ``post_call`` is emitted when the stream
-is read to its end, or when the guard is collected after a loop left
-early.
+is used as a plain iterator; the ``post_call`` is emitted when the stream
+is read to its end, when the caller closes it (litellm's ``close()`` /
+``aclose()``, or the ``with`` block 1.113 gives its chat stream; each
+still runs litellm's own close), or when the guard is collected after a
+loop left early. A copy of a stream that has yet to send its request
+sends one of its own when read, so it is a call of its own
+(:func:`_copy_reader`).
 
 **Scope of the mark.** It owns only the provider request litellm itself
 sends through the OpenAI SDK on the call's behalf
@@ -482,6 +483,9 @@ def _sends_on_first_read(stream: Any) -> bool:
         return (
             getattr(stream, "completion_stream", None) is None
             and getattr(stream, "make_call", None) is not None
+            # litellm 1.113 lets go of its source when it closes the stream
+            # (read to its end, failed, or closed by the caller).
+            and not getattr(stream, "_closed", False)
         )
     if name == "TextCompletionStreamWrapper":
         return _source_unsent(getattr(stream, "completion_stream", None))
@@ -512,6 +516,31 @@ def _source_unsent(source: Any) -> bool:
 # litellm Router calls them on the stream it gets, before reading it, so
 # that a provider error surfaces inside its retry and fallback handling.
 _SENDING_METHODS = ("fetch_sync_stream", "fetch_stream")
+# The methods of litellm's streams that close them, each on the classes
+# and releases that have it.
+_CLOSING_METHODS = ("close", "aclose")
+
+
+def _copy_sends_its_own(stream: Any) -> bool:
+    """Whether a shallow copy of ``stream`` sends a request of its own when
+    read: a ``CustomStreamWrapper`` that has not sent its request keeps that
+    in its own attributes, so its copy sends another. A text stream's copy
+    shares the source that sends the request."""
+    return type(stream).__name__ == "CustomStreamWrapper" and _sends_on_first_read(stream)
+
+
+def _copy_reader(guard: Any) -> _SessionAtFirstRead | None:
+    """The reader of a copy of the stream ``guard`` reads, when that copy
+    sends a request of its own: a call of its own, which finds its session,
+    is policed and is reported at its first read."""
+    if not _copy_sends_its_own(guard._stream):
+        return None
+    return _SessionAtFirstRead(
+        copy.copy(guard._stream),
+        guard._kwargs,
+        type(guard._provider),
+        isinstance(guard, base.GuardedAsyncStream),
+    )
 
 
 def _handed_over(reader: base.StreamReader) -> Any:
@@ -524,7 +553,7 @@ def _handed_over(reader: base.StreamReader) -> Any:
     ``fetch_sync_stream`` / ``fetch_stream`` on a stream that sends at its
     first read. A stream class that cannot be twinned is handed over seen
     through its protocol (:func:`base.protocol_view`)."""
-    twin = base.sdk_stream_twin(reader, sending=_SENDING_METHODS)
+    twin = base.sdk_stream_twin(reader, sending=_SENDING_METHODS, closing=_CLOSING_METHODS)
     return base.protocol_view(reader) if twin is None else twin
 
 
@@ -632,6 +661,7 @@ def _intercept_sync(
             provider,
             read_within=functools.partial(base.outer_intercept, mark),
             sent_on_first_read=_sends_on_first_read,
+            copy_reader=_copy_reader,
         ).open()
         whole = guard.whole_response()
         return _handed_over(guard) if whole is None else whole
@@ -656,6 +686,7 @@ async def _intercept_async(
             provider,
             read_within=functools.partial(base.outer_intercept, mark),
             sent_on_first_read=_sends_on_first_read,
+            copy_reader=_copy_reader,
         )
         await guard.open()
         whole = guard.whole_response()
@@ -679,28 +710,39 @@ class _SessionAtFirstRead:
         kwargs: dict[str, Any],
         provider_cls: type[LitellmProvider],
         made_async: bool,
+        shares: _SessionAtFirstRead | None = None,
     ) -> None:
         self._stream = stream
         self._kwargs = kwargs
         self._provider_cls = provider_cls
         self._made_async = made_async
+        # The reader whose stream sends this one's request (this reads a
+        # copy that shares it); None: this stream sends its own.
+        self._shares = shares
         # Found at the first read: the guard of the session found then, or
         # None with no session (the stream is then litellm's own).
         self._found = False
         self._guard: base.GuardedStream | base.GuardedAsyncStream | None = None
 
     def __copy__(self) -> Any:
-        """A reader of the stream's copy, which finds its session at its own
-        first read; once the stream was read, the guard's copy."""
+        """A reader of the stream's copy: a call of its own when the copy
+        sends a request of its own, else one that shares this call, found
+        when either is first read; once a session was found, the guard's
+        copy."""
         if self._guard is not None:
             return copy.copy(self._guard)
         return type(self)(
-            copy.copy(self._stream), self._kwargs, self._provider_cls, self._made_async
+            copy.copy(self._stream),
+            self._kwargs,
+            self._provider_cls,
+            self._made_async,
+            shares=None if _copy_sends_its_own(self._stream) else self,
         )
 
     def _guard_args(self) -> tuple[Session, LitellmProvider, base.OuterCall] | None:
         session = _current_session()
-        if session is None:
+        # A stream the caller closed unread has no request left to send.
+        if session is None or not _sends_on_first_read(self._stream):
             return None
         provider = self._provider_cls(capture_prompts=session.config.capture_prompts)
         mark = _litellm_mark()
@@ -709,6 +751,10 @@ class _SessionAtFirstRead:
 
     def _sync_guard(self) -> base.GuardedStream | base.GuardedAsyncStream | None:
         if not self._found:
+            if self._shares is not None:
+                self._guard = copy.copy(self._shares._sync_guard())
+                self._found = True
+                return self._guard
             args = self._guard_args()
             if args is not None:
                 session, provider, mark = args
@@ -718,6 +764,7 @@ class _SessionAtFirstRead:
                     session,
                     provider,
                     read_within=functools.partial(base.outer_intercept, mark),
+                    copy_reader=_copy_reader,
                 ).open()
             self._found = True
         return self._guard
@@ -726,6 +773,10 @@ class _SessionAtFirstRead:
         if not self._found:
             if not self._made_async:
                 return self._sync_guard()
+            if self._shares is not None:
+                self._guard = copy.copy(await self._shares._async_guard())
+                self._found = True
+                return self._guard
             args = self._guard_args()
             if args is not None:
                 session, provider, mark = args
@@ -735,6 +786,7 @@ class _SessionAtFirstRead:
                     session,
                     provider,
                     read_within=functools.partial(base.outer_intercept, mark),
+                    copy_reader=_copy_reader,
                 )
                 await guard.open()
                 self._guard = guard
@@ -760,6 +812,12 @@ class _SessionAtFirstRead:
         if guard is None:
             return await send()
         return await guard.arun_sending(send)
+
+    def settle_closed(self) -> None:
+        """The caller is closing the stream: settle the call its first read
+        made, if there was one."""
+        if self._guard is not None:
+            self._guard.settle_closed()
 
 
 def _found_at_first_read(

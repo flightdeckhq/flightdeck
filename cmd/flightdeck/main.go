@@ -24,6 +24,7 @@ import (
 
 	apiapp "github.com/flightdeckhq/flightdeck/api/app"
 	ingestionapp "github.com/flightdeckhq/flightdeck/ingestion/app"
+	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 	"github.com/flightdeckhq/flightdeck/internal/backup"
 	"github.com/flightdeckhq/flightdeck/internal/bootstrap"
 	"github.com/flightdeckhq/flightdeck/internal/cli"
@@ -110,7 +111,24 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// hookAgents are the coding agents whose hooks `flightdeck agent-hook` can
+// handle. No agent has a handler yet; the tests add one of their own.
+var hookAgents []agenthook.Agent
+
 func run(args []string, stdout, stderr *os.File) int {
+	if len(args) > 0 && args[0] == agenthook.Subcommand {
+		// First and apart: a coding agent runs it before every tool call and
+		// reads any other exit status as a refusal.
+		agenthook.Main(args[1:], agenthook.IO{
+			Agents:  hookAgents,
+			Version: version,
+			Getenv:  os.Getenv,
+			Stdin:   os.Stdin,
+			Stdout:  stdout,
+			Exit:    os.Exit,
+		})
+		return 0
+	}
 	if len(args) > 0 && args[0] == cli.ConnectCommand {
 		// Ctrl+C or SIGTERM cancels the command, which ends the agent CLI
 		// it runs: that CLI is in a process group of its own, which the
@@ -119,6 +137,7 @@ func run(args []string, stdout, stderr *os.File) int {
 		defer stop()
 		return connect.Main(ctx, args[1:], connect.IO{
 			Registry: connect.Default(),
+			Version:  version,
 			Getenv:   os.Getenv,
 			Stdin:    os.Stdin,
 			Stdout:   stdout,
@@ -387,6 +406,10 @@ func bind(opts cli.Options) (*listeners, error) {
 }
 
 func serveAll(opts cli.Options, stdout *os.File) error {
+	// Before the first line is written, and before the data dir's lock: a
+	// service that fails and is started again for ever fills its log too.
+	serviceLog := outputLog{stdout: stdout, stderr: os.Stderr, path: filepath.Join(opts.DataDir, datadir.ServiceLogFile)}
+	serviceLog.capAndReport()
 	dev := bootstrap.DevMode(opts.Listen, opts.Domain)
 	// Read before setServiceEnv adds the services' variables: the check
 	// of the agents runs their commands in this, without the server's own.
@@ -535,6 +558,8 @@ func serveAll(opts cli.Options, stdout *os.File) error {
 		case <-finished:
 		}
 	}()
+
+	defer serviceLog.keepCapped(logCapInterval)()
 
 	// What is opened from here on is closed by the defers in reverse:
 	// the storage bus, the services' database handles and the database,
@@ -899,6 +924,9 @@ func setServiceEnv(opts cli.Options, databaseURL string, dev bool, secrets *data
 		// the URL of either backend.
 		"FLIGHTDECK_POSTGRES_URL": databaseURL,
 		"FLIGHTDECK_JWT_SECRET":   secrets.JWTSecret,
+		// Set whatever it is, so a variable the flag overrode does not
+		// reach the services.
+		cli.OTLPContentEnv: opts.OTLPContent,
 	}
 	if opts.NatsURL != "" {
 		set["FLIGHTDECK_NATS_URL"] = opts.NatsURL

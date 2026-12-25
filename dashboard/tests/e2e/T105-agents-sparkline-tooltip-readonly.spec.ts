@@ -30,7 +30,7 @@ test.describe("T105 — /agents sparkline tooltip + read-only click", () => {
   }) => {
     await page.setViewportSize({ width: 1700, height: 1000 });
     await page.goto("/agents");
-    await page.waitForSelector('[data-testid^="agent-row-"]', {
+    await page.waitForSelector('[data-testid^="agent-row-"][data-agent-id]', {
       timeout: 15_000,
     });
     // Wait for the KPI summary fetch to settle (one ``/v1/agents/
@@ -96,7 +96,7 @@ test.describe("T105 — /agents sparkline tooltip + read-only click", () => {
   }) => {
     await page.setViewportSize({ width: 1700, height: 1000 });
     await page.goto("/agents");
-    await page.waitForSelector('[data-testid^="agent-row-"]', {
+    await page.waitForSelector('[data-testid^="agent-row-"][data-agent-id]', {
       timeout: 15_000,
     });
     // Either the chart or the dash is acceptable for the read-

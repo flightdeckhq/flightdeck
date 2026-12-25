@@ -506,7 +506,7 @@ func (g *scaleGen) session(fam *scaleFamily, host int, role, parent string, t ti
 	if fam.framework != "" && fam.client != "claude_code" {
 		s.framework = fam.framework[:strings.IndexByte(fam.framework, '/')]
 	}
-	s.context = g.contextJSON(fam, h)
+	s.context = g.contextJSON(fam, h, s)
 	g.pendingSessions = append(g.pendingSessions, s)
 	g.stats.Sessions++
 	if parent != "" {
@@ -653,8 +653,12 @@ func (g *scaleGen) directive(s *scaleSession, at time.Time, delivered bool) {
 	g.stats.DirectiveSession = s.id
 }
 
-// contextJSON is the run's sessions.context as its client writes it.
-func (g *scaleGen) contextJSON(fam *scaleFamily, h scaleHost) any {
+// contextJSON is the run's sessions.context as its client writes it,
+// the keys that differ from run to run included: a process id, the
+// commit the working tree was on, Claude Code's own session id. A read
+// that lists every value of every key returns one row per run for those,
+// so a history without them hides what such a read costs.
+func (g *scaleGen) contextJSON(fam *scaleFamily, h scaleHost, s *scaleSession) any {
 	c := map[string]any{
 		"hostname": h.name, "os": h.os, "arch": h.arch, "user": h.user,
 		"supports_directives": true,
@@ -685,8 +689,32 @@ func (g *scaleGen) contextJSON(fam *scaleFamily, h scaleHost) any {
 			c["mcp_servers"] = []map[string]any{{"name": "kb-search", "transport": "streamable-http"}}
 		}
 	}
+	// Derived from the run, not drawn from the generator: every other row
+	// of a seed is the same with or without them. An OTLP exporter sends
+	// none of them.
+	if fam.client != "otlp" {
+		c["pid"] = 1 + hash64(s.id)%scaleMaxPID
+		c["git_commit"] = fmt.Sprintf("%07x", hash64(fmt.Sprint(c["git_repo"], s.started.Format(time.DateOnly)))&0xfffffff)
+	}
+	if fam.client == "claude_code" {
+		// A sub-agent's hooks carry the id of the session it runs in.
+		c["claude_code_session_id"] = s.id
+		if s.parent != "" {
+			c["claude_code_session_id"] = s.parent
+		}
+	}
 	b, _ := json.Marshal(c)
 	return string(b)
+}
+
+// scaleMaxPID is the largest process id a 64-bit Linux allows (systemd
+// sets kernel.pid_max to it), so that two runs rarely share one.
+const scaleMaxPID = 1 << 22
+
+func hash64(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum64()
 }
 
 // scaleRun writes the events of one run in order.

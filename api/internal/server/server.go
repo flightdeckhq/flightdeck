@@ -27,10 +27,10 @@ import (
 const publicPathPrefix = "/api"
 
 // ReadTimeout bounds a request's read (headers and body); the flightdeck
-// binary applies it per request on its /api routes other than the
-// WebSocket. The query API's request bodies are small JSON documents
-// (policies, directives, tokens), so 15 seconds is a stall, not a slow
-// upload.
+// binary applies it on its /api routes other than the WebSocket, to each
+// request that has a body. The query API's request bodies are small JSON
+// documents (policies, directives, tokens), so 15 seconds is a stall,
+// not a slow upload.
 const (
 	ReadTimeout = 15 * time.Second
 	// WriteTimeout intentionally omitted -- WebSocket connections are

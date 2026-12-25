@@ -78,8 +78,10 @@ func Canonicalize(raw string) Canonical {
 	}
 	// The tag goes first, so that the rules below see the end of the id
 	// they expect (Bedrock's version suffix). Claude ids only: what a
-	// bracket means in another vendor's id is unknown.
-	if strings.Contains(id, "claude") {
+	// bracket means in another vendor's id is unknown. The test is on
+	// the whole id, before the rules below cut its gateway path.
+	claude := strings.Contains(id, "claude")
+	if claude {
 		id = claudeContextTag.ReplaceAllString(id, "")
 	}
 	// An OpenAI fine-tune is priced, and named, by its base model; the
@@ -120,6 +122,11 @@ func Canonicalize(raw string) Canonical {
 	}
 	if i := strings.LastIndexByte(id, ':'); i > 0 && openRouterVariants[id[i+1:]] {
 		id = id[:i]
+	}
+	// Again, for a tag that stood in front of a suffix the rules above
+	// took off ("claude-opus-5-5[1m]:beta").
+	if claude {
+		id = claudeContextTag.ReplaceAllString(id, "")
 	}
 	if strings.HasPrefix(id, "claude") {
 		id = claudeDottedVersion.ReplaceAllString(id, "$1-$2")

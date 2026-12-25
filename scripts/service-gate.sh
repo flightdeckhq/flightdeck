@@ -4,12 +4,13 @@
 # service on a port of its own with a fresh data dir whose name has a
 # space, quotes and a %, checks that it answers from the process the
 # manager runs, kills that process with SIGKILL and waits for the manager
-# to start a new one, restarts it, checks that a plain `flightdeck` on
-# its data dir says the service runs, installs it again on a second port
-# and sees it move, and removes it: the file is gone, nothing answers,
-# and the data dir still holds the database. CI runs it on the binary it
-# builds (Linux in the binary's job, macOS in a job of its own) and the
-# install gate on the released binary.
+# to start a new one, restarts it, on macOS fills its log past the cap
+# and checks that the next start moves it aside, checks that a plain
+# `flightdeck` on its data dir says the service runs, installs it again
+# on a second port and sees it move, and removes it: the file is gone,
+# nothing answers, and the data dir still holds the database. CI runs it
+# on the binary it builds (Linux in the binary's job, macOS in a job of
+# its own) and the install gate on the released binary.
 #
 # Usage: scripts/service-gate.sh <binary> <port> <second port>
 #
@@ -44,7 +45,7 @@ case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
 # this shell's variables: nothing the runner exports may reach it.
 unset FLIGHTDECK_DATABASE_URL FLIGHTDECK_DATABASE_URL_FILE FLIGHTDECK_DATA_DIR FLIGHTDECK_LISTEN \
   FLIGHTDECK_PORT FLIGHTDECK_PUBLIC FLIGHTDECK_NATS_URL FLIGHTDECK_DOMAIN FLIGHTDECK_METRICS \
-  FLIGHTDECK_ALLOWED_HOSTS
+  FLIGHTDECK_ALLOWED_HOSTS FLIGHTDECK_OTLP_CONTENT
 
 case "$(uname -s)" in
   Linux)
@@ -158,6 +159,22 @@ say "flightdeck service restart"
 "$BIN" service restart || die "restart exited $?"
 pid3="$(wait_serving "$PORT" "$pid2")"
 say "restarted as pid $pid3"
+
+if [[ "$OS" == darwin ]]; then
+  # The server caps the log only when launchd opened it for append, which
+  # this shows for the launchd at hand.
+  say "a log past its 10 MiB cap: the next start moves it to flightdeck.log.1"
+  awk 'BEGIN { for (i = 0; i < 400000; i++) print "padding by service-gate.sh, line " i }' >>"$DATA/flightdeck.log"
+  "$BIN" service restart || die "restart with a full log exited $?"
+  pid3="$(wait_serving "$PORT" "$pid3")"
+  previous_bytes="$(wc -c <"$DATA/flightdeck.log.1")" || die "the full log was not moved to flightdeck.log.1"
+  log_bytes="$(wc -c <"$DATA/flightdeck.log")"
+  ((previous_bytes > 10 * 1024 * 1024)) || die "flightdeck.log.1 has $previous_bytes bytes, less than the log that was moved"
+  ((log_bytes < 1024 * 1024)) || die "flightdeck.log has $log_bytes bytes after it was moved aside"
+  grep -q 'Press Ctrl+C to stop' "$DATA/flightdeck.log" || die "flightdeck.log does not hold the new start"
+  # A write at the old offset would leave a hole of NUL bytes in front.
+  [[ "$(head -c 64 "$DATA/flightdeck.log" | tr -d '\000' | wc -c)" -eq 64 ]] || die "flightdeck.log opens with NUL bytes"
+fi
 
 say "a plain flightdeck on the service's data dir"
 set +e

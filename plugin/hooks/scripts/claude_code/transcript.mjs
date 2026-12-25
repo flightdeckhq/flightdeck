@@ -23,7 +23,7 @@ export const SYNTHETIC_MODEL = "<synthetic>";
 export const INTERRUPT_MARKER_RE = /^\[Request interrupted/;
 
 /** Whether the content of a user record is that marker. */
-function isInterruptMarker(content) {
+export function isInterruptMarker(content) {
   const text = Array.isArray(content) ? content[0]?.text : content;
   return typeof text === "string" && INTERRUPT_MARKER_RE.test(text);
 }

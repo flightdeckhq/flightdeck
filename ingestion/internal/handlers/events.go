@@ -120,9 +120,10 @@ const (
 )
 
 // session_signal bounds. The signal name is an open vocabulary checked
-// for form only; signal_data is metadata (never content), so a few
-// dozen short scalar fields are plenty: Claude Code's richest hook
-// input today (PostModelSwitch) has nine.
+// for form only; signal_data is metadata, plus the sanitised tool input
+// on the two permission signals, so a few dozen short scalar fields are
+// plenty: Claude Code's richest hook input today (PostModelSwitch) has
+// nine.
 var signalNameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 const (
@@ -1225,7 +1226,8 @@ func validateEmbeddingsPayload(payload map[string]any) string {
 
 // validateLLMErrorPayload enforces llm_error enrichment when the new
 // fields are present. retry_attempt is sensor-emitted; terminal comes
-// from the sensor and from the Claude Code plugin's StopFailure path.
+// from the sensor, from the Claude Code plugin's StopFailure path and
+// from the OTLP receiver's Claude Code dialect.
 func validateLLMErrorPayload(payload map[string]any) string {
 	if raw, present := payload["retry_attempt"]; present {
 		if num, ok := raw.(float64); !ok || num < 1 {

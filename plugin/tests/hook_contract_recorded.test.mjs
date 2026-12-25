@@ -8,8 +8,10 @@
 //
 // Four scenarios are recorded from both versions: a Bash call that needs
 // permission and one that runs, an MCP tool call, a sub-agent, and a slash
-// command. 2.1.358 adds eight, whose raw payloads and transcripts are
-// pinned too: what a hook carries that the plugin does not read yet.
+// command. 2.1.358 adds eleven, whose payloads and transcripts are pinned
+// too. A recording holds structure and usage: but for the texts
+// tools/hook-recorder/contract.mjs lists, a placeholder that states its
+// length stands where each text was.
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -18,6 +20,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSy
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { subagentOutgoingMessage, subagentResumeMessage } from "../hooks/scripts/claude_code/subagent.mjs";
 import {
   assertIngestionContract,
   hookEnv,
@@ -26,6 +29,7 @@ import {
   runScript,
   startCaptureServer,
 } from "./contract_harness.mjs";
+import { SCENARIO_NAMES } from "./tools/hook-recorder/contract.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // The scenario of each session of the recording made before the recorder
@@ -46,10 +50,10 @@ const RECORDED_PROJECT_DIR = "/home/user/.claude/projects/-home-user-project";
 
 const TIMESTAMP_RE = /"timestamp":"([^"]+)"/g;
 
-/** The ``.jsonl`` files under ``dir``, at any depth. */
+/** The transcripts under ``dir``, at any depth, and Claude Code's records of its own calls. */
 function jsonlFiles(dir) {
   return readdirSync(dir, { recursive: true })
-    .filter((name) => String(name).endsWith(".jsonl"))
+    .filter((name) => /\.jsonl(\.record)?$/.test(String(name)))
     .map((name) => join(dir, String(name)));
 }
 
@@ -182,8 +186,12 @@ async function replay(recs) {
   return { sessionId, posted };
 }
 
+const isCompaction = (call) => call.provider_metadata.query_source === "compact";
+const callsOf = (posted, sessionId) => posted.filter((b) => b.event_type === "post_call" && b.session_id === sessionId);
+
 function checkCalls(posted, sessionId, transcriptPath) {
-  const calls = posted.filter((b) => b.event_type === "post_call" && b.session_id === sessionId);
+  // A compaction's call is in no transcript; its tests check it.
+  const calls = callsOf(posted, sessionId).filter((b) => !isCompaction(b));
   const expected = transcriptCalls(transcriptPath);
   assert.ok(expected.length > 0, `the transcript records model calls (${transcriptPath})`);
   assert.deepEqual(
@@ -222,6 +230,10 @@ const BASH_CALL_TOKENS = {
     [18691, 251],
   ],
 };
+
+// The same for the call of the compaction scenario: [input, of it cache
+// reads, cache writes, output].
+const COMPACTION_TOKENS = [20190, 18426, 0, 561];
 
 for (const version of Object.keys(BASH_CALL_TOKENS)) {
   describe(`recorded Claude Code ${version} hooks replayed through the plugin`, () => {
@@ -283,22 +295,19 @@ for (const version of Object.keys(BASH_CALL_TOKENS)) {
 describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
   const recording = loadRecording("2.1.358");
   const transcript = (recs) => readJsonLines(recs[0].input.transcript_path);
+  /** The outcomes of the calls Claude Code made for itself in a session. */
+  const ownCalls = (recs) =>
+    readJsonLines(
+      join(recs[0].input.transcript_path.replace(/\.jsonl$/, ""), "subagents", "model-calls", "calls.jsonl.record"),
+    ).filter((r) => r.attachment?.came);
+  /** An outcome's time as recorded, before the replay moved it (the hooks' times are not moved). */
+  const recordedOutcomeTime = (outcome) => {
+    const session = `${outcome.sessionId}/subagents/model-calls/calls.jsonl.record`;
+    return readJsonLines(join(HERE, "fixtures", "claude-code-2.1.358", "transcripts", session)).find((r) => r.uuid === outcome.uuid).timestamp;
+  };
 
   it("holds every scenario the recorder runs", () => {
-    assert.deepEqual([...recording.scenarios.keys()], [
-      "bash failure and success",
-      "MCP tool call",
-      "sub-agent",
-      "slash command",
-      "interrupted command",
-      "interrupted answer",
-      "background move",
-      "directory added",
-      "attachment",
-      "tagged model",
-      "hand-back",
-      "compaction",
-    ]);
+    assert.deepEqual([...recording.scenarios.keys()], SCENARIO_NAMES);
   });
 
   it("a shell command embedded in a command file fires PreSkillShellCommand and no PreToolUse", async () => {
@@ -472,6 +481,49 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     const end = own.findIndex((b) => b.event_type === "session_end");
     assert.ok(end > own.findLastIndex((b) => b.event_type === "post_call"), "the end follows every call");
     assert.equal(own[end].outgoing_message.body, call.input.message);
+
+    // Claude Code runs the hand-back's own PostToolUse after SubagentStop;
+    // the timeline, which goes by time, has the end last all the same.
+    const names = recs.filter((r) => r.input.agent_id).map((r) => `${r.input.hook_event_name} ${r.input.tool_name ?? ""}`);
+    assert.ok(names.indexOf("PostToolUse SubagentHandback") > names.indexOf("SubagentStop "));
+    const handback = own.find((b) => b.tool_name === "SubagentHandback");
+    assert.ok(Date.parse(handback.timestamp) < Date.parse(own[end].timestamp));
+    assert.equal(own.filter((b) => b.event_type === "session_start").length, 1, "the late hook starts nothing");
+  });
+
+  it("a sub-agent resumed after a hand-back that ends in plain text reports that text", () => {
+    const recs = recording.hooks("resumed after a hand-back");
+    const [first, second] = recs.filter((r) => r.input.hook_event_name === "SubagentStop").map((r) => r.input);
+    assert.equal(first.agent_id, second.agent_id);
+    assert.notEqual(first.last_assistant_message, second.last_assistant_message, "two reports the checks below can tell apart");
+    const records = readJsonLines(second.agent_transcript_path).filter((r) => !r.omitted);
+    const handbacks = records.flatMap((r) => (Array.isArray(r.message.content) ? r.message.content : [])).filter((b) => b.name === "SubagentHandback");
+    assert.deepEqual(handbacks.map((b) => b.input.message), [first.last_assistant_message], "one hand-back, of the first run");
+    const paths = { subagentTranscript: second.agent_transcript_path, parentTranscript: second.transcript_path, role: second.agent_type };
+    // From the hook, and from the transcript alone, as a retry reads it.
+    assert.equal(subagentOutgoingMessage({ hookEvent: second, ...paths }), second.last_assistant_message);
+    assert.equal(subagentOutgoingMessage({ hookEvent: {}, ...paths }), second.last_assistant_message);
+    // What it was resumed with, although it has answered by now.
+    const resumed = records.find((r) => r.origin?.kind === "coordinator");
+    assert.equal(subagentResumeMessage({ ...paths, since: Date.parse(resumed.timestamp) }), resumed.message.content);
+  });
+
+  it("a sub-agent an interrupt cuts off has no SubagentStop, only the marker, and is ended as interrupted", async () => {
+    const recs = recording.hooks("interrupted sub-agent");
+    assert.ok(!recs.some((r) => r.input.hook_event_name === "SubagentStop"));
+    const { sessionId, posted } = await checkReplay(recs);
+    const child = posted.find((b) => b.event_type === "session_start" && b.session_id !== sessionId);
+    checkLifecycle(posted, child.session_id);
+    const { agent_id: agent } = only(recs, "SubagentStart");
+    const path = join(recs[0].input.transcript_path.replace(/\.jsonl$/, ""), "subagents", `agent-${agent}.jsonl`);
+    checkCalls(posted, child.session_id, path);
+    const marker = readJsonLines(path).at(-1);
+    assert.match(marker.message.content[0].text, /^\[Request interrupted/);
+    const end = posted.find((b) => b.event_type === "session_end" && b.session_id === child.session_id);
+    assert.equal(end.end_reason, "interrupted");
+    assert.equal(end.timestamp, marker.timestamp);
+    assert.equal(end.outgoing_message, undefined);
+    assert.ok(posted.indexOf(end) < posted.indexOf(signals(posted, "turn_ended")[0]), "with the interrupt, not a later hook");
   });
 
   it("a compaction is a prompt of its own, and the next prompt has a new id", async () => {
@@ -501,13 +553,41 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     assert.equal(stop.prompt_id, only(recs, "PreCompact").prompt_id);
     assert.ok(!recs.some((r) => r.input.hook_event_name === "SubagentStart"));
     assert.equal(existsSync(stop.agent_transcript_path), false, "the transcript it names is never written");
-    // Its usage is only in Claude Code's record of the calls it made itself.
-    const calls = readJsonLines(
-      join(recs[0].input.transcript_path.replace(/\.jsonl$/, ""), "subagents", "model-calls", "calls.jsonl.record"),
-    ).filter((r) => !r.omitted);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].attachment.source, "compact");
-    assert.ok(calls[0].attachment.came.usage.output_tokens > 0);
+    assert.equal(ownCalls(recs).length, 1);
+  });
+
+  it("the call that compacts a session is sent once, among the turns, with its own tokens", async () => {
+    const recs = recording.hooks("compaction");
+    const { sessionId, posted } = await checkReplay(recs);
+    const calls = callsOf(posted, sessionId);
+    assert.deepEqual(calls.map(isCompaction), [false, false, true, false, false]);
+    const call = calls[2];
+    const [outcome] = ownCalls(recs);
+    // Read off the recording; input counts the cache.
+    assert.deepEqual([call.tokens_input, call.tokens_cache_read, call.tokens_cache_creation, call.tokens_output], COMPACTION_TOKENS);
+    assert.equal(call.model, "claude-haiku-5-5");
+    assert.equal(call.timestamp, outcome.timestamp);
+    assert.equal(call.provider_metadata.request_id, outcome.attachment.came.requestId);
+    assert.equal(calls.at(-1).tokens_used_session, calls.reduce((sum, c) => sum + c.tokens_total, 0));
+    // It was on disk before the hooks that end a compaction ran.
+    for (const hook of ["SubagentStop", "PostCompact"]) {
+      const { at } = recs.find((r) => r.input.hook_event_name === hook);
+      assert.ok(Date.parse(recordedOutcomeTime(outcome)) < Date.parse(at), hook);
+    }
+  });
+
+  it("a sub-agent's compactions are on its child session, though one file holds them and the session's own", async () => {
+    const recs = recording.hooks("sub-agent compaction");
+    const { sessionId, posted } = await checkReplay(recs);
+    const child = posted.find((b) => b.event_type === "session_start" && b.session_id !== sessionId);
+    const compactions = (id) => callsOf(posted, id).filter(isCompaction).map((c) => c.provider_metadata.request_id);
+    // Claude Code runs a sub-agent's PostCompact with the sub-agent's id.
+    const agents = recs.filter((r) => r.input.hook_event_name === "PostCompact").map((r) => r.input.agent_id);
+    const requests = ownCalls(recs).map((r) => r.attachment.came.requestId);
+    assert.deepEqual(agents.map(Boolean), [true, true, false]);
+    assert.deepEqual(compactions(child.session_id), requests.slice(0, 2));
+    assert.deepEqual(compactions(sessionId), requests.slice(2));
+    assert.deepEqual([...new Set(posted.map((b) => b.session_id))].sort(), [sessionId, child.session_id].sort());
   });
 
   it("the transcript marks a compaction, its summary and /compact under the compaction's prompt id", () => {

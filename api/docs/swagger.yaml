@@ -1,4 +1,4 @@
-basePath: /
+basePath: /api
 definitions:
   handlers.CreateAccessTokenRequest:
     properties:
@@ -753,6 +753,15 @@ definitions:
         type: string
       agent_type:
         type: string
+      attachments:
+        description: |-
+          Attachments holds the times the run was re-attached, oldest
+          first, always an array: the newest MaxListedAttachments of them.
+          A page can mark each one's session_start without asking for the
+          run.
+        items:
+          type: string
+        type: array
       capture_enabled:
         type: boolean
       client_type:
@@ -1074,6 +1083,15 @@ definitions:
           agent drawer Runs tab can render its "attached" pill from the
           listing without a per-row detail fetch.
         type: integer
+      attachments:
+        description: |-
+          Attachments holds the times the run was re-attached, oldest
+          first, always an array: the newest MaxListedAttachments of them,
+          while AttachmentCount counts all. One query fills it for the
+          whole page (attachmentsBySession).
+        items:
+          type: string
+        type: array
       capture_enabled:
         type: boolean
       child_count:
@@ -1462,7 +1480,6 @@ definitions:
       tokens_total:
         type: integer
     type: object
-host: localhost:8081
 info:
   contact: {}
   description: Fleet visibility, session history, and control plane for AI agent fleets
@@ -2382,12 +2399,16 @@ paths:
       - events
   /v1/fleet:
     get:
-      description: Returns agents with aggregated state rollup and pagination. Each
+      description: 'Returns agents with aggregated state rollup and pagination. Each
         row also carries sub-agent rollup fields (`agent_role` — null for root agents,
         the framework-supplied role string when this agent represents a sub-agent
-        identity; `topology` — one of `lone` / `parent` / `child`). Includes runtime
-        context facets aggregated across all non-terminal sessions for the dashboard
-        CONTEXT sidebar.
+        identity; `topology` — one of `lone` / `parent` / `child`). `context_facets`
+        counts the sessions, in every state, per value of nine runtime-context keys
+        (`os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`,
+        `python_version`, `process_name`): the 50 highest counts of each key, highest
+        first, then by value. A key no session has is absent. Each agent''s `recent_sessions`
+        holds its five newest runs, in every state, with `attachments`: the times
+        the run was re-attached, oldest first, always an array, the newest 100.'
       parameters:
       - description: Page number (1-based, default 1)
         in: query
@@ -3140,7 +3161,10 @@ paths:
         query params and comma-separated values; values within a dimension are OR,
         values across dimensions are AND. `q` is a case-insensitive substring search
         across agent_name, flavor, host, model, session_id, context.hostname, context.os,
-        context.git_branch, context.python_version, and the frameworks array.
+        context.git_branch, context.python_version, and the frameworks array. Each
+        row carries `attachment_count`, the number of times the run was re-attached,
+        and `attachments`, those times, oldest first, always an array, the newest
+        100.
       parameters:
       - description: Full-text search across agent_name, flavor, host, model, session_id,
           context.hostname, context.os, context.git_branch, context.python_version,
@@ -3467,15 +3491,27 @@ paths:
         in: query
         name: token
         type: string
+      produces:
+      - application/json
+      - text/plain
       responses:
         "101":
-          description: Switching Protocols
+          description: 'Switching Protocols: the connection is a WebSocket'
+          schema:
+            type: string
+        "400":
+          description: 'Not a WebSocket handshake: no Connection: Upgrade header,
+            a Sec-WebSocket-Version other than 13, or no valid Sec-WebSocket-Key (text)'
           schema:
             type: string
         "401":
-          description: Unauthorized
+          description: No token, or not a valid one
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
+        "426":
+          description: 'Connection: Upgrade without Upgrade: websocket (text)'
+          schema:
+            type: string
         "500":
           description: Internal Server Error
           schema:
@@ -3483,4 +3519,13 @@ paths:
       summary: Real-time fleet stream
       tags:
       - stream
+security:
+- BearerAuth: []
+securityDefinitions:
+  BearerAuth:
+    description: 'An access token, sent as "Bearer <token>": type the word Bearer,
+      a space and the token.'
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"

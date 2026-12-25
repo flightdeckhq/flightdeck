@@ -4,7 +4,7 @@
 // Pointer relative to the input, so the dashboard never shows a command
 // cut mid-way as if it were the whole command, and the list never reads
 // as one of the tool's arguments. The bounds themselves
-// (claude_code/tools.mjs) are privacy and size bounds and stay.
+// (core/tool_content.mjs) are privacy and size bounds and stay.
 
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";

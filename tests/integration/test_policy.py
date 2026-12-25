@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 import uuid
 
+import pytest
 
 from .conftest import (
     API_URL,
@@ -323,6 +324,49 @@ def test_policy_applies_by_flavor() -> None:
         )
     finally:
         if policy:
+            delete_policy(policy["id"])
+
+
+# An org policy applies to every session on the stack, so this test runs
+# outside the parallel phase. Its limit is out of reach: the workers keep
+# a deleted policy for minutes, and a tight one would stop later tests'
+# sessions.
+@pytest.mark.exclusive
+def test_flavor_policy_applies_while_the_org_policy_is_cached() -> None:
+    """The workers have read and kept the org policy for another flavor's
+    call; a session whose flavor has a policy still gets that one."""
+    suffix = uuid.uuid4().hex[:6]
+    org_sid, org_flavor = str(uuid.uuid4()), f"policy-org-first-{suffix}"
+    sid, flavor = str(uuid.uuid4()), f"policy-flavor-second-{suffix}"
+    policies = []
+    try:
+        policies.append(
+            create_policy(scope="org", scope_value="", token_limit=1_000_000_000)
+        )
+        policies.append(
+            create_policy(scope="flavor", scope_value=flavor, token_limit=100)
+        )
+
+        for session_id, session_flavor in ((org_sid, org_flavor), (sid, flavor)):
+            post_event(make_event(session_id, session_flavor, "session_start"))
+            _post_call(
+                session_id, session_flavor, tokens_total=150, tokens_used_session=150
+            )
+            # A second call: once it is stored, the first one's policy
+            # check has run.
+            _post_call(
+                session_id, session_flavor, tokens_total=1, tokens_used_session=151
+            )
+            wait_until(
+                lambda s=session_id: get_session_event_count(s) >= 3,
+                timeout=10,
+                msg=f"calls of {session_flavor} not processed",
+            )
+
+        _wait_for_directive_action(sid, "shutdown", timeout=10)
+        assert query_directives(org_sid) == []
+    finally:
+        for policy in policies:
             delete_policy(policy["id"])
 
 

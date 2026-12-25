@@ -1231,7 +1231,7 @@ const docTemplate = `{
         },
         "/v1/fleet": {
             "get": {
-                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). Includes runtime context facets aggregated across all non-terminal sessions for the dashboard CONTEXT sidebar.",
+                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). ` + "`" + `context_facets` + "`" + ` counts the sessions, in every state, per value of nine runtime-context keys (` + "`" + `os` + "`" + `, ` + "`" + `arch` + "`" + `, ` + "`" + `hostname` + "`" + `, ` + "`" + `user` + "`" + `, ` + "`" + `git_branch` + "`" + `, ` + "`" + `git_repo` + "`" + `, ` + "`" + `orchestration` + "`" + `, ` + "`" + `python_version` + "`" + `, ` + "`" + `process_name` + "`" + `): the 50 highest counts of each key, highest first, then by value. A key no session has is absent. Each agent's ` + "`" + `recent_sessions` + "`" + ` holds its five newest runs, in every state, with ` + "`" + `attachments` + "`" + `: the times the run was re-attached, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -2280,7 +2280,7 @@ const docTemplate = `{
         },
         "/v1/sessions": {
             "get": {
-                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. ` + "`" + `q` + "`" + ` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array.",
+                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. ` + "`" + `q` + "`" + ` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array. Each row carries ` + "`" + `attachment_count` + "`" + `, the number of times the run was re-attached, and ` + "`" + `attachments` + "`" + `, those times, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -2664,6 +2664,10 @@ const docTemplate = `{
         "/v1/stream": {
             "get": {
                 "description": "WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR ` + "`" + `?token=` + "`" + ` query parameter (browsers cannot set headers on the WS upgrade).",
+                "produces": [
+                    "application/json",
+                    "text/plain"
+                ],
                 "tags": [
                     "stream"
                 ],
@@ -2678,15 +2682,27 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "101": {
-                        "description": "Switching Protocols",
+                        "description": "Switching Protocols: the connection is a WebSocket",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Not a WebSocket handshake: no Connection: Upgrade header, a Sec-WebSocket-Version other than 13, or no valid Sec-WebSocket-Key (text)",
                         "schema": {
                             "type": "string"
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "No token, or not a valid one",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "426": {
+                        "description": "Connection: Upgrade without Upgrade: websocket (text)",
+                        "schema": {
+                            "type": "string"
                         }
                     },
                     "500": {
@@ -3734,6 +3750,13 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them.\nA page can mark each one's session_start without asking for the\nrun.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "capture_enabled": {
                     "type": "boolean"
                 },
@@ -4074,6 +4097,13 @@ const docTemplate = `{
                 "attachment_count": {
                     "description": "AttachmentCount is the number of recorded re-attachments to\nthis session (rows in ` + "`" + `` + "`" + `session_attachments` + "`" + `` + "`" + ` — the initial\nsession creation is not an attachment, so a run that has only\never run once reports 0). Surfaced via a correlated subquery\non the listing query — same pattern as ChildCount — so the\nagent drawer Runs tab can render its \"attached\" pill from the\nlisting without a per-row detail fetch.",
                     "type": "integer"
+                },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them,\nwhile AttachmentCount counts all. One query fills it for the\nwhole page (attachmentsBySession).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "capture_enabled": {
                     "type": "boolean"
@@ -4493,14 +4523,27 @@ const docTemplate = `{
                 }
             }
         }
-    }
+    },
+    "securityDefinitions": {
+        "BearerAuth": {
+            "description": "An access token, sent as \"Bearer \u003ctoken\u003e\": type the word Bearer, a space and the token.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
+        }
+    },
+    "security": [
+        {
+            "BearerAuth": []
+        }
+    ]
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
 	Version:          "0.11.0",
-	Host:             "localhost:8081",
-	BasePath:         "/",
+	Host:             "",
+	BasePath:         "/api",
 	Schemes:          []string{},
 	Title:            "Flightdeck Query API",
 	Description:      "Fleet visibility, session history, and control plane for AI agent fleets",

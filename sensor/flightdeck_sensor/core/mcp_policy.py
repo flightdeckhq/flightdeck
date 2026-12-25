@@ -74,7 +74,7 @@ class MCPPolicyDecision:
     decision: Decision
     decision_path: DecisionPath
     policy_id: str
-    scope: str  # "global" | "flavor:<value>" | "local_failsafe"
+    scope: str  # "global" | "flavor:<value>" | "local_failsafe" | "fail_open"
     fingerprint: str
     # Set when the decision came from the mode-default fall-through
     # AND the flavor's block_on_uncertainty toggle was true at lookup
@@ -309,7 +309,11 @@ class MCPPolicyCache:
             return MCPPolicyDecision(
                 decision=decision,
                 decision_path="mode_default",
-                policy_id="",
+                # No policy row made this block; "local" is the id of the
+                # sensor's own thresholds too (core/policy.py). Ingestion
+                # rejects a policy event with an empty policy_id. An
+                # allow emits no policy event.
+                policy_id="local" if self._local_failsafe else "",
                 scope="local_failsafe" if self._local_failsafe else "fail_open",
                 fingerprint=fp,
                 block_on_uncertainty=self._local_failsafe,

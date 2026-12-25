@@ -253,9 +253,9 @@ var postgresQueries = queries{
 			RETURNING s.session_id
 		),
 		inserted AS (
-			INSERT INTO events (session_id, flavor, event_type, payload)
+			INSERT INTO events (session_id, flavor, event_type, payload, holds_content)
 			SELECT e.session_id, e.flavor, $2::text,
-			       jsonb_build_object('close_reason', 'orphan_timeout')
+			       jsonb_build_object('close_reason', 'orphan_timeout'), FALSE
 			FROM expired e
 			RETURNING session_id, id
 		)
@@ -274,4 +274,11 @@ var postgresQueries = queries{
 		ORDER BY e.occurred_at
 		LIMIT $1
 		FOR UPDATE OF e SKIP LOCKED`,
+
+	// Locked, so the event's content cannot be removed between this read
+	// and the insert of its content row.
+	storedHasContent: `
+		SELECT has_content FROM events
+		WHERE id = $1 AND occurred_at = $2
+		FOR UPDATE`,
 }

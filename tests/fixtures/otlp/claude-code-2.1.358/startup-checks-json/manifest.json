@@ -1,0 +1,68 @@
+{
+ "scenario": "startup-checks-json",
+ "about": "start-up checks before the prompt, one api_request and one api_error per kind; no recording holds one",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "edited recording",
+ "edited_from": [
+  "call-overloaded-json",
+  "api-error-json"
+ ],
+ "edits": [
+  "001-logs.json is made up: three copies of the api_request of call-overloaded-json and three of the api_error of api-error-json, with query_source set to model_validation, quota_check and verify_api_key, the session of call-overloaded-json, prompt.id removed, and times and sequence numbers before its prompt",
+  "002-logs.json and 003-logs.json are 002-logs.json and 004-logs.json of call-overloaded-json, unchanged; its metrics and traces are left out"
+ ],
+ "content": true,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "The code word is quibblefrost. Without using any tool, write three sentences about rivers.",
+   "--model",
+   "claude-haiku-5-5",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+  "OTEL_LOG_TOOL_DETAILS": "1",
+  "OTEL_LOG_USER_PROMPTS": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318",
+  "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"
+ },
+ "requests": [
+  {
+   "file": "001-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197639701235445"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197639701235445"
+  },
+  {
+   "file": "003-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197642405273827"
+  }
+ ]
+}

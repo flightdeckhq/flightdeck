@@ -129,6 +129,27 @@ func TestSeedScaleRows(t *testing.T) {
 				}
 			}
 
+			// Every run whose client is a sensor or the plugin says which
+			// process and commit it ran on; a process id is all but unique
+			// to its run, a commit is shared by the runs of a day. Claude
+			// Code's own session id is on the plugin's runs only.
+			d := db.Dialect
+			key := func(k string) string { return "CAST(" + d.JSONText("context", k) + " AS TEXT)" }
+			clients := count(t, db, "SELECT COUNT(*) FROM sessions WHERE client_type <> 'otlp'")
+			for _, k := range []string{"pid", "git_commit"} {
+				if got := count(t, db, "SELECT COUNT("+key(k)+") FROM sessions"); got != clients {
+					t.Errorf("%d runs carry %s, want the %d of the sensor and the plugin", got, k, clients)
+				}
+			}
+			if got := count(t, db, "SELECT COUNT(DISTINCT "+key("pid")+") FROM sessions"); got < clients*95/100 {
+				t.Errorf("%d distinct process ids in %d runs, want nearly one per run", got, clients)
+			}
+			if got := count(t, db, "SELECT COUNT(*) FROM sessions WHERE "+key("claude_code_session_id")+
+				" <> CAST(COALESCE(parent_session_id, session_id) AS TEXT) OR ("+key("claude_code_session_id")+
+				" IS NOT NULL) <> (client_type = 'claude_code')"); got != 0 {
+				t.Errorf("%d runs with a wrong claude_code_session_id", got)
+			}
+
 			// Capture is on for roughly half the runs.
 			on := count(t, db, "SELECT COUNT(*) FROM sessions WHERE capture_prompts")
 			if frac := float64(on) / float64(st.Sessions); frac < 0.3 || frac > 0.7 {

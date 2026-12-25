@@ -69,7 +69,7 @@ func TestMain_List(t *testing.T) {
 	f := newFakeClaude(t)
 	r := runMain(t, nil, "", false)
 	if r.code != ExitOK || !strings.Contains(r.stdout, "Claude Code (claude-code)") ||
-		!strings.Contains(strings.ToLower(r.stdout), strings.ToLower("2.1.325 (Claude Code) at "+f.exe)) ||
+		!strings.Contains(strings.ToLower(r.stdout), strings.ToLower(standInVersionLine+" at "+f.exe)) ||
 		!strings.Contains(r.stdout, "connect it with: flightdeck connect claude-code") {
 		t.Fatalf("listing, not connected: %+v", r)
 	}
@@ -98,7 +98,7 @@ func TestMain_ListWithoutClaude(t *testing.T) {
 		Registry: Registry{NewClaudeCode(func(string) (string, error) { return "", exec.ErrNotFound }, Exec)},
 		Stdout:   &stdout, Stderr: &stdout,
 	})
-	if code != ExitOK || !strings.Contains(stdout.String(), "not found      no claude command on PATH; install Claude Code") {
+	if code != ExitOK || stdout.String() != listingHead+"\n  Not found here: Claude Code (claude-code)\n"+listingTail {
 		t.Fatalf("exit %d:\n%s", code, stdout.String())
 	}
 }
@@ -564,7 +564,7 @@ func TestMain_TheListingPrintsAStatusErrorAsReportDoes(t *testing.T) {
 	newFakeClaude(t)
 	c := NewClaudeCode(exec.LookPath, answering(map[string]answer{"plugin list --json": {stderr: "error: unknown option '--json'\n", fail: true}}))
 	r := runMainWith(t, c, nil, "", false)
-	if r.code != ExitOK || !strings.Contains(r.stdout, "status unknown `claude plugin list --json` failed: error: unknown option '--json', so Claude Code 2.1.325 is too old") ||
+	if r.code != ExitOK || !strings.Contains(r.stdout, "status unknown `claude plugin list --json` failed: error: unknown option '--json', so Claude Code "+standInVersion+" is too old") ||
 		strings.Contains(r.stdout, ErrOutdated.Error()) {
 		t.Fatalf("listing: %+v", r)
 	}

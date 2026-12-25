@@ -18,7 +18,7 @@ flightdeck service install --port 4100
 ```
 
 - **Linux**: a systemd user unit, `~/.config/systemd/user/flightdeck.service`, with its log in the journal (`journalctl --user -u flightdeck`). The user manager runs while you are logged in; on a server nobody stays logged in to, `sudo loginctl enable-linger <user>` starts it at boot, and `install` prints that command when lingering is off. On WSL, systemd must be on (`[boot] systemd=true` in `/etc/wsl.conf`), and the service runs while WSL does.
-- **macOS**: a launchd agent, `~/Library/LaunchAgents/com.flightdeck-hq.flightdeck.plist`, with its log in `flightdeck.log` in the data dir. It runs while you are logged in to the Mac.
+- **macOS**: a launchd agent, `~/Library/LaunchAgents/com.flightdeck-hq.flightdeck.plist`, with its log in `flightdeck.log` in the data dir; when that reaches 10 MiB its lines move to `flightdeck.log.1` beside it. It runs while you are logged in to the Mac.
 
 `install` takes `--port`, `--public`, `--listen`, `--data-dir`, `--allowed-hosts` and `--metrics`, or their `FLIGHTDECK_` variables in the shell you run it from, and waits until the service answers. For a Postgres, put its URL in a file only you can read (`chmod 600`) and give the file, `--database-url-file <file>`: the URL never goes into the service's file or onto a command line. Run `install` again to change the flags. The install command (`install.sh`) asks whether to set this up once the binary is installed (`FLIGHTDECK_SERVICE=yes` or `no` answers without asking), and run again for a new release it stops the service, replaces the binary and starts the service again, so the new release runs; after a release installed another way, `flightdeck service restart` runs it. `flightdeck service status` says whether the service runs and answers, and `flightdeck service remove` stops and removes it and leaves the data dir as it is. A `flightdeck` started by hand while the service runs on its port or data dir says that the service runs. On a Homebrew install, `brew services start flightdeck` runs the formula's own service, which takes no flags; `flightdeck service install --no-brew` writes this one instead, once Homebrew's is stopped. ARCHITECTURE.md ("Running in the background") has every line of the files it writes.
 
@@ -55,7 +55,7 @@ helm install flightdeck helm/ --namespace flightdeck --create-namespace
 
 With the default values the chart runs one pod and nothing else: the database is a SQLite file and the bus is embedded, both on the pod's own volume. The notes `helm install` prints say how to open the dashboard and read the token. `postgres.enabled=true` with `postgres.password` runs the chart's own single-instance Postgres StatefulSet instead (fine for small deployments, not HA, not backed up), and `postgres.externalUrl` uses a Postgres you run.
 
-Several pods need a database and a bus they share, so the render refuses more than one replica (or the HPA) without a Postgres, and without a NATS: the chart then runs its own NATS cluster, which needs `nats.auth.token`, unless `nats.externalUrl` names one. [`helm/values.prod.yaml`](../helm/values.prod.yaml) is that shape (three replicas behind an HPA, an Ingress), to be given `postgres.externalUrl` and `nats.auth.token`. Each pod opens at most 80 Postgres connections; the chart sizes its own Postgres for that, and an external one needs `max_connections` for 80 per pod or a pooler. With more than one NATS server the servers form a cluster, so events published on any of them reach the workers. On a cluster of 3 or more servers the `FLIGHTDECK` JetStream stream keeps a copy on 3 of them, so it survives the loss of one. The token may contain only letters, digits and `. _ ~ -` because it is placed in NATS URLs (`openssl rand -hex 32` works); with more than one NATS replica the cluster routes authenticate with it too.
+Several pods need a database and a bus they share, so the render refuses more than one replica (or the HPA) without a Postgres, and without a NATS: the chart then runs its own NATS cluster, which needs `nats.auth.token`, unless `nats.externalUrl` names one. [`helm/values.prod.yaml`](../helm/values.prod.yaml) is that shape (three replicas behind an HPA, an Ingress), to be given `postgres.externalUrl` and `nats.auth.token`. Each pod opens at most 80 Postgres connections; the chart sizes its own Postgres for that, and an external one needs `max_connections` for 80 per pod, or a pooler in session mode ([below](#a-connection-pooler-pgbouncer)). With more than one NATS server the servers form a cluster, so events published on any of them reach the workers. On a cluster of 3 or more servers the `FLIGHTDECK` JetStream stream keeps a copy on 3 of them, so it survives the loss of one. The token may contain only letters, digits and `. _ ~ -` because it is placed in NATS URLs (`openssl rand -hex 32` works); with more than one NATS replica the cluster routes authenticate with it too.
 
 **Secrets from your own Secrets.** `postgres.externalUrlSecret`, `postgres.passwordSecret`, `nats.externalUrlSecret` and `nats.auth.tokenSecret` take the `name` and `key` of a Secret you created, in place of `postgres.externalUrl`, `postgres.password`, `nats.externalUrl` and `nats.auth.token`, so nothing secret sits in a values file or in the Helm release. Give each secret once; the render refuses both forms. A password or token from a Secret goes into a URL as it is, so use letters, digits and `- . _ ~`. The pods read Secrets at start: after changing one, `kubectl rollout restart statefulset/<release>-flightdeck`. `flightdeck.extraEnv` is plain text in a ConfigMap, so it refuses a name that reads like a secret, in any case (one containing `PASSWORD`, `SECRET`, `TOKEN`, `CREDENTIAL` or `APIKEY`, or with `KEY`, `URL`, `URI`, `DSN`, `PASS` or `PWD` as a word); that guards against a slip and cannot find a secret under another name. `flightdeck.extraEnvFrom` takes a Secret of yours, or a ConfigMap for a refused name that is no secret; its keys override the chart's, and the chart does not see them. A name whose last word is `FILE` holds a path and goes through.
 
@@ -108,6 +108,23 @@ The chart is at `version` 0.11.0 with `appVersion` 0.11.0; the default `image.ta
 | `nats.jetstream.stream.replicas` | *(empty)* | Servers holding a copy of the stream. Empty: 3 when `nats.replicas` is 3 or more, else 1. At most `nats.replicas` and 5, and not 2. |
 | `ingress.enabled` | `false` | Render an Ingress routing every path to the pods, which serve the dashboard, `/api` and `/ingest` themselves. |
 | `ingress.tls` | `[]` | Pass through to the Ingress `tls:` stanza. |
+
+## A connection pooler (PgBouncer)
+
+Flightdeck can reach Postgres through PgBouncer, given as the host and port of the database URL, with three things set in `pgbouncer.ini`:
+
+```ini
+[pgbouncer]
+pool_mode = session
+default_pool_size = 80
+max_client_conn = 100
+```
+
+- **Session mode** (PgBouncer's default). The dashboard's live updates (`LISTEN`) and the lock that lets one instance at a time migrate belong to a session, so `transaction` and `statement` mode break both.
+- **`default_pool_size` of at least 80 for every instance or pod** (the default is 20), and `max_client_conn` above that. In session mode an open connection keeps its server connection until it closes, so with a smaller pool the requests past it wait, and time out with a 503 under load. A pooler therefore does not lower what Flightdeck may need from Postgres; it keeps Postgres from seeing more than the connections that are open.
+- **`ignore_startup_parameters = jit,lock_timeout` for Flightdeck v0.11.0 and earlier**, which send those two settings when they connect: PgBouncer refuses them otherwise (`unsupported startup parameter: jit`). Later versions set them once connected and need nothing here.
+
+A setting of your own in the database URL (`options=-c%20work_mem%3D64MB`) is sent when connecting, so PgBouncer refuses it too, and listed under `ignore_startup_parameters` it is dropped. Behind a pooler set it on the role: `ALTER ROLE flightdeck SET work_mem = '64MB'`. Connected straight to Postgres, `options` works after v0.11.0; write each space in it as `%20`, never as `+`.
 
 ## Backing up and restoring
 

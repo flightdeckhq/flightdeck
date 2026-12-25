@@ -20,7 +20,7 @@ test.describe("T99 — Agent drawer ContextPanel renders full context", () => {
   test("curated + generic context keys all render", async ({ page }) => {
     await page.goto("/agents");
     const row = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-coding-agent" })
       .first();
     await row.scrollIntoViewIfNeeded();

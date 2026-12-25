@@ -1,12 +1,37 @@
+import { useState } from "react";
 import { useKeyedFetch } from "./useKeyedFetch";
 import { fetchSession } from "@/lib/api";
 import type { SessionDetail } from "@/lib/types";
 import { attachmentsCache, fullHistoryLoaded, mergeSessionEvents } from "./useSessionEvents";
 
-// Cache session metadata so reopening the same drawer doesn't re-fetch.
-// Each entry records the revalidation revision it was fetched under, so
-// a caller that bumps ``revalidationKey`` past it gets a fresh fetch.
-const sessionCache = new Map<string, { detail: SessionDetail; revision: number }>();
+// The last read of each session, which a view that shows it again starts
+// from.
+// Each entry records the latest ask, by any caller, when it started. An
+// ask is one caller wanting data no older than now: it opened the
+// session (see ``refetchOnOpen``) or bumped its ``revalidationKey``. A
+// read answers that ask and every earlier one, so two callers showing
+// one session share a read instead of each finding the other's too old,
+// and neither takes a read that started before its own ask, however
+// often the other has bumped its key.
+interface SessionRead {
+  detail: SessionDetail;
+  ask: number;
+}
+const sessionCache = new Map<string, SessionRead>();
+
+/** The ask any read answers: a caller that neither refetches on open nor
+ *  has bumped its key. */
+const ANY_READ = 0;
+let lastAsk = ANY_READ;
+
+export interface SessionResult {
+  data: SessionDetail | null;
+  loading: boolean;
+  error: string | null;
+  /** ``data`` was read before the caller opened this session (only with
+   *  ``refetchOnOpen``): its state may have changed since. */
+  outdated?: boolean;
+}
 
 /**
  * Drop a session's cached detail so the next useSession() mount
@@ -23,7 +48,8 @@ export function invalidateSessionCache(sessionId: string): void {
 
 /**
  * Fetch session detail (metadata + events).
- * Caches results — reopening the same session does not re-fetch.
+ * Caches results: the same session shown again does not re-fetch,
+ * unless the caller asks for it (``refetchOnOpen``).
  * Populates eventsCache from the fetch response.
  *
  * ``eventsLimit`` is the pagination cap the drawer passes through
@@ -31,32 +57,50 @@ export function invalidateSessionCache(sessionId: string): void {
  * swimlane) omit the arg and get the full history.
  *
  * ``revalidationKey`` is an optional opaque value
- * the caller bumps to force a fresh fetch — useful when an external
+ * the caller changes to force a fresh fetch — useful when an external
  * signal (e.g., the fleet WebSocket's ``mcp_server_attached``
  * event) tells the drawer that ``sessions.context`` has changed
- * server-side. Bumping the key invalidates the cache for this
- * session id and triggers a fetch on the next render.
+ * server-side. Only a change of the caller's own key while it shows the
+ * session asks: the value it mounts with does not, and keys of two
+ * callers are never compared.
+ *
+ * ``refetchOnOpen`` reads the session again each time the caller opens
+ * it (mounts with it or switches to it), for a caller that shows what
+ * changes while it is not looking, such as the session's state. The
+ * last read is returned meanwhile, marked ``outdated``.
  */
 export function useSession(
   sessionId: string | null,
   eventsLimit?: number,
   revalidationKey?: number,
-) {
-  // revalidationKey 0 / undefined is the initial-mount sentinel; only a
-  // positive value asks for data newer than the cached entry.
-  const revision = revalidationKey && revalidationKey > 0 ? revalidationKey : 0;
+  refetchOnOpen = false,
+): SessionResult {
+  // Numbered across callers. Adjusted during render, so the render that
+  // switches sessions or bumps the key already asks anew.
+  const [asked, setAsked] = useState(() => {
+    const opening = refetchOnOpen ? ++lastAsk : ANY_READ;
+    return { sessionId, revalidationKey, opening, latest: opening };
+  });
+  if (sessionId !== asked.sessionId) {
+    const opening = refetchOnOpen ? ++lastAsk : ANY_READ;
+    setAsked({ sessionId, revalidationKey, opening, latest: opening });
+  } else if (revalidationKey !== asked.revalidationKey) {
+    setAsked({ ...asked, revalidationKey, latest: ++lastAsk });
+  }
   const cached = sessionId ? sessionCache.get(sessionId) : undefined;
-  const cacheFresh = cached !== undefined && cached.revision >= revision;
+  const cacheFresh = cached !== undefined && cached.ask >= asked.latest;
 
-  const { data, dataKey, loading, error } = useKeyedFetch<SessionDetail>(
-    sessionId && !cacheFresh ? `${sessionId}|${eventsLimit}|${revision}` : null,
+  const { data, dataKey, loading, error } = useKeyedFetch<SessionRead>(
+    sessionId && !cacheFresh ? `${sessionId}|${eventsLimit}|${asked.latest}` : null,
     async (signal) => {
+      const latestAsk = lastAsk;
       const detail = await fetchSession(sessionId ?? "", eventsLimit);
-      // A superseded request (session, page size or revision changed
+      const read = { detail, ask: latestAsk };
+      // A superseded request (session, page size or key changed
       // while it was in flight) must not overwrite the caches with an
       // answer to a question nobody is asking any more.
       if (sessionId && !signal.aborted) {
-        sessionCache.set(sessionId, { detail, revision });
+        sessionCache.set(sessionId, read);
         // Without a cap, or short of it, the fetch is the run's whole
         // history; a capped fetch that filled its cap is only its newest
         // events, which say nothing about the run's original start.
@@ -76,19 +120,21 @@ export function useSession(
         // "not fetched" from "fetched with no attachments".
         attachmentsCache.set(sessionId, detail.attachments ?? []);
       }
-      return detail;
+      return read;
     },
   );
 
   if (!sessionId) return { data: null, loading: false, error: null };
   // While this session is (re)fetching, show its own last data: the
   // fetched result only if it belongs to this session, else the stale
-  // cache entry (a revision bump leaves it in place), else nothing.
+  // cache entry (a key bump leaves it in place), else nothing.
   // Never another session's data.
   const fetchedForThisSession =
     data !== undefined && dataKey?.startsWith(`${sessionId}|`) ? data : undefined;
+  const shown = cacheFresh ? cached : (fetchedForThisSession ?? cached);
   return {
-    data: cacheFresh ? cached.detail : (fetchedForThisSession ?? cached?.detail ?? null),
+    data: shown?.detail ?? null,
+    outdated: shown !== undefined && shown.ask < asked.opening,
     loading: cacheFresh ? false : loading,
     error:
       cacheFresh || error === null

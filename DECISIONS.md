@@ -1613,6 +1613,23 @@ always sends its own `host.name`, and another program's
 content switch as the declaration (it is on by default); refusing a
 request whose header does not parse (exporters drop refused records).
 
+## D-M33.5 -- A heartbeat may ask for a run's sub-agents, and a sub-agent's budget stop then stops the run
+
+**Date:** 2026-12-25
+**Decision:** `POST /v1/heartbeat` takes `include_sub_agents`. The answer is
+the oldest directive pending for the session or for any session below it that
+is not closed, and names its addressee. A client that asks this way, as
+Gemini CLI's hook will, applies the directive to the whole run.
+**Why:** a sub-agent is a session with its own token total, and Gemini CLI's
+hooks carry only the root's id, so the client can neither list the sub-agent
+(`directive_session_ids`) nor hold it alone. Without this a budget would bind
+only the main agent, while the sub-agents do most of the reading.
+**Rejected alternative:** budgets for the main agent only (a runaway sub-agent
+is the case a budget is for); adding sub-agents' tokens to the root's total
+(changes what a budget means for every client); returning sub-agents'
+directives on every request (a tree walk on the busiest path, for one client,
+and older clients would act on a stop that is not theirs).
+
 ## D-M19b -- A Claude model id loses its context-window tag when canonicalised
 
 **Date:** 2026-12-25

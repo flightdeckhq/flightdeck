@@ -5607,6 +5607,33 @@ Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
 signal at the cadence it produces them).
 
+An optional boolean, `include_sub_agents`, asks for the whole run:
+
+```json
+{ "session_id": "uuid", "include_sub_agents": true }
+```
+
+The answer is then the oldest directive pending for the session, its
+flavor, or any of its sub-agents that is still open, sub-agents of
+sub-agents included; `directive.session_id` says which session it was
+addressed to. A sub-agent whose state is `closed` is left out: its budget
+no longer matters, and a directive nobody fetched for it must not act on
+the run after it ended. An open sub-agent under a closed one still
+counts. Age alone decides, as in the response to an event, and each
+answer carries one directive. Absent, null or `false`, only the session's
+own directives are returned; any other value is a 400, and the heartbeat
+is then not published. When the answer is a sub-agent's directive,
+ingestion logs it as it does for an event that asked for other sessions'
+(see Response envelope).
+
+It is for an agent whose hooks cannot tell which sub-agent is running,
+as Gemini CLI's cannot. A sub-agent is a session with a token total of
+its own, so the worker writes the directive of a token budget it reached
+to the sub-agent's session, which such a client cannot name in
+`directive_session_ids`. The server knows the run's sessions and looks
+them up. The client applies what it receives to the whole run, since it
+cannot hold one sub-agent alone.
+
 `GET /health` returns `{"status":"ok","service":"ingestion"}`.
 `GET /docs/index.html` serves the Swagger UI. Request latency is served
 at `/metrics` on a separate listener, not on the API port (see
@@ -8502,6 +8529,12 @@ the same flavor is never returned, so a stop for one session cannot reach
 another (a `shutdown_flavor` fans out into one row per session). It is one
 statement whatever the number of ids, because on SQLite each UPDATE takes
 the write lock.
+
+`LookupPendingForRun(sessionID)` is the same statement for a heartbeat
+with `include_sub_agents`: it takes the oldest pending directive of the
+session, its flavor, or any session below it in the `parent_session_id`
+tree that is not closed. It walks the tree in the statement itself, so
+what it takes and what is open are read together.
 
 A request with `agent_id` fans out the same way, in the API, to each
 live (active or idle) session of the agent that can act on the

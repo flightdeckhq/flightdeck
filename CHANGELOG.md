@@ -218,6 +218,34 @@ All notable changes to Flightdeck are documented here.
   failed check counts, up from 60: the first start after an upgrade
   copies a SQLite database before it migrates it, which a large one on a
   slow disk does not finish in a minute.
+- **Claude Code sessions show interrupted turns and who stopped them,
+  shell commands run by skills, and directories added.** An interrupt is
+  a `turn_ended` signal with `outcome=interrupted`; the cut-off call is
+  sent with it instead of at the next hook, and a tool call that was
+  stopped while it ran, which was not recorded before, is a failed tool
+  call marked interrupted. A shell command embedded in a skill or command
+  file is a `skill_command_requested` signal, its text only while tool
+  inputs are captured, and a directory that joins the ones Claude may work
+  in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
+  or later, skill commands 2.1.332.
+
+### Changed
+
+- **A custom directive sent to a flavor no longer goes to its
+  sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
+  (the Directives page's "All … runs") reaches the flavor's live sessions
+  that are not sub-agents, which run in their parent's process, and
+  answers 404 when there are none. Name a sub-agent's `session_id` to
+  reach it. Stopping a flavor still stops its sub-agents.
+- **The response to an event says which session a directive is for**, in
+  `directive.session_id`, and an event may ask for the directives of up to
+  16 other sessions in `directive_session_ids`, so a client that runs
+  sub-agents can receive a Stop on the run while only they make calls.
+  `features` on every response lists `child_directives` when the server
+  does this. Sensors and plugins up to 0.11 work as before. A
+  `parent_session_id` equal to the event's own `session_id`, which the
+  Claude Code plugin sent on the call of a tool named `Task`, is now stored
+  as no parent, and the plugin no longer sends it.
 - **The sensor's `mcp` extra needs mcp 1.30 or later** (`mcp>=1.30,<3`,
   was 1.28): mcp 1.28 carries five published advisories fixed in 1.30.0.
   The floor sat at 1.28 because CrewAI pinned `mcp~=1.28.1`; CrewAI
@@ -273,6 +301,10 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- A run no longer shows "Shutdown in progress" because a stop is still
+  pending for another run of the same flavor: `has_pending_directive` on
+  `GET /v1/sessions/{id}` now counts only stops that will reach that
+  session.
 - **Current models have prices again.** The built-in price list dated
   from 2026-10-25, so metered calls on claude-opus-5-6,
   claude-sonnet-5-6, claude-fable-5-2, gpt-6.1-terra, gpt-6.2-sol,
@@ -333,6 +365,11 @@ All notable changes to Flightdeck are documented here.
   Claude Code; Grok Build does so as soon as Claude Code has it. Their runs
   could appear as Claude Code sessions with no tokens. VS Code's deprecated
   Local harness cannot be told apart and is still recorded.
+- A Claude Code sub-agent that hands its report back and is resumed at once
+  stays open, instead of being shown as ended while it runs on. One that
+  Claude Code tells to hand its report back after it had stopped stays open
+  too, so its last call counts toward its tokens. And a Claude Code call
+  shows the model that was asked for when a fallback model answered.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

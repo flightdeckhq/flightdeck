@@ -40,7 +40,8 @@ binary=~/.local/share/claude/versions/<version>
    `plugin/tests/fixtures/claude-code-<version>/`:
 
    - `hooks.jsonl`: every hook payload, with the scenario's name, the hook's
-     start time and the Claude Code variables the plugin reads;
+     start time, the Claude Code variables the plugin reads and any other
+     `<NAME>_PLUGIN_ROOT`;
    - `transcripts/`: the sessions' transcripts. Turns are kept whole; of any
      other record only its type and its place in the chain is
      (`"omitted": true`), because Claude Code also writes down the tools on

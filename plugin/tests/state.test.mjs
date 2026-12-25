@@ -1,6 +1,7 @@
 // The plugin's state directory: where it lives, how it stays bounded, and
 // the per-session git probe cache.
 
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";

@@ -5,6 +5,7 @@
 // missing or corrupted files (the hook must never crash on read
 // failure).
 
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import {

@@ -144,6 +144,9 @@ in CI.
 `uv lock` resolves only releases at least 14 days
 old, anthropic a day old (`[tool.uv]` in `pyproject.toml`).
 
+The test suite ignores the `FLIGHTDECK_*` variables in your shell, so a
+test run never reports to the Flightdeck you use.
+
 ## Optional `session_id` hint
 
 By default `init()` auto-generates a fresh UUID every time the process

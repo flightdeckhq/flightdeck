@@ -16,12 +16,24 @@ below, so no test file needs editing.
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 import warnings
 from typing import Any
 
 import pytest
+
+# The developer's Flightdeck settings win over the server and token a test
+# passes to the sensor, so a run would report to the Flightdeck they name
+# instead of the stack under test. Removed before the sensor is imported;
+# FLIGHTDECK_TEST_* describes that stack and stays.
+for _name in [
+    name
+    for name in os.environ
+    if name.startswith("FLIGHTDECK_") and not name.startswith("FLIGHTDECK_TEST_")
+]:
+    del os.environ[_name]
 
 
 def _sdk_uses_httpx2() -> bool:

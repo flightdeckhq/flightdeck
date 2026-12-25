@@ -569,8 +569,8 @@ flightdeck/
 │   │   ├── hooks.json          # SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
 │   │   │                       # PostToolUseFailure, Stop, StopFailure, SessionEnd,
 │   │   │                       # PreCompact, PostCompact, PostModelSwitch, Notification,
-│   │   │                       # PermissionRequest, PermissionDenied, SubagentStart,
-│   │   │                       # SubagentStop -- every hook runs observe_cli.mjs
+│   │   │                       # PermissionRequest, PermissionDenied, Interrupt, SubagentStart,
+│   │   │                       # SubagentStop and more (Hook configuration below) -- every hook runs observe_cli.mjs
 │   │   └── scripts/
 │   │       ├── observe_cli.mjs           # Hook entry: reads + parses stdin, hands the event to claude_code/dispatch.mjs;
 │   │       │                             # re-invoked with --session-end-worker as the detached SessionEnd worker
@@ -588,7 +588,8 @@ flightdeck/
 │   │       │   ├── transcript.mjs        # Transcript JSONL reader: per-call turns, tokens, latency
 │   │       │   ├── post_call.mjs         # Session billing endpoint, cost fields, deduplicated post_call flush
 │   │       │   ├── stop_failure.mjs      # StopFailure -> llm_error: Claude Code's API-error codes in the shared taxonomy
-│   │       │   ├── signals.mjs           # Compaction, model-switch, notification, permission, command, task, teammate, cwd, config and elicitation hooks -> session_signal
+│   │       │   ├── interrupt.mjs         # Interrupt: the wait for the cut-off turn, the tool calls it stopped
+│   │       │   ├── signals.mjs           # Compaction, model-switch, notification, permission, command, skill-command, task, teammate, cwd, directory, config, elicitation and interrupt hooks -> session_signal
 │   │       │   ├── tools.mjs             # Tool-input sanitiser, tool duration, tool error block
 │   │       │   ├── tool_events.mjs       # Tool event delivery: owed record kept until the POST is answered, rebuild of a failed POST
 │   │       │   ├── mcp.mjs               # MCP tool-name parsing, server fingerprints, mcp_tool_call emission
@@ -609,7 +610,8 @@ flightdeck/
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
-│       │                       # with their transcripts; 2.1.358 also times the transcript around two hooks
+│       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
+│       │                       # organization's id); 2.1.358 also times the transcript around two hooks
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
 │                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run)
@@ -3568,10 +3570,13 @@ harness, which sets no second variable.
 has parsed stdin, before the configuration is read and before the
 enforcement gate, so nothing else has run. It drops a leading byte-order
 mark from stdin first, which Cursor has been reported to send on Windows.
+With enforcement off the two gate commands end before they start this
+script, so what they print does not depend on the host: `{}` from
+PowerShell, nothing from a POSIX shell (see Hook configuration).
 
 ### Hook configuration
 
-`plugin/hooks/hooks.json` registers the twenty-four hooks, each running
+`plugin/hooks/hooks.json` registers twenty-seven hooks, each running
 `observe_cli.mjs`, and on `PreToolUse` and `UserPromptSubmit` a second
 handler, the enforcement gate (see Enforcement). Every hook but
 `SessionEnd` sets an explicit `timeout` (seconds); Claude Code's default for a command hook is 600
@@ -3586,9 +3591,10 @@ Each value is sized for the hook's normal worst case:
 | `PreToolUse` | 10 | local reads only (the policy cache, remembered decisions and, with enforcement on, the control state), plus a 2 s heartbeat when the session has been quiet for 5 s |
 | `UserPromptSubmit` (the enforcement gate) | 10 | the same control-state read and heartbeat |
 | `PostToolUse`, `PostToolUseFailure`, `Stop`, `StopFailure` | 30 | the transcript flush: up to two `claude auth status` runs (5 s each) for a session whose billing mode is not settled, then 2 s per unsent turn |
+| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, the same flush, the tool calls the interrupt stopped, then the signal's POST (2 s) |
 | `SubagentStop` | 30 | up to 2 s for the subagent's final turn to reach its transcript, the same flush over that transcript, then the child `session_end` |
 | `SubagentStart` | 15 | up to 1 s for the subagent's files, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
-| `PreCompact`, `PostCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `ConfigChange`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
+| `PreCompact`, `PostCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
 
 Claude Code cancels a synchronous hook that runs out of time and carries on, as for
 any non-blocking error. What the hook had not done by then is deferred
@@ -3637,9 +3643,9 @@ The hooks that only report run with `async: true`: `UserPromptSubmit`,
 `PostToolUseFailure`, `Stop`, `StopFailure`, `Notification`,
 `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`,
 `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`,
-`ConfigChange`, `ElicitationResult`, `SubagentStart` and `SubagentStop`. Claude
-Code starts them and
-carries on without waiting, which saves the roughly
+`DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`,
+`ElicitationResult`, `SubagentStart` and `SubagentStop`. Claude Code
+starts them and carries on without waiting, which saves the roughly
 200 ms a hook process takes on every prompt, tool call and turn end.
 These stay synchronous:
 
@@ -3661,7 +3667,21 @@ These stay synchronous:
   its `elicitation_requested` is recorded before the asynchronous
   `ElicitationResult` hook can report the answer (run together, the two
   land in either order). It prints nothing, so it never answers the
-  request, and holds the form for the one POST.
+  request, and holds the form for the one POST;
+- `Interrupt`: Claude Code runs it in the foreground whatever the hook
+  asks, ignores its output and exit status, and lets the user type on.
+
+Each registration starts a Node.js process every time its hook fires, so
+a hook is registered only when it reports something no other event does.
+Claude Code has more, which are left out: `PostToolBatch` repeats what
+the per-tool hooks sent, `InstructionsLoaded` fires once per instruction
+file at every session start and nothing uses the answer, `FileChanged`
+needs named files and starts a watcher, `Setup` fires only for `--init`
+and `--maintenance`, `MessageDisplay` is the display's stream,
+`PreModelSwitch` is covered by `PostModelSwitch`, and a hook on
+`WorktreeCreate` would replace Claude Code's own creation of the worktree
+(`WorktreeRemove` is its counterpart). A Claude Code older than a
+registered hook ignores that registration and runs the others.
 
 Claude Code does not enforce `timeout` on an async hook, so the plugin
 bounds its one open-ended step itself: a hook starts no new
@@ -3907,7 +3927,9 @@ in it is escaped as RFC 6901 says (`~1`, `~0`).
 dashboard can distinguish sub-agent spawns from regular tool calls.
 Consumed alongside `parent_session_id` by the dashboard's
 swimlane connectors and the SessionDrawer Sub-agents tab to render
-the parent's spawn event as the anchor for child rows.
+the parent's spawn event as the anchor for child rows. The call belongs
+to the session that made it, so its `parent_session_id` is that
+session's own parent: null when the main session made the call.
 
 ### Tool output
 
@@ -4032,6 +4054,23 @@ denied permission, a hook Claude Code cancelled before it ran) stays
 unreported, and a hook that carried no `tool_use_id` sends an event
 without an id, which is not retried.
 
+A tool call the user interrupts while it runs fires neither hook, so the
+`Interrupt` hook reports it: a failed `tool_call` or `mcp_tool_call`, like
+`PostToolUseFailure`'s, with `error.interrupted` true, no duration, and the
+time of the result Claude Code wrote for it. It reads the call from the
+transcript, where that result carries
+`"toolCallEnded": "stopped_during_run"` and the interrupted prompt's
+`promptId`. A call that was still waiting for permission, or for another
+call to finish, is marked otherwise and stays unreported, because it never
+ran. The hook records each call as owed and sends it after the
+transcript's turns, so one whose POST fails goes out with a later hook. A
+sub-agent's own running call is not reported: the `Agent` call it runs in
+is, on the parent.
+
+A command Claude Code moves to the background is reported when it moves,
+as a success with little or no output; with capture on, its result names
+the background task. A call refused before it ran is not reported.
+
 For MCP tools the server identity is resolved in this order: the hook's
 `mcp_server.name` when Claude Code sent it (2.1.274 and later; its
 `source` says where the server was declared, and known values include
@@ -4066,6 +4105,14 @@ Two hooks bracket every execution of a Claude Code subagent:
   capture is on) the subagent's report back as `outgoing_message`.
   `SubagentStop` is the canonical end-of-life signal for each execution
   of the child.
+
+Claude Code also fires a `SubagentStop` when a compaction has written its
+summary, for a subagent that never existed: its `agent_type` is empty, no
+`SubagentStart` came before it, and the transcript it names is never
+written. The plugin sends nothing for a stop with all three marks. (The
+worker has no session to end for a child `session_end` of such a stop: it
+retries the event for three seconds, logs an orphan `session_end` and
+drops it.)
 
 The child session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck:subagent://<outer session id>/<agent_id>")`. The outer
@@ -4136,16 +4183,35 @@ seconds for it, so the resume's start follows that end. And a
 `SubagentStop` that finds a resume's prompt already after the final turn
 (the resume's `SubagentStart` may then have looked for the marker before
 this hook wrote it, and sent no start) leaves the child open: the two
-executions stay one, ended by the later `SubagentStop`.
+executions stay one, ended by the later `SubagentStop`. The same holds for
+a subagent that was meant to report through `SubagentHandback` and ended
+its turn with plain text: Claude Code runs `SubagentStop`, writes a meta
+record that opens with `[handback-send-enforce]` and lets it run on
+without a new `SubagentStart`, so the stop that finds that record after the
+final turn leaves the child open too. A synchronous `SubagentStop` hook of
+the user's own could hold that record back, so the stop goes on looking
+for half a second after a final text; past that the child is ended, and
+the call that follows is not counted.
 
 **Delivery.** `SubagentStop` sends the child's `session_end` only once
 the subagent's turns and the tool events it owes are sent, so the end
 follows every call of the execution. Claude Code runs the hook before it has written the
 subagent's final turn to the transcript (in a print-mode run the turn
 was still missing a tenth of a second after its own timestamp), so the
-hook first waits, up to two seconds, until the transcript's last
-assistant message reads as the hook's `last_assistant_message`; a hook
-without that field does not wait. Until it is accepted the end is owed:
+hook first waits, up to two seconds, for that turn; a hook without a
+`last_assistant_message` does not wait. The wait ends when the
+transcript's last assistant message reads as that text, or when a closing
+message follows the `SubagentHandback` call whose `message` it is, with no
+prompt between the two (a resumed subagent can hand back the same words
+twice). A hand-back alone does not end the wait: a closing turn may still
+be on its way to the file, and a call sent after the child's end adds
+nothing to its tokens. When the wait runs out, a hand-back that is still
+the subagent's last turn counts as its final turn. That is the usual case,
+and costs the background hook the full two seconds. The check for a
+resume's prompt after the final turn (above) then runs as for any other
+final turn, except that a queued command after a hand-back is not taken
+for a resume, since it can be a notification that arrived with the
+hand-back's own result. Until it is accepted the end is owed:
 `SubagentStop` records it in `subagent-ends-<outer session id>.json`
 before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. When a POST fails, the next hook of the
@@ -4224,9 +4290,13 @@ do not run `claude auth status` again. A Vertex AI session also carries
 `inference_scope`: `global` when `CLOUD_ML_REGION` is `global`, else
 `regional`; a Bedrock session's scope comes from its model id (see
 Model ids).
-`model_requested` is the model the transcript turn names; Claude Code
-does not expose a separate served id, so `model_served` is the same
-value. The turn's `requestId` is sent as `provider_metadata.request_id`
+`model_requested` is the turn's `requestedModel`, as Claude Code wrote it,
+and `model_served` the model its record names, which is also what
+`model_requested` falls back to on a version that writes no
+`requestedModel`. The two differ when a fallback model answered, but also
+when the request selected a context window: `claude-sonnet-4-6[1m]` is
+answered by `claude-sonnet-4-6`. So a reader that asks whether a fallback
+answered compares the two ids without that tag. The turn's `requestId` is sent as `provider_metadata.request_id`
 and its `effort` as `effort`. `tokens_used_session` is the running total
 of `tokens_total` over the conversation's turns up to and including this
 one, as the transcript records them (a resumed conversation's earlier
@@ -4239,6 +4309,21 @@ A turn whose every record carries Claude Code's `<synthetic>` model is
 not a model call: Claude Code writes one, with zero usage, for a turn
 that failed on an API error (`isApiErrorMessage`) or was interrupted.
 The flush skips it, so it never becomes a `post_call`.
+
+`Interrupt` replaces `Stop` when someone stops a turn. Claude Code writes
+a turn that was cut off while the model was answering without a stop
+reason, then a user record that opens with `[Request interrupted`, and
+never writes that turn again. So the hook waits, up to one second
+(`INTERRUPT_SETTLE_MS`), until the transcript's last turn is final, which
+is when that marker follows it, or when it has a stop reason and a result
+for each tool it called, and then flushes as `Stop` does, the cut-off turn
+included. Such a turn's output tokens are the ones Claude Code had
+recorded when the stream was cut, so they can be low, and no later record
+corrects them. A last turn with neither a stop reason nor the marker when
+the second is over can still change, and a turn is sent once, so the hook
+sends the others and leaves it to the next flush. The interrupted tool
+calls follow (see Tool calls and failures), then the `turn_ended` signal
+with the time the hook started, whether or not the flush succeeded.
 
 `StopFailure` replaces `Stop` when a turn ends on an API error. The
 hook flushes the turns completed before the failure, then emits an
@@ -4775,6 +4860,8 @@ fields. Sub-agent sessions additionally carry
   "content": null,
   "parent_session_id": null,
   "agent_role": null,
+  "turn_id": "0c1e6b52-7f0b-4c1e-9a55-3f1f0d2b9e77",
+  "originating_event_id": null,
   "timestamp": "2026-04-07T10:00:00Z"
 }
 ```
@@ -4792,6 +4879,17 @@ cap, and a body that leaves the event over the 768 KiB body limit is
 cut to fit (see Content Capture). When `capture_prompts=false` both
 fields are absent and
 `has_content=false`.
+
+Any event may also carry `directive_session_ids`: a list of at most 16
+session ids besides the event's own whose pending directive this client
+will act on. A client that runs sub-agents in one process sends a
+sub-agent's ancestors, so a directive for the run reaches it on whichever
+session's event it sends next; a client whose chain is deeper sends the
+root and the nearest 15. The sensor and the Claude Code plugin do not send
+it. Only ingestion's directive lookup reads the field (see Response
+envelope). It is a field of the worker's event structure so that a case
+variant of its name is refused like any other, and the worker stores it
+nowhere.
 
 Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
@@ -4875,6 +4973,42 @@ feeds is described under Cost estimation.
 `provider_metadata.request_id` (see `post_call`) completes the set. The worker copies each payload field
 above into `events.payload` under the same key.
 
+#### Turn and call links
+
+Two optional fields say where an event sits in its run. Both are
+identifiers, never content, and are sent whatever the capture setting;
+the worker stores each in `events.payload` under its own name, and every
+endpoint that returns events returns them there.
+
+`turn_id` names the turn: everything one user prompt, or one top-level run
+of an agent framework, caused. It is an opaque string of 1 to 128
+printable ASCII characters without spaces, unique within a run. A
+sub-agent's events carry it under the same value as its parent's, so the
+value ties the two runs together; a sub-agent that is resumed or woken by
+a later prompt carries that prompt's turn from then on. An event sent late
+carries the turn it happened in, not the one it was sent in.
+
+| Carries the turn | Belongs to no turn, so carries none |
+|---|---|
+| `pre_call`, `post_call`, `embeddings`, `llm_error`, `tool_call`, `mcp_tool_*`, `mcp_resource_*`, `mcp_prompt_*`, `policy_*`, `mcp_policy_user_remembered`, `session_signal`, and the `session_start` of a sub-agent | the `session_start` of a root run, `session_end`, `directive_result`, `mcp_server_attached`, `mcp_server_name_changed` |
+
+The client keeps this table. Ingestion checks the form of the value alone,
+on every event type, and the form also keeps text out of the field. The
+sensor, the Claude Code plugin and the OTLP receiver do not send
+`turn_id`. An event sent without one is stored without the key, and no
+migration fills it in on stored rows. There is no column or index for it:
+a run's events are read whole through `events_session_idx`.
+
+`originating_event_id` names the event this one follows from. Besides the
+events listed under Event Types > `originating_event_id` chain, a client
+may send it on:
+
+| On | It names |
+|---|---|
+| a `tool_call` or `mcp_tool_call` | the `post_call` whose response asked for the tool |
+| a sub-agent's `session_start` | the event in the parent's run that started it: the tool call, else the model call |
+| a `post_call` of a sub-agent reported inside its parent's session | the `tool_call` it ran inside |
+
 ### Validation rules
 
 The ingestion handler rejects events with 400 when:
@@ -4884,6 +5018,11 @@ The ingestion handler rejects events with 400 when:
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
 - `session_id` does not match the UUID regex.
+- `parent_session_id` is not a UUID.
+- `directive_session_ids` is not a list, holds more than 16 entries, or
+  holds one that is not a UUID.
+- `turn_id` is not a string of 1 to 128 printable ASCII characters
+  without spaces.
 - `occurred_at` is more than 48h in the past (`maxClockSkewPast`) OR
   more than 5m in the future (`maxClockSkewFuture`). The 48h past
   bound accommodates retry-after-long-outage windows.
@@ -4912,8 +5051,17 @@ The ingestion handler rejects events with 400 when:
   `partial_tokens_input` or `partial_tokens_output` is not an integer
   from 0 to 2^53.
 
-A JSON null counts as absent for each of these. A stream outcome, abort
-reason or error type outside its vocabulary is not rejected:
+A JSON null counts as absent for each of these.
+
+A `parent_session_id` equal to the event's own `session_id` (ignoring
+case) also counts as absent: a session is not its own parent, and the
+worker would meet a loop in the tree. `POST /v1/events` publishes the
+event with the field set to null rather than refusing it, because the
+Claude Code plugin up to 0.11 names the session itself on the `tool_call`
+of a tool called `Task`, and it does not resend an event that got a 400.
+
+A stream outcome, abort reason or error type outside its vocabulary is
+not rejected:
 `streaming.final_outcome` (`completed`, `aborted`), `streaming.abort_reason`
 and an `llm_error`'s `error.abort_reason` (`client_aborted`,
 `error_before_stream`, `error_mid_stream`, `timeout`) and `error.error_type`
@@ -5007,24 +5155,51 @@ listener, and logs it.
 ### Response envelope
 
 ```json
-{ "status": "ok", "directive": null, "attached": false }
+{ "status": "ok", "directive": null, "attached": false, "features": ["child_directives"] }
 ```
 
 ```json
 {
   "status": "ok",
   "directive": {
+    "id": "uuid",
+    "session_id": "uuid",
     "action": "shutdown",
     "reason": "kill_switch_activated",
     "grace_period_ms": 5000
   },
-  "attached": false
+  "attached": false,
+  "features": ["child_directives"]
 }
 ```
 
 Directives are delivered in the HTTP response envelope of the sensor's next
 `POST /v1/events` call. Delivery latency equals the time between LLM calls.
 Idle agents do not receive directives until they make their next LLM call.
+
+`directive.session_id` is the session the directive was addressed to, in
+the spelling the request used. For a directive addressed to a flavor and
+to no session it is the event's own session. It differs from the event's
+`session_id` only when the event asked for other sessions' directives
+with `directive_session_ids`: the response then carries the oldest
+directive pending for the event's session, its flavor or any listed
+session. Age alone decides, so an older directive for an ancestor comes
+before one for the event's own session, which the next event gets.
+When it hands out another session's directive, ingestion logs both ids
+and the directive's id at info level, so an operator can see which
+session's event took a Stop.
+
+An event that names only a `parent_session_id` never receives its parent's
+directive. A directive is delivered once, and a client that does not ask
+for its ancestors' directives may discard the response to a sub-agent's
+event, as the sensor does for a child's start and end; handing it the
+parent's Stop there would lose the Stop.
+
+`features` lists what this server does that a client must not assume of
+every server, and is on every 200 response of `POST /v1/events`. Its one
+value, `child_directives`, says the server honours
+`directive_session_ids`. A client that finds the value or the list
+missing is talking to a server that ignores the field.
 
 The `attached` boolean is `true` exclusively on `session_start` responses
 whose `session_id` matches a pre-existing `sessions` row in any state.
@@ -5177,7 +5352,9 @@ a `session_end` closes an open one.
 ### Heartbeat and health
 
 `POST /v1/heartbeat` advances `last_seen_at` without an event payload
-and returns the session's pending directive, as an event POST does. The
+and returns the session's pending directive, as an event POST does, with
+the `session_id` it was addressed to. It takes no
+`directive_session_ids` and returns no `features`. The
 Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
 signal at the cadence it produces them).
@@ -7497,7 +7674,8 @@ verbatim ones (see Cost estimation).
 
 `payload` JSONB carries event-type-specific extras: streaming sub-object on
 `post_call`, the token and cost fields that are not columns (see
-`POST /v1/events`), error taxonomy fields on `llm_error`, `directive_name` /
+`POST /v1/events`), `turn_id` and `originating_event_id` (see Turn and
+call links), error taxonomy fields on `llm_error`, `directive_name` /
 `fingerprint` / `parameters` on `directive`, `tool_use_id` /
 `duration_ms` / `error` (and `mcp_server` on MCP calls) on the Claude
 Code plugin's tool events, `end_reason` on a plugin `session_end`, etc.
@@ -7749,13 +7927,17 @@ CREATE INDEX directives_session_pending_idx ON directives (session_id) WHERE del
 CREATE INDEX directives_flavor_pending_idx ON directives (flavor) WHERE delivered_at IS NULL;
 ```
 
-`LookupPending(sessionID)` does an atomic UPDATE...RETURNING that combines
-lookup and mark-delivered in a single operation: the oldest pending
-directive addressed to the session, or addressed to its flavor with no
-session, is returned and stamped `delivered_at = NOW` so it is not
-re-delivered on subsequent POSTs. A row for another session of the same
-flavor is never returned, so a stop for one session cannot reach
-another (a `shutdown_flavor` fans out into one row per session).
+`LookupPending(sessionIDs)` does an atomic UPDATE...RETURNING that combines
+lookup and mark-delivered in a single operation. The first id is the
+event's own session; the others are the ones it listed in
+`directive_session_ids`. The oldest pending directive addressed to any of
+them, or addressed to the first one's flavor with no session, is returned
+with the session it was addressed to and stamped `delivered_at = NOW` so
+it is not re-delivered on subsequent POSTs. A row for any other session of
+the same flavor is never returned, so a stop for one session cannot reach
+another (a `shutdown_flavor` fans out into one row per session). It is one
+statement whatever the number of ids, because on SQLite each UPDATE takes
+the write lock.
 
 A request with `agent_id` fans out the same way, in the API, to each
 live (active or idle) session of the agent that can act on the
@@ -7773,10 +7955,21 @@ from another origin can read it.
 
 A `custom` request names its targets one of three ways: `session_id`
 for one session (a `flavor` beside it only narrows the fingerprint
-check), `flavor` for every live session of the flavor, or `agent_id`
-for the agent's runs as above, which a `flavor` narrows to the runs of
-that flavor. A request that reaches no session answers 404, and a
-fingerprint no flavor registered (or not the given one) answers 422.
+check), `flavor` for every live session of the flavor that is not a
+sub-agent, or `agent_id` for the agent's runs as above, which a `flavor`
+narrows to the runs of that flavor. By flavor a sub-agent (a session with
+a `parent_session_id`) is left out because it runs in its parent's
+process, so reaching both would run the handler there once per live
+sub-agent; name its `session_id` to address one. A `shutdown_flavor`
+stops sub-agents too. A request that reaches no session answers 404, and
+a fingerprint no flavor registered (or not the given one) answers 422.
+
+`has_pending_directive` on `GET /v1/sessions/:id` says that an undelivered
+stop will reach the session: one addressed to it, or one addressed to its
+flavor with no session. It is the rule ingestion delivers by for a
+session's own event, so a stop pending for another session of the flavor
+(a flavor stop stores the flavor on each session's row, as a budget stop
+does) does not mark this one.
 
 ### `custom_directives`
 
@@ -7897,7 +8090,7 @@ authoritative parameter-level reference.
 |---|---|---|
 | `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
 | `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
-| `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has) + chronological events (always an array, empty until the first event row lands) + attachments array |
+| `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
 | `GET` | `/v1/events` | Bulk events query: `from` (required), `to` (omitted, no upper bound on `occurred_at`, the client's timestamp, which ingestion accepts up to five minutes ahead of its clock), `flavor`, `event_type`, `session_id`, `agent_id`, `model`, payload-JSONB facet filters (`error_type`, `close_reason`, `estimated_via`, `matched_entry_id`, `originating_call_context`, `mcp_server`, `terminal`), `framework` (`agent_id` + `framework` resolve via a `sessions` subquery), session-context facet filters (`os`, `arch`, `host`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — resolved via the sessions JOIN against partial expression indexes on `sessions((context->>'<key>'))` from migration 000024), `q` (free-text ILIKE search across event_type / model / session_id / agent_name / framework), `before` + optional `before_id` (keyset cursor on `occurred_at`, then `id`) + `order` (`asc`/`desc`) for newest-first drawer pagination, `facets=true` to return per-dimension chip counts over the filtered set instead of the event list, `limit` (default 500, max 2000), `offset` (max 100000) |
@@ -7908,7 +8101,7 @@ authoritative parameter-level reference.
 | `PUT` | `/v1/policies/:id` | Update a policy; the same validation as `POST`, except that an unchanged `degrade_to` is not re-checked |
 | `DELETE` | `/v1/policies/:id` | Delete a policy |
 | `GET` | `/v1/pricing/models` | The models a policy may degrade to: `model_pricing` rows priced on the provider's own API (the sensor passes `degrade_to` to the SDK as the model id, so a cloud-platform-only id would fail), with an output price (embedding models have none), that are not an operator alias from `pricing.yaml` or an `ft:<base>` fine-tune price key (a callable fine-tune id adds an org and suffix), and whose `deprecated_on` date (from the catalogue or a `pricing.yaml` override) has not passed; `[{model_id, provider}]` ordered by provider then model id |
-| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor, or an agent's runs); `X-Directive-Count` carries how many rows were created |
+| `POST` | `/v1/directives` | Create a `shutdown` (one session, or every live run of an agent with `agent_id`), a `shutdown_flavor`, or a `custom` directive (one session, a flavor's live sessions that are not sub-agents, or an agent's runs); `X-Directive-Count` carries how many rows were created |
 | `GET` | `/v1/directives/custom` | List registered custom directives; optional `flavor` filter |
 | `DELETE` | `/v1/directives/custom` | Delete custom directives by name prefix (`name_prefix` query param). Registered only when `ENVIRONMENT=dev`; the route does not exist otherwise |
 | `POST` | `/v1/directives/sync` | Sensor uploads its registered fingerprints; returns unknowns |
@@ -10895,7 +11088,7 @@ failures are swallowed.
 `Select` + search input. Renders one card per known custom directive
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
-flavor or one run picked by id.
+flavor that is not a sub-agent, or one run picked by id.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -11938,6 +12131,10 @@ holds that turn), and `tool_call` and `mcp_tool_call` (from the
 id, so the worker generates one, and it stamps no
 `originating_event_id`.
 
+The field may name an event of another run: a sub-agent's `session_start`
+can name the event of its parent's run that started it (see `POST
+/v1/events` > Turn and call links).
+
 ### `policy_warn`
 
 Emitted when token-budget enforcement crosses the warn threshold.
@@ -12013,8 +12210,8 @@ Sensor's acknowledgement / execution response. Fields:
 
 A change in a session that is not a model call, a tool call or a policy
 decision: a context compaction, a model switch, a permission prompt, a
-slash command, a task, a directory or settings change, an MCP server's
-request for input. One event type carries
+slash command, a task, a directory or settings change, an interrupted
+turn, an MCP server's request for input. One event type carries
 all of them, named by `signal`, so a client that reports a new kind of
 change adds a signal name rather than an event type. The Claude Code
 plugin emits it from its hooks.
@@ -12040,13 +12237,21 @@ plugin emits it from its hooks.
 | `permission_requested` | `PermissionRequest` | `tool_name`, `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
 | `permission_denied` | `PermissionDenied` (auto mode) | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`), `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
 | `command_expanded` | `UserPromptExpansion` | `expansion_type` (`slash_command`, `mcp_prompt`), `command_name`, `command_source` | `command_args` |
+| `skill_command_requested` | `PreSkillShellCommand` (a shell command embedded in a skill or command file is about to run; it fires no other tool hook) | `tool_name`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`, `other`), and the command as a sanitised input field | none |
 | `task_created` | `TaskCreated` | `task_id`, `teammate_name` | `task_subject`, `task_description` |
 | `task_completed` | `TaskCompleted` | `task_id`, `teammate_name` | `task_subject`, `task_description` |
 | `teammate_idle` | `TeammateIdle` (an agent-team teammate finished its turn and waits) | `teammate_name` | none |
 | `cwd_changed` | `CwdChanged`, or the first other hook to run in a new directory | `old_cwd`, `new_cwd` | none |
+| `directory_added` | `DirectoryAdded` (a directory joined the ones the agent may work in) | `source` (`slash_command`, `register_repo_root`), `directory` | none |
 | `config_changed` | `ConfigChange` | `source` (`user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills`), `file_path` | none |
 | `elicitation_requested` | `Elicitation` (an MCP server asks the user for input) | `mcp_server`, `mode` (`form`, `url`), `elicitation_id` (URL mode) | `message`, `url`, `requested_schema` (as JSON text) |
 | `elicitation_responded` | `ElicitationResult` | `mcp_server`, `mode`, `elicitation_id`, `action` (`accept`, `decline`, `cancel`) | `content`, the user's answer (as JSON text) |
+| `turn_ended` | `Interrupt` | `outcome` (`interrupted`), `interrupted_by` (the hook's `source`: `user`, `session`, `system`), `reason` (`stop`, `permission_denied`, `rewind`, `other`), `via` (`terminal`, `client`) | none |
+
+A source sends `turn_ended` when it can say more about a turn's end than
+the turn's calls do, and `outcome` is `interrupted` for a turn someone
+stopped, whatever the source; other values are the source's own words. The
+Claude Code plugin sends it only for an interrupt.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the
@@ -12072,10 +12277,10 @@ The sanitised input fields are the whitelist `tool_call` events use
 Capture), with line breaks and tabs turned into spaces and each cut
 to 256 bytes, sent only while `captureToolInputs` is on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
-content. The directory and settings-file paths are metadata, like the
-session's `working_dir`, and are cut to 256 bytes rather than dropped.
-The expansion hook's `prompt` is not repeated in the signal: the
-turn's own events carry it (its `pre_call`, and the user message in
+content. The directory paths and the settings-file path are metadata,
+like the session's `working_dir`, and are cut to 256 bytes rather than
+dropped. The expansion hook's `prompt` is not repeated in the signal:
+the turn's own events carry it (its `pre_call`, and the user message in
 its `post_call` content).
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
@@ -12093,14 +12298,14 @@ a change whose POST fails is not reported again. A hook that started
 before a `cd` and runs after a later one has recorded the new
 directory reports a change back to its own `cwd`.
 
-The plugin registers the compaction, model-switch and `Elicitation`
-hooks synchronously and the rest asynchronously (see Hook
+The plugin registers the compaction, model-switch, `Elicitation` and
+`Interrupt` hooks synchronously and the rest asynchronously (see Hook
 configuration). Every one of them only observes: an asynchronous hook
-cannot answer a permission prompt or block an expansion, a task or a
-settings change, and the synchronous `Elicitation` hook prints nothing,
-so it never answers or changes an MCP server's request for input. An
-elicitation's URL is content, not metadata: a URL-mode request can
-carry a token in it.
+cannot answer a permission prompt or block an expansion, a skill's shell
+command, a task or a settings change, and the synchronous `Elicitation`
+hook prints nothing, so it never answers or changes an MCP server's
+request for input. An elicitation's URL is content, not metadata: a
+URL-mode request can carry a token in it.
 
 The worker stores the event and advances the session's `last_seen_at`.
 A `model_switched` signal carries the new model as `model`, which the
@@ -12458,7 +12663,7 @@ string, a list of content blocks, or null (see Database >
 
 | Action | Source | Sensor behaviour |
 |---|---|---|
-| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Raises `DirectiveError` after `grace_period_ms`; triggers `session.teardown` |
+| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
 | `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to`; subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
@@ -12486,9 +12691,11 @@ state. See "Event Types → policy_block".
 ### Delivery
 
 Directives are delivered in the HTTP response envelope of the sensor's
-next `POST /v1/events` call. `LookupPending(sessionID)` does an atomic
+next `POST /v1/events` call. `LookupPending(sessionIDs)` does an atomic
 UPDATE...RETURNING that combines lookup and mark-delivered in a single
-operation — directives are delivered exactly once.
+operation — directives are delivered exactly once. The response names the
+session a directive is for, and an event can ask for the directives of
+other sessions as well as its own (see Ingestion API > Response envelope).
 
 ### Sensor acknowledgement
 
@@ -15624,6 +15831,33 @@ Swagger UI matches the latest annotations.
 
 ## Testing strategy
 
+The sensor's and the plugin's test suites never report to a Flightdeck
+the developer runs. Each starts by removing the shell's `FLIGHTDECK_*`
+variables, because the sensor and the plugin let them win over what a
+test passes, and keeps only the suite's own settings
+(`FLIGHTDECK_TEST_*` for the integration suite, `FLIGHTDECK_LIVE_CLAUDE`
+for the plugin's live suite). A test that needs a server starts a
+listener of its own and names it. With nothing configured both products
+report to `localhost:4000`, where a developer's Flightdeck listens, so
+the sensor's unit suite also refuses every connection to port 4000, in
+the test process and in the children it starts
+(`sensor/tests/network_guard.py`), and the plugin's suite replaces that
+default with an address nothing listens on (`plugin/tests/clean_env.mjs`,
+the first import of every plugin test file). The integration suite
+reports to the stack under test and to no other: by default that is the
+dev stack on `localhost:4000`, which it seeds and writes to.
+
+Each suite has a test that guards this:
+
+- **Sensor:** runs one of the suite's own test files with the variables
+  naming a listener and fails when a request arrives. It also checks that
+  port 4000 is refused in the test process and in a child.
+- **Plugin:** runs a generated test file that starts one hook, with the
+  variables naming a listener, and fails when a request arrives. It also
+  checks that every test file imports `clean_env.mjs` first.
+- **Integration:** loads the suite's `conftest.py` with the variables set
+  and checks that only the `FLIGHTDECK_TEST_*` ones are left.
+
 ### Unit tests
 
 - **Sensor (Python):** pytest under `sensor/tests/unit/`. No real API
@@ -15685,7 +15919,9 @@ CONTRIBUTING.md has the commands. The suite covers:
   `GET /v1/events` (offset, both directions, and the `before` /
   `before_id` keyset) without a gap or a repeat
 - `test_enforcement.py` — WARN, DEGRADE, BLOCK threshold crossings
-- `test_killswitch.py` — single-agent + flavor-wide directive delivery
+- `test_killswitch.py` — single-agent + flavor-wide directive delivery, a
+  root's directive through a sub-agent's event, and the recorded requests
+  of the 0.11 sensor and plugin
 - `test_prompt_capture.py` — `event_content` round-trip
 - `test_analytics.py` — analytics GROUP BY queries
 - `test_event_shapes.py` — embeddings, llm_error, streaming,

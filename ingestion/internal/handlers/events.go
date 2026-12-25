@@ -136,8 +136,7 @@ const (
 const maxTurnIDLen = 128
 
 // turnIDRegex is a turn_id's form: printable ASCII with no space. An
-// opaque id needs nothing else, and running text does not pass, so the
-// field cannot carry a prompt whatever the capture setting.
+// opaque id needs nothing else, and running text does not pass.
 var turnIDRegex = regexp.MustCompile(fmt.Sprintf(`^[!-~]{1,%d}$`, maxTurnIDLen))
 
 // uuidRegex matches the canonical 8-4-4-4-12 hex form. Any version

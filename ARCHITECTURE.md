@@ -4977,7 +4977,7 @@ above into `events.payload` under the same key.
 Two optional fields say where an event sits in its run. Both are
 identifiers, never content, and are sent whatever the capture setting;
 the worker stores each in `events.payload` under its own name, and every
-endpoint that returns events returns them there.
+endpoint that returns an event's payload returns them there.
 
 `turn_id` names the turn: everything one user prompt, or one top-level run
 of an agent framework, caused. It is an opaque string of 1 to 128
@@ -4992,7 +4992,7 @@ carries the turn it happened in, not the one it was sent in.
 | `pre_call`, `post_call`, `embeddings`, `llm_error`, `tool_call`, `mcp_tool_*`, `mcp_resource_*`, `mcp_prompt_*`, `policy_*`, `mcp_policy_user_remembered`, `session_signal`, and the `session_start` of a sub-agent | the `session_start` of a root run, `session_end`, `directive_result`, `mcp_server_attached`, `mcp_server_name_changed` |
 
 The client keeps this table. Ingestion checks the form of the value alone,
-on every event type, and the form also keeps text out of the field. The
+on every event type; running text, which has spaces, does not pass. The
 sensor, the Claude Code plugin and the OTLP receiver do not send
 `turn_id`. An event sent without one is stored without the key, and no
 migration fills it in on stored rows. There is no column or index for it:

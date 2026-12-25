@@ -56,7 +56,11 @@ All notable changes to Flightdeck are documented here.
   or a launchd agent (`~/Library/LaunchAgents/com.flightdeck-hq.flightdeck.plist`,
   its log in the data dir) that runs this `flightdeck` with the flags
   given to `install` (`--port`, `--public`, `--data-dir`, …), waits for
-  it to answer and prints the dashboard's address. Running it again
+  it to answer and prints the dashboard's address. The wait is 90
+  seconds, longer for a large database, whose first start after an
+  upgrade copies it, and 300 seconds on Postgres. The log on macOS stays
+  small: above 10 MiB the server moves it to `flightdeck.log.1`, over
+  the one before. Running it again
   applies new flags or a new binary; `flightdeck service status` shows
   whether it runs and answers, `restart` restarts it, and `remove`
   removes it and leaves the data. A `flightdeck` started while the
@@ -204,6 +208,16 @@ All notable changes to Flightdeck are documented here.
   interactions mode, `use_interactions_api`), on `LiteLlm` and on ADK's
   Anthropic models. Call `patch()` before building runners and before
   the first `LiteLlm` call.
+- `flightdeck connect claude-code` says so when the shell finds no
+  Node.js, or one older than 22, which the plugin's hooks run on: a line
+  with the plan and after the closing line. It connects all the same.
+
+### Changed
+
+- The Docker image's health check gives a start 300 seconds before a
+  failed check counts, up from 60: the first start after an upgrade
+  copies a SQLite database before it migrates it, which a large one on a
+  slow disk does not finish in a minute.
 - **Claude Code sessions show interrupted turns and who stopped them,
   shell commands run by skills, and directories added.** An interrupt is
   a `turn_ended` signal with `outcome=interrupted`; the cut-off call is

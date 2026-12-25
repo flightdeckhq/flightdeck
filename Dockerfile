@@ -110,10 +110,11 @@ ENV FLIGHTDECK_DATA_DIR=/data \
 #   timeout 5s        above the three seconds the command gives itself,
 #                     so it reports why it failed and is not killed
 #                     mid-probe.
-#   start-period 60s  the binary waits up to a minute for a database
-#                     that is still starting and then migrates it;
-#                     failures in that window do not count.
+#   start-period 300s the binary waits up to a minute for a database
+#                     that is still starting, then copies a large SQLite
+#                     file before it migrates it; failures in that window
+#                     do not count. The Helm chart's start-up allowance.
 #   retries 3         one slow answer does not mark the container.
-HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \
+HEALTHCHECK --interval=10s --timeout=5s --start-period=300s --retries=3 \
     CMD ["/usr/local/bin/flightdeck", "health"]
 ENTRYPOINT ["/usr/local/bin/flightdeck"]

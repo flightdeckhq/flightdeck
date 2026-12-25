@@ -14,8 +14,15 @@ import (
 )
 
 // The Claude Code connector against scripts/fake-claude.sh, a stand-in
-// `claude` with the output shapes of Claude Code 2.1.325, put on PATH as
+// `claude` with the output shapes of a real Claude Code, put on PATH as
 // `claude`. The stand-in records every argv and every stdin it read.
+
+// standInVersion is the Claude Code both stand-ins answer as, and
+// standInVersionLine what their --version prints.
+const (
+	standInVersion     = "2.1.358"
+	standInVersionLine = standInVersion + " (Claude Code)"
+)
 
 const testToken = "ftd_0123456789abcdef0123456789abcdef"
 
@@ -57,12 +64,27 @@ func newFakeClaude(t *testing.T) *fakeClaude {
 			t.Fatal(err)
 		}
 	}
+	putNode(t, f.bin)
 	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_CLAUDE_STATE", f.state)
 	for _, v := range []string{"FAKE_CLAUDE_FAIL", "FAKE_CLAUDE_HANG", "FAKE_CLAUDE_HANG_CHILD", "FAKE_CLAUDE_HANG_SECS", "FAKE_CLAUDE_VERSION", "FAKE_CLAUDE_OLD_CLI"} {
 		t.Setenv(v, "")
 	}
 	return f
+}
+
+// putNode puts a `node` the plugin's hooks can run on beside the stand-in,
+// so what a connect prints does not depend on the Node.js of the machine
+// that runs the tests: a script, found through PATHEXT on Windows.
+func putNode(t *testing.T, dir string) {
+	t.Helper()
+	name, script := "node", "#!/bin/sh\necho v24.0.0\n"
+	if runtime.GOOS == "windows" {
+		name, script = "node.cmd", "@echo v24.0.0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // newOldFakeClaude is newFakeClaude answering as Claude Code 2.1.283:
@@ -183,7 +205,7 @@ func TestClaudeCode_Detect(t *testing.T) {
 	f := newFakeClaude(t)
 	c := newConnector()
 	det, err := c.Detect(context.Background())
-	if err != nil || !det.Found || det.Version != "2.1.325 (Claude Code)" || !strings.EqualFold(det.Path, f.exe) || det.Outdated != "" {
+	if err != nil || !det.Found || det.Version != standInVersionLine || !strings.EqualFold(det.Path, f.exe) || det.Outdated != "" {
 		t.Fatalf("Detect = %+v, %v; want the stand-in and its version, not outdated", det, err)
 	}
 	// The version and the check, nothing else.
@@ -773,10 +795,10 @@ func TestTheCheckReadsTheHelp(t *testing.T) {
 		}
 	}
 	for stderr, want := range map[string]bool{
-		"error: unknown option '--json'\n":                                                 true,
-		"x Failed: something\nerror: unknown command 'configure' (Did you mean config?)\n": true,
-		"error: unknown option `sparse'\n":                                                 false, // git's, not Claude Code's
-		"x Failed: unknown option '--json' in the manifest\n":                              false,
+		"error: unknown option '--json'\n": true,
+		"✘ Failed to add marketplace: something\nerror: unknown command 'configure' (Did you mean config?)\n": true,
+		"error: unknown option `sparse'\n":                                       false, // git's, not Claude Code's
+		"✘ Failed to add marketplace: unknown option '--json' in the manifest\n": false,
 		"": false,
 	} {
 		if got := refused([]byte(stderr)); got != want {
@@ -831,9 +853,9 @@ func TestClaudeCode_ControlCharactersFromTheCLIAreNotPrinted(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_VERSION", "")
 	t.Setenv("FAKE_CLAUDE_OLD_CLI", "")
 	c = NewClaudeCode(exec.LookPath, answering(map[string]answer{
-		"plugin marketplace add " + marketplaceSource + " --json": {stderr: "x Failed: \x1b[31mclone failed\x1b[0m\a\n", fail: true},
+		"plugin marketplace add " + marketplaceSource + " --json": {stderr: "✘ Failed to add marketplace: \x1b[31mclone failed\x1b[0m\a\n", fail: true},
 	}))
-	if _, err := applyConnect(t, c, Target{}); err == nil || strings.ContainsAny(err.Error(), "\x1b\a") || !strings.Contains(err.Error(), "x Failed: clone failed") {
+	if _, err := applyConnect(t, c, Target{}); err == nil || strings.ContainsAny(err.Error(), "\x1b\a") || !strings.Contains(err.Error(), "✘ Failed to add marketplace: clone failed") {
 		t.Fatalf("err = %q; want the CLI's reason without its colours and control characters", err)
 	}
 }

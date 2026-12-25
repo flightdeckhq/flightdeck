@@ -15,7 +15,10 @@ import { randomUUID } from "node:crypto";
 
 import { pollUntil } from "./contract_harness.mjs";
 
-const SANDBOX = join(dirname(fileURLToPath(import.meta.url)), "tools", "claude-sandbox.sh");
+const TESTS = dirname(fileURLToPath(import.meta.url));
+const SANDBOX = join(TESTS, "tools", "claude-sandbox.sh");
+const SCRIPTS = join(TESTS, "..", "..", "scripts");
+const RECORD_CLI = join(SCRIPTS, "record-claude-plugin-cli.sh");
 const REFUSED = 2;
 // Writes what the sandboxed command sees to the file named by its argument.
 const REPORT = `
@@ -68,11 +71,12 @@ function start(args, extraEnv = {}) {
 
 async function sandbox(args, extraEnv) {
   const child = start(args, extraEnv);
+  let stdout = "";
   let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
-  child.stdout.resume();
   const [status] = await once(child, "close");
-  return { status, stderr, seen: existsSync(report) ? JSON.parse(readFileSync(report, "utf8")) : null };
+  return { status, stdout, stderr, seen: existsSync(report) ? JSON.parse(readFileSync(report, "utf8")) : null };
 }
 
 const reporting = () => ["--", process.execPath, "-e", REPORT, report];
@@ -216,5 +220,59 @@ describe("claude-sandbox.sh", { skip: unsupported }, () => {
     const [status] = await closed;
     assert.equal(status, 0);
     assert.ok(existsSync(found), "the process left behind still had its home directory");
+  });
+});
+
+// scripts/record-claude-plugin-cli.sh installs, configures and removes the
+// plugin, so it must never reach the developer's own Claude Code.
+describe("record-claude-plugin-cli.sh", { skip: unsupported }, () => {
+  it("runs nothing outside the sandbox", async () => {
+    const ran = join(root, "ran");
+    const bin = join(root, "outside");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+    // With no configuration directory, with the developer's, and with one
+    // named as the sandbox names its own.
+    for (const config of [undefined, root, join(root, "config")]) {
+      const env = { ...process.env, PATH: [bin, process.env.PATH].join(delimiter), CLAUDE_CONFIG_DIR: config };
+      if (config === undefined) delete env.CLAUDE_CONFIG_DIR;
+      const child = spawn(RECORD_CLI, [], { env, timeout: 60_000 });
+      child.stdout.resume();
+      child.stderr.resume();
+      const [status] = await once(child, "close");
+      assert.equal(status, REFUSED, `CLAUDE_CONFIG_DIR=${config}`);
+    }
+    assert.equal(existsSync(ran), false, "claude must not have run");
+  });
+
+  it("prints what every command of the connector answers, without the sandbox's path", async () => {
+    const state = join(root, "stand-in");
+    const { status, stdout, stderr } = await sandbox([join(SCRIPTS, "fake-claude.sh"), "--", RECORD_CLI], {
+      FAKE_CLAUDE_STATE: state,
+    });
+    assert.equal(status, 0, stderr);
+    const plugin = "flightdeck@flightdeck-plugins";
+    for (const [command, answer] of [
+      ["--version", "(Claude Code)"],
+      ["plugin configure --help", "--values-stdin"],
+      ["plugin marketplace add --help", "--json"],
+      ["plugin list --json", '"id": '],
+      ["plugin marketplace list --json", "[]"],
+      ["plugin marketplace add flightdeckhq/flightdeck --json", '"outcome":"ok"'],
+      [`plugin install ${plugin} --scope user --json`, '"failureCode":"not_found"'],
+      [`plugin enable ${plugin}`, "already enabled"],
+      [`plugin configure ${plugin} --json`, "No installed plugin"],
+      [`plugin configure ${plugin} --values-stdin --json`, "No installed plugin"],
+      [`plugin uninstall ${plugin} --scope user --json`, '"failureCode":"not_installed"'],
+    ]) {
+      const [, after] = stdout.split(`\n$ claude ${command}\n`);
+      assert.ok(after, `${command} was not recorded`);
+      assert.ok(after.split("\n$ claude ")[0].includes(answer), `${command}: ${after.slice(0, 400)}`);
+    }
+    assert.ok(!stdout.includes("claude-sandbox."), "the sandbox's path is replaced");
+    // The values go on stdin, never on the command line.
+    const calls = readFileSync(join(state, "calls.log"), "utf8");
+    assert.match(calls, /^stdin: .*"token":"ftd_0{32}"/m);
+    assert.doesNotMatch(calls, /^argv: .*ftd_/m);
   });
 });

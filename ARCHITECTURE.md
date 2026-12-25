@@ -4202,7 +4202,9 @@ the parent's `Agent` tool call. Both exist by the time the asynchronous
   ends, else the hook's `last_assistant_message`, else the text of that
   execution's last assistant turn. An execution starts at the last prompt
   before the subagent's last turn, so a resumed subagent that answers in
-  plain text does not repeat the report of an earlier execution.
+  plain text does not repeat the report of an earlier execution. When a
+  prompt follows that last turn, its answer is not on disk yet, and the
+  hook's `last_assistant_message` is the message.
 - A hook that carries `tool_input.prompt` or `tool_response` itself
   (older Claude Code versions) uses those.
 
@@ -4338,11 +4340,15 @@ started and not ended, and one whose transcript ends in that marker is ended as 
 have ended it: its unsent turns, the tool events it owes, then a child
 `session_end`, dated when the marker was written, with `end_reason`
 `interrupted` and no `outgoing_message`, since it reported nothing.
-`Interrupt` waits up to a second for the marker while a subagent is still
-running. A background subagent the interrupt left alone gets no marker
+When two of them find the same subagent at once, the one that creates the
+ended marker owes the end. `Interrupt` waits up to a second for the marker
+while a subagent is still running. A background subagent the interrupt left alone gets no marker
 and stays open for its own `SubagentStop`. An interrupted subagent that
 is resumed later is a resume like any other. The end is owed like any
-other too, so a failed POST is sent by a later hook.
+other too, so a failed POST is sent by a later hook. A subagent stopped
+with `TaskStop` and sent a message in the same turn, before any `Stop`, has
+no ended marker yet: its two executions stay one, with neither an
+`interrupted` end nor an `incoming_message` between them.
 
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child

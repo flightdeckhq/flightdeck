@@ -24,6 +24,7 @@
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
@@ -37,6 +38,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { INGESTION_MAX_PAST_MS, postCallEventId, refusedForGood } from "../hooks/scripts/claude_code/post_call.mjs";
 import {
@@ -795,6 +797,20 @@ describe("the message a subagent is resumed with", () => {
     assert.equal(subagentResumeMessage(spawned), null);
   });
 
+  it("is found behind a closing message dated after the previous execution's end", async () => {
+    const since = Date.parse(at(-40));
+    const closing = assistantRecord(msgId(), at(-39));
+    const before = [userRecord("count the files", at(-60)), assistantRecord(msgId(), at(-50)), closing];
+    const waiting = { ...transcriptOf([...before, resumeRecord("again")]), since };
+    const answered = { ...transcriptOf([...before, resumeRecord("again"), assistantRecord(msgId()), resumeRecord("later")]), since };
+    const started = Date.now();
+    for (const run of [waiting, answered]) {
+      await waitForResumePrompt(run);
+      assert.equal(subagentResumeMessage(run), `${RESUME_PREFIX}again`);
+    }
+    assert.ok(Date.now() - started < RESUME_PROMPT_WAIT_MS);
+  });
+
   describe("in SubagentStart", () => {
     let capture;
     before(async () => {
@@ -1002,6 +1018,17 @@ describe("SubagentStop of a subagent that hands its report back", () => {
     assert.deepEqual(reports(), [REPORT, `turn ${second}`]);
   });
 
+  it("a resumed subagent whose last turn never reaches the disk reports the hook's text, not its earlier hand-back", async () => {
+    const { conv, box, bodies, stop } = await startedSubagent();
+    append(conv.sub, handbackRecords(msgId()));
+    await stop();
+    append(conv.sub, [resumeRecord("the capital of France?")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    await stop("Paris");
+    const reports = bodies().filter((b) => b.event_type === "session_end").map((b) => b.outgoing_message.body);
+    assert.deepEqual(reports, [REPORT, "Paris"]);
+  });
+
   /** The hand-back's PostToolUse, which Claude Code runs after SubagentStop. */
   const handbackHook = (conv, id) =>
     agentHook(conv, "PostToolUse", {
@@ -1135,6 +1162,40 @@ describe("a subagent that was interrupted", () => {
     append(conv.sub, [...cutOff(msgId()), markerRecord(), resumeRecord("go on")]);
     await hook("Stop");
     assert.deepEqual(events(), ["session_start"]);
+  });
+
+  it("is owed one end when two hooks find it at the same moment", async () => {
+    const { conv, box, sid } = await working();
+    // Ten more of them, each found by both processes at one agreed time.
+    const agents = Array.from({ length: 10 }, (_, i) => `a${i}`);
+    const folders = agents.map((agent) => {
+      const parent = join(conv.dir, `${agent}.jsonl`);
+      const subagents = join(conv.dir, agent, "subagents");
+      mkdirSync(subagents, { recursive: true });
+      append(join(subagents, `agent-${agent}.jsonl`), [...cutOff(msgId()), markerRecord()]);
+      writeFileSync(join(subagents, `agent-${agent}.meta.json`), JSON.stringify({ agentType: conv.agentType }));
+      const child = _subagentChildSessionId(sid, agent);
+      writeFileSync(join(box.stateDir, `started-${child}.txt`), now());
+      return { parent, child };
+    });
+    const scripts = new URL("../hooks/scripts/", import.meta.url);
+    const hookScript = `
+      import { oweInterruptedSubagentEnds } from ${JSON.stringify(new URL("claude_code/subagent.mjs", scripts).href)};
+      import { dropOwedSubagentEnd, takeOwedSubagentEnd } from ${JSON.stringify(new URL("core/state.mjs", scripts).href)};
+      const [sid, folders, start] = JSON.parse(process.argv[1]);
+      const taken = [];
+      for (const [i, { parent, child }] of folders.entries()) {
+        while (Date.now() < start + i * 100);
+        await oweInterruptedSubagentEnds({ outerSessionId: sid, parentTranscript: parent });
+        if (takeOwedSubagentEnd(sid, child)) taken.push(child);
+        dropOwedSubagentEnd(sid, child);
+      }
+      process.stdout.write(JSON.stringify(taken));`;
+    // Late enough that both processes have loaded.
+    const args = ["--input-type=module", "-e", hookScript, JSON.stringify([sid, folders, Date.now() + 1500])];
+    const hook = () => promisify(execFile)(process.execPath, args, { env: box.env, timeout: 20_000 });
+    const ends = (await Promise.all([hook(), hook()])).flatMap(({ stdout }) => JSON.parse(stdout));
+    assert.deepEqual(ends.sort(), folders.map(({ child }) => child).sort());
   });
 
   it("keeps its reason when the end's POST fails, and can be resumed", async () => {

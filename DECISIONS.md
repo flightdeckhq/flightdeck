@@ -1515,3 +1515,18 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-M10 -- Flightdeck's own Postgres settings are set after connecting, not at startup
+
+**Date:** 2026-12-25
+**Decision:** every Postgres connection runs `set_config` for `jit` and
+`lock_timeout` right after it is up; the `storage` module takes both out
+of the startup packet. Parameters the operator put in the URL stay there.
+**Why:** PgBouncer refuses a connection whose startup packet holds a
+parameter it does not track, so with its default settings Flightdeck could
+not connect through one, while the guide and the chart suggest a pooler.
+**Rejected alternative:** documenting `ignore_startup_parameters` alone: the
+pooler then drops both settings without a word, so the workers wait on a row
+lock past their own deadline and Postgres compiles every analytics query.
+Moving every URL parameter after the connection was rejected too: `options`
+cannot be set that way, and some settings are accepted only at startup.

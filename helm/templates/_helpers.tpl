@@ -584,7 +584,7 @@ under load rather than at install.
 {{- if kindIs "invalid" $set -}}
 {{- $needed -}}
 {{- else if lt (int $set) (int $needed) -}}
-{{- fail (printf "postgres.maxConnections (%d) is below the %d the chart's flightdeck pods need: each pod opens at most 80 connections, the chart may run %d, and 20 are left for everything else. Raise it, leave it unset, or put a connection pooler in front and use postgres.externalUrl" (int $set) (int $needed) $pods) -}}
+{{- fail (printf "postgres.maxConnections (%d) is below the %d the chart's flightdeck pods need: each pod opens at most 80 connections, the chart may run %d, and 20 are left for everything else. Raise it, leave it unset, or put a connection pooler in session mode in front and use postgres.externalUrl" (int $set) (int $needed) $pods) -}}
 {{- else -}}
 {{- int $set -}}
 {{- end -}}

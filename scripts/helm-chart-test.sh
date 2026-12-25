@@ -587,6 +587,7 @@ wrapped --set postgres.externalUrlSecret.name=db --set nats.externalUrlSecret.na
   --show-only templates/zz-notes.yaml >"$OUT/notes-secret-urls.yaml"
 has notes-secret-urls 'Database  Postgres outside the chart'
 has notes-secret-urls 'Bus       NATS outside the chart'
+has notes-secret-urls 'pool_mode = session and a'
 
 # --- Names -------------------------------------------------------------------------
 # Helm takes a release name of up to 53 characters. Every name the

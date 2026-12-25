@@ -462,16 +462,11 @@ const workersLockTimeoutMillis = 8000
 // storage.Open the server's defaults apply, and Postgres JIT-compiles
 // the dashboard's queries, which the binary never has it do.
 func binaryPostgresURL(t *testing.T, u string) string {
-	parsed, err := url.Parse(u)
+	withLockTimeout, err := storage.WithPostgresSetting(u, "lock_timeout", strconv.Itoa(workersLockTimeoutMillis))
 	if err != nil {
 		t.Fatal("the Postgres URL does not parse")
 	}
-	q := parsed.Query()
-	if q.Get("lock_timeout") == "" {
-		q.Set("lock_timeout", strconv.Itoa(workersLockTimeoutMillis))
-	}
-	parsed.RawQuery = q.Encode()
-	return apiapp.DatabaseURL(parsed.String())
+	return apiapp.DatabaseURL(withLockTimeout)
 }
 
 // seedFixture writes a size's pristine fixture and its manifest.

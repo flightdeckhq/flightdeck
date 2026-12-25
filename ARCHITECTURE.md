@@ -4805,11 +4805,14 @@ on `session_start` only; other clients may send it on any event. The
 worker reads it on every type but `session_end`. For every client but two
 it is stored once: the first non-empty context, whichever event brings
 it, becomes `sessions.context`, and the context of a later event does not
-change it. The exception is Codex CLI (`codex`) and Gemini CLI
-(`gemini_cli`): the worker merges the context of each of their events
-into the stored one key by key, and a later `session_start` from their
-hooks replaces the keys it carries (see Session state machine > A context
-from two sources).
+change it. Two cases store nothing: an event that arrives on a closed
+session and does not re-attach it is skipped whole, its context
+included, and a second `session_start` does not fill a stored empty
+object (`{}`), although any other event does. The two clients are Codex
+CLI (`codex`) and Gemini CLI (`gemini_cli`): the worker merges the
+context of each of their events into the stored one key by key, and a
+later `session_start` from their hooks replaces the keys it carries (see
+Session state machine > A context from two sources).
 
 #### Token, model and cost fields
 
@@ -8401,19 +8404,22 @@ strips gateway and platform prefixes, Bedrock region prefixes (`us.`,
 `eu.`, `apac.`, `global.`) and the `anthropic.` vendor prefix with its
 `-v1:0` suffix, the Vertex `@date` suffix and OpenRouter's `:free` /
 `:beta` suffixes, and turns dotted Claude versions into the API's
-hyphenated form. Before any of those, a Claude id (one containing
-`claude`) loses a trailing context-window tag, a number and `k` or `m`
-in brackets: `claude-opus-5-5[1m]` is `claude-opus-5-5`. It is the same
-model, and a long prompt's price follows its token count. Claude Code's
-hooks send the tag and its transcripts do not, so without this rule one
-session would alternate between two models. The tag stays in
-`model_requested`. Brackets in any other vendor's id are kept, because
-what they mean there is unknown.
-A dated snapshot keeps its date. An OpenAI fine-tune
-(`ft:<base>:<org>:...`) becomes `ft:` plus its canonical base model, the
-form the catalogue prices it under, and a Hugging Face Hub model a local
-server pulled (`hf.co/<org>/<model>:<quant>`) is kept whole, host and
-organisation included. A Gemini resource name is its last path segment
+hyphenated form. An id that contains `claude` also loses a trailing
+context-window tag, a number and `k` or `m` in brackets, before those
+rules and again after them, since a suffix can follow it:
+`claude-opus-5-5[1m]` and `claude-opus-5-5[1m]:beta` are both
+`claude-opus-5-5`. It is the same model, and a long prompt's price
+follows its token count. Claude Code's hooks send the tag and its
+transcripts do not, so without this rule one session would alternate
+between two models. The tag stays in `model_requested`. The test is on
+the whole id as sent, gateway path included, so `claude-proxy/gpt-5[1m]`
+is `gpt-5`; an id without `claude` anywhere in it keeps its brackets,
+because what they mean there is unknown. A dated snapshot keeps its
+date. An OpenAI fine-tune (`ft:<base>:<org>:...`) becomes `ft:` plus its
+canonical base model, the form the catalogue prices it under, and a
+Hugging Face Hub model a local server pulled
+(`hf.co/<org>/<model>:<quant>`) is kept whole, host and organisation
+included. A Gemini resource name is its last path segment
 (`publishers/google/models/gemini-2.5-flash` is `gemini-2.5-flash`), and
 a Gemini `-latest` alias (`gemini-flash-lite-latest`) is kept: the
 catalogue prices the alias as itself, and a response names the model

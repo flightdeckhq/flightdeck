@@ -1538,6 +1538,7 @@ so an index on the field would serve no query.
 migration no query needs); deriving turns from time gaps (wrong as soon as two
 requests overlap); backfilling old rows (they lack the ids); a new id recipe
 for OTLP calls (a retry across the upgrade stores twice).
+
 ## D-M30.4a -- Every coding agent's session and event ids come from one recipe, and Go has one package for them
 
 **Date:** 2026-12-25

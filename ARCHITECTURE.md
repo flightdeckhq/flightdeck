@@ -667,7 +667,7 @@ flightdeck/
 │   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
 │   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
-│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
+│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder, a pseudo-terminal, the drivers for OpenCode and GitHub Copilot CLI
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
 ```
@@ -17343,6 +17343,34 @@ of OpenCode: in the recorded order, on the recorded instances, reloads
 included, with OpenCode's recorded answers to what the plugin asks. It can
 move the times of a recording, because ingestion refuses old events.
 
+`tests/agents/record_copilot.py` records GitHub Copilot CLI, which exports
+OpenTelemetry, runs hooks and writes a log of each session
+(`session-state/<session>/events.jsonl` and the archives it is rotated
+into). A run that exports is in `tests/fixtures/otlp/`, with the requests and
+what each hook read. The log is a transcript and no fixture: the scenarios
+that show it are recorded only with `--session-logs <folder>`, which refuses
+a folder inside a git checkout. Either kind states the token counts of the
+log and of Copilot's own totals, for a mapping to be checked against, and
+with each hook the number of log records that were on the disk when it
+started, because Copilot writes the log about 100 ms late and a reader has
+to know what it can find there. Copilot runs on a
+provider's key or the stub model, offline and without a GitHub account.
+Each record is checked against the fields that the schema shipped inside
+the recorded Copilot requires. Replaced beside what every recorder
+replaces: a provider's opaque reasoning and signatures, by key and whatever
+their length, and its ids of requests and answers. In an export and what its
+hooks read, `[dropped by the recorder]` stands for Copilot's system prompt
+and its descriptions of tools and sub-agents, and for a real model's own
+words (reasoning, tool arguments), except the one answer a prompt asks for.
+Three short texts that Copilot puts around a prompt or a tool result, and
+that a model reads too, are kept, because a reader of the export has to
+recognise them: the `<current_datetime>` line before each prompt,
+`<shellId: 0 completed with exit code 0>` in a shell result, and
+`Denied by preToolUse hook: ` before a hook's reason. Copilot reads agent
+definitions (`.claude/agents`) in every folder above the one it works in, so
+this recorder keeps its sandboxes outside the home folder and refuses a place
+that has such a folder above it.
+
 ### The agent sandbox
 
 `tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
@@ -17387,7 +17415,13 @@ runs on Linux and macOS.
 of replies (OpenAI's Responses and Chat Completions APIs, and the Gemini
 API), so an agent can run a whole turn without a key. A reply can be held in
 the middle, and requests that offer the model no tool, such as the one for a
-session's title, are answered outside the script.
+session's title, are answered outside the script. An agent and its
+sub-agents, whose requests come in no fixed order, can each have a script,
+told apart by their first prompt.
+
+`tests/agents/terminal.py` runs an agent of the sandbox in a
+pseudo-terminal, types and waits for what it draws, for what an agent does
+only for a person.
 
 ### Image and compose smoke
 

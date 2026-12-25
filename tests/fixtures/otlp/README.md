@@ -263,6 +263,68 @@ OTLP/HTTP JSON exporter needs an SDK newer than the one ADK allows.
 `GENAI_COMPARISON.md` compares what the four frameworks send, span kind
 by span kind, and whether one normalizer can map them.
 
+## GitHub Copilot CLI
+
+`copilot-<version>/` is recorded by `tests/agents/record_copilot.py`: the
+real CLI in the agent sandbox (`tests/agents/README.md`), with the variables
+a run without Flightdeck's binary would set (`OTEL_EXPORTER_OTLP_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_RESOURCE_ATTRIBUTES`), and
+`record_hook.py` registered for all fifteen of its hook events.
+
+```
+npm install --prefix ~/.cache/fd-copilot --ignore-scripts @github/copilot-linux-x64@<version>
+python tests/agents/record_copilot.py --copilot ~/.cache/fd-copilot/node_modules/@github/copilot-linux-x64/copilot
+```
+
+No GitHub sign-in and no Copilot plan: the model is one's own provider's.
+The scenarios marked P make two short calls with `ANTHROPIC_API_KEY`
+(`claude-haiku-4-5`) or `OPENAI_API_KEY` (`gpt-5.4-mini`); the others run
+against `tests/agents/stub_model.py`, and `--stub-only` records just those.
+Without names the command records the scenarios below. The others record the
+log Copilot writes of a session, a transcript that is not committed: they
+need `--session-logs <folder>`, a folder outside any checkout.
+
+| Scenario | Versions | What it exercises |
+|---|---|---|
+| `tool-json` | 1.0.129 P | two model calls with a shell command between them, content on |
+| `tool-no-content-protobuf` | 1.0.129 P | the same without content, over protobuf, and with Copilot not offline. The other scenarios set `COPILOT_OFFLINE=true`, which does not stop the export to a loopback address |
+| `mcp-json` | 1.0.116, 1.0.129 | an MCP call, and one that a hook refuses |
+| `mcp-no-content-json` | 1.0.129 | an MCP call without content: `gen_ai.tool.name` is `sha256(server)/sha256(tool)` |
+| `subagents-nested-json` | 1.0.129 | a sub-agent that starts another |
+| `terminal-two-prompts-json` | 1.0.129 | a terminal session: two prompts, `/compact`, a third |
+| `auth-error-json` | 1.0.129 | a key refused with HTTP 401, tried three times |
+
+What they show:
+
+- Plain `http://` works, without a certificate, in JSON and in protobuf.
+  Traces and metrics are sent, never logs. The scope and the service are
+  `github.copilot` and `github-copilot`.
+- Copilot leaves `host.name` of `OTEL_RESOURCE_ATTRIBUTES` out of its
+  resource and keeps every other key. The same list in the header
+  `X-Flightdeck-Attributes`, percent-encoded in `OTEL_EXPORTER_OTLP_HEADERS`,
+  arrives whole.
+- One trace for each prompt; `gen_ai.conversation.id` is the session's id in
+  all of them, a sub-agent's spans included. A compaction's call is a `chat`
+  span in a trace of its own, below no `invoke_agent`.
+- The cache attribute is `gen_ai.usage.cache_write.input_tokens`, not
+  `cache_creation`. The input includes both cache counts, and the output the
+  reasoning.
+- `chat` spans add up to the usage in the session log; an `invoke_agent`
+  repeats the totals of its own calls.
+- More than a hundred `session.timing.*` spans come with every session, and
+  `session.provisioning` and `session.mcp_startup_wait` in traces of their
+  own. No span marks the end of a session.
+- Every hook event leaves two span events on the `invoke_agent` span.
+
+A manifest has beside the usual keys `provider`, `offline`, `config` (the
+hook file), `runs`, and `tokens`: per session, the sum of the usage records
+in Copilot's log and what Copilot itself printed there at its end. Each hook
+has `watched`, the number of log records on the disk when it started.
+
+Not recorded: a signed-in Copilot (AI credits, `initiator` and model names of
+GitHub's own models, the built-in GitHub MCP server), VS Code and the Copilot
+app, macOS and Windows.
+
 ## Scrubbing
 
 Identity and account attributes hold placeholders: Claude Code's
@@ -278,11 +340,24 @@ request, response and message ids are replaced by numbers (equal ids
 stay equal), and Cloudflare's ray ids, which name the nearest data
 centre, by zeros. In a Gemini CLI recording, `process.owner`,
 `installation.id` and `os_release` hold placeholders, and Google's ids of its
-answers are replaced by numbers in the same way. Codex's own session, turn and call ids are kept: they
-join the files. Machine paths are replaced by `/home/user` stand-ins:
-the scenario's working directory, the repository's checkouts and the
-home directory, each also in the dashed form Claude Code names a project
-directory by.
+answers are replaced by numbers in the same way. In a Copilot recording,
+Anthropic's ids of requests and answers are too. `[dropped by the recorder]`
+stands there for Copilot's system prompt and its descriptions of tools and
+sub-agents, and for a real model's words: its reasoning and its tool arguments,
+in the spans and in the hooks' payloads, but not the answer the prompt asks for.
+Three texts of Copilot's own that a model reads are kept, because a reader of
+the export has to recognise them around a prompt or a tool result:
+`<current_datetime>...</current_datetime>` before each prompt
+(`gen_ai.input.messages`, and `transformedPrompt` in the hooks' payloads),
+`<shellId: 0 completed with exit code 0>` in the result of a shell command, and
+`Denied by preToolUse hook: ` before the reason of a hook that refused a tool.
+`test_a_recording_holds_no_text_that_is_not_listed` in
+`tests/integration/test_copilot_recorder.py` lists every text of more than one
+word that a trace or a hook's payload may hold, and fails on any other. Codex's
+own session, turn and call ids are kept: they join the files. Machine paths are
+replaced by `/home/user` stand-ins: the scenario's working directory, the
+repository's checkouts and the home directory, each also in the dashed form
+Claude Code names a project directory by.
 
 A recorder refuses to write a scenario that still holds the value of a
 credential in its environment, the machine's host name or the user name

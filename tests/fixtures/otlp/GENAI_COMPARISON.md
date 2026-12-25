@@ -249,3 +249,20 @@ overload, a request the model rejects), Pydantic AI on another provider, Strands
 and the OpenTelemetry Python SDK's own GenAI instrumentations for the
 provider SDKs (`opentelemetry-instrumentation-openai-v2` and others),
 which would add their own model-call spans as the Anthropic SDK does.
+
+## GitHub Copilot CLI beside them
+
+`copilot-1.0.129/` is a coding agent's own export, in the same conventions
+and with the same three operations. Read against the points above:
+
+| | Copilot CLI 1.0.129 |
+|---|---|
+| Scope, service | `github.copilot`, `github-copilot` |
+| Session | `gen_ai.conversation.id`, the same on every span of every trace of a session, sub-agents included. A session has a trace for each prompt, so the trace is not the session here |
+| Agent spans | the root is `invoke_agent` without a name, with `gen_ai.agent.invocation.root=true`; a sub-agent is `invoke_agent explore` with `gen_ai.agent.name`, below the `execute_tool task` that started it |
+| Model spans | `chat <model>`, CLIENT; `gen_ai.request.model` is the model asked for, `gen_ai.response.model` the one that answered |
+| Tokens | on `chat`: input (cache included), output, `cache_read`, `cache_write`, `reasoning.output_tokens`. An `invoke_agent` repeats input and output of its own calls, not its sub-agents' |
+| Agent on model and tool spans | `gen_ai.agent.name` on a sub-agent's tool spans, none on its model spans, which say `github.copilot.initiator=sub-agent` |
+| Failure | each attempt is a `chat` span with status ERROR and `error.type=ModelCallError`; the root's `error.type` is the kind (`authentication`) |
+| Content | attributes, off by default (`OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY`) |
+| A model call below no agent | a compaction's: a `chat` span alone in its trace |

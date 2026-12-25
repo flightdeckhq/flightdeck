@@ -1388,7 +1388,9 @@ definitions:
         type: string
       signal_data:
         additionalProperties: {}
-        description: SignalData holds only the keys turnSignalKeys lists.
+        description: |-
+          SignalData holds a fixed few keys per signal (turnSignalKeys), never
+          what a user typed or a tool was given.
         type: object
       started_at:
         type: string

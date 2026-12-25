@@ -4389,7 +4389,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "signal_data": {
-                    "description": "SignalData holds only the keys turnSignalKeys lists.",
+                    "description": "SignalData holds a fixed few keys per signal (turnSignalKeys), never\nwhat a user typed or a tool was given.",
                     "type": "object",
                     "additionalProperties": {}
                 },

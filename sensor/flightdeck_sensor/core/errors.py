@@ -519,7 +519,10 @@ def _google_detail_kind(detail: dict[str, Any]) -> str:
 def _google_error_type(exc: BaseException, http_status: int | None) -> ErrorType:
     """The taxonomy entry for a google-genai error: by the body's details
     (a per-day quota on a 429, a rejected API key on a 400), then by its
-    string code when it has one the table knows, then by its status."""
+    string code when it has one the table knows, then by its status. An
+    error with no status is a request that was not answered: a timeout by
+    its class name (the Interactions API's ``APITimeoutError``), else an API
+    error."""
     details = _google_error_details(exc)
     if http_status == 429:
         for detail in details:
@@ -539,7 +542,9 @@ def _google_error_type(exc: BaseException, http_status: int | None) -> ErrorType
     if by_code is not None:
         return by_code
     if http_status is None:
-        return ErrorType.API_ERROR
+        # No answer: the request timed out or never got through.
+        timed_out = type(exc).__name__ in TIMEOUT_EXCEPTION_NAMES
+        return ErrorType.TIMEOUT if timed_out else ErrorType.API_ERROR
     mapped = _GOOGLE_STATUS_TO_TYPE.get(http_status)
     if mapped is not None:
         return mapped

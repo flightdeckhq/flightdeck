@@ -739,6 +739,13 @@ class Session:
                 return False
         return self.event_queue.lock_is_free(_time_until(deadline))
 
+    def settle_locks_free_now(self) -> bool:
+        """Whether every lock settling a stream takes is free this moment.
+        For a settle in code the garbage collector may be running, inside
+        a critical section of the same thread, where waiting would never
+        end."""
+        return _lock_comes_free(self._lock, 0.0) and self._settle_locks_free(0.0)
+
     def _counters(self, lock_wait: float | None = None) -> tuple[int, str | None, str | None]:
         """The session's token total, framework and model, read under its
         lock. With ``lock_wait`` (a signal's shutdown) the lock is waited

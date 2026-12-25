@@ -1,0 +1,1064 @@
+"""The Interactions API interceptor, on the installed google-genai.
+
+Driven through ``client.interactions`` and ``client.aio.interactions``, the
+raw and streaming views and the SDK's automatic continuation, over a fake
+Gemini API at the HTTP boundary (an ``httpx.MockTransport`` the client is
+built with). The session is a real one whose event queue only records. No
+request leaves the process.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import gc
+import importlib.util
+import json
+import logging
+import threading
+import warnings
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
+
+import pytest
+
+pytest.importorskip("google.genai")
+if importlib.util.find_spec("google.genai._gaos") is None:
+    pytest.skip("this google-genai has no Interactions API", allow_module_level=True)
+
+import httpx
+from google import genai
+from google.genai import errors, types
+from google.genai._gaos import _version as gaos_version
+from google.genai._gaos import interactions as gaos
+from google.genai._gaos.utils.eventstreaming import AsyncStream, Stream
+from google.oauth2.credentials import Credentials as OAuthCredentials
+
+import flightdeck_sensor
+from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
+from flightdeck_sensor.core.policy import PolicyCache
+from flightdeck_sensor.core.session import Session
+from flightdeck_sensor.core.types import SensorConfig
+from flightdeck_sensor.interceptor import base
+from flightdeck_sensor.interceptor import google_genai as models_interceptor
+from flightdeck_sensor.interceptor import google_interactions as interceptor
+from flightdeck_sensor.transport.client import ControlPlaneClient
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+MODEL = "gemini-3.1-flash-lite"
+CHEAPER = "gemini-3.5-flash-lite"
+AGENT = "deep-research-preview-04-2026"
+PROMPT = "SECRET-interaction-prompt-41c7"
+ANSWER = "SECRET-interaction-answer-9d20"
+TOOL_ARG = "SECRET-interaction-arg-77ab"
+# 12 + 4 + 5 + 7 = 28. The tool-use tokens are only in the total.
+USAGE = {
+    "total_input_tokens": 12,
+    "total_cached_tokens": 4,
+    "total_output_tokens": 5,
+    "total_thought_tokens": 7,
+    "total_tokens": 28,
+}
+COUNTS = {
+    "tokens_input": 16,
+    "tokens_output": 12,
+    "tokens_reasoning": 7,
+    "tokens_cache_read": 4,
+}
+TIER = {"x-gemini-service-tier": "flex"}
+
+
+# ----- the Gemini API, at the HTTP boundary ----------------------------------
+
+
+class _Body(httpx.SyncByteStream, httpx.AsyncByteStream):
+    """A streamed body that counts its closes and, when ``fail`` is set,
+    ends as a dropped connection does."""
+
+    def __init__(self, chunks: list[bytes], fail: bool) -> None:
+        self._chunks = chunks
+        self._fail = fail
+        self.closed = 0
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._chunks
+        if self._fail:
+            raise httpx.ReadError("connection reset")
+
+    async def __aiter__(self) -> Any:
+        for chunk in self._chunks:
+            yield chunk
+        if self._fail:
+            raise httpx.ReadError("connection reset")
+
+    def close(self) -> None:
+        self.closed += 1
+
+    async def aclose(self) -> None:
+        self.closed += 1
+
+
+class Gemini:
+    """Answers ``POST .../interactions`` and records every request. The
+    first ``hops`` - 1 answers stop at the decode limit."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.bodies: list[_Body] = []
+        self.answers: list[dict[str, Any]] = []
+        self.hops = 1
+        self.fields: dict[str, Any] = {}
+        self.status = 200
+        self.error: dict[str, Any] = {}
+        self.fail_mid_stream = False
+        self.error_event = False
+        self.ignore_stream = False
+
+    def sent(self) -> list[dict[str, Any]]:
+        return [json.loads(request.content) for request in self.requests]
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.status != 200:
+            return httpx.Response(self.status, json=self.error, headers={"x-should-retry": "false"})
+        body = json.loads(request.content)
+        count = len(self.requests)
+        more = count < self.hops
+        call = {
+            "type": "function_call",
+            "id": "call_1",
+            "name": "get_weather",
+            "arguments": {"city": TOOL_ARG},
+        }
+        text = {"type": "model_output", "content": [{"type": "text", "text": ANSWER}]}
+        answer: dict[str, Any] = {
+            "id": f"int_{count}",
+            "object": "interaction",
+            "status": "requires_continuation" if more else "completed",
+            "steps": [call if body.get("tools") else text],
+            "usage": USAGE,
+            "created": "2026-12-25T10:00:00Z",
+            "future_field": 1,
+            **({"continuation_token": f"token_{count}"} if more else {}),
+            **{name: body[name] for name in ("model", "agent") if name in body},
+            **self.fields,
+        }
+        self.answers.append(answer)
+        if not body.get("stream") or self.ignore_stream:
+            whole = _Body([json.dumps(answer).encode()], False)
+            return httpx.Response(
+                200, headers={**TIER, "content-type": "application/json"}, stream=whole
+            )
+        return self._stream(answer)
+
+    def _stream(self, answer: dict[str, Any]) -> httpx.Response:
+        whole = {name: value for name, value in answer.items() if name != "steps"}
+        started = {**whole, "status": "in_progress"}
+        started.pop("usage")
+        events: list[dict[str, Any]] = [
+            {"event_type": "interaction.created", "interaction": started}
+        ]
+        for index, step in enumerate(answer["steps"]):
+            if step["type"] == "function_call":
+                start = {**step, "arguments": {}}
+                deltas = [
+                    {"type": "arguments_delta", "arguments": piece}
+                    for piece in ('{"city": "', f'{TOOL_ARG}"}}')
+                ]
+            else:
+                start = {"type": step["type"]}
+                deltas = [{"type": "text", "text": piece} for piece in (ANSWER[:7], ANSWER[7:])]
+            events.append({"event_type": "step.start", "index": index, "step": start})
+            events += [
+                {"event_type": "step.delta", "index": index, "delta": delta} for delta in deltas
+            ]
+            events.append({"event_type": "step.stop", "index": index})
+        if self.error_event:
+            error = {"code": "service_unavailable", "message": PROMPT}
+            events.append({"event_type": "error", "error": error})
+        elif not self.fail_mid_stream:
+            events.append({"event_type": "interaction.completed", "interaction": whole})
+        chunks = [f"event: {e['event_type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events]
+        body = _Body(chunks, self.fail_mid_stream)
+        self.bodies.append(body)
+        return httpx.Response(
+            200, headers={**TIER, "content-type": "text/event-stream"}, stream=body
+        )
+
+
+@pytest.fixture
+def gemini() -> Gemini:
+    return Gemini()
+
+
+def _client(gemini: Callable[[httpx.Request], httpx.Response], **kwargs: Any) -> genai.Client:
+    transport = httpx.MockTransport(gemini)
+    kwargs.setdefault("api_key", "test-key")
+    return genai.Client(
+        http_options=types.HttpOptions(
+            httpx_client=httpx.Client(transport=transport),
+            httpx_async_client=httpx.AsyncClient(transport=transport),
+            **kwargs.pop("http", {}),
+        ),
+        **kwargs,
+    )
+
+
+# ----- the sensor --------------------------------------------------------------
+
+
+class Sensor:
+    """The active session, whose event queue records what it is given."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._monkeypatch = monkeypatch
+        self.events: list[dict[str, Any]] = []
+
+    def start(self, *, capture: bool = True, session_id: str = "s1") -> Session:
+        queue = MagicMock()
+        queue.enqueue.side_effect = self.events.append
+        queue.lock_is_free.return_value = True
+        config = SensorConfig(
+            server="https://control-plane.test",
+            token="tok",
+            session_id=session_id,
+            capture_prompts=capture,
+        )
+        session = Session(config, MagicMock(spec=ControlPlaneClient), queue)
+        self._monkeypatch.setattr(flightdeck_sensor, "_session", session)
+        return session
+
+    def types(self) -> list[str]:
+        return [e["event_type"] for e in self.events]
+
+    def of(self, event_type: str) -> list[dict[str, Any]]:
+        return [e for e in self.events if e["event_type"] == event_type]
+
+
+@pytest.fixture
+def sensor(monkeypatch: pytest.MonkeyPatch) -> Iterator[Sensor]:
+    interceptor.patch_google_interactions(quiet=True)
+    yield Sensor(monkeypatch)
+    interceptor.unpatch_google_interactions()
+
+
+# ----- the ways to make a call ------------------------------------------------
+
+
+def _request_form(**body: Any) -> dict[str, Any]:
+    return {"request": {"body": {"model": MODEL, "input": PROMPT, **body}}}
+
+
+def _typed_request_form(**body: Any) -> dict[str, Any]:
+    from google.genai._gaos import models, utils
+
+    return {
+        "request": utils.unmarshal(
+            _request_form(**body)["request"], models.CreateInteractionRequest
+        )
+    }
+
+
+def _plain_form(**body: Any) -> dict[str, Any]:
+    return {"model": MODEL, "input": PROMPT, **body}
+
+
+FORMS = {"keywords": _plain_form, "dict": _request_form, "typed": _typed_request_form}
+each_form = pytest.mark.parametrize("form", FORMS.values(), ids=FORMS)
+each_client = pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+# Before it, the SDK left a second request to the caller.
+continues = pytest.mark.skipif(
+    not hasattr(errors, "ContinuationInterruptedError"),
+    reason="this google-genai does not continue an answer itself",
+)
+streamed_or_not = pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+
+
+def _create(client: genai.Client, is_async: bool, **kwargs: Any) -> tuple[Any, list[Any]]:
+    """One call, read to its end: what the caller got and the events of a
+    stream."""
+    if not is_async:
+        got = client.interactions.create(**kwargs)
+        return got, list(got) if isinstance(got, Stream) else []
+
+    async def _run() -> tuple[Any, list[Any]]:
+        got = await client.aio.interactions.create(**kwargs)
+        return got, [event async for event in got] if isinstance(got, AsyncStream) else []
+
+    return asyncio.run(_run())
+
+
+# ----- one call -----------------------------------------------------------------
+
+
+@streamed_or_not
+@each_client
+@each_form
+def test_a_call_is_policed_metered_and_stored(
+    sensor: Sensor, gemini: Gemini, form: Callable[..., Any], is_async: bool, stream: bool
+) -> None:
+    sensor.start()
+    fields = {"system_instruction": "Be brief."}
+    got, events = _create(
+        _client(gemini), is_async, **form(**fields, **({"stream": True} if stream else {}))
+    )
+    assert sensor.types() == ["pre_call", "post_call"]
+    pre_call, post_call = sensor.events
+    assert pre_call["model"] == MODEL
+    assert {name: post_call.get(name) for name in COUNTS} == COUNTS
+    assert (post_call["model"], post_call["model_requested"], post_call["model_served"]) == (
+        MODEL,
+        MODEL,
+        MODEL,
+    )
+    assert (post_call["provider"], post_call["service_tier"], post_call["stop_reason"]) == (
+        "google",
+        "flex",
+        "completed",
+    )
+    assert post_call["provider_metadata"] == {"platform": "gemini-api"}
+    content = post_call["content"]
+    assert (content["input"], content["system"], content["messages"]) == (PROMPT, "Be brief.", [])
+    answer = gemini.answers[0]
+    if stream:
+        # The caller gets the SDK's own stream, every event of it.
+        assert type(got) is (AsyncStream if is_async else Stream)
+        assert [e.event_type for e in events][-1] == "interaction.completed"
+        assert post_call["streaming"]["chunk_count"] == len(events) == 6
+        assert post_call["streaming"]["final_outcome"] == "completed"
+        assert content["response"]["steps"] == answer["steps"]
+    else:
+        assert got.output_text == ANSWER
+        assert "streaming" not in post_call
+        # The body as received, a field the SDK does not know included.
+        assert content["response"] == answer
+
+
+@each_client
+@pytest.mark.parametrize(
+    "value",
+    [PROMPT, {"type": "text", "text": PROMPT}, [{"type": "text", "text": PROMPT}]],
+    ids=["string", "object", "list"],
+)
+def test_the_input_is_stored_as_it_was_sent(
+    sensor: Sensor, gemini: Gemini, is_async: bool, value: Any
+) -> None:
+    sensor.start()
+    _create(_client(gemini), is_async, model=MODEL, input=value)
+    sent = gemini.sent()[0]["input"]
+    if isinstance(value, list):
+        # The SDK makes a turn of a list of contents before it sends it.
+        value = [{"type": "user_input", "content": value}]
+    assert sensor.of("post_call")[0]["content"]["input"] == sent == value
+
+
+@each_client
+@streamed_or_not
+def test_capture_off_keeps_nothing_of_the_bodies(
+    sensor: Sensor, gemini: Gemini, is_async: bool, stream: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept: list[Any] = []
+    recording = interceptor._recording
+
+    def _recording(resource: Any, session: Session) -> Any:
+        view, sent = recording(resource, session)
+        kept.append(sent)
+        return view, sent
+
+    monkeypatch.setattr(interceptor, "_recording", _recording)
+    sensor.start(capture=False)
+    tool = {"type": "function", "name": "get_weather", "parameters": {"type": "object"}}
+    _create(_client(gemini), is_async, **_plain_form(tools=[tool], stream=stream))
+    assert sensor.types() == ["pre_call", "post_call", "tool_call"]
+    text = json.dumps(sensor.events)
+    assert not any(secret in text for secret in (PROMPT, ANSWER, TOOL_ARG))
+    assert not any(event["has_content"] or event["content"] for event in sensor.events)
+    assert [(sent.request, sent.body) for sent in kept] == [(None, None)]
+    # The tier comes from a header, which is no content.
+    assert kept[0].headers["x-gemini-service-tier"] == "flex"
+
+
+@each_client
+@streamed_or_not
+def test_a_function_call_is_a_tool_call(
+    sensor: Sensor, gemini: Gemini, is_async: bool, stream: bool
+) -> None:
+    sensor.start()
+    gemini.fields = {"status": "requires_action"}
+    tool = {"type": "function", "name": "get_weather", "parameters": {"type": "object"}}
+    _create(_client(gemini), is_async, **_plain_form(tools=[tool], stream=stream))
+    assert sensor.types() == ["pre_call", "post_call", "tool_call"]
+    assert sensor.events[1]["stop_reason"] == "requires_action"
+    assert sensor.events[1]["content"]["tools"] == gemini.sent()[0]["tools"]
+    assert sensor.events[2]["tool_name"] == "get_weather"
+    assert sensor.events[2]["content"]["tool_input"] == {"city": TOOL_ARG}
+
+
+@each_client
+def test_an_agent_run_reports_the_agent_as_its_model(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    sensor.start()
+    _create(_client(gemini), is_async, agent=AGENT, input=PROMPT)
+    post_call = sensor.of("post_call")[0]
+    assert (post_call["model"], post_call["model_requested"]) == (AGENT, AGENT)
+    assert sensor.events[0]["model"] == AGENT
+
+
+@each_client
+def test_a_stream_answered_whole_is_a_plain_call(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    sensor.start()
+    gemini.ignore_stream = True
+    got, _events = _create(_client(gemini), is_async, **_plain_form(stream=True))
+    assert got.status == "completed"
+    assert sensor.types() == ["pre_call", "post_call"]
+    assert "streaming" not in sensor.events[1]
+    assert sensor.events[1]["tokens_input"] == COUNTS["tokens_input"]
+
+
+# ----- several requests in one call ---------------------------------------------
+
+
+@continues
+@each_client
+@streamed_or_not
+def test_each_request_of_a_continued_answer_is_a_call(
+    sensor: Sensor, gemini: Gemini, is_async: bool, stream: bool
+) -> None:
+    sensor.start()
+    gemini.hops = 2
+    got, events = _create(_client(gemini), is_async, **_plain_form(stream=stream))
+    assert len(gemini.requests) == 2
+    assert sensor.types() == ["pre_call", "post_call"] * 2
+    first, second = sensor.of("post_call")
+    assert (first["stop_reason"], second["stop_reason"]) == ("requires_continuation", "completed")
+    assert [e["tokens_input"] for e in (first, second)] == [COUNTS["tokens_input"]] * 2
+    # What the second request carried: the token, not the input again.
+    assert first["content"]["input"] == PROMPT
+    assert second["content"]["input"] is None
+    if stream:
+        assert [e.event_type for e in events].count("interaction.completed") == 2
+        assert [body.closed > 0 for body in gemini.bodies] == [True, True]
+    else:
+        # The caller still gets the SDK's merge of the two.
+        assert got.usage.total_tokens == 2 * USAGE["total_tokens"]
+
+
+@continues
+@each_client
+@streamed_or_not
+def test_a_stop_between_two_requests_ends_the_answer(
+    sensor: Sensor, gemini: Gemini, is_async: bool, stream: bool
+) -> None:
+    session = sensor.start()
+    gemini.hops = 2
+    answer = gemini.__call__
+
+    def _stop_after_first(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        session._shutdown_requested = True
+        return response
+
+    client = _client(_stop_after_first)
+    with pytest.raises(errors.ContinuationInterruptedError) as caught:
+        _create(client, is_async, **_plain_form(stream=stream))
+    assert isinstance(caught.value.__cause__, DirectiveError)
+    assert len(gemini.requests) == 1
+    assert sensor.types() == ["pre_call", "post_call"]
+
+
+# ----- streams ------------------------------------------------------------------
+
+
+def test_closing_a_stream_early_settles_it_and_closes_its_response(
+    sensor: Sensor, gemini: Gemini
+) -> None:
+    sensor.start()
+    stream = _client(gemini).interactions.create(**_plain_form(stream=True))
+    for _ in range(3):
+        next(stream)
+    stream.close()
+    assert sensor.types() == ["pre_call", "post_call"]
+    post_call = sensor.events[1]
+    assert post_call["streaming"]["final_outcome"] == "aborted"
+    assert post_call["streaming"]["chunk_count"] == 3
+    # No usage had arrived: the estimate.
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (len(PROMPT) // 4, 0)
+    assert post_call["content"]["response"]["steps"][0]["content"][0]["text"] == ANSWER[:7]
+    assert gemini.bodies[0].closed > 0
+    assert list(stream) == []
+    stream.close()
+    assert sensor.types() == ["pre_call", "post_call"]
+
+
+def test_closing_an_async_stream_early_settles_it(sensor: Sensor, gemini: Gemini) -> None:
+    sensor.start()
+
+    async def _run() -> list[str]:
+        async with await _client(gemini).aio.interactions.create(
+            **_plain_form(stream=True)
+        ) as stream:
+            await stream.__anext__()
+        return sensor.types()
+
+    assert asyncio.run(_run()) == ["pre_call", "post_call"]
+    assert sensor.events[1]["streaming"]["chunk_count"] == 1
+    assert gemini.bodies[0].closed > 0
+
+
+def test_a_stream_closed_unread_is_reported(sensor: Sensor, gemini: Gemini) -> None:
+    sensor.start()
+    with _client(gemini).interactions.create(**_plain_form(stream=True)):
+        pass
+    assert sensor.types() == ["pre_call", "post_call"]
+    assert sensor.events[1]["streaming"]["chunk_count"] == 0
+    assert gemini.bodies[0].closed > 0
+
+
+@pytest.mark.parametrize("read", [0, 2], ids=["unread", "part read"])
+def test_a_dropped_stream_is_settled_by_the_next_call_not_by_the_collector(
+    sensor: Sensor, gemini: Gemini, read: int
+) -> None:
+    session = sensor.start()
+    stream = _client(gemini).interactions.create(**_plain_form(stream=True))
+    for _ in range(read):
+        next(stream)
+    del stream
+    gc.collect()
+    assert sensor.types() == ["pre_call"]
+    base.drain_deferred_settles(session)
+    assert sensor.types() == ["pre_call", "post_call"]
+    assert sensor.events[1]["streaming"]["final_outcome"] == "aborted"
+
+
+def test_an_agent_stream_the_caller_drops_is_freed_without_the_collector(
+    sensor: Sensor, gemini: Gemini
+) -> None:
+    """The SDK adds no reference cycle to an agent's stream, and neither
+    does the sensor."""
+    session = sensor.start()
+    gc.disable()
+    try:
+        stream = _client(gemini).interactions.create(agent=AGENT, input="hi", stream=True)
+        next(stream)
+        del stream
+        assert len(session.queued_stream_settles) == 1
+    finally:
+        gc.enable()
+
+
+@continues
+def test_a_continued_stream_collected_inside_the_sensor_waits_for_its_locks(
+    sensor: Sensor, gemini: Gemini
+) -> None:
+    """The SDK closes the second request's stream from a generator's
+    cleanup, which the collector runs wherever it is: here while this
+    thread holds the session's lock, which a settle takes."""
+    session = sensor.start()
+    gemini.hops = 2
+    stream = _client(gemini).interactions.create(**_plain_form(stream=True))
+    while len(gemini.requests) < 2:
+        next(stream)
+    next(stream)
+    done = threading.Event()
+
+    def _collect_inside() -> None:
+        nonlocal stream
+        with session._lock:
+            del stream
+            gc.collect()
+        done.set()
+
+    threading.Thread(target=_collect_inside, daemon=True).start()
+    assert done.wait(10.0), "the settle waited for a lock its own thread holds"
+    base.drain_deferred_settles(session)
+    assert sensor.types() == ["pre_call", "post_call"] * 2
+
+
+def test_an_open_stream_is_settled_by_the_end_of_the_session(
+    sensor: Sensor, gemini: Gemini
+) -> None:
+    session = sensor.start()
+    stream = _client(gemini).interactions.create(**_plain_form(stream=True))
+    next(stream)
+    base.settle_open_guards(session)
+    assert sensor.types() == ["pre_call", "post_call"]
+    # Reading on changes nothing for the caller, nor in what is reported.
+    assert [e.event_type for e in stream][-1] == "interaction.completed"
+    assert sensor.types() == ["pre_call", "post_call"]
+
+
+@each_client
+def test_an_error_event_reaches_the_caller_and_fails_the_call(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    sensor.start(capture=False)
+    gemini.error_event = True
+    _got, events = _create(_client(gemini), is_async, agent=AGENT, input=PROMPT, stream=True)
+    assert events[-1].event_type == "error"
+    assert sensor.types() == ["pre_call", "llm_error"]
+    error = sensor.events[1]["error"]
+    assert (error["error_type"], error["provider_error_code"]) == (
+        "stream_error",
+        "service_unavailable",
+    )
+    assert PROMPT not in json.dumps(sensor.events)
+
+
+@each_client
+def test_a_dropped_connection_raises_the_sdk_s_error(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    sensor.start()
+    gemini.fail_mid_stream = True
+    with pytest.raises(Exception, match="onnection") as caught:
+        _create(_client(gemini), is_async, **_plain_form(stream=True))
+    assert type(caught.value).__name__ == "APIConnectionError"
+    assert sensor.types() == ["pre_call", "llm_error"]
+    error = sensor.events[1]["error"]
+    assert (error["error_type"], error["abort_reason"]) == ("stream_error", "error_mid_stream")
+    assert error["partial_chunks"] == 5
+
+
+# ----- the views ------------------------------------------------------------------
+
+
+@each_client
+def test_a_raw_view_is_metered_from_its_parse(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    sensor.start()
+    client = _client(gemini)
+    if is_async:
+
+        async def _run() -> Any:
+            raw = await client.aio.interactions.with_raw_response.create(**_plain_form())
+            assert sensor.types() == ["pre_call", "post_call"]
+            return raw, await raw.parse()
+
+        raw, parsed = asyncio.run(_run())
+    else:
+        raw = client.interactions.with_raw_response.create(**_plain_form())
+        assert sensor.types() == ["pre_call", "post_call"]
+        parsed = raw.parse()
+    assert type(raw).__name__ == ("AsyncAPIResponse" if is_async else "APIResponse")
+    assert (raw.status_code, parsed.status) == (200, "completed")
+    post_call = sensor.events[1]
+    assert {name: post_call.get(name) for name in COUNTS} == COUNTS
+    assert post_call["service_tier"] == "flex"
+    assert post_call["content"]["response"] == gemini.answers[0]
+    assert sensor.types() == ["pre_call", "post_call"]
+
+
+@each_client
+@pytest.mark.parametrize("view", ["with_streaming_response", "with_raw_response"])
+def test_an_unread_view_of_a_stream_is_metered_as_it_is_read(
+    sensor: Sensor, gemini: Gemini, view: str, is_async: bool
+) -> None:
+    sensor.start()
+    client = _client(gemini)
+    form = _plain_form(stream=True)
+    if is_async:
+
+        async def _run() -> list[Any]:
+            made = getattr(client.aio.interactions, view).create(**form)
+            async with made if view == "with_streaming_response" else await made as response:
+                assert sensor.types() == ["pre_call"]
+                stream = await response.parse()
+                assert type(stream) is AsyncStream
+                return [event async for event in stream]
+
+        events = asyncio.run(_run())
+    else:
+        with getattr(client.interactions, view).create(**form) as response:
+            assert sensor.types() == ["pre_call"]
+            stream = response.parse()
+            assert type(stream) is Stream
+            assert response.parse() is stream
+            events = list(stream)
+    assert len(events) == 6
+    assert sensor.types() == ["pre_call", "post_call"]
+    post_call = sensor.events[1]
+    assert post_call["streaming"]["final_outcome"] == "completed"
+    assert {name: post_call.get(name) for name in COUNTS} == COUNTS
+    assert post_call["content"]["response"]["steps"] == gemini.answers[0]["steps"]
+
+
+@each_client
+@pytest.mark.parametrize("read_with", ["parse", "json", None])
+def test_a_streaming_view_of_a_whole_answer(
+    sensor: Sensor, gemini: Gemini, read_with: str | None, is_async: bool
+) -> None:
+    sensor.start()
+    client = _client(gemini)
+    if is_async:
+
+        async def _run() -> None:
+            async with client.aio.interactions.with_streaming_response.create(
+                **_plain_form()
+            ) as response:
+                if read_with:
+                    await getattr(response, read_with)()
+
+        asyncio.run(_run())
+    else:
+        with client.interactions.with_streaming_response.create(**_plain_form()) as response:
+            if read_with:
+                getattr(response, read_with)()
+    assert sensor.types() == ["pre_call", "post_call"]
+    post_call = sensor.events[1]
+    if read_with is None:
+        # The body was never read, and the sensor does not read it.
+        assert (post_call["tokens_input"], post_call["tokens_output"]) == (len(PROMPT) // 4, 0)
+        return
+    assert {name: post_call.get(name) for name in COUNTS} == COUNTS
+    assert post_call["content"]["response"] == gemini.answers[0]
+
+
+@each_form
+def test_a_view_dropped_unread_is_reported(
+    sensor: Sensor, gemini: Gemini, form: Callable[..., Any]
+) -> None:
+    session = sensor.start()
+    raw = _client(gemini).interactions.with_raw_response.create(**form(stream=True))
+    del raw
+    gc.collect()
+    base.drain_deferred_settles(session)
+    assert sensor.types() == ["pre_call", "post_call"]
+    assert sensor.events[1]["streaming"]["final_outcome"] == "aborted"
+
+
+def test_a_view_parsed_after_its_close_is_reported_once(sensor: Sensor, gemini: Gemini) -> None:
+    sensor.start()
+    with _client(gemini).interactions.with_streaming_response.create(
+        **_plain_form(stream=True)
+    ) as response:
+        pass
+    assert sensor.types() == ["pre_call", "post_call"]
+    # The SDK's own stream over a closed response, as without the sensor.
+    stream = response.parse()
+    assert type(stream) is Stream
+    stream.close()
+    assert sensor.types() == ["pre_call", "post_call"]
+
+
+# ----- failures -----------------------------------------------------------------------
+
+
+RATE_LIMITED = {"error": {"code": "rate_limit_exceeded", "message": PROMPT}}
+
+
+@each_client
+@pytest.mark.parametrize("view", [None, "with_raw_response", "with_streaming_response"])
+@streamed_or_not
+def test_a_rejected_call_is_an_llm_error_and_raises_the_sdk_s_error(
+    sensor: Sensor, gemini: Gemini, view: str | None, is_async: bool, stream: bool
+) -> None:
+    sensor.start(capture=False)
+    gemini.status, gemini.error = 429, RATE_LIMITED
+    client = _client(gemini, http={"retry_options": types.HttpRetryOptions(attempts=1)})
+    root = client.aio.interactions if is_async else client.interactions
+    resource = getattr(root, view) if view else root
+    form = _plain_form(stream=stream)
+
+    async def _run() -> None:
+        made = resource.create(**form)
+        if view == "with_streaming_response":
+            async with made:
+                pass
+        else:
+            await made
+
+    with pytest.raises(Exception) as caught:  # noqa: PT011 - the SDK's own class
+        if is_async:
+            asyncio.run(_run())
+        elif view == "with_streaming_response":
+            with resource.create(**form):
+                pass
+        else:
+            resource.create(**form)
+    assert getattr(caught.value, "status_code", None) == 429
+    assert sensor.types() == ["pre_call", "llm_error"]
+    error = sensor.events[1]["error"]
+    assert (error["error_type"], error["provider_error_code"], error["http_status"]) == (
+        "rate_limit",
+        "rate_limit_exceeded",
+        429,
+    )
+    assert PROMPT not in json.dumps(sensor.events)
+
+
+@each_client
+@streamed_or_not
+@pytest.mark.parametrize(
+    ("failure", "raised", "error_type"),
+    [
+        (httpx.ReadTimeout, "APITimeoutError", "timeout"),
+        (httpx.ConnectError, "APIConnectionError", "api_error"),
+    ],
+)
+def test_a_request_that_is_not_answered(
+    sensor: Sensor,
+    failure: type[Exception],
+    raised: str,
+    error_type: str,
+    is_async: bool,
+    stream: bool,
+) -> None:
+    sensor.start()
+
+    def _fails(_request: httpx.Request) -> httpx.Response:
+        raise failure("no answer")
+
+    client = _client(_fails, http={"retry_options": types.HttpRetryOptions(attempts=1)})
+    with pytest.raises(Exception) as caught:  # noqa: PT011 - the SDK's own class
+        _create(client, is_async, **_plain_form(stream=stream))
+    assert type(caught.value).__name__ == raised
+    assert sensor.types() == ["pre_call", "llm_error"]
+    error = sensor.events[1]["error"]
+    assert (error["error_type"], error["is_retryable"]) == (error_type, True)
+    assert error.get("abort_reason") == ("error_before_stream" if stream else None)
+
+
+@each_client
+@streamed_or_not
+def test_an_interaction_that_failed_after_a_200(
+    sensor: Sensor, gemini: Gemini, is_async: bool, stream: bool
+) -> None:
+    sensor.start()
+    gemini.fields = {"status": "failed", "errors": [{"code": "RESOURCE_EXHAUSTED"}]}
+    _create(_client(gemini), is_async, **_plain_form(stream=stream))
+    assert sensor.types() == ["pre_call", "post_call", "llm_error"]
+    assert sensor.events[1]["stop_reason"] == "failed"
+    error = sensor.events[2]["error"]
+    assert (error["error_type"], error["provider_error_code"]) == (
+        "rate_limit",
+        "RESOURCE_EXHAUSTED",
+    )
+
+
+# ----- enforcement -------------------------------------------------------------------
+
+
+@each_client
+@streamed_or_not
+@pytest.mark.parametrize("view", [None, "with_streaming_response"])
+@pytest.mark.parametrize("control", ["block", "shutdown"])
+def test_a_block_or_a_stop_comes_before_the_request(
+    sensor: Sensor,
+    gemini: Gemini,
+    control: str,
+    view: str | None,
+    is_async: bool,
+    stream: bool,
+) -> None:
+    session = sensor.start()
+    expected: type[Exception] = DirectiveError
+    if control == "block":
+        session.policy = PolicyCache(token_limit=1, block_at_pct=1)
+        expected = BudgetExceededError
+    else:
+        session._shutdown_requested = True
+    client = _client(gemini)
+    root = client.aio.interactions if is_async else client.interactions
+    made = getattr(root, view) if view else root
+
+    async def _run() -> None:
+        if view:
+            async with made.create(**_plain_form(stream=stream)):
+                pass
+        else:
+            await made.create(**_plain_form(stream=stream))
+
+    with pytest.raises(expected):
+        if is_async:
+            asyncio.run(_run())
+        elif view:
+            with made.create(**_plain_form(stream=stream)):
+                pass
+        else:
+            made.create(**_plain_form(stream=stream))
+    assert gemini.requests == []
+
+
+@each_form
+@each_client
+@streamed_or_not
+def test_a_degrade_swaps_the_model_that_is_sent(
+    sensor: Sensor, gemini: Gemini, form: Callable[..., Any], is_async: bool, stream: bool
+) -> None:
+    session = sensor.start()
+    session.policy.set_degrade_model(CHEAPER)
+    kwargs = form(**({"stream": True} if stream else {}))
+    before = copy.deepcopy(kwargs)
+    _create(_client(gemini), is_async, **kwargs)
+    assert kwargs == before
+    assert gemini.sent()[0]["model"] == CHEAPER
+    assert gemini.sent()[0]["input"] == PROMPT
+    post_call = sensor.of("post_call")[0]
+    assert (post_call["model"], post_call["model_requested"]) == (CHEAPER, CHEAPER)
+    assert post_call["content"]["model"] == CHEAPER
+    assert sensor.events[0]["policy_decision_pre"]["decision"] == "degrade"
+
+
+@each_client
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"agent": AGENT, "input": PROMPT},
+        {"request": {"body": {"agent": AGENT, "input": PROMPT}}},
+    ],
+    ids=["keywords", "request"],
+)
+def test_a_degrade_leaves_an_agent_as_it_is(
+    sensor: Sensor, gemini: Gemini, form: dict[str, Any], is_async: bool
+) -> None:
+    session = sensor.start()
+    session.policy.set_degrade_model(CHEAPER)
+    _create(_client(gemini), is_async, **form)
+    assert gemini.sent()[0] == {"agent": AGENT, "input": PROMPT}
+    assert [e["model"] for e in sensor.events] == [AGENT, AGENT]
+    assert sensor.events[1]["model_requested"] == AGENT
+    assert "policy_decision_pre" not in sensor.events[0]
+
+
+# ----- attribution and lifecycle -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "platform", "scope", "billing"),
+    [
+        ({}, "gemini-api", None, "metered"),
+        (
+            {"vertexai": True, "project": "p", "location": "us-central1"},
+            "vertex",
+            "regional",
+            "metered",
+        ),
+        ({"vertexai": True, "project": "p", "location": "global"}, "vertex", "global", "metered"),
+        ({"http": {"base_url": "http://127.0.0.1:9999"}}, "localhost", None, "local"),
+        (
+            {"http": {"base_url": "https://proxy.example.com"}},
+            "proxy.example.com",
+            None,
+            "metered",
+        ),
+    ],
+)
+def test_the_endpoint_is_attributed(
+    sensor: Sensor,
+    gemini: Gemini,
+    kwargs: dict[str, Any],
+    platform: str,
+    scope: str | None,
+    billing: str,
+) -> None:
+    sensor.start()
+    if kwargs.get("vertexai"):
+        kwargs = {**kwargs, "credentials": OAuthCredentials(token="test-token"), "api_key": None}
+    # A copy: _client takes its http options out.
+    _create(_client(gemini, **dict(kwargs)), False, **_plain_form())
+    post_call = sensor.events[1]
+    assert post_call["provider_metadata"]["platform"] == platform
+    assert post_call.get("inference_scope") == scope
+    assert post_call["billing_mode"] == billing
+
+
+@each_client
+@streamed_or_not
+def test_without_a_session_the_sdk_is_untouched(
+    gemini: Gemini, monkeypatch: pytest.MonkeyPatch, is_async: bool, stream: bool
+) -> None:
+    monkeypatch.setattr(flightdeck_sensor, "_session", None)
+    interceptor.patch_google_interactions(quiet=True)
+    try:
+        got, events = _create(_client(gemini), is_async, **_plain_form(stream=stream))
+    finally:
+        interceptor.unpatch_google_interactions()
+    assert len(events) == 6 if stream else got.output_text == ANSWER
+
+
+def test_an_async_call_reports_to_the_session_active_when_it_is_awaited(
+    sensor: Sensor, gemini: Gemini
+) -> None:
+    sensor.start(session_id="s1")
+
+    async def _run() -> None:
+        pending = _client(gemini).aio.interactions.create(**_plain_form())
+        sensor.start(session_id="s2")
+        await pending
+
+    asyncio.run(_run())
+    assert [e["session_id"] for e in sensor.events] == ["s2", "s2"]
+
+
+def test_a_resource_that_cannot_be_copied_is_metered_without_content(
+    sensor: Sensor, gemini: Gemini, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sensor.start()
+    monkeypatch.setattr(interceptor.copy, "copy", MagicMock(side_effect=TypeError))
+    got, _events = _create(_client(gemini), False, **_plain_form())
+    assert got.output_text == ANSWER
+    assert sensor.events[1]["tokens_input"] == COUNTS["tokens_input"]
+    assert sensor.events[1]["has_content"] is False
+
+
+def test_unpatch_restores_the_sdk_s_methods() -> None:
+    classes = (gaos.Interactions, gaos.AsyncInteractions)
+    originals = [vars(cls)["create"] for cls in classes]
+    interceptor.patch_google_interactions(quiet=True)
+    interceptor.patch_google_interactions(quiet=True)
+    assert interceptor.is_patched()
+    assert all(vars(cls)["create"] is not o for cls, o in zip(classes, originals, strict=True))
+    interceptor.unpatch_google_interactions()
+    interceptor.unpatch_google_interactions()
+    assert not interceptor.is_patched()
+    assert [vars(cls)["create"] for cls in classes] == originals
+
+
+def test_a_method_kept_from_before_unpatch_is_the_sdk_s_own(sensor: Sensor, gemini: Gemini) -> None:
+    sensor.start()
+    patched = vars(gaos.Interactions)["create"]
+    interceptor.unpatch_google_interactions()
+    assert patched(_client(gemini).interactions, **_plain_form()).status == "completed"
+    assert sensor.events == []
+
+
+def test_the_sdk_s_layout_is_the_one_patched() -> None:
+    """What the interceptor relies on in the SDK's private modules."""
+    assert gaos_version.__response_mode_header__.lower() == interceptor._MODE_HEADER
+    assert interceptor._stream_types == (Stream, AsyncStream)
+    client = _client(Gemini())
+    for resource, name in (
+        (client.interactions, "do_request"),
+        (client.aio.interactions, "do_request_async"),
+    ):
+        assert callable(getattr(resource, name))
+        assert any("create" in vars(cls) for cls, _ in interceptor._classes)
+        assert isinstance(resource, tuple(cls for cls, _ in interceptor._classes))
+
+
+def test_a_release_without_the_interactions_module_is_said_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert models_interceptor._interactions_patchable()
+    monkeypatch.setattr(models_interceptor, "_interactions_patchable", lambda: False)
+    try:
+        with caplog.at_level(logging.INFO, logger=models_interceptor._log.name):
+            models_interceptor.patch_google_genai()
+            models_interceptor.patch_google_genai()
+    finally:
+        models_interceptor.unpatch_google_genai()
+    said = [r for r in caplog.records if "interactions are not metered" in r.getMessage()]
+    assert len(said) == 1
+
+
+def test_the_sensor_raises_no_warning_of_its_own(sensor: Sensor, gemini: Gemini) -> None:
+    sensor.start()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _create(_client(gemini), False, **_plain_form(stream=True))

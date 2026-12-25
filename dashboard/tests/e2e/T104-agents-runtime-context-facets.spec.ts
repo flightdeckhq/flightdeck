@@ -1,127 +1,128 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * T104 — /agents runtime-context facets filter the agent table.
  *
- * Nine new runtime-context facet groups land on the /agents page sidebar:
- * HOSTNAME, USER, OS, ARCH, GIT BRANCH, GIT REPO, ORCHESTRATION,
- * PYTHON, PROCESS. Each chip click toggles a value in the parent's
+ * The /agents sidebar has nine runtime-context facet groups: HOST,
+ * USER, OS, ARCH, GIT BRANCH, GIT REPO, ORCHESTRATION, PYTHON,
+ * PROCESS. Each chip click toggles a value in the parent's
  * `AgentFilterState`; the page re-runs `filterAgents()` over the
  * loaded roster (all filtering is client-side over the
  * `useFleetStore().agents` slice — no API roundtrip).
  *
- * This spec exercises two of the new facets end-to-end:
- *   - Click an OS chip → the agent table narrows (row count drops or
- *     stays — never increases).
- *   - Click an OS chip then a GIT BRANCH chip → table narrows further
- *     (or stays). Confirms client-side AND composition across
- *     runtime-context dimensions.
+ * This spec exercises two of the facets end-to-end:
+ *   - Click an OS chip → the table lists exactly the agents the chip
+ *     counts.
+ *   - Click an OS chip then a GIT BRANCH chip → the table lists no
+ *     more agents than either chip counts. Confirms client-side AND
+ *     composition across runtime-context dimensions.
  *
- * Theme-agnostic. Uses fixtures the dev stack already populates: the
- * dev Claude Code agent (`omria@Omri-PC`) carries
- * `os=Linux + git_branch=feat/d157-per-agent-landing-page`, plus the
- * E2E seed agents whose sessions carry varied context.
+ * Both compare the number of agents that match, not the rows on the
+ * page: the table shows at most 50 rows and never splits a family
+ * across pages, so on a larger fleet a filter can leave the row count
+ * as it was, or raise it.
+ *
+ * Theme-agnostic. The seeded sessions carry the values both tests
+ * need: ``os=Linux`` on most agents, a git branch on some.
  */
+
+/** The agent table at one moment. */
+interface TableReading {
+  /** Agent rows on the page shown. */
+  rows: number;
+  /** Agents that match the filters, on every page: the pagination
+   *  footer's total, or the rows when they fit one page and the table
+   *  has no footer. */
+  matching: number;
+}
+
+/** Read the agent table in one evaluation, so the rows and the footer
+ *  belong to the same render. Each row's cells and labels carry
+ *  testids with the row's own prefix, some only once the agent's
+ *  summary has loaded; ``data-agent-id`` is on the row alone. */
+async function readAgentTable(page: Page): Promise<TableReading> {
+  return page.evaluate(() => {
+    const rows = document.querySelectorAll(
+      '[data-testid="agent-table"] [data-testid^="agent-row-"][data-agent-id]',
+    ).length;
+    const footer = document.querySelector('[data-testid="agent-table-pagination-counts"]');
+    if (!footer) return { rows, matching: rows };
+    // "1-50 of 133"; anything else reads NaN and fails the check.
+    return { rows, matching: Number(footer.textContent?.split(" of ")[1]) };
+  });
+}
+
+/** The number a facet chip shows: how many agents of the whole roster
+ *  carry its value. */
+async function chipCount(chip: Locator): Promise<number> {
+  return Number(await chip.locator(":scope > span").last().textContent());
+}
+
+/** Open /agents and wait until the roster has loaded: the store sets
+ *  it once, so the table and the chips are complete from then on. */
+async function openAgents(page: Page): Promise<TableReading> {
+  await page.setViewportSize({ width: 1700, height: 1000 });
+  await page.goto("/agents");
+  await expect(page.locator('[data-testid="agents-facet-sidebar"]')).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect
+    .poll(async () => (await readAgentTable(page)).rows, { timeout: 15_000 })
+    .toBeGreaterThan(0);
+  return readAgentTable(page);
+}
+
 test.describe("T104 — /agents runtime-context facets", () => {
   test("clicking an OS chip filters the agent table", async ({ page }) => {
-    await page.setViewportSize({ width: 1700, height: 1000 });
-    await page.goto("/agents");
+    const unfiltered = await openAgents(page);
 
-    // Wait for the facet sidebar to mount AND for the OS group to
-    // render at least one chip (the dev stack always carries
-    // os=Linux on the dev agent, so this is deterministic).
-    const sidebar = page.locator('[data-testid="agents-facet-sidebar"]');
-    await expect(sidebar).toBeVisible({ timeout: 15_000 });
-    const osGroup = page.locator('[data-testid="agent-filter-os-group"]');
-    await expect(osGroup).toBeVisible({ timeout: 15_000 });
-    // ``button[...]`` filters out the group container itself (whose
-    // testid also matches the ``agent-filter-os-`` prefix) so the
-    // chip locator returns only the actual clickable rows.
-    const osChipButtons = osGroup.locator(
-      'button[data-testid^="agent-filter-os-"]',
-    );
+    // ``button[...]`` leaves out the group container, whose testid
+    // also starts with ``agent-filter-os-``. The sidebar sorts by
+    // descending count, so the first chip is the most common OS.
+    const chip = page.locator('button[data-testid^="agent-filter-os-"]').first();
+    await expect(chip).toBeVisible();
+    const expected = await chipCount(chip);
+    expect(expected).toBeGreaterThan(0);
+    expect(expected).toBeLessThanOrEqual(unfiltered.matching);
+
+    await chip.click();
+    await expect(chip).toHaveAttribute("data-active", "true");
+    await expect.poll(async () => (await readAgentTable(page)).matching).toBe(expected);
+    expect((await readAgentTable(page)).rows).toBeGreaterThan(0);
+
+    // Off again: the whole roster is back.
+    await chip.click();
+    await expect(chip).toHaveAttribute("data-active", "false");
     await expect
-      .poll(() => osChipButtons.count(), { timeout: 10_000 })
-      .toBeGreaterThan(0);
-
-    // Settle the agent table — bare count() immediately after page
-    // mount can race the loading skeleton.
-    const agentRows = page.locator('[data-testid^="agent-row-"]');
-    await expect
-      .poll(() => agentRows.count(), { timeout: 10_000 })
-      .toBeGreaterThan(0);
-    const baselineCount = await agentRows.count();
-
-    // Click the first OS chip (sidebar sorts by descending count;
-    // Linux dominates in the dev stack so it lands first).
-    const firstChip = osChipButtons.first();
-    await firstChip.click();
-
-    // The agent table re-renders client-side — count is ≤ baseline.
-    await expect
-      .poll(() => agentRows.count(), { timeout: 10_000 })
-      .toBeLessThanOrEqual(baselineCount);
-
-    // The clicked chip is now in the active state — the inline style
-    // background paints with `var(--primary)` mix when active.
-    await expect(firstChip).toHaveAttribute("data-active", "true");
+      .poll(async () => (await readAgentTable(page)).matching)
+      .toBe(unfiltered.matching);
   });
 
   test("filters compose AND across runtime-context dimensions", async ({ page }) => {
-    await page.setViewportSize({ width: 1700, height: 1000 });
-    await page.goto("/agents");
+    await openAgents(page);
 
-    const sidebar = page.locator('[data-testid="agents-facet-sidebar"]');
-    await expect(sidebar).toBeVisible({ timeout: 15_000 });
+    const osChip = page.locator('button[data-testid^="agent-filter-os-"]').first();
+    await expect(osChip).toBeVisible();
+    const osCount = await chipCount(osChip);
 
-    // OS group must be present (dev stack always carries os=Linux).
-    const osChipButtons = page.locator(
-      'button[data-testid^="agent-filter-os-"]',
-    );
-    await expect
-      .poll(() => osChipButtons.count(), { timeout: 10_000 })
-      .toBeGreaterThan(0);
-
-    // Settle the table before the first click.
-    const agentRows = page.locator('[data-testid^="agent-row-"]');
-    await expect
-      .poll(() => agentRows.count(), { timeout: 10_000 })
-      .toBeGreaterThan(0);
-    const baselineCount = await agentRows.count();
-
-    // Apply the first dim — OS.
-    await osChipButtons.first().click();
-    await expect
-      .poll(() => agentRows.count(), { timeout: 10_000 })
-      .toBeLessThanOrEqual(baselineCount);
-    const osOnlyCount = await agentRows.count();
-
-    // Second dim — GIT BRANCH. The dev Claude Code agent carries the
-    // current feature branch; the GIT BRANCH group is reliably present.
-    const branchGroup = page.locator(
-      '[data-testid="agent-filter-git_branch-group"]',
-    );
-    // If the group is missing (no agent carries a branch on this
-    // dev stack), the AND-composition claim can't be exercised —
-    // skip the rest of the test rather than fail. This matches the
-    // empty-group hides contract: a missing group is acceptable
-    // behavior, not a bug.
-    if (!(await branchGroup.isVisible().catch(() => false))) {
-      test.skip(true, "no agent carries a git_branch on this dev stack");
+    // A group with no values is not rendered. If no agent on this
+    // stack carries a git branch there is nothing to compose with:
+    // skip rather than fail.
+    const branchChip = page.locator('button[data-testid^="agent-filter-git_branch-"]').first();
+    if ((await branchChip.count()) === 0) {
+      test.skip(true, "no agent carries a git_branch on this stack");
       return;
     }
-    const branchChipButtons = branchGroup.locator(
-      'button[data-testid^="agent-filter-git_branch-"]',
-    );
-    await expect
-      .poll(() => branchChipButtons.count(), { timeout: 10_000 })
-      .toBeGreaterThan(0);
-    await branchChipButtons.first().click();
+    const branchCount = await chipCount(branchChip);
 
-    // Combined OS + GIT BRANCH narrows further (or stays equal).
-    // Confirms AND composition across runtime-context dims.
+    await osChip.click();
+    await expect(osChip).toHaveAttribute("data-active", "true");
+    await expect.poll(async () => (await readAgentTable(page)).matching).toBe(osCount);
+
+    await branchChip.click();
+    await expect(branchChip).toHaveAttribute("data-active", "true");
     await expect
-      .poll(() => agentRows.count(), { timeout: 10_000 })
-      .toBeLessThanOrEqual(osOnlyCount);
+      .poll(async () => (await readAgentTable(page)).matching)
+      .toBeLessThanOrEqual(Math.min(osCount, branchCount));
   });
 });

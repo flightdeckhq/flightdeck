@@ -37,6 +37,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -258,10 +259,11 @@ func runScale(t *testing.T, dir string, b storage.Backend, size scaleSize) []res
 	return out
 }
 
-// knownSlow is a request over its budget today. The check logs it, and
-// fails when it passes its ceiling (a regression), and, unless it sits
-// at the line, when it comes back within its budget (the list is then
-// stale). A request not listed fails as soon as it is over its budget.
+// knownSlow is a request over its budget today, or at the line. The check
+// logs it, and fails when it passes its ceiling (a regression), and,
+// unless it sits at the line, when it comes back within its budget (the
+// list is then stale). A request not listed fails as soon as it is over
+// its budget.
 // The work that would bring them within their budgets is on the
 // roadmap issue #347.
 type knownSlow struct {
@@ -270,33 +272,35 @@ type knownSlow struct {
 	name    string
 	// ceiling is the warm time past which the request has regressed:
 	// about half again its measured time, which run-to-run noise on a
-	// busy machine stays inside.
+	// busy machine stays inside, or just above the budget for a request
+	// that is usually within it.
 	ceiling time.Duration
-	// atTheLine marks a request measured on both sides of its budget
-	// in repeated runs: within it is no news, past the ceiling is.
+	// atTheLine marks a request so close to its budget that repeated
+	// runs measured it on both sides: within it is no news, past the
+	// ceiling is.
 	atTheLine bool
 	reason    string
 }
 
-// knownOverBudget is every request over its budget on this checkout,
-// measured by repeated runs of the check.
+// knownOverBudget is every request over its budget on this checkout, and
+// every one at the line, measured by repeated runs of the check.
 var knownOverBudget = []knownSlow{
 	{storage.SQLite, "1m", "events 30d facets", 4500 * time.Millisecond, false,
-		"about 20 grouped scans of the window, one per facet (3.05-3.08 s)"},
+		"about 20 grouped scans of the window, one per facet (3.05-3.22 s)"},
 	{storage.SQLite, "1m", "estimated_cost by flavor 90d", 4500 * time.Millisecond, false,
 		"each metered call looks up its price row (2.87-3.16 s)"},
 	{storage.SQLite, "1m", "estimated_cost by model,provider 90d", 5 * time.Second, false,
-		"each metered call looks up its price row (3.02-3.37 s)"},
+		"each metered call looks up its price row (3.00-3.37 s)"},
 	{storage.SQLite, "1m", "tokens by framework 90d", 2700 * time.Millisecond, false,
 		"every event joins its run and unnests context.frameworks (1.76-1.87 s)"},
 	{storage.SQLite, "1m", "fleet", 2200 * time.Millisecond, true,
-		"the context facets count every run's context (1.42-1.49 s here, 1.52 s seen under contention)"},
+		"the context facets count every run's context (1.40-1.49 s, 1.54 s with other work on the machine)"},
 	{storage.Postgres, "1m", "estimated_cost by flavor 90d", 3600 * time.Millisecond, false,
-		"each metered call looks up its price row (2.34-2.47 s)"},
+		"each metered call looks up its price row (2.34-2.49 s)"},
 	{storage.Postgres, "1m", "estimated_cost by model,provider 90d", 3800 * time.Millisecond, false,
-		"each metered call looks up its price row (2.49-2.53 s)"},
-	{storage.Postgres, "1m", "fleet", 2200 * time.Millisecond, true,
-		"the context facets count every run's context (1.40-1.43 s, within 7% of the budget)"},
+		"each metered call looks up its price row (2.46-2.53 s)"},
+	{storage.Postgres, "1m", "fleet", 1700 * time.Millisecond, true,
+		"the context facets count every run's context (1.33-1.46 s, 1.54 s with other work on the machine)"},
 }
 
 func knownSlowFor(b storage.Backend, size, name string) *knownSlow {
@@ -473,6 +477,11 @@ func binaryPostgresURL(t *testing.T, u string) string {
 // seedFixture writes a size's pristine fixture and its manifest.
 func seedFixture(t *testing.T, dir string, b storage.Backend, size scaleSize, manPath string) manifest {
 	ctx := context.Background()
+	// The manifest vouches for a finished fixture: an earlier one goes
+	// first, so a seeding that is cut short leaves none beside its rows.
+	if err := os.Remove(manPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
 	spec := storagetest.ScaleSpec{Events: size.events, Seed: scaleSeed, End: time.Now().UTC().Truncate(time.Minute)}
 	var u string
 	var file string

@@ -378,10 +378,12 @@ SCALE_DIR=$HOME/.cache/fd-scale \
 - On Postgres use a server of your own, never one with real data: the role
   creates and drops `fd_scale_<size>` (the fixture) and `fd_work_<size>` (the
   copy a run times).
-- The requests over budget today are listed in `knownOverBudget` in the test,
-  each with a ceiling and the reason, and tracked on the roadmap issue #347.
+- The requests over budget today, and those so close to it that run-to-run
+  noise puts them on either side (marked as sitting at the line), are listed in
+  `knownOverBudget` in the test, each with a ceiling and the reason, and tracked
+  on the roadmap issue #347.
   The check logs them and fails when one passes its ceiling, when one comes
-  back within its budget (unless it is marked as sitting at the line), and
+  back within its budget (unless it sits at the line), and
   when any request not on the list is over its budget. On SQLite a failing
   request's statements are printed with their time and `EXPLAIN QUERY PLAN`.
 - On Postgres the check connects as the `flightdeck` binary does, with the

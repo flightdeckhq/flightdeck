@@ -8527,8 +8527,9 @@ events. A dimension that lives on the run (the agent, the framework,
 the runtime-context keys) counts the filtered events per run first
 and joins each run's `sessions` row once, so a context key is read
 once per run, not once per event. Over 30 days of 1,000,000 events
-the facets take 3.1 s on SQLite and 1.1 s on Postgres, over 7 days
-0.7 s and 0.8 s (the scale check, see Analytics endpoint).
+the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
+7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
+endpoint).
 
 ### Server timeouts
 

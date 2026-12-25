@@ -237,7 +237,8 @@ def test_a_streamed_assistant_message_is_one_post_call_with_its_tool_calls(
     _run_query(sdk)
     first, tool, second = queue.events[1], queue.events[2], queue.events[3]
     assert first["tokens_input"] == 130
-    assert first["tokens_output"] == 5
+    assert first["tokens_output"] == 6, "25 characters, above the placeholder of 5"
+    assert first["provider_metadata"]["output_tokens_source"] == "estimated"
     assert first["tokens_cache_read"] == 100
     assert first["tokens_cache_creation_1h"] == 20
     assert first["stop_reason"] == "tool_use"
@@ -251,7 +252,7 @@ def test_a_streamed_assistant_message_is_one_post_call_with_its_tool_calls(
     assert tool["content"]["tool_output"] == "alpha.txt"
     assert "error" not in tool
     assert second["content"]["messages"] == [], "the prompt belongs to the first call only"
-    assert second["tokens_used_session"] == 270
+    assert second["tokens_used_session"] == 271
 
 
 def test_capture_off_sends_no_content(patched: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -501,8 +502,9 @@ def test_interleaved_sub_agent_messages_are_each_counted_once(
     ]
     _run_query(sdk)
     calls = [e for e in queue.events if e["event_type"] == "post_call"]
-    assert [c["content"]["response"]["id"] for c in calls] == ["child", "parent", "child-2"], (
-        "a chain's message is reported when the chain moves to another id"
+    assert [c["content"]["response"]["id"] for c in calls] == ["child", "child-2", "parent"], (
+        "a chain's message is reported when the chain moves to another id, the main "
+        "loop's last one after the sub-agents'"
     )
     texts = {
         c["content"]["response"]["id"]: [b["text"] for b in c["content"]["response"]["content"]]
@@ -574,7 +576,7 @@ def test_the_options_env_decides_billing_and_platform(
     _run_query(sdk, options=sdk.ClaudeAgentOptions(env={"CLAUDE_CODE_USE_BEDROCK": "1"}))
     call = queue.events[1]
     assert call["billing_mode"] == "metered"
-    assert call["provider_metadata"] == {"platform": "bedrock"}
+    assert call["provider_metadata"]["platform"] == "bedrock"
 
 
 def test_a_connect_prompt_is_captured(patched: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1470,7 +1472,9 @@ def test_a_sub_agents_tools_and_a_block_after_the_result_are_each_one_event(play
         e["content"]["response"]["id"]: e for e in queue.events if e["event_type"] == "post_call"
     }
     assert set(calls) == {"msg_agent", "child", "m2"}
-    assert queue.events[-1]["tokens_used_session"] == 45, "three messages of 15 tokens"
+    assert queue.events[-1]["tokens_used_session"] == 46, (
+        "three messages: 10 tokens in and 5, 5 and 6 out"
+    )
     tools = {t["tool_use_id"]: t for t in _tools(queue)}
     assert len(_tools(queue)) == 3
     assert {k: t["content"]["tool_output"] for k, t in tools.items()} == {
@@ -1814,3 +1818,325 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
     assert [b["type"] for b in first] == ["text", "tool_use"], "no block is taken twice"
     sdk_mod.unpatch_claude_agent_sdk()
     assert sdk.ClaudeSDKClient.receive_response is fake_response
+
+
+# -- token counts ----------------------------------------------------------
+
+MAIN, HELPER = "claude-opus-5-5", "claude-haiku-5-5"
+
+
+def _says(
+    sdk: Any,
+    message_id: str,
+    text: str = "",
+    *,
+    model: str = MAIN,
+    chain: str | None = None,
+    stop_reason: str | None = None,
+    **usage: Any,
+) -> Any:
+    return sdk.AssistantMessage(
+        content=[sdk.TextBlock(text=text)],
+        model=model,
+        message_id=message_id,
+        usage={"input_tokens": 10, "output_tokens": 2, **usage},
+        parent_tool_use_id=chain,
+        stop_reason=stop_reason,
+    )
+
+
+def _totals(uncached: int, output: int, *, write_1h: int = 0) -> dict[str, Any]:
+    return {
+        "inputTokens": uncached,
+        "outputTokens": output,
+        "cacheReadInputTokens": 0,
+        "cacheCreationInputTokens": write_1h,
+        "cacheCreationEphemeral1hInputTokens": write_1h,
+    }
+
+
+def _model_calls(queue: _Queue) -> list[dict[str, Any]]:
+    return [e for e in queue.events if e["event_type"] == "post_call"]
+
+
+def _output_and_source(call: dict[str, Any]) -> tuple[int, str | None]:
+    return call["tokens_output"], call["provider_metadata"].get("output_tokens_source")
+
+
+def _unlisted(queue: _Queue) -> list[dict[str, Any]]:
+    return [
+        c for c in _model_calls(queue) if c["provider_metadata"].get("query_source") == "unlisted"
+    ]
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_a_runs_events_add_up_to_the_results_totals(
+    play: Any, monkeypatch: pytest.MonkeyPatch, capture: bool
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    queue = run(
+        _says(sdk, "m1", "SECRET" * 10),
+        _says(sdk, "c1", "SECRET" * 4, model=HELPER, chain="agent"),
+        clock.at(5),
+        _says(sdk, "m2", "done"),
+        clock.at(9),
+        _turn_result(
+            sdk,
+            usage={"output_tokens": 90, "output_tokens_details": {"thinking_tokens": 7}},
+            model_usage={MAIN: _totals(20, 90), HELPER: _totals(25, 60, write_1h=800)},
+            stop_reason="end_turn",
+        ),
+        capture_prompts=capture,
+    )
+    first, child, last, rest = _model_calls(queue)
+    assert _output_and_source(first) == (15, "estimated")
+    assert _output_and_source(child) == (6, "estimated")
+    assert _output_and_source(last) == (75, "split")
+    assert (last["stop_reason"], clock.of(last)) == ("end_turn", 5)
+    assert "tokens_reasoning" not in last
+
+    assert rest["model"] == rest["model_requested"] == rest["model_served"] == HELPER
+    assert rest["provider_metadata"] == {"platform": "anthropic", "query_source": "unlisted"}
+    assert (rest["tokens_input"], rest["tokens_output"], rest["tokens_total"]) == (815, 54, 869)
+    assert rest["tokens_cache_creation"] == rest["tokens_cache_creation_1h"] == 800
+    assert (rest["has_content"], rest["content"], rest["latency_ms"]) == (False, None, None)
+    assert "stop_reason" not in rest
+    assert clock.of(rest) == 9, "dated at the result"
+    assert rest["billing_mode"] == first["billing_mode"]
+
+    assert queue.events[-1]["tokens_used_session"] == 20 + 90 + 825 + 60
+    assert "estimated_via" not in repr(queue.events)
+    assert ("SECRET" in repr(queue.events)) is capture
+
+
+def test_a_turn_of_one_call_has_the_results_own_count(play: Any) -> None:
+    sdk, run = play
+    queue = run(
+        _says(sdk, "m1", "hello", stop_reason="stop_sequence"),
+        _turn_result(
+            sdk,
+            usage={"output_tokens": 90, "output_tokens_details": {"thinking_tokens": 70}},
+            model_usage={MAIN: _totals(10, 90)},
+            stop_reason="end_turn",
+        ),
+    )
+    (call,) = _model_calls(queue)
+    assert _output_and_source(call) == (90, None)
+    assert call["tokens_reasoning"] == 70
+    assert call["tokens_total"] == 100
+    assert call["stop_reason"] == "stop_sequence", "the message's own comes first"
+
+
+def _partial(sdk: Any, event_type: str, **event: Any) -> Any:
+    return sdk.StreamEvent(uuid="u", session_id=SDK_SESSION, event={"type": event_type, **event})
+
+
+def test_partial_messages_give_each_call_its_own_count(
+    patched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, seen = patched
+    session, queue = _session()
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+
+    def streamed(message_id: str, text: str, output: int) -> list[Any]:
+        usage = {"output_tokens": output, "output_tokens_details": {"thinking_tokens": 4}}
+        return [
+            _partial(sdk, "message_start", message={"id": message_id, "usage": {}}),
+            _partial(sdk, "content_block_delta", delta={"text": text}),
+            _says(sdk, message_id, text),
+            _partial(sdk, "message_delta", usage=usage),
+            _partial(sdk, "message_stop"),
+        ]
+
+    seen["messages"] = [
+        _messages(sdk)[0],
+        _partial(sdk, "message_delta", usage={"output_tokens": 999}),
+        *streamed("m1", "a" * 4000, 74),
+        *streamed("m2", "b", 51),
+        # A stream that was cut off states no count of its own.
+        _partial(sdk, "message_start", message={"id": "m3"}),
+        _says(sdk, "m3", "c" * 40),
+        _turn_result(sdk, usage={"output_tokens": 125}, terminal_reason="aborted_streaming"),
+    ]
+    yielded = _run_query(sdk)
+    assert yielded == seen["messages"], "the caller gets its partial messages"
+    calls = _model_calls(queue)
+    assert [_output_and_source(c) for c in calls] == [(74, None), (51, None), (10, "estimated")]
+    assert [c.get("tokens_reasoning") for c in calls] == [4, 4, None]
+
+
+def test_a_message_says_what_its_price_depends_on(play: Any) -> None:
+    sdk, run = play
+    queue = run(
+        _says(sdk, "m1", service_tier="standard", speed="fast", inference_geo="us"),
+        _says(sdk, "m2", service_tier="t" * 300, speed=None, inference_geo=7),
+        _turn_result(sdk),
+    )
+    first, second = _model_calls(queue)
+    assert (first["service_tier"], first["speed"], first["inference_geo"]) == (
+        "standard",
+        "fast",
+        "us",
+    )
+    assert second["service_tier"] == "t" * 256, "ingestion refuses a longer one"
+    assert "speed" not in second
+    assert "inference_geo" not in second
+
+
+@pytest.mark.parametrize(
+    ("options", "resumed"),
+    [
+        ({}, False),
+        ({"extra_args": {"debug": None}}, False),
+        ({"resume": SDK_SESSION}, True),
+        ({"continue_conversation": True}, True),
+        ({"extra_args": {"resume": SDK_SESSION}}, True),
+        ({"extra_args": {f"resume={SDK_SESSION}": None}}, True),
+        ({"extra_args": {"continue": None}}, True),
+        ({"extra_args": {"from-pr": "7"}}, True),
+    ],
+)
+def test_a_resumed_run_does_not_report_the_sessions_past(
+    play: Any, options: dict[str, Any], resumed: bool
+) -> None:
+    sdk, run = play
+
+    def turn(message_id: str, uncached: int, output: int) -> list[Any]:
+        return [
+            _says(sdk, message_id),
+            _turn_result(
+                sdk,
+                usage={"output_tokens": 30},
+                model_usage={MAIN: _totals(uncached, output)},
+            ),
+        ]
+
+    queue = run(
+        *turn("m1", 5010, 9030), *turn("m2", 5027, 9063), options=sdk.ClaudeAgentOptions(**options)
+    )
+    rest = [(c["tokens_input"], c["tokens_output"]) for c in _unlisted(queue)]
+    assert rest == ([(7, 3)] if resumed else [(5000, 9000), (7, 3)])
+
+
+def test_a_run_on_a_custom_transport_is_taken_for_a_resumed_one(
+    patched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The options the transport was built with are not known."""
+    sdk, seen = patched
+    session, queue = _session()
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    seen["messages"] = [
+        _messages(sdk)[0],
+        _says(sdk, "m1"),
+        _turn_result(sdk, model_usage={MAIN: _totals(5010, 9030)}),
+    ]
+
+    async def go() -> None:
+        _ = [m async for m in sdk.query(prompt="hi", transport=object())]
+
+    asyncio.run(go())
+    assert _unlisted(queue) == []
+
+
+def test_clearing_the_conversation_starts_the_comparison_afresh(play: Any) -> None:
+    sdk, run = play
+    new_session = "8e7b5d2f-3c40-4b6c-8d9e-1f2a3b4c5d6e"
+    init = _messages(sdk)[0]
+    init.data["session_id"] = new_session
+    totals = {MAIN: _totals(40, 50)}
+    queue = run(
+        _says(sdk, "m1", "a" * 400),
+        sdk.ConversationResetMessage(new_conversation_id="n", uuid="u", session_id=SDK_SESSION),
+        # The clearing turn's own result, ahead of the new session's init.
+        _turn_result(sdk, session_id=new_session, model_usage=totals, is_error=True),
+        init,
+        _says(sdk, "m2"),
+        _turn_result(sdk, session_id=new_session, usage={"output_tokens": 20}, model_usage=totals),
+        # The caller's options resumed the first session, not this one.
+        options=sdk.ClaudeAgentOptions(resume=SDK_SESSION),
+    )
+    sent = [
+        (c["session_id"], c["tokens_input"], *_output_and_source(c)) for c in _model_calls(queue)
+    ]
+    assert sent == [
+        (SDK_SESSION, 10, 100, "estimated"),
+        (new_session, 10, 20, None),
+        (new_session, 30, 30, None),
+    ]
+    ends = [e for e in queue.events if e["event_type"] == "session_end"]
+    assert "error" not in ends[0], "another session's result does not end this one"
+
+
+def test_totals_that_start_again_in_one_session_are_the_runs_own(play: Any) -> None:
+    sdk, run = play
+
+    def turn(message_id: str) -> list[Any]:
+        totals = {MAIN: _totals(15, 40)}
+        return [
+            _says(sdk, message_id),
+            _turn_result(sdk, usage={"output_tokens": 30}, model_usage=totals),
+        ]
+
+    reset = sdk.ConversationResetMessage(new_conversation_id="n", uuid="u", session_id=SDK_SESSION)
+    queue = run(*turn("m1"), reset, *turn("m2"))
+    assert [(c["tokens_input"], c["tokens_output"]) for c in _unlisted(queue)] == [(5, 10)] * 2
+
+
+def test_a_client_that_connects_again_resumes_again(patched: Any) -> None:
+    sdk, _ = patched
+    session, queue = _session()
+    run = sdk_mod.SdkRun(session, env={}, resumed=True)
+    for session_id in (SDK_SESSION, "8e7b5d2f-3c40-4b6c-8d9e-1f2a3b4c5d6e"):
+        init = _messages(sdk)[0]
+        init.data["session_id"] = session_id
+        run.on_message(init)
+        run.on_message(_says(sdk, f"m-{session_id}"))
+        run.on_message(
+            _turn_result(sdk, session_id=session_id, model_usage={MAIN: _totals(5010, 9030)})
+        )
+        run.end()
+    assert len(_model_calls(queue)) == 2
+    assert _unlisted(queue) == []
+
+
+def test_a_ledger_that_fails_leaves_the_placeholder(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("ledger")
+
+    monkeypatch.setattr(sdk_mod.usage.UsageLedger, "record", broken)
+    monkeypatch.setattr(sdk_mod.usage.UsageLedger, "close_turn", broken)
+    queue = run(
+        _says(sdk, "m1", "a" * 400),
+        _says(sdk, "m2", "b" * 400),
+        _turn_result(sdk, usage={"output_tokens": 90}, model_usage={MAIN: _totals(20, 90)}),
+    )
+    assert [_output_and_source(c) for c in _model_calls(queue)] == [(2, "estimated")] * 2
+    assert queue.events[-1]["event_type"] == "session_end"
+
+
+def test_a_degrade_names_the_main_loops_model(play: Any) -> None:
+    sdk, run = play
+
+    async def degrade(options: Any) -> None:
+        assert sdk_mod.route_directive(SDK_SESSION, _directive("degrade", degrade_to="small"))
+
+    queue = run(
+        _says(sdk, "m1"),
+        _says(sdk, "c1", model=HELPER, chain="agent"),
+        _says(sdk, "c2", model=HELPER, chain="agent"),
+        _turn_result(
+            sdk,
+            usage={"output_tokens": 9},
+            model_usage={MAIN: _totals(10, 9), HELPER: _totals(90, 90)},
+        ),
+        _says(sdk, "c3", model=HELPER, chain="agent"),
+        _says(sdk, "c4", model=HELPER, chain="agent"),
+        degrade,
+    )
+    (event,) = [e for e in queue.events if e["event_type"] == "policy_degrade"]
+    assert event["from_model"] == MAIN

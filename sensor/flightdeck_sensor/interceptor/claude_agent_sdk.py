@@ -11,10 +11,12 @@ SDK's message stream (ARCHITECTURE.md, Sensor > Claude Agent SDK):
   session whose id is the Claude Code session id the ``init`` message
   reports, under a ``claude_agent_sdk`` agent;
 * ``init`` -> ``session_start``; each assistant message (by message id)
-  -> ``post_call``; each ``tool_use`` block -> one ``tool_call`` (an
-  ``mcp_tool_call`` for an MCP tool) once its result is read; a refused
-  call -> a ``permission_denied`` signal; the end of the run (the
-  ``query()`` stream, or the client's disconnect) -> ``session_end``;
+  -> ``post_call``, its tokens settled at the turn's result, with one
+  more per model for the calls the stream does not show; each
+  ``tool_use`` block -> one ``tool_call`` (an ``mcp_tool_call`` for an
+  MCP tool) once its result is read; a refused call -> a
+  ``permission_denied`` signal; the end of the run (the ``query()``
+  stream, or the client's disconnect) -> ``session_end``;
 * ``PreToolUse`` and ``UserPromptSubmit`` callbacks, added after the
   caller's hooks, apply the run's directives (stop, warn, advisory
   degrade) and the MCP Protection Policy; ``PostToolUse`` and
@@ -49,6 +51,7 @@ from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.context import framework_label
 from flightdeck_sensor.core.session import _sensor_version
 from flightdeck_sensor.core.types import MCPServerFingerprint
+from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
 from flightdeck_sensor.interceptor.platform import (
     PLATFORM_ANTHROPIC,
     PLATFORM_INVALID_HOST,
@@ -124,9 +127,14 @@ _MAX_NAME_CHARS = 256
 _MAX_ERROR_CHARS = 1000
 _REDACTED = "<redacted>"
 _NO_ERROR_DETAIL = "tool failed (the Claude Agent SDK reported no error detail)"
-# A result's terminal_reason when the turn was interrupted, while its
-# tools ran or while the model was replying.
-_ABORTED_REASONS = frozenset({"aborted_tools", "aborted_streaming"})
+# The CLI's flags that continue an earlier session, which an application
+# can pass through the options' extra_args.
+_RESUME_FLAGS = frozenset({"resume", "continue", "r", "c", "from-pr"})
+# Fields of a message's usage that change the call's price.
+_PRICE_FIELDS = ("service_tier", "speed", "inference_geo")
+# provider_metadata.query_source of an event for calls the SDK's stream
+# did not show.
+_UNLISTED = "unlisted"
 # The tool that starts a sub-agent, by its current and its former name.
 _AGENT_TOOLS = frozenset({"Agent", "Task"})
 # What the SDK's transport sets CLAUDE_CODE_ENTRYPOINT to unless the
@@ -370,32 +378,31 @@ def _block_dict(block: Any) -> dict[str, Any]:
     return {"type": kind, **fields}
 
 
-def _usage_tokens(usage: Any) -> dict[str, Any]:
-    """Token fields of a post_call from an Anthropic ``usage`` mapping:
-    input counts the cache reads and writes, as the sensor's Anthropic
-    provider does."""
-    u = usage if isinstance(usage, dict) else {}
-
-    def count(key: str) -> int:
-        value = u.get(key)
-        return value if isinstance(value, int) and value >= 0 else 0
-
-    uncached = count("input_tokens")
-    cache_read = count("cache_read_input_tokens")
-    cache_creation = count("cache_creation_input_tokens")
-    output = count("output_tokens")
+def _token_fields(counts: usage.Counts, output: int, *, one_hour_stated: bool) -> dict[str, Any]:
+    """Token fields of a post_call: input counts the cache reads and
+    writes, as the sensor's Anthropic provider does."""
+    tokens_input = counts.uncached + counts.cache_read + counts.cache_write
     fields: dict[str, Any] = {
-        "tokens_input": uncached + cache_read + cache_creation,
+        "tokens_input": tokens_input,
         "tokens_output": output,
-        "tokens_total": uncached + cache_read + cache_creation + output,
-        "tokens_cache_read": cache_read,
-        "tokens_cache_creation": cache_creation,
+        "tokens_total": tokens_input + output,
+        "tokens_cache_read": counts.cache_read,
+        "tokens_cache_creation": counts.cache_write,
     }
-    split = u.get("cache_creation")
-    one_hour = split.get("ephemeral_1h_input_tokens") if isinstance(split, dict) else None
-    if isinstance(one_hour, int) and 0 <= one_hour <= cache_creation:
-        fields["tokens_cache_creation_1h"] = one_hour
+    if one_hour_stated:
+        fields["tokens_cache_creation_1h"] = counts.cache_write_1h
     return fields
+
+
+def _resumes(options: Any) -> bool:
+    """Whether the run continues an earlier session, whose totals its
+    results then include."""
+    extra = getattr(options, "extra_args", None) or {}
+    return bool(
+        getattr(options, "resume", None)
+        or getattr(options, "continue_conversation", False)
+        or any(str(flag).partition("=")[0] in _RESUME_FLAGS for flag in extra)
+    )
 
 
 def _truthy(value: str | None) -> bool:
@@ -457,6 +464,7 @@ class SdkRun:
         env: Mapping[str, str],
         mcp_servers: Any = None,
         entrypoint: str | None = None,
+        resumed: bool = False,
     ) -> None:
         self._session = session
         self._env = env
@@ -476,6 +484,7 @@ class SdkRun:
         self._lock = threading.Lock()
         self._stopped: str | None = None
         self._notices: list[str] = []
+        # The main loop's model.
         self._model: str | None = None
         self._last_request = time.monotonic()
         cfg = session.config
@@ -500,6 +509,12 @@ class SdkRun:
         )
         self._prompt: str | None = None
         self._tokens_used = 0
+        self._resumed = resumed
+        self._ledger = usage.UsageLedger(resumed=resumed)
+        # With partial messages: the message each chain is streaming, and
+        # the usage each message ended with.
+        self._streaming: dict[str | None, Any] = {}
+        self._final_usage: dict[Any, Any] = {}
         self._last_result: Any = None
         # The assistant message being collected in each chain: the run's
         # own (key None) and each sub-agent's (its parent_tool_use_id).
@@ -561,8 +576,18 @@ class SdkRun:
             self._assistant(message)
         elif kind == "UserMessage":
             self._tool_results(message)
-        elif kind == "ResultMessage":
+        elif kind == "StreamEvent":
+            self._partial(message)
+        elif kind == "ConversationResetMessage":
+            # Claude Code's running totals start again at zero.
             self._flush_all()
+            self._ledger.reset()
+        elif kind == "ResultMessage":
+            # The result of the turn that cleared the conversation names
+            # the next session, before its init message.
+            if getattr(message, "session_id", None) != self.session_id:
+                return
+            self._close_turn(message)
             self._settle_turn(message)
             self._last_result = message
 
@@ -620,7 +645,11 @@ class SdkRun:
             # one ends here. A callback of the new one can have run
             # before its init message was read.
             early = {k: t for k, t in self._tools.items() if t.session == session_id}
+            # A client that disconnected and connects again starts the CLI
+            # with the same options.
+            reconnected = self._ended
             self.end()
+            self._ledger.reset(resumed=self._resumed and reconnected)
             self._tools = early
             self._waiting.clear()
             self._sent_tools.clear()
@@ -723,19 +752,99 @@ class SdkRun:
             self._flush_chain(chain)
 
     def _flush_chain(self, chain: str | None) -> None:
+        """Report a chain's message with the best numbers there are now."""
+        taken = self._take(chain)
+        if taken is None:
+            return
+        pending, call = taken
+        try:
+            output = self._ledger.record(call, main_loop=chain is None)
+        except Exception:
+            _log.debug("claude_agent_sdk: counting a call failed", exc_info=True)
+            output = usage.Output(call.counts.output, usage.ESTIMATED)
+        self._send_call(chain, pending, call, output)
+
+    def _close_turn(self, result: Any) -> None:
+        """At a turn's result: report every message still collected, the
+        main loop's last, whose output the result settles, and then what
+        the result counts beyond the calls the stream showed."""
+        for chain in list(self._pending):
+            if chain is not None:
+                self._flush_chain(chain)
+        if self.session_id is None or self._ended:
+            return
+        taken = self._take(None)
+        call = taken[1] if taken else None
+        output: usage.Output | None = None
+        unlisted: list[usage.Unlisted] = []
+        try:
+            output, unlisted = self._ledger.close_turn(result, call)
+        except Exception:
+            _log.debug("claude_agent_sdk: settling a turn's tokens failed", exc_info=True)
+        self._streaming.clear()
+        self._final_usage.clear()
+        if taken is not None:
+            pending, call = taken
+            pending["stop_reason"] = pending["stop_reason"] or getattr(result, "stop_reason", None)
+            self._send_call(
+                None, pending, call, output or usage.Output(call.counts.output, usage.ESTIMATED)
+            )
+        for rest in unlisted:
+            self._post(
+                self._model_call(
+                    rest.model,
+                    _token_fields(
+                        rest.counts, rest.counts.output, one_hour_stated=rest.one_hour_stated
+                    ),
+                    query_source=_UNLISTED,
+                )
+            )
+
+    def _partial(self, message: Any) -> None:
+        """A partial message, which the application turned on: the one
+        place the stream states a message's own output."""
+        event = getattr(message, "event", None)
+        if not isinstance(event, dict):
+            return
+        chain = getattr(message, "parent_tool_use_id", None)
+        if event.get("type") == "message_start":
+            self._streaming[chain] = (event.get("message") or {}).get("id")
+        elif event.get("type") == "message_delta" and self._streaming.get(chain):
+            self._final_usage[self._streaming[chain]] = event.get("usage")
+
+    def _take(self, chain: str | None) -> tuple[dict[str, Any], usage.Call] | None:
+        """Take the message collected in ``chain`` to report it, with what
+        it says of its tokens; None when there is none, or it is Claude
+        Code's own."""
         pending = self._pending.pop(chain, None)
         if pending is None or self.session_id is None or self._ended:
-            return
+            return None
         if isinstance(pending["id"], str):
             self._reported[pending["id"]] = None
         if pending["model"] == _SYNTHETIC_MODEL:
-            return
-        tokens = _usage_tokens(pending["usage"])
+            return None
+        pending["blocks"] = [_block_dict(b) for b in pending["blocks"]]
+        counts, one_hour_stated = usage.usage_counts(pending["usage"])
+        call = usage.Call(
+            model=pending["model"] if isinstance(pending["model"], str) else None,
+            counts=counts,
+            one_hour_stated=one_hour_stated,
+            estimate=usage.estimate_output(pending["blocks"]),
+            exact=usage.exact_output(self._final_usage.pop(pending["id"], None)),
+        )
+        return pending, call
+
+    def _model_call(
+        self,
+        model: str | None,
+        tokens: dict[str, Any],
+        *,
+        at: datetime | None = None,
+        **metadata: str | None,
+    ) -> dict[str, Any]:
+        """A ``post_call`` with its tokens, counted into the session's."""
         self._tokens_used += tokens["tokens_total"]
-        model = pending["model"] if isinstance(pending["model"], str) else None
-        if model:
-            self._model = model
-        payload = self._payload("post_call", at=pending["at"])
+        payload = self._payload("post_call", at=at)
         payload.update(tokens)
         payload.update(
             {
@@ -744,12 +853,35 @@ class SdkRun:
                 "model_served": model,
                 "provider": "anthropic",
                 "billing_mode": self._billing_mode,
-                "provider_metadata": {"platform": self._platform},
+                "provider_metadata": {
+                    "platform": self._platform,
+                    **{k: v for k, v in metadata.items() if v is not None},
+                },
             }
         )
+        return payload
+
+    def _send_call(
+        self, chain: str | None, pending: dict[str, Any], stated: usage.Call, output: usage.Output
+    ) -> None:
+        model = stated.model
+        if model and chain is None:
+            self._model = model
+        payload = self._model_call(
+            model,
+            _token_fields(stated.counts, output.tokens, one_hour_stated=stated.one_hour_stated),
+            at=pending["at"],
+            output_tokens_source=output.source,
+        )
+        if output.reasoning is not None:
+            payload["tokens_reasoning"] = output.reasoning
+        for field in _PRICE_FIELDS:
+            value = (pending["usage"] or {}).get(field)
+            if isinstance(value, str) and value:
+                payload[field] = _cut_bytes(value)
         if isinstance(pending["stop_reason"], str):
             payload["stop_reason"] = pending["stop_reason"]
-        blocks = [_block_dict(b) for b in pending["blocks"]]
+        blocks = pending["blocks"]
         if self._session.config.capture_prompts:
             payload["has_content"] = True
             payload["content"] = {
@@ -830,7 +962,7 @@ class SdkRun:
         for denial in getattr(result, "permission_denials", None) or []:
             if isinstance(denial, dict):
                 self._refused(denial.get("tool_use_id"), denial.get("tool_name"))
-        aborted = getattr(result, "terminal_reason", None) in _ABORTED_REASONS
+        aborted = getattr(result, "terminal_reason", None) in usage.ABORTED_REASONS
         for tool_use_id in list(self._waiting):
             tool = self._tools.get(tool_use_id)
             if tool is not None and tool.at is not None:
@@ -1441,6 +1573,10 @@ def _observe(options: Any, transport: Any) -> tuple[SdkRun | None, Any]:
             env=run_env(observed),
             mcp_servers=getattr(observed, "mcp_servers", None),
             entrypoint=_entrypoint(observed) if transport is None else None,
+            # A custom transport holds options of its own, which may resume a
+            # session: taking its first totals for the run's own could
+            # count that session's past again.
+            resumed=transport is not None or _resumes(observed),
         )
         # The callbacks for a tool's result put its output on one line of
         # the CLI's output, which can end the run where the line cap

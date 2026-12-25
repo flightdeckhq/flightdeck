@@ -214,14 +214,22 @@ func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
 	// dialect (which reads sessions through the same store that runs the
 	// attachment check), the recorded GenAI frameworks to the staging
 	// store the assembler drains, anything else counted as rejected.
-	stagingStore := otlpstage.NewStore(a.db)
+	//
+	// With content off all three drop it: the receiver takes no
+	// declaration, the assembler publishes no content staged before the
+	// restart, and the store's content sweep deletes it at any age.
 	otlpContent := config.OTLPContentDeclared
 	var routerOpts []handlers.RouterOption
+	var storeOpts []otlpstage.Option
+	assemblerOpts := []assembler.Option{assembler.WithInterval(cfg.GenAIClaimInterval)}
 	if cfg.OTLPContentOff {
 		otlpContent = config.OTLPContentOff
 		routerOpts = append(routerOpts, handlers.WithContentOff())
+		storeOpts = append(storeOpts, otlpstage.WithContentBackstop(0))
+		assemblerOpts = append(assemblerOpts, assembler.WithContentOff())
 	}
 	slog.Info("otlp content capture", "setting", otlpContent)
+	stagingStore := otlpstage.NewStore(a.db, storeOpts...)
 	otlpDialect := handlers.NewOTLPRouter(handlers.NewClaudeCodeDialect(sessAttacher), stagingStore, routerOpts...)
 	a.durations = metrics.NewRequestDurations()
 	a.srv = server.New(cfg.ListenAddr, a.validator, publisher, dirStore, sessAttacher, otlpDialect,
@@ -232,7 +240,7 @@ func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
 	a.assembler = assembler.New(
 		stagingStore,
 		handlers.NewOTLPPublisher(publisher, sessAttacher),
-		assembler.WithInterval(cfg.GenAIClaimInterval),
+		assemblerOpts...,
 	)
 	return a, nil
 }

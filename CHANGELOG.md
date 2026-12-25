@@ -241,6 +241,12 @@ All notable changes to Flightdeck are documented here.
   too. The command now works in both kinds of shell, and a gate that
   cannot run lets the call through. A plugin hook also no longer counts as
   failed when Claude Code has stopped reading its output.
+- The Claude Code plugin stays silent when another coding agent runs it,
+  instead of recording that agent as Claude Code. Codex, GitHub Copilot
+  CLI, Grok Build, Factory Droid and Cursor can load a plugin made for
+  Claude Code; Grok Build does so as soon as Claude Code has it. Their runs
+  could appear as Claude Code sessions with no tokens. VS Code's deprecated
+  Local harness cannot be told apart and is still recorded.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

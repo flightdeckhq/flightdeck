@@ -25,7 +25,8 @@
 // Uses only Node.js built-in modules.
 //
 // Module layout. This file is the entry point every hook in
-// hooks/hooks.json runs; it reads stdin, parses the hook event and
+// hooks/hooks.json runs; it reads stdin, parses the hook event and,
+// unless another program than Claude Code runs it (claude_code/host.mjs),
 // hands it to the Claude Code dispatcher. The work lives in two layers:
 //   * core/ -- client-agnostic pieces any hook adapter shares:
 //     config.mjs (FLIGHTDECK_* knobs, value bounds, plugin version),
@@ -45,6 +46,7 @@ import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { dispatchHookEvent } from "./claude_code/dispatch.mjs";
+import { foreignHost } from "./claude_code/host.mjs";
 import { SESSION_END_WORKER_FLAG } from "./claude_code/session_end.mjs";
 import { GATE_FLAG } from "./claude_code/control.mjs";
 import { resolveConfig } from "./core/config.mjs";
@@ -132,14 +134,6 @@ export {
 // ---------------------------------------------------------------------
 
 async function main() {
-  // An enforcement gate runs before every tool call; the default-token
-  // warning is the regular hooks' to give, not repeated by each gate.
-  const gate = process.argv.includes(GATE_FLAG);
-  const cfg = resolveConfig(gate ? { ...process.env, FLIGHTDECK_QUIET: "1" } : process.env);
-  // The detached SessionEnd worker is this script re-invoked with the
-  // marker flag; it skips the hand-off below and does the network work.
-  const sessionEndWorker = process.argv.includes(SESSION_END_WORKER_FLAG);
-
   let input = "";
   // Decode stdin as one stream: decoding each pipe chunk on its own
   // splits a multi-byte character that straddles two chunks.
@@ -147,6 +141,9 @@ async function main() {
   for await (const chunk of process.stdin) {
     input += chunk;
   }
+  // Cursor has been reported to put a byte-order mark before the JSON on
+  // Windows; JSON.parse refuses one.
+  if (input.startsWith("\uFEFF")) input = input.slice(1);
 
   let hookEvent;
   try {
@@ -155,6 +152,24 @@ async function main() {
     process.stderr.write("flightdeck: failed to parse hook event from stdin\n");
     return;
   }
+
+  // Before the configuration is read, which can warn, and before the
+  // gate, which can send a heartbeat: under another program than Claude
+  // Code the plugin does nothing at all.
+  const host = foreignHost(hookEvent);
+  if (host) {
+    if (host.warning) process.stderr.write(`${host.warning}\n`);
+    if (host.reply) process.stdout.write(host.reply);
+    return;
+  }
+
+  // An enforcement gate runs before every tool call; the default-token
+  // warning is the regular hooks' to give, not repeated by each gate.
+  const gate = process.argv.includes(GATE_FLAG);
+  const cfg = resolveConfig(gate ? { ...process.env, FLIGHTDECK_QUIET: "1" } : process.env);
+  // The detached SessionEnd worker is this script re-invoked with the
+  // marker flag; it skips the hand-off below and does the network work.
+  const sessionEndWorker = process.argv.includes(SESSION_END_WORKER_FLAG);
 
   await dispatchHookEvent({
     cfg,

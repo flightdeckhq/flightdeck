@@ -880,6 +880,22 @@ describe("SubagentStop of a subagent that hands its report back", () => {
     );
   });
 
+  it("leaves the child open when Claude Code demands the hand-back the subagent left out", async () => {
+    const { conv, bodies, events, stop } = await startedSubagent();
+    const [text, handback] = [msgId(), msgId()];
+    // The record as 2.1.358 writes it: a meta record that names no origin.
+    const demand = userRecord(
+      "[handback-send-enforce] Your report has not been delivered. Call SubagentHandback({message: <your full report>}) now; the call ends your run.",
+    );
+    append(conv.sub, [assistantRecord(text), { ...demand, isMeta: true }]);
+    await stop(`turn ${text}`);
+    assert.deepEqual(events(), ["session_start"]);
+    append(conv.sub, handbackRecords(handback));
+    await stop();
+    assert.deepEqual(events(), ["session_start", postCallEventId(text), postCallEventId(handback), "session_end"]);
+    assert.equal(bodies().at(-1).outgoing_message.body, REPORT);
+  });
+
   it("ends the child when only a queued notification follows the hand-back", async () => {
     const { conv, events, stop } = await startedSubagent();
     const handback = msgId();

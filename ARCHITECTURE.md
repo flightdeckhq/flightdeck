@@ -4070,8 +4070,10 @@ Two hooks bracket every execution of a Claude Code subagent:
 Claude Code also fires a `SubagentStop` when a compaction has written its
 summary, for a subagent that never existed: its `agent_type` is empty, no
 `SubagentStart` came before it, and the transcript it names is never
-written. The plugin sends nothing for a stop with all three marks, since a
-child `session_end` for it would add a run nobody started to the fleet.
+written. The plugin sends nothing for a stop with all three marks. (The
+worker has no session to end for a child `session_end` of such a stop: it
+retries the event for three seconds, logs an orphan `session_end` and
+drops it.)
 
 The child session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck:subagent://<outer session id>/<agent_id>")`. The outer
@@ -4142,7 +4144,12 @@ seconds for it, so the resume's start follows that end. And a
 `SubagentStop` that finds a resume's prompt already after the final turn
 (the resume's `SubagentStart` may then have looked for the marker before
 this hook wrote it, and sent no start) leaves the child open: the two
-executions stay one, ended by the later `SubagentStop`.
+executions stay one, ended by the later `SubagentStop`. The same holds for
+a subagent that was meant to report through `SubagentHandback` and ended
+its turn with plain text: Claude Code runs `SubagentStop`, writes a meta
+record that opens with `[handback-send-enforce]` and lets it run on
+without a new `SubagentStart`, so the stop that finds that record after the
+final turn leaves the child open too.
 
 **Delivery.** `SubagentStop` sends the child's `session_end` only once
 the subagent's turns and the tool events it owes are sent, so the end

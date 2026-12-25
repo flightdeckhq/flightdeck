@@ -833,7 +833,8 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
   // session_start. The execution goes on in the same child, so it is not
   // ended: its own SubagentStop ends it later. Only checked once the final
   // turn is in the transcript, so a message that arrived during the run
-  // cannot pass for one that came after it.
+  // cannot pass for one that came after it. The same goes for one Claude
+  // Code sends back to work because it owes a hand-back.
   const resumedMeanwhile =
     finalTurn !== null &&
     subagentResumedAfterFinalTurn({
@@ -935,6 +936,20 @@ function promptText(record) {
   return text.trim() === "" || INTERRUPT_MARKER_RE.test(text.trim()) ? null : text;
 }
 
+// How the meta user record opens that Claude Code writes when a subagent
+// that must report through SubagentHandback ended its turn without it.
+const HANDBACK_DEMAND_RE = /^\[handback-send-enforce\]/;
+
+/**
+ * Whether ``record`` tells a subagent to hand its report back. Claude Code
+ * has run SubagentStop by then, and the subagent runs on in the same
+ * execution, with no SubagentStart, to another SubagentStop.
+ */
+function demandsHandback(record) {
+  const content = record.message?.content;
+  return record.type === "user" && record.isMeta === true && typeof content === "string" && HANDBACK_DEMAND_RE.test(content);
+}
+
 /** The records of a subagent transcript's tail after its last assistant record of its own; null when it has none. */
 function recordsAfterOwnTurns({ subagentTranscript, parentTranscript, role }) {
   if (!subagentTranscript) return null;
@@ -971,11 +986,12 @@ export function subagentResumeMessage({ subagentTranscript, parentTranscript, ro
 }
 
 /**
- * Whether the subagent was already resumed after its final turn: a prompt
+ * Whether the subagent runs on after its final turn: a prompt
  * follows its last turn of its own in the transcript (a SendMessage's
  * message or a task notification's wake, each a meta user record naming
- * its origin), or a queued command (a task notification delivered to the
- * running subagent). ``afterHandback``: the final turn is a hand-back,
+ * its origin), Claude Code's demand for a hand-back, or a queued command
+ * (a task notification delivered to the running subagent).
+ * ``afterHandback``: the final turn is a hand-back,
  * after which only a prompt counts, because a notification can arrive with
  * the hand-back's own result, and taking it for a resume would leave the
  * child open for good.
@@ -986,6 +1002,7 @@ export function subagentResumedAfterFinalTurn({ subagentTranscript, parentTransc
   return after.some(
     (record) =>
       promptText(record) !== null ||
+      demandsHandback(record) ||
       (!afterHandback && record.type === "attachment" && record.attachment?.type === "queued_command"),
   );
 }

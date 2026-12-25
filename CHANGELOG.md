@@ -294,10 +294,10 @@ All notable changes to Flightdeck are documented here.
   could appear as Claude Code sessions with no tokens. VS Code's deprecated
   Local harness cannot be told apart and is still recorded.
 - A Claude Code sub-agent that hands its report back and is resumed at once
-  stays open, instead of being shown as ended while it runs on. A Claude
-  Code call shows the model that was asked for when a fallback model
-  answered. And a compaction no longer adds a sub-agent run that never
-  existed to the session.
+  stays open, instead of being shown as ended while it runs on. One that
+  Claude Code tells to hand its report back after it had stopped stays open
+  too, so its last call counts toward its tokens. And a Claude Code call
+  shows the model that was asked for when a fallback model answered.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

@@ -9023,14 +9023,15 @@ sub-agents, policy events, errors and signals, and what they cost. No route
 serves it. The server works the turns out on every read, from stored events
 and today's prices; nothing about them is stored.
 
-**Reading.** One read-only transaction (as in Bulk events) runs up to five
+**Reading.** One read-only transaction (as in Bulk events) runs up to six
 statements: the run's row; its newest 20,000 events, each call with its own
-cost; its 5,000 newest sub-agent runs with their `session_start` events;
-every run below those, with the time of its last event; and, for the
+cost; its 5,000 newest sub-agent runs; those runs' `session_start` events;
+every run below them, with the time of its last event; and, for the
 sub-agents active while the chosen turns ran, their spend per run,
-`turn_id`, model and billing mode. The last statement takes the run ids as
-an array. Joined to the recursive walk that finds them, Postgres cannot tell
-how few runs the walk returns and reads the whole events table.
+`turn_id`, model and billing mode. The statements that read sub-agents'
+events take the run ids as an array. Joined to the query that finds the
+runs, Postgres misjudges how few events they have and reads the whole events
+table.
 `session_start`, `session_end`, `mcp_server_attached`,
 `mcp_server_name_changed` and the sensor's own `pre_call` (the one with
 `estimated_via`, which the call after it repeats) are not read as rows.
@@ -9091,6 +9092,8 @@ and a sub-agent's spend in turns that were not read is not shown.
 
 **Figures.** `totals` of the run and of a turn are the run's own calls (over
 the events read); `sub_agent_totals` is the sum of the turn's sub-agent rows.
+A turn ends with its last event or its sub-agents' last one, whichever is
+later.
 `cost_usd` of a call is null when it is not metered or has no price, and
 tokens, `billing_mode` and `cost_usd` are null on a row that is not a call. The three
 coverage keys (see Cost estimation) cover the run's own calls and the

@@ -663,6 +663,22 @@ func TestTurns_ActiveChildren(t *testing.T) {
 	}
 }
 
+// The newest turn is still going: a sub-agent of an older turn may have been
+// woken for it after its last event so far.
+func TestTurns_ActiveChildrenOfTheNewestTurn(t *testing.T) {
+	late := child("late", start("s", 5000, "A", ""))
+	tree := arrangeTurns("run", []*turnEvent{
+		ev("a", "post_call", 100, inTurn("A")), ev("b", "post_call", 1100, inTurn("B")),
+	}, []*turnChild{late}, false)
+	p, err := tree.page("", "turn:B", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tree.activeChildren(p); len(got) != 1 {
+		t.Errorf("active = %v, want the late sub-agent", got)
+	}
+}
+
 func TestTurns_Coverage(t *testing.T) {
 	unpriced := func(model, billing string) evOpt {
 		return func(e *turnEvent) {

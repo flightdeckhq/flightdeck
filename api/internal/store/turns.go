@@ -306,25 +306,29 @@ func (s *Store) turnEventsSQL() string {
 		LIMIT $2`
 }
 
-// turnChildrenSQL reads the runs a run started ($1, the newest $2), one
-// row per session_start, or one without a start when none is stored. The
-// CASE keeps the event type out of the index choice: SQLite without planner
-// statistics would otherwise read every session_start of the database for
-// each run, where the run's own events are a handful.
+// turnChildrenSQL reads the runs a run started ($1), the newest $2.
 func (s *Store) turnChildrenSQL() string {
 	return `
-		SELECT CAST(c.session_id AS TEXT), c.agent_name, c.agent_role, c.state, c.started_at, c.ended_at,
-		       CAST(e.id AS TEXT), e.occurred_at,
+		SELECT CAST(session_id AS TEXT), agent_name, agent_role, state, started_at, ended_at
+		FROM sessions
+		WHERE parent_session_id = $1 AND session_id <> $1
+		ORDER BY started_at DESC, session_id DESC
+		LIMIT $2`
+}
+
+// turnStartsSQL reads the session_start events of the runs in the array $1.
+// It is a statement of its own, with the ids as an argument, for the reason
+// turnSpendSQL is: joined to the runs, Postgres reads every event once a
+// few hundred are asked for. The CASE keeps the event type out of the index
+// choice: SQLite without planner statistics would otherwise read every
+// session_start of the database.
+func (s *Store) turnStartsSQL() string {
+	return `
+		SELECT CAST(e.session_id AS TEXT), CAST(e.id AS TEXT), e.occurred_at,
 		       ` + s.d.JSONText("e.payload", "turn_id") + `, ` + s.d.JSONText("e.payload", "originating_event_id") + `
-		FROM (
-			SELECT session_id, agent_name, agent_role, state, started_at, ended_at
-			FROM sessions
-			WHERE parent_session_id = $1 AND session_id <> $1
-			ORDER BY started_at DESC, session_id DESC
-			LIMIT $2
-		) c
-		LEFT JOIN events e ON e.session_id = c.session_id
-			AND CASE WHEN e.event_type = 'session_start' THEN 1 ELSE 0 END = 1`
+		FROM events e
+		WHERE ` + s.d.InUUIDArray("e.session_id", "$1") + `
+		  AND CASE WHEN e.event_type = 'session_start' THEN 1 ELSE 0 END = 1`
 }
 
 // turnDescendantsSQL walks from the runs in the array $1 to every run below
@@ -333,16 +337,17 @@ func (s *Store) turnChildrenSQL() string {
 // one of its own descendants.
 func (s *Store) turnDescendantsSQL() string {
 	return `
-		WITH RECURSIVE below(root, id) AS (
-			SELECT s.session_id, s.session_id FROM sessions s WHERE ` + s.d.InUUIDArray("s.session_id", "$1") + `
+		WITH RECURSIVE below(root, id, parent) AS (
+			SELECT s.session_id, s.session_id, s.parent_session_id
+			FROM sessions s WHERE ` + s.d.InUUIDArray("s.session_id", "$1") + `
 			UNION
-			SELECT b.root, s.session_id
+			SELECT b.root, s.session_id, s.parent_session_id
 			FROM below b JOIN sessions s ON s.parent_session_id = b.id
 			WHERE s.session_id <> $2
 		)
-		SELECT CAST(b.root AS TEXT), CAST(b.id AS TEXT), CAST(s.parent_session_id AS TEXT),
+		SELECT CAST(b.root AS TEXT), CAST(b.id AS TEXT), CAST(b.parent AS TEXT),
 		       (SELECT MAX(e.occurred_at) FROM events e WHERE e.session_id = b.id)
-		FROM below b JOIN sessions s ON s.session_id = b.id`
+		FROM below b`
 }
 
 // turnSpendSQL sums what the runs in the array $1 did, per run, turn id,
@@ -470,37 +475,36 @@ func (s *Store) turnChildren(ctx context.Context, tx *sql.Tx, runID string) ([]*
 	var children []*turnChild
 	var ids []string
 	err := queryEach(ctx, tx, s.turnChildrenSQL(), []any{runID, turnsMaxChildren}, func(rows *sql.Rows) error {
-		var (
-			c       turnChild
-			endedAt storage.Time
-			eventID *string
-			at      storage.Time
-			start   turnStart
-		)
-		if err := rows.Scan(&c.id, &c.agentName, &c.agentRole, &c.state, &c.startedAt, &endedAt,
-			&eventID, &at, &start.turnID, &start.originatingID); err != nil {
+		var c turnChild
+		var endedAt storage.Time
+		if err := rows.Scan(&c.id, &c.agentName, &c.agentRole, &c.state, &c.startedAt, &endedAt); err != nil {
 			return err
 		}
-		known := byID[c.id]
-		if known == nil {
-			known = &c
-			known.startedAt = known.startedAt.UTC()
-			if endedAt.Valid {
-				t := endedAt.Time.UTC()
-				known.endedAt = &t
-			}
-			byID[c.id] = known
-			children = append(children, known)
-			ids = append(ids, c.id)
+		c.startedAt = c.startedAt.UTC()
+		if endedAt.Valid {
+			t := endedAt.Time.UTC()
+			c.endedAt = &t
 		}
-		if eventID != nil {
-			start.id, start.at = *eventID, at.Time.UTC()
-			known.starts = append(known.starts, start)
-		}
+		byID[c.id] = &c
+		children = append(children, &c)
+		ids = append(ids, c.id)
 		return nil
 	})
 	if err != nil || len(ids) == 0 {
 		return children, err
+	}
+	err = queryEach(ctx, tx, s.turnStartsSQL(), []any{s.d.ArrayArg(ids)}, func(rows *sql.Rows) error {
+		var id string
+		var start turnStart
+		if err := rows.Scan(&id, &start.id, &start.at, &start.turnID, &start.originatingID); err != nil {
+			return err
+		}
+		start.at = start.at.UTC()
+		byID[id].starts = append(byID[id].starts, start)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	err = queryEach(ctx, tx, s.turnDescendantsSQL(), []any{s.d.ArrayArg(ids), runID}, func(rows *sql.Rows) error {
 		var root, id string

@@ -443,7 +443,8 @@ func TestGetSessionTurns_PlansOnSQLite(t *testing.T) {
 		want string
 	}{
 		"events":      {s.turnEventsSQL(), []any{id, 10}, "SEARCH e USING INDEX events_session_idx"},
-		"children":    {s.turnChildrenSQL(), []any{id, 10}, "SEARCH e USING INDEX events_session_idx"},
+		"children":    {s.turnChildrenSQL(), []any{id, 10}, "SEARCH sessions USING INDEX sessions_parent_session_id_idx"},
+		"starts":      {s.turnStartsSQL(), []any{ids}, "SEARCH e USING INDEX events_session_idx"},
 		"descendants": {s.turnDescendantsSQL(), []any{ids, id}, "events_session_idx"},
 		"spend":       {s.turnSpendSQL(), []any{ids}, "SEARCH e USING INDEX events_session_idx"},
 	} {

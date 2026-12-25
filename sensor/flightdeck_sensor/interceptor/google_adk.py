@@ -864,6 +864,7 @@ def patch_google_adk(*, quiet: bool = False) -> None:
 def unpatch_google_adk() -> None:
     """Restore ``Runner``. Idempotent. A runner built while patched keeps
     the sensor's plugin, which does nothing once its runs are unwatched."""
+    global _double_count_checked
     runner = _runner_class()
     if runner is None or not runner.__dict__.get(_PATCHED_SENTINEL, False):
         return
@@ -874,3 +875,4 @@ def unpatch_google_adk() -> None:
             setattr(runner, name, original)
             delattr(runner, attr)
     delattr(runner, _PATCHED_SENTINEL)
+    _double_count_checked = False

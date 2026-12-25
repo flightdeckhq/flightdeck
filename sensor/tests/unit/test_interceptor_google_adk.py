@@ -916,17 +916,30 @@ def test_a_live_run_that_times_out_ends_the_open_child_in_error(adk: ADK, patche
 
 
 @pytest.fixture
-def exports_to(adk: ADK, monkeypatch: pytest.MonkeyPatch) -> Any:
+def exports_to(adk: ADK, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Give the process a tracer provider that sends its spans, ADK's among
-    them, to OTLP exporters with these endpoints."""
+    them, to OTLP exporters with these endpoints, in batches as ADK's own
+    setup does unless ``batched`` is false."""
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+    from opentelemetry.sdk.trace.export import (
+        BatchSpanProcessor,
+        SimpleSpanProcessor,
+        SpanExporter,
+        SpanExportResult,
+    )
 
     monkeypatch.setattr(wrap, "_double_count_checked", False)
+    providers: list[Any] = []
 
-    def _set(*endpoints: Any, module: str = "opentelemetry.exporter.otlp.proto.http") -> None:
-        provider = TracerProvider()
+    def _set(
+        *endpoints: Any,
+        module: str = "opentelemetry.exporter.otlp.proto.http",
+        batched: bool = True,
+    ) -> None:
+        provider = TracerProvider(shutdown_on_exit=False)
+        providers.append(provider)
+        processor = BatchSpanProcessor if batched else SimpleSpanProcessor
         for endpoint in endpoints:
             cls = type(
                 "OTLPSpanExporter",
@@ -935,10 +948,14 @@ def exports_to(adk: ADK, monkeypatch: pytest.MonkeyPatch) -> Any:
             )
             exporter = cls()
             exporter._endpoint = endpoint
-            provider.add_span_processor(SimpleSpanProcessor(exporter))
+            provider.add_span_processor(processor(exporter))
         monkeypatch.setattr(trace, "get_tracer_provider", lambda: provider)
 
-    return _set
+    try:
+        yield _set
+    finally:
+        for provider in providers:
+            provider.shutdown()
 
 
 def _double_count_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -969,6 +986,27 @@ def test_a_run_adk_also_exports_to_this_server_warns_once(
     (warning,) = _double_count_warnings(caplog)
     assert "issues/279" in warning
     assert (endpoints[-1] or "an endpoint the sensor cannot read") in warning
+
+
+def test_an_exporter_that_sends_each_span_at_once_is_seen(
+    adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    exports_to("http://localhost:4000/ingest/v1/traces", batched=False)
+    with caplog.at_level(logging.WARNING):
+        _run(adk, adk.agent("root_agent", "one"))
+    assert len(_double_count_warnings(caplog)) == 1
+
+
+def test_a_wrap_installed_again_warns_again(
+    adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    exports_to("http://localhost:4000/ingest/v1/traces")
+    with caplog.at_level(logging.WARNING):
+        _run(adk, adk.agent("root_agent", "one"))
+        wrap.unpatch_google_adk()
+        wrap.patch_google_adk(quiet=True)
+        _run(adk, adk.agent("root_agent", "two"))
+    assert len(_double_count_warnings(caplog)) == 2
 
 
 @pytest.mark.parametrize("case", ["another host", "no exporter", "another exporter"])

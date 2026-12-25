@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -62,8 +63,13 @@ REJECTED_FIELD = {
 _METRIC_DATA_FIELDS = {5, 7, 9, 10, 11}
 _METRIC_DATA_JSON = ("gauge", "sum", "histogram", "exponentialHistogram", "summary")
 
-# The receiver's request cap as sent, which the edge proxy must admit.
+# The receiver's cap on an uncompressed body, which the edge proxy must
+# admit, and on a gzip body as sent.
+_PLAIN_CAP = 16 << 20
 _COMPRESSED_CAP = 4 << 20
+# What one image makes of a coding agent's export: the whole conversation
+# in one attribute of a log record, which Flightdeck does not read.
+_LARGE_ATTRIBUTE_BYTES = 5 << 20
 
 
 def _requests(*, logs: bool) -> list[tuple[str, dict[str, Any]]]:
@@ -213,7 +219,7 @@ def _count_json(path: str, doc: dict[str, Any]) -> int:
 
 def _post(
     path: str,
-    body: bytes,
+    body: bytes | Iterator[bytes],
     content_type: str,
     *,
     encoding: str | None = None,
@@ -346,14 +352,54 @@ def test_refusals_carry_a_status_in_the_request_encoding() -> None:
 
 
 def test_edge_proxy_admits_the_request_cap() -> None:
-    """A body between nginx's 1m default and the receiver's 4 MiB cap
+    """A body between nginx's 1m default and the receiver's 16 MiB cap
     reaches ingestion; a body over the cap is refused with 413."""
-    padded = b"{}" + b" " * (_COMPRESSED_CAP - 2)
+    padded = b"{}" + b" " * (_PLAIN_CAP - 2)
     status, _headers, body = _post("/v1/logs", padded, JSON)
     assert status == 200, body
 
     status, _headers, _body = _post("/v1/logs", padded + b" " * (1 << 20), JSON)
     assert status == 413
+
+    # Random bytes, so that the body is over the cap as sent.
+    status, _headers, _body = _post(
+        "/v1/logs",
+        gzip.compress(os.urandom(_COMPRESSED_CAP), compresslevel=0),
+        JSON,
+        encoding="gzip",
+    )
+    assert status == 413
+
+
+@pytest.mark.parametrize("chunked", [False, True], ids=["with-length", "chunked"])
+def test_large_uncompressed_export_is_stored(chunked: bool, flavor: str) -> None:
+    """A recorded log export grown past 4 MiB by one attribute, as a
+    coding agent that puts the conversation in every model call sends it,
+    is answered and stored as the recording itself is."""
+    raw = (FIXTURES / "bash-json-prompts" / "008-logs.json").read_bytes()
+    doc = json.loads(_replayable(JSON, raw, flavor))
+    record = doc["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
+    record["attributes"].append(
+        {
+            "key": "request_text",
+            "value": {"stringValue": "x" * _LARGE_ATTRIBUTE_BYTES},
+        }
+    )
+    body = json.dumps(doc).encode()
+    assert _COMPRESSED_CAP < len(body) < _PLAIN_CAP
+
+    status, _headers, resp = _post("/v1/logs", iter([body]) if chunked else body, JSON)
+    assert status == 200, resp
+    unmapped = _unmapped(JSON, raw)
+    assert _partial_success("/v1/logs", JSON, resp)[0] == unmapped
+    # One event per mapped record, and the session's start.
+    stored = len(record_attributes(JSON, raw)) - unmapped + 1
+    wait_until(
+        lambda: _stored_events(flavor) == stored,
+        timeout=SETTLE_DEADLINE_SECS,
+        interval=SETTLE_POLL_SECS,
+        msg=f"{stored} stored events of {flavor}",
+    )
 
 
 def test_wide_body_refused_before_decoding() -> None:

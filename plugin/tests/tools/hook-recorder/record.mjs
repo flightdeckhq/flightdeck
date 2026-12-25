@@ -3,10 +3,10 @@
 // JSON line to $FD_HOOK_RECORD. Prints nothing, so it never changes what
 // the session does. See record-scenarios.mjs.
 //
-// Only the variables below are kept, and any other plugin-root variable: a
-// second one would make the plugin take Claude Code for another program
-// (host.mjs). Anything else Claude Code exports to a hook (credentials
-// among them) never reaches a fixture.
+// Only the variables contract.mjs names are kept, and any other plugin-root
+// variable: a second one would make the plugin take Claude Code for another
+// program (host.mjs). Anything else Claude Code exports to a hook
+// (credentials among them) never reaches a fixture.
 //
 // For the hooks watchedTranscript names it also starts watch.mjs, which notes what
 // Claude Code writes to the transcript after the hook started.
@@ -15,23 +15,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isRecordedEnv } from "./contract.mjs";
 import { completeLines, watchedTranscript } from "./transcript-lines.mjs";
-
-const RECORDED_ENV = [
-  "CLAUDECODE",
-  "CLAUDE_CODE_ENTRYPOINT",
-  "CLAUDE_CODE_SESSION_ATTENDED",
-  "CLAUDE_CODE_CHILD_SESSION",
-  "CLAUDE_CODE_SESSION_ID",
-  "CLAUDE_CODE_EXECPATH",
-  "CLAUDE_CODE_REMOTE",
-  "CLAUDE_CODE_REMOTE_SESSION_ID",
-  "CLAUDE_PLUGIN_ROOT",
-  "CLAUDE_PLUGIN_DATA",
-  "CLAUDE_PROJECT_DIR",
-  "CLAUDE_ENV_FILE",
-];
-const PLUGIN_ROOT_NAME = /^(?:.+_)?PLUGIN_ROOT$/i;
 
 const out = process.env.FD_HOOK_RECORD;
 if (out) {
@@ -42,9 +27,7 @@ if (out) {
     input = null;
   }
   const env = {};
-  for (const key of [...RECORDED_ENV, ...Object.keys(process.env).filter((name) => PLUGIN_ROOT_NAME.test(name))]) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  }
+  for (const key of Object.keys(process.env).filter(isRecordedEnv)) env[key] = process.env[key];
   // When this process started: the earliest moment a hook can act.
   const startedAt = performance.timeOrigin;
   const transcript = watchedTranscript(input);

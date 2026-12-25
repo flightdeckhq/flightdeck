@@ -370,6 +370,7 @@ flightdeck/
 │           ├── test_stop_reason_errors.py
 │           ├── test_streaming_usage.py
 │           ├── test_token_cost_fields.py
+│           ├── test_subagent_calls.py
 │           ├── test_tool_capture_destination.py
 │           └── test_transport.py
 │
@@ -2472,7 +2473,9 @@ off: the sensor's own session, or, when the wrap passes
 session, with `parent_session_id` set to the sensor's session (or to
 the `parent_session_id` the wrap gave the child, for a grandchild). A
 child identity given in part is a wrap bug: the signal is dropped with a
-warning rather than sent on the wrong session. The event is posted
+warning rather than sent on the wrong session. On a child that carries
+its calls (see below) the signal goes through the event queue, in order
+with them. Otherwise it is posted
 synchronously, as the child `session_start` and `session_end` are, so
 it reaches ingestion before the child's `session_end`, after which the
 worker would drop it as a straggler on a closed session. The post is
@@ -2480,7 +2483,7 @@ one attempt with a 2-second timeout, because a hand-off happens mid-run
 and the transport's own 10-second timeout and retries would hold the
 agent between two turns; a failed post then follows the
 unavailability policy (`halt` raises `DirectiveError`, `continue` drops
-the signal). A directive in the response is applied on the sensor's own
+the signal). A directive in that response is applied on the sensor's own
 session and discarded on a child's, as the child `session_start` and
 `session_end` discard theirs. Nothing is sent once the session has
 ended or is shutting down (`end()`, a SIGTERM / SIGINT shutdown, or a
@@ -2498,30 +2501,73 @@ the guarded agent's session, child identity and `parent_session_id`
 given as for a hand-off, and is posted, bounded and skipped after the
 end exactly as a hand-off is.
 
-**Which session a sub-agent's calls land on.** A wrap's child
-sessions carry the run's structure: their `session_start`, their
-`session_end` and the hand-off signals. The model calls, `tool_call`,
-`llm_error`, MCP and `policy_*` events made during a child's turn stay
-on the sensor's own session, for the CrewAI, LangGraph, LlamaIndex,
-OpenAI Agents SDK and Google ADK wraps alike, so that session's row counts every token of the run.
-Enforcement is therefore per session: the sensor's session's token
-policy, and a Stop on that session, act on every agent of the run (the
-next model call raises `DirectiveError`). A child session posts only its
-start, end and framework signals (hand-off, guardrail) synchronously and drops a directive returned for
-it, so a directive addressed to a child is not acted on. Attributing
-each agent's calls to its child, with a Stop on a child halting that
-child only, is planned for every wrap together
-([#185](https://github.com/flightdeckhq/flightdeck/issues/185)).
+**Which session a sub-agent's calls land on.** A wrap may run a child's
+work inside the child's scope (`Session.enter_subagent_scope`, a context
+variable, so it follows the child's asyncio tasks and the threads started
+with a copied context, and nothing else). A scope opened with
+`new_subagent_scope(carries_calls=True)` carries the child's calls: every
+event of a model, tool or MCP call made in it, and the policy events
+about it, goes on the child, with the child's own running total in
+`tokens_used_session` and its latest `post_call` in
+`originating_event_id`. `mcp_server_attached` and
+`mcp_server_name_changed` stay on the sensor's session, because a
+connection belongs to the process and is announced once; the child's
+`session_start` context lists the servers attached so far.
 
-A wrap may also enter a child's scope around the child's work
-(`Session.enter_subagent_scope`, a context variable, so it follows the
-child's asyncio tasks and threads started with a copied context and
-nothing else). The scope changes no event: it records the call ids of
-the tool calls a model response made during the child's work, so a wrap
-that also sees the tool run can tell whether it is already reported. The
-LlamaIndex, LangGraph and Google ADK wraps use it; the LangGraph and
-Google ADK wraps also read it to nest a child opened inside another
-child's work.
+No framework wrap asks for that: the CrewAI, LangGraph, LlamaIndex,
+OpenAI Agents SDK and Google ADK children carry the run's structure
+(their start, their end, the hand-off and guardrail signals), and the
+calls made during a child's turn stay on the sensor's own session, so
+that session's row counts every token of the run and a Stop on it stops
+every agent of the run. The LlamaIndex, LangGraph and Google ADK wraps
+enter a scope all the same: it records the call ids of the tool calls a
+model response made during the child's work, so a wrap that also sees the
+tool run can tell whether it is already reported, and a child opened in
+it nests under it.
+
+The rules for a scope that carries calls:
+
+- **The session is fixed when the call is made.** Everything that reports
+  a call later than it was made (a stream guard, a raw response the
+  caller has yet to parse, a stream manager, an MCP call in flight) keeps
+  the scope the call was made in and reports inside it
+  (`Session.pinned_scope`), so a stream another task reads, or the
+  session's end settles, is still reported on the child that opened it.
+- **Nothing is queued on a child after its end.** The worker adds no
+  tokens to a closed session, so an event of a child that has ended goes
+  on the nearest ancestor still open that carries calls, else the
+  sensor's session, with its tokens. `Session.send` queues every event of
+  the session and its children under the session's lock, and a child is
+  marked ended and its `session_end` queued under that same lock, so a
+  thread that was building the child's last event cannot slip it in
+  behind the end. The child's signals and its end use the queue; its start
+  is posted before its work begins. The end first settles the streams that
+  were dropped unread.
+- **A call in a thread that did not inherit the context** goes on the
+  sensor's session: still metered, still stopped with it.
+- **A framework that names the running agent from a task of its own**
+  gets a `SubagentScopeCell`: the wrap enters the cell before the run
+  starts, every task of the run inherits it, and changing its `current`
+  moves them all. A call keeps the scope that was current when it was
+  made.
+- **A Stop covers the session it names and everything running inside it.**
+  The next model call there raises `DirectiveError`; the process, the
+  parent and the siblings go on. A thread that outlives a stopped child is
+  refused as well. The stopped child's `session_end` has
+  `close_reason=directive_shutdown`.
+- **A child's event names its ancestors** in `directive_session_ids`, so a
+  Stop on the sensor's session arrives while only its children make
+  calls. The sensor applies a directive to the session the response names.
+- **The run's token budget is checked against the tokens of the whole
+  process**, before and after each call, whichever session the call is on.
+
+The sensor lets a scope carry calls only when the last response to an
+event listed the `child_directives` feature (see Ingestion API > Response
+envelope); it is read when the scope is made and holds for the child's
+life. Without it, a run whose calls are all on children would never fetch
+a Stop on its root, so the calls stay on the sensor's session. A child
+that carries no calls says `supports_directives=false` in its context:
+its start's response is discarded, and a Stop on it would do nothing.
 
 #### LangGraph graphs
 
@@ -3177,6 +3223,9 @@ verifies fingerprint match, runs the handler with a 5-second timeout via
 `_run_handler_with_timeout`, and enqueues a `directive_result` event with
 `directive_status` (`"success"` or `"error"`), `result`, and `error`.
 Never raises — always fails open.
+For a directive addressed to a child session the handler runs once, its
+context names the child and the child's tokens and model, and the result
+goes on the child.
 
 `_run_handler_with_timeout(handler, ctx, params)` uses SIGALRM on Unix when
 running on the main thread. On Windows OR on any non-main thread the SIGALRM
@@ -3194,7 +3243,11 @@ Acknowledgement events: in `_apply_directive`, before acting on
 action-specific result dict (e.g. `from_model` / `to_model` for degrade,
 `reason` for shutdown). For shutdown variants the sensor calls
 `EventQueue.flush` synchronously before raising the shutdown flag so the
-acknowledgement is not lost when the process exits. The synchronous flush
+acknowledgement is not lost when the process exits. A directive addressed
+to a child is acknowledged on the child, with no flush: the process goes
+on. For a stop the refusal is in force before the acknowledgement is
+queued, and a child that has already ended acknowledges nothing, since
+the event would then land on its parent. The synchronous flush
 is safe because `_apply_directive` runs on the dedicated directive handler
 thread, not the drain thread; `Queue.join` on the event queue makes
 progress without self-deadlock.
@@ -3211,17 +3264,23 @@ before shutdown.
 
 ### Token race / forced degrade
 
-`Session.record_usage` returns the post-increment `_tokens_used` total
-atomically (return type is `int`). The increment AND the read happen inside
+`Session.record_usage` adds a call's tokens to the total of the session
+it is recorded on (the child whose scope the call was made in, or the
+sensor's session) and to the total of the process, and returns both,
+with that child, as `UsageTotals(session, process, child)`. The
+increments AND the reads happen inside
 the same `with self._lock:` critical section so a concurrent caller cannot
 read the value after another thread's increment has bled into it.
+`Session.tokens_used` and `get_status()` are the process total.
 
 `_post_call` order of operations: (1) `record_usage` returns the
-post-increment total atomically, (2) `record_model`, (3)
-`_build_payload(..., tokens_used_session=session_total,...)` with the
-captured value passed explicitly. This guarantees `tokens_used_session`
-reports the correct total under both single-threaded and concurrent use
-.
+post-increment totals atomically, (2) `record_model`, (3)
+`_build_payload(..., child=totals.child,
+tokens_used_session=totals.session, ...)` with the captured values passed
+explicitly. This guarantees `tokens_used_session`
+reports the correct total of the session the event goes on under both
+single-threaded and concurrent use. The check after the call
+(`policy_decision_post`) uses `totals.process`: the budget is the run's.
 
 `PolicyCache._forced_degrade` is a boolean flag that arms a forced DEGRADE
 decision in `check`. Set by `set_degrade_model(model)` when the sensor
@@ -3235,6 +3294,13 @@ source="server")` regardless of token thresholds. Required because the
 worker's policy evaluator may issue a DEGRADE directive based on its own
 cumulative count without populating the sensor's local `degrade_at_pct`
 cache (preflight policy fetch can fail silently).
+
+A DEGRADE addressed to a child is kept on the child's scope and swaps the
+model of that child's calls and of the children running inside it only.
+`check` takes it as `child_degrade` and the order is: a forced degrade of
+the run (the child's model wins over the run's), the run's block, the
+child's degrade, the run's own degrade threshold, warn. The
+`PolicyResult` names the model to use in `degrade_to`.
 
 On a DEGRADE decision `_pre_call` sends the call to `degrade_to`: it
 swaps `model` and drops the request parameters the provider names as
@@ -3270,7 +3336,8 @@ control plane envelopes. All use `model_validate` and fail open on
   `block_at_pct`, `unavailable_policy`.
 - `DirectiveResponseSchema`: validates the `directive` object inside an
   ingestion response envelope. Fields: `action`, `reason`, `grace_period_ms`,
-  `degrade_to`, `payload`.
+  `degrade_to`, `payload`, `session_id` (the session the directive is
+  addressed to).
 - `SyncResponseSchema`: validates `POST /v1/directives/sync` response.
   Fields: `unknown_fingerprints: list[str]`.
 
@@ -5123,8 +5190,10 @@ session ids besides the event's own whose pending directive this client
 will act on. A client that runs sub-agents in one process sends a
 sub-agent's ancestors, so a directive for the run reaches it on whichever
 session's event it sends next; a client whose chain is deeper sends the
-root and the nearest 15. The sensor and the Claude Code plugin do not send
-it. Only ingestion's directive lookup reads the field (see Response
+root and the nearest 15. The sensor sends it on every event of a child
+that carries its calls, except the child's start and end (see Sub-agent
+framework coverage); the Claude Code plugin does not send it, since each
+of its hooks reads the directives of the sessions it runs under. Only ingestion's directive lookup reads the field (see Response
 envelope). It is a field of the worker's event structure so that a case
 variant of its name is refused like any other, and the worker stores it
 nowhere.
@@ -5438,7 +5507,8 @@ session's event took a Stop.
 An event that names only a `parent_session_id` never receives its parent's
 directive. A directive is delivered once, and a client that does not ask
 for its ancestors' directives may discard the response to a sub-agent's
-event, as the sensor does for a child's start and end; handing it the
+event, as the sensor does for the start of every child and for all the
+posts of a child that carries no calls; handing it the
 parent's Stop there would lose the Stop.
 
 `features` lists what this server does that a client must not assume of
@@ -12537,7 +12607,7 @@ Required fields on every policy event:
   `init(mcp_block_on_uncertainty=True)` makes when no MCP policy could
   be fetched, or `"server"` when a warn / degrade directive arrives for
   a policy the sensor never fetched (one created after the session
-  started).
+  started, or one scoped to a child session).
 - `scope` — `"org"` / `"flavor:<v>"` / `"session:<v>"` /
   `"global"` / `"local_failsafe"` / `"fail_open"` / `"server"` (the
   same unfetched-policy case as `policy_id="server"`).
@@ -12614,7 +12684,9 @@ can still add its tokens; `ON CONFLICT (id, occurred_at) DO NOTHING`
 then keeps the second row out.
 
 `Session._current_call_event_id` tracks the most-recent
-`post_call` emission's id. Every "downstream of an LLM call"
+`post_call` emission's id; a child that carries its calls has its own
+(`SubagentScope.call_event_id`), so its events never chain to another
+session's call. Every "downstream of an LLM call"
 event type stamps `payload.originating_event_id`:
 
 - `tool_call`, `llm_error`
@@ -12656,6 +12728,14 @@ Two emission paths:
 Payload fields: `source`, `threshold_pct`, `tokens_used`,
 `token_limit`. The local path uses the local threshold (`local_warn_at`
 × 100); the server path uses `policy.warn_at_pct`.
+
+A `warn` or `degrade` directive may carry the policy it comes from in its
+`payload`: `policy_id`, `policy_scope`, `token_limit` and
+`threshold_pct`. The event then reports those. Without them it reports
+the policy fetched at `init`, or, for a directive addressed to a child,
+which that policy does not govern, `policy_id` and `scope` `"server"` with
+a null limit and percentage. On a child, `tokens_used` is the child's own
+total. `policy_degrade` follows the same rule.
 
 ### `policy_degrade`
 
@@ -13231,9 +13311,9 @@ string, a list of content blocks, or null (see Database >
 
 | Action | Source | Sensor behaviour |
 |---|---|---|
-| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
+| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. Addressed to a child session, it stops that child and the children running inside it only, with no flush. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
-| `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to`; subsequent `check` returns `DEGRADE` |
+| `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to` (on a child session, that child's calls only); subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
 | `policy_update` | No issuer today (the sensor keeps the handler) | Calls `PolicyCache.update(policy_dict)`; clears `_forced_degrade` |
 | `custom` | Operator (with registered fingerprint) | Validates payload via `DirectivePayloadSchema`, looks up handler, runs with timeout, emits `directive_result` |
@@ -13265,13 +13345,20 @@ operation — directives are delivered exactly once. The response names the
 session a directive is for, and an event can ask for the directives of
 other sessions as well as its own (see Ingestion API > Response envelope).
 
+The sensor applies a directive to the session it names, or to the
+session of the event that fetched it when the response names none: its
+own session, a child of it that is still referenced, or an Agent SDK run
+it reports. One for any other session is dropped with a debug line; it
+never reaches the sensor's own session through a child's event.
+
 ### Sensor acknowledgement
 
 Before acting on `SHUTDOWN`, `SHUTDOWN_FLAVOR`, or `DEGRADE`, the sensor
 emits a `directive_result` event with `directive_status="acknowledged"`.
 For shutdown variants the sensor calls `EventQueue.flush` synchronously
 before raising the shutdown flag so the acknowledgement is not lost when
-the process exits. Custom handlers emit `directive_result` with
+the process exits. A child session acknowledges its own directives, with
+no flush. Custom handlers emit `directive_result` with
 `directive_status` of `success` or `error` after handler return.
 
 ### Observer-session class
@@ -13281,7 +13368,9 @@ is `true`, or, when its `session_start` omitted the field, when its
 `client_type`'s registry default is `true` (see Client type registry).
 The Claude Code plugin sets `context.supports_directives` explicitly:
 `true` when its enforcement is on (see Plugin > Enforcement), `false`
-otherwise; the sensor omits it and takes its type's `true` default. A row with neither
+otherwise. The sensor omits it and takes its type's `true` default,
+except on the `session_start` of a child that carries no calls, where it
+sends `false` (see Sub-agent framework coverage). A row with neither
 the flag nor a `client_type` (the column is nullable on `sessions`) is
 treated as observer-only when its flavor or framework marks it as a
 Claude Code session, so an old plugin row never regains a Stop button.

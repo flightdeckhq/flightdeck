@@ -1681,6 +1681,56 @@ wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
 
+## D-M13a -- A tool's outcome in an Agent SDK run comes from the stream, its time and that it ran from hook callbacks
+
+**Date:** 2026-12-25
+**Decision:** extends D221 and D222. The result and whether it is an error
+are read from the message stream; `PostToolUse` and `PostToolUseFailure`
+callbacks give the time and confirm a failure; MCP calls are sent as
+`mcp_tool_call`. A call is a refusal, with a `permission_denied` signal
+and no `error`, only on positive evidence. `max_buffer_size` is raised
+when unset, and the callbacks are left out when the application set it or
+passed a custom transport.
+**Why:** the stream has a result for every call, refused ones included;
+only the callbacks say how long it ran. A tool's output on the callback's
+line can pass the SDK's line limit, which ends the application's run.
+**Rejected alternative:** callbacks alone (they miss refused and rejected
+calls); the stream alone (a time measured there includes permission
+prompts, and a failure looks like a refusal); overriding a limit the
+application set, or registering the callbacks on a transport whose limit
+cannot be raised; reading a missing failure callback as a refusal (a late
+one would hide a failure); counting refusals as errors.
+
+## D-M13b -- An Agent SDK run's tokens are settled against its results, and calls the stream hides are one unlisted call per model
+
+**Date:** 2026-12-25
+**Decision:** extends D221. A call's output is estimated and marked
+(`provider_metadata.output_tokens_source`), the turn's last call takes what
+the result leaves, capped by its model's total, and what `model_usage`
+states beyond that is one `post_call` per model with `query_source=unlisted`.
+**Why:** an assistant message's output count is a placeholder, and
+sub-agents' text replies, compaction and titles never reach the stream, so
+runs, their cost and token budgets were undercounted.
+**Rejected alternative:** turning on partial messages (100 unread ones stop
+the SDK from answering hooks); reading the transcript (not in step with the
+stream, or absent); Claude Code's own telemetry (takes over the
+application's settings); holding calls until the result (no live view);
+remembering totals between runs (counts another worker's spend twice).
+
+## D-M13c -- An Agent SDK turn's reported cost is kept on `turn_ended` and never enters the estimated cost
+
+**Date:** 2026-12-25
+**Decision:** extends D219. An Agent SDK turn's result is a `turn_ended` signal. On
+a metered run it carries the turn's share of `total_cost_usd` as
+`cost_reported` with `cost_source=agent`. No `post_call` of such a run
+carries a reported cost, and a subscription or local run sends none.
+**Why:** the figure is per turn and is Claude Code's own list-price
+estimate, not a bill. Exact running totals at each turn make it useful to
+compare with Flightdeck's estimate, which adds up across agents.
+**Rejected alternative:** splitting it over the turn's calls (invents
+per-call figures); using it as the cost of single-call turns only (one run
+priced from two tables); showing it on a subscription (nothing is billed at
+it).
 ## D-M30.1 -- A connector may write files of its own, edit the agent's settings, and compare a version when nothing else tells
 
 **Date:** 2026-12-25

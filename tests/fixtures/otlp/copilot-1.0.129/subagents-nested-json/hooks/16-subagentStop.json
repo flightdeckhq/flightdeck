@@ -1,0 +1,14 @@
+{
+ "sessionId": "abb4c559-61b4-45ec-8f1f-f98aee754934",
+ "timestamp": 1798209973985,
+ "cwd": "/home/user/project",
+ "transcriptPath": "/home/user/.copilot/session-state/65a95b8c-e2a4-4d72-b6ff-1b8d0bc1e8c7/events.jsonl",
+ "agentId": "17c351ab-2f81-43fb-a950-d6549a845795",
+ "agentType": "explore",
+ "agentName": "explore",
+ "response": "bravo line",
+ "stopReason": "end_turn",
+ "stop_hook_active": false,
+ "traceparent": "00-a87a85d08b246d19d63c74eb67a079a7-cd6b1f856f02f231-01",
+ "parentAgentId": "27ac1f08-ed26-412f-aa9d-1cd09bec6493"
+}

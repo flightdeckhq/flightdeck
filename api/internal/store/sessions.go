@@ -374,6 +374,11 @@ type SessionListItem struct {
 	// agent drawer Runs tab can render its "attached" pill from the
 	// listing without a per-row detail fetch.
 	AttachmentCount int `json:"attachment_count"`
+	// Attachments holds the times the run was re-attached, oldest
+	// first, always an array: the newest MaxListedAttachments of them,
+	// while AttachmentCount counts all. One query fills it for the
+	// whole page (attachmentsBySession).
+	Attachments []time.Time `json:"attachments"`
 }
 
 // SessionsResponse is the paginated response for GET /v1/sessions.
@@ -965,6 +970,18 @@ func (s *Store) GetSessions(ctx context.Context, params SessionsParams) (*Sessio
 			}
 			sessions = append(sessions, parents...)
 		}
+	}
+
+	ids := make([]string, len(sessions))
+	for i := range sessions {
+		ids[i] = sessions[i].SessionID
+	}
+	attachments, err := s.attachmentsBySession(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range sessions {
+		sessions[i].Attachments = listedAttachments(attachments, sessions[i].SessionID)
 	}
 
 	if err := tx.Commit(); err != nil {

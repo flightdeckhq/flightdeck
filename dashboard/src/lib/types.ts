@@ -404,6 +404,12 @@ export interface EventPayloadFields {
     };
   };
   close_reason?: CloseReason;
+  /**
+   * session_end, Claude Code plugin only: Claude Code's own exit reason
+   * as sent (``clear``, ``logout``, ...), or ``interrupted`` on a
+   * sub-agent's run that someone cut off.
+   */
+  end_reason?: string;
   policy_actions_summary?: PolicyActionsSummary;
   last_event_id?: string;
   policy_decision_at_attach?: PolicyDecisionBlock;
@@ -913,10 +919,10 @@ export interface DirectiveRequest {
 
 /** POST /v1/directives body for a custom directive. Targets one
  *  session (``session_id``; a ``flavor`` beside it only narrows the
- *  fingerprint check), every live session of a ``flavor``, or the live
- *  runs of an agent that run custom handlers under a flavor that
- *  registered the directive (``agent_id``, which a ``flavor`` narrows
- *  to that flavor's runs). */
+ *  fingerprint check), every live session of a ``flavor`` that is not a
+ *  sub-agent, or the live runs of an agent that run custom handlers
+ *  under a flavor that registered the directive (``agent_id``, which a
+ *  ``flavor`` narrows to that flavor's runs). */
 export interface CustomDirectiveRequest {
   action: "custom";
   directive_name: string;

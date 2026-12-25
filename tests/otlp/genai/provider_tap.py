@@ -4,8 +4,8 @@ capture run, so a recording can be compared with the provider's own usage.
 ``install()`` wraps the async and sync transports of httpx and httpx2 (the
 provider SDKs use one or the other) for this process. For each response
 from a model provider it keeps the route, the HTTP status, the ``usage``
-object the provider returned (from the JSON body or, for a stream, merged
-from its server-sent events) and, for an error, the error's type and
+object the provider returned (Google's ``usageMetadata``; from the JSON
+body or, for a stream, merged from its server-sent events) and, for an error, the error's type and
 code. Nothing else of the response is kept: no message, no content, no
 request or account id. The OTLP exporters send with urllib3, so their
 requests are not touched.
@@ -20,7 +20,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-PROVIDER_HOSTS = {"api.anthropic.com", "api.openai.com"}
+PROVIDER_HOSTS = {
+    "api.anthropic.com",
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+}
 
 _CALLS: list[dict[str, Any]] = []
 
@@ -56,6 +60,8 @@ def _summary(status: int, path: str, body: bytes) -> dict[str, Any]:
         if not isinstance(doc, dict):
             continue
         _merge_usage(usage, doc.get("usage"))
+        # Google repeats the running total on each part of a stream.
+        _merge_usage(usage, doc.get("usageMetadata"))
         # Anthropic streams start with the message and its usage.
         _merge_usage(usage, (doc.get("message") or {}).get("usage"))
         # The Responses API reports usage on the completed response.

@@ -6,9 +6,9 @@ Two trees: ``tests/fixtures/otlp`` (what exports OpenTelemetry) and
 ``<agent>-<version>/<scenario>/manifest.json`` with its files beside it.
 
 Shared by the recorders (tests/otlp/recorder.py, used by
-record_claude_code.py, record_codex.py, record_gemini_cli.py and
-record_genai.py), which refuse to write a scenario that fails them, and by
-tests/integration/test_otlp_fixtures.py.
+record_claude_code.py, record_codex.py, record_gemini_cli.py,
+record_genai.py and tests/agents/record_copilot.py), which refuse to write a
+scenario that fails them, and by tests/integration/test_otlp_fixtures.py.
 Dependency-free: protobuf files are read with a minimal wire-format
 walker, so the checks run where opentelemetry-proto is not installed.
 """
@@ -68,8 +68,8 @@ DROPPED_EVENTS = {"claude_code.managed_settings_resolved", "claude_code.plugin_l
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # Credentials and account ids, by their published shapes: an Anthropic or
 # OpenAI API key (sk-...), a Google API key of either form, an OpenAI
-# organization or project id, an AWS access key id, a Google OAuth access token, a GitHub
-# token, a Flightdeck token.
+# organization or project id, an AWS access key id, a Google OAuth access
+# token, a GitHub token, a Flightdeck token.
 CREDENTIAL = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{20,}"
     r"|AIza[0-9A-Za-z_-]{30,}"
@@ -103,6 +103,9 @@ AGENTS = {"claude-code", "codex", "opencode", "gemini-cli", "copilot", "cursor"}
 SOURCES: dict[str, tuple[str, ...]] = {
     # This repository's recorder ran the real program.
     "recorded": (),
+    # A copy of recorded requests changed by hand, for what no recording
+    # shows.
+    "edited recording": ("edited_from", "edits"),
     "third-party capture": ("project", "licence"),
     "written from source": ("written_from",),
 }
@@ -367,7 +370,10 @@ def command_line_problems(scenario: Path) -> list[str]:
     """Every ``process.command_args`` that is not one of the manifest's
     commands. An agent that sends its command line sends whatever was typed
     there, a prompt included, whether it logs prompts or not. The manifest
-    states what a recording typed, so anything else is somebody's own."""
+    states what a recording typed, so anything else is somebody's own.
+
+    Only JSON requests are read. A protobuf request is passed over, not
+    found clean: no recording has a command line in one so far."""
     manifest = json.loads((scenario / "manifest.json").read_text())
     typed = [c[1:] for c in manifest.get("commands") or [] if isinstance(c, list)]
     out = []

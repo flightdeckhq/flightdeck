@@ -34,6 +34,25 @@ All notable changes to Flightdeck are documented here.
 
 ### Added
 
+- `flightdeck connect claude-code --enforce` turns on stops and token
+  budgets, the plugin's **Enforcement** option, and `--no-enforce` turns
+  them off, with no trip through `/plugin`. `--no-capture` and
+  `--billing-mode` are refused for Claude Code, whose plugin has no option
+  for them; the message names the variable to set instead.
+- An OpenTelemetry exporter that can set request headers but no resource
+  attributes can declare them in `X-Flightdeck-Attributes`:
+  `flightdeck.capture_prompts`, `flightdeck.flavor`,
+  `flightdeck.billing_mode`, `flightdeck.user` and `host.name`, in the
+  syntax of `OTEL_RESOURCE_ATTRIBUTES`. The header wins over the resource,
+  except that `flightdeck.capture_prompts=false` on either side keeps
+  content out. `flightdeck.user`, new as a resource attribute too, names
+  the user of the agent instead of the one the telemetry carries.
+- The OpenTelemetry receiver accepts an uncompressed request body of up
+  to 16 MiB instead of 4, for exporters that can neither compress nor
+  split an export. A gzip body stays at 4 MiB as sent and 16 MiB
+  inflated. A proxy of your own in front of Flightdeck must let 16 MiB
+  through on `/ingest/`; the Helm chart's `values.prod.yaml` and the
+  split compose file do.
 - `flightdeck backup` copies the SQLite database while Flightdeck runs,
   with nothing else installed (no `sqlite3`, on Windows too), to
   `~/.flightdeck/backups/` or the file you name, checks the copy and
@@ -83,6 +102,11 @@ All notable changes to Flightdeck are documented here.
 - `--database-url-file` (`FLIGHTDECK_DATABASE_URL_FILE`) reads the
   database URL from a file at every start, so a Postgres password stays
   off the command line; the service takes its database this way.
+- The run rows of `GET /v1/fleet` (`recent_sessions`) and
+  `GET /v1/sessions` carry `attachments`, the times the run was
+  re-attached, oldest first: always an array, the newest 100.
+  `attachment_count` still counts all of them, and
+  `GET /v1/sessions/{id}` still returns all of them.
 - The agent drawer's **Open in swimlane** reads `Open in swimlane ·
   3 runs`, in the accent of the Fleet row's runs chip, when the agent
   has two or more runs at once in the window the swimlane opens on, so
@@ -218,6 +242,9 @@ All notable changes to Flightdeck are documented here.
   failed check counts, up from 60: the first start after an upgrade
   copies a SQLite database before it migrates it, which a large one on a
   slow disk does not finish in a minute.
+- `flightdeck connect` with no agent named lists the agents that are not
+  on this machine on one last line, `Not found here: …`, instead of a
+  block each. An agent that is there is listed as before.
 - **Claude Code sessions show interrupted turns and who stopped them,
   shell commands run by skills, and directories added.** An interrupt is
   a `turn_ended` signal with `outcome=interrupted`; the cut-off call is
@@ -229,15 +256,46 @@ All notable changes to Flightdeck are documented here.
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
   2.1.332.
+- **Claude Code over OpenTelemetry says more about each call.** A reply
+  that was interrupted or whose stream broke is marked `ABORTED` instead
+  of completed, with its tokens and cost (Claude Code reports these since
+  2.1.349); a call has its speed and its reasoning effort; an API error
+  Claude Code gave up on in the conversation is `terminal`; and the
+  requests it makes to check a key, a quota or a model when it starts are
+  not counted as calls. Totals can step up when you update Claude Code to
+  2.1.349 or later: it then also reports stopped and retried replies and
+  background requests, which were billed before and never reported.
+  2.1.332. In the dashboard they are lines of the run's Timeline, of the
+  Live feed and of the Events page, such as `turn interrupted · by user`,
+  `skill command · /pr-summary · Bash` and `directory added ·
+  /work/other-repo`.
 
 ### Changed
 
+- **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
+  `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
+  `orchestration`, `python_version` and `process_name`, the most common
+  values first. The keys that differ for every run (`pid`, `git_commit`,
+  `claude_code_session_id`) made the answer grow with every run ever
+  recorded; they, `frameworks` and every other context key are gone from
+  it. The dashboard showed none of them there, `GET /v1/sessions` still
+  returns each run's whole `context`, and Analytics counts sessions by
+  framework.
+- The Fleet page and the Events page's filter counts load faster on a
+  long history: the counts of a filtered window come from one read of its
+  events instead of twenty.
+- Analytics charts over a long window load faster, with the same numbers.
+  An estimated-cost chart finds the price of a model once instead of once
+  per call: over 90 days of a history of 1,000,000 events it took 3.1 s
+  on SQLite and 2.6 s on Postgres and now takes 1.4 s and 0.8 s. The
+  other daily charts take about a third less on SQLite.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
-  (the Directives page's "All … runs") reaches the flavor's live sessions
+  (a send to the whole flavor from the Directives page) reaches the flavor's live sessions
   that are not sub-agents, which run in their parent's process, and
   answers 404 when there are none. Name a sub-agent's `session_id` to
-  reach it. Stopping a flavor still stops its sub-agents.
+  reach it. The Directives page says so where it offers the target, and
+  names how many runs a send reached. Stopping a flavor still stops its sub-agents.
 - **The response to an event says which session a directive is for**, in
   `directive.session_id`, and an event may ask for the directives of up to
   16 other sessions in `directive_session_ids`, so a client that runs
@@ -263,7 +321,7 @@ All notable changes to Flightdeck are documented here.
 - The dashboard stays fast on a large SQLite database. SQLite now keeps
   statistics for its query planner, and without them a page read the
   wrong index: on a year of 1,000,000 events the Fleet took 30 s (the
-  API's timeout) and now takes 1.4 s, the run listing (`/v1/sessions`)
+  API's timeout) and now takes 0.7 s, the run listing (`/v1/sessions`)
   3.6 s and now a few milliseconds, and a deep page of it went from the
   30 s timeout to 73 ms. The statistics are gathered when Flightdeck
   starts, after its migrations: a moment when they are current, and
@@ -273,7 +331,7 @@ All notable changes to Flightdeck are documented here.
   then reports in a `Statistics` line). While Flightdeck runs they are
   refreshed hourly, in steps that never hold up writes for more than
   750 ms. The Events page's sidebar counts over 7 days went from 3.3 s
-  to 0.7 s on SQLite, and the Fleet's recent runs no longer compute
+  to 0.1 s on SQLite, and the Fleet's recent runs no longer compute
   their columns for every run of an agent.
 - A release started on a database that a newer release has migrated
   now says so, with the two schema versions and what to do (install
@@ -308,6 +366,13 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **Claude Desktop's Code tab, and Claude Code under a service name of
+  your own, are accepted over OpenTelemetry.** Flightdeck knew Claude Code
+  by `service.name=claude-code` and rejected every session with another
+  name, which Claude Desktop sends since 2.1.332 and Anthropic's Agent SDK
+  guide recommends. It now goes by the instrumentation scope. A name you
+  set with `OTEL_SERVICE_NAME` is the flavor unless `flightdeck.flavor` is
+  set.
 - **A run with capture off stores no tool input from permission
   prompts.** With `FLIGHTDECK_CAPTURE_PROMPTS=false` the Claude Code
   plugin still sent the command, file path or search text of a tool call
@@ -916,7 +981,9 @@ All notable changes to Flightdeck are documented here.
   before it, as does any other tool event sent late. A sub-agent cut off by
   an interrupt, or stopped with `TaskStop`, stayed active until it went
   stale, because Claude Code reports no stop for it; the plugin now ends
-  its session, with `end_reason` `interrupted`.
+  its session, with `end_reason` `interrupted`, and the dashboard shows
+  it: `closed · interrupted` in the run drawer and in its parent's
+  Sub-agents tab, `run ended · interrupted` in the Timeline.
 
 ## v0.11.0 — 2026-11-15
 

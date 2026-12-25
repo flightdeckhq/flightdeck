@@ -56,7 +56,7 @@ test.describe("T126 — session signals: compaction and model switch", () => {
     );
   });
 
-  test("notifications, denials, commands, tasks, directory, settings changes and MCP input name what happened in the feed line", async ({ page }) => {
+  test("notifications, denials, commands, tasks, directory, settings changes, MCP input, interrupts and skill commands name what happened in the feed line", async ({ page }) => {
     const resp = await page.request.get(
       `${API_URL}/v1/sessions/${RECENT_CLOSED_SESSION_ID}`,
       { headers: { Authorization: "Bearer tok_dev" } },
@@ -73,6 +73,9 @@ test.describe("T126 — session signals: compaction and model switch", () => {
       ["config_changed", "settings changed · project settings"],
       ["teammate_idle", "teammate idle · e2e-reviewer"],
       ["elicitation_responded", "MCP input declined · e2e-asker"],
+      ["turn_ended", "turn interrupted · by user · permission denied"],
+      ["skill_command_requested", "skill command · /pr-summary · Bash"],
+      ["directory_added", "directory added · /work/e2e-other"],
     ];
     for (const [name, line] of cases) {
       const event = signals.find((e) => e.payload?.signal === name);

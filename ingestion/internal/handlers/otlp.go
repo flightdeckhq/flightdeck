@@ -14,6 +14,7 @@ import (
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	colmetrics "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
 	coltrace "go.opentelemetry.io/proto/slim/otlp/collector/trace/v1"
+	resourcepb "go.opentelemetry.io/proto/slim/otlp/resource/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -96,13 +97,21 @@ const (
 type otlpSignal struct {
 	name       string
 	newRequest func() proto.Message
-	mapRequest func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping
-	response   func(m OTLPMapping) proto.Message
+	// foldResources replaces each resource of the request by what fold
+	// makes of it (nil for one the exporter left out).
+	foldResources func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource)
+	mapRequest    func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping
+	response      func(m OTLPMapping) proto.Message
 }
 
 var otlpLogsSignal = otlpSignal{
 	name:       "logs",
 	newRequest: func() proto.Message { return &collogs.ExportLogsServiceRequest{} },
+	foldResources: func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource) {
+		for _, rl := range req.(*collogs.ExportLogsServiceRequest).GetResourceLogs() {
+			rl.Resource = fold(rl.GetResource())
+		}
+	},
 	mapRequest: func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping {
 		return d.MapLogs(ctx, req.(*collogs.ExportLogsServiceRequest))
 	},
@@ -121,6 +130,11 @@ var otlpLogsSignal = otlpSignal{
 var otlpTracesSignal = otlpSignal{
 	name:       "traces",
 	newRequest: func() proto.Message { return &coltrace.ExportTraceServiceRequest{} },
+	foldResources: func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource) {
+		for _, rs := range req.(*coltrace.ExportTraceServiceRequest).GetResourceSpans() {
+			rs.Resource = fold(rs.GetResource())
+		}
+	},
 	mapRequest: func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping {
 		return d.MapTraces(ctx, req.(*coltrace.ExportTraceServiceRequest))
 	},
@@ -139,6 +153,11 @@ var otlpTracesSignal = otlpSignal{
 var otlpMetricsSignal = otlpSignal{
 	name:       "metrics",
 	newRequest: func() proto.Message { return &colmetrics.ExportMetricsServiceRequest{} },
+	foldResources: func(req proto.Message, fold func(*resourcepb.Resource) *resourcepb.Resource) {
+		for _, rm := range req.(*colmetrics.ExportMetricsServiceRequest).GetResourceMetrics() {
+			rm.Resource = fold(rm.GetResource())
+		}
+	},
 	mapRequest: func(ctx context.Context, d OTLPDialect, req proto.Message) OTLPMapping {
 		return d.MapMetrics(ctx, req.(*colmetrics.ExportMetricsServiceRequest))
 	},
@@ -185,7 +204,8 @@ type OTLPStatus struct {
 
 // OTLPExportLogsResponse documents the JSON form of the OTLP
 // ExportLogsServiceResponse. partialSuccess is absent when every record
-// was used and no declared content was withheld.
+// was used, no declared content was withheld and no attributes header was
+// ignored.
 type OTLPExportLogsResponse struct {
 	PartialSuccess *OTLPLogsPartialSuccess `json:"partialSuccess,omitempty"`
 }
@@ -199,7 +219,8 @@ type OTLPLogsPartialSuccess struct {
 
 // OTLPExportTraceResponse documents the JSON form of the OTLP
 // ExportTraceServiceResponse. partialSuccess is absent when every span
-// was used and no declared content was withheld.
+// was used, no declared content was withheld and no attributes header was
+// ignored.
 type OTLPExportTraceResponse struct {
 	PartialSuccess *OTLPTracePartialSuccess `json:"partialSuccess,omitempty"`
 }
@@ -212,8 +233,8 @@ type OTLPTracePartialSuccess struct {
 }
 
 // OTLPExportMetricsResponse documents the JSON form of the OTLP
-// ExportMetricsServiceResponse. partialSuccess is absent when every
-// data point was used.
+// ExportMetricsServiceResponse. partialSuccess is absent when the request
+// held no data point and no attributes header was ignored.
 type OTLPExportMetricsResponse struct {
 	PartialSuccess *OTLPMetricsPartialSuccess `json:"partialSuccess,omitempty"`
 }
@@ -228,23 +249,24 @@ type OTLPMetricsPartialSuccess struct {
 // OTLPLogsHandler handles POST /v1/logs.
 //
 // @Summary      Export OTLP logs
-// @Description  OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).
+// @Description  OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). An uncompressed body may be 16 MiB; a gzip body may be 4 MiB as sent and inflate to 16 MiB. Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Bodies over 4 MiB are read two at a time, and inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when neither comes free within 2 seconds).
 // @Tags         otlp
 // @Accept       json,application/x-protobuf
 // @Produce      json,application/x-protobuf
 // @Param        Authorization     header    string  true   "Bearer token"
 // @Param        Content-Encoding  header    string  false  "gzip, identity or none (absent) for an uncompressed body"
+// @Param        X-Flightdeck-Attributes  header  string  false  "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why"
 // @Param        request           body      OTLPExportLogsRequest  true   "OTLP ExportLogsServiceRequest"
 // @Success      200  {object}  OTLPExportLogsResponse
 // @Failure      400  {object}  OTLPStatus  "body does not decode"
 // @Failure      401  {object}  OTLPStatus  "missing or invalid bearer token"
-// @Failure      413  {object}  OTLPStatus  "body over 4 MiB, over 16 MiB decompressed, past the decode memory limit, or mapping to more events than the token's minute budget"
+// @Failure      413  {object}  OTLPStatus  "gzip body over 4 MiB as sent or 16 MiB decompressed, uncompressed body over 16 MiB, request past the decode memory limit, or mapping to more events than the token's minute budget"
 // @Failure      415  {object}  OTLPStatus  "media type or content encoding not supported"
 // @Failure      429  {object}  OTLPStatus  "token's minute budget spent, or too little of it left for the request's events; see Retry-After"
 // @Failure      500  {object}  OTLPStatus  "token validation failed"
 // @Header       429  {integer}  Retry-After  "seconds until the token's minute budget has room"
-// @Failure      503  {object}  OTLPStatus  "no decode slot free, a session read failed or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry"
-// @Header       503  {integer}  Retry-After  "seconds to wait when no decode slot was free, a session read failed or staging failed"
+// @Failure      503  {object}  OTLPStatus  "no decode slot or place for a large body free, a session read failed or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry"
+// @Header       503  {integer}  Retry-After  "seconds to wait when no decode slot or place for a large body was free, a session read failed or staging failed"
 // @Router       /v1/logs [post]
 func OTLPLogsHandler(validator TokenValidator, publisher EventPublisher, attacher SessionAttacher, dialect OTLPDialect, limiter *RateLimiter) http.HandlerFunc {
 	return otlpHandler(otlpLogsSignal, validator, publisher, attacher, dialect, limiter)
@@ -253,23 +275,24 @@ func OTLPLogsHandler(validator TokenValidator, publisher EventPublisher, attache
 // OTLPTracesHandler handles POST /v1/traces.
 //
 // @Summary      Export OTLP traces
-// @Description  OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).
+// @Description  OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). An uncompressed body may be 16 MiB; a gzip body may be 4 MiB as sent and inflate to 16 MiB. Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Bodies over 4 MiB are read two at a time, and inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when neither comes free within 2 seconds).
 // @Tags         otlp
 // @Accept       json,application/x-protobuf
 // @Produce      json,application/x-protobuf
 // @Param        Authorization     header    string  true   "Bearer token"
 // @Param        Content-Encoding  header    string  false  "gzip, identity or none (absent) for an uncompressed body"
+// @Param        X-Flightdeck-Attributes  header  string  false  "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why"
 // @Param        request           body      OTLPExportTraceRequest  true   "OTLP ExportTraceServiceRequest"
 // @Success      200  {object}  OTLPExportTraceResponse
 // @Failure      400  {object}  OTLPStatus  "body does not decode"
 // @Failure      401  {object}  OTLPStatus  "missing or invalid bearer token"
-// @Failure      413  {object}  OTLPStatus  "body over 4 MiB, over 16 MiB decompressed, past the decode memory limit, or mapping to more events than the token's minute budget"
+// @Failure      413  {object}  OTLPStatus  "gzip body over 4 MiB as sent or 16 MiB decompressed, uncompressed body over 16 MiB, request past the decode memory limit, or mapping to more events than the token's minute budget"
 // @Failure      415  {object}  OTLPStatus  "media type or content encoding not supported"
 // @Failure      429  {object}  OTLPStatus  "token's minute budget spent, or too little of it left for the request's events; see Retry-After"
 // @Failure      500  {object}  OTLPStatus  "token validation failed"
 // @Header       429  {integer}  Retry-After  "seconds until the token's minute budget has room"
-// @Failure      503  {object}  OTLPStatus  "no decode slot free or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry"
-// @Header       503  {integer}  Retry-After  "seconds to wait when no decode slot was free or staging failed"
+// @Failure      503  {object}  OTLPStatus  "no decode slot or place for a large body free, or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry"
+// @Header       503  {integer}  Retry-After  "seconds to wait when no decode slot or place for a large body was free or staging failed"
 // @Router       /v1/traces [post]
 func OTLPTracesHandler(validator TokenValidator, publisher EventPublisher, attacher SessionAttacher, dialect OTLPDialect, limiter *RateLimiter) http.HandlerFunc {
 	return otlpHandler(otlpTracesSignal, validator, publisher, attacher, dialect, limiter)
@@ -278,23 +301,24 @@ func OTLPTracesHandler(validator TokenValidator, publisher EventPublisher, attac
 // OTLPMetricsHandler handles POST /v1/metrics.
 //
 // @Summary      Export OTLP metrics
-// @Description  OTLP/HTTP metrics receiver. Accepts an ExportMetricsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportMetricsServiceResponse in the request's encoding whenever the body decodes; Flightdeck maps no metrics into events, because they repeat what the usage spans and logs report, so partialSuccess counts every data point as rejected, with a message naming why, and nothing is published or charged. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).
+// @Description  OTLP/HTTP metrics receiver. Accepts an ExportMetricsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). An uncompressed body may be 16 MiB; a gzip body may be 4 MiB as sent and inflate to 16 MiB. Answers 200 with an ExportMetricsServiceResponse in the request's encoding whenever the body decodes; Flightdeck maps no metrics into events, because they repeat what the usage spans and logs report, so partialSuccess counts every data point as rejected, with a message naming why, and nothing is published or charged. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent. Bodies over 4 MiB are read two at a time, and inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when neither comes free within 2 seconds).
 // @Tags         otlp
 // @Accept       json,application/x-protobuf
 // @Produce      json,application/x-protobuf
 // @Param        Authorization     header    string  true   "Bearer token"
 // @Param        Content-Encoding  header    string  false  "gzip, identity or none (absent) for an uncompressed body"
+// @Param        X-Flightdeck-Attributes  header  string  false  "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why"
 // @Param        request           body      OTLPExportMetricsRequest  true   "OTLP ExportMetricsServiceRequest"
 // @Success      200  {object}  OTLPExportMetricsResponse
 // @Failure      400  {object}  OTLPStatus  "body does not decode"
 // @Failure      401  {object}  OTLPStatus  "missing or invalid bearer token"
-// @Failure      413  {object}  OTLPStatus  "body over 4 MiB, over 16 MiB decompressed, or past the decode memory limit"
+// @Failure      413  {object}  OTLPStatus  "gzip body over 4 MiB as sent or 16 MiB decompressed, uncompressed body over 16 MiB, or request past the decode memory limit"
 // @Failure      415  {object}  OTLPStatus  "media type or content encoding not supported"
 // @Failure      429  {object}  OTLPStatus  "token's minute budget spent before the body is read; see Retry-After"
 // @Failure      500  {object}  OTLPStatus  "token validation failed"
 // @Header       429  {integer}  Retry-After  "seconds until the token's minute budget has room"
-// @Failure      503  {object}  OTLPStatus  "no decode slot free; see Retry-After"
-// @Header       503  {integer}  Retry-After  "seconds to wait when no decode slot was free"
+// @Failure      503  {object}  OTLPStatus  "no decode slot or place for a large body free; see Retry-After"
+// @Header       503  {integer}  Retry-After  "seconds to wait when no decode slot or place for a large body was free"
 // @Router       /v1/metrics [post]
 func OTLPMetricsHandler(validator TokenValidator, publisher EventPublisher, attacher SessionAttacher, dialect OTLPDialect, limiter *RateLimiter) http.HandlerFunc {
 	return otlpHandler(otlpMetricsSignal, validator, publisher, attacher, dialect, limiter)
@@ -303,7 +327,8 @@ func OTLPMetricsHandler(validator TokenValidator, publisher EventPublisher, atta
 // otlpHandler is the OTLP/HTTP receiver for one signal. The order of
 // its checks: bearer token (401), the token's minute budget (429, with
 // nothing read or charged), media type and content encoding (415), the
-// size limit as sent (413). The body is then inflated, decoded and
+// size limit as sent (413) and, for a large body, a place to hold it
+// (503 with Retry-After). The body is then inflated, decoded and
 // mapped while the request holds a decode slot (503 with Retry-After
 // when none comes free): 413 past the inflated or decode limits, 400
 // when it does not decode. The events the dialect maps are charged
@@ -311,7 +336,8 @@ func OTLPMetricsHandler(validator TokenValidator, publisher EventPublisher, atta
 // minute budget, 429 when they do not fit in what is left of it. A
 // failed publish is 503, which OTLP exporters retry. Otherwise the
 // answer is 200 with partial_success counting the records the dialect
-// did not use, and warning of content the server does not keep.
+// did not use, and warning of content the server does not keep and of an
+// attributes header it ignored.
 func otlpHandler(
 	sig otlpSignal,
 	validator TokenValidator,
@@ -375,8 +401,12 @@ func otlpHandler(
 			return
 		}
 
-		raw, status, msg := readOTLPBody(r)
+		declared := parseOTLPDeclared(r.Header.Values(otlpAttributesHeader))
+		body, status, msg := readOTLPBody(r, gzipped)
 		if status != 0 {
+			if status == http.StatusServiceUnavailable {
+				w.Header().Set("Retry-After", strconv.Itoa(otlpDecodeRetryAfterSeconds))
+			}
 			fail(status, grpcCodeForStatus(status), msg)
 			return
 		}
@@ -385,11 +415,10 @@ func otlpHandler(
 		if limiter != nil {
 			mapCtx = withOTLPBudget(mapCtx, otlpBudget(limiter, token))
 		}
-		mapping, acquired, status, msg := decodeInSlot(mapCtx, sig, dialect, enc, gzipped, raw)
+		mapping, acquired, status, msg := decodeInSlot(mapCtx, sig, dialect, declared, enc, gzipped, body)
 		if !acquired {
 			w.Header().Set("Retry-After", strconv.Itoa(otlpDecodeRetryAfterSeconds))
-			fail(http.StatusServiceUnavailable, grpcCodeUnavailable,
-				"receiver busy; retry the export")
+			fail(http.StatusServiceUnavailable, grpcCodeUnavailable, otlpBusyMessage)
 			return
 		}
 		if status != 0 {
@@ -460,10 +489,15 @@ func otlpHandler(
 			mapping.Published()
 		}
 		writeOTLPMessage(w, enc, http.StatusOK, sig.response(mapping))
-		slog.Info("otlp export",
+		line := []any{
 			"signal", sig.name, "status", http.StatusOK,
 			"published", published, "staged_units", staged, "rejected", mapping.Rejected,
-			"content_withheld", mapping.ContentWithheld)
+			"content_withheld", mapping.ContentWithheld,
+		}
+		if declared.problem != "" {
+			line = append(line, "attributes_ignored", declared.problem)
+		}
+		slog.Info("otlp export", line...)
 	}
 }
 
@@ -489,33 +523,38 @@ func otlpBudget(limiter *RateLimiter, token string) func(events int) *OTLPRefusa
 
 // decodeInSlot runs decodeAndMapOTLP holding a decode slot, and
 // reports acquired=false, having done nothing, when no slot came free.
-// The slot is released by a deferred call, so a panic while decoding or
-// mapping (which the server's recovery turns into a 500) cannot leak it
+// Either way it releases the body, which nothing reads afterwards. Slot
+// and body are released by deferred calls, so a panic while decoding or
+// mapping (which the server's recovery turns into a 500) cannot leak one
 // and leave the receiver answering 503.
 func decodeInSlot(
 	ctx context.Context,
 	sig otlpSignal,
 	dialect OTLPDialect,
+	declared otlpDeclared,
 	enc otlpEncoding,
 	gzipped bool,
-	body []byte,
+	body otlpBody,
 ) (mapping OTLPMapping, acquired bool, status int, msg string) {
+	defer body.release()
 	gate := otlpDecodes
 	if !gate.acquire(ctx) {
 		return OTLPMapping{}, false, 0, ""
 	}
 	defer gate.release()
-	mapping, status, msg = decodeAndMapOTLP(ctx, sig, dialect, enc, gzipped, body)
+	mapping, status, msg = decodeAndMapOTLP(ctx, sig, dialect, declared, enc, gzipped, body.raw)
 	return mapping, true, status, msg
 }
 
-// decodeAndMapOTLP inflates, decodes and maps one request body; the
-// caller holds a decode slot. It returns the mapping, or a non-zero
+// decodeAndMapOTLP inflates and decodes one request body, folds the
+// attributes the request's header declared into its resources and maps
+// it; the caller holds a decode slot. It returns the mapping, or a non-zero
 // HTTP status and a message.
 func decodeAndMapOTLP(
 	ctx context.Context,
 	sig otlpSignal,
 	dialect OTLPDialect,
+	declared otlpDeclared,
 	enc otlpEncoding,
 	gzipped bool,
 	body []byte,
@@ -536,14 +575,24 @@ func decodeAndMapOTLP(
 		}
 		return OTLPMapping{}, status, msg
 	}
-	return sig.mapRequest(ctx, dialect, req), 0, ""
+	// Before the dialect sees the request, and so before the router
+	// applies the server's content setting and picks a source.
+	if declared.changesResources() {
+		sig.foldResources(req, declared.fold)
+	}
+	mapping := sig.mapRequest(ctx, dialect, req)
+	mapping.Message = joinOTLPMessages(mapping.Message, declared.warning())
+	return mapping, 0, ""
 }
 
 // grpcCodeForStatus is the gRPC code an OTLP error response carries
 // for the HTTP status of a body the receiver refused.
 func grpcCodeForStatus(status int) int32 {
-	if status == http.StatusRequestEntityTooLarge {
+	switch status {
+	case http.StatusRequestEntityTooLarge:
 		return grpcCodeResourceExhausted
+	case http.StatusServiceUnavailable:
+		return grpcCodeUnavailable
 	}
 	return grpcCodeInvalidArgument
 }

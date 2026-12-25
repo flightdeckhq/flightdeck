@@ -555,8 +555,9 @@ export function claimStartFailureNotice(sessionId) {
 }
 
 // ---------------------------------------------------------------------
-// Ended subagent marker. SubagentStop, or the parent's Interrupt or Stop
-// for an interrupted subagent, leaves it for the child session;
+// Ended subagent marker. SubagentStop, or for an interrupted subagent the
+// parent's Interrupt or Stop or the SessionEnd worker, leaves it for the
+// child session;
 // a later SubagentStart of the same child (a SendMessage resume, or a
 // finished background task waking the subagent) removes it and sends
 // the child's session_start again, re-attaching the closed row. While it
@@ -574,6 +575,21 @@ export function markSubagentEnded(childSessionId, at = new Date().toISOString())
   try {
     mkdirOwnerOnly(dir);
     writeFileSync(join(dir, `subagent-ended-${childSessionId}.txt`), at);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Leave the ended marker unless it is there: true for the one caller that
+ * created it, false for any other and when it could not be written.
+ */
+export function claimSubagentEnded(childSessionId, at) {
+  const dir = stateDir();
+  try {
+    mkdirOwnerOnly(dir);
+    writeFileSync(join(dir, `subagent-ended-${childSessionId}.txt`), at, { flag: "wx" });
     return true;
   } catch {
     return false;

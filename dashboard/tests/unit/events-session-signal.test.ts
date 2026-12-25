@@ -182,6 +182,82 @@ describe("session_signal", () => {
   });
 });
 
+describe("turn_ended, skill_command_requested and directory_added", () => {
+  const interrupted = (data: Record<string, string>) =>
+    getEventDetail(signal("turn_ended", { outcome: "interrupted", ...data }));
+
+  it("says who interrupted a turn", () => {
+    expect(interrupted({ interrupted_by: "user", reason: "stop", via: "terminal" })).toBe("turn interrupted · by user");
+    expect(interrupted({ interrupted_by: "session", reason: "stop" })).toBe("turn interrupted · by another session");
+    expect(interrupted({ interrupted_by: "system", reason: "stop" })).toBe("turn interrupted · by a hook or service");
+    expect(interrupted({ interrupted_by: "remote_peer" })).toBe("turn interrupted · by remote peer");
+    expect(interrupted({})).toBe("turn interrupted");
+  });
+
+  it("adds the reason when it says more than a stop", () => {
+    expect(interrupted({ interrupted_by: "user", reason: "permission_denied" })).toBe(
+      "turn interrupted · by user · permission denied",
+    );
+    expect(interrupted({ interrupted_by: "user", reason: "rewind" })).toBe("turn interrupted · by user · rewind");
+    expect(interrupted({ reason: "rewind" })).toBe("turn interrupted · rewind");
+    expect(interrupted({ interrupted_by: "user", reason: "other" })).toBe("turn interrupted · by user");
+    expect(interrupted({ interrupted_by: "user", reason: "budget_reached" })).toBe(
+      "turn interrupted · by user · budget reached",
+    );
+  });
+
+  it("shows any other outcome in the source's own words", () => {
+    expect(getEventDetail(signal("turn_ended", { outcome: "error_max_turns" }))).toBe("turn ended · error_max_turns");
+    expect(getEventDetail(signal("turn_ended", { outcome: "completed", interrupted_by: "user" }))).toBe(
+      "turn ended · completed",
+    );
+    expect(getEventDetail(signal("turn_ended"))).toBe("turn ended");
+  });
+
+  it("names a skill's shell command and an added directory", () => {
+    expect(getEventDetail(signal("skill_command_requested", { command_name: "pr-summary", tool_name: "Bash" }))).toBe(
+      "skill command · /pr-summary · Bash",
+    );
+    expect(getEventDetail(signal("skill_command_requested", { command_name: "/pr-summary" }))).toBe(
+      "skill command · /pr-summary",
+    );
+    expect(getEventDetail(signal("skill_command_requested", { tool_name: "Bash" }))).toBe("skill command · Bash");
+    expect(getEventDetail(signal("skill_command_requested"))).toBe("skill command");
+    expect(getEventDetail(signal("directory_added", { directory: "/work/other-repo" }))).toBe(
+      "directory added · /work/other-repo",
+    );
+    expect(getEventDetail(signal("directory_added"))).toBe("directory added");
+  });
+
+  it("labels their metadata", () => {
+    expect(
+      getSummaryRows(
+        signal("turn_ended", { outcome: "interrupted", interrupted_by: "user", reason: "other", via: "client" }),
+      ),
+    ).toEqual([
+      ["Signal", "turn ended"],
+      ["Outcome", "interrupted"],
+      ["Stopped by", "user"],
+      ["Reason", "other"],
+      ["Via", "client"],
+    ]);
+    expect(
+      getSummaryRows(signal("skill_command_requested", { invoked_by: "claude", command: "gh pr diff" })),
+    ).toEqual([
+      ["Signal", "skill command requested"],
+      ["Invoked by", "claude"],
+      ["Command", "gh pr diff"],
+    ]);
+    expect(getSummaryRows(signal("directory_added", { source: "slash_command", directory: "/work/other-repo" }))).toEqual(
+      [
+        ["Signal", "directory added"],
+        ["Source", "slash_command"],
+        ["Directory", "/work/other-repo"],
+      ],
+    );
+  });
+});
+
 describe("agent_handoff (an OpenTelemetry GenAI hand-off)", () => {
   it("names the agent handing off and the agent it hands to", () => {
     expect(getEventDetail(signal("agent_handoff", { from: "triage_agent", to: "weather_agent" }))).toBe(

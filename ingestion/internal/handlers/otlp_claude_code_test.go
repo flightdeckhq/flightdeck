@@ -38,11 +38,16 @@ const (
 	ccFixtureUser     = "user@example.com"
 )
 
-// ccLogRequests decodes a scenario's log exports, in the order they were
-// sent, through the receiver's own decoder.
+// ccLogRequests is the log exports of a scenario of 2.1.316.
 func ccLogRequests(t *testing.T, scenario string) []*collogs.ExportLogsServiceRequest {
 	t.Helper()
-	dir := filepath.Join(ccFixtureRoot, scenario)
+	return ccLogRequestsIn(t, filepath.Join(ccFixtureRoot, scenario))
+}
+
+// ccLogRequestsIn decodes the log exports of the scenario in dir, in the
+// order they were sent, through the receiver's own decoder.
+func ccLogRequestsIn(t *testing.T, dir string) []*collogs.ExportLogsServiceRequest {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -66,12 +71,12 @@ func ccLogRequests(t *testing.T, scenario string) []*collogs.ExportLogsServiceRe
 		}
 		req := &collogs.ExportLogsServiceRequest{}
 		if status, msg := decodeOTLPRequest(enc, body, req); status != 0 {
-			t.Fatalf("%s/%s: %d %s", scenario, r.File, status, msg)
+			t.Fatalf("%s/%s: %d %s", dir, r.File, status, msg)
 		}
 		out = append(out, req)
 	}
 	if len(out) == 0 {
-		t.Fatalf("%s has no log exports", scenario)
+		t.Fatalf("%s has no log exports", dir)
 	}
 	return out
 }
@@ -434,7 +439,7 @@ func TestClaudeCodeBashScenario(t *testing.T) {
 	for key, want := range map[string]any{
 		"model": "claude-haiku-4-5-20251001", "model_requested": "claude-haiku-4-5-20251001",
 		"model_served": "claude-haiku-4-5-20251001", "provider": "anthropic",
-		"cost_source": "agent", "billing_mode": "subscription",
+		"cost_source": "agent", "billing_mode": "subscription", "speed": "standard", "effort": nil,
 	} {
 		if call[key] != want {
 			t.Errorf("post_call %s = %v, want %v", key, call[key], want)
@@ -719,8 +724,8 @@ func TestClaudeCodeMCPPermissionDenied(t *testing.T) {
 	}
 }
 
-// An API error maps to llm_error classified from its status, without
-// terminal, and without its text while capture is off.
+// An API error maps to llm_error classified from its status, and without
+// its text while capture is off.
 func TestClaudeCodeAPIError(t *testing.T) {
 	d, _ := newTestDialect(newFakeStore())
 	events, _, _ := mapAll(t, d, ccLogRequests(t, "api-error-json"))
@@ -729,8 +734,8 @@ func TestClaudeCodeAPIError(t *testing.T) {
 		t.Fatalf("llm_errors %v", eventTypes(events))
 	}
 	p := errs[0].P
-	if _, ok := p["terminal"]; ok {
-		t.Error("llm_error sets terminal")
+	if p["terminal"] != true {
+		t.Errorf("terminal %v on the error of the conversation's request", p["terminal"])
 	}
 	if p["provider"] != "anthropic" || num(t, p, "retry_attempt") != 1 || p["model"] != "claude-fd-does-not-exist" {
 		t.Errorf("llm_error %v", p)
@@ -1186,20 +1191,20 @@ func TestClaudeCodeValidationRejects(t *testing.T) {
 	}
 }
 
-// Records of other sources and scopes, and Claude Code's spans and
-// metrics, are counted as rejected.
+// Records of another product of Anthropic's, and of other scopes, are
+// counted as rejected.
 func TestClaudeCodeOtherSourcesRejected(t *testing.T) {
 	req := ccLogRequests(t, "bash-json-prompts")[2]
 	other := proto.Clone(req).(*collogs.ExportLogsServiceRequest)
 	for _, kv := range other.ResourceLogs[0].Resource.Attributes {
 		if kv.Key == "service.name" {
-			kv.Value = strVal("codex")
+			kv.Value = strVal("cowork")
 		}
 	}
 	scoped := proto.Clone(req).(*collogs.ExportLogsServiceRequest)
 	scoped.ResourceLogs[0].ScopeLogs[0].Scope.Name = "io.other"
 	d, _ := newTestDialect(newFakeStore())
-	for name, r := range map[string]*collogs.ExportLogsServiceRequest{`source "codex"`: other, `scope "io.other"`: scoped} {
+	for name, r := range map[string]*collogs.ExportLogsServiceRequest{`source "cowork"`: other, `scope "io.other"`: scoped} {
 		m := d.MapLogs(context.Background(), r)
 		if len(m.Events) != 0 || m.Rejected != 3 || !strings.Contains(m.Message, name+" is not mapped (3)") {
 			t.Errorf("%s: %d events, %d rejected, %q", name, len(m.Events), m.Rejected, m.Message)

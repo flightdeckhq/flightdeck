@@ -18,9 +18,10 @@ const unrecognisedValue = "other"
 
 // Vocabularies of the diagnostics (ARCHITECTURE.md, post_call and
 // llm_error). final_outcome is on a post_call's streaming block;
-// abort_reason is there too (client_aborted) and on a failed stream's
-// llm_error error object (the other three), beside the error_type every
-// llm_error carries. Each includes the catch-all, so a stored value read
+// abort_reason is there too (client_aborted, and error_mid_stream on a
+// Claude Code reply an error cut short) and on a failed stream's
+// llm_error error object (every value but client_aborted), beside the
+// error_type every llm_error carries. Each includes the catch-all, so a stored value read
 // back and posted again is accepted as it is.
 var (
 	validFinalOutcomes = map[string]bool{

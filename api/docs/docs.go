@@ -1231,7 +1231,7 @@ const docTemplate = `{
         },
         "/v1/fleet": {
             "get": {
-                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). Includes runtime context facets aggregated across all non-terminal sessions for the dashboard CONTEXT sidebar.",
+                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). ` + "`" + `context_facets` + "`" + ` counts the sessions, in every state, per value of nine runtime-context keys (` + "`" + `os` + "`" + `, ` + "`" + `arch` + "`" + `, ` + "`" + `hostname` + "`" + `, ` + "`" + `user` + "`" + `, ` + "`" + `git_branch` + "`" + `, ` + "`" + `git_repo` + "`" + `, ` + "`" + `orchestration` + "`" + `, ` + "`" + `python_version` + "`" + `, ` + "`" + `process_name` + "`" + `): the 50 highest counts of each key, highest first, then by value. A key no session has is absent. Each agent's ` + "`" + `recent_sessions` + "`" + ` holds its five newest runs, in every state, with ` + "`" + `attachments` + "`" + `: the times the run was re-attached, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -2280,7 +2280,7 @@ const docTemplate = `{
         },
         "/v1/sessions": {
             "get": {
-                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. ` + "`" + `q` + "`" + ` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array.",
+                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. ` + "`" + `q` + "`" + ` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array. Each row carries ` + "`" + `attachment_count` + "`" + `, the number of times the run was re-attached, and ` + "`" + `attachments` + "`" + `, those times, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -3676,6 +3676,13 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them.\nA page can mark each one's session_start without asking for the\nrun.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "capture_enabled": {
                     "type": "boolean"
                 },
@@ -4016,6 +4023,13 @@ const docTemplate = `{
                 "attachment_count": {
                     "description": "AttachmentCount is the number of recorded re-attachments to\nthis session (rows in ` + "`" + `` + "`" + `session_attachments` + "`" + `` + "`" + ` — the initial\nsession creation is not an attachment, so a run that has only\never run once reports 0). Surfaced via a correlated subquery\non the listing query — same pattern as ChildCount — so the\nagent drawer Runs tab can render its \"attached\" pill from the\nlisting without a per-row detail fetch.",
                     "type": "integer"
+                },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them,\nwhile AttachmentCount counts all. One query fills it for the\nwhole page (attachmentsBySession).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "capture_enabled": {
                     "type": "boolean"

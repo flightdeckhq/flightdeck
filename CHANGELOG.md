@@ -251,7 +251,9 @@ All notable changes to Flightdeck are documented here.
   requests it makes to check a key, a quota or a model when it starts are
   not counted as calls. Totals can step up when you update Claude Code to
   2.1.349 or later: it then also reports stopped and retried replies and
-  background requests, which were billed before and never reported.
+  background requests, which were billed before and never reported. Such a
+  background request, often on a smaller model, is not taken for the
+  session's model, and neither is the plugin's compaction call.
 
 ### Changed
 

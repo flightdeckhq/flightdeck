@@ -1691,11 +1691,8 @@ states beyond that is one `post_call` per model with `query_source=unlisted`.
 **Why:** an assistant message's output count is a placeholder, and
 sub-agents' text replies, compaction and titles never reach the stream, so
 runs, their cost and token budgets were undercounted.
-**Rejected alternative:** turning on partial messages for the caller (100
-unread messages stop the SDK from answering hooks); reading the transcript
-(not written in step with the stream, and a run may keep none); Claude
-Code's own telemetry (takes over the application's settings); holding every
-call until the result (no live view or mid-turn budget); remembering totals
-between runs of a session (counts another worker's spend twice); giving the
-last call all that is left (counts twice when the turn changed model);
-marking with `estimated_via` (it describes the input estimate).
+**Rejected alternative:** turning on partial messages (100 unread ones stop
+the SDK from answering hooks); reading the transcript (not in step with the
+stream, or absent); Claude Code's own telemetry (takes over the
+application's settings); holding calls until the result (no live view);
+remembering totals between runs (counts another worker's spend twice).

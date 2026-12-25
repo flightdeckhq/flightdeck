@@ -320,14 +320,16 @@ All notable changes to Flightdeck are documented here.
   compaction, a session title), so runs, their cost and token budgets
   were counted far too low. The sensor now settles each turn against the
   totals the SDK's result states: a run that was not resumed adds up to
-  Claude Code's own count per model, one-hour cache writes included. A
-  call's output is estimated from its text until the turn ends, and
+  Claude Code's own count per model, one-hour cache writes included,
+  except that a model's output can read high, until the model is used
+  again, after an estimate that was too high. A call's output is
+  estimated from its text until the turn ends, and
   `provider_metadata.output_tokens_source` marks a count that is not
   Claude Code's own; calls the SDK did not show arrive as one model call
   per model, marked `query_source=unlisted`, without content. The first
-  turn of a resumed run reports only the calls the SDK showed. Runs
-  already stored keep their low output counts: there is nothing to
-  correct them from.
+  turn of a resumed run, or of a run on a custom transport, reports only
+  the calls the SDK showed. Runs already stored keep their low output
+  counts: there is nothing to correct them from.
 - **Claude Agent SDK runs: four corrections.** A `ClaudeSDKClient` run
   with the SDK's `wait_for_background_agents` option is reported; it was
   missing. A model call is dated when it ended, not when the next message

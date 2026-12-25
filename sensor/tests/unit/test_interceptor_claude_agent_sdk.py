@@ -2084,6 +2084,8 @@ def test_totals_that_start_again_in_one_session_are_the_runs_own(play: Any) -> N
 
 
 def test_a_client_that_connects_again_resumes_again(patched: Any) -> None:
+    """The second connection has another session id, as ``fork_session``
+    gives it; a plain resume keeps the first one's."""
     sdk, _ = patched
     session, queue = _session()
     run = sdk_mod.SdkRun(session, env={}, resumed=True)

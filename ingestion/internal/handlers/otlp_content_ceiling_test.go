@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/genai"
+	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	coltrace "go.opentelemetry.io/proto/slim/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"
@@ -39,6 +40,7 @@ var recordedContentKeys = map[string]bool{
 	// Claude Code's log records and spans.
 	"prompt": true, "prompt_text": true, "user_prompt": true, "response": true,
 	"tool_input": true, "tool_parameters": true, "full_command": true, "error": true,
+	"file_path": true,
 	// The GenAI conventions, and what the frameworks add to them.
 	"gen_ai.input.messages": true, "gen_ai.output.messages": true,
 	"gen_ai.system_instructions": true, "gen_ai.tool.definitions": true,
@@ -507,8 +509,8 @@ func TestContentDeclaredIsTheDefault(t *testing.T) {
 	}
 }
 
-// Tool and server names are kept with capture off, so an event carries at
-// most 256 bytes of one, cut between characters.
+// Tool, agent and server names are kept with capture off, so an event
+// carries at most 256 bytes of one, cut between characters.
 func TestClaudeCodeNamesAreBounded(t *testing.T) {
 	long := strings.Repeat("ü", 200) // 400 bytes
 	cut := strings.Repeat("ü", 128)
@@ -542,5 +544,57 @@ func TestClaudeCodeNamesAreBounded(t *testing.T) {
 	}
 	if data := mapped(ccToolDecision, "mcp_tool", mcp)["signal_data"].(map[string]any); data["tool_name"] != cut || data["mcp_server"] != cut {
 		t.Errorf("denied MCP tool %v", data)
+	}
+
+	// A sub-agent's name, from either attribute that gives it: its events
+	// are kept, under one role. A cut that ends on a space is trimmed, as
+	// the agent id's derivation trims it.
+	spaced := strings.Repeat("a", 255) + " b"
+	for _, tc := range []struct{ key, prefix, name, role string }{
+		{"agent.name", "", long, cut},
+		{"agent.name", "", spaced, strings.Repeat("a", 255)},
+		{"query_source", "agent:builtin:", long, cut},
+		{"query_source", "agent:builtin:", spaced, strings.Repeat("a", 255)},
+	} {
+		plain, _ := newTestDialect(newFakeStore())
+		want, wantRejected, _ := mapAll(t, plain, ccLogRequests(t, "subagent-json"))
+		reqs := ccLogRequests(t, "subagent-json")
+		for _, r := range recordsOf(reqs) {
+			a := newOTLPAttrs(r.GetAttributes())
+			if a.text("agent_id") == "" || a.text("agent.name") == "" {
+				continue
+			}
+			setAttr(r, "agent.name", strVal(""))
+			setAttr(r, tc.key, strVal(tc.prefix+tc.name))
+		}
+		d, _ := newTestDialect(newFakeStore())
+		events, rejected, messages := mapAll(t, d, reqs)
+		if !slices.Equal(eventTypes(events), eventTypes(want)) || rejected != wantRejected {
+			t.Errorf("%s: events %v, %d rejected %q; want %v, %d",
+				tc.key, eventTypes(events), rejected, messages, eventTypes(want), wantRejected)
+		}
+		base := ccFixtureUser + "@unknown"
+		wantID := identity.AgentID("coding", ccFixtureUser, "unknown", "claude_code", base, tc.role)
+		children := 0
+		for _, e := range events {
+			if e.P["parent_session_id"] == nil {
+				continue
+			}
+			children++
+			if e.P["agent_role"] != tc.role || e.P["agent_name"] != base+"/"+tc.role || e.P["agent_id"] != wantID {
+				t.Errorf("%s: child %s role %v, name %v, id %v", tc.key, e.Type, e.P["agent_role"], e.P["agent_name"], e.P["agent_id"])
+			}
+			if cached, _ := d.cache.get(e.P["session_id"].(string)); cached.role != tc.role {
+				t.Errorf("%s: cached role %q", tc.key, cached.role)
+			}
+			if meta, ok := e.P["provider_metadata"].(map[string]any); ok {
+				if qs, _ := meta["query_source"].(string); len(qs) > maxOTLPNameBytes {
+					t.Errorf("%s: query_source of %d bytes", tc.key, len(qs))
+				}
+			}
+		}
+		if children == 0 {
+			t.Errorf("%s: no sub-agent events", tc.key)
+		}
 	}
 }

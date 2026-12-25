@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/genai"
+	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
 	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"
 )
 
@@ -155,6 +156,13 @@ const maxOTLPNameBytes = 256
 
 // boundedName is a name cut to maxOTLPNameBytes at a UTF-8 boundary.
 func boundedName(s string) string { return truncateUTF8(s, maxOTLPNameBytes) }
+
+// boundedRole is a sub-agent's name as its role: trimmed, cut as every
+// name is, then trimmed again, so a cut that ends on a space leaves the
+// role and the agent id it derives alike.
+func boundedRole(name string) string {
+	return identity.TrimRole(boundedName(identity.TrimRole(name)))
+}
 
 // otlpRedacted is what Claude Code sends in place of a prompt or a
 // response it was told not to log.

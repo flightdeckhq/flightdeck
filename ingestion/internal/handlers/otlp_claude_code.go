@@ -219,10 +219,10 @@ func parseCCRecord(res *ccResource, lr *logspb.LogRecord, now time.Time) (*ccRec
 	if name == ccSubagentCompleted && rec.agentID == "" {
 		return nil, fmt.Sprintf("%q without agent_id", claudeCodeRecordPrefix+name)
 	}
-	rec.role = attrs.text("agent.name")
+	rec.role = boundedRole(attrs.text("agent.name"))
 	if rec.role == "" {
 		if t, ok := strings.CutPrefix(attrs.text("query_source"), "agent:builtin:"); ok {
-			rec.role = t
+			rec.role = boundedRole(t)
 		}
 	}
 	if rec.agentID == "" {
@@ -587,7 +587,7 @@ func (d *ClaudeCodeDialect) postCall(rec *ccRecord, s *ccSession) map[string]any
 		meta["request_id"] = id
 	}
 	if qs := a.text("query_source"); qs != "" {
-		meta["query_source"] = qs
+		meta["query_source"] = boundedName(qs) // it can hold a sub-agent's name
 	}
 	if len(meta) > 0 {
 		p["provider_metadata"] = meta

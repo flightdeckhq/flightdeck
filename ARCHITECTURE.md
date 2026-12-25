@@ -5332,7 +5332,8 @@ belong to a child session, `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>/<agent_id>")`, with
 `parent_session_id` the parent's id and `agent_role` the record's
 `agent.name`, else the `<type>` of a `query_source` of the form
-`agent:builtin:<type>`, else none. A sub-agent's tool records carry
+`agent:builtin:<type>`, else none; the role is trimmed and cut to 256
+bytes at a UTF-8 boundary, as every name is. A sub-agent's tool records carry
 neither, so they take the role another record of the same sub-agent in
 the request names, else the one stored on the child's row (read with the
 session, below) or, when the replica has the session cached, the one it
@@ -10936,8 +10937,9 @@ Operator-actionable enrichment additionally carries:
   from the same header), so a plain call and a raw-view call with the
   same reply report the same id.
   `query_source` is the Claude Code call site a call came from (for
-  example `sdk` or `agent:builtin:general-purpose`), set only on calls
-  reported over OTLP (see Ingestion API > OTLP ingest).
+  example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
+  a UTF-8 boundary and set only on calls reported over OTLP (see
+  Ingestion API > OTLP ingest).
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
   `azure` for Azure OpenAI hosts; an Anthropic call reports `anthropic`, `bedrock`, `bedrock-mantle`, `aws`,

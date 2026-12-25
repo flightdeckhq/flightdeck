@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
+	"github.com/flightdeckhq/flightdeck/storage"
 )
 
 // unitArgv reads back what the installed service file runs.
@@ -870,6 +871,13 @@ func TestReadyAllowance_FollowsTheDatabase(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(withWAL, datadir.DatabaseFile+"-wal"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	urlFile := func(url string) string {
+		path := filepath.Join(t.TempDir(), "url")
+		if err := os.WriteFile(path, []byte(url+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 	for _, tc := range []struct {
 		name string
 		c    Config
@@ -879,8 +887,12 @@ func TestReadyAllowance_FollowsTheDatabase(t *testing.T) {
 		{"a small one", Config{DataDir: small}, 90 * time.Second},
 		{"a large one", Config{DataDir: large}, 139 * time.Second},
 		{"its write-ahead log counts", Config{DataDir: withWAL}, 91 * time.Second},
-		{"a database URL file", Config{DataDir: none, DatabaseURLFile: "/etc/fd-url"}, 300 * time.Second},
-		{"a database URL file beside an old SQLite file", Config{DataDir: large, DatabaseURLFile: "/etc/fd-url"}, 300 * time.Second},
+		{"a database URL file that names a Postgres", Config{DataDir: none, DatabaseURLFile: urlFile("postgres://u:p@db.example.com/fd")}, 300 * time.Second},
+		{"one beside an old SQLite file", Config{DataDir: large, DatabaseURLFile: urlFile("postgres://u:p@db.example.com/fd")}, 300 * time.Second},
+		{"one that cannot be read", Config{DataDir: large, DatabaseURLFile: filepath.Join(none, "missing")}, 300 * time.Second},
+		{"one that names a large SQLite file", Config{DataDir: none, DatabaseURLFile: urlFile(storage.SQLiteURL(filepath.Join(large, datadir.DatabaseFile)))}, 139 * time.Second},
+		{"one that names a small SQLite file", Config{DataDir: large, DatabaseURLFile: urlFile(storage.SQLiteURL(filepath.Join(small, datadir.DatabaseFile)))}, 90 * time.Second},
+		{"one that names a relative SQLite path", Config{DataDir: large, DatabaseURLFile: urlFile("sqlite://fd.db")}, 300 * time.Second},
 	} {
 		if got, _ := readyAllowance(readyTimeout, tc.c); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)

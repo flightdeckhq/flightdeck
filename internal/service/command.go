@@ -14,6 +14,7 @@ import (
 
 	"github.com/flightdeckhq/flightdeck/internal/cli"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
+	"github.com/flightdeckhq/flightdeck/storage"
 )
 
 // Main runs `flightdeck service` with args (the words after "service")
@@ -503,19 +504,39 @@ func loopback(listen string) bool {
 
 // readyAllowance is how long the service running c may take to answer,
 // at least base, and the size of its SQLite database, 0 when it has none
-// yet or runs on a database URL file. A start that migrates the database
-// copies it first, which takes as long as the file is large.
+// yet or runs on a database this command cannot size. A start that
+// migrates the database copies it first, which takes as long as the file
+// is large.
 func readyAllowance(base time.Duration, c Config) (allowance time.Duration, databaseBytes int64) {
-	if c.DatabaseURLFile != "" {
-		return max(base, databaseURLReadyTimeout), 0
-	}
 	database := filepath.Join(c.DataDir, datadir.DatabaseFile)
+	if c.DatabaseURLFile != "" {
+		var ok bool
+		if database, ok = sqliteFileOf(c.DatabaseURLFile); !ok {
+			return max(base, databaseURLReadyTimeout), 0
+		}
+	}
 	for _, path := range []string{database, database + "-wal"} {
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 			databaseBytes += info.Size()
 		}
 	}
 	return base + time.Duration(databaseBytes/databaseBytesPerSecond)*time.Second, databaseBytes
+}
+
+// sqliteFileOf returns the SQLite file that the URL in a database URL
+// file names. ok is false for a Postgres URL, a file that cannot be read
+// now, and a relative path, which the service resolves from a directory
+// that is not this shell's.
+func sqliteFileOf(urlFile string) (path string, ok bool) {
+	url, err := cli.ReadDatabaseURLFile(urlFile)
+	if err != nil {
+		return "", false
+	}
+	if backend, err := storage.BackendOf(url); err != nil || backend != storage.SQLite {
+		return "", false
+	}
+	path = storage.SQLitePath(url)
+	return path, filepath.IsAbs(path)
 }
 
 // announceWait returns the wait's allowance for the service running c,
@@ -542,10 +563,11 @@ func decimalSize(n int64) string {
 	return fmt.Sprintf("%.1f GB", float64(n)/gb)
 }
 
-// waitReady waits up to allowance until the service answers from the process the manager
-// started: its health routes answer, and the data dir's lock file names
-// the manager's PID, so another flightdeck on the port does not pass for
-// it. A service the manager reports exited fails at once.
+// waitReady waits up to allowance until the service answers from the
+// process the manager started: its health routes answer, and the data
+// dir's lock file names the manager's PID, so another flightdeck on the
+// port does not pass for it. A service the manager reports exited fails
+// at once.
 func waitReady(ctx context.Context, rt IO, m manager, c Config, allowance time.Duration) (int, error) {
 	deadline := time.Now().Add(allowance)
 	// Why the latest look found it not up: every pass sets it.

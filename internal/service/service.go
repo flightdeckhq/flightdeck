@@ -85,8 +85,8 @@ const readyTimeout = 90 * time.Second
 const databaseBytesPerSecond = 50_000_000
 
 // databaseURLReadyTimeout is the wait for a service on a database URL
-// file, whose database this command does not open and so cannot size: the
-// Helm chart's allowance for a start. It is long because giving up stops
+// file that names a Postgres, whose database this command does not open
+// and so cannot size: the Helm chart's allowance for a start. It is long because giving up stops
 // the server, and an interrupted CREATE INDEX CONCURRENTLY leaves a
 // schema that every later start refuses.
 const databaseURLReadyTimeout = 300 * time.Second

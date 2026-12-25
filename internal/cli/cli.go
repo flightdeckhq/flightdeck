@@ -367,7 +367,7 @@ func resolveDatabaseURL(given map[string]bool, url, file string, env func(string
 			return "", "", errors.New("--database-url-file is empty; give the file that holds the database URL, or leave it out " +
 				"to keep the data in " + datadir.DatabaseFile + " under the data dir")
 		}
-		read, err := readDatabaseURLFile(file)
+		read, err := ReadDatabaseURLFile(file)
 		if err != nil {
 			return "", "", err
 		}
@@ -382,10 +382,10 @@ func resolveDatabaseURL(given map[string]bool, url, file string, env func(string
 	return url, file, nil
 }
 
-// readDatabaseURLFile returns the URL a --database-url-file holds: its
+// ReadDatabaseURLFile returns the URL a --database-url-file holds: its
 // content without surrounding white space or a byte-order mark. The
 // messages name the file, never its content.
-func readDatabaseURLFile(path string) (string, error) {
+func ReadDatabaseURLFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		// The os error names the path.

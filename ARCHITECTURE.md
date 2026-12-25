@@ -14441,11 +14441,11 @@ comment say who wrote it, and a file that does not open with that line
 is never changed or removed), exit 1; when
 another `flightdeck`, not this service, holds the data dir's lock (its
 PID is named), exit 1; and when another process listens on the port,
-unless it is this service on the same address, exit 1. Once the manager has started the service,
-`install` waits for it: it is up when its health routes answer and the
-PID in the data dir's lock file is the one the manager started, so a
-`flightdeck` that took the port in between does not pass for it. A
-service that does not come up within its allowance, and one whose wait is
+unless it is this service on the same address, exit 1. Once the manager
+has started the service, `install` waits for it: it is up when its
+health routes answer and the PID in the data dir's lock file is the one
+the manager started, so a `flightdeck` that took the port in between
+does not pass for it. A service that does not come up within its allowance, and one whose wait is
 interrupted (Ctrl+C, SIGTERM), is rolled back: the last lines of its
 log are printed, and the file it replaced is written back and started
 again, or, on a first install, the service is removed, the link that
@@ -14466,11 +14466,12 @@ it first (A copy before each migration, above), and a large file takes a
 while to copy (about 7 s per GB on a laptop's disk), so the allowance
 grows by one second for every 50 MB of `flightdeck.db` and its
 write-ahead log in the service's data dir, less than half the slowest
-rate measured: 139 s for 2.45 GB. A service on `--database-url-file`
+rate measured: 139 s for 2.45 GB. A `--database-url-file` whose URL is a
+SQLite file with an absolute path gets that file's allowance. Any other
 gets 300 s, the Helm chart's start-up allowance: the command does not
-open that database, so it does not know its size, and an `install` that gave up would stop the server
-inside a migration, where an interrupted `CREATE INDEX CONCURRENTLY`
-leaves a schema every later start refuses. When the allowance is above
+open a Postgres, so it does not know its size, and an `install` that
+gave up would stop the server inside a migration, where an interrupted
+`CREATE INDEX CONCURRENTLY` leaves a schema every later start refuses. When the allowance is above
 90 s the command says so in one line before it starts the service, with
 the database's size when it knows it. The allowance is only a limit: the
 wait ends as soon as the service answers, and a process that exited is

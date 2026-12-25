@@ -331,3 +331,115 @@ func TestCreateDirectives_RollsBackEveryRowWhenOneFails(t *testing.T) {
 		}
 	})
 }
+
+// makeSubAgent links child under parent, as the worker does.
+func makeSubAgent(t *testing.T, s *Store, child, parent string) {
+	t.Helper()
+	if _, err := s.db.ExecContext(context.Background(),
+		`UPDATE sessions SET parent_session_id = $2 WHERE session_id = $1`, child, parent); err != nil {
+		t.Fatalf("makeSubAgent: %v", err)
+	}
+}
+
+func TestFlavorTargets_ACustomDirectiveSkipsSubAgentsAndAStopDoesNot(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		at := startTimes()
+		flavor, subOnly := uniqueTargetFlavor(t), uniqueTargetFlavor(t)
+		agent := seedTargetAgent(t, s, "flightdeck_sensor")
+		seed := func(i int, state, flavor string) string {
+			return seedTargetRun(t, s, agent, at(i),
+				targetRun{clientType: "flightdeck_sensor", state: state, flavor: flavor, context: "{}"})
+		}
+		root, idleRoot := seed(0, "active", flavor), seed(1, "idle", flavor)
+		seed(2, "closed", flavor)
+		child, grandchild := seed(3, "active", flavor), seed(4, "idle", flavor)
+		makeSubAgent(t, s, child, root)
+		makeSubAgent(t, s, grandchild, child)
+		// A flavor whose one live session is a sub-agent of another's.
+		foreign := seed(5, "active", subOnly)
+		makeSubAgent(t, s, foreign, root)
+
+		for _, tc := range []struct {
+			name   string
+			get    func(context.Context, string) ([]string, error)
+			flavor string
+			want   []string
+		}{
+			{"custom", s.GetCustomDirectiveTargetsForFlavor, flavor, []string{root, idleRoot}},
+			{"custom, only a sub-agent live", s.GetCustomDirectiveTargetsForFlavor, subOnly, nil},
+			{"stop", s.GetActiveSessionIDsByFlavor, flavor, []string{root, idleRoot, child, grandchild}},
+			{"stop, only a sub-agent live", s.GetActiveSessionIDsByFlavor, subOnly, []string{foreign}},
+		} {
+			got, err := tc.get(ctx, tc.flavor)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			slices.Sort(got)
+			slices.Sort(tc.want)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s targets = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+}
+
+func TestGetSession_APendingStopMarksOnlyTheSessionsItWillReach(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		at := startTimes()
+		flavor := uniqueTargetFlavor(t)
+		agent := seedTargetAgent(t, s, "flightdeck_sensor")
+		run := targetRun{clientType: "flightdeck_sensor", state: "active", flavor: flavor, context: "{}"}
+		stopped, sibling := seedTargetRun(t, s, agent, at(0), run), seedTargetRun(t, s, agent, at(1), run)
+		// Rows with no session escape the agent's cleanup.
+		t.Cleanup(func() { _, _ = s.db.ExecContext(ctx, `DELETE FROM directives WHERE flavor = $1`, flavor) })
+
+		expect := func(when string, wantStopped, wantSibling bool) {
+			t.Helper()
+			for _, c := range []struct {
+				name, id string
+				want     bool
+			}{{"stopped", stopped, wantStopped}, {"sibling", sibling, wantSibling}} {
+				sess, err := s.GetSession(ctx, c.id)
+				if err != nil || sess == nil {
+					t.Fatalf("GetSession(%s): %v, %v", c.name, sess, err)
+				}
+				if sess.HasPendingDirective != c.want {
+					t.Errorf("%s: %s run pending = %v, want %v", when, c.name, sess.HasPendingDirective, c.want)
+				}
+			}
+		}
+		deliver := func(id string) {
+			t.Helper()
+			if _, err := s.db.ExecContext(ctx,
+				`UPDATE directives SET delivered_at = `+s.d.Now()+` WHERE id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		expect("nothing issued", false, false)
+
+		// The row a flavor stop writes per session, and the shape of a
+		// budget stop: both name the session and the flavor.
+		row, err := s.CreateDirective(ctx, Directive{SessionID: &stopped, Flavor: &flavor, Action: "shutdown"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect("a stop for one session of the flavor", true, false)
+		deliver(row.ID)
+		expect("that stop delivered", false, false)
+
+		row, err = s.CreateDirective(ctx, Directive{Flavor: &flavor, Action: "shutdown"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect("a stop for the flavor with no session", true, true)
+		deliver(row.ID)
+
+		if _, err = s.CreateDirective(ctx, Directive{SessionID: &stopped, Flavor: &flavor, Action: "custom"}); err != nil {
+			t.Fatal(err)
+		}
+		expect("a custom directive", false, false)
+	})
+}

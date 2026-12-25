@@ -53,7 +53,7 @@ func testClaudeCmdShim(t *testing.T, exe, shimDir string) {
 		t.Setenv("FAKE_CLAUDE_STATE", state)
 		c := NewClaudeCode(exec.LookPath, Exec)
 		det, err := c.Detect(context.Background())
-		if err != nil || !det.Found || !strings.EqualFold(det.Path, shim) || det.Version != "2.1.325 (Claude Code)" {
+		if err != nil || !det.Found || !strings.EqualFold(det.Path, shim) || det.Version != standInVersionLine {
 			t.Fatalf("Detect = %+v, %v; want %s and the stand-in's version", det, err, shim)
 		}
 		if _, err := applyConnect(t, c, Target{Server: "https://fd.example.com", Token: testToken}); err != nil {

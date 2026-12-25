@@ -41,8 +41,11 @@ function linkOnly(record) {
 
 // The signature of a thinking block. Some models' signatures hold, in
 // base64, the id of the API organization the call was billed to, where a
-// search of the text cannot find it. Nothing reads them, so all go.
-const SIGNATURE = /"signature":"[^"]*"/g;
+// search of the text cannot find it. Nothing reads them, so all go, one in
+// JSON inside a string too, where every quote has the same backslashes
+// before it. The value is base64, so it ends at the first quote or
+// backslash, also where the string around it was cut off inside it.
+const SIGNATURE = /(\\*)"signature\1":(\s*)\1"[^"\\]*/g;
 
 /** A transcript with only what a fixture keeps, scrubbed. */
 export function fixtureTranscript(text, scrub) {
@@ -55,7 +58,7 @@ export function fixtureTranscript(text, scrub) {
       continue;
     }
     if (kept(record)) {
-      out += `${line.replace(SIGNATURE, '"signature":""')}\n`;
+      out += `${line.replace(SIGNATURE, '$1"signature$1":$2$1"')}\n`;
       continue;
     }
     const link = linkOnly(record);

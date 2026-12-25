@@ -214,6 +214,14 @@ make -C api test
 make -C dashboard test
 ```
 
+The sensor, plugin and integration suites ignore the `FLIGHTDECK_*` variables
+in your shell (only the integration suite's own `FLIGHTDECK_TEST_*` and the
+plugin's `FLIGHTDECK_LIVE_CLAUDE` count). A run of the sensor or plugin suite
+therefore never reports to the Flightdeck you use. The integration suite does
+write to a Flightdeck: the stack under test, by default the dev stack on
+`localhost:4000`. If that stack is the one you use, the run adds its fixtures and
+test sessions to your data.
+
 `make test-integration` runs against the dev stack on whichever database it was
 started with (CI runs it on Postgres 16, Postgres 18 and SQLite). It seeds the
 canonical fixtures, then runs the suite in two phases. The parallel phase runs under [pytest-xdist](https://pypi.org/project/pytest-xdist/)
@@ -454,7 +462,8 @@ This runs:
 Run `shellcheck` on any script under `scripts/` you touch
 (`uvx --from shellcheck-py shellcheck scripts/<name>.sh` needs no install).
 After a change to the Helm chart run `make -C helm test`, which renders every
-supported shape and every refusal (`scripts/helm-chart-test.sh`); after a
+supported shape and every refusal (`scripts/helm-chart-test.sh`), and after a
+change to its schema check, `scripts/test-helm-schema-check.sh`; after a
 change to the user compose files, `scripts/compose-smoke.sh <image>` against
 an image built with `docker build -t flightdeck:dev .`.
 

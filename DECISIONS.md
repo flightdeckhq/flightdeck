@@ -1483,6 +1483,62 @@ would rest on a public hook instead of private modules, but it drops users
 on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
 release breaks the layout in a way the patch cannot follow.
 
+## D-PC1 -- A client asks for its ancestors' directives, and a directive names its session
+
+**Date:** 2026-12-25
+**Decision:** an event may list up to 16 other sessions in
+`directive_session_ids`; ingestion answers with the oldest directive pending
+for any of them or its own session. The response names the addressee in
+`directive.session_id`, and `features` says the server does this.
+**Why:** when only a run's sub-agents make calls, a Stop on the root needs a
+way to arrive. A directive is delivered once, and sensors up to 0.11 discard
+the response to a child's start and end.
+**Cost accepted:** a valid token can use up the directives of 16 sessions
+with one event. It already could by posting as each; the take is logged at
+info level, which the server prints by default.
+**Rejected alternative:** falling back for every event with a parent (older
+sensors would lose the kill switch); walking `sessions` in ingestion (the
+rows may not exist yet); a heartbeat for the root after each child event (a
+second request per event); a 400 for a `parent_session_id` equal to the
+session (the 0.11 plugin sends it on a `Task` call and would lose the event;
+it is read as absent).
+
+## D-PC1B -- A custom directive sent to a flavor leaves sub-agents out
+
+**Date:** 2026-12-25
+**Decision:** `POST /v1/directives` with `action=custom` and `flavor` reaches
+the flavor's live sessions that have no `parent_session_id`, and answers 404
+when only sub-agents are live. `shutdown_flavor`, `session_id` and `agent_id`
+targets are unchanged.
+**Why:** a sub-agent runs in its parent's process under the parent's flavor.
+Sensors up to 0.11 discard a custom directive sent to one; once sub-agents
+act on directives, one request would run the handler there once per live
+sub-agent.
+**Cost accepted:** a session another service reports as a sub-agent is left
+out too, although it has a process of its own; it can be addressed by
+`session_id` or `agent_id`.
+**Rejected alternative:** keeping sub-agents in and having the sensor run the
+handler once per process (the API would count and leave pending rows no
+handler runs for); leaving them out of `shutdown_flavor` as well (a flavor
+stop would miss a sub-agent whose parent has another flavor).
+
+## D-M50a -- Every event of a turn says which one (`turn_id`), kept in the payload
+
+**Date:** 2026-12-25
+**Decision:** events gain an optional `turn_id`: 1 to 128 printable ASCII
+characters, opaque, the same on a sub-agent's events as on its parent's. A
+client sends its source's own id: Claude Code's prompt id, the trace id for
+OpenTelemetry GenAI frameworks. `originating_event_id` is widened: a child's
+`session_start` may name the event of the parent's run that started it. Both
+live in `events.payload`.
+**Why:** a run could not be split into prompts, nor a tool tied to its call. A
+run is read whole through its existing index; 20,000 events take about 0.1 s,
+so an index on the field would serve no query.
+**Rejected alternative:** a column with an index (a write on every event and a
+migration no query needs); deriving turns from time gaps (wrong as soon as two
+requests overlap); backfilling old rows (they lack the ids); a new id recipe
+for OTLP calls (a retry across the upgrade stores twice).
+
 ## D-M30.4a -- Every coding agent's session and event ids come from one recipe, and Go has one package for them
 
 **Date:** 2026-12-25

@@ -290,7 +290,7 @@ var knownOverBudget = []knownSlow{
 	{storage.SQLite, "1m", "estimated_cost by agent_role 90d", 2200 * time.Millisecond, true,
 		"each metered call joins its run and is priced (1.60-1.85 s on a shared machine)"},
 	{storage.SQLite, "1m", "latency_p95 by framework 90d", 2200 * time.Millisecond, true,
-		"every event joins its run and unnests context.frameworks, in both windows (1.36-1.99 s on a shared machine)"},
+		"every event joins its run and unnests context.frameworks, in both windows (1.27-1.99 s on a shared machine)"},
 	{storage.Postgres, "1m", "estimated_cost by framework 90d", 2200 * time.Millisecond, true,
 		"each metered call joins its run, counts under each of the run's frameworks and is priced (1.44-1.70 s on a shared machine)"},
 }

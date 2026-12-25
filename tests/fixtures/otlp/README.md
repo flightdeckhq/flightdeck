@@ -78,7 +78,7 @@ two versions, by key and without values. In short:
   `user.account_uuid`, `user.account_id`, `organization.id`): 2.1.358 is
   recorded on an API key, 2.1.316 on a login. Tests that need a signed-in
   user keep to 2.1.316.
-- In every scenario the token and cost metrics equal the sums over the
+- In every recorded scenario the token and cost metrics equal the sums over the
   `api_request` records, as in 2.1.316.
 - The only `query_source` values are `sdk` (the conversation) and
   `agent:builtin:general-purpose` (a sub-agent). No start-up check (hence

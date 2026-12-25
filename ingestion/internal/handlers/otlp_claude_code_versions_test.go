@@ -604,8 +604,9 @@ func TestClaudeCodeRecognisedByScope(t *testing.T) {
 }
 
 // What is not Claude Code is refused by the router with its source or its
-// scope named: Cowork whatever its scope, and any other scope whatever
-// service.name it comes with. A framework's scope is the framework's.
+// scope named: Cowork under a Claude Code scope by its source, and any
+// other scope by the scope, whatever service.name it comes with. A
+// framework's scope is the framework's, Cowork's service.name included.
 func TestRouterRefusesWhatIsNotClaudeCode(t *testing.T) {
 	stager := &fakeStager{}
 	router := newTestRouter(stager)
@@ -614,9 +615,12 @@ func TestRouterRefusesWhatIsNotClaudeCode(t *testing.T) {
 	foreign := proto.Clone(cowork).(*collogs.ExportLogsServiceRequest)
 	setServiceName([]*collogs.ExportLogsServiceRequest{cowork}, "cowork")
 	foreign.ResourceLogs[0].ScopeLogs[0].Scope.Name = "io.other"
+	coworkScope := proto.Clone(cowork).(*collogs.ExportLogsServiceRequest)
+	coworkScope.ResourceLogs[0].ScopeLogs[0].Scope.Name = "com.anthropic.cowork.events"
 	for want, req := range map[string]*collogs.ExportLogsServiceRequest{
-		`3 log records not used: source "cowork" is not mapped (3)`:  cowork,
-		`3 log records not used: scope "io.other" is not mapped (3)`: foreign,
+		`3 log records not used: source "cowork" is not mapped (3)`:                     cowork,
+		`3 log records not used: scope "io.other" is not mapped (3)`:                    foreign,
+		`3 log records not used: scope "com.anthropic.cowork.events" is not mapped (3)`: coworkScope,
 	} {
 		if m := router.MapLogs(routerCtx(), req); len(m.Events) != 0 || m.Rejected != 3 || m.Message != want {
 			t.Errorf("%d events, %d rejected %q, want %q", len(m.Events), m.Rejected, m.Message, want)
@@ -637,6 +641,8 @@ func TestRouterRefusesWhatIsNotClaudeCode(t *testing.T) {
 		{"my-agent", "com.anthropic.claude_code.tracing", `1 span not used: source "my-agent" is not mapped`},
 		{"claude-code", "io.other", `1 span not used: scope "io.other" is not mapped (1)`},
 		{"claude-code", "pydantic-ai", ""},
+		{"cowork", "io.other", `1 span not used: scope "io.other" is not mapped (1)`},
+		{"cowork", "pydantic-ai", ""},
 	} {
 		m := router.MapTraces(routerCtx(), spans(c.service, c.scope))
 		if m.Message != c.want || (m.Stage != nil) != (c.want == "") {

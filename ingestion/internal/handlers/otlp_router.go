@@ -25,11 +25,12 @@ const otlpMetricsReason = "metrics repeat span usage"
 
 // OTLPRouter maps each resource of an export request by the dialect its
 // instrumentation scope names: Claude Code (a scope under
-// com.anthropic.claude_code) through the Claude Code dialect, unchanged and matched first, since its own claude_code.tool
-// spans carry a GenAI operation name; a resource carrying one of the
-// recorded GenAI scopes through the GenAI dialect, which stages its
-// spans (and Google ADK's details log records) for the assembler; and
-// any other resource counted as rejected, its scope named.
+// com.anthropic.claude_code) through the Claude Code dialect, unchanged
+// and matched first, since its own claude_code.tool spans carry a GenAI
+// operation name; a resource carrying one of the recorded GenAI scopes
+// through the GenAI dialect, which stages its spans (and Google ADK's
+// details log records) for the assembler; and any other resource counted
+// as rejected, its scope named.
 //
 // It is also where the server's own setting is applied: with content off
 // (WithContentOff) it removes the capture declaration from every resource

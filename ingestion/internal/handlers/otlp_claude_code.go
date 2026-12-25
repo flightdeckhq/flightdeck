@@ -30,8 +30,9 @@ const (
 	// Desktop's Code tab. Any other is a name its user chose.
 	claudeCodeServiceName        = "claude-code"
 	claudeCodeDesktopServiceName = "claude-code-desktop"
-	// coworkServiceName is Anthropic's Cowork, which is no coding agent
-	// and is not mapped whatever scope it logs under.
+	// coworkServiceName is Anthropic's Cowork, which is no coding agent.
+	// This dialect refuses it by name; under a scope that is not Claude
+	// Code's it never gets here, and is any other resource to the router.
 	coworkServiceName = "cowork"
 	// claudeCodeRecordPrefix prefixes the body of each of its log
 	// records (claude_code.api_request); event.name carries the rest.
@@ -775,8 +776,9 @@ func (d *ClaudeCodeDialect) llmError(rec *ccRecord, s *ccSession) map[string]any
 
 // mcpToolNames are the server and tool of an MCP tool record, which
 // Claude Code names only in tool_parameters, and only with
-// OTEL_LOG_TOOL_NAMES=1 or OTEL_LOG_TOOL_DETAILS=1. Nothing else of tool_parameters is read: for
-// other tools it holds their input (a Bash command line).
+// OTEL_LOG_TOOL_NAMES=1 or OTEL_LOG_TOOL_DETAILS=1. Nothing else of
+// tool_parameters is read: for other tools it holds their input (a Bash
+// command line).
 func mcpToolNames(a otlpAttrs) (server, tool string, ok bool) {
 	if a.text("tool_name") != "mcp_tool" {
 		return "", "", false

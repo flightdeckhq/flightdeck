@@ -10390,7 +10390,8 @@ it shows what it last read of the run, without the state badge, the
 Stop Agent control and the duration of a run last read as open: the run
 may have ended since. If that read fails, they stay hidden. Two drawers
 open on the same run share their reads: one read answers every opening
-made before it started. While a drawer is open, the
+and every live change asked for before it started. While a drawer is
+open, the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
 the store's `lastSessionChange` reports the run in a `state` or with

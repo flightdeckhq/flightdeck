@@ -620,8 +620,8 @@ flightdeck/
 │       │                       # mcp_identity, mcp_policy, remembered_decisions
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
-│       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
-│       │                       # organization's id); 2.1.358 also times the transcript around two hooks
+│       │                       # with their transcripts, reduced to structure and usage (Recorded payloads, below);
+│       │                       # 2.1.358 also times the transcript around two hooks
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
 │                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run),
@@ -16339,7 +16339,23 @@ those files:
   requests of the agents and frameworks that export OpenTelemetry, with
   the payloads their hooks received in the same run under `hooks/`;
 - `tests/fixtures/agents/<agent>-<version>/<scenario>/` holds the
-  payloads of the coding agents that report another way.
+  payloads of the coding agents that report another way;
+- `plugin/tests/fixtures/claude-code-<version>/` holds the hook payloads and
+  transcripts of Claude Code that the plugin's tests replay.
+
+The Claude Code recordings under `plugin/` hold structure and usage, not the
+text of a session, because a transcript carries Claude Code's own
+instructions, the model's prose, the output of tools, and at times an account
+id. `plugin/tests/tools/hook-recorder/contract.mjs` lists the fields the plugin
+reads and the few a test asserts on beside them; the recorder drops every
+other. Where a text was, a placeholder says what it was and how long
+(`[model text: 33 characters]`). Only three kinds of text stay: the prompts
+the recorder sends, the exact texts a test asserts on, and the starts the
+plugin knows a text by, such as `[Request interrupted`. The recorder writes
+only this form; the raw recording stays in a temporary directory that it
+deletes. `plugin/tests/hook_recorder.test.mjs` fails on a committed recording
+that holds anything else. `plugin/tests/tools/README.md` lists the fields and
+has the steps. The rest of this section is about the other two trees.
 
 Each scenario has one `manifest.json` that lists its files. For a coding
 agent it also states the agent, the version, the system, the commands,
@@ -16350,7 +16366,7 @@ from). A guide or a changelog calls a behaviour supported only when a
 scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 
-`tests/otlp/fixture_checks.py` walks both trees, in the recorder before
+`tests/otlp/fixture_checks.py` walks those two trees, in the recorder before
 it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
 the committed files. It refuses an unlisted file, an incomplete
 manifest, a home path, an email address, a provider's request id and

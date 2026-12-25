@@ -160,6 +160,11 @@ is unprocessed.
   has its rules, and the steps for a new Claude Code version: compare the
   hook types, record the contract fixtures, run the live suite.
 
+  A committed recording holds the fields the plugin reads and no text of a
+  session: a placeholder stands where each text was. The recorder writes
+  that form, and a test refuses anything else, so never commit a transcript
+  by hand.
+
 ### Playground
 
 Working examples for every supported framework live in

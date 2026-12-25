@@ -1660,3 +1660,20 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-R1 -- A committed Claude Code recording holds structure and usage, not the text of a session
+
+**Date:** 2026-12-25
+**Decision:** a recording under `plugin/tests/fixtures/` keeps the fields the
+plugin reads, the prompts the recorder sends, the texts its tests assert on
+and the starts of text the plugin matches. A placeholder with a length stands
+for every other text. The recorder writes only this form, and a test refuses
+any other. Recordings of other agents and of telemetry are not covered.
+**Why:** a transcript carries far more than the plugin reads: Claude Code's
+own instructions, the model's prose, tool output. One held an account id
+inside a thinking signature, where no search of the text finds it. The
+plugin's events from the reduced recordings differ only in the text.
+**Rejected alternative:** whole transcripts with known identifiers scrubbed
+(a list of what to remove misses what the next version adds); transcripts
+written by hand (they show what we expect, not what Claude Code writes);
+rewriting published history to drop the earlier files.

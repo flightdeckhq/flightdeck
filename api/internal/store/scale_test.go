@@ -292,7 +292,7 @@ var knownOverBudget = []knownSlow{
 	{storage.SQLite, "1m", "latency_p95 by framework 90d", 2200 * time.Millisecond, true,
 		"every event joins its run and unnests context.frameworks, in both windows (1.36-1.99 s on a shared machine)"},
 	{storage.Postgres, "1m", "estimated_cost by framework 90d", 2200 * time.Millisecond, true,
-		"each metered call joins its run, counts under each of the run's frameworks and is priced (1.44-1.46 s)"},
+		"each metered call joins its run, counts under each of the run's frameworks and is priced (1.44-1.70 s on a shared machine)"},
 }
 
 func knownSlowFor(b storage.Backend, size, name string) *knownSlow {

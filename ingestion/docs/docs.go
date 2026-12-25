@@ -181,6 +181,12 @@ const docTemplate = `{
                 },
                 "type": "object"
             }
+        },
+        "securitySchemes": {
+            "BearerAuth": {
+                "scheme": "bearer",
+                "type": "http"
+            }
         }
     },
     "info": {
@@ -932,9 +938,14 @@ const docTemplate = `{
         }
     },
     "openapi": "3.1.0",
+    "security": [
+        {
+            "BearerAuth": []
+        }
+    ],
     "servers": [
         {
-            "url": "localhost:8080/"
+            "url": "/ingest"
         }
     ]
 }`

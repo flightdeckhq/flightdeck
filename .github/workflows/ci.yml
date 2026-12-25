@@ -787,11 +787,12 @@ jobs:
   # and PowerShell 7, the last two with the rewrite and the statements
   # Claude Code adds, and fails when one of the four is not installed;
   # quiet_hooks runs every registered handler through PowerShell against a
-  # broken server. No Claude Code runs here.
+  # broken server; remembered_decisions writes the approvals file under a
+  # Windows path. No Claude Code runs here.
   plugin-windows:
     name: Plugin hook commands on Windows
     runs-on: windows-2022
-    # Both files take about half a minute; ten minutes ends a hung hook.
+    # The files take about half a minute; ten minutes ends a hung hook.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -802,10 +803,10 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Hook commands in every shell, and quiet hooks
+      - name: Hook commands in every shell, quiet hooks, and the approvals file
         shell: pwsh
         working-directory: plugin
-        run: node --test tests/hook_commands.test.mjs tests/quiet_hooks.test.mjs
+        run: node --test tests/hook_commands.test.mjs tests/quiet_hooks.test.mjs tests/remembered_decisions.test.mjs
 
   # Known-vulnerability scan of the npm (dashboard, plugin) and pip
   # (sensor) dependencies; the Go job's govulncheck covers the Go

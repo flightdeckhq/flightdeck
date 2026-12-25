@@ -1,0 +1,9 @@
+{
+ "session_id": "01a2aca5-2353-7491-9d79-4c3a8c82d0f3",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T12-00-33-01a2aca5-2353-7491-9d79-4c3a8c82d0f3.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "SessionStart",
+ "model": "stub-model",
+ "permission_mode": "bypassPermissions",
+ "source": "startup"
+}

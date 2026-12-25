@@ -259,6 +259,26 @@ def events_of(session: Session, event_type: str) -> list[dict[str, Any]]:
     ]
 
 
+@contextlib.contextmanager
+def litellm_callback(callback: Any) -> Iterator[None]:
+    """``callback`` registered with litellm for the block. litellm copies
+    ``litellm.callbacks`` into its other callback lists at each call, so
+    every one is put back as it was afterwards, or the callback would run
+    in later tests."""
+    litellm = sys.modules["litellm"]
+    lists = {
+        name: list(value)
+        for name, value in vars(litellm).items()
+        if name.endswith(("callback", "callbacks")) and isinstance(value, list)
+    }
+    litellm.callbacks = [*litellm.callbacks, callback]
+    try:
+        yield
+    finally:
+        for name, value in lists.items():
+            getattr(litellm, name)[:] = value
+
+
 def _pool_worker(thread: threading.Thread) -> bool:
     """A ``concurrent.futures`` pool worker (litellm's logging executor):
     it lives as long as its pool, so it is never waited for."""

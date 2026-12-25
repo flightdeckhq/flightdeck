@@ -33,6 +33,13 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 # call to an Anthropic model (litellm 1.113).
 os.environ.setdefault("LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS", "True")
 
+from tests import tiktoken_cache  # noqa: E402
+
+# Where tiktoken reads its encodings, fixed before any test runs, so every
+# test sees the same encodings whatever ran before it in its process (see
+# tests/tiktoken_cache.py). Child processes inherit the setting.
+tiktoken_cache.RUN = tiktoken_cache.fix_for_the_run(os.environ)
+
 
 def _sdk_uses_httpx2() -> bool:
     """Whether an installed provider SDK is built on ``httpx2`` (anthropic
@@ -165,6 +172,24 @@ def _tiktoken_downloads_refused(monkeypatch: pytest.MonkeyPatch) -> None:
         return real_read_file(blobpath)
 
     monkeypatch.setattr(tiktoken.load, "read_file", _read_file)
+
+
+@pytest.fixture
+def tiktoken_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """tiktoken without its encodings for the test, as on a machine with
+    none of them cached: loading one fails as a refused download does, so
+    the sensor takes its character estimate. Encodings another test loaded
+    into this process are not used either."""
+    if importlib.util.find_spec("tiktoken") is None:
+        return
+    import requests
+    import tiktoken
+
+    def _refused(name: str, *_args: object, **_kwargs: object) -> Any:
+        raise requests.exceptions.ConnectionError(f"no tiktoken encoding for {name} in this test")
+
+    monkeypatch.setattr(tiktoken, "get_encoding", _refused)
+    monkeypatch.setattr(tiktoken, "encoding_for_model", _refused)
 
 
 @pytest.fixture(autouse=True)

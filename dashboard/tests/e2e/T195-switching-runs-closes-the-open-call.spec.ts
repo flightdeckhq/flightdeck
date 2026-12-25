@@ -27,6 +27,7 @@ import {
   createPrivateSubAgent,
   endPrivateAgent,
   postPrivateEmbeddings,
+  runDrawerOf,
   startPrivateAgent,
   waitForFleetReady,
   type PrivateAgent,
@@ -57,12 +58,6 @@ function post(page: Page, agent: PrivateAgent, sessionId: string, text: string):
   );
 }
 
-/** The drawer of ``sessionId``: the previous run's may still be sliding
- *  out beside it. */
-function drawerOf(page: Page, sessionId: string): Locator {
-  return page.locator(`[data-testid="session-drawer"][data-session-id="${sessionId}"]`);
-}
-
 /** The run's Timeline shows, and no event's detail over it. */
 async function expectTimeline(drawer: Locator): Promise<void> {
   await expect(drawer.getByTestId("session-event-feed")).toBeVisible();
@@ -90,13 +85,13 @@ test.describe("T195 — switching runs closes the open call", () => {
     const childCall = await post(page, child, childRun, "Passage of the child run");
 
     await page.goto(`/events?run=${childRun}`);
-    const childDrawer = drawerOf(page, childRun);
+    const childDrawer = runDrawerOf(page, childRun);
     await childDrawer.getByTestId("drawer-tab-prompts").click();
     await childDrawer.getByTestId(`prompts-row-${childCall}`).click();
     await expect(childDrawer.getByText("Passage of the child run")).toBeVisible();
 
     await childDrawer.getByTestId("drawer-headline-relationship-pill").click();
-    const parentDrawer = drawerOf(page, parentRun);
+    const parentDrawer = runDrawerOf(page, parentRun);
     // The Prompts tab stays the tab, and lists the parent's own call.
     await expect(parentDrawer.getByTestId(`prompts-row-${parentCall}`)).toBeVisible();
     await expect(parentDrawer.getByRole("button", { name: BACK_TO_LIST })).toHaveCount(0);
@@ -116,13 +111,13 @@ test.describe("T195 — switching runs closes the open call", () => {
     const secondCall = await post(page, agent, second, "Passage of the second run");
 
     await page.goto(`/events?agent_id=${agent.agentId}&run=${first}`);
-    const firstDrawer = drawerOf(page, first);
+    const firstDrawer = runDrawerOf(page, first);
     await firstDrawer.getByTestId(`embeddings-event-row-${firstCall}`).click();
     await firstDrawer.getByTestId("open-full-detail").click();
     await expect(firstDrawer.getByTestId("back-to-session")).toBeVisible();
 
     await page.getByRole("button", { name: `Open run ${second}` }).first().click();
-    const secondDrawer = drawerOf(page, second);
+    const secondDrawer = runDrawerOf(page, second);
     await expectTimeline(secondDrawer);
     await expect(secondDrawer.getByTestId(`embeddings-event-row-${secondCall}`)).toBeVisible();
   });
@@ -144,14 +139,14 @@ test.describe("T195 — switching runs closes the open call", () => {
 
     const row = await bringSwimlaneRowIntoView(page, agent.agentName);
     await row.locator(`[data-testid="session-circle-${first}"]`).last().click();
-    const firstDrawer = drawerOf(page, first);
+    const firstDrawer = runDrawerOf(page, first);
     await expect(firstDrawer.getByTestId("back-to-session")).toBeVisible();
 
     // On the row's run id: the open drawer covers the row's middle and
     // right.
     await page.getByTestId("feed-session-id").filter({ hasText: second.slice(0, 8) }).first().click();
     await page.getByTestId("event-detail-view-run").click();
-    const secondDrawer = drawerOf(page, second);
+    const secondDrawer = runDrawerOf(page, second);
     await expectTimeline(secondDrawer);
     await expect(secondDrawer.getByTestId(`embeddings-event-row-${secondCall}`)).toBeVisible();
   });

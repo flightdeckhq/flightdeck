@@ -104,10 +104,11 @@ async function ensureLongRun(baseURL: string, python: string, repoRoot: string):
     // The seeder posts through the fixtures module, which takes the
     // stack from the FLIGHTDECK_TEST_* variables. Every other
     // FLIGHTDECK_* variable is a sensor or plugin setting of the
-    // developer's own shell and stays out of the child.
+    // developer's own shell and stays out of the child, except the
+    // FLIGHTDECK_DEV_* that say where this checkout's dev stack is.
     const env = { ...process.env };
     for (const key of Object.keys(env)) {
-      if (key.startsWith("FLIGHTDECK_") && !key.startsWith("FLIGHTDECK_TEST_")) delete env[key];
+      if (/^FLIGHTDECK_(?!TEST_|DEV_)/.test(key)) delete env[key];
     }
     const script = resolve(repoRoot, "tests", "e2e-fixtures", "seed_long_run.py");
     const result = spawnSync(
@@ -139,7 +140,8 @@ async function ensureLongRun(baseURL: string, python: string, repoRoot: string):
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
   // Before anything is read or written: a stack the suite must not run
-  // against (on SQLite, or at another address with nothing naming its
+  // against (a default stack this checkout did not start, one on
+  // SQLite, or one at another address with nothing naming its
   // Postgres) stops the run here, with the reason. The seeder below
   // makes the same refusal for its own writes; this one covers the
   // specs that run psql.

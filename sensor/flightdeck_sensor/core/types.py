@@ -206,7 +206,9 @@ class PolicyDecisionSummary:
     - ``policy_id`` / ``scope`` — which policy row produced this
       decision. Scope is one of ``"org"`` / ``"flavor:<name>"`` /
       ``"session:<id>"`` / ``"global"`` / ``"local_failsafe"`` (the
-      last only for sensor-side fail-open under MCP-cache miss).
+      last for the sensor's own ``init(limit=...)`` threshold and
+      ``init(mcp_block_on_uncertainty=True)`` block, whose
+      ``policy_id`` is ``"local"``).
     - ``decision`` — the action taken: ``"warn"`` / ``"degrade"`` /
       ``"block"`` / ``"allow"`` / ``"deny"``. Distinct from the
       event_type (which encodes warn-vs-block at the type level)

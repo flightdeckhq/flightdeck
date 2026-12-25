@@ -36,6 +36,7 @@ try:
     import litellm
     import openai
     from google import genai
+    from google.genai import types
     from litellm.integrations.custom_logger import CustomLogger
 except ImportError:
     print("SKIP: pip install litellm openai google-genai to run this example")
@@ -44,6 +45,7 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    GEMINI_TIMEOUT_S,
     MS_PER_S,
     fetch_event_content,
     fetch_events_for_session,
@@ -76,8 +78,13 @@ class _AsksItsOwnQuestions(CustomLogger):  # type: ignore[misc]
 
     def __init__(self, api_key: str) -> None:
         super().__init__()
-        self._openai = openai.OpenAI(api_key=api_key, base_url=GEMINI_OPENAI_BASE)
-        self._genai = genai.Client(api_key=api_key)
+        self._openai = openai.OpenAI(
+            api_key=api_key, base_url=GEMINI_OPENAI_BASE, timeout=GEMINI_TIMEOUT_S
+        )
+        self._genai = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_S * MS_PER_S),
+        )
         self.answers: list[str] = []
 
     def log_pre_api_call(self, model: Any, messages: Any, kwargs: Any) -> None:
@@ -122,7 +129,11 @@ def main() -> None:
     try:
         t0 = time.monotonic()
         reply = litellm.completion(
-            model=f"gemini/{MODEL}", messages=PROMPT, max_tokens=MAX_TOKENS, api_key=api_key
+            model=f"gemini/{MODEL}",
+            messages=PROMPT,
+            max_tokens=MAX_TOKENS,
+            api_key=api_key,
+            timeout=GEMINI_TIMEOUT_S,
         )
         text = reply.choices[0].message.content or ""
         print_result(
@@ -139,6 +150,7 @@ def main() -> None:
             api_key=api_key,
             messages=PROMPT,
             max_tokens=MAX_TOKENS,
+            timeout=GEMINI_TIMEOUT_S,
             stream=True,
         )
         text = "".join((c.choices[0].delta.content or "") if c.choices else "" for c in stream)

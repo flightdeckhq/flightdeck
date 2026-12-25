@@ -307,6 +307,7 @@ flightdeck/
 │   │   │   ├── langgraph.py    # LangGraph StateGraph.add_node and Pregel.stream/astream patches → one child session per run of a hand-built graph's node and per graph run started inside another
 │   │   │   ├── llama_index.py  # LlamaIndex instrumentation span handler → one child session per agent of an agent workflow run
 │   │   │   ├── openai_agents.py # OpenAI Agents SDK wrap → one child session per agent, hand-offs, guardrail tripwires
+│   │   │   ├── _double_count.py # Whether a framework's OpenTelemetry exporter reports to this sensor's server too (OpenAI Agents, ADK)
 │   │   │   ├── google_adk.py   # Google ADK runner plugin → one child session per sub-agent run, hand-offs
 │   │   │   ├── _child_posts.py # Child-session events posted off the event loop, in order (LangGraph and Google ADK wraps)
 │   │   │   └── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
@@ -315,6 +316,7 @@ flightdeck/
 │   │   │   ├── anthropic.py    # AnthropicProvider: handles system, messages, tools, response
 │   │   │   ├── openai.py       # OpenAIProvider: handles messages, tools, response, embeddings input
 │   │   │   ├── google.py       # Gemini provider: usage and content of google-genai requests
+│   │   │   ├── google_interactions.py # Gemini Interactions API: usage, tool calls, stream assembly and content of an interaction
 │   │   │   └── litellm.py      # LitellmProvider: ModelResponse usage / tool-invocation extraction
 │   │   └── compat/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
@@ -435,6 +437,7 @@ flightdeck/
 │   │   │   ├── event.go        # Route incoming event to session, writer, policy evaluator
 │   │   │   ├── model_fields.go # Write-path model rules: billing-mode default, model_requested / model_served, canonical id
 │   │   │   ├── failed_stream.go # A failed stream's delivered and billed tokens on its llm_error, counted like a post_call
+│   │   │   ├── otlp_content.go # The content of OTLP sessions' events removed when the server keeps none
 │   │   │   ├── session.go      # State machine: active/idle/stale/closed/lost + reconciler
 │   │   │   └── policy.go       # Threshold evaluation, directive emission
 │   │   └── writer/
@@ -578,9 +581,13 @@ flightdeck/
 │   │   └── scripts/
 │   │       ├── observe_cli.mjs           # Hook entry: reads + parses stdin, hands the event to claude_code/dispatch.mjs;
 │   │       │                             # re-invoked with --session-end-worker as the detached SessionEnd worker
-│   │       ├── core/                     # Client-agnostic hook-adapter pieces
+│   │       ├── core/                     # Client-agnostic hook-adapter pieces (Shared modules, below)
 │   │       │   ├── config.mjs            # FLIGHTDECK_* resolution, value bounds, plugin version
+│   │       │   ├── log.mjs               # Where the shared modules' messages go: stderr, or what the integration sets
 │   │       │   ├── poster.mjs            # Event POST with timeout + one-line failure logging
+│   │       │   ├── directives.mjs        # The events a directive owes and the sentence a stop refuses with
+│   │       │   ├── tool_content.mjs      # Tool-input sanitiser, tool-output bound, tool error block
+│   │       │   ├── cut.mjs               # Cut marks and the pointers that name a cut value
 │   │       │   ├── state.mjs             # The state directory: every on-disk marker and cache, pruning
 │   │       │   └── events.mjs            # Hook-name -> event_type alias table a binding supplies
 │   │       ├── claude_code/              # Claude Code binding
@@ -590,11 +597,12 @@ flightdeck/
 │   │       │   ├── session.mjs           # Native + Flightdeck session id, marker clearing, session_start backstop
 │   │       │   ├── context.mjs           # Runtime context and Claude Code run-mode signals (entrypoint, CI, remote)
 │   │       │   ├── transcript.mjs        # Transcript JSONL reader: per-call turns, tokens, latency
+│   │       │   ├── compaction_calls.mjs  # The model calls Claude Code made to compact, from its record of its own calls
 │   │       │   ├── post_call.mjs         # Session billing endpoint, cost fields, deduplicated post_call flush
 │   │       │   ├── stop_failure.mjs      # StopFailure -> llm_error: Claude Code's API-error codes in the shared taxonomy
 │   │       │   ├── interrupt.mjs         # Interrupt: the wait for the cut-off turn, the tool calls it stopped
 │   │       │   ├── signals.mjs           # Compaction, model-switch, notification, permission, command, skill-command, task, teammate, cwd, directory, config, elicitation and interrupt hooks -> session_signal
-│   │       │   ├── tools.mjs             # Tool-input sanitiser, tool duration, tool error block
+│   │       │   ├── tools.mjs             # Tool duration, tool event id, tool_call payload
 │   │       │   ├── tool_events.mjs       # Tool event delivery: owed record kept until the POST is answered, rebuild of a failed POST
 │   │       │   ├── mcp.mjs               # MCP tool-name parsing, server fingerprints, mcp_tool_call emission
 │   │       │   ├── mcp_policy_dispatch.mjs  # MCP policy at SessionStart, PreToolUse decision, PostToolUse approval
@@ -606,19 +614,22 @@ flightdeck/
 │   │       ├── uuid5.mjs                 # RFC 4122 v5 UUID, no npm dependency
 │   │       ├── mcp_identity.mjs          # MCP server identity (Node twin of sensor interceptor/mcp_identity.py)
 │   │       ├── mcp_policy.mjs            # MCP policy fetch, per-session policy cache, per-server classification
-│   │       └── remembered_decisions.mjs  # Per-token cache of operator approvals for unknown MCP servers
+│   │       └── remembered_decisions.mjs  # Per-token cache of the user's approvals for unknown MCP servers, in a folder per agent
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract* (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
-│       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
+│       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
+│       │                       # mcp_identity, mcp_policy, remembered_decisions
+│       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
-│       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
-│       │                       # organization's id); 2.1.358 also times the transcript around two hooks
+│       │                       # with their transcripts, reduced to structure and usage (Recorded payloads, below);
+│       │                       # 2.1.358 also times the transcript around two hooks
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
-│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run)
+│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run),
+│                               # opencode-recorder (the plugin that records OpenCode from inside it)
 │
 ├── playground/                 # Working examples per supported framework
 │   ├── _helpers.py             # init_sensor with required flavor + capture defaults
@@ -646,7 +657,10 @@ flightdeck/
 ├── tests/
 │   ├── integration/            # Full-pipeline pytest suite against the dev stack, on Postgres and on SQLite
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
-│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api)
+│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
+│   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
+│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
 ```
@@ -1624,9 +1638,10 @@ builds of the class litellm returned, under its name and module (so its
 stream's attribute dictionary (`base.sdk_stream_twin`). So
 `isinstance`, every attribute, private ones included (`_hidden_params`,
 `completion_stream`, `chunks`), and every method are litellm's; only its
-iteration and the two methods that send a lazily-sent stream's request
-(`fetch_sync_stream` and `fetch_stream`) go through the guard, which
-reads litellm's stream itself. It iterates both ways, `for` and `async
+iteration, the two methods that send a lazily-sent stream's request
+(`fetch_sync_stream` and `fetch_stream`) and the two that close it
+(`close` and `aclose`) go through the guard, which reads litellm's
+stream itself. It iterates both ways, `for` and `async
 for`, whichever call made it, as `CustomStreamWrapper` does, and reading
 it either way is metered once and fails as litellm's does. The guard
 sits in a slot of the subclass, outside the shared dictionary, so the
@@ -1781,6 +1796,11 @@ leaves only through litellm's iteration or its `fetch_sync_stream` /
 `fetch_stream`, which go through the guard (or, for a stream made with
 no session, through the reader that finds its session then), so neither
 path sends it unpoliced; a Router's fetch is that stream's first read.
+A shallow copy of a stream that has not sent its request sends one of its
+own when read if it is a `CustomStreamWrapper` (Gemini's routes), so it is
+a call of its own, policed and reported at its first read; a copy of a
+`text_completion` stream shares the original's generator, so the two make
+one request, reported once, for whichever is read first.
 Every read of a litellm stream runs under the litellm call's mark, so
 the request a first read sends through the OpenAI SDK is the call's, and
 its usage is asked for and handed over as at the call.
@@ -1801,9 +1821,13 @@ iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
 and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
 `CustomStreamWrapper` is a context manager, sync and async, with
 `close()`, and the sync Responses stream has `close()`; on 1.83 and 1.104
-neither is so. Closing is litellm's own and does not report the call: a
-stream left early, closed or not, is reported once it is collected, or
-when its session ends. litellm's `text_completion` stream sends its
+neither is so. `aclose()` is on the chat stream in every one of them, and
+on 1.113 on the async Responses stream too. Closing a stream, with either
+method or by leaving its `with` block, reports the call then, as a stream
+left early unless it had been read to its end, and then runs litellm's
+own close, whose result and exceptions the caller gets; a stream closed
+before its request left reports nothing. A stream left early and never
+closed is reported once it is collected, or when its session ends. litellm's `text_completion` stream sends its
 request at its first read, while the sensor polices it and emits its
 `pre_call` at the call, so a `text_completion` stream never read reports
 a call that was never made. A call that asks to stream but gets a whole
@@ -2064,6 +2088,84 @@ An `embed_content` call stores in `input` the contents its request sent
 these terms, and an `embed_content` call's stored contents under
 Contents (see Session drawer, the Prompts tab).
 
+**Interactions.** `providers/google_interactions.py`
+(`InteractionsProvider`) reads the requests and answers of the
+Interactions API (`client.interactions.create`), whose shapes are not
+`generateContent`'s. No interceptor uses it: `client.interactions` is
+not patched, so an interaction is not metered. What the adapter reads:
+
+- *Arguments.* The SDK takes them as keyword fields or as one `request`
+  (an object or a dict with a `body`); both are read. The model is
+  `model`, or the `agent` id of a request that names an agent, which is
+  what the price catalogue lists the Deep Research agents under. The
+  model of an agent request cannot be swapped (see Token race /
+  forced degrade).
+- *Tokens.* Google's `total_tokens` sums input, tool use, output and
+  thoughts, and an answer can leave the tool-use count out while the
+  total includes it (a Deep Research run's is more than half its
+  tokens). So the total decides:
+
+  | Event field | With `total_tokens` | Without it |
+  |---|---|---|
+  | `tokens_input` | `total_tokens` - `total_output_tokens` - `total_thought_tokens`, never below `total_input_tokens` | `total_input_tokens` + `total_tool_use_tokens` |
+  | `tokens_output` | `total_output_tokens` + `total_thought_tokens` | the same |
+  | `tokens_reasoning` | `total_thought_tokens` | the same |
+  | `tokens_cache_read` | `total_cached_tokens` | the same |
+
+  Tool-use tokens are billed at the input rate. The running count a
+  stream reports before its end (`usage` on `step.stop` and
+  `interaction.status_update`, the `total_usage` of a `step.delta`'s
+  metadata) is read by its named
+  fields only: its total can hold tokens that only the final count
+  names, and as the larger of each count is kept, tokens taken as input
+  here and named as thoughts there would be counted twice.
+- *Outcome.* `stop_reason` is the interaction's `status`, verbatim
+  (`completed`, `requires_action`, `incomplete`, `failed`, ...), and
+  `service_tier` its own, else the `x-gemini-service-tier` header. A
+  `failed` interaction answered with HTTP 200 files an `llm_error`
+  beside its `post_call`, by the code of its first error; an `error`
+  event of a stream is the stream failing (see `llm_error`).
+- *Tool calls.* One per step that is a call: a `function_call` and an
+  `mcp_server_tool_call` under the tool's own name (the second with its
+  `server_name`), a call of a tool Google hosts under its step type
+  (`google_search_call`, `url_context_call`, `code_execution_call`,
+  `file_search_call`, `google_maps_call`, `retrieval_call`,
+  `tool_search_call`, `processing_call`), with the step's `arguments` as
+  input. A result step is never one.
+- *Content.* With capture on, the pieces of the request body as sent:
+  `input` its `input` (a string, one content object, or a list of
+  contents or steps), `system` its `system_instruction`, `tools` its
+  `tools`; `messages` stays empty. `response` is the response body as
+  received, or for a stream the interaction of its last lifecycle event
+  with `steps` rebuilt from the step events: text joined, argument
+  fragments joined and parsed, a thought's summary and signature kept,
+  any other piece kept whole. A turn that names
+  `previous_interaction_id` stores what that request carried.
+
+An interaction error names its cause in a string code, which decides the
+`error_type` ahead of the HTTP status. One table serves the three places
+a code appears: the body of an HTTP error, a stream's `error` event, and
+the `errors` of a failed interaction (gRPC names there, compared in lower
+case):
+
+| Code | `error_type` |
+|---|---|
+| `authentication`, `unauthenticated` | `authentication` |
+| `permission_denied` | `permission` |
+| `not_found`, `model_not_found` | `not_found` |
+| `rate_limit_exceeded`, `too_many_requests`, `resource_exhausted` | `rate_limit` |
+| `quota_exceeded`, `payment_required` | `quota_exceeded` |
+| `service_unavailable`, `unavailable` | `overloaded` |
+| `deadline_exceeded`, `gateway_timeout` | `timeout` |
+| `api_error`, `internal` | `api_error` |
+| `safety`, `recitation`, `prohibited_content`, `spii`, `blocklist`, `content_blocked`, `image_safety`, `image_prohibited_content`, `image_recitation` | `content_filter` |
+| `invalid_request`, `invalid_argument`, `failed_precondition`, `out_of_range`, `parameter_unknown`, `already_exists`, `aborted`, `unimplemented` | `invalid_request` |
+| anything else | by the HTTP status, as above; `other` where there is none |
+
+The `google.rpc` details of a body (a per-day quota, a rejected API key)
+still come first. A `generateContent` error's code is the HTTP status, a
+number, so this table does not apply to it.
+
 **Not patched.** `count_tokens` and `compute_tokens` (no inference
 call; the sensor's estimate is local); the image, video and other
 generation methods of `client.models` (`generate_images`, `edit_image`,
@@ -2132,8 +2234,8 @@ its calls and OTLP carries its structure. An agent reports one way: a
 run reported by both the sensor and an OTLP exporter is counted twice,
 and nothing removes the duplicate
 ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)). The
-OpenAI Agents SDK wrap logs a warning when it can see the run going to
-both (see Sub-agent framework coverage).
+OpenAI Agents SDK and Google ADK wraps log a warning when they can see
+the run going to both (see Sub-agent framework coverage).
 
 "Planned" below is work in [#185](https://github.com/flightdeckhq/flightdeck/issues/185).
 
@@ -2683,7 +2785,9 @@ LlamaIndex ends the run with it (awaiting the handler raises it), and
 the open child ends with `state=error`. The dispatcher discards anything
 a span handler raises, so the handler never stops a run itself. A run
 that never ends (its handler is dropped unawaited) leaves its child
-open until the worker's orphan detection closes it.
+open until the worker's orphan detection closes it. A step that starts
+while its run is ending (a sync step on a worker thread) opens no child
+and is not followed.
 
 The wrap needs llama-index-core 0.14 or later (llama-index-workflows 2),
 the release line whose step spans it reads; on an older release `patch()`
@@ -2758,8 +2862,8 @@ on) logs one warning that the run may be counted twice, naming
 [#279](https://github.com/flightdeckhq/flightdeck/issues/279), when the
 exporter's endpoint (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else
 `OTEL_EXPORTER_OTLP_ENDPOINT`) is this sensor's server host and port or
-is not set; an endpoint on another host logs at debug level. Nothing is
-deduplicated.
+is not set; an endpoint on another host logs at debug level. `localhost`
+and the loopback addresses are one host. Nothing is deduplicated.
 
 #### Google ADK
 
@@ -2830,7 +2934,9 @@ the same plugin callbacks.
   the stream: a cancelled task is known, but `asyncio.timeout`, or a task
   group whose own body reads the stream, has taken the cancellation back
   by then, and a task made per read never had it, so there the agents end
-  normally. `aclosing` avoids that.
+  normally. `aclosing` avoids that. The same holds for the agents of a run
+  nested in the live run (an `AgentTool`'s, at any depth), which ADK
+  cancels with it: they end as the outer run's do.
 - **Messages.** With capture on, a run's first child takes the run's new
   message (its text) as `incoming_message`, and each child its agent's
   last final response (its text) as `outgoing_message`. With capture off
@@ -2896,7 +3002,11 @@ Known limits:
   when `OTEL_EXPORTER_OTLP_ENDPOINT` is set); one pointed at this
   Flightdeck counts each run twice, once by the sensor and once as an
   `otlp` session ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
-  The wrap does not detect it.
+  The first run whose spans go to an OTLP exporter on the process's
+  OpenTelemetry tracer provider logs one warning that says so when the
+  exporter's endpoint is this sensor's server host and port, or cannot be
+  read; an endpoint on another host logs at debug level. Nothing is
+  deduplicated.
 - `run_live` is wrapped as `run_async` is, and is exercised with a
   scripted live connection (the same events patched and unpatched, the
   hand-off and the child, a timeout ending the open child in error), not
@@ -3140,6 +3250,15 @@ degrade target is itself an OpenRouter or SAP model, request parameters
 such as OpenRouter's `models` / `route` (in `extra_body`) or SAP's
 `fallback_sap_modules` pass through unchanged, and that provider may
 serve another model.
+
+A call can have no model to swap (a Gemini interaction with an agent,
+whose id the call is priced under). A provider says so through the
+optional hook `model_swappable`; a degrade then leaves the call as it is.
+It goes out with its own arguments, its `pre_call` carries no degrade
+decision, its events name what ran, and the sensor logs one warning per
+session. A block and a Stop still apply; as for every call, once the
+server has ordered a degrade the sensor no longer checks the block
+threshold itself, and the server enforces it with a Stop.
 
 ### Pydantic schemas
 
@@ -3578,6 +3697,48 @@ With enforcement off the two gate commands end before they start this
 script, so what they print does not depend on the host: `{}` from
 PowerShell, nothing from a POSIX shell (see Hook configuration).
 
+### Shared modules
+
+The modules in `plugin/hooks/scripts/core/`, and the ones beside
+`observe_cli.mjs` (`agent_id`, `mcp_identity`, `mcp_policy`,
+`remembered_decisions`, `uuid5`), are written for any coding agent whose
+integration runs JavaScript. They import nothing from `claude_code/`, and
+neither does any other integration: `plugin/tests/shared_modules.test.mjs`
+fails when one does. So a change to the Claude Code binding cannot change
+the files another agent runs.
+
+`billing.mjs` stands beside them and keeps to the same import boundary,
+but it answers for Claude Code only: it runs `claude auth status` and reads
+`.claude.json` and Claude Code's own variables. Another integration does
+not use it.
+
+Two shared modules read variables Claude Code sets, and use a default
+where they are absent. `core/config.mjs` takes the server, the token and
+enforcement from `CLAUDE_PLUGIN_OPTION_*` when the `FLIGHTDECK_*` variable
+is not set, and has prompt and tool input capture on unless a
+`FLIGHTDECK_*` variable turns it off. `core/state.mjs` keeps its files
+under `CLAUDE_PLUGIN_DATA`, or in the system temp folder without it. What
+else differs between agents is passed in:
+
+- **Messages.** The shared modules write through `core/log.mjs`: one line
+  each, to stderr unless the integration sets another place with
+  `setLog`. A log that cannot be written is ignored.
+- **Directives.** `core/directives.mjs` builds the events a directive owes
+  from the agent's words: its name, the name of its integration, what a
+  stop does to the session, what a budget warning told the user, and what
+  became of a `degrade`. `contracts/directive_events.json` holds words, a
+  directive and the exact events for each case, for this builder and any
+  other implementation of it to assert. The sentence a stop refuses with
+  opens with `Flightdeck: `; Claude Code's opens with `Stopped by
+  Flightdeck: ` (see Enforcement).
+- **Tool content.** `core/tool_content.mjs` holds the input whitelist, the
+  output bound and the error block, with their limits (see Tool input
+  sanitisation, Tool output, Tool calls and failures).
+- **Approvals.** `remembered_decisions.mjs` takes the folder its file is
+  in, Claude Code's by default, so a server approved in one agent is not
+  approved in another (see MCP Protection Policy, Plugin remembered
+  decisions).
+
 ### Hook configuration
 
 `plugin/hooks/hooks.json` registers twenty-seven hooks, each running
@@ -3595,10 +3756,11 @@ Each value is sized for the hook's normal worst case:
 | `PreToolUse` | 10 | local reads only (the policy cache, remembered decisions and, with enforcement on, the control state), plus a 2 s heartbeat when the session has been quiet for 5 s |
 | `UserPromptSubmit` (the enforcement gate) | 10 | the same control-state read and heartbeat |
 | `PostToolUse`, `PostToolUseFailure`, `Stop`, `StopFailure` | 30 | the transcript flush: up to two `claude auth status` runs (5 s each) for a session whose billing mode is not settled, then 2 s per unsent turn |
-| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, the same flush, the tool calls the interrupt stopped, then the signal's POST (2 s) |
+| `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, and up to 1 s more while a subagent is still running, the same flush, the tool calls the interrupt stopped, the ends of the subagents it cut off, then the signal's POST (2 s) |
+| `PostCompact` | 30 | the same flush, the compaction's own model call included, then the signal's POST (2 s) |
 | `SubagentStop` | 30 | up to 2 s for the subagent's final turn to reach its transcript, the same flush over that transcript, then the child `session_end` |
-| `SubagentStart` | 15 | up to 1 s for the subagent's files, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
-| `PreCompact`, `PostCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
+| `SubagentStart` | 15 | up to 1 s for the subagent's files, and on a resume up to 1 s for the message that resumed it, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
+| `PreCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
 
 Claude Code cancels a synchronous hook that runs out of time and carries on, as for
 any non-blocking error. What the hook had not done by then is deferred
@@ -3661,7 +3823,9 @@ These stay synchronous:
   approval the next call's `PreToolUse` reads;
 - `SessionEnd` hands off to its worker inside Claude Code's exit budget;
 - `PreCompact`, `PostCompact` and `PostModelSwitch` are rare and send one
-  event each, and in a print-mode run a compaction or a `/model` switch
+  event each (`PostCompact` after the transcript flush, which seldom finds
+  more to send than the compaction's own call, but also sends what earlier
+  hooks still owe), and in a print-mode run a compaction or a `/model` switch
   is often the run's last act, so Claude Code would cancel them as
   pending async hooks at exit. Claude Code holds the next request up to
   five seconds for a `PostModelSwitch` hook's output; the plugin's
@@ -3734,7 +3898,9 @@ The same lateness applies to a subagent: its interior hooks run async,
 so on a slow server an interior `tool_call` can reach the worker after
 the child's `session_end` (sent by `SubagentStop`) and be stored without
 side effects. Such a late hook never sends the child's `session_start`
-again (see Subagent hooks), so it cannot reopen the child.
+again (see Subagent hooks), so it cannot reopen the child, and it dates
+its tool event when it started, or a millisecond before the child's end
+when that is earlier, so the timeline shows the end last.
 
 ### Session identity
 
@@ -3940,7 +4106,7 @@ session's own parent: null when the main session made the call.
 With `capturePrompts` on, a `tool_call`'s content carries the tool's
 response as one `tool_result` block under `response`, whose `content` is
 a string of at most 2000 characters (`TOOL_OUTPUT_MAX_CHARS` in
-`tools.mjs`). The bound keeps a preview: the head of a command's output
+`core/tool_content.mjs`). The bound keeps a preview: the head of a command's output
 or of a file read shows what the tool returned, while the whole response
 would be stored again on every tool call of a session. The bound counts
 characters (code points), so a cut never splits one.
@@ -4142,10 +4308,12 @@ the parent's `Agent` tool call. Both exist by the time the asynchronous
   so parallel subagents each get their own; without a meta file it is
   the subagent transcript's first user message given as a string, and
   a fork has none.
-- The outgoing message is the `message` of the subagent's last
-  `SubagentHandback` call (the tool a subagent reports back through),
-  else the hook's `last_assistant_message`, else the text of the
-  subagent's last assistant turn.
+- The outgoing message is the `message` of the last `SubagentHandback`
+  call (the tool a subagent reports back through) of the execution that
+  ends, else the hook's `last_assistant_message`, else the text of that
+  execution's last assistant turn. An execution starts at the last prompt
+  before the subagent's last turn, so a resumed subagent that answers in
+  plain text does not repeat the report of an earlier execution.
 - A hook that carries `tool_input.prompt` or `tool_response` itself
   (older Claude Code versions) uses those.
 
@@ -4175,7 +4343,10 @@ record too, with the origin `task-notification`, but its text is Claude
 Code's notice of the task rather than a message to the subagent, so a
 wake's start carries no message, neither the notice nor the spawn's
 prompt. The first start of a subagent that ran before, under an earlier
-parent session, carries the resume's message the same way. A
+parent session, carries the resume's message the same way. Claude Code
+runs `SubagentStart` about a tenth of a second before that record is on
+disk, so the hook of a subagent that ran before waits for it, up to one
+second; without capture there is no message to wait for. A
 hook of the child that runs while the marker is in place, an async hook
 of an execution that has ended, never sends a `session_start`, so it
 cannot reopen the child; it first waits up to one second for a resume's
@@ -4215,14 +4386,25 @@ and costs the background hook the full two seconds. The check for a
 resume's prompt after the final turn (above) then runs as for any other
 final turn, except that a queued command after a hand-back is not taken
 for a resume, since it can be a notification that arrived with the
-hand-back's own result. Until it is accepted the end is owed:
+hand-back's own result.
+
+Claude Code runs `SubagentStop` for a hand-back before `PostToolUse` for
+the `SubagentHandback` call itself. The call still reaches the server
+before the child's end: its hook does not wait for a resume's
+`SubagentStart` as other late hooks do, and is done well inside the two
+seconds `SubagentStop` waits after a hand-back. It is dated just before
+the end (see Hook configuration). When that hook takes more than two
+seconds to start, the call is stored on the closed child, in the same
+place in the timeline.
+
+Until it is accepted the end is owed:
 `SubagentStop` records it in `subagent-ends-<outer session id>.json`
 before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
-`Stop`, `StopFailure` or `SubagentStop`) sends the remaining turns and
-the end, and the `SessionEnd` worker does so last; as with a turn's
-claim, an entry whose process is alive is left to it. An end still owed
+`Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
+the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
+turn's claim, an entry whose process is alive is left to it. An end still owed
 when its subagent is resumed is sent before the resume's
 `session_start`, and dropped if that fails, so that it cannot close the
 resumed child.
@@ -4257,10 +4439,26 @@ read from its meta file's `agentType`), taking over orphaned claims, and
 sends the ends still owed. A session without a mint time skips that
 pass.
 
+**Interrupted subagents.** Claude Code runs no `SubagentStop` for a
+subagent it cut off: one that was running when someone interrupted the
+turn, or one the model stopped with `TaskStop`. It writes the interrupt
+marker (`[Request interrupted`) as the last record of the subagent's
+transcript instead. So the parent's `Interrupt` and `Stop` hooks, and the
+`SessionEnd` worker last, look at each subagent of the session that has
+started and not ended, and one whose transcript ends in that marker is ended as `SubagentStop` would
+have ended it: its unsent turns, the tool events it owes, then a child
+`session_end`, dated when the marker was written, with `end_reason`
+`interrupted` and no `outgoing_message`, since it reported nothing.
+`Interrupt` waits up to a second for the marker while a subagent is still
+running. A background subagent the interrupt left alone gets no marker
+and stays open for its own `SubagentStop`. An interrupted subagent that
+is resumed later is a resume like any other. The end is owed like any
+other too, so a failed POST is sent by a later hook.
+
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child
 `session_end` (disambiguation). Subagent crashes that never
-reach a clean `SubagentStop` fall through the worker's existing
+reach a clean `SubagentStop`, and leave no interrupt marker, fall through the worker's existing
 state-revival path: the child session ages from
 `active` to `stale` to `lost`, and the next event for the
 `session_id` (or the reconciler) closes the loop.
@@ -4308,6 +4506,41 @@ turns included); a subagent's counts only its own turns. The plugin
 sends no `cost_reported`: Claude Code's transcript holds its cost only
 as occasional cumulative session totals, so its calls are priced from
 the pricing table like any other.
+
+**Compaction calls.** The model call that writes a compaction's summary is
+in no transcript. Claude Code keeps it in
+`<parent>/subagents/model-calls/calls.jsonl.record`, one file for the
+session and all its subagents, as a chain of three records: the request
+(`attachment.sent`: the model, the reasoning effort, and in `from.runs` the
+stretches of conversation it was made from), the instruction, and the
+outcome (`attachment.came`: the request id, stop reason and usage). The
+outcome is on disk before `PostCompact` runs, and a later `--resume`
+appends to the same file. In the versions checked (2.1.339 to 2.1.358) only
+compactions are recorded there (`attachment.source` is `compact`); a
+version that writes no such file has its compactions' tokens uncounted.
+
+Every flush reads the file together with the transcript and sends each
+compaction call among the turns, in time order and under the same rules
+(once, retried, bounded by the session's mint time), so it counts in
+`tokens_used_session` too. Its `post_call` has the request's model as
+`model` and `model_requested`, no `model_served` (the record does not name
+the model that answered), `provider_metadata.query_source` = `compact`, the
+outcome's time as its timestamp, and the time since the request as
+`latency_ms`. Its event id is derived from the outcome record's `uuid`,
+which stands in for the message id Claude Code does not record.
+`PostCompact` flushes, so the call shows when the compaction ends, before
+its `context_compacted` signal.
+
+A call belongs to the conversation that was compacted. The last of
+`from.runs` that is not the instruction's own (`agentId` `model-calls`)
+names it: a subagent by its `agentId`, the main conversation by having
+none. So a subagent's compaction is reported on its child session. A call
+is not sent when its request record is missing, because its session is then
+unknown; when its outcome has no usage, which is how Claude Code records a
+compaction that was interrupted; or when its `source` is anything but
+`compact`, because such a call could be in a transcript as well. The event
+carries no content, with capture on either: the record holds no response,
+and the summary is on the `context_compacted` signal.
 
 A turn whose every record carries Claude Code's `<synthetic>` model is
 not a model call: Claude Code writes one, with zero usage, for a turn
@@ -4729,6 +4962,9 @@ enforcement on, the plugin applies it to the session's control state
 | `degrade` | A hook cannot change Claude Code's model, so a degrade is advisory: the user is told the session crossed the degrade threshold and how to switch (`/model <degrade_to>`); `policy_degrade` and an `acknowledged` `directive_result` are sent. |
 | `custom` | Not supported: `directive_result` with `directive_status=error`. |
 
+The events are built by the shared `core/directives.mjs` from Claude
+Code's words, which `claude_code/control.mjs` holds (see Shared modules).
+
 A subagent's hooks also apply the control state of the session that
 spawned it, so stopping a session stops its subagents.
 
@@ -4802,7 +5038,9 @@ carries a display label and the defaults below:
   on to withhold it. For these types the worker replaces `error.message`
   with `<redacted>` on a session whose stored capture posture is off,
   whatever the event says. The sensor and the Agent SDK interceptor run
-  inside the agent's own process and apply capture before sending.
+  inside the agent's own process and apply capture before sending. The
+  tool input of a permission or skill-command signal is dropped on such a
+  session for every client type (see `session_signal`).
 
 An unknown `client_type` never reaches storage (ingestion rejects it).
 A session row with a NULL `client_type` (a parent stub written before
@@ -5145,15 +5383,20 @@ Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
 write-once onto `sessions.capture_prompts` (the first authoritative
 `session_start` pins it and no later event can flip an established
-session's posture). Every content sink — the `event_content` table and
-the inline MCP `content` projection into `events.payload` — is gated on
-that stored session value, not on the per-event `has_content` flag.
+session's posture). Every content sink — the `event_content` table,
+the inline MCP `content` projection into `events.payload` and the tool
+input in a permission or skill-command signal's `signal_data` (see
+`session_signal`) — is
+gated on that stored session value, not on the per-event `has_content`
+flag.
 Content whose session posture is off, or still not known on the last
 delivery the retry budget allows (an event carrying content waits for
 its session's posture first; see Worker > NATS consumer), is dropped
 and `has_content` is forced false on the stored row. This prevents a forged
 event on the message bus from persisting prompt content for a
-capture-off session. When `capture_prompts=true` for the session, the
+capture-off session. On a server set to keep no OTLP content the workers
+drop an OTLP session's content whatever its row says (OTLP ingest >
+Content). When `capture_prompts=true` for the session, the
 `content` field contains a `PromptContent` object the worker stores in
 `event_content`, setting `has_content=true` on the event row. Its
 `system` is the call's system prompt as the provider received it, by
@@ -5187,11 +5430,14 @@ on `session_start` only; other clients may send it on any event. The
 worker reads it on every type but `session_end`. For every client but two
 it is stored once: the first non-empty context, whichever event brings
 it, becomes `sessions.context`, and the context of a later event does not
-change it. The exception is Codex CLI (`codex`) and Gemini CLI
-(`gemini_cli`): the worker merges the context of each of their events
-into the stored one key by key, and a later `session_start` from their
-hooks replaces the keys it carries (see Session state machine > A context
-from two sources).
+change it. Two cases store nothing: an event that arrives on a closed
+session and does not re-attach it is skipped whole, its context
+included, and a second `session_start` does not fill a stored empty
+object (`{}`), although any other event does. The two clients are Codex
+CLI (`codex`) and Gemini CLI (`gemini_cli`): the worker merges the
+context of each of their events into the stored one key by key, and a
+later `session_start` from their hooks replaces the keys it carries (see
+Session state machine > A context from two sources).
 
 #### Token, model and cost fields
 
@@ -5786,9 +6032,9 @@ record of any other resource, with a message naming its scope (`scope
 
 **Content.** Content that arrives over OTLP is kept only when two things
 hold. The exporter declares it: the resource carries
-`flightdeck.capture_prompts=true`. And the server allows it: ingestion
-runs with `FLIGHTDECK_OTLP_CONTENT` unset or `declared`. With
-`FLIGHTDECK_OTLP_CONTENT=off` the receiver removes the attribute, every
+`flightdeck.capture_prompts=true`. And the server allows it: it runs
+with `--otlp-content declared` (`FLIGHTDECK_OTLP_CONTENT`), the default.
+With `--otlp-content off` the receiver removes the attribute, every
 occurrence of it, from every resource of a logs or traces request before
 a dialect reads the request. Everything after that runs as for an
 exporter that never declared capture: each session a request starts says
@@ -5799,8 +6045,11 @@ setting belongs to the server's operator: no request, resource attribute,
 token or API call changes it, and it can only withhold content, never
 turn capture on. Any other value refuses the start, naming the two, so a
 typo cannot leave content on. It covers the OTLP routes; the sensor and
-the plugin declare capture on `POST /v1/events`. Ingestion logs the
-setting once at start (`otlp content capture`).
+the plugin declare capture on `POST /v1/events`. The binary hands what
+its flag or variable decided to ingestion and the workers in
+`FLIGHTDECK_OTLP_CONTENT`, and each logs it once at start (`otlp content
+capture`), so a deployment that runs them apart shows whether they
+agree.
 
 An exporter whose declaration is not honoured is told in
 `partial_success`: `content not stored: content capture is off on this
@@ -5809,15 +6058,65 @@ resources that declared capture, joined with `; ` to the reasons for any
 rejected records. The export's log line has the same count as
 `content_withheld`. Both are counts; neither quotes an attribute.
 
-What the setting does not reach: it is applied to a request as it
-arrives, by the replica that receives it, so it holds for all traffic
-once every replica has restarted with it. Content already in
-`event_content` stays, and content staged or published to the message bus
-before the restart is still assembled and stored. A session that began
-with capture on keeps `capture_prompts=true` on its row, which is written
-once; its later events carry no content. A session that began under `off`
-stays without content after the server goes back to `declared`; new
-sessions capture again.
+Content that was staged before the setting changed is not stored either.
+With `off` the assembler takes every trace as one without capture,
+whatever posture its row has, so its sessions say `capture_prompts=false`
+and its events, whose ids do not change, carry no content, sub-agent
+message or error text. The content sweep deletes staged content of any
+age instead of waiting a day, once when the assembler starts and then
+every minute (GenAI dialect, below).
+
+Nor is content that was published to the message bus before the restart,
+which can wait there for days while no worker runs. With `off` the
+workers remove it from every event of a session that came over OTLP,
+right after the duplicate check and before anything else reads the event:
+
+| Field | What is left |
+|---|---|
+| `content`, `has_content` | nothing, `false` |
+| `incoming_message`, `outgoing_message` | nothing |
+| `arguments`, `rendered`, and `result` on every event but a `directive_result` | nothing |
+| `signal_data` of a signal that can hold a tool's input (see `session_signal`) | the keys the capture gate keeps |
+| `error.message` of a `tool_call` or `mcp_tool_call` | `<redacted>` |
+| `error.message` of a `session_end` | nothing |
+| `error.error_message` of an `llm_error` | the summary in front of the first `: ` |
+| `capture_prompts` of a `session_start` | `false` |
+
+An `error` on these events that is not an object is content whole: a
+tool's becomes `<redacted>`, the others' is removed. Tokens, costs,
+names, types and ids stay. The rules do not ask what the session's row
+says about capture, so they also hold on a session that began with
+capture on. Whether a session came over OTLP is decided like this:
+
+- an event whose `client_type` is `otlp` did, and one whose `client_type`
+  is `flightdeck_sensor` did not;
+- a `session_start` says so itself, in `context.telemetry`: `otlp`, or a
+  value that begins with `otlp+` (hooks that report beside the agent's own
+  telemetry), so a session such a hook starts is stored with
+  `capture_prompts=false` too;
+- any other event goes by the `context.telemetry` stored on its session's
+  row. When the row is missing or has no capture posture yet, the event is
+  redelivered as one that waits for its posture is (Worker > NATS
+  consumer). On the last delivery an answer that is still missing, or a
+  read that fails, counts as OTLP.
+
+Only an event that has something to remove is asked about, and the
+sessions of the sensor and of the Claude Code plugin keep their content.
+With `declared` none of this runs and no query is added.
+
+What the setting does not reach: each replica applies it to the requests
+it receives, the traces it assembles and the events it stores, so it
+holds for all traffic once every replica, of the workers as well as of
+ingestion, has restarted with it. Content already in `event_content`
+stays, and a published message stays in the bus's file until the stream's
+age limit, where no API reads it. A trace whose content was swept and
+that is assembled only after the server went back to `declared` keeps its
+own posture: its sessions say capture is on, and only what was staged
+since has content. A session that began with capture on keeps
+`capture_prompts=true` on its row, which is written once; its later
+events carry no content. A session that began under `off` stays without
+content after the server goes back to `declared`; new sessions capture
+again.
 
 Many agents send content whatever their own switches say, so what arrives
 never counts as a declaration. Every dialect follows these rules:
@@ -5844,10 +6143,10 @@ never counts as a declaration. Every dialect follows these rules:
    that holds a command line, a path or a URL is content.
 7. Where an `llm_error` carries the provider's text, the text follows a
    summary and `: `, and the summary alone (`Claude Code API error (HTTP
-   529)`) is what is left with capture off.
+   529)`) is what is left with capture off. The workers cut there too.
 8. Every synthetic `session_start` carries `context.telemetry`: `otlp`, or
    a value that begins with `otlp+` for a source that adds another channel
-   to its telemetry.
+   to its telemetry. The workers recognise the session by it.
 9. Every source the router maps has a case, from its own recordings, in
    the test that sends declared content to a server set to `off` and looks
    for it in every event, staged record, answer and log line. The test
@@ -6239,12 +6538,14 @@ tokens. A trace's staged records are deleted 1 hour after a `complete`
 assembly and 24 hours after any other, so late ancestry can still be
 used while its session can still be re-attached; a sweep every 10
 minutes deletes expired traces, and one every minute deletes staged
-content more than 24 hours and 30 seconds after it was staged. A record
-that arrives after its trace's rows were deleted starts a new trace row
-with no ancestry: it is assembled as a trace whose root never arrived,
-its calls going to the unattributed session, and a record already
-assembled before is published under the same ids again, which the
-worker drops as copies.
+content more than 24 hours and 30 seconds after it was staged. On a
+server that keeps no OTLP content the second sweep deletes staged content
+of any age and also runs when the assembler starts. A record that
+arrives after its trace's rows were deleted starts a new trace row with
+no ancestry: it is assembled as a trace whose root never arrived, its
+calls going to the unattributed session, and a record already assembled
+before is published under the same ids again, which the worker drops as
+copies.
 
 **Sessions.** Each `invoke_agent` span with a `gen_ai.agent.name` is a
 session. An agent span with no agent span among its ancestors is a
@@ -6436,21 +6737,22 @@ Captured content is the one content Flightdeck writes outside
 `otlp_span_content` while its trace is assembled, is written only when
 the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
-seconds. With capture off nothing is staged, and no content reaches any
-table. Assembled content lands in `event_content` like any other, stored
-as the framework sent it, never converted to a provider's format, with
+seconds (at any age when the server keeps no OTLP content). With capture
+off nothing is staged, and no content reaches any table. Assembled
+content lands in `event_content` like any other, stored as the framework
+sent it, never converted to a provider's format, with
 `provider=otel_genai`. A `post_call` carries content when its call has
 input messages, output messages or system instructions (tool definitions
 alone describe the agent, not the call, so a call with only those
-carries none): `system` from `gen_ai.system_instructions`, as staged
-(a string that holds a JSON object or array is read as that JSON): a
-list, the conventions' list of parts that every recorded framework
-sends, is stored in `system_blocks` as the list; text in
-`system_prompt` as the text; any other value (an object, from such a
-string or a map attribute, a number or a boolean) in `system_prompt` as
-its JSON text, which the worker would otherwise drop, since it stores a
-`system` only as text or a list. `messages` from the input messages and `response`
-from the output messages (each `[]` when absent), `tools` from the tool
+carries none): `system` from `gen_ai.system_instructions`, as staged (a
+string that holds a JSON object or array is read as that JSON): a list,
+the conventions' list of parts that every recorded framework sends, is
+stored in `system_blocks` as the list; text in `system_prompt` as the
+text; any other value (an object, from such a string or a map attribute,
+a number or a boolean) in `system_prompt` as its JSON text, which the
+worker would otherwise drop, since it stores a `system` only as text or
+a list. `messages` from the input messages and `response` from the
+output messages (each `[]` when absent), `tools` from the tool
 definitions and `model` the requested model (empty when none). A Google
 ADK `post_call` takes its content from the log record with its span id,
 whichever of the two arrived first; the log record's keys win over the
@@ -6470,8 +6772,9 @@ and result only inside the next model call's messages, so its
 only at assembly, so it is staged like a child's, then deleted with the
 trace's content without being published. The same text is in the root's
 model calls' `messages` and `response`. An assembler that publishes
-without capture (the posture turned off during the assembly) drops all
-of it: content, sub-agent messages and error text.
+without capture (the posture turned off during the assembly, or the
+server keeps no OTLP content) drops all of it: content, sub-agent
+messages and error text.
 
 **Lifecycle.** A GenAI session reaches the dashboard after its run
 ends, 3 to 30 seconds later, already closed, with the run's own start
@@ -6487,8 +6790,10 @@ second, an index probe of the empty set of pending traces, and the two
 sweeps. The staging tables answer what is waiting: the pending
 traces, the oldest pending trace's age, and the reasons traces were
 assembled. A sensor and an OTLP exporter reporting the same run report
-it twice, and nothing detects it, so an agent should report one way
-(detection: [#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
+it twice, and the server does not detect it, so an agent should report
+one way (detection: [#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
+The sensor's OpenAI Agents SDK and Google ADK wraps log a warning when
+they can see the run going to both.
 
 ---
 
@@ -6681,7 +6986,11 @@ redelivery of an early `session_end` does, each after one second and
 after two:
 
 - an event carrying content whose row is missing or has no capture
-  posture, before the worker falls back to lazy creation;
+  posture, before the worker falls back to lazy creation. With
+  `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message, an
+  MCP call's input or output, a signal's tool input, or error text waits the same way, since the
+  row also says whether the session came over OTLP (OTLP ingest >
+  Content);
 - a token-bearing event (a `post_call`, `embeddings`, or an `llm_error`
   carrying partial tokens, with `tokens_total` above zero) that finds
   its row closed with its stream sequence above a known `closed_seq`,
@@ -6983,7 +7292,8 @@ event's agent and counted toward its `total_sessions`.
 The event's normal side effects then proceed, and the event row is
 inserted, unless the event carries a client-supplied id that is already
 stored: such a copy is dropped before any handler runs (see
-`originating_event_id` chain).
+`originating_event_id` chain). The insert records in `holds_content`
+whether the row holds captured content (see Database, `events`).
 
 SIGKILL bypasses all handlers. Affected sessions transition to stale
 after 2 minutes and lost after 30 minutes via the background reconciler;
@@ -7088,7 +7398,8 @@ event's assumption. Three scenarios, three code paths:
 post_call event:
 
 - Look up the active policy in scope precedence: session → flavor → org →
-  no-limit.
+  no-limit. The most specific policy that exists wins (see the cache
+  below).
 - Compare cumulative `tokens_used` against `warn_at_pct`,
   `degrade_at_pct`, `block_at_pct`.
 - When a threshold is crossed, write a directive row to `directives`
@@ -7098,6 +7409,22 @@ post_call event:
 - Platform engineers cannot POST `degrade` / `warn` / `policy_update`
   directly; only `shutdown`, `shutdown_flavor`, and `custom` are
   user-creatable.
+
+The evaluator reads each scope through an in-memory cache, so a run's
+calls do not each query `token_policies`. The cache holds one entry per
+scope and scope value, and an entry records either the policy or that
+the scope has none. A lookup walks session, flavor, org and stops at the
+first scope with a policy; a scope with no fresh entry is read from the
+database before a wider one is considered, so a cached org policy never
+stands in for a flavor or session policy the worker has not read yet. A
+policy is kept for five minutes (`policyCacheTTL`): an edited or deleted
+policy stays in force that long at most. "None" is kept for 30 seconds
+(`absentPolicyTTL`): a policy created for a running agent applies to its
+next call after that at the latest. A failed read caches nothing and
+ends the evaluation of that call, logged: applying a wider scope's
+policy instead could stop a run its own policy allows. A session's entry
+goes when the session closes, and expired entries are swept as new ones
+are added, so the cache stays bounded.
 
 Bias: dedup on `(action, scope_value)` before writing so a single
 threshold crossing in a flavor with N sessions does not write N
@@ -7204,9 +7531,9 @@ engines, not of the worker: JSON key order (Postgres
 documents compare as decoded values) and timestamp precision (Postgres
 keeps microseconds, SQLite milliseconds, so timestamps compare at the
 millisecond). The Postgres connections
-carry `lock_timeout` as a URL runtime parameter (`writer.DatabaseURL`,
-8 s, under the lane's 10 s processing deadline); SQLite has no row
-locks. The worker applies the embedded migrations of its backend at
+run with `lock_timeout` at 8 s, under the lane's 10 s processing
+deadline (`writer.DatabaseURL` puts it in the URL; Storage > Postgres
+connection settings); SQLite has no row locks. The worker applies the embedded migrations of its backend at
 start (`storage.Migrate`), and `FLIGHTDECK_MIGRATE_ONLY=true` exits
 after them.
 
@@ -7338,6 +7665,33 @@ aggregate; `ARRAY(SELECT DISTINCT …)` becomes a JSON array
 becomes the buckets computed in Go; `array_agg` / `unnest` /
 `jsonb_set` / `split_part` / `jsonb_each` get a SQLite query of their
 own (`json_group_array`, `json_each`, `json_set`, string functions).
+
+### Postgres connection settings
+
+The query API runs with `jit=off` and the workers with `lock_timeout`.
+Each service adds its setting to the database URL with
+`storage.WithPostgresSetting`, which leaves the rest of the URL byte for
+byte as the operator wrote it and adds nothing when the URL already sets
+it, as a parameter (`lock_timeout=100`) or inside `options`
+(`options=-c%20lock_timeout%3D100`). The URL is never rebuilt with a URL
+library's query encoder: pgx decodes a URL as libpq does, where `+` is a
+plus sign and a space is only `%20`, so `-c%20work_mem%3D64MB`
+re-encoded as `-c+work_mem%3D64MB` ends every connection with
+`unrecognized configuration parameter "+work_mem"`.
+
+Every Postgres connection the `storage` module opens (the pools, the
+bus's `LISTEN` connections, the migrator and its lock) goes through
+`postgresConfig`, which takes `jit` and `lock_timeout` out of the
+startup packet and sets them with `set_config` as soon as the connection
+is up. PgBouncer refuses a connection whose startup packet names a
+parameter it does not track (`unsupported startup parameter: jit`), so
+sent at startup they would keep Flightdeck from connecting through one
+with its default settings. A setting that Postgres refuses fails the
+connection. The other parameters of the URL, `options` included, are the
+operator's and stay in the startup packet. The URL is parsed again for
+each connection, so a password or certificate rotated in a file it or
+the environment names (`passfile`, `PGPASSFILE`, `sslrootcert`) is used
+by the next connection without a restart.
 
 ### SQLite semantics
 
@@ -7573,7 +7927,8 @@ drops a session's advisory locks with its connection, the kernel drops
 a file lock with its process.
 
 The Postgres lock is a session's, so the URL the binary migrates with
-must reach the server directly or through a pooler in session mode: a
+must reach the server directly or through a pooler in session mode, which
+the bus's `LISTEN` connections need too: a
 transaction pooler (PgBouncer with `pool_mode = transaction`) hands the
 session's statements to different server connections, so the lock is
 not held by the session that asked for it and the instances are not
@@ -7868,7 +8223,7 @@ worker creates the session row. Rows older than 50 hours are deleted by
 `Attach`, the age past which no copy of the start passes ingestion's
 clock-skew check.
 
-### `events` (metadata only — no prompt content inline)
+### `events` (metadata; prompt content is in `event_content`)
 
 ```sql
 CREATE TABLE events (
@@ -7896,6 +8251,7 @@ CREATE TABLE events (
     cost_source           TEXT,                        -- provider / agent; set exactly when cost_reported is
     model_requested       TEXT,                        -- verbatim request model id
     model_served          TEXT,                        -- verbatim response model id
+    holds_content         BOOLEAN,                     -- captured content anywhere in the row; NULL: nobody has looked
     PRIMARY KEY (id, occurred_at)
 );
 
@@ -7906,7 +8262,29 @@ CREATE INDEX events_type_idx    ON events (event_type, occurred_at);
 -- facet filters and counts: one on `model`, one per payload-JSONB
 -- facet key, each `WHERE (<expr>) IS NOT NULL` so the index stays
 -- small (only the minority of events carrying the field is indexed).
+CREATE INDEX events_held_content_idx ON events (occurred_at, has_content)
+    WHERE holds_content IS NOT FALSE;
 ```
+
+`holds_content` says whether the event still has captured content
+anywhere, in `event_content` or inline in `payload` (see Content
+Capture > Content kept inline). It is wider than `has_content`, which
+only says that `GET /v1/events/:id/content` has something to serve, and
+it is internal: no API returns it.
+
+| Value | Meaning | Written by |
+|---|---|---|
+| NULL | nobody has looked | nothing: the rows from before the column, and any writer that leaves it out |
+| true | content was stored with the event | the worker, when it inserts the event |
+| false | the row holds none | the worker, when it inserts the event, the reconciler's synthetic `session_end` included |
+
+NULL is the safe default: a row nobody looked at counts as one that may
+hold content. The partial index holds exactly the rows that may, oldest
+first, so finding old events with content does not read the others. A
+query uses it only when its condition is written as the index has it,
+`holds_content IS NOT FALSE`, capitals included: SQLite compares the
+word `FALSE` with its letter case, and `is not false` silently reads
+another index.
 
 The token columns other than the cache pair are nullable so that "not
 reported" stays distinct from zero. On an `llm_error` row they hold the
@@ -7929,6 +8307,23 @@ call links), error taxonomy fields on `llm_error`, `directive_name` /
 `fingerprint` / `parameters` on `directive`, `tool_use_id` /
 `duration_ms` / `error` (and `mcp_server` on MCP calls) on the Claude
 Code plugin's tool events, `end_reason` on a plugin `session_end`, etc.
+
+### `retention_state` (when removing old data may start)
+
+```sql
+CREATE TABLE retention_state (
+    singleton         BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    removal_starts_at TIMESTAMPTZ NOT NULL
+);
+```
+
+One row, written by the migration that creates the table: the time
+before which no stored data may be removed for its age. It is seven days
+after the migration on a database that already holds an event, so that
+whoever runs it has time to learn of the removal and to turn it off, and
+the time of the migration on an empty one. The date is in the database
+so that it survives restarts and is the same for every pod. Nothing
+changes it afterwards.
 
 ### `event_content` (prompt storage — separate table, fetched on demand)
 
@@ -7954,8 +8349,17 @@ CREATE INDEX event_content_session_idx ON event_content (session_id);
 ```
 
 `event_content` is fetched on demand via `GET /v1/events/:id/content`,
-which returns 404 when capture was off for that session. The events table
-never carries content inline.
+which returns 404 when capture was off for that session. A few small
+pieces of captured content are kept inline in `events.payload` instead
+(see Content Capture > Content kept inline).
+
+`event_content` is written in the transaction that inserts its event. A
+copy of an event that is already stored (a redelivery that raced the
+first copy; every later copy is dropped before it is written, see
+`originating_event_id` chain) writes content only when the stored event
+still has `has_content = true`. Otherwise the copy's content is left
+out: it would sit beside an event that says it has none, where nothing
+would serve it or remove it.
 
 **Per-column semantics by event family:**
 
@@ -7988,7 +8392,8 @@ column-name overload semantics. `mcp_resource_read` body
 overflow uses the `response` column path because resource
 bodies are blobs, not request/response shapes.
 
-`event_content` is where captured content is stored. The one other
+`event_content` is where captured content is stored, beside the inline
+pieces in `events.payload`. The one other
 table that holds content is `otlp_span_content`, and only transiently:
 captured GenAI content waits there while its trace is assembled (see
 OTLP GenAI staging, below).
@@ -8087,8 +8492,9 @@ in. The partial indexes keep the due-trace claim and the retention sweep
 on the rows they need: `pending` traces by `resolve_at`, finished ones
 by `assembled_at`; `otlp_span_content_staged_idx` serves the content
 backstop sweep, which deletes rows whose `staged_at` is more than 24
-hours and 30 seconds old. Deleting a trace row removes its records and their
-content by cascade.
+hours and 30 seconds old, or every row staged before the sweep when
+ingestion runs with `FLIGHTDECK_OTLP_CONTENT=off`. Deleting a trace row
+removes its records and their content by cascade.
 
 ### `model_pricing` (prices for estimated cost, written by the API)
 
@@ -8131,6 +8537,16 @@ database) or holds the previous prices, so on a fresh database
 estimated cost leaves calls unpriced and a token policy's `degrade_to`
 is rejected. A rebuild that keeps failing for another reason is
 retried every 30 s and logged each time.
+
+The rebuild is one transaction, and the server already takes events
+while it runs. On SQLite it therefore holds the only writer, and every
+event POST that arrives meanwhile waits for it, the first hook of a
+coding agent included, whose plugin gives a POST two seconds. So the
+rows go in 25 to an `INSERT`: SQLite looks each `$N` parameter up in a
+list of the statement's parameters, which makes a statement's time grow
+with the square of their number. About 900 rows take 0.05 s this way
+and 0.43 s at 500 rows to an `INSERT` (measured). A start whose prices
+have not changed writes nothing.
 
 ### `token_policies`
 
@@ -8325,6 +8741,8 @@ schema this history reaches at 000036.
 | 000036 | `otlp_spans.assembled_in`: the assembly that marked a record, with a check that it is set exactly when `assembled` is (records marked before it get their trace's `assembly_count`); the down file drops the column |
 | 000037 | `session_start_receipts` and its `received_at` index: one row per attached `session_start` event id, so a resent copy is not attached again; the down file drops the table |
 | 000038 | `event_content.system_blocks` JSONB: a system prompt given as a list of content blocks, stored as the list, with a check (added `NOT VALID`, as every existing row holds NULL there) that it is a list and that a row sets at most one of it and `system_prompt`; the down file drops the check and the column, so a row that stored a list loses its system prompt (the row itself stays) |
+| 000039 | `events.holds_content` nullable BOOLEAN, and `retention_state` with its one row: seven days ahead on a database that holds an event, now on an empty one; the down file drops both |
+| 000040 | `events_held_content_idx`: partial index on `events (occurred_at, has_content) WHERE holds_content IS NOT FALSE`, the events that may hold captured content, oldest first |
 
 ---
 
@@ -8879,19 +9297,22 @@ strips gateway and platform prefixes, Bedrock region prefixes (`us.`,
 `eu.`, `apac.`, `global.`) and the `anthropic.` vendor prefix with its
 `-v1:0` suffix, the Vertex `@date` suffix and OpenRouter's `:free` /
 `:beta` suffixes, and turns dotted Claude versions into the API's
-hyphenated form. Before any of those, a Claude id (one containing
-`claude`) loses a trailing context-window tag, a number and `k` or `m`
-in brackets: `claude-opus-5-5[1m]` is `claude-opus-5-5`. It is the same
-model, and a long prompt's price follows its token count. Claude Code's
-hooks send the tag and its transcripts do not, so without this rule one
-session would alternate between two models. The tag stays in
-`model_requested`. Brackets in any other vendor's id are kept, because
-what they mean there is unknown.
-A dated snapshot keeps its date. An OpenAI fine-tune
-(`ft:<base>:<org>:...`) becomes `ft:` plus its canonical base model, the
-form the catalogue prices it under, and a Hugging Face Hub model a local
-server pulled (`hf.co/<org>/<model>:<quant>`) is kept whole, host and
-organisation included. A Gemini resource name is its last path segment
+hyphenated form. An id that contains `claude` also loses a trailing
+context-window tag, a number and `k` or `m` in brackets, before those
+rules and again after them, since a suffix can follow it:
+`claude-opus-5-5[1m]` and `claude-opus-5-5[1m]:beta` are both
+`claude-opus-5-5`. It is the same model, and a long prompt's price
+follows its token count. Claude Code's hooks send the tag and its
+transcripts do not, so without this rule one session would alternate
+between two models. The tag stays in `model_requested`. The test is on
+the whole id as sent, gateway path included, so `claude-proxy/gpt-5[1m]`
+is `gpt-5`; an id without `claude` anywhere in it keeps its brackets,
+because what they mean there is unknown. A dated snapshot keeps its
+date. An OpenAI fine-tune (`ft:<base>:<org>:...`) becomes `ft:` plus its
+canonical base model, the form the catalogue prices it under, and a
+Hugging Face Hub model a local server pulled
+(`hf.co/<org>/<model>:<quant>`) is kept whole, host and organisation
+included. A Gemini resource name is its last path segment
 (`publishers/google/models/gemini-2.5-flash` is `gemini-2.5-flash`), and
 a Gemini `-latest` alias (`gemini-flash-lite-latest`) is kept: the
 catalogue prices the alias as itself, and a response names the model
@@ -9259,6 +9680,17 @@ the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
 7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
 endpoint).
 
+### Swagger specifications
+
+The specs name no host: the query API's (Swagger 2.0) has the base path
+`/api` and the ingestion API's (OpenAPI 3.1) the server `/ingest`, so
+"Try it out" in the Swagger UI calls the origin that served the page,
+under the path every deployment publishes the service at. Both declare
+the bearer token as the `BearerAuth` scheme, applied to every operation,
+so the UI's Authorize button sends it: as `Bearer <token>` typed in full
+for the query API, whose format has no bearer scheme, and as the token
+alone for ingestion.
+
 ### Server timeouts
 
 `withRESTTimeout` middleware wraps every REST handler in
@@ -9269,6 +9701,16 @@ this wrapper — the WebSocket pump runs for the lifetime of a client
 connection and applies its own per-message write deadline. The HTTP
 server's `WriteTimeout` is intentionally not set so the long-lived
 WebSocket stream is not killed by a global write deadline.
+
+A read deadline of 15 seconds bounds reading a request, so a client that
+stalls in the middle of a body does not hold its connection: the
+service's own listener sets it as `ReadTimeout`, and in the `flightdeck`
+binary the router sets it per request, only on a request that has a body
+(`internal/router` `withDeadlines`). It never shortens the 30 seconds a
+handler has. `net/http` keeps a read pending on the connection while a
+handler runs and cancels the request when that read fails, so a deadline
+left on a request with nothing to read would answer a slow query with a
+503 and no body when it passed.
 
 ### Context facets
 
@@ -10375,7 +10817,9 @@ The active detail event is derived from props every render:
 circle in the swimlane. `internalDetailEvent` is set by clicking "Open
 full detail" inside the drawer. `onClearDirectEvent` is called by the
 Back button so the parent knows the prop-fed event was dismissed. Mode is
-rendered directly from `activeDetailEvent` truthiness.
+rendered directly from `activeDetailEvent` truthiness. `directDismissed`
+is set by Back and lasts until the parent passes another event, so on
+Fleet every circle opens its event, a second one of the same run too.
 
 The drawer header carries session ID + state badge, a Claude Code bar
 for `claude_code` sessions (logo, label, `coding` badge, version and
@@ -10402,7 +10846,35 @@ the user returns to it. The selected tab carries over (an `initialTab`
 from the caller replaces it). Fleet, which owns `directEventDetail`,
 clears it whenever it switches the drawer to a run without an event.
 
-The drawer reads its run through its own fetch (`useSession`), and the
+The Stop Agent control
+(`dashboard/src/components/session/StopAgentControl.tsx`: the button,
+its confirm dialog, the "Shutdown pending" state and a refused stop's
+message) belongs to its run too. It lives inside the run's own drawer
+panel and holds its state there, so a switch starts the next run with
+none of it, and the answer to a stop still being sent never shows under
+another run. A confirm dialog open at the switch (browser Back switches
+runs behind it) closes with the run it named.
+
+Keyboard focus stays in the drawer when a control inside it is replaced
+by what it opened:
+
+- "Open full detail →" puts it on the event's "← Back to run".
+- "← Back to run" returns the tab to where it was left, with focus on
+  the "Open full detail →" that opened the event, or on the selected tab
+  when the event was opened from outside the drawer (a Fleet circle), or
+  on the panel while the run is still loading.
+- A run switch puts it on the next run's panel (`role="group"`, named
+  "Run" with the short id, `tabindex="-1"`), and Tab goes on to its
+  first control. Only when focus was in the drawer or in its Stop
+  dialog: a switch made from the page behind it leaves focus there.
+
+The drawer reads its run through its own fetch (`useSession`), once more
+each time it opens the run or switches to it. Until that answer arrives
+it shows what it last read of the run, without the state badge, the
+Stop Agent control and the duration of a run last read as open: the run
+may have ended since. If that read fails, they stay hidden. Two drawers
+open on the same run share their reads: one read answers every opening
+made before it started. While a drawer is open, the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
 the store's `lastSessionChange` reports the run in a `state` or with
@@ -11633,8 +12105,10 @@ Operator-actionable enrichment:
   reason, passed through as sent and bounded to 64 characters (known
   values include `clear`, `resume`, `logout`, `prompt_input_exit` and
   `other`), carried next to `close_reason`, which stays `normal_exit`
-  for all of them. Ingestion rejects a non-string. Stored in
-  `payload.end_reason`.
+  for all of them. On the child session of a subagent that was
+  interrupted it is `interrupted`, the plugin's own word, and there is no
+  `close_reason`, as on every child end the plugin sends. Ingestion
+  rejects a non-string. Stored in `payload.end_reason`.
 
 ### `pre_call`
 
@@ -11696,8 +12170,9 @@ Operator-actionable enrichment additionally carries:
   same reply report the same id.
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
-  a UTF-8 boundary and set only on calls reported over OTLP (see
-  Ingestion API > OTLP ingest).
+  a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
+  ingest). The plugin sets it only on the call that compacted a
+  conversation, to `compact` (see Plugin > Per-turn flush).
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
   `azure` for Azure OpenAI hosts; an Anthropic call reports `anthropic`, `bedrock`, `bedrock-mantle`, `aws`,
@@ -11895,8 +12370,9 @@ with`, iteration and async iteration, and `await`, on the object and on
 its class. A deep copy or a pickle of it does what it does to that
 object, raising what that raises. A shallow copy works, as for the SDK
 object: a manager's or a response proxy's is the object itself, and an
-opened stream guard's (a litellm stream's included) is a guard over the
-SDK stream's own copy that
+opened stream guard's (a litellm stream's included, except one copied
+before it sent its request, see the litellm streams above) is a guard
+over the SDK stream's own copy that
 shares the original's accounting, so it reads as the SDK's copy reads
 (on anthropic 2.x a copy made before the stream was read reads the
 response afresh, which raises `httpx.StreamConsumed` once the original
@@ -12155,7 +12631,15 @@ message override it. By status: 402 is `quota_exceeded` and 504 is
 raises a dedicated class for either: `DeadlineExceededError` is declared
 and mapped by name, but the SDK's status mapping delivers a 504 as
 `InternalServerError` and a 402 as a bare `APIStatusError`; 413 is
-`request_too_large`; 529 is `overloaded`. By message, for Anthropic
+`request_too_large`; 529 is `overloaded`; 404 is `not_found`, because
+litellm raises some providers' 404 as its general `APIError`. litellm
+also raises some provider errors inside one of its own: a stream that
+fails before its first chunk as `MidStreamFallbackError`, classified as
+the error it carries (`original_exception`), and, on 1.83, a 404 of the
+providers it has no mapping for (Ollama, Voyage) as an
+`APIConnectionError` with a status of 500 the provider never sent,
+classified as the 404 it was raised from. `error_message` names the class
+the caller sees. By message, for Anthropic
 exceptions only: a 429 or 400 whose provider message contains the
 phrase `spend limit`, `spending limit`, `spend cap` or `credit balance`
 is `quota_exceeded` rather than `rate_limit` or `invalid_request`, since
@@ -12224,6 +12708,22 @@ carries `finish_reason`) through
 events pass. Only `post_call` events get this treatment; `embeddings`
 responses carry no stop reason.
 
+Some answers name their failure in an error code rather than in the stop
+reason. Two optional provider hooks report it. `failure_of(response)`
+gives the code of an HTTP 200 answer that says the call failed (a Gemini
+interaction with `status` `failed`): the `llm_error` beside the
+`post_call` is typed by that code, which is its `provider_error_code`,
+and is retryable when its type is.
+`failure_from_stream_chunk(chunk)` gives the code of a streamed event
+that says the stream failed: the caller still receives the event, and the
+stream then settles as a failed stream does, with an `llm_error` and no
+`post_call`: `stream_error`, the code as `provider_error_code`, and the
+partial tokens the stream had reported. As for an exception, an error
+event that comes before any other event is typed by its code instead,
+with `abort_reason=error_before_stream`, and a timeout code gives
+`abort_reason=timeout`. The code table is in Sensor > google-genai
+(Gemini), Interactions. In both cases `error_message` names the code only.
+
 The same rule covers a call the provider answered with HTTP 200 and
 billed but that still failed for the caller: it is reported as both a
 `post_call` and an `llm_error`. OpenAI's `chat.completions.parse()` raises
@@ -12281,9 +12781,11 @@ state metadata. Always included regardless of `capture_prompts`.
 Required fields on every policy event:
 
 - `policy_id` — UUID of the policy row, `"local"` for sensor-side
-  init(limit=...) thresholds, or `"server"` when a warn / degrade
-  directive arrives for a policy the sensor never fetched (one created
-  after the session started).
+  init(limit=...) thresholds and for the block that
+  `init(mcp_block_on_uncertainty=True)` makes when no MCP policy could
+  be fetched, or `"server"` when a warn / degrade directive arrives for
+  a policy the sensor never fetched (one created after the session
+  started).
 - `scope` — `"org"` / `"flavor:<v>"` / `"session:<v>"` /
   `"global"` / `"local_failsafe"` / `"fail_open"` / `"server"` (the
   same unfetched-policy case as `policy_id="server"`).
@@ -12471,7 +12973,10 @@ plugin emits it from its hooks.
   dashboard labels the signals it knows and shows any other by name.
 - `signal_data` (optional): an object of at most 32 keys whose values
   are strings of at most 256 bytes, numbers, booleans or null. It
-  carries metadata only, never content.
+  carries metadata, with one exception: the tool input of
+  `permission_requested`, `permission_denied` and
+  `skill_command_requested`, which is content and is stored only for a
+  run whose capture is on (below).
 - A signal's text (a compaction summary, the instructions given to
   `/compact`) is content: it is sent only while `capturePrompts` is on,
   as `has_content=true` with `content.provider = "flightdeck-signal"`
@@ -12527,10 +13032,17 @@ The sanitised input fields are the whitelist `tool_call` events use
 Capture), with line breaks and tabs turned into spaces and each cut
 to 256 bytes, sent only while `captureToolInputs` is on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
-content. The directory paths and the settings-file path are metadata,
-like the session's `working_dir`, and are cut to 256 bytes rather than
-dropped. The expansion hook's `prompt` is not repeated in the signal:
-the turn's own events carry it (its `pre_call`, and the user message in
+content. When the run's capture is off the worker drops them, as it
+drops a `tool_call`'s input: of these three signals' `signal_data` it
+keeps `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`,
+`command_source` and `invoked_by`, and removes every other key,
+`truncated` included. The gate is the session's stored capture posture,
+whatever client sent the event, and such a signal that carries another
+key waits for its session's posture as any event
+with content does. The directory paths and the settings-file path are
+metadata, like the session's `working_dir`, and are cut to 256 bytes
+rather than dropped. The expansion hook's `prompt` is not repeated in the
+signal: the turn's own events carry it (its `pre_call`, and the user message in
 its `post_call` content).
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
@@ -12732,11 +13244,12 @@ emits the framework label (`pydantic_ai`, `strands`, `openai_agents`,
 
 ## Content Capture
 
-Event payloads carry two classes of captured content, each gated by an
-independent knob. The two-knob split is deliberate: the
-privacy calculus and the safe handling differ per class, and a single
-knob would either strip too much or too little for the developer use case
-the plugin targets.
+Event payloads carry two classes of captured content, each with its own
+knob in the plugin. The knobs are not equals: `capturePrompts` is the
+run's capture setting, and capture off wins. With it off no content of
+either class is stored, whatever `captureToolInputs` says; with it on,
+`captureToolInputs` decides whether tool-call arguments are captured
+too.
 
 ### `captureToolInputs` — tool-call arguments
 
@@ -12745,7 +13258,7 @@ search patterns, and prompt strings on tools that accept one.
 
 Every tool_input passes through the sanitiser before emission. The
 sanitiser is a strict whitelist implemented in
-`plugin/hooks/scripts/claude_code/tools.mjs::sanitizeToolInput`:
+`plugin/hooks/scripts/core/tool_content.mjs::sanitizeToolInput`:
 
 - Keys kept: `file_path`, `command`, `query`, `pattern`, `prompt`. Every
   other field is dropped at the source; structured inputs that don't map
@@ -12758,6 +13271,11 @@ sanitiser is a strict whitelist implemented in
 - Raw file bodies written by `Write` / `Edit` are never forwarded. Those
   tools carry their body as the `content` key, which is not on the
   whitelist.
+
+The knob narrows what a run with capture on records. On a run whose
+capture is off the worker stores no tool input: a `tool_call`'s and an
+`mcp_tool_call`'s content is dropped, and so are the input fields of a
+permission or skill-command signal (see `session_signal`).
 
 Plugin default: ON. The Python sensor has no direct equivalent because it
 captures tool use via the LLM message array when `capture_prompts=true`.
@@ -12845,12 +13363,60 @@ posture.
 
 ### Why two knobs
 
-A developer who wants tool-call visibility but not LLM response bodies
-sets `capturePrompts=false` and keeps `captureToolInputs=true`. That
-configuration matters for tools whose outputs are sensitive (internal
-search indexes, fetched documents) even though their inputs are narrow
-strings. A single knob would either strip tool visibility entirely or
-leak response bodies alongside safe tool args.
+A developer who wants the conversation but not the arguments tools were
+called with (commands, file paths, search strings) sets
+`captureToolInputs=false` and keeps `capturePrompts=true`. The reverse,
+`capturePrompts=false` with `captureToolInputs=true`, stores no tool
+input: a run whose capture is off holds tool names, durations, token
+counts and model names, and no tool inputs or outputs.
+
+### Content kept inline
+
+Captured content is stored in `event_content`, except these small pieces,
+which the clients send as fields of the event and the worker stores in
+`events.payload`:
+
+| Payload field | Event types | What it holds |
+|---|---|---|
+| `content`, `arguments`, `result`, `rendered` | the six `mcp_*` call and list types | a resource's body up to 8 KiB; the arguments and results of rows from before the tool columns of `event_content` |
+| `incoming_message`, `outgoing_message` | any | a sub-agent message's `body` up to 8 KiB, or, for a larger one, `has_content` pointing at `event_content` |
+| `error.message` | `tool_call`, the `mcp_*` types, `session_end` | the text of a failed tool, MCP request, sub-agent or run |
+| `error.data` | the `mcp_*` types | the MCP server's own error data |
+| `error.error_message` | `llm_error` | the provider's text, after a beginning the client wrote |
+| `signal_data`, every key but `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`, `command_source` and `invoked_by` | `session_signal` with `signal` `permission_requested`, `permission_denied` or `skill_command_requested` | the tool's sanitised input |
+
+`RemoveInlineContent` (`workers/internal/writer/inline_content.go`) is
+the one list of them in code: it returns a payload without that content
+and says whether it held any. The worker calls it on each event it
+inserts without an `event_content` row, after the capture gate, to set
+`holds_content`. What it takes out and what it leaves:
+
+- `content`, `arguments`, `result`, `rendered` and `error.data` go; a
+  JSON null in any of these fields is no content.
+- A sub-agent message loses `body` and `has_content` and keeps
+  `captured_at` and `content_bytes`.
+- `error.message` becomes `<removed>`. `<redacted>`, which stands for
+  text that was never stored, is no content and stays.
+- `error.error_message` keeps its beginning and gets `<removed>` for the
+  rest: `BadRequestError: <removed>`. The beginnings are one word of
+  letters, digits, `_` and `.` (an exception class), `StopFailure:
+  <code>`, `Claude Code API error` with or without `(HTTP <n>)`, `model
+  call failed` and `stop_reason=<reason>`; a message that is only that is
+  no content. Any other text is replaced whole.
+- Those signals keep the seven keys the capture gate keeps (see
+  `session_signal`), from the same list. On other signals the same key
+  names are metadata: `config_changed` has the settings file's path in
+  `file_path`.
+- Everything else keeps its bytes. `result` and `error` of a
+  `directive_result` are a custom directive's return value, not captured
+  content, and `mime_type` names a type.
+
+**A new field.** A client field that can hold captured content and is
+stored in `events.payload` is added to `RemoveInlineContent`, and to its
+marker test, in the same change. It needs no migration. Rows stored
+before that change say `holds_content = false` and are not looked at
+again, so the field has to be in the function when the first such event
+is stored.
 
 ### Modality parity principle
 
@@ -13180,9 +13746,15 @@ lifetime. A `policy_update` directive received in a response envelope
 refreshes the cache in place; the new policy applies at the next
 `session_start` (in-flight sessions keep the policy that was active at
 their start). Fail-open: if the control plane is unreachable AND
-`FLIGHTDECK_UNAVAILABLE_POLICY=continue` AND `block_on_uncertainty`
-is not in force on a relevant flavor, the agent proceeds with no
-enforcement.
+`FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with no
+MCP enforcement, unless it was started with
+`init(mcp_block_on_uncertainty=True)`. A flavor's `block_on_uncertainty`
+cannot apply there, because it is part of the policy that was not
+fetched. With the init argument every MCP server is blocked until a
+policy is fetched, and each block is a `policy_mcp_block` event with
+`policy_id="local"`, `scope="local_failsafe"` and
+`decision_path="mode_default"`, which lands when ingestion can be
+reached (the API can be down on its own in the split deployment).
 
 **Plugin (Claude Code).** The `SessionStart` hook fetches the policy
 applicable to the active flavor. Cached on disk at
@@ -13365,7 +13937,9 @@ is the local cache of de-facto approvals — servers the user said
 The file path is per-token: `<tokenPrefix>` is the first 16 hex
 characters of `sha256(token)`, matching the access-token prefix
 indexing pattern used by the API. Two operators on the same
-machine using different bearer tokens see distinct files.
+machine using different bearer tokens see distinct files. The folder is
+a parameter of the module, and `~/.claude/flightdeck` is Claude Code's:
+another agent's integration keeps its approvals in a folder of its own.
 
 File schema:
 
@@ -13424,7 +13998,8 @@ entries.
 
 - **`policy_mcp_warn`** — emitted when an evaluation resolves to
   `warn`. Payload: `server_url`, `server_name`, `fingerprint`,
-  `tool_name`, `policy_id`, `scope` (`global` or `flavor:<value>`),
+  `tool_name`, `policy_id`, `scope` (`global`, `flavor:<value>`, or
+  `local_failsafe` on a block made without a fetched policy),
   `decision_path` (one of `flavor_entry`, `global_entry`,
   `mode_default`).
 - **`policy_mcp_block`** — emitted when an evaluation resolves to
@@ -13907,11 +14482,15 @@ bus holds 3 `LISTEN` connections. A Postgres server accepts 100
 connections by default and keeps 3 for superusers, so the budget
 leaves 17 for a psql session, a backup or a migration; several
 instances on one database need `max_connections` raised by 80 each,
-or a connection pooler in front. Every
-pool's connections carry the
-workers' `lock_timeout` (8 s) and the query API's `jit=off` as URL
-runtime parameters, the settings each service puts on its pool when
-it runs alone: a statement that waits longer than that for a row lock would
+or a connection pooler in session mode in front (guides/self-hosting.md
+has the PgBouncer settings; in session mode a client connection keeps a
+server connection for as long as it is open, so the pooler's own pool
+needs the 80 as well, and Postgres sees only the connections that are
+open). Every
+pool's connections run with the
+workers' `lock_timeout` (8 s) and the query API's `jit=off`
+(Storage > Postgres connection settings), the settings each service puts
+on its pool when it runs alone: a statement that waits longer than that for a row lock would
 outlast its caller's deadline in any of the three services, and
 Postgres only considers the JIT for the query API's analytics queries.
 The migrations run without the lock timeout.
@@ -14352,7 +14931,8 @@ the replica count. Each pod opens at most 80 Postgres connections
 `max_connections` at 80 for every pod it may run (the HPA's maximum
 when it is on) plus 20 for everything else, and refuses a
 `postgres.maxConnections` set below that; a Postgres outside the chart
-needs the same room, or a pooler, which the chart cannot check. With
+needs the same room, or a pooler in session mode, which the chart cannot
+check. With
 `flightdeck.dashboardTokenSecret` (a Secret's name and key) every pod
 serves one supplied dashboard token: the chart mounts the key
 read-only as a file at `/etc/flightdeck/dashboard-token/token` and
@@ -14602,8 +15182,9 @@ fails CI when a compose file other than the dev stack's renders as
 integration tests that pause the worker container to make an ordering
 between a session's events reproducible: the binary's workers are
 goroutines of the one process, where nothing can be paused alone, so
-those tests skip against the dev stack and run here. Nothing ships
-this topology.
+those tests skip against the dev stack and run here. The stack passes
+`FLIGHTDECK_OTLP_CONTENT` from the shell to ingestion and the workers.
+Nothing ships this topology.
 
 **Public path prefixes.** Clients reach ingestion under `/ingest` and
 the query API under `/api` on one origin, and each service also accepts
@@ -14651,14 +15232,18 @@ keeps across upgrades; `internal/channel` finds it, for whatever else
 writes this binary's path into another program's file), with the server
 flags `install` was given, read as the server reads them, a flag or else
 its variable in the shell `install` runs in: `--port`, `--public`,
-`--listen`, `--data-dir`, `--allowed-hosts`, `--metrics` and
-`--database-url-file`. The data dir is always written out, made
-absolute; the listen address is written as `--port <port>`, `--public
---port <port>` or `--listen <address>`. Nothing else of the shell
-reaches the service: the manager starts it in its own environment. A
-Postgres URL holds a password, so it is never written into the file:
-`install` refuses `--database-url` and `FLIGHTDECK_DATABASE_URL` and
-names `--database-url-file`, checks that the file holds a URL the server
+`--listen`, `--data-dir`, `--allowed-hosts`, `--metrics`,
+`--otlp-content` and `--database-url-file`. The data dir is always
+written out, made absolute; the listen address is written as `--port
+<port>`, `--public --port <port>` or `--listen <address>`.
+`--otlp-content off` is written as the flag, not as a variable of the
+service, and only when it is `off`: an older binary put in its place
+then refuses to start on a flag it does not know, where it would ignore
+a variable and store content. Nothing else of the shell reaches the
+service: the manager starts it in its own environment. A Postgres URL
+holds a password, so it is never written into the file: `install`
+refuses `--database-url` and `FLIGHTDECK_DATABASE_URL` and names
+`--database-url-file`, checks that the file holds a URL the server
 accepts, warns when other users can read it, and the service runs with
 `--database-url-file <that file>`, read at every start (Database,
 above). It refuses `--domain` too (ports 80 and 443 need privileges a
@@ -14773,10 +15358,10 @@ On a Homebrew install (the binary resolves into
 start flightdeck`, runs the binary with no flags, and `install` says to
 use it and writes nothing, exit 4, unless it is given `--no-brew`: then
 it writes this service, which also gives a Homebrew install a port, a
-data dir or a Postgres of its choice. Either way it refuses, exit 4,
-while Homebrew's own service is loaded (`homebrew.mxcl.flightdeck` in
-launchd, `homebrew.flightdeck.service` under systemd), since the two
-would contend for the default data dir.
+data dir, a Postgres or an `--otlp-content` of its choice. Either way it
+refuses, exit 4, while Homebrew's own service is loaded
+(`homebrew.mxcl.flightdeck` in launchd, `homebrew.flightdeck.service`
+under systemd), since the two would contend for the default data dir.
 
 A systemd user manager runs while its user has a session: the service
 starts at login and stops when the last session ends. A server nobody
@@ -15042,6 +15627,7 @@ over the defaults. `--listen` combines with neither `--port` nor
 | `--domain` | `FLIGHTDECK_DOMAIN` | Public host name: TLS on `:443` with Let's Encrypt certificates, `:80` redirects; implies the non-loopback token mode |
 | `--allowed-hosts` | `FLIGHTDECK_ALLOWED_HOSTS` | Host names the binary answers for besides `localhost`, IP addresses and `--domain`, separated by commas (`fd.internal,.example.com`; `*` answers any). Unset, a loopback listen and `--domain` answer only for those and a listen address beyond loopback answers any name; see Host check. The Docker image sets `localhost` |
 | `--metrics` | `FLIGHTDECK_METRICS` | `true` starts the three services' metrics listeners on their default ports (9102, 9103, 9104) |
+| `--otlp-content` | `FLIGHTDECK_OTLP_CONTENT` | Whether content from OpenTelemetry sources may be stored: `declared` (the default) stores it when the exporter declares `flightdeck.capture_prompts=true`, `off` never does. An empty variable is the default; any other value, an empty flag included, is a usage error that names both. See OTLP ingest > Content |
 
 `flightdeck connect` (see Connecting coding agents) takes its own flags
 and reads two variables: `FLIGHTDECK_TOKEN`, the token to save with
@@ -15073,11 +15659,11 @@ domain to find the running instance.
 The three tables below list what each of the three services reads.
 The `flightdeck` binary runs them in one process: the tuning variables
 among them (stream limits, rate limit, pool size, reconciler and orphan
-timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path) and
-`FLIGHTDECK_OTLP_CONTENT` keep their names and defaults under it, and
-the rest it decides itself.
-It sets `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever database its
-flags select, the default SQLite file included) and
+timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path)
+keep their names and defaults under it, and the rest it decides itself.
+It sets `FLIGHTDECK_OTLP_CONTENT` to what `--otlp-content` or that
+variable decided, `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever
+database its flags select, the default SQLite file included) and
 `FLIGHTDECK_JWT_SECRET`, sets `ENVIRONMENT` to `dev` when it serves on
 loopback with the development token and clears it otherwise, and serves
 the services' handlers on its own listener, so no service opens a
@@ -15114,6 +15700,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_WORKER_POOL_SIZE` | NATS consumer goroutine count (default 10) |
 | `FLIGHTDECK_MIGRATE_ONLY` | `true` applies the pending embedded migrations of the database's backend and exits without consuming |
 | `FLIGHTDECK_RECONCILER_INTERVAL_SECS` | Seconds between reconciler ticks, 1 to 3600 (default 60); the worker refuses to start outside that range. The dev stack sets 5 so the integration tests that wait for a tick stay short |
+| `FLIGHTDECK_OTLP_CONTENT` | The setting of the ingestion API's variable of this name; give both services the same value. With `off` the workers store no content of a session that came over OTLP, whatever was queued before the change. The worker refuses to start on a value other than `declared` or `off`. See OTLP ingest > Content |
 | `FLIGHTDECK_ORPHAN_TIMEOUT_HOURS` | Silence window after which a `lost` session is closed with `close_reason=orphan_timeout` (default 24, must be above 0; the worker refuses to start otherwise) |
 | `FLIGHTDECK_METRICS_PORT` | Port of the metrics listener that serves `/metrics` (default 9102; `0` turns it off; the worker refuses to start outside 0 to 65535) |
 | `SHUTDOWN_TIMEOUT_SECS` | Graceful shutdown deadline (default 30) |
@@ -15161,7 +15748,7 @@ from one release tag (RELEASING.md has the sequence):
 |---|---|---|
 | Shell installer | `curl -fsSL https://flightdeck-hq.com/install.sh \| sh` | the release archive for the detected OS and CPU, verified against `checksums.txt`, into `/usr/local/bin` when writable, else `~/.local/bin`; `VERSION`, `INSTALL_DIR` and `FLIGHTDECK_RELEASE_URL` override the tag, the directory and the download host |
 | PowerShell installer | `irm https://flightdeck-hq.com/install.ps1 \| iex` | the Windows `.zip`, verified, into `%LOCALAPPDATA%\Programs\flightdeck`, added to the user's `PATH`; the same overrides |
-| Homebrew | `brew install flightdeckhq/tap/flightdeck` | the formula goreleaser writes to `flightdeckhq/homebrew-tap` on every stable release; `brew services start flightdeck` runs the binary as a user agent with no arguments and no environment, so with its defaults: `127.0.0.1:4000` and the data dir `~/.flightdeck`. The formula gives the service no data dir of its own under Homebrew's `var`, so the service and a `flightdeck` run from a terminal use one database (one of the two runs at a time: they share the port and the data dir's lock); only the service's log goes to `$(brew --prefix)/var/log/flightdeck.log`. A flag or an environment variable cannot be given to that service; for a port, a data dir or a Postgres of its own, `flightdeck service install --no-brew` writes the binary's own user service instead (Deployment > Running in the background) |
+| Homebrew | `brew install flightdeckhq/tap/flightdeck` | the formula goreleaser writes to `flightdeckhq/homebrew-tap` on every stable release; `brew services start flightdeck` runs the binary as a user agent with no arguments and no environment, so with its defaults: `127.0.0.1:4000` and the data dir `~/.flightdeck`. The formula gives the service no data dir of its own under Homebrew's `var`, so the service and a `flightdeck` run from a terminal use one database (one of the two runs at a time: they share the port and the data dir's lock); only the service's log goes to `$(brew --prefix)/var/log/flightdeck.log`. A flag or an environment variable cannot be given to that service; for a port, a data dir, a Postgres or an `--otlp-content` of its own, `flightdeck service install --no-brew` writes the binary's own user service instead (Deployment > Running in the background) |
 | PyPI | `pip install flightdeck-cli`, `uvx flightdeck-cli`, `pipx run flightdeck-cli` | one wheel per platform (`py3-none-<platform>`, built by `packaging/pypi/build_wheels.py` from goreleaser's binaries with `zipfile`, no build backend; the Linux binary gets a manylinux and a musllinux wheel; two builds are byte-identical, timestamps from the tag's commit) carrying the binary at `flightdeck_cli/bin/`, the repository LICENSE and the `flightdeck` and `flightdeck-cli` console scripts, a shim that `exec`s it (runs it as a child on Windows); the package is `flightdeck-cli` because `flightdeck` on PyPI belongs to an unrelated project; a pre-release tag publishes as a PEP 440 pre-release (`0.9.0rc1`), which `pip` and `uvx` do not pick by default |
 | Docker | `docker run --name flightdeck -p 127.0.0.1:4000:4000 -v flightdeck:/data flightdeckhq/flightdeck` | the all-in-one image (root `Dockerfile`, distroless, non-root, `linux/amd64` and `linux/arm64`): the binary with `FLIGHTDECK_DATA_DIR=/data` and `FLIGHTDECK_LISTEN=0.0.0.0:4000` set in the image's environment and nothing else to configure; the image's `HEALTHCHECK` runs `flightdeck health`, which reads the same environment (see Health checks), so `docker ps` shows the container `healthy` once it serves. The image also sets `FLIGHTDECK_ALLOWED_HOSTS=localhost`: the container answers for `localhost` and IP addresses, and a name it is reached by otherwise is added with `-e FLIGHTDECK_ALLOWED_HOSTS=localhost,<name>` (see Host check). The database is the SQLite file `/data/flightdeck.db`, and `-e FLIGHTDECK_DATABASE_URL=postgres://…` names a Postgres instead. Everything the container writes is under `/data` (the root filesystem can be read-only), which the image declares as a volume and ships with mode 0700, owned by the runtime user (uid 65532); a new named volume takes that owner and mode over, while a bind mount keeps the host directory's, which must be writable by uid 65532 and draws the data dir's mode warning when it is wider than 0700. `0.0.0.0:4000` is not loopback, so the first start mints a token, prints it in the start-up block (`docker logs`) and keeps it in `/data/secrets.json` |
 
@@ -16254,10 +16841,11 @@ test-integration`: the binary built from the checkout, on the database
 the stack was started with. CI runs it on Postgres 16, on Postgres 18
 and on SQLite. The helpers that read and write the database directly
 (`tests/shared/fixtures.py`) learn the stack's database and log file
-from the state file the dev stack writes (`.dev/stack.env`) and use
-`psql` in the Postgres container or, on SQLite, Python's `sqlite3` on
-the stack's `flightdeck.db`; a stack at any other address describes
-itself through `FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_DB` or
+from the state file the dev stack writes (`.dev/stack.env`; `Which stack
+a test run writes to` below has the rule) and use `psql` in the Postgres
+container or, on SQLite, Python's `sqlite3` on the stack's
+`flightdeck.db`; a stack at any other address describes itself through
+`FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_DB` or
 `FLIGHTDECK_TEST_SQLITE_DB`, and the fixtures refuse to run when
 nothing names the database. A test that needs something only Postgres
 has (a row lock held from a second database session) is marked
@@ -16265,7 +16853,28 @@ has (a row lock held from a second database session) is marked
 pauses the worker container skips against the binary, which has none,
 and runs against the split test stack (`make test-split`, a CI leg of
 its own, which runs the `exclusive` phase those tests belong to).
-CONTRIBUTING.md has the commands. The suite covers:
+CONTRIBUTING.md has the commands.
+
+**Which stack a test run writes to.** The integration suite, the seed
+scripts (`tests/e2e-fixtures/`) and the browser suite write sessions
+into the stack they run against. A stack named with
+`FLIGHTDECK_TEST_BASE_URL` is the caller's decision and is used as it
+is; the `make` targets name the checkout's own stack that way. A run
+that names none asks `scripts/dev-stack.sh check` about the default
+address (`http://localhost:4000`, or the port in `FLIGHTDECK_DEV_PORT`)
+and goes ahead only when the binary that serves there was started from
+its own checkout: the dev dir's state file records that address, and the
+process in its pid file is a `flightdeck` listening there on the data dir
+the state file records. Otherwise the run stops before its first request,
+and the message names the `flightdeck` that listens there, if there is
+one, and the ways to start or name another stack. The check sends nothing
+to the address. A run is never moved to the checkout's own stack on
+another port: it stops and says how to name it, so that a run always
+writes to the default address or to a named one. The reason for the
+rule: with several checkouts on one machine, the default address may be
+the Flightdeck someone works with.
+
+The suite covers:
 
 - `test_pipeline.py` — POST event → fleet → session detail → events
 - `test_session_states.py` — active → idle → stale → lost → revive
@@ -16292,6 +16901,155 @@ CONTRIBUTING.md has the commands. The suite covers:
   with its captured input served by the content endpoint, a `post_call`
   carrying `provider_metadata.request_id`, and a `post_call` carrying a
   prompt-cache read as `tokens_cache_read`
+
+### Recorded payloads
+
+What an agent or a framework really sends is recorded by a script,
+scrubbed, checked and committed, and the mappers are tested against
+those files:
+
+- `tests/fixtures/otlp/<agent>-<version>/<scenario>/` holds the OTLP
+  requests of the agents and frameworks that export OpenTelemetry, with
+  the payloads their hooks received in the same run under `hooks/`;
+- `tests/fixtures/agents/<agent>-<version>/<scenario>/` holds the
+  payloads of the coding agents that report another way;
+- `plugin/tests/fixtures/claude-code-<version>/` holds the hook payloads and
+  transcripts of Claude Code that the plugin's tests replay.
+
+The Claude Code recordings under `plugin/` hold structure and usage, not the
+text of a session, because a transcript carries Claude Code's own
+instructions, the model's prose, the output of tools, and at times an account
+id. `plugin/tests/tools/hook-recorder/contract.mjs` lists the fields the plugin
+reads and the few a test asserts on beside them; the recorder drops every
+other. Where a text was, a placeholder says what it was and how long
+(`[model text: 33 characters]`). Only three kinds of text stay: the prompts
+the recorder sends, the exact texts a test asserts on, and the starts the
+plugin knows a text by, such as `[Request interrupted`. The recorder writes
+only this form. The raw hook payloads are in a temporary directory of its own,
+which it deletes after each scenario. The raw transcripts, most of a session's
+text, are in the configuration directory of the sandbox Claude Code runs in.
+`claude-sandbox.sh` deletes that when the whole run ends; if a process of the
+sandbox is still running 30 seconds later, it leaves the directory in place
+and prints its path. `plugin/tests/hook_recorder.test.mjs` fails on a committed
+recording that holds anything else. `plugin/tests/tools/README.md` lists the fields and
+has the steps. The rest of this section is about the other two trees.
+
+Each scenario has one `manifest.json` that lists its files. For a coding
+agent it also states the agent, the version, the system, the commands,
+whether content was on, and `source`: `recorded` (this repository's
+recorder ran the real program), `third-party capture` (with the project
+and its licence) or `written from source` (with what it was written
+from). A guide or a changelog calls a behaviour supported only when a
+scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
+recording without these fields; it is older than they are.
+
+`tests/otlp/fixture_checks.py` walks those two trees, in the recorder before
+it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
+the committed files. It refuses an unlisted file, an incomplete
+manifest, a home path, an email address, a provider's request id, a Google
+Cloud project's number, a command line the manifest does not state and
+anything shaped like a credential. The recorder also refuses the host
+name and the user name of its own machine, and the value of any
+credential in its environment.
+`tests/fixtures/otlp/README.md` has the scenarios and the commands.
+Recording runs by hand, never in CI.
+
+`tests/otlp/record_claude_code.py` runs the real Claude Code, which the
+agent sandbox below refuses, so it has an isolation of its own. The
+program is named by its path and has to be a copy: the recorder refuses
+every `claude` on `PATH`, one in a folder of the native installer, and
+a Windows executable. Each scenario starts with an environment built from
+scratch, a throwaway home and configuration folder outside the
+developer's home, updates off, an API key, and its telemetry pointed at
+the recorder. No developer's login, settings, plugin or memory file is
+read.
+
+`tests/otlp/anthropic_fault_proxy.py` stands between Claude Code and the
+Anthropic API in the scenarios that need a failure: it answers 529, breaks
+a streamed reply after its first text, or holds it there until the run is
+interrupted. It does so only to the requests that carry the scenario's own
+prompt and tools, and forwards every other one, so a request Claude Code
+makes by itself neither fails nor uses a fault up. It listens on the
+loopback interface and prints nothing, because the API key passes through
+it.
+
+`tests/otlp/compare_recordings.py <old> <new>` names what two versions of
+one agent send differently, scenario by scenario: scopes, resource keys,
+record, span and metric names, and per name the attribute keys that were
+added, removed or changed in type. It prints keys and never a value.
+Recordings of older versions stay in the tree, since clients in the field
+still send what they show.
+
+`tests/otlp/record_gemini_cli.py` records Gemini CLI, headless and in a
+terminal, with the folder it works in trusted by its own
+`trustedFolders.json`, as a user's is. It needs more cleaning than the
+others, because Gemini CLI puts the user, the installation and its whole
+command line into every request. The user, the installation and Google's
+ids of its answers become placeholders, a base64 run (a thought's
+signature, which only Google can read) is replaced, and its own system
+prompt and list of tools, which it sends with every call whether prompts are
+logged or not, are cut to their beginning. The command line is kept, because
+a prompt given with `-p` is in it even when prompts are not logged; the
+fixture checks accept there only the words of a command the manifest states.
+
+`tests/agents/record_opencode.py` records OpenCode, whose adapter is code
+that runs inside it. A recorder plugin
+(`plugin/tests/tools/opencode-recorder/recorder.js`) runs in the real
+OpenCode and writes one line per event, hook and answer it is given, with
+the number of the plugin instance; for some scenarios it also refuses a
+tool, stops a run or switches the model. Most scenarios run against the
+stub model below and need no key. A run of base64 in a record (a provider's
+encrypted reasoning) is replaced, because it can hold an account's id.
+`plugin/tests/opencode_replay.mjs` plays a recording to a plugin in place
+of OpenCode: in the recorded order, on the recorded instances, reloads
+included, with OpenCode's recorded answers to what the plugin asks. It can
+move the times of a recording, because ingestion refuses old events.
+
+### The agent sandbox
+
+`tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
+with nothing of the caller's: a built-from-scratch environment, and a
+home, configuration folder, working directory and temporary directory of
+its own, with the agent's updates and its vendor's telemetry off. It
+runs on Linux and macOS.
+
+- `PATH` is one folder the sandbox makes, then `/usr/bin:/bin`. The
+  folder holds the stand-in `claude` (`scripts/fake-claude.sh`) and links
+  to `node` and to the agents the run asked for. The caller's `PATH` is
+  never extended, because the folder that holds `node` on a developer's
+  machine often holds the real `claude`, which `flightdeck connect` runs.
+- Before every start it resolves `claude` in that environment and stops
+  unless the answer is the stand-in.
+- It refuses an agent found on the caller's `PATH` inside the caller's
+  home (an agent there is named by its path), one on a Windows drive and a
+  Windows executable.
+- It refuses the real Claude Code, as the program and as any argument that
+  names an existing file or folder (`node <folder>/cli.js`), also without
+  its `.js` or as a flag's value (`--require=<path>`). It knows
+  Claude Code by its name and by the paths its installers use, links
+  followed. It does not know a copy under another name in another folder,
+  nor what a program starts by itself.
+- The working directory is a project of its own: the sandbox's folder and
+  the working directory each hold an empty `.git`, and git is told not to
+  look above them (`GIT_CEILING_DIRECTORIES`). The sandbox is below the
+  caller's home, and an agent such as Codex reads instruction files
+  (`AGENTS.md`) from the nearest `.git` down. An agent that looks further
+  up whatever it finds, or opens a path outside, is not stopped: the
+  sandbox is no file system jail.
+- It refuses port 4000, the developer's own Flightdeck, in a variable, an
+  argument or a configuration file of the sandbox's home, and
+  `flightdeck connect <agent>` without `--server` or `--port`, which could
+  fall back to it.
+- It refuses a home or a configuration folder outside its own, and a
+  credential in an argument, where other processes can read it.
+- Every run has a time limit, and its whole process group is stopped at
+  the end.
+
+`tests/agents/stub_model.py` answers as a model provider does, from a script
+of replies (OpenAI's Responses and Chat Completions APIs, and the Gemini
+API), so an agent can run a whole turn without a key. A reply can be held in
+the middle, and requests that offer the model no tool, such as the one for a
+session's title, are answered outside the script.
 
 ### Image and compose smoke
 
@@ -16353,7 +17111,11 @@ on any box.
 `playground/_helpers.py` carries the shared bootstrap (`init_sensor`,
 `require_env`, `wait_for_dev_stack`, `mcp_server_params`,
 `fetch_events_for_session`, `assert_event_landed`) so each demo stays
-focused on what it's demonstrating. Scripts assert payload shape
+focused on what it's demonstrating. It is also the only place that
+reads the server's address and token (`FLIGHTDECK_SERVER`,
+`FLIGHTDECK_API_URL`, `FLIGHTDECK_TOKEN`): a script takes `API_URL`,
+`INGESTION_URL` and `API_TOKEN` from it, so a run pointed at one stack
+never writes to another. Scripts assert payload shape
 inline using `print_result` + `raise AssertionError`; `run_all.py`
 exits 0 only when every script returned 0 (PASS) or 2 (SKIP).
 
@@ -16368,13 +17130,15 @@ theme-specific selectors or computed colour values.
 
 The specs take the stack's origin, its Postgres container and its
 database from `_stack.ts`, which follows the integration fixtures'
-rules: on the dev stack's address they come from the state file the
-dev stack writes, and a stack at any other address names them in
+rules, the check of a run that names no stack included: on the dev
+stack's address they come from the state file the dev stack writes, and
+a stack at any other address names them in
 `FLIGHTDECK_TEST_BASE_URL`, `FLIGHTDECK_TEST_POSTGRES_CONTAINER` and
 `FLIGHTDECK_TEST_DB`, which `make test-e2e` sets from the dev stack's
 state. So the suite of a second stack reads and writes that stack
-only. `globalSetup` stops the run, with the reason, when the stack is
-on SQLite or when another address comes without both names; nothing
+only. `globalSetup` stops the run, with the reason, when the default
+stack is not the checkout's own, when the stack is on SQLite or when
+another address comes without both names; nothing
 then falls back to the dev stack's container.
 
 `globalSetup` seeds every fixture before a spec starts, the long-run

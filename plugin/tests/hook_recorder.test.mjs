@@ -12,7 +12,20 @@ import { fileURLToPath } from "node:url";
 
 import { pollUntil } from "./contract_harness.mjs";
 import { startClaude } from "./tools/claude-stream.mjs";
-import { fixtureTranscript, identityLeaks, scrubber } from "./tools/hook-recorder/fixture.mjs";
+import { buildStopFailureEvent } from "../hooks/scripts/claude_code/stop_failure.mjs";
+import { subagentResumeMessage, subagentResumedAfterFinalTurn } from "../hooks/scripts/claude_code/subagent.mjs";
+import { readTurns } from "../hooks/scripts/claude_code/transcript.mjs";
+import {
+  ASSERTED_TEXTS,
+  HOOK_INPUT,
+  MARKERS,
+  META,
+  PROMPTS,
+  TIMING,
+  hookShape,
+  transcriptShape,
+} from "./tools/hook-recorder/contract.mjs";
+import { identityLeaks, outsideContract, reduceFile, scrubber } from "./tools/hook-recorder/fixture.mjs";
 import { watchedTranscript } from "./tools/hook-recorder/transcript-lines.mjs";
 import { lineDiff, report, sdkVersion } from "./tools/hook-types/diff.mjs";
 
@@ -25,71 +38,344 @@ before(() => {
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
+// Every file of every recording, so that a new one is checked without being named here.
+const FIXTURES = join(RECORDER, "..", "..", "fixtures");
+function recordedFiles(recording) {
+  const path = join(FIXTURES, recording);
+  if (statSync(path).isFile()) return [path];
+  return readdirSync(path, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
+}
+
+const reduced = (name, records) =>
+  reduceFile(name, jsonl(records)).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const reducedRecord = (record) => reduced("s.jsonl", [record])[0];
+const reducedInput = (input) => reduced("hooks.jsonl", [{ env: {}, input }])[0].input;
+
 describe("what a recorded transcript keeps", () => {
-  const same = (text) => text;
-
-  it("keeps turns and the mark of a compaction whole", () => {
-    const text = jsonl([
-      { type: "user", uuid: "1", message: { content: "hi" } },
-      { type: "assistant", uuid: "2", message: { content: [] } },
-      { type: "system", subtype: "compact_boundary", uuid: "3", compactMetadata: { trigger: "manual" } },
-    ]);
-    assert.equal(fixtureTranscript(text, same), text);
-  });
-
-  it("empties the signature of a thinking block, which can name the API organization", () => {
-    const text = (signature) =>
-      jsonl([{ type: "assistant", uuid: "1", message: { content: [{ type: "thinking", thinking: "", signature }] } }]);
-    assert.equal(fixtureTranscript(text("EvkBCkYIBxgC+/="), same), text(""));
-  });
-
-  it("empties a signature in JSON inside a string, however deep, and nothing after it", () => {
-    const quoted = (signature, depth) => {
-      let content = JSON.stringify([{ signature, text: "kept" }, { signature }], null, 1);
-      for (let i = 1; i < depth; i++) content = JSON.stringify({ stdout: content });
-      return jsonl([{ type: "user", uuid: "1", message: { content } }]);
+  it("keeps a turn's ids, times, model and usage, and drops the fields the plugin does not read", () => {
+    const read = {
+      type: "assistant",
+      uuid: "u2",
+      parentUuid: "u1",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      requestId: "req_1",
+      requestedModel: "claude-x[1m]",
+      message: {
+        id: "msg_1",
+        model: "claude-x",
+        stop_reason: "tool_use",
+        usage: { input_tokens: 1, output_tokens: 2, cache_creation: { ephemeral_1h_input_tokens: 3 } },
+      },
     };
-    for (const depth of [1, 2, 3]) {
-      assert.equal(fixtureTranscript(quoted("EvkBCkYIBxgC+/=", depth), same), quoted("", depth), `depth ${depth}`);
+    const record = structuredClone(read);
+    Object.assign(record, { cwd: "/home/user/project", gitBranch: "HEAD", account: "acc_1" });
+    Object.assign(record.message, { container: null });
+    Object.assign(record.message.usage, { iterations: [{ input_tokens: 1 }] });
+    assert.deepEqual(reducedRecord(record), read);
+  });
+
+  it("puts a placeholder with the text's length where a text was, one word too", () => {
+    const { message } = reducedRecord({
+      type: "assistant",
+      uuid: "1",
+      message: {
+        content: [
+          { type: "text", text: "Paris" },
+          { type: "tool_use", id: "t1", name: "Write", caller: { type: "direct" }, input: { file_path: "/a b", lines: 3, content: "é𝄞\n" } },
+        ],
+      },
+    });
+    assert.deepEqual(message.content, [
+      { type: "text", text: "[model text: 5 characters]" },
+      {
+        type: "tool_use",
+        id: "t1",
+        name: "Write",
+        input: { file_path: "[model text: 4 characters]", lines: 3, content: "[model text: 2 characters]\n" },
+      },
+    ]);
+  });
+
+  it("keeps whether a text was empty", () => {
+    assert.deepEqual(reducedInput({ tool_response: { stdout: "", stderr: " \n" } }).tool_response, { stdout: "", stderr: " \n" });
+  });
+
+  it("says of a user record whether someone wrote it or Claude Code", () => {
+    const of = (fields) => reducedRecord({ type: "user", uuid: "1", message: { content: "words here" }, ...fields }).message.content;
+    assert.equal(of({}), "[prompt: 10 characters]");
+    for (const fields of [{ isMeta: true }, { isCompactSummary: true }, { origin: { kind: "peer", body: "words" } }]) {
+      assert.equal(of(fields), "[Claude Code text: 10 characters]");
     }
   });
 
-  it("empties a signature the string around it cuts off, and keeps the fields after that string", () => {
-    const record = (signature) => {
-      const content = `[{"type":"thinking","signature":"${signature}`;
-      return jsonl([{ type: "user", uuid: "1", message: { content }, toolUseResult: { stdout: "kept" } }]);
+  it("keeps a tool result's place, call and error flag, and no copy of its output", () => {
+    const record = {
+      type: "user",
+      uuid: "1",
+      toolCallEnded: "stopped_during_run",
+      toolUseResult: { stdout: "the output" },
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: "t1", is_error: true, content: [{ type: "text", text: "the output" }] },
+          { type: "tool_result", tool_use_id: "t2", content: "the output" },
+        ],
+      },
     };
-    assert.equal(fixtureTranscript(record("EvkBCkYIBxgC+/"), same), record(""));
+    const placeholder = "[tool output: 10 characters]";
+    assert.deepEqual(reducedRecord(record), {
+      type: "user",
+      uuid: "1",
+      toolCallEnded: "stopped_during_run",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: "t1", is_error: true, content: [{ type: "text", text: placeholder }] },
+          { type: "tool_result", tool_use_id: "t2", content: placeholder },
+        ],
+      },
+    });
+  });
+
+  it("empties a thinking block, whose signature can name the API organization", () => {
+    const { message } = reducedRecord({
+      type: "assistant",
+      uuid: "1",
+      message: {
+        content: [
+          { type: "thinking", thinking: "hm", signature: "EvkBCkYIBxgC+/=" },
+          { type: "redacted_thinking", data: "EvkBCkYIBxgC+/=" },
+        ],
+      },
+    });
+    assert.deepEqual(message.content, [{ type: "thinking", thinking: "", signature: "" }, { type: "redacted_thinking" }]);
+  });
+
+  it("keeps nothing of a signature in JSON inside a text", () => {
+    const content = JSON.stringify([{ type: "thinking", signature: "EvkBCkYIBxgC+/=" }]);
+    const text = reduceFile("s.jsonl", jsonl([{ type: "user", uuid: "1", message: { content } }]));
+    assert.ok(!/signature|EvkB/.test(text));
   });
 
   it("cuts every other record down to its place in the chain", () => {
     const secret = "the user's connectors";
     const text = jsonl([
-      { type: "attachment", uuid: "1", parentUuid: null, cwd: secret, attachment: { type: "environment", text: secret } },
+      { type: "attachment", uuid: "1", parentUuid: null, cwd: secret, attachment: { type: "environment", source: "x", text: secret } },
       { type: "system", subtype: "stop_hook_summary", uuid: "2", parentUuid: "1", hookInfos: [secret] },
       { type: "api-request", tools: [secret] },
     ]);
-    const kept = fixtureTranscript(`${text}{"type":"user","cut off`, same);
-    assert.ok(!kept.includes(secret));
+    const kept = reduceFile("s.jsonl", `${text}{"type":"user","cut off`);
     assert.deepEqual(kept.trim().split("\n").map((line) => JSON.parse(line)), [
       { omitted: true, type: "attachment", uuid: "1", parentUuid: null, attachment: { type: "environment" } },
       { omitted: true, type: "system", subtype: "stop_hook_summary", uuid: "2", parentUuid: "1" },
     ]);
   });
 
-  it("keeps the outcome of a call Claude Code made for itself, not its request or prompt", () => {
-    const came = {
-      type: "attachment",
-      uuid: "3",
-      agentId: "model-calls",
-      attachment: { type: "model_call", source: "compact", came: { usage: { output_tokens: 5 } } },
+  it("keeps the outcome of a call Claude Code made for itself, and what the plugin reads of its request", () => {
+    const own = { agentId: "model-calls", type: "attachment" };
+    const came = { requestId: "req_1", stop_reason: "end_turn", usage: { output_tokens: 5 } };
+    const read = { model: "claude-x", output_config: { effort: "low" }, from: { runs: [{ agentId: "a1" }, {}] } };
+    const sent = {
+      ...read,
+      output_config: { ...read.output_config, format: "f" },
+      from: { runs: [{ agentId: "a1", first: "a" }, { count: 2 }], edited: ["e"] },
+      betas: ["a-beta"],
     };
-    const text = jsonl([
-      { type: "attachment", agentId: "model-calls", attachment: { type: "model_call", sent: { betas: ["a-beta"] } } },
-      { type: "user", agentId: "model-calls", message: { content: "a prompt of Claude Code" } },
-      came,
-    ]);
-    assert.equal(fixtureTranscript(text, same), jsonl([came]));
+    assert.deepEqual(
+      reduced("calls.jsonl.record", [
+        { ...own, uuid: "1", attachment: { type: "model_call", source: "compact", sent } },
+        { type: "user", uuid: "2", parentUuid: "1", agentId: "model-calls", message: { content: "a prompt of Claude Code" } },
+        { ...own, uuid: "3", attachment: { type: "model_call", source: "compact", came: { ...came, isAborted: false } } },
+      ]),
+      [
+        { omitted: true, type: "attachment", uuid: "1", attachment: { type: "model_call", source: "compact", sent: read } },
+        { omitted: true, type: "user", uuid: "2", parentUuid: "1" },
+        { ...own, uuid: "3", attachment: { type: "model_call", source: "compact", came } },
+      ],
+    );
+  });
+
+  it("keeps the role and the call of a sub-agent's meta file, and not what the model called it", () => {
+    const meta = { agentType: "general-purpose", toolUseId: "t1", description: "a description" };
+    assert.deepEqual(reduced("agent-a.meta.json", [meta]), [{ agentType: "general-purpose", toolUseId: "t1" }]);
+  });
+
+  it("counts the length of a path after it replaced it", () => {
+    const text = jsonl([{ type: "user", uuid: "1", message: { content: "see /tmp/long-name/a" } }]);
+    const scrub = (raw) => raw.split("/tmp/long-name").join("/home/user");
+    assert.equal(JSON.parse(reduceFile("s.jsonl", text, scrub)).message.content, "[prompt: 16 characters]");
+  });
+});
+
+describe("what a recorded hook keeps", () => {
+  it("keeps the fields the plugin reads, and drops the others", () => {
+    const input = { hook_event_name: "Stop", session_id: "s1", prompt_id: "p1", last_assistant_message: "all done" };
+    const extra = { stop_hook_active: false, background_tasks: [{ description: "words" }] };
+    assert.deepEqual(reducedInput({ ...input, ...extra }), { ...input, last_assistant_message: "[model text: 8 characters]" });
+  });
+
+  it("keeps the marks of another program that runs the plugin", () => {
+    const line = { env: { CLAUDE_PLUGIN_ROOT: "/p", DROID_PLUGIN_ROOT: "/p", HOME: "/h" }, input: { cursor_version: "1.0", hookEventName: "Stop" } };
+    assert.deepEqual(reduced("hooks.jsonl", [line]), [{ ...line, env: { CLAUDE_PLUGIN_ROOT: "/p", DROID_PLUGIN_ROOT: "/p" } }]);
+  });
+
+  it("replaces what a tool failed with, also when it is one word", () => {
+    const error = (hook) => reducedInput({ hook_event_name: hook, error: "overloaded" }).error;
+    assert.equal(error("PostToolUseFailure"), "[error: 10 characters]");
+    assert.equal(error("StopFailure"), "overloaded", "a code, which the plugin maps");
+  });
+
+  it("replaces a sentence where a field should hold a word, and a text used as a field's name", () => {
+    assert.equal(reducedInput({ reason: "it looked unsafe" }).reason, "[Claude Code text: 16 characters]");
+    assert.deepEqual(reducedInput({ tool_response: { "Which one?": "that" } }).tool_response, {
+      "[tool output: 10 characters]": "[tool output: 4 characters]",
+    });
+  });
+
+  it("gives a last message and the turn it repeats the same placeholder, as the plugin compares them", () => {
+    const message = "the report\nof a sub-agent";
+    const content = [{ type: "tool_use", id: "t", name: "SubagentHandback", input: { message } }];
+    const record = reducedRecord({ type: "assistant", uuid: "1", message: { id: "m", content } });
+    assert.equal(record.message.content[0].input.message, reducedInput({ last_assistant_message: message }).last_assistant_message);
+  });
+});
+
+describe("the texts a recording keeps", () => {
+  it("keeps the recorder's prompts and the asserted texts, and nothing longer that holds one", () => {
+    for (const text of [...Object.values(PROMPTS), ...ASSERTED_TEXTS.map((t) => t.text)]) {
+      assert.equal(reducedInput({ prompt: text }).prompt, text);
+      assert.match(reducedInput({ prompt: `Also: ${text}` }).prompt, /^\[prompt: \d+ characters\]$/);
+    }
+  });
+
+  it("keeps the start the plugin knows a text by, and replaces the rest", () => {
+    const error = "429 Too Many Requests";
+    assert.equal(reducedInput({ error_details: error }).error_details, "429 [error: 17 characters]");
+    assert.equal(reducedInput({ prompt: error }).prompt, "[prompt: 21 characters]");
+    assert.equal(reducedInput({ prompt: "[Request interrupted by user]" }).prompt, "[Request interrupted by user]");
+  });
+
+  // The plugin's own readers over a raw transcript and the reduced one: a
+  // text they match that contract.mjs does not list shows here.
+  it("leaves the plugin every answer it reads out of a text", () => {
+    const at = (s) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
+    const turn = (n) => ({
+      type: "assistant",
+      uuid: `a${n}`,
+      timestamp: at(n),
+      message: { id: `m${n}`, model: "claude-x", stop_reason: "end_turn", usage: { output_tokens: n }, content: [{ type: "text", text: "an answer" }] },
+    });
+    const user = (n, content, fields) => ({ type: "user", uuid: `u${n}`, timestamp: at(n), message: { content }, ...fields });
+    const read = (records) => {
+      const path = join(dir, "agent-read.jsonl");
+      return [jsonl(records), reduceFile("agent-read.jsonl", jsonl(records))].map((text) => {
+        writeFileSync(path, text);
+        const run = { subagentTranscript: path, parentTranscript: null, role: "" };
+        return {
+          interrupted: readTurns(path).map((t) => [t.messageId, t.interrupted, t.usage.output_tokens]),
+          resumed: subagentResumedAfterFinalTurn(run),
+          message: subagentResumeMessage(run) !== null,
+        };
+      });
+    };
+    const start = [user(1, "do it"), turn(2)];
+    for (const [after, resumed, message, interrupted] of [
+      [[], false, false, false],
+      [[user(3, "[Request interrupted by user]")], false, false, true],
+      [[user(3, [{ type: "text", text: "[Request interrupted for a new reason]" }])], false, false, true],
+      [[user(3, "[handback-send-enforce] Call the tool now.", { isMeta: true })], true, false, false],
+      [[user(3, "a reminder", { isMeta: true })], false, false, false],
+      [[user(3, "go on", { isMeta: true, origin: { kind: "coordinator" } })], true, true, false],
+      [[user(3, "a task ended", { isMeta: true, origin: { kind: "task-notification" } })], true, false, false],
+      [[{ type: "attachment", uuid: "q", attachment: { type: "queued_command", prompt: "words" } }], true, false, false],
+    ]) {
+      const [raw, kept] = read([...start, ...after]);
+      assert.deepEqual(raw, { interrupted: [["m2", interrupted, 2]], resumed, message });
+      assert.deepEqual(kept, raw);
+    }
+  });
+
+  it("leaves the plugin the kind and the status of a failure Claude Code only words", () => {
+    const failure = (input) => {
+      const { error } = buildStopFailureEvent({ basePayload: {}, hookEvent: input, capturePrompts: false });
+      return [error.error_type, error.http_status];
+    };
+    for (const [last, details, expected] of [
+      ["Prompt is too long: 210000 tokens", undefined, ["context_overflow", null]],
+      ["You've hit your weekly limit, it resets at 5pm", undefined, ["quota_exceeded", null]],
+      ["You've hit your limit", undefined, ["quota_exceeded", null]],
+      ["API Error: usage credits required for this model", undefined, ["quota_exceeded", null]],
+      ["API Error: something else", "529 Overloaded", ["invalid_request", 529]],
+    ]) {
+      const input = { hook_event_name: "StopFailure", error: "invalid_request", last_assistant_message: last, error_details: details };
+      assert.deepEqual(failure(input), expected);
+      assert.deepEqual(failure(reducedInput(input)), expected, last);
+    }
+  });
+});
+
+describe("the committed recordings", () => {
+  for (const recording of readdirSync(FIXTURES)) {
+    it(`${recording} holds only what contract.mjs lists`, () => {
+      const files = recordedFiles(recording);
+      assert.ok(files.length > 0);
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        // The paths of what is outside it, never the text.
+        assert.deepEqual(outsideContract(file, text), [], file);
+      }
+    });
+  }
+
+  it("use every asserted text and every prompt but the compaction's, which no hook or record repeats", () => {
+    const all = readdirSync(FIXTURES).flatMap(recordedFiles).map((file) => readFileSync(file, "utf8")).join("");
+    const listed = [...Object.values(PROMPTS), ...ASSERTED_TEXTS.map((t) => t.text)];
+    assert.deepEqual(listed.filter((text) => !all.includes(JSON.stringify(text))), [PROMPTS.compact]);
+  });
+
+  const turn = { type: "assistant", uuid: "1", message: { id: "m", content: [{ type: "text", text: "[model text: 5 characters]" }] } };
+  const edited = (edit) => {
+    const record = structuredClone(turn);
+    edit(record);
+    return outsideContract("s.jsonl", jsonl([turn, record]));
+  };
+  for (const [what, edit, path] of [
+    ["an unlisted field", (r) => (r.gitBranch = "HEAD"), ".gitBranch"],
+    ["an unlisted field deep in a listed one", (r) => (r.message.usage = { input_tokens: 1, iterations: [] }), ".message.usage.iterations"],
+    ["a text of the model", (r) => (r.message.content[0].text = "I ran it."), ".message.content[0].text"],
+    ["a text of one word", (r) => (r.message.content[0].text = "Paris"), ".message.content[0].text"],
+    ["a word after a placeholder", (r) => (r.message.content[0].text += " more"), ".message.content[0].text"],
+    ["a text after a marker", (r) => (r.message.content[0].text = "[Request interrupted by user] secret"), ".message.content[0].text"],
+    ["a sentence in a field for a word", (r) => (r.effort = "very high indeed"), ".effort"],
+    ["a thinking signature", (r) => r.message.content.push({ type: "thinking", signature: "EvkB" }), ".message.content[1].signature"],
+  ]) {
+    it(`${what} is outside it`, () => assert.deepEqual(edited(edit), [`line 2: ${path}`]));
+  }
+
+  it("a line that is not JSON, or no link of the transcript, is outside it", () => {
+    const text = `${jsonl([{ type: "api-request", omitted: true }])}{"cut off`;
+    assert.deepEqual(outsideContract("s.jsonl", text), ["line 1: ", "line 2: not JSON"]);
+  });
+
+  it("README.md names every field and every start of a text that stays", () => {
+    const readme = readFileSync(join(RECORDER, "..", "README.md"), "utf8");
+    const names = new Set();
+    const collect = (shape) => {
+      if (shape.leaf) (shape.blocks ?? []).forEach(collect);
+      else if (Array.isArray(shape)) collect(shape[0]);
+      else for (const [name, inner] of Object.entries(shape)) names.add(name) && collect(inner);
+    };
+    const records = [
+      { type: "user" },
+      { type: "assistant" },
+      { type: "system", subtype: "compact_boundary" },
+      { type: "attachment", attachment: { type: "model_call", came: {} } },
+      { type: "attachment", agentId: "model-calls", attachment: { type: "model_call", sent: {} } },
+    ];
+    for (const record of records) collect(transcriptShape(record).shape);
+    for (const shape of [HOOK_INPUT, META, TIMING, hookShape({})]) collect(shape);
+    assert.deepEqual([...names].filter((name) => !readme.includes(`\`${name}\``)), []);
+    assert.deepEqual(MARKERS.map(({ pattern }) => pattern.source).filter((source) => !readme.includes(`\`${source}\``)), []);
   });
 });
 
@@ -141,7 +427,7 @@ describe("what names the recording machine", () => {
   ]) {
     it(`finds a name ${where}`, () => {
       const turn = (content) => jsonl([{ type: "user", uuid: "1", message: { content } }]);
-      const leaks = (content) => identityLeaks(fixtureTranscript(turn(content), (text) => text), identity);
+      const leaks = (content) => identityLeaks(turn(content), identity);
       assert.deepEqual(leaks(output), ["the user name"]);
       assert.deepEqual(leaks(output.replace("jane", "box.local")), ["the host name"]);
       assert.deepEqual(leaks(output.replace("jane", "janet")), []);
@@ -153,18 +439,9 @@ describe("what names the recording machine", () => {
     assert.deepEqual(identityLeaks(text, identity), []);
   });
 
-  // Every recording, so that a new one is checked without being named here.
-  const fixtures = join(RECORDER, "..", "..", "fixtures");
-  for (const recording of readdirSync(fixtures)) {
+  for (const recording of readdirSync(FIXTURES)) {
     it(`finds nothing in the committed ${recording}, and no signature`, () => {
-      const path = join(fixtures, recording);
-      const files = statSync(path).isFile()
-        ? [path]
-        : readdirSync(path, { recursive: true, withFileTypes: true })
-            .filter((entry) => entry.isFile())
-            .map((entry) => join(entry.parentPath, entry.name));
-      assert.ok(files.length > 0);
-      for (const file of files) {
+      for (const file of recordedFiles(recording)) {
         const text = readFileSync(file, "utf8");
         assert.deepEqual(identityLeaks(text, {}), [], file);
         // Also one in JSON inside a string. Not assert.doesNotMatch, which

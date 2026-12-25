@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -423,6 +425,84 @@ func TestSyncPricingTable_WritesOnceThenSkips(t *testing.T) {
 			t.Error("an unchanged price list must not rewrite the table")
 		}
 	})
+}
+
+// The rebuild holds SQLite's only writer while the server takes events,
+// so a hook that starts right after the server waits for it. Many rows to
+// an INSERT look cheaper and are not: SQLite's time for a statement grows
+// with the square of its parameters, and 500 rows an INSERT made the
+// rebuild about twenty times slower than one row an INSERT. The two are
+// timed on the same machine in the same run, the fastest of a few each,
+// so a loaded host slows both.
+func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
+	const (
+		// attempts smooths out a pause of the host in one of them.
+		attempts = 3
+		// slowest is how many times the row-by-row write the rebuild may
+		// take. It measured 1.5 to 2.4; 500 rows an INSERT measured about
+		// twenty.
+		slowest = 8
+	)
+	ctx := context.Background()
+	prevRows, prevSettings := pricingRows, pricingSettings
+	t.Cleanup(func() { pricingRows, pricingSettings = prevRows, prevSettings })
+	t.Setenv("FLIGHTDECK_PRICING_PATH", "../../../pricing.yaml")
+	LoadPricing()
+
+	url := storage.SQLiteURL(filepath.Join(t.TempDir(), "prices.db"))
+	if err := storage.Migrate(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	db, err := storage.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	placeholders := make([]string, len(pricingColumns))
+	for i := range placeholders {
+		placeholders[i] = "$" + strconv.Itoa(i+1)
+	}
+	insertOne := "INSERT INTO model_pricing (" + strings.Join(pricingColumns, ", ") +
+		") VALUES (" + strings.Join(placeholders, ", ") + ")"
+	rowByRow := func() error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM model_pricing`); err != nil {
+			return err
+		}
+		for _, r := range pricingRows {
+			if _, err := tx.ExecContext(ctx, insertOne, pricingValues(r)...); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	}
+	fastest := func(write func() error) time.Duration {
+		best := time.Duration(math.MaxInt64)
+		for range attempts {
+			// Without its recorded hash the table is written again.
+			if _, err := db.ExecContext(ctx, `DELETE FROM model_pricing_meta`); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if err := write(); err != nil {
+				t.Fatal(err)
+			}
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	reference := fastest(rowByRow)
+	rebuild := fastest(func() error { return SyncPricingTable(ctx, db) })
+	if rebuild > slowest*reference {
+		t.Errorf("the rebuild of %d rows took %v, over %d times the %v of one row an INSERT: every event POST on SQLite waits that long",
+			len(pricingRows), rebuild, slowest, reference)
+	}
+	t.Logf("%d rows: rebuild %v, one row an INSERT %v", len(pricingRows), rebuild, reference)
 }
 
 // The price list the API ships, written to the database: a policy may

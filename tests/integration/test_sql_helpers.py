@@ -442,11 +442,8 @@ def test_no_worker_container_is_assumed() -> None:
     """The flightdeck binary has no worker container. Only a stack that
     names one (the split test stack) has its worker paused; a default
     would pause a container some other stack depends on."""
-    named = fixtures.stack_settings(
-        fixtures.BASE_URL,
-        os.environ,
-        fixtures.read_stack_state(fixtures.DEV_STACK_STATE_FILE),
-    ).get("FLIGHTDECK_TEST_WORKER_CONTAINER", "")
+    # The dev stack's state file names none, so only the environment can.
+    named = os.environ.get("FLIGHTDECK_TEST_WORKER_CONTAINER", "")
     assert fixtures.WORKER_CONTAINER == named
 
 

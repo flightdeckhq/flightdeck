@@ -22,7 +22,8 @@ reported from start to end:
   (its text only while both capture flags are on; `<redacted>`
   otherwise), and a sanitised whitelist of arguments (`file_path`,
   `command`, `query`, `pattern`, `prompt`) while
-  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` is on. MCP tool calls carry their full
+  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` and `FLIGHTDECK_CAPTURE_PROMPTS` are
+  both on. MCP tool calls carry their full
   arguments because the whitelist would empty them, plus the server
   identity Claude Code reports (`mcp_server`) when it sends one.
 - Every LLM turn read from the session transcript: model, input and output
@@ -37,7 +38,8 @@ reported from start to end:
   Code's error code; the error text only while `FLIGHTDECK_CAPTURE_PROMPTS`
   is on.
 - Context compactions (started and finished, with the generated summary
-  while `FLIGHTDECK_CAPTURE_PROMPTS` is on), model switches, Claude Code
+  while `FLIGHTDECK_CAPTURE_PROMPTS` is on, and the tokens of the model
+  call that wrote it), model switches, Claude Code
   notifications (waiting on a permission prompt or on you), permission
   prompts and auto-mode denials, slash commands and MCP prompts (their
   arguments while `FLIGHTDECK_CAPTURE_PROMPTS` is on), tasks created and
@@ -113,7 +115,7 @@ override the saved options for one shell or run.
 | `FLIGHTDECK_SERVER` | the `server` option, else `http://localhost:4000` | Control plane address: its base URL, or the ingestion URL the `flightdeck` start-up block prints (the base plus `/ingest`); events go to `/ingest`, policies come from `/api`. |
 | `FLIGHTDECK_ENFORCEMENT` | the `enforcement` option, else off | `1` lets an operator stop the session and token policies hold it to a budget. |
 | `FLIGHTDECK_TOKEN` | the `token` option, else `tok_dev` | Access token. The default is the development seed token and prints a warning; set a real token outside local development. |
-| `FLIGHTDECK_CAPTURE_PROMPTS` | `true` | `false` strips prompt, response and tool-result bodies while keeping metadata and token counts. |
+| `FLIGHTDECK_CAPTURE_PROMPTS` | `true` | `false` strips prompt, response and tool-result bodies while keeping metadata and token counts; the server then stores no tool arguments either. |
 | `FLIGHTDECK_CAPTURE_TOOL_INPUTS` | `true` | `false` strips the sanitised tool arguments. |
 | `FLIGHTDECK_BILLING_MODE` | detected | `metered`, `subscription` or `local`; overrides the billing mode the plugin detects from `claude auth status` and the cloud-provider variables (set `metered` when a subscription runs on extra usage). |
 | `FLIGHTDECK_QUIET` | unset | `1` silences the default-token warning. |

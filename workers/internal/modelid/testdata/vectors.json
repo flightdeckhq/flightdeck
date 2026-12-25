@@ -267,6 +267,31 @@
    "scope": ""
   },
   {
+   "raw": "anthropic/claude-opus-5-5[1m]:beta",
+   "model": "claude-opus-5-5",
+   "scope": ""
+  },
+  {
+   "raw": "us.anthropic.claude-opus-4-6[1m]-v1:0",
+   "model": "claude-opus-4-6",
+   "scope": "regional"
+  },
+  {
+   "raw": "claude-sonnet-4-5[1m]@20250929",
+   "model": "claude-sonnet-4-5",
+   "scope": ""
+  },
+  {
+   "raw": "claude-proxy/gpt-5[1m]",
+   "model": "gpt-5",
+   "scope": ""
+  },
+  {
+   "raw": "claude-proxy/gpt-5[1m]:beta",
+   "model": "gpt-5",
+   "scope": ""
+  },
+  {
    "raw": "claude-opus-5-5[preview]",
    "model": "claude-opus-5-5[preview]",
    "scope": ""
@@ -296,6 +321,9 @@
   "claude-opus-5-5 [1m][1m]",
   "us.anthropic.claude-opus-4-6-v1[1m]",
   "anthropic/claude-sonnet-5-5[1m]",
+  "anthropic/claude-opus-5-5[1m]:beta",
+  "us.anthropic.claude-opus-4-6[1m]-v1:0",
+  "claude-sonnet-4-5[1m]@20250929",
   "my-model[1m]"
  ],
  "provider": {

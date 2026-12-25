@@ -12,6 +12,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -233,6 +234,47 @@ describe("lookupRemembered", () => {
 
   it("returns null when no file exists", () => {
     assert.equal(lookupRemembered("tok_blank", "any"), null);
+  });
+});
+
+// ----- The folder -----------------------------------------------
+
+describe("the folder", () => {
+  const approval = (fingerprint) => ({
+    fingerprint,
+    serverUrlCanonical: `https://${fingerprint}`,
+    serverName: fingerprint,
+    decidedAt: "2026-05-06T12:00:00Z",
+  });
+
+  it("holds the file and nothing else, and is made without a stray one beside it", () => {
+    // On Windows the path has no "/" to find the folder by.
+    writeRememberedDecision("tok_folder", approval("fp"));
+    assert.deepEqual(readdirSync(join(scratchHome, ".claude")), ["flightdeck"]);
+    const files = readdirSync(join(scratchHome, ".claude", "flightdeck"));
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^remembered_mcp_decisions-[0-9a-f]{16}\.json$/);
+  });
+
+  it("keeps two agents' approvals for one token apart", () => {
+    // A Windows path: a folder below a drive there, one odd name elsewhere.
+    const folder = join(scratchHome, "Users\\me\\.flightdeck\\agents\\opencode\\state");
+    writeRememberedDecision("tok_two", approval("fp_claude"));
+    writeRememberedDecision("tok_two", approval("fp_opencode"), folder);
+    assert.equal(rememberedFilePath("tok_two", folder).startsWith(folder), true);
+    assert.equal(readdirSync(folder).length, 1);
+    assert.equal(lookupRemembered("tok_two", "fp_opencode"), null);
+    assert.equal(lookupRemembered("tok_two", "fp_claude", folder), null);
+    assert.equal(lookupRemembered("tok_two", "fp_claude").server_name, "fp_claude");
+    assert.equal(lookupRemembered("tok_two", "fp_opencode", folder).server_name, "fp_opencode");
+    assert.equal(readRememberedDecisions("tok_two", folder).decisions.length, 1);
+  });
+
+  it("that cannot be made loses the approval and does not throw", () => {
+    const file = join(scratchHome, "a-file");
+    writeFileSync(file, "");
+    writeRememberedDecision("tok_nofolder", approval("fp"), join(file, "state"));
+    assert.equal(lookupRemembered("tok_nofolder", "fp", join(file, "state")), null);
   });
 });
 

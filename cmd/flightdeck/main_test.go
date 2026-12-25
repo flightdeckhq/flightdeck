@@ -149,11 +149,11 @@ func TestPrintBanner_ShowsAnAddressAPersonCanUse(t *testing.T) {
 
 func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 	for _, k := range []string{"FLIGHTDECK_POSTGRES_URL", "FLIGHTDECK_NATS_URL", "FLIGHTDECK_JWT_SECRET",
-		"ENVIRONMENT", "FLIGHTDECK_METRICS_PORT"} {
+		"ENVIRONMENT", "FLIGHTDECK_METRICS_PORT", "FLIGHTDECK_OTLP_CONTENT"} {
 		t.Setenv(k, "inherited")
 	}
 	secrets := &datadir.Secrets{JWTSecret: "abc"}
-	opts := cli.Options{}
+	opts := cli.Options{OTLPContent: cli.OTLPContentDeclared}
 
 	if err := setServiceEnv(opts, "postgres://x/db", true, secrets); err != nil {
 		t.Fatal(err)
@@ -164,6 +164,7 @@ func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 		"FLIGHTDECK_JWT_SECRET":   "abc",
 		"ENVIRONMENT":             "dev",
 		"FLIGHTDECK_METRICS_PORT": "0",
+		"FLIGHTDECK_OTLP_CONTENT": "declared",
 	}
 	for k, v := range want {
 		if got := os.Getenv(k); got != v {
@@ -173,6 +174,7 @@ func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 
 	opts.NatsURL = "nats://external:4222"
 	opts.Metrics = true
+	opts.OTLPContent = cli.OTLPContentOff
 	if err := setServiceEnv(opts, "sqlite:///data/flightdeck.db", false, secrets); err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +186,9 @@ func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 	}
 	if got := os.Getenv("FLIGHTDECK_NATS_URL"); got != "nats://external:4222" {
 		t.Errorf("FLIGHTDECK_NATS_URL = %q", got)
+	}
+	if got := os.Getenv("FLIGHTDECK_OTLP_CONTENT"); got != "off" {
+		t.Errorf("FLIGHTDECK_OTLP_CONTENT = %q, want off", got)
 	}
 	// The services' database variable carries the URL of either backend.
 	if got := os.Getenv("FLIGHTDECK_POSTGRES_URL"); got != "sqlite:///data/flightdeck.db" {
@@ -343,6 +348,13 @@ func TestConnectionURL_CarriesEveryServicesPostgresParameters(t *testing.T) {
 	got, err = connectionURL("postgresql://u@h/fd?jit=on&lock_timeout=500")
 	if err != nil || !strings.Contains(got, "jit=on") || !strings.Contains(got, "lock_timeout=500") {
 		t.Errorf("connectionURL = %q, %v; the operator's settings must win", got, err)
+	}
+	// So is the rest of the URL: a space in options stays %20, which is
+	// the only space pgx reads.
+	const options = "postgres://u@h/fd?options=-c%20work_mem%3D64MB%20-c%20statement_timeout%3D0"
+	got, err = connectionURL(options)
+	if want := options + "&lock_timeout=8000&jit=off"; err != nil || got != want {
+		t.Errorf("connectionURL = %q, %v, want %q", got, err, want)
 	}
 	for _, same := range []string{
 		"sqlite:///home/o m/a#b/x?y/50%/flightdeck.db",

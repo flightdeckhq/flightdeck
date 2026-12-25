@@ -55,12 +55,12 @@ install writes a service of this system's own manager, for your user, with no su
   macOS   a launchd agent, ~/Library/LaunchAgents/`+launchdLabel+`.plist; its log is
           flightdeck.log in the data dir
 It runs this flightdeck with the server flags given to install (flightdeck service install --help
-lists them): --port, --public, --listen, --data-dir, --allowed-hosts, --metrics, each read as
-flightdeck reads it, a flag or else its FLIGHTDECK_ variable in this shell. A Postgres URL goes in a
-file only you can read, given with --database-url-file, never on a command line. Run install again
-to change the flags or to run a new binary: it rewrites the service and restarts it. remove leaves
-the data dir as it is. On a Homebrew install, brew services start flightdeck runs the formula's own
-service; install --no-brew writes this one instead.
+lists them): --port, --public, --listen, --data-dir, --allowed-hosts, --metrics, --otlp-content, each
+read as flightdeck reads it, a flag or else its FLIGHTDECK_ variable in this shell. A Postgres URL
+goes in a file only you can read, given with --database-url-file, never on a command line. Run
+install again to change the flags or to run a new binary: it rewrites the service and restarts it.
+remove leaves the data dir as it is. On a Homebrew install, brew services start flightdeck runs the
+formula's own service; install --no-brew writes this one instead.
 
 Exit status: 0 done (status: it runs and answers); 1 a step failed (status: installed, and not
 running or not answering); 2 a usage error; 3 not installed; 4 this system or this install cannot
@@ -154,8 +154,9 @@ func install(ctx context.Context, rt IO, args []string) int {
 	}
 	if brew && !noBrew {
 		return fail(rt, "install", ExitUnsupported, "this flightdeck was installed with Homebrew, whose own service runs it: "+
-			"brew services start flightdeck. That service takes no flags; for a port, a data dir or a Postgres of your own, "+
-			"run flightdeck service install --no-brew with them instead. Nothing was written")
+			"brew services start flightdeck. That service takes no flags and no variables; for a port, a data dir or a Postgres "+
+			"of your own, or to store no content from OpenTelemetry sources (--otlp-content off), "+
+			"run flightdeck service install --no-brew with the flags instead. Nothing was written")
 	}
 	if m.homebrewLoaded(ctx) {
 		return fail(rt, "install", ExitUnsupported, "Homebrew's flightdeck service is loaded (brew services list), and one flightdeck runs "+
@@ -183,7 +184,8 @@ func configFor(rt IO, opts cli.Options) (c Config, brew bool, status int, ok boo
 	if err != nil {
 		return Config{}, false, fail(rt, "install", ExitUsage, "data dir %q: %v", opts.DataDir, err), false
 	}
-	c = Config{Listen: opts.Listen, DataDir: dataDir, AllowedHosts: opts.AllowedHosts, Metrics: opts.Metrics}
+	c = Config{Listen: opts.Listen, DataDir: dataDir, AllowedHosts: opts.AllowedHosts, Metrics: opts.Metrics,
+		OTLPContentOff: opts.OTLPContent == cli.OTLPContentOff}
 	if opts.DatabaseURLFile != "" {
 		if c.DatabaseURLFile, err = filepath.Abs(opts.DatabaseURLFile); err != nil {
 			return Config{}, false, fail(rt, "install", ExitUsage, "--database-url-file %q: %v", opts.DatabaseURLFile, err), false

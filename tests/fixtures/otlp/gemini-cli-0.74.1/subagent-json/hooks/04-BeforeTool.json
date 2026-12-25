@@ -1,0 +1,12 @@
+{
+ "session_id": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-32-2c49fa2b.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeTool",
+ "timestamp": "2026-12-25T13:32:11.165Z",
+ "tool_name": "invoke_agent",
+ "tool_input": {
+  "prompt": "/home/user/project/note.txt",
+  "agent_name": "line-reader"
+ }
+}

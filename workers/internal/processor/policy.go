@@ -4,21 +4,36 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/storage"
-	"github.com/flightdeckhq/flightdeck/workers/internal/logcap"
 )
 
 const (
 	blockThresholdPct = 100
-	policyCacheTTL    = 5 * time.Minute
+
+	// policyCacheTTL is how long a policy read from the database is
+	// used before it is read again, and so how long an edited or deleted
+	// policy can stay in force. Policies are edited by hand and rarely;
+	// five minutes spares a busy fleet the reads.
+	policyCacheTTL = 5 * time.Minute
+
+	// absentPolicyTTL is how long "this scope has no policy" is
+	// remembered. It bounds how long a policy created for a running
+	// agent waits to apply, and that agent may be the one overspending,
+	// so it is much shorter than policyCacheTTL; at 30 seconds a scope
+	// without a policy still costs one indexed read per window, not one
+	// per call.
+	absentPolicyTTL = 30 * time.Second
 )
 
-// CachedPolicy holds a policy with its load timestamp for TTL expiry.
+// CachedPolicy holds one scope's policy, or that the scope has none,
+// with its load timestamp for TTL expiry.
 type CachedPolicy struct {
+	absent       bool // the scope has no policy; the limits are unset
 	TokenLimit   *int64
 	WarnAtPct    *int
 	DegradeAtPct *int
@@ -27,41 +42,61 @@ type CachedPolicy struct {
 	LoadedAt     time.Time
 }
 
+func (cp *CachedPolicy) fresh(now time.Time) bool {
+	ttl := policyCacheTTL
+	if cp.absent {
+		ttl = absentPolicyTTL
+	}
+	return now.Sub(cp.LoadedAt) < ttl
+}
+
 // PolicyEvaluator checks token thresholds after each post_call event.
-// Uses an in-memory cache to avoid per-event database queries.
-// Cache is invalidated on policy_update directive and expires after policyCacheTTL.
+// Uses an in-memory cache, one entry per scope and scope value, to avoid
+// per-event policy queries; entries expire after policyCacheTTL or
+// absentPolicyTTL.
 // Its SQL is the common subset of both dialects: reads run on the
 // database's read handle, the directive insert on the writer.
 type PolicyEvaluator struct {
 	db      *storage.DB
 	cache   map[string]*CachedPolicy
+	sweptAt time.Time // when expired entries were last removed
 	cacheMu sync.RWMutex
 	fired   map[string]map[string]bool // session_id -> directive_type -> fired
 	firedMu sync.RWMutex
+
+	// now and query are the clock and the policy read; tests replace
+	// them to move time and to count reads.
+	now   func() time.Time
+	query func(ctx context.Context, scope, scopeValue string) (*CachedPolicy, error)
 }
 
 // NewPolicyEvaluator creates a PolicyEvaluator with an empty cache.
 func NewPolicyEvaluator(db *storage.DB) *PolicyEvaluator {
-	return &PolicyEvaluator{
+	pe := &PolicyEvaluator{
 		db:    db,
 		cache: make(map[string]*CachedPolicy),
 		fired: make(map[string]map[string]bool),
+		now:   time.Now,
 	}
+	pe.query = pe.queryPolicy
+	return pe
 }
 
-// InvalidateCache removes cached policies for a flavor.
+func policyKey(scope, scopeValue string) string { return scope + ":" + scopeValue }
+
+// InvalidateCache removes what is cached for a flavor and for the org.
 func (pe *PolicyEvaluator) InvalidateCache(flavor string) {
 	pe.cacheMu.Lock()
 	defer pe.cacheMu.Unlock()
-	delete(pe.cache, "flavor:"+flavor)
-	delete(pe.cache, "org:")
+	delete(pe.cache, policyKey("flavor", flavor))
+	delete(pe.cache, policyKey("org", ""))
 }
 
 // ForgetSession drops all per-session state (the fired-directives set
-// and any session-scoped policy cache entry) when a session closes.
-// Without this, both maps are keyed on unbounded session_id values and
-// never shrink, so a flood of distinct session ids -- which an attacker
-// on the message bus can manufacture -- grows them without limit
+// and the session-scoped policy cache entry) when a session closes.
+// Without this, the fired map is keyed on unbounded session_id values
+// and never shrinks, so a flood of distinct session ids -- which an
+// attacker on the message bus can manufacture -- grows it without limit
 // (memory-exhaustion DoS). Called from the session_end path.
 func (pe *PolicyEvaluator) ForgetSession(sessionID string) {
 	pe.firedMu.Lock()
@@ -69,72 +104,78 @@ func (pe *PolicyEvaluator) ForgetSession(sessionID string) {
 	pe.firedMu.Unlock()
 
 	pe.cacheMu.Lock()
-	delete(pe.cache, "session:"+sessionID)
+	delete(pe.cache, policyKey("session", sessionID))
 	pe.cacheMu.Unlock()
 }
 
-// getPolicy returns the effective policy for a session, using cache when possible.
-// Lookup order: session scope -> flavor scope -> org scope -> nil (no policy).
-func (pe *PolicyEvaluator) getPolicy(ctx context.Context, flavor, sessionID string) *CachedPolicy {
-	// Check cache first. An expired entry on a
-	// higher-priority scope (session > flavor > org) used to leave
-	// the entry in the map, fall through to the next scope, and
-	// rebuild only the matched scope's key — leaving the expired
-	// entry as zombie cache that would be re-checked next call. Now
-	// we evict expired entries inline so the next miss does a clean
-	// loadPolicyFromDB and repopulates from the correct scope.
-	for _, key := range []string{
-		"session:" + sessionID,
-		"flavor:" + flavor,
-		"org:",
+// getPolicy returns the effective policy for a session: the most
+// specific one that exists, in the order session, flavor, org, or nil
+// when no scope has one. A scope that is not cached is read before a
+// wider scope is considered, so a cached org policy never hides a flavor
+// or session policy. A failed read is returned rather than taken for
+// "no policy", which would put the wider scope's limits on the session.
+func (pe *PolicyEvaluator) getPolicy(ctx context.Context, flavor, sessionID string) (*CachedPolicy, error) {
+	for _, s := range []struct{ scope, value string }{
+		{"session", sessionID},
+		{"flavor", flavor},
+		{"org", ""},
 	} {
-		pe.cacheMu.RLock()
-		cached, ok := pe.cache[key]
-		pe.cacheMu.RUnlock()
-		if !ok {
+		if s.value == "" && s.scope != "org" {
 			continue
 		}
-		if time.Since(cached.LoadedAt) < policyCacheTTL {
-			return cached
+		policy, err := pe.scopePolicy(ctx, s.scope, s.value)
+		if err != nil {
+			return nil, err
 		}
-		pe.cacheMu.Lock()
-		// Re-check under the write lock in case another goroutine
-		// already refreshed the entry between our RLock and Lock.
-		if c2, ok2 := pe.cache[key]; ok2 && time.Since(c2.LoadedAt) >= policyCacheTTL {
+		if !policy.absent {
+			return policy, nil
+		}
+	}
+	return nil, nil
+}
+
+// scopePolicy returns one scope's entry, from the cache while it is
+// fresh and from the database otherwise.
+func (pe *PolicyEvaluator) scopePolicy(ctx context.Context, scope, scopeValue string) (*CachedPolicy, error) {
+	key := policyKey(scope, scopeValue)
+	pe.cacheMu.RLock()
+	cached, ok := pe.cache[key]
+	pe.cacheMu.RUnlock()
+	if ok && cached.fresh(pe.now()) {
+		return cached, nil
+	}
+	policy, err := pe.query(ctx, scope, scopeValue)
+	if err != nil {
+		return nil, err
+	}
+	policy.LoadedAt = pe.now()
+	pe.cacheMu.Lock()
+	defer pe.cacheMu.Unlock()
+	pe.sweepExpired(policy.LoadedAt)
+	pe.cache[key] = policy
+	return policy, nil
+}
+
+// sweepExpired removes expired entries, at most once per
+// absentPolicyTTL. Every session and flavor that makes a call gets an
+// entry, and a session that never ends is never forgotten by
+// ForgetSession, so without the sweep the cache would only grow. The
+// caller holds cacheMu.
+func (pe *PolicyEvaluator) sweepExpired(now time.Time) {
+	if now.Sub(pe.sweptAt) < absentPolicyTTL {
+		return
+	}
+	pe.sweptAt = now
+	for key, cached := range pe.cache {
+		if !cached.fresh(now) {
 			delete(pe.cache, key)
 		}
-		pe.cacheMu.Unlock()
 	}
-
-	// Cache miss or expired -- query the database with cascading lookup
-	policy := pe.loadPolicyFromDB(ctx, flavor, sessionID)
-	return policy
 }
 
-func (pe *PolicyEvaluator) loadPolicyFromDB(ctx context.Context, flavor, sessionID string) *CachedPolicy {
-	// Try session scope
-	if sessionID != "" {
-		if p := pe.queryPolicy(ctx, "session", sessionID); p != nil {
-			pe.cachePolicy("session:"+sessionID, p)
-			return p
-		}
-	}
-	// Try flavor scope
-	if flavor != "" {
-		if p := pe.queryPolicy(ctx, "flavor", flavor); p != nil {
-			pe.cachePolicy("flavor:"+flavor, p)
-			return p
-		}
-	}
-	// Try org scope
-	if p := pe.queryPolicy(ctx, "org", ""); p != nil {
-		pe.cachePolicy("org:", p)
-		return p
-	}
-	return nil
-}
-
-func (pe *PolicyEvaluator) queryPolicy(ctx context.Context, scope, scopeValue string) *CachedPolicy {
+// queryPolicy reads one scope's policy, or an absent one when the scope
+// has none.
+func (pe *PolicyEvaluator) queryPolicy(ctx context.Context, scope, scopeValue string) (*CachedPolicy, error) {
 	var cp CachedPolicy
 	err := pe.db.Reader().QueryRowContext(ctx, `
 		SELECT token_limit, warn_at_pct, degrade_at_pct, degrade_to, block_at_pct
@@ -143,20 +184,12 @@ func (pe *PolicyEvaluator) queryPolicy(ctx context.Context, scope, scopeValue st
 		&cp.TokenLimit, &cp.WarnAtPct, &cp.DegradeAtPct, &cp.DegradeTo, &cp.BlockAtPct,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return &CachedPolicy{absent: true}, nil
 	}
 	if err != nil {
-		slog.Error("policy query error", "scope", scope, "scope_value", logcap.Name(scopeValue), "err", logcap.Err(err))
-		return nil
+		return nil, fmt.Errorf("read the %s policy: %w", scope, err)
 	}
-	cp.LoadedAt = time.Now()
-	return &cp
-}
-
-func (pe *PolicyEvaluator) cachePolicy(key string, p *CachedPolicy) {
-	pe.cacheMu.Lock()
-	defer pe.cacheMu.Unlock()
-	pe.cache[key] = p
+	return &cp, nil
 }
 
 // HasFired checks if a directive type has already fired for a session.
@@ -221,7 +254,10 @@ func (pe *PolicyEvaluator) Evaluate(ctx context.Context, sessionID string) error
 		return err
 	}
 
-	policy := pe.getPolicy(ctx, flavor, sessionID)
+	policy, err := pe.getPolicy(ctx, flavor, sessionID)
+	if err != nil {
+		return err
+	}
 	if policy == nil || policy.TokenLimit == nil || *policy.TokenLimit <= 0 {
 		return nil
 	}

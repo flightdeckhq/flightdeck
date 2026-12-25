@@ -1677,3 +1677,21 @@ shows five of the nine.
 **Rejected alternative:** a cache in the API (a slow first load, old
 counts, the same size); counting recent runs only (the panel is about
 composition, not live agents).
+
+## D-S2 -- Estimated cost finds a price once per model and platform, inside the query
+
+**Date:** 2026-12-25
+**Decision:** extends D211. The formula is still summed per event at query
+time, but the price row is resolved once per model and platform: on
+Postgres by a cached lateral lookup whose only inputs are the two, on
+SQLite by a short list joined to the events. Unpriced models and billing
+modes come from the same rows. A request's statements run one after another.
+**Why:** at 1,000,000 events a 90-day chart took 2.4 to 3.4 s. The
+failed-stream filter had put the token count into Postgres' cache key, so
+half the lookups missed.
+**Rejected alternative:** a price key stored per event (a column, and a
+backfill on every alias or override change, to save about 150 ms); a daily
+rollup (nine dimensions, the filters and repricing need a key close to one
+row per run and model); a cost stored per event (prices freeze, see D208);
+a request's statements side by side (faster for one chart, slower for the
+Analytics page on SQLite, 3.3-3.9 s against 2.3-3.4 s).

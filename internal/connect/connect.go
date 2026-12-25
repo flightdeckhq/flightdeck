@@ -191,6 +191,11 @@ type Plan struct {
 	// integration records and where it sends it. It is shown with the
 	// steps, before the question and by --dry-run.
 	Notice string
+	// Warnings are what the user must hear whatever becomes of the plan.
+	// The command prints each to stderr on every run: with no step, by
+	// --dry-run, under --yes and without a terminal, where the notice is
+	// not shown.
+	Warnings []string
 	// Caution, when set, is a step the user must confirm on a terminal:
 	// --yes does not accept it and a run without a terminal refuses the
 	// plan, naming what to do instead.

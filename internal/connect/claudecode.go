@@ -665,7 +665,7 @@ func (c *ClaudeCode) PlanDisconnect(ctx context.Context) (Plan, error) {
 		return plan, nil
 	}
 	plan.Steps = []Step{{
-		Summary: fmt.Sprintf("uninstall the %s plugin with its saved server and token (the %s marketplace stays)", pluginName, marketplaceName),
+		Summary: fmt.Sprintf("uninstall the %s plugin with its saved options: the server, the token and stops (the %s marketplace stays)", pluginName, marketplaceName),
 		Run: func(ctx context.Context) (string, error) {
 			if err := c.change(ctx, path, removeAdvice, claudeLocalTimeout, nil, "", "plugin", "uninstall", pluginID, "--scope", pluginScope, "--json"); err != nil {
 				return "", err

@@ -41,21 +41,23 @@ func (a *fileAgent) PlanConnect(ctx context.Context, target Target) (Plan, error
 	if target.Server == "" && target.Choose != nil {
 		target = target.Choose(ctx, st)
 	}
-	f, lines, err := planSaved(savedAgent{id: a.id, name: a.name, ownTelemetry: a.ownTelemetry}, prev, target)
+	f, notice, warnings, err := planSaved(savedAgent{id: a.id, name: a.name, ownTelemetry: a.ownTelemetry}, prev, target)
 	if err != nil {
 		return Plan{}, err
 	}
-	return Plan{
-		Steps:  []Step{{Summary: "save the server " + f.Server, Run: func(context.Context) (string, error) { return "Saved.", p.Save(f) }}},
-		Notice: joinLines(lines...),
-		Done:   "Connected.",
-	}, nil
+	plan := Plan{Notice: joinLines(notice...), Warnings: warnings, Unchanged: "Already connected; nothing changed.", Done: "Connected."}
+	if prev == nil || !reflect.DeepEqual(*prev, f) {
+		plan.Steps = []Step{{Summary: "save the server " + f.Server, Run: func(context.Context) (string, error) { return "Saved.", p.Save(f) }}}
+	}
+	return plan, nil
 }
 
 // savedRun is a machine with one fileAgent on it.
 type savedRun struct {
 	t     *testing.T
 	agent *fileAgent
+	// stdin, when not "", is what a person at a terminal answers.
+	stdin string
 }
 
 func newSavedRun(t *testing.T, ownTelemetry bool) *savedRun {
@@ -68,11 +70,12 @@ func newSavedRun(t *testing.T, ownTelemetry bool) *savedRun {
 	currentUser = func() (*user.User, error) { return &user.User{Username: "ana"}, nil }
 	hostname = func() (string, error) { return "ana-laptop", nil }
 	codex, _, _, _, _ := fiveAgents()
-	return &savedRun{t, &fileAgent{testAgent: *codex, ownTelemetry: ownTelemetry}}
+	return &savedRun{t: t, agent: &fileAgent{testAgent: *codex, ownTelemetry: ownTelemetry}}
 }
 
-// connect runs `flightdeck connect codex args...` and returns what it
-// printed when asked for the plan first, and what it saved.
+// connect runs `flightdeck connect codex args...` with --dry-run and then
+// for real, and returns what the two printed, joined, and what was saved. A
+// test of what one run prints uses run.
 func (r *savedRun) connect(env map[string]string, args ...string) (string, agentfiles.File) {
 	r.t.Helper()
 	plan := r.run(env, append(args, "--dry-run")...)
@@ -95,7 +98,7 @@ func (r *savedRun) run(env map[string]string, args ...string) mainResult {
 			}
 			return r.t.TempDir()
 		},
-		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr,
+		Stdin: strings.NewReader(r.stdin), Interactive: r.stdin != "", Stdout: &stdout, Stderr: &stderr,
 		Answers: func(context.Context, string) bool { return true },
 	})
 	return mainResult{code, stdout.String(), stderr.String()}
@@ -212,8 +215,61 @@ func TestSaved_TheAPIAddressGoesWithTheServer(t *testing.T) {
 		}
 	}
 	r.want(r.saved(), localFile())
-	if out, _ = r.connect(map[string]string{"FLIGHTDECK_API_URL": "http://10.0.0.5:4000/api"}, "--port", "4100"); !strings.Contains(out, "travels to it unencrypted") {
-		t.Fatalf("no caution about a plain http:// API elsewhere:\n%s", out)
+	// An API elsewhere refuses the development token, so it needs one of its own.
+	for _, token := range []string{"", DevToken} {
+		got := r.run(map[string]string{"FLIGHTDECK_API_URL": "https://api.example.com", "FLIGHTDECK_TOKEN": token}, "--port", "4100")
+		if got.code != ExitUsage || !strings.Contains(got.stderr, "https://api.example.com is not on this machine, so it needs an access token") ||
+			!strings.Contains(got.stderr, "or unset FLIGHTDECK_API_URL") {
+			t.Errorf("an API elsewhere with the token %q: %+v", token, got)
+		}
+	}
+	r.want(r.saved(), localFile())
+	_, f = r.connect(map[string]string{"FLIGHTDECK_API_URL": "http://localhost:4200/api"}, "--port", "4100")
+	want.API = "http://localhost:4200/api"
+	r.want(f, want)
+}
+
+// The two warnings are on stderr of every run, each looked at alone: the
+// first connect, one with nothing to change, --dry-run, --yes, no terminal
+// and a person at one.
+func TestSaved_TheWarningsReachEveryRun(t *testing.T) {
+	remoteAPI := map[string]string{"FLIGHTDECK_API_URL": "http://10.0.0.5:4000/api", "FLIGHTDECK_TOKEN": testToken}
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		args    []string
+		warning string
+	}{
+		{"prompts", map[string]string{"FLIGHTDECK_CAPTURE_PROMPTS": "false"}, []string{"--capture"},
+			"warning: FLIGHTDECK_CAPTURE_PROMPTS=false has no effect on Codex CLI, whose content is recorded: use --no-capture\n"},
+		{"tool inputs", map[string]string{"FLIGHTDECK_CAPTURE_TOOL_INPUTS": "false"}, []string{"--capture"},
+			"warning: FLIGHTDECK_CAPTURE_TOOL_INPUTS=false has no effect on Codex CLI, whose content is recorded: use --no-capture\n"},
+		{"the API's address", remoteAPI, []string{"--port", "4100"},
+			"warning: http://10.0.0.5:4000/api (FLIGHTDECK_API_URL) is plain http:// and not this machine: the token travels to it unencrypted; use https:// across a network\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, connected := range []bool{false, true} {
+				for _, how := range []struct {
+					flag, stdin string
+				}{{"", ""}, {"--yes", ""}, {"--dry-run", ""}, {"", "y\n"}} {
+					r := newSavedRun(t, true)
+					if connected {
+						if got := r.run(tc.env, tc.args...); got.code != ExitOK {
+							t.Fatalf("first connect: %+v", got)
+						}
+					}
+					r.stdin = how.stdin
+					args := tc.args
+					if how.flag != "" {
+						args = append([]string{how.flag}, args...)
+					}
+					got := r.run(tc.env, args...)
+					if got.code != ExitOK || got.stderr != tc.warning || strings.Contains(got.stdout, "nothing changed") != connected {
+						t.Errorf("connected %v, %+v: %+v\nwant on stderr %q", connected, how, got, tc.warning)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -236,7 +292,7 @@ func TestSaved_IgnoredVariables(t *testing.T) {
 
 func TestSaved_ContentTurnedOffInTheShell(t *testing.T) {
 	prompts, tools := map[string]string{"FLIGHTDECK_CAPTURE_PROMPTS": "false"}, map[string]string{"FLIGHTDECK_CAPTURE_TOOL_INPUTS": "0"}
-	const noEffect = "has no effect on Codex CLI: use --no-capture."
+	const noEffect = "has no effect on Codex CLI"
 
 	t.Run("prompts, at a first connect", func(t *testing.T) {
 		r := newSavedRun(t, true)
@@ -295,6 +351,21 @@ func TestSaved_WhoTheAgentIs(t *testing.T) {
 	_, f = r.connect(map[string]string{"FLIGHTDECK_HOSTNAME": "build-8"})
 	want.Hostname = "build-8"
 	r.want(f, want)
+}
+
+// A name the system could not give is no name to keep.
+func TestSaved_AnUnknownNameIsLookedUpAgain(t *testing.T) {
+	r := newSavedRun(t, false)
+	knownUser, knownHost := currentUser, hostname
+	currentUser = func() (*user.User, error) { return nil, errors.New("no such user") }
+	hostname = func() (string, error) { return "", errors.New("no name") }
+	_, f := r.connect(nil)
+	want := localFile()
+	want.User, want.Hostname = "unknown", "unknown"
+	r.want(f, want)
+	currentUser, hostname = knownUser, knownHost
+	_, f = r.connect(nil)
+	r.want(f, localFile())
 }
 
 func TestReadShell_ASystemThatCannotSay(t *testing.T) {

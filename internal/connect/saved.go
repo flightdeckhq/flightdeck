@@ -12,6 +12,10 @@ import (
 // apiVar names the query API's address when it is not <server>/api.
 const apiVar = "FLIGHTDECK_API_URL"
 
+// unknownName stands for a user or a machine the system cannot name:
+// ingestion refuses an event without one.
+const unknownName = "unknown"
+
 // billingAuto is the --billing-mode that goes back to detecting it. The
 // saved file holds "" for it.
 const billingAuto = "auto"
@@ -58,8 +62,8 @@ var (
 )
 
 // userName is who runs the command. The variables are for a system that
-// cannot say (a container's user with no entry), "unknown" for one where
-// they are unset too: ingestion refuses an event without a user.
+// cannot say (a container's user with no entry), unknownName for one where
+// they are unset too.
 func userName(getenv func(string) string) string {
 	name := ""
 	if u, err := currentUser(); err == nil {
@@ -72,7 +76,7 @@ func userName(getenv func(string) string) string {
 	}
 	name = strings.TrimSpace(name[strings.LastIndex(name, `\`)+1:])
 	if name == "" {
-		return "unknown"
+		return unknownName
 	}
 	return name
 }
@@ -81,7 +85,7 @@ func machineName() string {
 	if name, err := hostname(); err == nil && strings.TrimSpace(name) != "" {
 		return strings.TrimSpace(name)
 	}
-	return "unknown"
+	return unknownName
 }
 
 // savedAgent is what planSaved needs to know of a connector.
@@ -96,12 +100,15 @@ type savedAgent struct {
 
 // planSaved returns the file to save for the agent: target over prev, the
 // file saved before, nil for a first connect. What target does not name
-// keeps its saved value. lines say what the plan's reader could not guess;
-// they go with its notice. Agent, the connector's own part, is prev's.
+// keeps its saved value. Agent, the connector's own part, is prev's.
+//
+// notice says what the plan's reader could not guess and goes with
+// Plan.Notice, which is shown only with the plan's steps. warnings go in
+// Plan.Warnings, of a plan with no step too: they are for every run.
 //
 // It is the one place that applies the rules of ARCHITECTURE.md, Coding
 // agents > Saved choices, so every connector that keeps a file has them.
-func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles.File, lines []string, err error) {
+func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles.File, notice, warnings []string, err error) {
 	sh, first := target.Shell, prev == nil
 	if first {
 		f = agentfiles.File{Server: DefaultServer, CapturePrompts: true, CaptureToolInputs: true}
@@ -109,13 +116,13 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 		f = *prev
 	}
 	f.Flavor, f.WrittenBy = a.id, sh.Version
-	if f.User == "" {
+	if f.User == "" || f.User == unknownName {
 		f.User = sh.User
 	}
 	switch {
 	case sh.Hostname != "":
 		f.Hostname = sh.Hostname
-	case f.Hostname == "":
+	case f.Hostname == "" || f.Hostname == unknownName:
 		f.Hostname = sh.Machine
 	}
 
@@ -130,17 +137,22 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 		case target.Token != "":
 			f.Token = target.Token
 		case !target.Local && f.Token == "":
-			return agentfiles.File{}, nil, needsToken(target.Server)
+			return agentfiles.File{}, nil, nil, needsToken(target.Server)
 		}
 		if sh.API != "" {
 			api, local, err := checkURL(apiVar, sh.API)
 			if err != nil {
-				return agentfiles.File{}, nil, err
+				return agentfiles.File{}, nil, nil, err
+			}
+			if !local && f.Token == "" {
+				// An empty token is the development token, which only a
+				// server on this machine accepts.
+				return agentfiles.File{}, nil, nil, fmt.Errorf("%w; or unset %s, which names it", needsToken(api), apiVar)
 			}
 			f.API = api
-			lines = append(lines, fmt.Sprintf("MCP policies are read from %s (%s).", api, apiVar))
+			notice = append(notice, fmt.Sprintf("MCP policies are read from %s (%s).", api, apiVar))
 			if !local && strings.HasPrefix(strings.ToLower(api), "http://") {
-				lines = append(lines, "That address is plain http:// and not this machine, so the token travels to it unencrypted.")
+				warnings = append(warnings, fmt.Sprintf("%s (%s) is plain http:// and not this machine: the token travels to it unencrypted; use https:// across a network", api, apiVar))
 			}
 		}
 	}
@@ -151,10 +163,10 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 		f.CapturePrompts, f.CaptureToolInputs = *c.Capture, *c.Capture
 	case first && sh.PromptsOff:
 		f.CapturePrompts, f.CaptureToolInputs = false, false
-		lines = append(lines, fmt.Sprintf("Content is kept back, because %s turns it off in this shell; --capture records it.", agentfiles.CapturePromptsVar))
+		notice = append(notice, fmt.Sprintf("Content is kept back, because %s turns it off in this shell; --capture records it.", agentfiles.CapturePromptsVar))
 	case first && sh.ToolInputsOff:
 		f.CaptureToolInputs = false
-		lines = append(lines, fmt.Sprintf("Tool inputs are kept back, because %s turns them off in this shell; --capture records them.", agentfiles.CaptureToolInputsVar))
+		notice = append(notice, fmt.Sprintf("Tool inputs are kept back, because %s turns them off in this shell; --capture records them.", agentfiles.CaptureToolInputsVar))
 	}
 	if a.ownTelemetry {
 		for _, v := range []struct {
@@ -162,7 +174,7 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 			off, on bool
 		}{{agentfiles.CapturePromptsVar, sh.PromptsOff, f.CapturePrompts}, {agentfiles.CaptureToolInputsVar, sh.ToolInputsOff, f.CaptureToolInputs}} {
 			if v.off && v.on {
-				lines = append(lines, fmt.Sprintf("%s=false has no effect on %s: use --no-capture.", v.name, a.name))
+				warnings = append(warnings, fmt.Sprintf("%s=false has no effect on %s, whose content is recorded: use --no-capture", v.name, a.name))
 			}
 		}
 	}
@@ -176,7 +188,7 @@ func planSaved(a savedAgent, prev *agentfiles.File, target Target) (f agentfiles
 	default:
 		f.BillingMode = c.Billing
 	}
-	return f, lines, nil
+	return f, notice, warnings, nil
 }
 
 // needsToken refuses a server beyond this machine given without a token.

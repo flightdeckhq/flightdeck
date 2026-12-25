@@ -272,6 +272,9 @@ func Main(ctx context.Context, args []string, rt IO) int {
 	if err != nil {
 		return report(rt, c, err)
 	}
+	for _, warning := range plan.Warnings {
+		_, _ = fmt.Fprintf(rt.Stderr, "warning: %s\n", warning)
+	}
 	if given["server"] {
 		// The server named is probed only once the agent can be connected.
 		choice = idleChoice(ctx, target, target.Server, answers)

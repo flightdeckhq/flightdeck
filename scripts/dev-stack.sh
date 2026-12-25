@@ -110,8 +110,8 @@
 #   FLIGHTDECK_DEV_TAKEOVER, FLIGHTDECK_DEV_ALLOW_UNDRAINED,
 #   FLIGHTDECK_DEV_CONFIRM   the three deliberate overrides above
 #   FLIGHTDECK_DEV_READY_TIMEOUT_SECS, FLIGHTDECK_DEV_STOP_TIMEOUT_SECS,
-#   FLIGHTDECK_DEV_DRAIN_TIMEOUT_SECS
-#                            the three waits below, for the script's
+#   FLIGHTDECK_DEV_DRAIN_TIMEOUT_SECS, FLIGHTDECK_DEV_DUMP_TIMEOUT_SECS
+#                            the four waits below, for the script's
 #                            own test (scripts/test-dev-stack.sh)
 set -euo pipefail
 
@@ -184,10 +184,17 @@ RESET_UNCONFIRMED_MAX_SESSIONS=100
 # loops around them retry every second.
 PROBE_TIMEOUT_SECS=2
 
-# The longest log line `dump` prints. The binary's lines are a few
-# hundred characters; the cut keeps one pathological line (an error
-# that quotes a request body) from flooding a CI log.
+# The longest log line `dump` prints, of the binary and of the
+# containers. Their lines are a few hundred characters, but Postgres
+# quotes the values of a statement that failed, and the tests send it
+# megabytes. A CI runner takes time quadratic in a line's length: one
+# line of a megabyte held a job's dump for twelve minutes.
 DUMP_LINE_CHARS=2000
+
+# The longest `dump` waits for one docker command. Each answers within a
+# second or two; a daemon that stopped answering must not hold a failed
+# job.
+DUMP_DOCKER_SECS="${FLIGHTDECK_DEV_DUMP_TIMEOUT_SECS:-10}"
 
 say() { printf '== %s\n' "$*"; }
 warn() { printf 'dev-stack: %s\n' "$*" >&2; }
@@ -869,6 +876,16 @@ cmd_logs() {
   tail -n 200 -f "$LOG"
 }
 
+# dump_docker <docker command...>: its output, each line cut, for at most
+# DUMP_DOCKER_SECS (unbounded where there is no timeout(1): macOS, where
+# no CI job runs it).
+dump_docker() {
+  local bound=()
+  if command -v timeout >/dev/null 2>&1; then bound=(timeout -k 2 "$DUMP_DOCKER_SECS"); fi
+  { ${bound[@]+"${bound[@]}"} "$@" 2>&1 || warn "failed or cut short: $*"; } |
+    cut -c "1-$DUMP_LINE_CHARS" || true
+}
+
 cmd_dump() {
   if [ -f "$LOG" ]; then
     say "flightdeck log (last 300 lines of $LOG, each cut at $DUMP_LINE_CHARS characters)"
@@ -876,10 +893,10 @@ cmd_dump() {
   else
     say "no flightdeck log at $LOG"
   fi
-  if have_docker; then
-    say "containers of project $PROJECT"
-    "${COMPOSE[@]}" ps -a || true
-    "${COMPOSE[@]}" logs --tail=300 || true
+  if command -v docker >/dev/null 2>&1; then
+    say "containers of project $PROJECT, and the last 300 lines of each, each cut at $DUMP_LINE_CHARS characters"
+    dump_docker "${COMPOSE[@]}" ps -a
+    dump_docker "${COMPOSE[@]}" logs --tail=300
   fi
 }
 

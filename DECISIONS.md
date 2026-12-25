@@ -1659,3 +1659,21 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-S1 -- The Fleet's context facets are the nine runtime-context keys, fifty values each
+
+**Date:** 2026-12-25
+**Decision:** supersedes the "every key" part of D097; sessions of every
+state still count. `context_facets` on `GET /v1/fleet` holds `os`, `arch`,
+`hostname`, `user`, `git_branch`, `git_repo`, `orchestration`,
+`python_version` and `process_name`, the keys `/events` filters by, the 50
+highest counts of each. `frameworks`, which D097 gives as an example, goes
+too: Analytics answers it (`sessions` by `framework`), and no page showed
+it here.
+**Why:** a context also holds a process id, a commit and a client's session
+id, so the answer grew with every run ever recorded, and the count took
+more than half of the Fleet request at 1,000,000 events. The dashboard
+shows five of the nine.
+**Rejected alternative:** a cache in the API (a slow first load, old
+counts, the same size); counting recent runs only (the panel is about
+composition, not live agents).

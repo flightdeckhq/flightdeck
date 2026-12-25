@@ -488,7 +488,7 @@ flightdeck/
 │   │   │   ├── store.go            # Store on storage.DB; fleet, session detail, session events, token policies,
 │   │   │   │                       # directives, custom directives, event content, context facets (database/sql)
 │   │   │   ├── queries_postgres.go # The SQL fragments that differ per backend beyond the Dialect (price lookup,
-│   │   │   ├── queries_sqlite.go   # framework unnest, context facets, row lock), one implementation each
+│   │   │   ├── queries_sqlite.go   # framework unnest, row lock), one implementation each
 │   │   │   ├── sessions.go         # Listing + filters (framework, error_type)
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
@@ -7514,7 +7514,8 @@ CREATE INDEX sessions_parent_session_id_idx ON sessions (parent_session_id)
 -- key (os, arch, hostname, user, git_branch, git_repo, orchestration,
 -- python_version, process_name), each named sessions_context_<key>_idx
 -- ON ((context->>'<key>')) WHERE (context->>'<key>') IS NOT NULL. They
--- back the /events runtime-context facet filters and counts; the GIN
+-- back the /events runtime-context filters and, on SQLite, the counts
+-- of the Fleet's context facets; the GIN
 -- index does not serve ->> equality predicates.
 ```
 
@@ -7652,7 +7653,7 @@ CREATE INDEX events_session_idx ON events (session_id, occurred_at);
 CREATE INDEX events_flavor_idx  ON events (flavor, occurred_at);
 CREATE INDEX events_type_idx    ON events (event_type, occurred_at);
 -- Plus partial expression indexes backing the /events event-grain
--- facet filters and counts: one on `model`, one per payload-JSONB
+-- filters: one on `model`, one per payload-JSONB
 -- facet key, each `WHERE (<expr>) IS NOT NULL` so the index stays
 -- small (only the minority of events carrying the field is indexed).
 ```
@@ -8059,7 +8060,7 @@ schema this history reaches at 000036.
 | 000021 | `event_content.tool_input` + `tool_output` JSONB columns for tool / prompt capture |
 | 000022 | `event_content.embedding_output` JSONB column for embeddings vector capture |
 | 000023 | `events` partial expression indexes (`model` + payload-JSONB facet keys) for `/events` event-grain facet filtering and counts |
-| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for `/events` runtime-context facet filtering and counts |
+| 000024 | `sessions` partial expression indexes on the nine runtime-context keys (`context->>'os'`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`) for the `/events` runtime-context filters and the Fleet's context facets |
 | 000025 | `sessions (agent_id, started_at DESC)` composite index backing the per-agent latest-session lookup |
 | 000026 | `sessions.capture_prompts` nullable BOOLEAN: server-authoritative capture posture written once from `session_start` |
 | 000027 | `sessions.start_seq` and `sessions.closed_seq` nullable BIGINT: NATS stream sequence of the `session_start` that opened the current run and of the `session_end` that closed it, so the worker orders a session's start and end without holding events back |
@@ -8087,7 +8088,7 @@ authoritative parameter-level reference.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), context_facets |
+| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup, and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
 | `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, and `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
@@ -8999,14 +9000,11 @@ session-level `agent_name` and `framework` resolved through a
 facet-count path, `q` narrows the `facets=true` chip counts as well
 as the row list.
 
-`facets=true` runs one grouped count per dimension over the filtered
-events. A dimension that lives on the run (the agent, the framework,
-the runtime-context keys) counts the filtered events per run first
-and joins each run's `sessions` row once, so a context key is read
-once per run, not once per event. Over 30 days of 1,000,000 events
-the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
-7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
-endpoint).
+`facets=true` is one statement: the filtered window is read once and
+grouped by run and by the values of the event-level dimensions; the
+run-level dimensions (the agent, the framework, the runtime-context
+keys) join the runs of that result to `sessions` once. Each dimension
+then returns its 50 highest counts.
 
 ### Server timeouts
 
@@ -9021,20 +9019,31 @@ WebSocket stream is not killed by a global write deadline.
 
 ### Context facets
 
-`api/internal/store/store.go::GetContextFacets(ctx)` runs the
-per-backend `contextFacets` query (`queries_postgres.go`,
-`queries_sqlite.go`): every key of every session's `context`, one row
-per element for an array-valued key (`jsonb_array_elements_text` /
-`json_each`), the scalar's text otherwise (a boolean renders as `true`
-/ `false` on both engines), counted and ordered by key, then count
-descending, then value:
+`api/internal/store/store.go::GetContextFacets(ctx)` counts the
+sessions per value of the nine runtime-context keys
+(`runtimeContextKeys`: `os`, `arch`, `hostname`, `user`, `git_branch`,
+`git_repo`, `orchestration`, `python_version`, `process_name`), the same
+keys `/events` filters and counts by, and returns the 50 highest counts
+of each (`facetTopN`), then by value. A key no session has is absent. A
+session's `context` holds more: a process id, a commit, a client's own
+session id. Those differ for almost every run, so counting them would
+send a list as long as the history. The frameworks a fleet uses are
+counted by the Analytics page (`sessions` by `framework`).
+
+It is one statement on both engines, one member per key:
 
 ```sql
-SELECT key, value, COUNT(*) AS count
-FROM <one row per (key, element or scalar) over sessions.context>
-GROUP BY key, value
-ORDER BY key ASC, count DESC, value ASC
+SELECT * FROM (
+  SELECT 'os' AS key, <context key as text> AS value, COUNT(*) AS count
+  FROM sessions s WHERE <context key as text> IS NOT NULL
+  GROUP BY <context key as text>
+  ORDER BY count DESC, value ASC LIMIT 50
+) x_os
+UNION ALL ...
 ```
+
+On SQLite each member walks the key's partial index
+(`sessions_context_<key>_idx`).
 
 Returns `map[string][]ContextFacetValue` keyed by context field name.
 Sessions of every state count: the panel describes the fleet's
@@ -11042,9 +11051,9 @@ section headers (uppercase tracked), fleet overview, session states
 (large counts), flavor list (active border), policy events, directive
 activity, and CONTEXT facets.
 
-CONTEXT facets render one filterable group per `context_facets` key
-with 2+ values (single-value facets are skipped); click-to-toggle with
-`onContextFilter`; clear-all `X` in the header when filters are
+The CONTEXT section shows `os`, `hostname`, `user`, `git_repo` and
+`orchestration`, each with at least one value; click-to-toggle with
+`onContextFilter`; a clear button in the header while filters are
 active.
 
 Each sidebar row is an agent, keyed by its `agent_id`, while a sensor

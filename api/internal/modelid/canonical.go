@@ -28,6 +28,11 @@ type Canonical struct {
 	InferenceScope string
 }
 
+// claudeContextTag matches the context-window tag Claude Code appends to a
+// model id when the user picks a larger window ("claude-opus-5-5[1m]").
+// It selects a request option of the same model, not another model.
+var claudeContextTag = regexp.MustCompile(`(?:\s*\[\d+[km]\])+$`)
+
 // bedrockProfile matches a Bedrock inference profile: a region prefix
 // in front of a vendor-qualified Bedrock model id.
 var bedrockProfile = regexp.MustCompile(
@@ -74,6 +79,12 @@ func Canonicalize(raw string) Canonical {
 	id := strings.ToLower(strings.TrimSpace(raw))
 	if id == "" {
 		return Canonical{}
+	}
+	// The tag goes first, so that the rules below see the end of the id
+	// they expect (Bedrock's version suffix). Claude ids only: what a
+	// bracket means in another vendor's id is unknown.
+	if strings.Contains(id, "claude") {
+		id = claudeContextTag.ReplaceAllString(id, "")
 	}
 	// An OpenAI fine-tune is priced, and named, by its base model; the
 	// organisation and job id stay in the verbatim model_requested.

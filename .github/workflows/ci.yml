@@ -419,6 +419,15 @@ jobs:
         working-directory: api
         run: golangci-lint run ./... --timeout=5m
 
+      # The scale check (build tag scale, make test-scale) is run by hand,
+      # not here; vetting it with its tag keeps it and the storage
+      # module's scale-only hooks compiling as the stores change.
+      - name: Vet the scale check (storage, api, build tag scale)
+        run: |
+          for m in storage api; do
+            (cd "$m" && go vet -tags scale ./...)
+          done
+
       - name: Install govulncheck
         # A module version is immutable once the Go checksum database
         # has recorded it, so a version pin is as fixed as a commit SHA.
@@ -771,6 +780,32 @@ jobs:
 
       - name: Plugin unit tests (Node 24)
         run: make test-plugin
+
+  # The plugin's hook commands on Windows, where Claude Code runs them in
+  # Git Bash, or in PowerShell when Git Bash is missing. hook_commands
+  # runs every command of hooks.json in sh, bash, Windows PowerShell 5.1
+  # and PowerShell 7, the last two with the rewrite and the statements
+  # Claude Code adds, and fails when one of the four is not installed;
+  # quiet_hooks runs every registered handler through PowerShell against a
+  # broken server. No Claude Code runs here.
+  plugin-windows:
+    name: Plugin hook commands on Windows
+    runs-on: windows-2022
+    # Both files take about half a minute; ten minutes ends a hung hook.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Hook commands in every shell, and quiet hooks
+        shell: pwsh
+        working-directory: plugin
+        run: node --test tests/hook_commands.test.mjs tests/quiet_hooks.test.mjs
 
   # Known-vulnerability scan of the npm (dashboard, plugin) and pip
   # (sensor) dependencies; the Go job's govulncheck covers the Go
@@ -1445,7 +1480,8 @@ jobs:
           shellcheck -s sh install.sh
           shellcheck scripts/install-gate.sh scripts/test-install-gate.sh scripts/test-install-sh.sh \
             scripts/check-script-modes.sh scripts/test-check-script-modes.sh scripts/fake-claude.sh \
-            scripts/service-gate.sh scripts/installer-service-gate.sh
+            scripts/service-gate.sh scripts/installer-service-gate.sh \
+            plugin/tests/tools/claude-sandbox.sh
           shellcheck scripts/check-installer-copies.sh scripts/test-check-installer-copies.sh
 
       # A script the Makefile or a workflow runs by its path must be
@@ -1690,13 +1726,13 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/connect, race detector
+      - name: internal/connect and internal/jsonfile, race detector
         shell: pwsh
         env:
           CGO_ENABLED: "1"
         run: |
           gcc --version | Select-Object -First 1
-          go test -race -count=1 ./internal/connect/...
+          go test -race -count=1 ./internal/connect/... ./internal/jsonfile/...
 
       - name: The connect command through the binary
         shell: pwsh
@@ -1754,8 +1790,8 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/service, internal/cli and internal/datadir on macOS
-        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/...
+      - name: internal/service, internal/cli, internal/datadir and internal/jsonfile on macOS
+        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/...
 
       - name: Build bin/flightdeck
         run: CGO_ENABLED=0 go build -trimpath -o bin/flightdeck ./cmd/flightdeck

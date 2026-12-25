@@ -235,6 +235,51 @@
    "raw": "weird/",
    "model": "weird/",
    "scope": ""
+  },
+  {
+   "raw": "claude-opus-5-5[1m]",
+   "model": "claude-opus-5-5",
+   "scope": ""
+  },
+  {
+   "raw": "claude-opus-5-5[1M]",
+   "model": "claude-opus-5-5",
+   "scope": ""
+  },
+  {
+   "raw": "claude-sonnet-4-5-20250929[200k]",
+   "model": "claude-sonnet-4-5-20250929",
+   "scope": ""
+  },
+  {
+   "raw": "us.anthropic.claude-opus-4-6-v1[1m]",
+   "model": "claude-opus-4-6",
+   "scope": "regional"
+  },
+  {
+   "raw": "anthropic/claude-sonnet-5-5[1m]",
+   "model": "claude-sonnet-5-5",
+   "scope": ""
+  },
+  {
+   "raw": "claude-sonnet-4-5@20250929[1m]",
+   "model": "claude-sonnet-4-5",
+   "scope": ""
+  },
+  {
+   "raw": "claude-opus-5-5[preview]",
+   "model": "claude-opus-5-5[preview]",
+   "scope": ""
+  },
+  {
+   "raw": "claude-[1m]-opus",
+   "model": "claude-[1m]-opus",
+   "scope": ""
+  },
+  {
+   "raw": "my-model[1m]",
+   "model": "my-model[1m]",
+   "scope": ""
   }
  ],
  "idempotent": [
@@ -245,7 +290,13 @@
   "amazon.titan-embed-text-v2:0",
   "ft:gpt-4o-mini-2024-07-18:acme::AbC123",
   "hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M",
-  "projects/my-project/locations/us-central1/publishers/google/models/gemini-2.5-pro"
+  "projects/my-project/locations/us-central1/publishers/google/models/gemini-2.5-pro",
+  "claude-opus-5-5[1m]",
+  "claude-opus-5-5[1M]",
+  "claude-opus-5-5 [1m][1m]",
+  "us.anthropic.claude-opus-4-6-v1[1m]",
+  "anthropic/claude-sonnet-5-5[1m]",
+  "my-model[1m]"
  ],
  "provider": {
   "claude-sonnet-4-5": "anthropic",

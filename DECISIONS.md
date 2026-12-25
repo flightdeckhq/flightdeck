@@ -1538,3 +1538,123 @@ so an index on the field would serve no query.
 migration no query needs); deriving turns from time gaps (wrong as soon as two
 requests overlap); backfilling old rows (they lack the ids); a new id recipe
 for OTLP calls (a retry across the upgrade stores twice).
+## D-M30.4a -- Every coding agent's session and event ids come from one recipe, and Go has one package for them
+
+**Date:** 2026-12-25
+**Decision:** a session of Codex, OpenCode, Gemini CLI, Copilot or Cursor is
+`uuid5(NAMESPACE_FLIGHTDECK, "flightdeck://<agent>/session/<its own id>")`,
+an event `.../event/<its own session id>/<what makes it unique>`. The
+agent's own id goes in `context`. `contracts/identity_vectors.json` pins a
+session, a sub-agent and an event of each. The receiver and the binary
+derive them with `ingestion/identity`. Claude Code's ids do not change.
+**Why:** hooks, telemetry and a plugin can report one session, and must
+land on one row; the names cannot change once an id is stored.
+**Rejected alternative:** Codex's thread id as the session id (a sensor or
+SDK reporting the same thread would write to that row, and other agents'
+ids are not UUIDs); `otlp/` in the name, as Claude Code's receiver has (a
+hook's id would differ from the telemetry's); a copy of the Go package in
+the root module (two derivations that can drift).
+
+## D-M15 -- A catalogue refresh keeps the models litellm drops, marked retired
+
+**Date:** 2026-12-25
+**Decision:** extends D169 and D210. `make pricing-refresh` carries an entry
+litellm no longer lists over from the previous catalogue with its last
+rates, `retired: true` and a passed `deprecation_date`. A retired entry
+prices a row only when no current entry does, and is no `degrade_to` target.
+A listed model keeps its last fast-mode multiplier when litellm drops it.
+**Why:** cost is computed when it is read, so dropping an id makes its
+stored calls unpriced (the refresh of 2026-12-25 would have dropped 30), and
+dropping a multiplier halves stored fast-mode calls (claude-opus-4-8). The
+priority rate is not carried: one that vanished was an upstream error.
+**Rejected alternative:** adding each dropped model to `pricing.yaml` by
+hand, as D210 did for six. The file is not in the release archives and an
+operator's own file replaces it, so most installs would lose the prices, and
+every refresh would need the step remembered.
+
+## D-M18a -- An operator can turn OTLP content off for the whole server; an exporter's declaration can only ask
+
+**Date:** 2026-12-25
+**Decision:** supersedes D224's rejection of a server-side capture policy.
+`FLIGHTDECK_OTLP_CONTENT=off` (`--otlp-content off`) makes ingestion drop
+`flightdeck.capture_prompts` from every OTLP resource before a dialect
+reads it, so nothing but metadata is staged or published; what was staged
+or queued before the change is stripped too. The default, `declared`,
+keeps the exporter's declaration as the only condition. The exporter is
+told through `partial_success`.
+**Why:** the declaration is not the operator's. A repository's settings
+file can set it for Claude Code, and agents such as Codex send tool
+arguments and output with no switch of their own.
+**Rejected alternative:** a property of an access token (every token can
+change every token, so it is no boundary); `off` as the default (it would
+silently end capture for users who declare it); a check in each dialect
+(the next one can forget it); the receiver alone (queued events would
+still be stored with content for up to three days); one flag over the
+sensor and the plugin too (their events carry content in many fields).
+
+## D-M19b -- A Claude model id loses its context-window tag when canonicalised
+
+**Date:** 2026-12-25
+**Decision:** for an id containing `claude`, canonicalisation drops a
+trailing `[<digits>k]` or `[<digits>m]` before every other rule, in the
+worker and in the API's twin: `claude-opus-5-5[1m]` is stored as
+`claude-opus-5-5`. `model_requested` keeps the id as sent.
+**Why:** Claude Code's hooks carry the tag and its transcripts do not, so
+one session alternated between two models and the model facets listed both.
+**Rejected alternative:** stripping it in the plugin only (installed
+plugins stay old until updated, and other clients can send such ids);
+keeping it as a separate model (it is the same model, and any long-prompt
+price follows the token count); dropping it from every vendor's ids (what
+a bracket means there is unknown); rewriting rows already stored (a full
+scan of events on both databases for a cosmetic gain).
+
+## D-M30.10 -- A late call of an agent that exports after its own end counts by its date
+
+**Date:** 2026-12-25
+**Decision:** extends D212. For `codex` and `gemini_cli` sessions the
+worker adds a call's tokens to a closed session when the call is dated at
+or before the session's latest stored `session_end`. While that end is not
+stored, the event is redelivered. An end the reaper wrote is not compared.
+**Why:** both agents flush their telemetry after their session-end hook,
+so the last call of nearly every run arrives late. D212 refused to compare
+dates because two clocks differ; here both dates come from the user's
+machine and the server's clock is never read.
+**Rejected alternative:** `ended_at` for an end not stored yet (the
+server's clock); a tolerance after the end (a call inside it is a resume
+to ingestion and late to the worker); delaying the end in a detached
+process (killed with the agent on Windows); re-opening the session (a
+re-attach mark on every run); the rule for every client (old plugins send
+calls again under new ids, which would count twice).
+
+## D-M19a -- A plugin gate is one command for two shells, and lets the call through when it fails
+
+**Date:** 2026-12-25
+**Decision:** the enforcement gate's command in `hooks.json` is valid in
+POSIX shells and in PowerShell, answers `{}` in PowerShell when
+enforcement is off, and both `PreToolUse` handlers set
+`onFailure: "continue"`.
+**Why:** on Windows without Git Bash, Claude Code runs hooks in PowerShell.
+The POSIX-only command was a syntax error there, and a failing
+`PreToolUse` hook blocks the call on such a machine, so the plugin stopped
+every built-in tool with enforcement off.
+**Rejected alternative:** exec form, `command` plus `args` (skipped
+silently before Claude Code 2.1.139, and starts Node on every tool call);
+`"shell": "bash"` (fails where there is no bash); a plain `node` command
+(about 0.2 s on every tool call with enforcement off).
+
+## D-M19c -- The Claude Code plugin does nothing under another host
+
+**Date:** 2026-12-25
+**Decision:** a hook sends nothing and decides nothing when its environment
+holds another `PLUGIN_ROOT` or `<NAME>_PLUGIN_ROOT` equal to
+`CLAUDE_PLUGIN_ROOT`, or when its payload carries `cursor_version` or a
+top-level `hookEventName`. Cursor is answered `{}`.
+**Why:** Codex, Copilot CLI, Grok Build and Factory Droid load Claude-format
+plugins, Grok Build straight from Claude Code's own list of installed
+plugins. Their runs would be stored as subscription Claude Code sessions
+with no tokens.
+**Rejected alternative:** reporting the host's own `client_type` from this
+plugin (its transcripts and payloads differ, so tokens and billing would be
+wrong); a fixed list of host names (the next host is missed until a
+release); requiring a Claude Code variable instead (a version that lacks it
+would go silent).

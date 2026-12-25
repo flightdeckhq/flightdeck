@@ -24,18 +24,21 @@ function build(hookName, hookEvent, capturePrompts = true, captureToolInputs = t
 }
 
 describe("session_signal events", () => {
-  it("covers the compaction, model-switch, notification, permission, command, task, cwd, config and elicitation hooks", () => {
+  it("covers every hook that reports a change in the session", () => {
     assert.deepEqual([...SIGNAL_HOOKS].sort(), [
       "ConfigChange",
       "CwdChanged",
+      "DirectoryAdded",
       "Elicitation",
       "ElicitationResult",
+      "Interrupt",
       "Notification",
       "PermissionDenied",
       "PermissionRequest",
       "PostCompact",
       "PostModelSwitch",
       "PreCompact",
+      "PreSkillShellCommand",
       "TaskCompleted",
       "TaskCreated",
       "TeammateIdle",
@@ -249,6 +252,49 @@ describe("session_signal events", () => {
     assert.equal(event.signal_data.old_cwd, "/repo");
     assert.equal(event.signal_data.new_cwd, longPath.slice(0, MAX_SIGNAL_DATA_VALUE_BYTES));
     assert.equal(event.has_content, false);
+  });
+
+  it("reports an added directory with what added it, cutting a long path instead of dropping it", () => {
+    const event = build("DirectoryAdded", { source: "slash_command", directory: "/work/other-repo" }, false);
+    assert.equal(event.signal, "directory_added");
+    assert.deepEqual(event.signal_data, { source: "slash_command", directory: "/work/other-repo" });
+    const longPath = "/" + "d".repeat(MAX_SIGNAL_DATA_VALUE_BYTES + 40);
+    const long = build("DirectoryAdded", { source: "register_repo_root", directory: longPath });
+    assert.equal(long.signal_data.directory, longPath.slice(0, MAX_SIGNAL_DATA_VALUE_BYTES));
+    assert.equal(long.has_content, false);
+  });
+
+  it("reports a skill's shell command, its text only under tool-input capture", () => {
+    const hook = {
+      tool_name: "Bash",
+      tool_input: { command: "gh pr diff", description: "not in the whitelist" },
+      tool_use_id: "73b8dccc:inner:preamble-0",
+      command_name: "pr-summary",
+      command_source: "projectSettings",
+      invoked_by: "user",
+    };
+    const about = { tool_name: "Bash", command_name: "pr-summary", command_source: "projectSettings", invoked_by: "user" };
+    const on = build("PreSkillShellCommand", hook, false);
+    assert.equal(on.signal, "skill_command_requested");
+    assert.deepEqual(on.signal_data, { ...about, command: "gh pr diff" });
+    assert.equal(on.has_content, false);
+    const off = build("PreSkillShellCommand", hook, true, false);
+    assert.deepEqual(off.signal_data, about);
+    assert.ok(!JSON.stringify(off).includes("gh pr diff"));
+
+    const long = build("PreSkillShellCommand", { ...hook, tool_input: { command: "x".repeat(300) } });
+    assert.equal(long.signal_data.command, "x".repeat(200) + "…");
+    assert.equal(long.signal_data.truncated, "command");
+  });
+
+  it("reports an interrupted turn with who stopped it, why and from where", () => {
+    const event = build("Interrupt", { source: "user", reason: "stop", via: "terminal", outcome: "ignored" });
+    assert.equal(event.signal, "turn_ended");
+    assert.deepEqual(event.signal_data, { outcome: "interrupted", interrupted_by: "user", reason: "stop", via: "terminal" });
+    assert.equal(event.model, null);
+    assert.equal(event.has_content, false);
+    // The outcome is the hook's own meaning: it holds without the fields.
+    assert.deepEqual(build("Interrupt", {}).signal_data, { outcome: "interrupted" });
   });
 
   it("reports a settings change with its source and file", () => {

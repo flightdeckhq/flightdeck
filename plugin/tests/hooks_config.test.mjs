@@ -26,6 +26,7 @@ const EXPECTED_TIMEOUTS = {
   PostToolUseFailure: 30,
   Stop: 30,
   StopFailure: 30,
+  Interrupt: 30,
   SubagentStop: 30,
   PreCompact: 15,
   PostCompact: 15,
@@ -34,10 +35,12 @@ const EXPECTED_TIMEOUTS = {
   PermissionRequest: 15,
   PermissionDenied: 15,
   UserPromptExpansion: 15,
+  PreSkillShellCommand: 15,
   TaskCreated: 15,
   TaskCompleted: 15,
   TeammateIdle: 15,
   CwdChanged: 15,
+  DirectoryAdded: 15,
   ConfigChange: 15,
   Elicitation: 15,
   ElicitationResult: 15,
@@ -69,7 +72,7 @@ describe("hooks.json", () => {
 
   it("the flushing hooks' timeouts cover the auth probes and a few turns", () => {
     const probes = MAX_AUTH_PROBES * AUTH_STATUS_TIMEOUT_MS;
-    for (const event of ["PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SubagentStop"]) {
+    for (const event of ["PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "Interrupt", "SubagentStop"]) {
       assert.ok(timeoutOf(event) * 1000 >= probes + 5 * TIMEOUT_MS, event);
     }
   });
@@ -113,6 +116,13 @@ describe("hooks.json", () => {
     }
   });
 
+  it("lets the tool call through when a PreToolUse hook cannot run", () => {
+    const handlers = HOOKS.PreToolUse.flatMap((group) => group.hooks);
+    assert.equal(handlers.length, 2);
+    // On Windows without Git Bash, Claude Code blocks the call otherwise.
+    for (const handler of handlers) assert.equal(handler.onFailure, "continue");
+  });
+
   it("runs the reporting hooks asynchronously and the deciding ones synchronously", () => {
     const asyncHooks = [
       "UserPromptSubmit",
@@ -123,10 +133,12 @@ describe("hooks.json", () => {
       "PermissionRequest",
       "PermissionDenied",
       "UserPromptExpansion",
+      "PreSkillShellCommand",
       "TaskCreated",
       "TaskCompleted",
       "TeammateIdle",
       "CwdChanged",
+      "DirectoryAdded",
       "ConfigChange",
       "ElicitationResult",
       "SubagentStart",

@@ -118,3 +118,29 @@ describe("triggerCustomDirective", () => {
     ).rejects.toThrow("unknown directive fingerprint");
   });
 });
+
+describe("a directive whose run or agent has no id", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const custom = { action: "custom", directive_name: "d", fingerprint: "f", flavor: "research" } as const;
+
+  it.each([
+    ["an empty session_id", () => triggerCustomDirective({ ...custom, session_id: "" })],
+    ["an undefined session_id", () => triggerCustomDirective({ ...custom, session_id: undefined })],
+    ["an empty agent_id", () => triggerCustomDirective({ ...custom, agent_id: "" })],
+    ["a stop with an empty session_id", () => createDirective({ action: "shutdown", session_id: "" })],
+    ["a stop with an empty agent_id", () => createDirective({ action: "shutdown", agent_id: "" })],
+  ])("%s is refused before any request", async (_name, send) => {
+    const spy = answer(201, ROW);
+    await expect(send()).rejects.toThrow("The directive was not sent");
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("a send to a flavor, which names neither, goes out", async () => {
+    const spy = answer(201, ROW);
+    await triggerCustomDirective(custom);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});

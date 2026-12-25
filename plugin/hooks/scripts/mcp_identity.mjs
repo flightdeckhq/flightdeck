@@ -49,8 +49,8 @@ const IPV6_CHARS_RE = /^[0-9a-f:.]+$/;
 const IPV6_GROUP_RE = /^[0-9a-f]{1,4}$/;
 const ESCAPE_RE = /^%[0-9A-Fa-f]{2}$/;
 const UNRESERVED_RE = /^[A-Za-z0-9\-._~]$/;
-// What a URL path may hold as it is (RFC 3986), and the percent sign.
-const PATH_CHARACTER_RE = /^[A-Za-z0-9\-._~!$&'()*+,;=:@/%]$/;
+// What a URL path may hold as it is (RFC 3986), escapes aside.
+const PATH_CHARACTER_RE = /^[A-Za-z0-9\-._~!$&'()*+,;=:@/]$/;
 const CONTROL_OR_BACKSLASH_RE = /[\x00-\x1f\x7f\\]/;
 
 // Replaces a reference where a text is searched for the characters that
@@ -392,7 +392,8 @@ function splitGroups(text) {
 
 /**
  * Decode the escapes that change nothing, escape the bytes a path may not
- * hold and resolve dot segments.
+ * hold and resolve dot segments. A `%` that starts no escape is one of those
+ * bytes: kept, it could form a new escape with what follows.
  */
 function canonicalPath(path) {
   // latin1 gives one character per UTF-8 byte.

@@ -183,7 +183,7 @@ func IsUnreadable(shownForm string) bool {
 }
 
 // EntryMayBeURL reports whether a policy entry is a URL, or could be one on
-// a host where the reference it starts with holds one.
+// a host where its first reference holds one, or the rest of its scheme.
 func EntryMayBeURL(text string) bool {
 	text = trim(text)
 	if hasPrefixFold(text, namedPrefix) {
@@ -195,7 +195,16 @@ func EntryMayBeURL(text string) bool {
 	}
 	first := refRE.FindStringSubmatchIndex(text)
 	const defaultStart = 4 // the index pair of the ":-default" group
-	return first != nil && first[0] == 0 && first[defaultStart] < 0
+	if first == nil || first[defaultStart] >= 0 {
+		return false
+	}
+	schemeStart := lower(text[:first[0]])
+	for scheme := range defaultPorts {
+		if strings.HasPrefix(scheme, schemeStart) {
+			return true
+		}
+	}
+	return false
 }
 
 // Fingerprint is the full 64-character hex SHA-256 of
@@ -527,7 +536,8 @@ func splitGroups(s string) []string {
 }
 
 // canonicalPath decodes the escapes that change nothing, escapes the bytes
-// a path may not hold and resolves dot segments.
+// a path may not hold and resolves dot segments. A '%' that starts no escape
+// is one of those bytes: kept, it could form a new escape with what follows.
 func canonicalPath(path string) string {
 	path = strings.ToValidUTF8(path, "\uFFFD")
 	var out strings.Builder
@@ -544,7 +554,7 @@ func canonicalPath(path string) string {
 				continue
 			}
 		}
-		if isUnreserved(c) || strings.IndexByte("!$&'()*+,;=:@/%", c) >= 0 {
+		if isUnreserved(c) || strings.IndexByte("!$&'()*+,;=:@/", c) >= 0 {
 			out.WriteByte(c)
 		} else {
 			fmt.Fprintf(&out, "%%%02X", c)

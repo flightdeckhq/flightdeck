@@ -88,8 +88,8 @@ _MAX_PORT = 65535
 _IPV6_GROUPS = 8
 
 _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-# What a URL path may hold as it is (RFC 3986), and the percent sign.
-_PATH_BYTES = _UNRESERVED | frozenset(b"!$&'()*+,;=:@/%")
+# What a URL path may hold as it is (RFC 3986), escapes aside.
+_PATH_BYTES = _UNRESERVED | frozenset(b"!$&'()*+,;=:@/")
 
 
 def match_form(text: str, kind: Kind, env: Mapping[str, str]) -> str | None:
@@ -381,7 +381,8 @@ def _canonical_ipv6(address: str) -> str | None:
 
 def _canonical_path(path: str) -> str:
     """Decode the escapes that change nothing, escape the bytes a path may
-    not hold and resolve dot segments."""
+    not hold and resolve dot segments. A ``%`` that starts no escape is one
+    of those bytes: kept, it could form a new escape with what follows."""
     # A lone surrogate, which JSON can carry, becomes U+FFFD.
     raw = path.encode("utf-16", "surrogatepass").decode("utf-16", "replace").encode("utf-8")
     out: list[str] = []

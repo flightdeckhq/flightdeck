@@ -6125,8 +6125,9 @@ stored the re-attaching `session_start` published ahead of it finds the
 row closed with its own stream sequence above `closed_seq`, and its
 tokens are not added.
 
-Two redeliveries close these gaps, as the delayed redelivery of an
-early `session_end` does, each after one second and after two:
+Three redeliveries close these and one more gap, as the delayed
+redelivery of an early `session_end` does, each after one second and
+after two:
 
 - an event carrying content whose row is missing or has no capture
   posture, before the worker falls back to lazy creation;
@@ -6135,11 +6136,18 @@ early `session_end` does, each after one second and after two:
   its row closed with its stream sequence above a known `closed_seq`,
   when the row's `context` carries `otel_trace_id`, before the worker
   falls back to the closed-session skip. The session guard already reads the row, so the check costs no
-  extra query. Every other event on a closed row, and every other
-  client's session, is skipped at once, as before a redelivery existed:
-  a plugin's or sensor's straggler after its end is not delayed.
+  extra query;
+- a token-bearing event of a `codex` or `gemini_cli` session that finds
+  its row closed while the end of that run is not stored as an event
+  yet, so the call's date has nothing to be compared with (see Session
+  state machine > Late calls by date).
 
-A start published ahead of them on another replica lands in that time.
+Every other event on a closed row, and every other client's session, is
+skipped at once: a plugin's or sensor's straggler after its end is not
+delayed.
+
+A start published ahead of them on another replica, or the event row of
+an end being applied, lands in that time.
 The waiting spends deliveries, so the last delivery the budget allows
 always takes the fallback (lazy creation, or the skip with the event
 row stored) and never ends the message: a transient database error on
@@ -6330,6 +6338,47 @@ the user's explicit end signal. The one exception is a re-attachment: a
 `session_start` revives a closed row unless its own `session_end` was
 published after it (see Session attachment flow).
 
+**Late calls by date.** Codex CLI (`codex`) and Gemini CLI
+(`gemini_cli`) export their telemetry after their session-end hook has
+run, so the last call of nearly every run is published after the end it
+precedes, and its stream sequence cannot tell it from a call made later.
+For sessions of these two clients, a token-bearing event the sequence
+does not place before the end is compared by date as well:
+
+| The run's end | The call | Result |
+|---|---|---|
+| stored | dated at or before it | its tokens are added to the session and the agent; the session stays closed |
+| stored | dated after it | left out |
+| not stored | any date | redelivered after 1 s and 2 s; left out, with a log line, on the last delivery |
+
+The end is the session's latest stored `session_end` that the client
+sent, and it is this run's only when no stored `session_start` is dated
+after it. It is not stored when the worker has closed the row and not yet
+written the end's event, and when the reaper closed the run
+(`close_reason=orphan_timeout`): the reaper dates its end by the server's
+clock, so that date is never compared. Call and end are dated on the
+user's machine by one clock; `ended_at` and the server's clock take no
+part, so a server whose clock is ahead or behind changes nothing. Dates
+compare at the database's precision (microseconds on Postgres,
+milliseconds on SQLite). The rule is limited to these clients because old
+versions of the Claude Code plugin send a call again under a new id,
+which it would count twice.
+
+**A context from two sources.** The same two clients describe a session
+from two sides: Flightdeck's hooks know the directory, the Git state and
+`supports_directives`, the telemetry knows the client's version and
+terminal. Their `sessions.context` is therefore merged key by key, where
+every other client's is written once and kept whole:
+
+- a `session_start` whose context says `telemetry=otlp+hooks` (sent by
+  the hooks) replaces the keys it carries and keeps the others, so it
+  wins over what telemetry wrote whichever came first, and a resume
+  refreshes the directory;
+- the context of any other event, a `session_start` that telemetry
+  caused included, adds the keys the row lacks and never changes one that
+  is there. This also happens on a closed session, because in a short run
+  the first record can arrive after the end.
+
 ### Handlers
 
 `workers/internal/processor/session.go` exposes:
@@ -6367,7 +6416,8 @@ published after it (see Session attachment flow).
 Every handler except `HandleSessionStart`, `HandleSessionEnd` and
 `HandleMCPServerAttached` (which always follows `HandlePostCall`) runs
 `handleSessionGuard` before its write: `closed` sessions skip the session
-side effects with a warn log; `stale` and `lost` sessions are revived to
+side effects with a warn log (but for the late calls and the context fill
+described above); `stale` and `lost` sessions are revived to
 `active` with `last_seen_at` advanced; unknown `session_id`s are
 lazy-created so the event lands instead of FK-violating at `InsertEvent`;
 a row that no agent owns yet (a parent stub) is first attributed to the
@@ -6422,7 +6472,9 @@ five focused functions:
    identity columns from the event payload; COALESCE and CASE branches
    let a lazy-created row absorb the real session_start data when it
    arrives. Real values are write-once; only the `"unknown"` sentinel is
-   upgradable.
+   upgradable. The context of a `codex` or `gemini_cli` session is merged
+   after the upsert (`MergeSessionContext`; see Session state machine > A
+   context from two sources).
 4. **`workers/internal/writer/writer.go::ReviveIfRevivable`**.
    State flip only: `{stale, lost} → active` plus `last_seen_at = NOW`.
    Called by `handleSessionGuard` before any non-`session_start` side

@@ -1518,3 +1518,21 @@ keeping it as a separate model (it is the same model, and any long-prompt
 price follows the token count); dropping it from every vendor's ids (what
 a bracket means there is unknown); rewriting rows already stored (a full
 scan of events on both databases for a cosmetic gain).
+
+## D-M30.10 -- A late call of an agent that exports after its own end counts by its date
+
+**Date:** 2026-12-25
+**Decision:** extends D212. For `codex` and `gemini_cli` sessions the
+worker adds a call's tokens to a closed session when the call is dated at
+or before the session's latest stored `session_end`. While that end is not
+stored, the event is redelivered. An end the reaper wrote is not compared.
+**Why:** both agents flush their telemetry after their session-end hook,
+so the last call of nearly every run arrives late. D212 refused to compare
+dates because two clocks differ; here both dates come from the user's
+machine and the server's clock is never read.
+**Rejected alternative:** `ended_at` for an end not stored yet (the
+server's clock); a tolerance after the end (a call inside it is a resume
+to ingestion and late to the worker); delaying the end in a detached
+process (killed with the agent on Windows); re-opening the session (a
+re-attach mark on every run); the rule for every client (old plugins send
+calls again under new ids, which would count twice).

@@ -2188,12 +2188,12 @@ estimate. One created with `stream=True` is reported from that stream:
 when it drops and the application resumes it by `get`, as the stream that
 dropped. A `get` stream resumed with `last_event_id` stores only the steps
 it carried. A pending run's tokens count towards a budget once they are
-reported, not before. Search queries, which Google bills one by one, are not in the
-estimated cost, and an agent the price catalogue does not list shows
-tokens and no cost. In the first releases with this API
-(2.9 and 2.10; no longer in 2.20) the raw and streaming views do not raise
-for a refused request: such a call is reported on the estimate instead of
-as an `llm_error`. Vertex AI is covered by unit tests only.
+reported, not before. Search queries, which Google bills one by one, are
+not in the estimated cost, and an agent the price catalogue does not list
+shows tokens and no cost. In the first releases with this API (2.9 and
+2.10; no longer in 2.20) the raw and streaming views do not raise for a
+refused request: such a call is reported on the estimate instead of as an
+`llm_error`. Vertex AI is covered by unit tests only.
 
 What the adapter reads:
 

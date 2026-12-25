@@ -287,6 +287,11 @@
    "scope": ""
   },
   {
+   "raw": "claude-proxy/gpt-5[1m]:beta",
+   "model": "gpt-5",
+   "scope": ""
+  },
+  {
    "raw": "claude-opus-5-5[preview]",
    "model": "claude-opus-5-5[preview]",
    "scope": ""

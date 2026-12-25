@@ -82,8 +82,12 @@ func Canonicalize(raw string) Canonical {
 	}
 	// The tag goes first, so that the rules below see the end of the id
 	// they expect (Bedrock's version suffix). Claude ids only: what a
-	// bracket means in another vendor's id is unknown.
-	id = dropContextTag(id)
+	// bracket means in another vendor's id is unknown. The test is on
+	// the whole id, before the rules below cut its gateway path.
+	claude := strings.Contains(id, "claude")
+	if claude {
+		id = claudeContextTag.ReplaceAllString(id, "")
+	}
 	// An OpenAI fine-tune is priced, and named, by its base model; the
 	// organisation and job id stay in the verbatim model_requested.
 	if rest, ok := strings.CutPrefix(id, fineTunedPrefix); ok {
@@ -125,20 +129,13 @@ func Canonicalize(raw string) Canonical {
 	}
 	// Again, for a tag that stood in front of a suffix the rules above
 	// took off ("claude-opus-5-5[1m]:beta").
-	id = dropContextTag(id)
+	if claude {
+		id = claudeContextTag.ReplaceAllString(id, "")
+	}
 	if strings.HasPrefix(id, "claude") {
 		id = claudeDottedVersion.ReplaceAllString(id, "$1-$2")
 	}
 	return Canonical{Model: id, InferenceScope: scope}
-}
-
-// dropContextTag removes a context-window tag from the end of an id that
-// contains "claude".
-func dropContextTag(id string) string {
-	if !strings.Contains(id, "claude") {
-		return id
-	}
-	return claudeContextTag.ReplaceAllString(id, "")
 }
 
 // openAIModel matches OpenAI's model families: GPT, the o-series

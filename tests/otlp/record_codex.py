@@ -31,6 +31,7 @@ environment of the sensor's dev dependencies has both.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -74,6 +75,8 @@ from recorder import (  # noqa: E402
 MODEL = "gpt-5.6-luna"
 # A run is a few short model turns; this bounds a stuck one.
 RUN_TIMEOUT_SECS = 180.0
+# `codex --version` answers at once; this allows for a loaded machine.
+VERSION_TIMEOUT_SECS = 30.0
 # Codex exports every second and once more at its end.
 QUIET_SECS = 2.5
 QUIET_DEADLINE_SECS = 15.0
@@ -502,9 +505,8 @@ def record(
     receiver.start()
     stub = StubModel(*scenario.stub) if scenario.stub else None
     try:
-        with Sandbox({"codex": codex}) as box:
-            if stub:
-                stub.__enter__()
+        # The stub first: stopping a server that never started waits for ever.
+        with stub or contextlib.nullcontext(), Sandbox({"codex": codex}) as box:
             (box.work / "three.txt").write_text("first line\nsecond line\nthird line\n")
             hooks = box.root / "hooks"
             hooks.mkdir()
@@ -604,14 +606,12 @@ def record(
             )
             return Counter(str(r.get("event.name")) for r in _records(requests))
     finally:
-        if stub:
-            stub.__exit__(None, None, None)
         receiver.shutdown()
 
 
 def _version(codex: Path) -> str:
     with Sandbox({"codex": codex}) as box:
-        out = box.run(["codex", "--version"], timeout=30).stdout
+        out = box.run(["codex", "--version"], timeout=VERSION_TIMEOUT_SECS).stdout
     match = re.search(r"(\d+\.\d+\.\d+)", out)
     if not match:
         raise SystemExit(f"cannot read the Codex version from {out!r}")

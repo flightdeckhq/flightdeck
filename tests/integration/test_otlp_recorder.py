@@ -11,6 +11,8 @@ bring; where it is missing this module is skipped.
 from __future__ import annotations
 
 import json
+import sys
+import threading
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,7 +28,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # noqa: 
     ExportTraceServiceRequest,
 )
 
-from ..otlp import recorder  # noqa: E402
+from ..otlp import record_codex, recorder  # noqa: E402
 
 
 def _request(*values: str) -> dict[str, Any]:
@@ -291,3 +293,24 @@ def test_a_codex_request_that_was_not_scrubbed_is_refused(tmp_path: Path) -> Non
             recorder.write_scenario([request], out, manifest, clean)
         assert said in str(refused.value)
         assert not out.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the sandbox does not run there")
+def test_a_codex_scenario_whose_sandbox_is_refused_ends(tmp_path: Path) -> None:
+    """The stub model and the receiver are stopped, and the refusal is
+    what the caller sees."""
+    scenario = next(s for s in record_codex.SCENARIOS if s.stub)
+    raised: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            record_codex.record(scenario, tmp_path / "gone", "0.0.0", tmp_path / "out")
+        except BaseException as error:
+            raised.append(error)
+
+    # A thread, so that a hang fails this test and not the whole run.
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(30.0)
+    assert not thread.is_alive()
+    assert "no such program" in str(raised[0])

@@ -31,6 +31,8 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { log } from "./log.mjs";
+
 // Name of the plugin's directory under the system temp root, the
 // fallback location.
 export const STATE_DIR_NAME = "flightdeck-plugin";
@@ -332,9 +334,7 @@ export function clearSessionMarkers(markerKey, sessionId = "", { recordEnded = f
       unlinkSync(join(dir, name));
     } catch (err) {
       if (!err || err.code !== "ENOENT") {
-        process.stderr.write(
-          `[flightdeck] WARN: clearSessionCacheFiles unlink ${name}: ${err.message}\n`,
-        );
+        log(`[flightdeck] WARN: clearSessionCacheFiles unlink ${name}: ${err.message}`);
       }
     }
   }

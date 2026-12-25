@@ -1,5 +1,5 @@
 {
-  "about": "The events a directive owes, for each implementation that builds them. agents holds the event fields each agent's cases start from (base). A case names its agent, the directive as the session recorded it, and the events in the order they are sent, with their keys in the order they are written. <now> stands for the time an event is built. plugin/tests/directives.test.mjs asserts every case for the plugin's shared JavaScript.",
+  "about": "The events a directive owes and the sentence a stopped session is refused with, for each implementation that builds them. agents holds, per agent, the event fields its cases start from (base) and what its integration says about itself (words, described in plugin/hooks/scripts/core/directives.mjs); opencode_model_kept is OpenCode where the session's provider does not offer the model a degrade names. A case names its agent, the directive as the session recorded it, and the events in the order they are sent, with their keys in the order they are written. <now> stands for the time an event is built. refusals holds the sentence per agent and reason; Claude Code, which has no after_stop, words its own. plugin/tests/directives.test.mjs asserts all of it for the plugin's shared JavaScript.",
   "agents": {
     "claude_code": {
       "base": {
@@ -14,6 +14,63 @@
         "context": {
           "supports_directives": true
         }
+      },
+      "words": {
+        "name": "Claude Code",
+        "integration": "Claude Code plugin",
+        "stop_effect": "Flightdeck's gate denies the session's further tool calls and prompts",
+        "warn_outcome": "the user was told",
+        "degrade": {
+          "outcome": "advisory, since a hook cannot change Claude Code's model: the user was asked to switch",
+          "result": "advisory: Claude Code's model cannot be changed from a hook",
+          "advisory": true
+        }
+      }
+    },
+    "opencode": {
+      "base": {
+        "session_id": "22222222-2222-4222-8222-222222222222",
+        "flavor": "opencode",
+        "agent_type": "coding",
+        "client_type": "opencode",
+        "model": "gpt-5.5",
+        "has_content": false,
+        "content": null
+      },
+      "words": {
+        "name": "OpenCode",
+        "integration": "OpenCode plugin",
+        "stop_effect": "the run was interrupted, and the session's further prompts and tool calls are refused",
+        "warn_outcome": "OpenCode shows the user no notice",
+        "degrade": {
+          "outcome": "the session's model was switched",
+          "result": "OpenCode's model was switched",
+          "advisory": false
+        },
+        "after_stop": "Start a new session to continue."
+      }
+    },
+    "opencode_model_kept": {
+      "base": {
+        "session_id": "22222222-2222-4222-8222-222222222222",
+        "flavor": "opencode",
+        "agent_type": "coding",
+        "client_type": "opencode",
+        "model": "gpt-5.5",
+        "has_content": false,
+        "content": null
+      },
+      "words": {
+        "name": "OpenCode",
+        "integration": "OpenCode plugin",
+        "stop_effect": "the run was interrupted, and the session's further prompts and tool calls are refused",
+        "warn_outcome": "OpenCode shows the user no notice",
+        "degrade": {
+          "outcome": "advisory, since the session's provider does not offer the model",
+          "result": "advisory: the session's provider does not offer the model",
+          "advisory": true
+        },
+        "after_stop": "Start a new session to continue."
       }
     }
   },
@@ -488,6 +545,369 @@
         "reason": ""
       },
       "events": []
+    },
+    {
+      "name": "a stop from an operator",
+      "agent": "opencode",
+      "directive": {
+        "id": "o1",
+        "action": "shutdown",
+        "reason": "manual stop"
+      },
+      "events": [
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "directive_result",
+          "directive_name": "shutdown",
+          "directive_action": "shutdown",
+          "directive_status": "acknowledged",
+          "result": {
+            "message": "OpenCode session stopped",
+            "reason": "manual stop"
+          }
+        },
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "session_end",
+          "close_reason": "directive_shutdown"
+        }
+      ]
+    },
+    {
+      "name": "a stop of the whole flavor, without a reason",
+      "agent": "opencode",
+      "directive": {
+        "id": "o2",
+        "action": "shutdown_flavor",
+        "reason": ""
+      },
+      "events": [
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "directive_result",
+          "directive_name": "shutdown_flavor",
+          "directive_action": "shutdown_flavor",
+          "directive_status": "acknowledged",
+          "result": {
+            "message": "OpenCode session stopped",
+            "reason": "directive received"
+          }
+        },
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "session_end",
+          "close_reason": "directive_shutdown"
+        }
+      ]
+    },
+    {
+      "name": "a token budget's stop",
+      "agent": "opencode",
+      "directive": {
+        "id": "o3",
+        "action": "shutdown",
+        "reason": "token_budget_exceeded"
+      },
+      "events": [
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "directive_result",
+          "directive_name": "shutdown",
+          "directive_action": "shutdown",
+          "directive_status": "acknowledged",
+          "result": {
+            "message": "OpenCode session stopped",
+            "reason": "token_budget_exceeded"
+          }
+        },
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "policy_block",
+          "source": "server",
+          "reason": "token_budget_exceeded",
+          "policy_decision": {
+            "policy_id": "server",
+            "scope": "server",
+            "decision": "block",
+            "reason": "Token budget exceeded (server policy); the run was interrupted, and the session's further prompts and tool calls are refused"
+          }
+        },
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "session_end",
+          "close_reason": "directive_shutdown"
+        }
+      ]
+    },
+    {
+      "name": "a token budget's warning",
+      "agent": "opencode",
+      "directive": {
+        "id": "o4",
+        "action": "warn",
+        "reason": "token_budget_warning"
+      },
+      "events": [
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "policy_warn",
+          "source": "server",
+          "reason": "token_budget_warning",
+          "policy_decision": {
+            "policy_id": "server",
+            "scope": "server",
+            "decision": "warn",
+            "reason": "Token usage crossed the warn threshold (server policy); OpenCode shows the user no notice"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a degrade that switched the model",
+      "agent": "opencode",
+      "directive": {
+        "id": "o5",
+        "action": "degrade",
+        "reason": "token_budget_degrade",
+        "degrade_to": "gpt-5.5-mini"
+      },
+      "events": [
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "policy_degrade",
+          "source": "server",
+          "from_model": "gpt-5.5",
+          "to_model": "gpt-5.5-mini",
+          "policy_decision": {
+            "policy_id": "server",
+            "scope": "server",
+            "decision": "degrade",
+            "reason": "Token usage crossed the degrade threshold (server policy); the session's model was switched"
+          }
+        },
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "directive_result",
+          "directive_name": "degrade",
+          "directive_action": "degrade",
+          "directive_status": "acknowledged",
+          "result": {
+            "message": "OpenCode's model was switched",
+            "to_model": "gpt-5.5-mini"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a degrade that left the model",
+      "agent": "opencode_model_kept",
+      "directive": {
+        "id": "o6",
+        "action": "degrade",
+        "reason": "token_budget_degrade",
+        "degrade_to": "gpt-5.5-mini"
+      },
+      "events": [
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "policy_degrade",
+          "source": "server",
+          "from_model": "gpt-5.5",
+          "to_model": "gpt-5.5-mini",
+          "policy_decision": {
+            "policy_id": "server",
+            "scope": "server",
+            "decision": "degrade",
+            "reason": "Token usage crossed the degrade threshold (server policy); advisory, since the session's provider does not offer the model"
+          }
+        },
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "directive_result",
+          "directive_name": "degrade",
+          "directive_action": "degrade",
+          "directive_status": "acknowledged",
+          "result": {
+            "message": "advisory: the session's provider does not offer the model",
+            "advisory": true,
+            "to_model": "gpt-5.5-mini"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a custom directive",
+      "agent": "opencode",
+      "directive": {
+        "id": "o7",
+        "action": "custom",
+        "reason": ""
+      },
+      "events": [
+        {
+          "session_id": "22222222-2222-4222-8222-222222222222",
+          "flavor": "opencode",
+          "agent_type": "coding",
+          "client_type": "opencode",
+          "model": "gpt-5.5",
+          "has_content": false,
+          "content": null,
+          "tool_name": null,
+          "tool_input": null,
+          "is_subagent_call": false,
+          "latency_ms": null,
+          "timestamp": "<now>",
+          "event_type": "directive_result",
+          "directive_name": "custom",
+          "directive_action": "custom",
+          "directive_status": "error",
+          "error": "custom directives are not supported by the OpenCode plugin"
+        }
+      ]
+    }
+  ],
+  "refusals": [
+    {
+      "agent": "opencode",
+      "reason": "manual stop",
+      "text": "Flightdeck: an operator stopped this session. Start a new session to continue."
+    },
+    {
+      "agent": "opencode",
+      "reason": "token_budget_exceeded",
+      "text": "Flightdeck: this session reached its token budget. Start a new session to continue."
     }
   ]
 }

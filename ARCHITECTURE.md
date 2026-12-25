@@ -611,7 +611,8 @@ flightdeck/
 │       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
-│       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
+│       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
+│       │                       # mcp_identity, mcp_policy, remembered_decisions
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
 │       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
 │       │                       # organization's id); 2.1.358 also times the transcript around two hooks

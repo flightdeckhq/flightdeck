@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,20 @@ func TestMigration_HoldsContent_UpDownUp(t *testing.T) {
 			mustExec(t, db, migrationFile(t, b, holdsContentMigration+".up.sql"))
 			mustExec(t, db, migrationFile(t, b, heldContentIndexMigration+".up.sql"))
 			removalStarts("a database with an event", before.Add(removalWait))
+			// Postgres reads so small a table whole, so the plan is asked of
+			// SQLite, which matches the index's condition by its spelling.
+			if b == storage.SQLite {
+				var id, parent, unused int
+				var plan string
+				if err := db.QueryRowContext(ctx, `EXPLAIN QUERY PLAN
+					SELECT id FROM events WHERE holds_content IS NOT FALSE AND occurred_at < '2027-01-01T00:00:00.000Z'
+					ORDER BY occurred_at LIMIT 10`).Scan(&id, &parent, &unused, &plan); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(plan, "events_held_content_idx") {
+					t.Errorf("the oldest events that may hold content are read with %q, want events_held_content_idx", plan)
+				}
+			}
 			if n := queryInt(t, db, `SELECT COUNT(*) FROM events WHERE holds_content IS NULL`); n != 1 {
 				t.Errorf("%d events with holds_content NULL after up, want the 1 stored before it", n)
 			}

@@ -7374,7 +7374,9 @@ NULL is the safe default: a row nobody looked at counts as one that may
 hold content. The partial index holds exactly the rows that may, oldest
 first, so finding old events with content does not read the others. A
 query uses it only when its condition is written as the index has it,
-`holds_content IS NOT FALSE`.
+`holds_content IS NOT FALSE`, capitals included: SQLite compares the
+word `FALSE` with its letter case, and `is not false` silently reads
+another index.
 
 The token columns other than the cache pair are nullable so that "not
 reported" stays distinct from zero. On an `llm_error` row they hold the

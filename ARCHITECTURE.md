@@ -310,6 +310,7 @@ flightdeck/
 │   │   │   ├── anthropic.py    # AnthropicProvider: handles system, messages, tools, response
 │   │   │   ├── openai.py       # OpenAIProvider: handles messages, tools, response, embeddings input
 │   │   │   ├── google.py       # Gemini provider: usage and content of google-genai requests
+│   │   │   ├── google_interactions.py # Gemini Interactions API: usage, tool calls, stream assembly and content of an interaction
 │   │   │   └── litellm.py      # LitellmProvider: ModelResponse usage / tool-invocation extraction
 │   │   └── compat/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
@@ -2058,6 +2059,83 @@ An `embed_content` call stores in `input` the contents its request sent
 these terms, and an `embed_content` call's stored contents under
 Contents (see Session drawer, the Prompts tab).
 
+**Interactions.** `providers/google_interactions.py`
+(`InteractionsProvider`) reads the requests and answers of the
+Interactions API (`client.interactions.create`), whose shapes are not
+`generateContent`'s. No interceptor uses it: `client.interactions` is
+not patched, so an interaction is not metered. What the adapter reads:
+
+- *Arguments.* The SDK takes them as keyword fields or as one `request`
+  (an object or a dict with a `body`); both are read. The model is
+  `model`, or the `agent` id of a request that names an agent, which is
+  what the price catalogue lists the Deep Research agents under. The
+  model of an agent request cannot be swapped (see Token race /
+  forced degrade).
+- *Tokens.* Google's `total_tokens` sums input, tool use, output and
+  thoughts, and an answer can leave the tool-use count out while the
+  total includes it (a Deep Research run's is more than half its
+  tokens). So the total decides:
+
+  | Event field | With `total_tokens` | Without it |
+  |---|---|---|
+  | `tokens_input` | `total_tokens` - `total_output_tokens` - `total_thought_tokens`, never below `total_input_tokens` | `total_input_tokens` + `total_tool_use_tokens` |
+  | `tokens_output` | `total_output_tokens` + `total_thought_tokens` | the same |
+  | `tokens_reasoning` | `total_thought_tokens` | the same |
+  | `tokens_cache_read` | `total_cached_tokens` | the same |
+
+  Tool-use tokens are billed at the input rate. The running count a
+  stream reports before its end (`usage` on `step.stop`, the
+  `total_usage` of a `step.delta`'s metadata) is read by its named
+  fields only: its total can hold tokens that only the final count
+  names, and as the larger of each count is kept, tokens taken as input
+  here and named as thoughts there would be counted twice.
+- *Outcome.* `stop_reason` is the interaction's `status`, verbatim
+  (`completed`, `requires_action`, `incomplete`, `failed`, ...), and
+  `service_tier` its own, else the `x-gemini-service-tier` header. A
+  `failed` interaction answered with HTTP 200 files an `llm_error`
+  beside its `post_call`, by the code of its first error; an `error`
+  event of a stream is the stream failing (see `llm_error`).
+- *Tool calls.* One per step that is a call: a `function_call` and an
+  `mcp_server_tool_call` under the tool's own name (the second with its
+  `server_name`), a call of a tool Google hosts under its step type
+  (`google_search_call`, `url_context_call`, `code_execution_call`,
+  `file_search_call`, `google_maps_call`, `retrieval_call`,
+  `tool_search_call`, `processing_call`), with the step's `arguments` as
+  input. A result step is never one.
+- *Content.* With capture on, the pieces of the request body as sent:
+  `input` its `input` (a string, one content object, or a list of
+  contents or steps), `system` its `system_instruction`, `tools` its
+  `tools`; `messages` stays empty. `response` is the response body as
+  received, or for a stream the interaction of its last lifecycle event
+  with `steps` rebuilt from the step events: text joined, argument
+  fragments joined and parsed, a thought's summary and signature kept,
+  any other piece kept whole. A turn that names
+  `previous_interaction_id` stores what that request carried.
+
+An interaction error names its cause in a string code, which decides the
+`error_type` ahead of the HTTP status. One table serves the three places
+a code appears: the body of an HTTP error, a stream's `error` event, and
+the `errors` of a failed interaction (gRPC names there, compared in lower
+case):
+
+| Code | `error_type` |
+|---|---|
+| `authentication`, `unauthenticated` | `authentication` |
+| `permission_denied` | `permission` |
+| `not_found`, `model_not_found` | `not_found` |
+| `rate_limit_exceeded`, `too_many_requests`, `resource_exhausted` | `rate_limit` |
+| `quota_exceeded`, `payment_required` | `quota_exceeded` |
+| `service_unavailable`, `unavailable` | `overloaded` |
+| `deadline_exceeded`, `gateway_timeout` | `timeout` |
+| `api_error`, `internal` | `api_error` |
+| `safety`, `recitation`, `prohibited_content`, `spii`, `blocklist`, `content_blocked`, `image_safety`, `image_prohibited_content`, `image_recitation` | `content_filter` |
+| `invalid_request`, `invalid_argument`, `failed_precondition`, `out_of_range`, `parameter_unknown`, `already_exists`, `aborted`, `unimplemented` | `invalid_request` |
+| anything else | by the HTTP status, as above; `other` where there is none |
+
+The `google.rpc` details of a body (a per-day quota, a rejected API key)
+still come first. A `generateContent` error's code is the HTTP status, a
+number, so this table does not apply to it.
+
 **Not patched.** `count_tokens` and `compute_tokens` (no inference
 call; the sensor's estimate is local); the image, video and other
 generation methods of `client.models` (`generate_images`, `edit_image`,
@@ -3142,6 +3220,15 @@ degrade target is itself an OpenRouter or SAP model, request parameters
 such as OpenRouter's `models` / `route` (in `extra_body`) or SAP's
 `fallback_sap_modules` pass through unchanged, and that provider may
 serve another model.
+
+A call can have no model to swap (a Gemini interaction with an agent,
+whose id the call is priced under). A provider says so through the
+optional hook `model_swappable`; a degrade then leaves the call as it is.
+It goes out with its own arguments, its `pre_call` carries no degrade
+decision, its events name what ran, and the sensor logs one warning per
+session. A block and a Stop still apply; as for every call, once the
+server has ordered a degrade the sensor no longer checks the block
+threshold itself, and the server enforces it with a Stop.
 
 ### Pydantic schemas
 
@@ -11439,6 +11526,22 @@ carries `finish_reason`) through
 `stop_reason_from_stream_chunk`, which the stream guard records as
 events pass. Only `post_call` events get this treatment; `embeddings`
 responses carry no stop reason.
+
+Some answers name their failure in an error code rather than in the stop
+reason. Two optional provider hooks report it. `failure_of(response)`
+gives the code of an HTTP 200 answer that says the call failed (a Gemini
+interaction with `status` `failed`): the `llm_error` beside the
+`post_call` is typed by that code, which is its `provider_error_code`,
+and is retryable when its type is.
+`failure_from_stream_chunk(chunk)` gives the code of a streamed event
+that says the stream failed: the caller still receives the event, and the
+stream then settles as a failed stream does, with an `llm_error` and no
+`post_call`: `stream_error`, the code as `provider_error_code`, and the
+partial tokens the stream had reported. As for an exception, an error
+event that comes before any other event is typed by its code instead,
+with `abort_reason=error_before_stream`, and a timeout code gives
+`abort_reason=timeout`. The code table is in Sensor > google-genai
+(Gemini), Interactions. In both cases `error_message` names the code only.
 
 The same rule covers a call the provider answered with HTTP 200 and
 billed but that still failed for the caller: it is reported as both a

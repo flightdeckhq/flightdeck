@@ -16,18 +16,75 @@ run by hand, never in CI.
 
 `claude-code-<version>/` is recorded by `tests/otlp/record_claude_code.py`
 from `claude -p` runs with Claude Code's telemetry pointed at the
-recorder:
+recorder. It never runs your own Claude Code: name a copy, for example
+the version's npm package unpacked into a folder of its own.
+
+```
+mkdir -p ~/.cache/fd-claude && cd ~/.cache/fd-claude
+npm pack @anthropic-ai/claude-code-linux-x64@<version>
+tar xzf anthropic-ai-claude-code-linux-x64-<version>.tgz
+python tests/otlp/record_claude_code.py --claude ~/.cache/fd-claude/package/claude
+```
+
+It needs `ANTHROPIC_API_KEY`, `opentelemetry-proto` and `mcp`. Every
+scenario gets a throwaway home and configuration folder and an environment
+built from nothing, so your login, settings, plugins and memory files stay
+out of it. A scenario is written only when the recording shows what its
+row says.
 
 | Scenario | What it exercises |
 |---|---|
-| `bash-json-prompts` | Bash calls, one failing, over `http/json`, prompts and responses logged |
-| `bash-protobuf-gzip` | the same over `http/protobuf` with gzip, prompts not logged |
+| `bash-json-prompts` | Bash calls over `http/json`, prompts and responses logged: one refused (it reads outside the working directory), one that succeeds and, since 2.1.358, one that fails |
+| `bash-protobuf-gzip` | the same over `http/protobuf` with gzip, prompts not logged; since 2.1.358 on `claude-haiku-4-5`, which has no effort levels, so no `effort` is sent |
 | `subagent-json` | a general-purpose sub-agent that runs a Bash call |
 | `subagent-resume-json` | a sub-agent that completes, is resumed with `SendMessage` under the same `agent_id`, and completes again: one `subagent_completed` per run |
 | `subagent-wake-json` | a sub-agent that stops with its own background Bash task running and is woken when it finishes: no `subagent_completed` at the stop, one at the end |
 | `mcp-json` | an MCP tool call to the in-tree reference server |
 | `api-error-json` | a request for a model that does not exist |
+| `effort-json` | a Bash call at `--effort high` |
+| `call-overloaded-json` | a request answered with HTTP 529 twice and then normally: one `api_request`, and no `api_error` for the two refusals |
+| `call-gives-up-json` | HTTP 529 until Claude Code gives up, on `claude-sonnet-4-6[1m]`: one `api_error`, whose `attempt` is the number of attempts made and whose `model` keeps the `[1m]` tag |
+| `stream-broken-json` | a streamed reply whose connection is lost: an `api_request` with `request_status=failed`, then one without for the next attempt |
+| `stream-cancelled-json` | a streamed reply interrupted with SIGINT: an `api_request` with `request_status=cancelled` |
+| `tool-names-json` | an MCP call with `OTEL_LOG_TOOL_NAMES=1` in place of `OTEL_LOG_TOOL_DETAILS=1` (the server and tool names arrive in `tool_parameters`, the input does not), and `OTEL_RESOURCE_INCLUDE_HOST=1` (`host.name` and `host.id` in the resource) |
+| `auto-mode-json` | `--permission-mode auto`: a judged tool call has a `classifier_verdict` on its `tool_decision` |
 
+2.1.316 has the first seven. The four `call-` and `stream-` scenarios run
+behind `tests/otlp/anthropic_fault_proxy.py`, which makes the failure
+happen and forwards everything else to Anthropic; their records say
+`anthropic.custom_base_url=true`.
+
+Beside the keys of `tests/fixtures/agents/README.md`, the manifests of
+2.1.358 have `env` (the telemetry settings of the run) and `runs`: the exit
+status, and the session, cost and token counts Claude Code itself printed.
+
+### What changed from 2.1.316 to 2.1.358
+
+`python tests/otlp/compare_recordings.py <old> <new>` prints this for any
+two versions, by key and without values. In short:
+
+- `api_request` gains `canonical_model`, `context_window_size`,
+  `cache_outcome`, `cache_ttl` and, when a reply was cut short,
+  `request_status`. `api_error` and the other records that name a model
+  gain `canonical_model` too. On `claude-haiku-4-5`, `model` is the dated
+  id and `canonical_model` is not.
+- `tool_decision` gains `model`, and every record gains
+  `anthropic.provider` and `anthropic.custom_base_url`. `retention_sweep`
+  is a new record. The failed `tool_result` (`success=false`, `error`,
+  `error_type`) is new in the recordings, not known to be new in Claude
+  Code: no tool failed in those of 2.1.316.
+- No record lost a key, except those of a signed-in user (`user.email`,
+  `user.account_uuid`, `user.account_id`, `organization.id`): 2.1.358 is
+  recorded on an API key, 2.1.316 on a login. Tests that need a signed-in
+  user keep to 2.1.316.
+- In every scenario the token and cost metrics equal the sums over the
+  `api_request` records, as in 2.1.316.
+- The only `query_source` values are `sdk` (the conversation) and
+  `agent:builtin:general-purpose` (a sub-agent). No start-up check and no
+  background request of its own is in any recording, and auto mode's
+  verdicts came with the conversation's own requests.
+
+Old versions stay: clients in the field still send what they show.
 Re-record when a new Claude Code version changes its telemetry.
 
 ## Codex CLI
@@ -143,7 +200,7 @@ by span kind, and whether one normalizer can map them.
 
 Identity and account attributes hold placeholders: Claude Code's
 `user.email`, `user.account_uuid`, `user.account_id`, `user.id` and
-`organization.id`, `host.name`, and the `anthropic.organization.id` and
+`organization.id`, `host.name`, `host.id`, and the `anthropic.organization.id` and
 `anthropic.workspace.id` the Anthropic Python SDK records on its own
 spans. The placeholder goes by key, whoever sent it: Google ADK's
 content log records carry `user.id` too (the runner's `user`), which

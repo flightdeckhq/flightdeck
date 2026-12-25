@@ -3,7 +3,7 @@
 `sandbox.py` starts a coding agent, or `flightdeck connect`, with none
 of your settings, credentials or instructions. The recorders, the checks
 that run the real agents and the playground scripts for them all go
-through it. Linux and macOS.
+through it, except the recorder of Claude Code. Linux and macOS.
 
 ## Which sandbox
 
@@ -12,6 +12,7 @@ through it. Linux and macOS.
 | Codex CLI, OpenCode, Gemini CLI or Copilot CLI | `sandbox.py`, here |
 | `flightdeck connect`, for any agent | `sandbox.py`, here. It runs `claude`, which is the stand-in (`scripts/fake-claude.sh`) here |
 | A real Claude Code, with or without the plugin | `plugin/tests/tools/claude-sandbox.sh`, which runs a copy of a Claude Code binary you name |
+| Claude Code, to record its telemetry | `tests/otlp/record_claude_code.py --claude <copy>`, which isolates each run itself |
 
 The two do not overlap: this one refuses the real Claude Code, and the
 shell script knows no other agent. Both refuse port 4000, where your own

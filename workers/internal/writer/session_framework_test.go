@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -351,6 +352,72 @@ func TestJSONMutations_UpgradeContextAndAppendMCPServer(t *testing.T) {
 		}
 		if r.context["os"] != "Linux" {
 			t.Errorf("context lost its other keys: %v", r.context)
+		}
+	})
+}
+
+// An attached server lands in the list whatever the client stored there:
+// the elements of an array stay as sent and only an object with the same
+// name and URL is a duplicate; a value that is not an array lists no
+// server and is replaced.
+func TestAppendMCPServer_AnyStoredShape(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		const server = `{"name":"fs","transport":"stdio","server_url":""}`
+		for _, tc := range []struct{ name, context, want string }{
+			{"names", `{"mcp_servers":["fs","git"]}`, `["fs","git",` + server + `]`},
+			{"scalars and arrays", `{"mcp_servers":[5,true,null,["fs"]]}`, `[5,true,null,["fs"],` + server + `]`},
+			{"another object", `{"mcp_servers":[{"name":5},{"name":"git"}]}`, `[{"name":5},{"name":"git"},` + server + `]`},
+			{"the same server", `{"mcp_servers":["fs",{"name":"fs"}]}`, `["fs",{"name":"fs"}]`},
+			{"an object", `{"mcp_servers":{"name":"fs"}}`, `[` + server + `]`},
+			{"a string", `{"mcp_servers":"fs"}`, `[` + server + `]`},
+			{"a number", `{"mcp_servers":7}`, `[` + server + `]`},
+			{"null", `{"mcp_servers":null}`, `[` + server + `]`},
+			{"absent", `{"os":"Linux"}`, `[` + server + `]`},
+			{"no context", ``, `[` + server + `]`},
+		} {
+			var stored []byte
+			if tc.context != "" {
+				stored = []byte(tc.context)
+			}
+			w, sessionID := frameworkSession(t, db, "", stored)
+			// Twice: the second is the redelivery the dedup absorbs.
+			for range 2 {
+				if err := w.AppendMCPServerToContext(ctx, sessionID, "fs", "", []byte(server)); err != nil {
+					t.Fatalf("%s: append: %v", tc.name, err)
+				}
+			}
+			var want any
+			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFrameworkRow(t, w, sessionID).context["mcp_servers"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: mcp_servers = %v, want %v", tc.name, got, want)
+			}
+		}
+	})
+}
+
+// A call's framework is appended to a frameworks list that holds other
+// JSON types, and a value that is not a list is left as it is.
+func TestUpdateSessionFromCall_AnyStoredFrameworks(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		for _, tc := range []struct{ stored, want string }{
+			{`[5,true,null,["crewai"],{"name":"crewai"}]`, `[5,true,null,["crewai"],{"name":"crewai"},"crewai"]`},
+			{`[5,"crewai/0.4"]`, `[5,"crewai/0.4"]`},
+			{`{"crewai":1}`, `{"crewai":1}`},
+			{`"crewai"`, `"crewai"`},
+			{`null`, `null`},
+		} {
+			w, sessionID := frameworkSession(t, db, "", []byte(`{"frameworks":`+tc.stored+`}`))
+			updateFromCall(t, w, sessionID, "gpt-4o", "crewai")
+			var want any
+			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFrameworkRow(t, w, sessionID).context["frameworks"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("frameworks %s = %v, want %v", tc.stored, got, want)
+			}
 		}
 	})
 }

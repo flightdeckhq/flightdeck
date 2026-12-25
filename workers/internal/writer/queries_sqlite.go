@@ -131,20 +131,28 @@ var sqliteQueries = queries{
 		WHERE session_id = $1`,
 
 	// json($2) marks the dict as a JSON value, so json_insert appends
-	// an object rather than a string.
+	// an object rather than a string. The list is the client's: a value
+	// that is not an array is taken as an empty list, and the CASE keeps
+	// json_extract off an element that is not an object, since it refuses
+	// the plain text json_each yields for a string as malformed JSON.
 	appendMCPServer: `
 		UPDATE sessions
 		SET context = json_set(
 			COALESCE(context, '{}'),
 			'$.mcp_servers',
-			json_insert(COALESCE(json_extract(context, '$.mcp_servers'), '[]'), '$[#]', json($2))
+			json_insert(CASE WHEN json_type(context, '$.mcp_servers') = 'array'
+			                 THEN json_extract(context, '$.mcp_servers') ELSE '[]' END,
+			            '$[#]', json($2))
 		)
 		WHERE session_id = $1
 		  AND NOT EXISTS (
 			SELECT 1
-			  FROM json_each(COALESCE(context, '{}'), '$.mcp_servers') AS s
-			 WHERE json_extract(s.value, '$.name') = $3
-			   AND COALESCE(json_extract(s.value, '$.server_url'), '') = COALESCE($4, '')
+			  FROM json_each(CASE WHEN json_type(context, '$.mcp_servers') = 'array'
+			                      THEN json_extract(context, '$.mcp_servers') ELSE '[]' END) AS s
+			 WHERE CASE WHEN s.type = 'object'
+			            THEN json_extract(s.value, '$.name') = $3
+			             AND COALESCE(json_extract(s.value, '$.server_url'), '') = COALESCE($4, '')
+			       END
 		  )`,
 
 	updateSessionFromCall: `

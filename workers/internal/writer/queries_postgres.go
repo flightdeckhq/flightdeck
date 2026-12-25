@@ -150,18 +150,23 @@ var postgresQueries = queries{
 		SET context = COALESCE(NULLIF(context, '{}'::jsonb), $2::jsonb)
 		WHERE session_id = $1::uuid`,
 
+	// The list is the client's: a value that is not an array is taken as
+	// an empty list, and only an object element can match (->> with a key
+	// is NULL on any other type).
 	appendMCPServer: `
 		UPDATE sessions
 		SET context = jsonb_set(
 			COALESCE(context, '{}'::jsonb),
 			'{mcp_servers}',
-			COALESCE(context->'mcp_servers', '[]'::jsonb) || $2::jsonb
+			CASE WHEN jsonb_typeof(context->'mcp_servers') = 'array'
+			     THEN context->'mcp_servers' ELSE '[]'::jsonb END || $2::jsonb
 		)
 		WHERE session_id = $1::uuid
 		  AND NOT EXISTS (
 			SELECT 1
 			  FROM jsonb_array_elements(
-				COALESCE(context->'mcp_servers', '[]'::jsonb)
+				CASE WHEN jsonb_typeof(context->'mcp_servers') = 'array'
+				     THEN context->'mcp_servers' ELSE '[]'::jsonb END
 			  ) AS s
 			 WHERE s->>'name' = $3
 			   AND COALESCE(s->>'server_url', '') = COALESCE($4, '')

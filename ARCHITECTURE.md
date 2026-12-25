@@ -14505,16 +14505,16 @@ path (the unit's first line and the plist's first comment say who wrote
 it, and a file that does not open with that line is never changed or
 removed), exit 1; when another `flightdeck`, not this service, holds the
 data dir's lock (its PID is named), exit 1; and when another process
-listens on the port, unless it is this service on the same address, exit
-1. Once the manager has started the service, `install` waits for it: it
+listens on the port, unless it is this service on the same address, exit 1.
+Once the manager has started the service, `install` waits for it: it
 is up when its health routes answer and the PID in the data dir's lock
 file is the one the manager started, so a `flightdeck` that took the
 port in between does not pass for it. A service that does not come up
 within its allowance, and one whose wait is interrupted (Ctrl+C,
 SIGTERM), is rolled back: the last lines of its log are printed, and the
 file it replaced is written back and started again, or, on a first
-install, the service is removed, the link that enables it included; exit
-1. The rollback's manager commands run on a context of their own,
+install, the service is removed, the link that enables it included; exit 1.
+The rollback's manager commands run on a context of their own,
 bounded by two manager commands' time (180 s), so an interrupt that ends
 the wait does not also cancel them, and the closing line says what the
 manager reports afterwards: the earlier service back and running,

@@ -77,7 +77,9 @@ func LoadEnv() (cfg Config, err error) {
 // ReadTimeout is the per-request read deadline the service's own
 // listener applies; a caller that mounts Handler() on a server of its
 // own applies it itself, except on the WebSocket route (see
-// server.ReadTimeout).
+// server.ReadTimeout). A deadline set from inside a handler belongs only
+// on a request that has a body: on one without, net/http cancels the
+// request when the deadline passes, however long the handler may take.
 const ReadTimeout = server.ReadTimeout
 
 // databaseConnectBudget is how long New keeps trying to reach the

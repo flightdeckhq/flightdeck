@@ -34,8 +34,9 @@ type Config struct {
 	Hosts HostPolicy
 	// IngestReadTimeout and IngestWriteTimeout are the per-request
 	// deadlines on /ingest, the ingestion service's own; APIReadTimeout
-	// is the read deadline on /api other than the WebSocket. Zero leaves
-	// a deadline unset.
+	// is the read deadline on /api other than the WebSocket. A read
+	// deadline applies only to a request that has a body (withDeadlines).
+	// Zero leaves a deadline unset.
 	IngestReadTimeout  time.Duration
 	IngestWriteTimeout time.Duration
 	APIReadTimeout     time.Duration

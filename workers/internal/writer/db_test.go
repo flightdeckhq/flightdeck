@@ -34,9 +34,9 @@ func TestDatabaseURL_SetsTheLockTimeoutOnPostgresOnly(t *testing.T) {
 	}
 }
 
-// The runtime parameter reaches the server: every connection of a pool
-// opened on the worker's URL reports the lock timeout. SQLite has no
-// such parameter, so that half of the run has nothing to check.
+// The setting reaches the server: every connection of a pool opened on
+// the worker's URL reports the lock timeout. SQLite has no such
+// parameter, so that half of the run has nothing to check.
 func TestDatabaseURL_LockTimeoutReachesPostgres(t *testing.T) {
 	each(t, func(t *testing.T, db *storage.DB) {
 		if db.Backend != storage.Postgres {

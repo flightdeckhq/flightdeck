@@ -71,13 +71,16 @@ The module's docstring lists what it guarantees.
 ## The other files
 
 - `stub_model.py`: a model provider that answers from a script of replies,
-  over OpenAI's Responses API (`message`, `function_call`) or its Chat
-  Completions API (`chat_message`, `chat_calls`). Another provider's API is
+  over OpenAI's Responses API (`message`, `function_call`), its Chat
+  Completions API (`chat_message`, `chat_calls`) or the Gemini API
+  (`gemini_message`, `gemini_calls`, `gemini_error`; Gemini CLI finds it with
+  `GOOGLE_GEMINI_BASE_URL` set to `root_url`). Another provider's API is
   added here, not in a second stub.
 - `record_opencode.py`: records what OpenCode gives a plugin
   (`tests/fixtures/agents/README.md`).
 - `record_hook.py`: the hook command a recording registers with an agent.
-  It writes down what the hook read, and can answer with a refusal.
+  It writes down what the hook read, and can answer with a refusal or a
+  stop.
 
 The recorded payloads are described in `tests/fixtures/otlp/README.md` and
 `tests/fixtures/agents/README.md`.

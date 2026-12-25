@@ -669,6 +669,8 @@ flightdeck/
 │   ├── integration/            # Full-pipeline pytest suite against the dev stack, on Postgres and on SQLite
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
 │   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
+│   │                           # session_signals.json: every session signal, who sends it, and which carry tool input
+│   │                           # (workers, plugin, ingestion, sensor);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
 │   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
 │   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder, a pseudo-terminal, the drivers for OpenCode and GitHub Copilot CLI
@@ -13599,6 +13601,19 @@ metadata, like the session's `working_dir`, and are cut to 256 bytes
 rather than dropped. The expansion hook's `prompt` is not repeated in the
 signal: the turn's own events carry it (its `pre_call`, and the user message in
 its `post_call` content).
+
+**A new signal.** `tests/fixtures/session_signals.json` lists every signal
+the product sends: for each, whether its `signal_data` can hold a tool's
+input, and, per source that sends it (`claude_code_plugin`,
+`otlp_claude_code`, `otlp_genai`, `sensor`), the keys that are metadata and
+stay whatever the capture setting. A new signal, a new source of one, or a
+new `signal_data` key is added there first. The worker's gate, the plugin's
+hook table, the two OTLP dialects and the sensor each have a test that
+compares their code with the file, so a signal that carries a tool's input
+fails a test until the worker drops that input from a run whose capture is
+off. No service reads the file at run time: the worker's own list is
+`ToolInputSignals` and `ToolInputSignalMetadata`
+(`workers/internal/writer/inline_content.go`).
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
 settings register a `CwdChanged` hook too, so the plugin also detects a

@@ -398,13 +398,15 @@ def _call_parse(
 
         async def _async_parse() -> Any:
             t0 = time.monotonic()
-            try:
-                response = await base.call_async(_wrapped_async, kwargs, session, provider)
-            except Exception as exc:
-                if outcome.unreadable is not None and exc is outcome.unreadable:
-                    return outcome.raw
-                raise
-            return _finish(response, t0)
+            # One scope for the call and the error reported after it.
+            with session.pinned_scope():
+                try:
+                    response = await base.call_async(_wrapped_async, kwargs, session, provider)
+                except Exception as exc:
+                    if outcome.unreadable is not None and exc is outcome.unreadable:
+                        return outcome.raw
+                    raise
+                return _finish(response, t0)
 
         return _async_parse()
 
@@ -415,13 +417,14 @@ def _call_parse(
             return _failed(exc)
 
     t0 = time.monotonic()
-    try:
-        response = base.call(_wrapped, kwargs, session, provider)
-    except Exception as exc:
-        if outcome.unreadable is not None and exc is outcome.unreadable:
-            return outcome.raw
-        raise
-    return _finish(response, t0)
+    with session.pinned_scope():
+        try:
+            response = base.call(_wrapped, kwargs, session, provider)
+        except Exception as exc:
+            if outcome.unreadable is not None and exc is outcome.unreadable:
+                return outcome.raw
+            raise
+        return _finish(response, t0)
 
 
 def _parse_via_raw(

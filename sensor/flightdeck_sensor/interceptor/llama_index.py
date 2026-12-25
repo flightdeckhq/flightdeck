@@ -61,7 +61,7 @@ from flightdeck_sensor.core.session import (
     subagent_error,
 )
 from flightdeck_sensor.core.tool_capture import build_tool_capture_content
-from flightdeck_sensor.core.types import EventType, SubagentMessage, SubagentScope
+from flightdeck_sensor.core.types import ActiveScope, EventType, SubagentMessage, SubagentScope
 
 if TYPE_CHECKING:
     from contextvars import Token
@@ -195,7 +195,7 @@ class _Step:
     """A step span of a followed run, entered in a child's scope."""
 
     run: _Run
-    token: Token[SubagentScope | None] | None
+    token: Token[ActiveScope | None] | None
     scope: SubagentScope | None
     tool_call: tuple[str, Any, str | None] | None = None
     started: float = field(default_factory=time.monotonic)
@@ -432,13 +432,13 @@ class _Tracker:
                         _json_safe(_event_field(output, "content")) if output is not None else None
                     ),
                     server_name=None,
-                    session_id=session.config.session_id,
+                    session_id=session.current_session_id(),
                 )
                 if content is not None:
                     content["provider"] = _TOOL_CONTENT_PROVIDER
                     payload["has_content"] = True
                     payload["content"] = content
-            session.event_queue.enqueue(payload)
+            session.send(payload)
         except Exception:  # noqa: BLE001
             _log.debug("failed to enqueue the LlamaIndex tool_call", exc_info=True)
 

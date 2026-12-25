@@ -30,7 +30,7 @@ import sys
 import time
 import types
 import weakref
-from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypeVar, cast
 
 from flightdeck_sensor.core.errors import (
     REQUEST_ID_MAX_LEN,
@@ -75,7 +75,11 @@ if TYPE_CHECKING:
 
     from flightdeck_sensor.core.errors import ErrorClassification
     from flightdeck_sensor.core.session import Session
+    from flightdeck_sensor.core.types import SubagentScope
     from flightdeck_sensor.providers.protocol import Provider, StreamAccumulator
+
+    _Intercept = TypeVar("_Intercept", bound=Callable[..., Any])
+    _Method = TypeVar("_Method", bound=Callable[..., Any])
 
 _log = logging.getLogger("flightdeck_sensor.interceptor.base")
 
@@ -1432,6 +1436,52 @@ def _returning(result: Any) -> Callable[..., Any]:
     return _Made(result)
 
 
+def in_call_scope(intercept: _Intercept) -> _Intercept:
+    """Run a call intercept, from the policy check to the report, in the
+    sub-agent scope the call was made in, so all its events go on one
+    session even when a framework moves the scope on while the call is in
+    flight (see :meth:`Session.pinned_scope`)."""
+
+    @functools.wraps(intercept)
+    def run(real_fn: Any, kwargs: Any, session: Session, *args: Any, **options: Any) -> Any:
+        with session.pinned_scope():
+            return intercept(real_fn, kwargs, session, *args, **options)
+
+    return cast("_Intercept", run)
+
+
+def _in_call_scope_async(intercept: _Intercept) -> _Intercept:
+    """Async form of :func:`in_call_scope`."""
+
+    @functools.wraps(intercept)
+    async def run(real_fn: Any, kwargs: Any, session: Session, *args: Any, **options: Any) -> Any:
+        with session.pinned_scope():
+            return await intercept(real_fn, kwargs, session, *args, **options)
+
+    return cast("_Intercept", run)
+
+
+class _ReportsLater(Protocol):
+    """What reports a call later than it was made: the session it reports
+    to, and the sub-agent scope the request was sent in."""
+
+    _session: Session
+    _scope: SubagentScope | None
+
+
+def in_own_scope(method: _Method) -> _Method:
+    """Run a method of an object that reports a call later than it was
+    made (a stream guard, a deferred raw response) in the sub-agent scope
+    the object keeps from the call, whoever runs the method."""
+
+    @functools.wraps(method)
+    def run(self: _ReportsLater, *args: Any, **kwargs: Any) -> Any:
+        with self._session.pinned_scope(self._scope):
+            return method(self, *args, **kwargs)
+
+    return cast("_Method", run)
+
+
 def _sent_at_once(
     session: Session, provider: Provider, real_fn: Any, call_kwargs: dict[str, Any]
 ) -> Callable[..., Any]:
@@ -1458,6 +1508,7 @@ def _sent_at_once(
 # ------------------------------------------------------------------
 
 
+@in_call_scope
 def call(
     real_fn: Any,
     kwargs: dict[str, Any],
@@ -1517,6 +1568,7 @@ def call(
 # ------------------------------------------------------------------
 
 
+@_in_call_scope_async
 async def call_async(
     real_fn: Any,
     kwargs: dict[str, Any],
@@ -1561,6 +1613,7 @@ async def call_async(
 # ------------------------------------------------------------------
 
 
+@in_call_scope
 def call_stream(
     real_fn: Any,
     kwargs: dict[str, Any],
@@ -1624,6 +1677,7 @@ def call_stream(
     )
 
 
+@in_call_scope
 def call_stream_async(
     real_fn: Any,
     kwargs: dict[str, Any],
@@ -1944,6 +1998,8 @@ class _GuardCore(HandedToCaller):
         self._made_at_call = made_at_call
         self._given = given
         self._session = session
+        # The sub-agent scope the call was made in; every report runs in it.
+        self._scope = session.context_scope()
         self._provider = provider
         self._estimated = estimated
         self._estimated_via = estimated_via
@@ -2008,6 +2064,7 @@ class _GuardCore(HandedToCaller):
                 return reader
         return _guard_copy_type(type(self)).of(self)
 
+    @in_own_scope
     def _run_on_entry(self) -> list[dict[str, Any]] | None:
         """A stream helper's entry: the policy check and the ``pre_call``
         for the request about to be made, collected to be enqueued once
@@ -2149,6 +2206,7 @@ class _GuardCore(HandedToCaller):
             self._hook_failed("stream_accumulator")
             return None
 
+    @in_own_scope
     def whole_response(self) -> Any | None:
         """The SDK's result, when a call that asked to stream got a whole
         response back instead (litellm answers ``responses(stream=True,
@@ -2255,6 +2313,7 @@ class _GuardCore(HandedToCaller):
         if isinstance(queue, collections.deque):
             queue.append(lambda: self._settle(message, completed))
 
+    @in_own_scope
     def _emit_pre_stream_error(self, exc: BaseException) -> None:
         # The context-manager protocol does not call __exit__ when
         # __enter__ raises, and a plain iterator has no __exit__ at all,
@@ -2400,6 +2459,7 @@ class _GuardCore(HandedToCaller):
                 type(emit_exc).__name__,
             )
 
+    @in_own_scope
     def _emit_stream_error(self, exc_val: BaseException) -> None:
         if self._finalized:
             return
@@ -2447,6 +2507,7 @@ class _GuardCore(HandedToCaller):
                 self._session.record_usage(self._usage)
         return partial
 
+    @in_own_scope
     def _settle(self, message: Any | None, completed: bool) -> None:
         """Emit the post_call once. ``message`` is the helper's assembled
         final message when one is available; it then stands in for the
@@ -2847,7 +2908,11 @@ class StreamHelperCall:
         *,
         is_async: bool,
         given: Mapping[str, tuple[Any, Any]],
+        scope: SubagentScope | None,
     ) -> None:
+        # The sub-agent scope stream() was called in: an entry's request
+        # belongs to the agent that asked for it, wherever it is entered.
+        self._scope = scope
         self._send = send
         self.made = made
         self._kwargs = kwargs
@@ -2879,17 +2944,20 @@ class StreamHelperCall:
         guard_type: type[GuardedStream] | type[GuardedAsyncStream] = (
             GuardedAsyncStream if self._is_async else GuardedStream
         )
-        return guard_type(
-            _returning(self.made),
-            self._kwargs,
-            session,
-            provider,
-            estimated,
-            estimated_via,
-            made_at_call=True,
-            given=self._given,
-            on_entry=functools.partial(self._on_entry, session, provider, estimated, estimated_via),
-        )
+        with session.pinned_scope(self._scope):
+            return guard_type(
+                _returning(self.made),
+                self._kwargs,
+                session,
+                provider,
+                estimated,
+                estimated_via,
+                made_at_call=True,
+                given=self._given,
+                on_entry=functools.partial(
+                    self._on_entry, session, provider, estimated, estimated_via
+                ),
+            )
 
     def _on_entry(
         self,
@@ -3054,6 +3122,10 @@ def call_stream_helper(
     arguments = materialise_iterators(kwargs, real_fn, receiver)
     kwargs, send = arguments.kwargs, arguments.send
     call_kwargs = kwargs if at_call is None else _sending(at_call[0], kwargs)
+    # Imported on use: the session module imports this one.
+    from flightdeck_sensor.core.session import Session as _Session
+
+    scope = _Session.context_scope()
     t0 = time.monotonic()
     try:
         made = send(**call_kwargs)
@@ -3061,11 +3133,12 @@ def call_stream_helper(
         if at_call is not None:
             session, provider = at_call
             estimated, estimated_via = provider.estimate_tokens(call_kwargs)
-            session.event_queue.enqueue(
-                _pre_call_event(session, provider, call_kwargs, estimated, estimated_via)
-            )
             latency_ms = int((time.monotonic() - t0) * 1000)
-            _emit_error(session, provider, exc, latency_ms, call_kwargs)
+            with session.pinned_scope(scope):
+                session.send(
+                    _pre_call_event(session, provider, call_kwargs, estimated, estimated_via)
+                )
+                _emit_error(session, provider, exc, latency_ms, call_kwargs)
         raise
     call = StreamHelperCall(
         send,
@@ -3074,6 +3147,7 @@ def call_stream_helper(
         entry_target,
         is_async=is_async,
         given=arguments.given,
+        scope=scope,
     )
     wrapper: type = AsyncStreamManager if is_async else StreamManager
     return named_like(wrapper, type(made))(call)
@@ -3674,7 +3748,7 @@ def _enqueue_or_defer(
     session: Session, payload: dict[str, Any], deferred: list[dict[str, Any]] | None
 ) -> None:
     if deferred is None:
-        session.event_queue.enqueue(payload)
+        session.send(payload)
     else:
         deferred.append(payload)
 
@@ -3684,7 +3758,7 @@ def _flush_deferred(session: Session, deferred: list[dict[str, Any]] | None) -> 
     if not deferred:
         return
     for payload in deferred:
-        session.event_queue.enqueue(payload)
+        session.send(payload)
     deferred.clear()
 
 
@@ -3752,21 +3826,24 @@ def _pre_call(
     * ALLOW: returns original kwargs unchanged.
     """
     drain_deferred_settles(session)
-    with session._lock:
-        shutdown = session._shutdown_requested
-        reason = session._shutdown_reason
-    if shutdown:
-        raise DirectiveError("shutdown", reason)
+    session.raise_if_shutdown()
 
-    result = session.policy.check(session.tokens_used, estimated)
+    # The budget is the run's, so it is checked against the tokens of the
+    # whole process; a sub-agent's event says so, since the sub-agent's own
+    # total beside it can be far smaller.
+    result = session.policy.check(session.tokens_used, estimated, session.child_degrade())
     decision = result.decision
+    degrade_to = result.degrade_to
+    in_child = session.current_session_id() != session.config.session_id
+    projected_usage = "run token usage " if in_child else ""
+    usage = "Run token usage" if in_child else "Token usage"
     if decision == PolicyDecision.DEGRADE and not _model_swappable(provider, kwargs):
         if session not in _UNSWAPPABLE_WARNED:
             _UNSWAPPABLE_WARNED.add(session)
             _log.warning(
                 "Policy DEGRADE to %s does not apply to %s: this call's model cannot be "
                 "swapped, so it runs as requested (session %s)",
-                session.policy.degrade_to,
+                degrade_to,
                 provider.get_model(kwargs),
                 session.config.session_id,
             )
@@ -3782,7 +3859,7 @@ def _pre_call(
             scope=result.matched_policy_scope or "",
             decision="block",
             reason=(
-                f"Pre-call check: {session.tokens_used + estimated}/"
+                f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
                 f"{session.policy.token_limit} would cross block "
                 f"threshold ({block_pct}%, server policy)"
             ),
@@ -3801,7 +3878,7 @@ def _pre_call(
             scope=result.matched_policy_scope or ("local_failsafe" if local_warn else ""),
             decision="warn",
             reason=(
-                f"Pre-call check: {session.tokens_used + estimated}/"
+                f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
                 f"{warn_token_limit} would cross warn threshold "
                 f"({warn_threshold_pct}%, {warn_source} policy)"
             ),
@@ -3811,10 +3888,7 @@ def _pre_call(
             policy_id=result.policy_id or "",
             scope=result.matched_policy_scope or "",
             decision="degrade",
-            reason=(
-                f"Pre-call check: degrade-to-{session.policy.degrade_to} "
-                f"applied (per active directive)"
-            ),
+            reason=(f"Pre-call check: degrade-to-{degrade_to} applied (per active directive)"),
         )
 
     # Emit a pre_call event carrying the agent's intent + estimator
@@ -3842,7 +3916,7 @@ def _pre_call(
             scope=result.matched_policy_scope or "",
             decision="block",
             reason=(
-                f"Token usage {session.tokens_used}/{session.policy.token_limit} "
+                f"{usage} {session.tokens_used}/{session.policy.token_limit} "
                 f"({_safe_pct(session.tokens_used, session.policy.token_limit)}%) "
                 f"crossed block threshold ({block_pct}%, server policy)"
             ),
@@ -3856,7 +3930,7 @@ def _pre_call(
             intended_model=intended_model,
             policy_decision=block_decision.as_payload_dict(),
         )
-        session.event_queue.enqueue(block_payload)
+        session.send(block_payload)
         # Synchronous flush: the BudgetExceededError below tears the
         # call down immediately and the caller may exit the process
         # without giving the drain thread a chance to ship the event.
@@ -3874,12 +3948,12 @@ def _pre_call(
             token_limit=session.policy.token_limit or 0,
         )
 
-    if decision == PolicyDecision.DEGRADE and session.policy.degrade_to:
+    if decision == PolicyDecision.DEGRADE and degrade_to:
         # POLICY_DEGRADE is NOT emitted here. The decision event fired
         # once on _apply_directive(DEGRADE) arrival; per-call swaps are
         # visible via post_call.model. See decision lock above.
         call_kwargs = copy.copy(kwargs)
-        call_kwargs["model"] = session.policy.degrade_to
+        call_kwargs["model"] = degrade_to
         # The degrade target is the only model the policy allows: a
         # parameter that names other models the provider may run in its
         # place (a litellm call's ``fallbacks``, tried when an attempt
@@ -3889,7 +3963,7 @@ def _pre_call(
             call_kwargs.pop(name, None)
         _log.info(
             "Policy DEGRADE: swapping model to %s (session %s)",
-            session.policy.degrade_to,
+            degrade_to,
             session.config.session_id,
         )
         return call_kwargs
@@ -3921,7 +3995,7 @@ def _pre_call(
             scope=result.matched_policy_scope or ("local_failsafe" if local_warn else ""),
             decision="warn",
             reason=(
-                f"Token usage {session.tokens_used}/{warn_token_limit} "
+                f"{usage} {session.tokens_used}/{warn_token_limit} "
                 f"({_safe_pct(session.tokens_used, warn_token_limit)}%) "
                 f"crossed warn threshold ({warn_threshold_pct}%, {warn_source} policy)"
             ),
@@ -4028,7 +4102,7 @@ def _post_call(
             event_type=event_type,
         )
         if pc is not None:
-            pc.session_id = session.config.session_id
+            pc.session_id = session.current_session_id()
             has_content = True
             content_dict = {
                 "system": pc.system,
@@ -4051,16 +4125,17 @@ def _post_call(
                 "embedding_output": pc.embedding_output,
             }
 
-    # Atomically increment the session token counter and capture the
-    # post-increment total in one critical section. The captured value
-    # is then passed explicitly into _build_payload as
+    # Atomically count the tokens on the session the call is reported on
+    # and capture the post-increment totals in one critical section. The
+    # captured total is then passed explicitly into _build_payload as
     # tokens_used_session so concurrent threads' contributions cannot
     # leak into this thread's reported running total. Without this
-    # capture order, _build_payload would read self._tokens_used after
+    # capture order, _build_payload would read the total after
     # other threads' record_usage calls had already advanced it,
     # producing duplicate or skipped values on the dashboard token
-    # curve.
-    session_total = session.record_usage(usage)
+    # curve. The call's events are built on the sub-agent the tokens were
+    # counted on, even if it ends meanwhile: session.send then moves them.
+    totals = session.record_usage(usage)
     session.record_model(resp_model)
 
     # Embeddings carry input tokens only -- the provider response shape
@@ -4069,13 +4144,14 @@ def _post_call(
     # No special-casing here beyond honouring ``event_type``.
     payload = session._build_payload(
         event_type,
+        child=totals.child,
         model=resp_model,
         tokens_input=usage.input_tokens,
         tokens_output=usage.output_tokens,
         tokens_total=usage.total,
         tokens_cache_read=usage.cache_read_tokens,
         tokens_cache_creation=usage.cache_creation_tokens,
-        tokens_used_session=session_total,
+        tokens_used_session=totals.session,
         latency_ms=latency_ms,
     )
     if has_content:
@@ -4114,9 +4190,10 @@ def _post_call(
     # crossed a threshold the pre-call check didn't catch. Inline
     # declaration on post_call / embeddings so the dashboard's row
     # renderer doesn't have to join sibling policy_warn /
-    # policy_block events. Omitted when no crossing.
+    # policy_block events. Omitted when no crossing. The budget is the
+    # run's, so the check takes the total of the whole process.
     try:
-        post_result = session.policy.check(session_total, 0)
+        post_result = session.policy.check(totals.process, 0)
         if post_result.decision in (PolicyDecision.WARN, PolicyDecision.BLOCK):
             decision_str = "warn" if post_result.decision == PolicyDecision.WARN else "block"
             post_source = post_result.source or "server"
@@ -4146,8 +4223,8 @@ def _post_call(
             payload["output_dimensions"] = dims
 
     if event_type == EventType.POST_CALL:
-        session.set_current_call_event_id(payload["id"])
-    session.event_queue.enqueue(payload)
+        session.set_current_call_event_id(payload["id"], child=totals.child)
+    session.send(payload)
 
     # A provider can answer 200 with a stop reason that still means the
     # call did not succeed (Anthropic's refusal or context-window
@@ -4177,6 +4254,7 @@ def _post_call(
             # posture (single content store with dedicated columns).
             tool_payload = session._build_payload(
                 EventType.TOOL_CALL,
+                child=totals.child,
                 model=resp_model,
                 tool_name=inv.name,
             )
@@ -4201,7 +4279,7 @@ def _post_call(
                     tool_input=inv.tool_input,
                     tool_output=None,
                     server_name=resp_model or "",
-                    session_id=session.config.session_id,
+                    session_id=tool_payload["session_id"],
                 )
                 if capture_content is not None:
                     # Override the provider field — this is an LLM
@@ -4211,7 +4289,7 @@ def _post_call(
                     capture_content["provider"] = "llm"
                     tool_payload["has_content"] = True
                     tool_payload["content"] = capture_content
-            session.event_queue.enqueue(tool_payload)
+            session.send(tool_payload)
             # A framework wrap that runs the tool itself checks this, so
             # the call is not reported a second time.
             session.note_reported_tool_call(inv.tool_id)
@@ -4324,7 +4402,7 @@ def _enqueue_error_event(
     payload["terminal"] = terminal
     if billing_mode is not None:
         payload["billing_mode"] = billing_mode
-    session.event_queue.enqueue(payload)
+    session.send(payload)
 
 
 def _provider_name(provider: Provider) -> str:

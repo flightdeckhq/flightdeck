@@ -69,7 +69,7 @@ def test_block_decision_raises_for_every_call_context(context: str) -> None:
         originating_call_context=context,
     )
     assert isinstance(blocked, MCPPolicyBlocked)
-    fake.event_queue.enqueue.assert_called_once()
+    fake.send.assert_called_once()
     fake.event_queue.flush.assert_called_once()
 
 

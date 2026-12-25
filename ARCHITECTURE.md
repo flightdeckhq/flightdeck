@@ -605,7 +605,8 @@ flightdeck/
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
-│       │                       # with their transcripts; 2.1.358 also times the transcript around two hooks
+│       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
+│       │                       # organization's id); 2.1.358 also times the transcript around two hooks
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
 │                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run)

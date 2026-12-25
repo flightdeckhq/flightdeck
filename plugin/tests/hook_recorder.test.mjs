@@ -4,7 +4,7 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -133,16 +133,26 @@ describe("what names the recording machine", () => {
     assert.deepEqual(identityLeaks(text, identity), []);
   });
 
-  it("finds nothing in the committed 2.1.358 recording", () => {
-    const fixture = join(RECORDER, "..", "..", "fixtures", "claude-code-2.1.358");
-    const files = readdirSync(fixture, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
-    assert.ok(files.length > 0);
-    for (const { parentPath, name } of files) {
-      const text = readFileSync(join(parentPath, name), "utf8");
-      assert.deepEqual(identityLeaks(text, {}), [], name);
-      assert.doesNotMatch(text, /"signature":"[^"]/, name);
-    }
-  });
+  // Every recording, so that a new one is checked without being named here.
+  const fixtures = join(RECORDER, "..", "..", "fixtures");
+  for (const recording of readdirSync(fixtures)) {
+    it(`finds nothing in the committed ${recording}, and no signature`, () => {
+      const path = join(fixtures, recording);
+      const files = statSync(path).isFile()
+        ? [path]
+        : readdirSync(path, { recursive: true, withFileTypes: true })
+            .filter((entry) => entry.isFile())
+            .map((entry) => join(entry.parentPath, entry.name));
+      assert.ok(files.length > 0);
+      for (const file of files) {
+        const text = readFileSync(file, "utf8");
+        assert.deepEqual(identityLeaks(text, {}), [], file);
+        // Also one in JSON inside a string. Not assert.doesNotMatch, which
+        // would print the text, and with it the signature.
+        assert.ok(!/\\*"signature\\*":\s*\\*"[^"\\]/.test(text), `${file} holds the signature of a thinking block`);
+      }
+    });
+  }
 });
 
 describe("the recorder", () => {

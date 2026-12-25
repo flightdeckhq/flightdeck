@@ -6042,7 +6042,10 @@ a terminal; in a sub-agent's session it starts with `agent:`. Claude Code
 sends one `api_error` per request, after its last attempt (`attempt`
 counts them), so the `api_error` of a conversation request ended a turn
 and is `terminal`. That of any other request leaves the field out: the
-conversation went on.
+conversation went on. Nor does any other request, answered or failed,
+replace the session's model (Worker / Event Processing >
+Handlers, `HandlePostCall`): it often runs on a smaller one, and can be the
+session's last call.
 
 **Sessions.** The Flightdeck session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>")`, never the Claude
@@ -7138,12 +7141,24 @@ every other client's is written once and kept whole:
   inserted the row or claimed a parent stub (see `agents` rollup).
 - `HandlePostCall`: add the event's `tokens_total`, when positive, to
   `tokens_used` (an `llm_error`'s is the tokens of its failed stream; see
-  Database, `events`); update the session's model; advance last_seen_at. The
-  policy evaluator then runs for `post_call` only. The same handler
-  serves `pre_call`, `tool_call`, `embeddings`, `llm_error`,
+  Database, `events`); update the session's model (below); advance
+  last_seen_at. The policy evaluator then runs for `post_call` only. The
+  same handler serves `pre_call`, `tool_call`, `embeddings`, `llm_error`,
   `directive_result`, the policy events and the MCP events; one without a
   positive token total (the policy and MCP events) only advances
   freshness.
+
+  The session's model is that of its last event that names one, whatever
+  the client, with one exception: an event whose
+  `provider_metadata.query_source` names a request outside the session's
+  conversation fills an empty model and never replaces one. A request is
+  of the conversation when its `query_source` is `sdk` or starts with
+  `repl_main_thread` in a root session, or starts with `agent:` in a
+  sub-agent's (an event with a `parent_session_id`). Claude Code's
+  background requests over OTLP are outside it, and so is the plugin's
+  compaction call (`compact`). An event without a `query_source` counts
+  as the conversation's. Filling an empty model means a session still has
+  one should Claude Code rename its conversation's requests.
 - `HandleSessionEnd`: apply the end in one UPDATE guarded by the run's
   start, which matches only when the row's current run began before the
   end was published (or a sequence is unknown). An open row is closed

@@ -1,0 +1,836 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "codex_exec"
+      }
+     },
+     {
+      "key": "host.name",
+      "value": {
+       "stringValue": "host"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "0.180.0"
+      }
+     },
+     {
+      "key": "env",
+      "value": {
+       "stringValue": "dev"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "0.31.0"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "rust"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0,
+    "entityRefs": []
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "codex_otel.log_only",
+      "version": "",
+      "attributes": [],
+      "droppedAttributesCount": 0
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192822340560596",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.api_request"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "163"
+         }
+        },
+        {
+         "key": "http.response.status_code",
+         "value": {
+          "intValue": "401"
+         }
+        },
+        {
+         "key": "error.message",
+         "value": {
+          "stringValue": "http 401"
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "auth.header_attached",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.header_name",
+         "value": {
+          "stringValue": "authorization"
+         }
+        },
+        {
+         "key": "auth.retry_after_unauthorized",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "endpoint",
+         "value": {
+          "stringValue": "/responses"
+         }
+        },
+        {
+         "key": "auth.env_openai_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_present",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_refresh_token_url_override_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.request_id",
+         "value": {
+          "stringValue": "req_00000000000000000000000000000004"
+         }
+        },
+        {
+         "key": "auth.cf_ray",
+         "value": {
+          "stringValue": "0000000000000000-XXX"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T10:00:22.340Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:863"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192822340616233",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.auth_recovery"
+         }
+        },
+        {
+         "key": "auth.mode",
+         "value": {
+          "stringValue": "managed"
+         }
+        },
+        {
+         "key": "auth.step",
+         "value": {
+          "stringValue": "reload"
+         }
+        },
+        {
+         "key": "auth.outcome",
+         "value": {
+          "stringValue": "recovery_not_run"
+         }
+        },
+        {
+         "key": "auth.request_id",
+         "value": {
+          "stringValue": "req_00000000000000000000000000000004"
+         }
+        },
+        {
+         "key": "auth.cf_ray",
+         "value": {
+          "stringValue": "0000000000000000-XXX"
+         }
+        },
+        {
+         "key": "auth.recovery_reason",
+         "value": {
+          "stringValue": "not_chatgpt_auth"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T10:00:22.340Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1015"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192822682072941",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.api_request"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "147"
+         }
+        },
+        {
+         "key": "http.response.status_code",
+         "value": {
+          "intValue": "401"
+         }
+        },
+        {
+         "key": "error.message",
+         "value": {
+          "stringValue": "http 401"
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "auth.header_attached",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.header_name",
+         "value": {
+          "stringValue": "authorization"
+         }
+        },
+        {
+         "key": "auth.retry_after_unauthorized",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "endpoint",
+         "value": {
+          "stringValue": "/responses"
+         }
+        },
+        {
+         "key": "auth.env_openai_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_present",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_refresh_token_url_override_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.request_id",
+         "value": {
+          "stringValue": "req_00000000000000000000000000000005"
+         }
+        },
+        {
+         "key": "auth.cf_ray",
+         "value": {
+          "stringValue": "0000000000000000-XXX"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T10:00:22.682Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:863"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192822682129555",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.auth_recovery"
+         }
+        },
+        {
+         "key": "auth.mode",
+         "value": {
+          "stringValue": "managed"
+         }
+        },
+        {
+         "key": "auth.step",
+         "value": {
+          "stringValue": "reload"
+         }
+        },
+        {
+         "key": "auth.outcome",
+         "value": {
+          "stringValue": "recovery_not_run"
+         }
+        },
+        {
+         "key": "auth.request_id",
+         "value": {
+          "stringValue": "req_00000000000000000000000000000005"
+         }
+        },
+        {
+         "key": "auth.cf_ray",
+         "value": {
+          "stringValue": "0000000000000000-XXX"
+         }
+        },
+        {
+         "key": "auth.recovery_reason",
+         "value": {
+          "stringValue": "not_chatgpt_auth"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T10:00:22.682Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1015"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192823228253490",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.api_request"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "129"
+         }
+        },
+        {
+         "key": "http.response.status_code",
+         "value": {
+          "intValue": "401"
+         }
+        },
+        {
+         "key": "error.message",
+         "value": {
+          "stringValue": "http 401"
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "auth.header_attached",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.header_name",
+         "value": {
+          "stringValue": "authorization"
+         }
+        },
+        {
+         "key": "auth.retry_after_unauthorized",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "endpoint",
+         "value": {
+          "stringValue": "/responses"
+         }
+        },
+        {
+         "key": "auth.env_openai_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_present",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_refresh_token_url_override_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.request_id",
+         "value": {
+          "stringValue": "req_00000000000000000000000000000006"
+         }
+        },
+        {
+         "key": "auth.cf_ray",
+         "value": {
+          "stringValue": "0000000000000000-XXX"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T10:00:23.228Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:863"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192823228375797",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.auth_recovery"
+         }
+        },
+        {
+         "key": "auth.mode",
+         "value": {
+          "stringValue": "managed"
+         }
+        },
+        {
+         "key": "auth.step",
+         "value": {
+          "stringValue": "reload"
+         }
+        },
+        {
+         "key": "auth.outcome",
+         "value": {
+          "stringValue": "recovery_not_run"
+         }
+        },
+        {
+         "key": "auth.request_id",
+         "value": {
+          "stringValue": "req_00000000000000000000000000000006"
+         }
+        },
+        {
+         "key": "auth.cf_ray",
+         "value": {
+          "stringValue": "0000000000000000-XXX"
+         }
+        },
+        {
+         "key": "auth.recovery_reason",
+         "value": {
+          "stringValue": "not_chatgpt_auth"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T10:00:23.228Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1015"
+      }
+     ],
+     "schemaUrl": ""
+    }
+   ],
+   "schemaUrl": ""
+  }
+ ]
+}

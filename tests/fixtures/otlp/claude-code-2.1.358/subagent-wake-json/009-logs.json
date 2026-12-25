@@ -1,0 +1,897 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code.events",
+      "version": "2.1.358"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798197594980000000",
+       "observedTimeUnixNano": "1798197594980000000",
+       "body": {
+        "stringValue": "claude_code.tool_decision"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "0f2948fc-01b5-4ace-bff9-4753772cf2bd"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "tool_decision"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:54.980Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 14
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "9d72aed4-a6a3-45d7-92d2-008ddebc126d"
+         }
+        },
+        {
+         "key": "decision",
+         "value": {
+          "stringValue": "accept"
+         }
+        },
+        {
+         "key": "source",
+         "value": {
+          "stringValue": "config"
+         }
+        },
+        {
+         "key": "tool_name",
+         "value": {
+          "stringValue": "Bash"
+         }
+        },
+        {
+         "key": "tool_use_id",
+         "value": {
+          "stringValue": "toolu_012AERjoXojf1GsfQfYTfbuW"
+         }
+        },
+        {
+         "key": "tool_source",
+         "value": {
+          "stringValue": "builtin"
+         }
+        },
+        {
+         "key": "tool_parameters",
+         "value": {
+          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 8 && echo bg-done\",\"description\":\"Run sleep 8 then echo bg-done in background\"}"
+         }
+        },
+        {
+         "key": "permission_mode",
+         "value": {
+          "stringValue": "default"
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMV2hAjePSa1aHXQzQj"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a6dbf44db2e962923"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "bcaa1fa8f84b544c550024c7f7968c6f",
+       "spanId": "7b94fb31fa888487"
+      },
+      {
+       "timeUnixNano": "1798197594989000000",
+       "observedTimeUnixNano": "1798197594989000000",
+       "body": {
+        "stringValue": "claude_code.api_request"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "0f2948fc-01b5-4ace-bff9-4753772cf2bd"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:54.989Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 15
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "9d72aed4-a6a3-45d7-92d2-008ddebc126d"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "input_tokens",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "output_tokens",
+         "value": {
+          "intValue": 266
+         }
+        },
+        {
+         "key": "cache_read_tokens",
+         "value": {
+          "intValue": 7323
+         }
+        },
+        {
+         "key": "cache_creation_tokens",
+         "value": {
+          "intValue": 2794
+         }
+        },
+        {
+         "key": "cache_creation_5m_tokens",
+         "value": {
+          "intValue": 2794
+         }
+        },
+        {
+         "key": "cache_creation_1h_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cost_usd",
+         "value": {
+          "doubleValue": 0.00055568
+         }
+        },
+        {
+         "key": "cost_usd_micros",
+         "value": {
+          "intValue": 556
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 1504
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": 435
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMV2hAjePSa1aHXQzQj"
+         }
+        },
+        {
+         "key": "client_request_id",
+         "value": {
+          "stringValue": "33ce5e41-7f22-413b-8dff-458e97053dce"
+         }
+        },
+        {
+         "key": "context_window_size",
+         "value": {
+          "intValue": 1000000
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "agent:builtin:general-purpose"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "medium"
+         }
+        },
+        {
+         "key": "agent.name",
+         "value": {
+          "stringValue": "general-purpose"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a6dbf44db2e962923"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "bcaa1fa8f84b544c550024c7f7968c6f",
+       "spanId": "b3635f622eb55750"
+      },
+      {
+       "timeUnixNano": "1798197595020000000",
+       "observedTimeUnixNano": "1798197595020000000",
+       "body": {
+        "stringValue": "claude_code.tool_result"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "0f2948fc-01b5-4ace-bff9-4753772cf2bd"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "tool_result"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:55.020Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 16
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "9d72aed4-a6a3-45d7-92d2-008ddebc126d"
+         }
+        },
+        {
+         "key": "tool_name",
+         "value": {
+          "stringValue": "Bash"
+         }
+        },
+        {
+         "key": "tool_use_id",
+         "value": {
+          "stringValue": "toolu_012AERjoXojf1GsfQfYTfbuW"
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "stringValue": "true"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "40"
+         }
+        },
+        {
+         "key": "tool_parameters",
+         "value": {
+          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 8 && echo bg-done\",\"description\":\"Run sleep 8 then echo bg-done in background\"}"
+         }
+        },
+        {
+         "key": "tool_input",
+         "value": {
+          "stringValue": "{\"command\":\"sleep 8 && echo bg-done\",\"description\":\"Run sleep 8 then echo bg-done in background\",\"run_in_background\":true}"
+         }
+        },
+        {
+         "key": "tool_input_size_bytes",
+         "value": {
+          "stringValue": "122"
+         }
+        },
+        {
+         "key": "tool_result_size_bytes",
+         "value": {
+          "stringValue": "310"
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMV2hAjePSa1aHXQzQj"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a6dbf44db2e962923"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "bcaa1fa8f84b544c550024c7f7968c6f",
+       "spanId": "b3635f622eb55750"
+      },
+      {
+       "timeUnixNano": "1798197595455000000",
+       "observedTimeUnixNano": "1798197595455000000",
+       "body": {
+        "stringValue": "claude_code.api_request"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "0f2948fc-01b5-4ace-bff9-4753772cf2bd"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:55.455Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 17
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "9d72aed4-a6a3-45d7-92d2-008ddebc126d"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "input_tokens",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "output_tokens",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "cache_read_tokens",
+         "value": {
+          "intValue": 10117
+         }
+        },
+        {
+         "key": "cache_creation_tokens",
+         "value": {
+          "intValue": 1004
+         }
+        },
+        {
+         "key": "cache_creation_5m_tokens",
+         "value": {
+          "intValue": 1004
+         }
+        },
+        {
+         "key": "cache_creation_1h_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cost_usd",
+         "value": {
+          "doubleValue": 0.00022836999999999998
+         }
+        },
+        {
+         "key": "cost_usd_micros",
+         "value": {
+          "intValue": 228
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 419
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": 412
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMV9REWq4fYx3nSd6dT"
+         }
+        },
+        {
+         "key": "client_request_id",
+         "value": {
+          "stringValue": "8f8a63fb-e2be-4fd8-ad01-eb99a5eaa52f"
+         }
+        },
+        {
+         "key": "context_window_size",
+         "value": {
+          "intValue": 1000000
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "agent:builtin:general-purpose"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "medium"
+         }
+        },
+        {
+         "key": "agent.name",
+         "value": {
+          "stringValue": "general-purpose"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a6dbf44db2e962923"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "bcaa1fa8f84b544c550024c7f7968c6f",
+       "spanId": "b3635f622eb55750"
+      },
+      {
+       "timeUnixNano": "1798197595456000000",
+       "observedTimeUnixNano": "1798197595456000000",
+       "body": {
+        "stringValue": "claude_code.assistant_response"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "0f2948fc-01b5-4ace-bff9-4753772cf2bd"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "assistant_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:55.456Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 18
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "9d72aed4-a6a3-45d7-92d2-008ddebc126d"
+         }
+        },
+        {
+         "key": "response_length",
+         "value": {
+          "intValue": 7
+         }
+        },
+        {
+         "key": "response",
+         "value": {
+          "stringValue": "started"
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMV9REWq4fYx3nSd6dT"
+         }
+        },
+        {
+         "key": "message.uuid",
+         "value": {
+          "stringValue": "e2340328-27b6-460a-a33c-176bce953b54"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "agent:builtin:general-purpose"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a6dbf44db2e962923"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "bcaa1fa8f84b544c550024c7f7968c6f",
+       "spanId": "b3635f622eb55750"
+      },
+      {
+       "timeUnixNano": "1798197595555000000",
+       "observedTimeUnixNano": "1798197595555000000",
+       "body": {
+        "stringValue": "claude_code.user_prompt"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "0f2948fc-01b5-4ace-bff9-4753772cf2bd"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "user_prompt"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:55.555Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 19
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "3c2bfe0d-70eb-4d80-a56a-f5d5557177f8"
+         }
+        },
+        {
+         "key": "prompt_length",
+         "value": {
+          "stringValue": "791"
+         }
+        },
+        {
+         "key": "prompt",
+         "value": {
+          "stringValue": "<task-notification>\n<task-id>a6dbf44db2e962923</task-id>\n<tool-use-id>toolu_016AMpEWQsMN4CcjoantYUTk</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user-project/0f2948fc-01b5-4ace-bff9-4753772cf2bd/tasks/a6dbf44db2e962923.output</output-file>\n<status>completed</status>\n<summary>Agent \"Background sleep echo sub-agent\" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>\n<result>started</result>\n<usage><subagent_tokens>11126</subagent_tokens><tool_uses>1</tool_uses><duration_ms>2894</duration_ms></usage>\n</task-notification>"
+         }
+        },
+        {
+         "key": "prompt_text",
+         "value": {
+          "stringValue": "<task-notification>\n<task-id>a6dbf44db2e962923</task-id>\n<tool-use-id>toolu_016AMpEWQsMN4CcjoantYUTk</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user-project/0f2948fc-01b5-4ace-bff9-4753772cf2bd/tasks/a6dbf44db2e962923.output</output-file>\n<status>completed</status>\n<summary>Agent \"Background sleep echo sub-agent\" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>\n<result>started</result>\n<usage><subagent_tokens>11126</subagent_tokens><tool_uses>1</tool_uses><duration_ms>2894</duration_ms></usage>\n</task-notification>"
+         }
+        },
+        {
+         "key": "message.uuid",
+         "value": {
+          "stringValue": "dbbda4f6-66b3-482d-b64a-5edde44491c4"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "f1882fe81a1bc608b4b9a12b6c14e931",
+       "spanId": "21a3c79f47fcd0b1"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

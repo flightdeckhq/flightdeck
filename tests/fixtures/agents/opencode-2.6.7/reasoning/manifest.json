@@ -1,0 +1,54 @@
+{
+ "scenario": "reasoning",
+ "about": "one model call with reasoning tokens, at the variant `high`",
+ "agent": "opencode",
+ "version": "2.6.7",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "openai",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--standalone",
+   "--format",
+   "json",
+   "--model",
+   "openai/gpt-5.4-mini#high",
+   "What is 17 * 23? Reply with the number only."
+  ]
+ ],
+ "config": {
+  "update": "disable",
+  "share": "disabled",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "deny"
+   },
+   {
+    "action": "read",
+    "resource": "notes.txt",
+    "effect": "allow"
+   }
+  ],
+  "mcp": {
+   "servers": {}
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

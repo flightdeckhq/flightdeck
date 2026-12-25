@@ -1,0 +1,132 @@
+{
+ "scenario": "mcp-direct",
+ "about": "the same MCP tool called directly, because Code Mode is denied",
+ "agent": "opencode",
+ "version": "2.6.7",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--standalone",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "go"
+  ]
+ ],
+ "config": {
+  "update": "disable",
+  "share": "disabled",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "deny"
+   },
+   {
+    "action": "read",
+    "resource": "notes.txt",
+    "effect": "allow"
+   },
+   {
+    "action": "*echo",
+    "resource": "*",
+    "effect": "allow"
+   }
+  ],
+  "mcp": {
+   "servers": {
+    "demo.srv": {
+     "type": "local",
+     "command": [
+      "/usr/bin/python3",
+      "-m",
+      "playground._mcp_reference_server"
+     ],
+     "environment": {
+      "PYTHONPATH": "/home/user/flightdeck",
+      "PLANTED": "planted-environment-value"
+     }
+    },
+    "remote.srv": {
+     "type": "remote",
+     "url": "https://mcp.example.com/mcp?key=planted-query-value",
+     "headers": {
+      "X-Planted": "planted-header-value"
+     },
+     "disabled": true
+    }
+   }
+  },
+  "providers": {
+   "stub": {
+    "name": "Stub",
+    "package": "@opencode/ai/providers/openai-compatible",
+    "settings": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     },
+     "small": {
+      "name": "small",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

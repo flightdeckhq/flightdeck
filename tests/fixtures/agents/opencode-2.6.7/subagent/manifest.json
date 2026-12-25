@@ -1,0 +1,59 @@
+{
+ "scenario": "subagent",
+ "about": "a session that starts one sub-agent, which answers it",
+ "agent": "opencode",
+ "version": "2.6.7",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "anthropic",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--standalone",
+   "--format",
+   "json",
+   "--model",
+   "anthropic/claude-haiku-4-5",
+   "Start exactly one general sub-agent whose whole task is: reply with the single word ok. Do nothing else yourself. When it has answered, reply with the single word done."
+  ]
+ ],
+ "config": {
+  "update": "disable",
+  "share": "disabled",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "deny"
+   },
+   {
+    "action": "read",
+    "resource": "notes.txt",
+    "effect": "allow"
+   },
+   {
+    "action": "subagent",
+    "resource": "*",
+    "effect": "allow"
+   }
+  ],
+  "mcp": {
+   "servers": {}
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

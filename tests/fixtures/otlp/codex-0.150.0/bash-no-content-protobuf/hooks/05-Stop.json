@@ -1,0 +1,11 @@
+{
+ "session_id": "01a2aca3-f651-7ff1-a39c-7ebb7168b0b8",
+ "turn_id": "01a2aca3-f6c6-7ff1-a7dc-a4f2482bd054",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T11-59-16-01a2aca3-f651-7ff1-a39c-7ebb7168b0b8.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "Stop",
+ "model": "gpt-5.6-luna",
+ "permission_mode": "bypassPermissions",
+ "stop_hook_active": false,
+ "last_assistant_message": "second line"
+}

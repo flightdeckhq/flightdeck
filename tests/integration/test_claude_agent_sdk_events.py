@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -130,6 +131,14 @@ def _messages(sdk_session: str) -> list[Any]:
     ]
 
 
+async def _pause() -> None:
+    """Let the clock pass two milliseconds, the least a model's messages
+    are apart: events are dated in whole ones, and listed by date."""
+    until = time.monotonic() + 0.002
+    while time.monotonic() < until:
+        await asyncio.sleep(0)
+
+
 @pytest.fixture
 def fake_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     """Replace the SDK's CLI-facing call before the sensor patches it."""
@@ -146,16 +155,19 @@ def fake_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
                 if callable(item):
                     await item(options)
                 else:
+                    await _pause()
                     yield item
             return
         messages = _messages(seen["session"])
         for message in messages[:2]:
+            await _pause()
             yield message
         # Between two messages the CLI may call the options' hook
         # callbacks; a test sets ``step`` to play that part.
         if "step" in seen:
             await seen["step"](options)
         for message in messages[2:]:
+            await _pause()
             yield message
 
     sdk_mod.unpatch_claude_agent_sdk()
@@ -227,6 +239,7 @@ def test_an_sdk_run_lands_as_its_own_claude_agent_sdk_session(
         "post_call",
         "tool_call",
         "post_call",
+        "session_signal",
         "session_end",
     ]
     assert fake_cli["options"].env["FLIGHTDECK_SDK_OBSERVED"] == "1"
@@ -451,7 +464,9 @@ def test_a_tools_outcome_is_stored_with_its_call(
     assert mcp["payload"]["error"]["error_class"] == "AgentSdkToolError"
 
     signals = [e["payload"] for e in events if e["event_type"] == "session_signal"]
-    assert [(s["signal"], s["signal_data"]) for s in signals] == [
+    assert [
+        (s["signal"], s["signal_data"]) for s in signals if s["signal"] != "turn_ended"
+    ] == [
         (
             "permission_denied",
             {"tool_name": "Bash", "tool_use_id": "t_no", "reason": "rule"},
@@ -629,6 +644,8 @@ def test_a_runs_stored_tokens_are_the_ones_claude_code_states(
         "SELECT * FROM sessions s WHERE session_id = :'sid'", sid=sdk_session
     )
     assert rows[0]["tokens_used"] == stated
+    # The turn's end puts the main loop's model back after the helper's call.
+    assert rows[0]["model"] == MAIN_MODEL
     # The hidden call's cache writes are priced as one-hour writes.
     assert _estimated_cost(unique_flavor) == pytest.approx(
         (
@@ -639,4 +656,153 @@ def test_a_runs_stored_tokens_are_the_ones_claude_code_states(
             + 4000 * HELPER_CACHE_WRITE_1H
         )
         / 1_000_000
+    )
+
+
+def _turns_script(sdk_session: str) -> list[Any]:
+    """A turn that compacts the conversation and answers, one the
+    application interrupts, and one an overloaded API ends."""
+    sdk = claude_agent_sdk
+
+    def says(message_id: str, text: str, model: str = MAIN_MODEL, **fields: Any) -> Any:
+        return sdk.AssistantMessage(
+            content=[sdk.TextBlock(text=text)],
+            model=model,
+            message_id=message_id,
+            usage={"input_tokens": 100, "output_tokens": 3},
+            **fields,
+        )
+
+    def result(cost: float, **fields: Any) -> Any:
+        base = {
+            "subtype": "success",
+            "duration_ms": 1200,
+            "duration_api_ms": 1000,
+            "is_error": False,
+            "num_turns": 1,
+            "session_id": sdk_session,
+            "total_cost_usd": cost,
+            "model_usage": {MAIN_MODEL: {"costBasis": "list"}},
+        }
+        return sdk.ResultMessage(**{**base, **fields})
+
+    init = _messages(sdk_session)[0]
+    init.data["apiKeySource"] = "ANTHROPIC_API_KEY"
+    return [
+        init,
+        sdk.SystemMessage(
+            subtype="compact_boundary",
+            data={"compact_metadata": {"trigger": "auto", "pre_tokens": 150_000}},
+        ),
+        says("m1", "done"),
+        result(0.25, terminal_reason="completed", stop_reason="end_turn"),
+        init,
+        says("m2", "I was say"),
+        result(
+            0.375,
+            subtype="error_during_execution",
+            is_error=True,
+            duration_ms=300,
+            duration_api_ms=1250,
+            terminal_reason="aborted_streaming",
+        ),
+        init,
+        says("note", "API Error: 529 OVERLOADED", "<synthetic>", error="server_error"),
+        result(
+            0.375,
+            is_error=True,
+            duration_ms=20,
+            duration_api_ms=1250,
+            terminal_reason="api_error",
+            api_error_status=529,
+            result="API Error: 529 OVERLOADED",
+        ),
+    ]
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
+def test_how_each_turn_ended_is_stored(
+    fake_cli: dict[str, Any], unique_flavor: str, capture_prompts: bool
+) -> None:
+    sdk_session = fake_cli["session"]
+    fake_cli["script"] = _turns_script(sdk_session)
+    _run(capture_prompts=capture_prompts, messages=len(fake_cli["script"]))
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    events = _sdk_events(unique_flavor, sdk_session)
+    signals = [e for e in events if e["event_type"] == "session_signal"]
+    compacted, *turns = signals
+    assert compacted["payload"]["signal"] == "context_compacted"
+    assert compacted["payload"]["signal_data"] == {
+        "trigger": "auto",
+        "context_tokens": 150_000,
+    }
+    assert [t["payload"]["signal"] for t in turns] == ["turn_ended"] * 3
+    data = [t["payload"]["signal_data"] for t in turns]
+    assert data[0] == {
+        "outcome": "success",
+        "is_error": False,
+        "terminal_reason": "completed",
+        "stop_reason": "end_turn",
+        "model_turns": 1,
+        "duration_ms": 1200,
+        "duration_api_ms": 1000,
+        "permission_denials": 0,
+        "cost_reported": 0.25,
+        "cost_source": "agent",
+        "cost_basis": "list",
+    }
+    assert [
+        (d["outcome"], d["duration_ms"], d["duration_api_ms"], d["cost_reported"])
+        for d in data
+    ] == [
+        ("success", 1200, 1000, 0.25),
+        ("interrupted", 300, 250, 0.125),
+        ("success", 20, 0, 0),
+    ]
+    assert not any(s["has_content"] for s in signals)
+
+    calls = [e for e in events if e["event_type"] == "post_call"]
+    assert [c["payload"].get("cost_reported") for c in calls] == [None, None]
+    assert all(c["latency_ms"] is not None for c in calls)
+
+    (error,) = [e for e in events if e["event_type"] == "llm_error"]
+    text = ": API Error: 529 OVERLOADED" if capture_prompts else ""
+    assert error["payload"]["terminal"] is True
+    assert error["payload"]["error"] == {
+        "error_type": "overloaded",
+        "provider": "anthropic",
+        "http_status": 529,
+        "provider_error_code": "server_error",
+        "error_message": f"Claude Code API error: server_error{text}",
+        "request_id": None,
+        "retry_after": None,
+        "is_retryable": True,
+    }
+    if not capture_prompts:
+        assert "OVERLOADED" not in repr([e["payload"] for e in events])
+
+    req = urllib.request.Request(
+        f"{API_URL}/v1/sessions?flavor={unique_flavor}&error_type=overloaded"
+        "&from=2020-01-01T00:00:00Z",
+        headers=auth_headers(),
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        (listed,) = json.loads(resp.read())["sessions"]
+    assert listed["session_id"] == sdk_session
+    assert listed["error_types"] == ["overloaded"]
+    assert listed["has_terminal_error"] is True
+    assert listed["model"] == MAIN_MODEL
+    # The reported cost is no part of the estimate: two calls of 100 input
+    # and 3 output tokens at the catalogue's prices are.
+    assert _estimated_cost(unique_flavor) == pytest.approx(
+        (200 * MAIN_INPUT + 6 * MAIN_OUTPUT) / 1_000_000
     )

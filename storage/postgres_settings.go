@@ -123,11 +123,23 @@ func postgresConfig(rawURL string) (*pgx.ConnConfig, error) {
 }
 
 // openPostgresHandle returns a database/sql handle whose connections are
-// opened with postgresConfig. It opens none itself.
+// opened with postgresConfig. It opens none itself. The URL is parsed
+// once here, so that a bad one is refused at once, and again for each
+// connection: parsing also reads the files the URL or the environment
+// names (passfile, service file, certificates), and a password or
+// certificate rotated in one of them must reach the next connection
+// without a restart.
 func openPostgresHandle(rawURL string) (*sql.DB, error) {
 	cfg, err := postgresConfig(rawURL)
 	if err != nil {
 		return nil, err
 	}
-	return stdlib.OpenDB(*cfg), nil
+	return stdlib.OpenDB(*cfg, stdlib.OptionBeforeConnect(func(_ context.Context, next *pgx.ConnConfig) error {
+		fresh, err := postgresConfig(rawURL)
+		if err != nil {
+			return err
+		}
+		*next = *fresh
+		return nil
+	})), nil
 }

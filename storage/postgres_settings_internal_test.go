@@ -1,9 +1,17 @@
 package storage
 
 import (
+	"context"
 	"errors"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgproto3"
 )
 
 func TestWithPostgresSetting_KeepsTheRestOfTheURLByteForByte(t *testing.T) {
@@ -70,5 +78,91 @@ func TestPostgresConfig_KeepsFlightdecksSettingsOutOfTheStartupPacket(t *testing
 	}
 	if cfg.AfterConnect == nil {
 		t.Error("nothing sets jit and lock_timeout after connecting")
+	}
+}
+
+// passwordServer is a stand-in Postgres server that asks each connection
+// for its password, accepts any, and sends it on the returned channel. It
+// answers no queries.
+func passwordServer(t *testing.T) (addr string, passwords <-chan string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	received := make(chan string, 2) // the test opens two connections
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				backend := pgproto3.NewBackend(conn, conn)
+				if _, err := backend.ReceiveStartupMessage(); err != nil {
+					return
+				}
+				backend.Send(&pgproto3.AuthenticationCleartextPassword{})
+				if err := backend.Flush(); err != nil {
+					return
+				}
+				if err := backend.SetAuthType(pgproto3.AuthTypeCleartextPassword); err != nil {
+					return
+				}
+				message, err := backend.Receive()
+				if err != nil {
+					return
+				}
+				if password, ok := message.(*pgproto3.PasswordMessage); ok {
+					received <- password.Password
+				}
+				backend.Send(&pgproto3.AuthenticationOk{})
+				backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+				if err := backend.Flush(); err != nil {
+					return
+				}
+				// Hold the connection open until the client ends it.
+				_, _ = backend.Receive()
+			}()
+		}
+	}()
+	return listener.Addr().String(), received
+}
+
+// A password rotated in a passfile while the process runs is the one the
+// next connection of an open handle sends.
+func TestOpenPostgresHandle_ReadsThePassfileForEachConnection(t *testing.T) {
+	t.Setenv("PGPASSWORD", "") // it would win over the passfile
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	addr, passwords := passwordServer(t)
+	passfile := filepath.Join(t.TempDir(), "pgpass")
+
+	writePassword := func(password string) {
+		t.Helper()
+		if err := os.WriteFile(passfile, []byte("*:*:*:*:"+password+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePassword("old")
+	db, err := openPostgresHandle("postgres://fd@" + addr + "/fd?sslmode=disable&passfile=" + url.PathEscape(passfile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	for _, want := range []string{"old", "new"} {
+		writePassword(want)
+		// Held until the test ends, so the next one is a new connection.
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatalf("connect with the %s password: %v", want, err)
+		}
+		defer func() { _ = conn.Close() }()
+		if got := <-passwords; got != want {
+			t.Errorf("the connection sent password %q, want %q", got, want)
+		}
 	}
 }

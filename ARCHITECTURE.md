@@ -6758,7 +6758,10 @@ parameter it does not track (`unsupported startup parameter: jit`), so
 sent at startup they would keep Flightdeck from connecting through one
 with its default settings. A setting that Postgres refuses fails the
 connection. The other parameters of the URL, `options` included, are the
-operator's and stay in the startup packet.
+operator's and stay in the startup packet. The URL is parsed again for
+each connection, so a password or certificate rotated in a file it or
+the environment names (`passfile`, `PGPASSFILE`, `sslrootcert`) is used
+by the next connection without a restart.
 
 ### SQLite semantics
 

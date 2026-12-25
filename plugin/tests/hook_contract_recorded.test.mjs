@@ -143,6 +143,8 @@ function only(recs, hookName) {
 const promptIds = (recs, hookName) =>
   recs.filter((r) => r.input.hook_event_name === hookName).map((r) => r.input.prompt_id);
 
+const signals = (posted, name) => posted.filter((b) => b.event_type === "session_signal" && b.signal === name);
+
 let capture;
 before(async () => {
   capture = await startCaptureServer();
@@ -154,6 +156,8 @@ after(() => capture.server.close());
 async function replay(recs) {
   const sessionId = randomUUID();
   const from = capture.bodies().length;
+  // State of its own: a scenario replayed twice sends its calls twice.
+  const data = mkdtempSync(join(privateTmp, "data-"));
   for (const rec of recs) {
     if (!REGISTERED.has(rec.input.hook_event_name)) continue;
     const result = await runScript(
@@ -162,6 +166,7 @@ async function replay(recs) {
         FLIGHTDECK_SERVER: `http://127.0.0.1:${capture.port}`,
         FLIGHTDECK_TOKEN: "tok_test",
         CLAUDE_SESSION_ID: sessionId,
+        CLAUDE_PLUGIN_DATA: data,
       }),
     );
     assert.equal(result.code, 0, `${rec.input.hook_event_name}: ${result.stderr}`);
@@ -295,7 +300,7 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     ]);
   });
 
-  it("a shell command embedded in a command file fires PreSkillShellCommand and no PreToolUse", () => {
+  it("a shell command embedded in a command file fires PreSkillShellCommand and no PreToolUse", async () => {
     const recs = recording.hooks("slash command");
     const input = only(recs, "PreSkillShellCommand");
     assert.equal(input.tool_name, "Bash");
@@ -309,6 +314,17 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     );
     // It names no tool call of the transcript.
     assert.doesNotMatch(input.tool_use_id, /^toolu_/);
+    const { posted } = await checkReplay(recs);
+    assert.deepEqual(
+      signals(posted, "skill_command_requested").map((b) => b.signal_data),
+      [{
+        tool_name: "Bash",
+        command_name: "fdprobe",
+        command_source: "projectSettings",
+        invoked_by: "user",
+        command: "echo embedded",
+      }],
+    );
   });
 
   for (const scenario of ["interrupted command", "interrupted answer"]) {
@@ -327,11 +343,18 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
       assert.ok(marker, "the marker was on disk when the hook started");
       assert.ok(marker.stamped_ms <= 0);
       assert.deepEqual(timing.after, [], "nothing is written to the cut-off turn after the hook");
-      await checkReplay(recs);
+      const { posted } = await checkReplay(recs);
+      const [signal, ...others] = signals(posted, "turn_ended");
+      assert.deepEqual(others, []);
+      assert.deepEqual(signal.signal_data, { outcome: "interrupted", interrupted_by: "user", reason: "stop", via: "client" });
+      // The cut-off call goes out with the interrupt, not with a later hook.
+      const calls = posted.filter((b) => b.event_type === "post_call");
+      assert.equal(calls.length, 2);
+      assert.ok(posted.indexOf(calls[0]) < posted.indexOf(signal));
     });
   }
 
-  it("an interrupted command has no post-tool hook, only an error result in the transcript", () => {
+  it("an interrupted command has no post-tool hook, only an error result in the transcript, and is one interrupted tool_call", async () => {
     const recs = recording.hooks("interrupted command");
     const toolUseId = only(recs, "PreToolUse").tool_use_id;
     assert.ok(!recs.some((r) => /^PostToolUse/.test(r.input.hook_event_name)));
@@ -339,6 +362,16 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
       .flatMap((r) => (Array.isArray(r.message?.content) ? r.message.content : []))
       .find((b) => b.type === "tool_result" && b.tool_use_id === toolUseId);
     assert.equal(result.is_error, true);
+
+    const { posted } = await checkReplay(recs);
+    const [call, ...others] = posted.filter((b) => b.event_type === "tool_call");
+    assert.deepEqual(others, []);
+    assert.equal(call.tool_name, "Bash");
+    assert.equal(call.tool_use_id, toolUseId);
+    assert.equal(call.error.interrupted, true);
+    assert.equal(call.duration_ms, null);
+    assert.deepEqual(JSON.parse(call.tool_input), { command: "touch started && sleep 30" });
+    assert.ok(posted.indexOf(call) < posted.indexOf(signals(posted, "turn_ended")[0]));
   });
 
   it("an answer cut off while it is written has no stop_reason", () => {
@@ -370,7 +403,11 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     const input = only(recs, "DirectoryAdded");
     assert.equal(input.directory, "/home/user/project/other-repo");
     assert.equal(input.source, "register_repo_root");
-    await checkReplay(recs);
+    const { posted } = await checkReplay(recs);
+    assert.deepEqual(
+      signals(posted, "directory_added").map((b) => b.signal_data),
+      [{ source: "register_repo_root", directory: "/home/user/project/other-repo" }],
+    );
   });
 
   it("an attached image is listed on UserPromptSubmit and kept in the transcript", async () => {

@@ -1,6 +1,6 @@
 // Claude Code hooks that report a change in the session rather than a
-// call (a compaction, a model switch, a slash command, a task) become
-// session_signal events (ARCHITECTURE.md, session_signal): a signal
+// call (a compaction, a model switch, a slash command, a task, an
+// interrupted turn) become session_signal events (ARCHITECTURE.md, session_signal): a signal
 // name, a small metadata object, and the hook's text as content only
 // while prompt capture is on.
 
@@ -17,7 +17,8 @@ export const SIGNAL_CONTENT_PROVIDER = "flightdeck-signal";
 
 // Each hook's signal name, the metadata it keeps, and the hook fields
 // that are content (an object one, such as a form's schema, is sent as
-// JSON text). ``renamed`` maps a signal_data key to the hook field it
+// JSON text). ``constants`` are signal_data entries the hook itself
+// stands for. ``renamed`` maps a signal_data key to the hook field it
 // comes from. ``paths`` are metadata fields holding a path, which
 // are cut to the signal_data bound rather than dropped. ``toolInput``
 // marks a hook about a tool call: its tool's sanitised arguments join
@@ -73,6 +74,14 @@ const SIGNALS = {
     fields: ["expansion_type", "command_name", "command_source"],
     texts: ["command_args"],
   },
+  // A shell command embedded in a skill or command file. Its
+  // ``tool_use_id`` names no tool call, so it stays out.
+  PreSkillShellCommand: {
+    signal: "skill_command_requested",
+    fields: ["tool_name", "command_name", "command_source", "invoked_by"],
+    texts: [],
+    toolInput: true,
+  },
   TaskCreated: {
     signal: "task_created",
     fields: ["task_id", "teammate_name"],
@@ -87,6 +96,12 @@ const SIGNALS = {
     signal: "cwd_changed",
     fields: [],
     paths: ["old_cwd", "new_cwd"],
+    texts: [],
+  },
+  DirectoryAdded: {
+    signal: "directory_added",
+    fields: ["source"],
+    paths: ["directory"],
     texts: [],
   },
   ConfigChange: {
@@ -114,6 +129,13 @@ const SIGNALS = {
     renamed: { mcp_server: "mcp_server_name" },
     fields: ["mode", "elicitation_id", "action"],
     texts: ["content"],
+  },
+  Interrupt: {
+    signal: "turn_ended",
+    constants: { outcome: "interrupted" },
+    renamed: { interrupted_by: "source" },
+    fields: ["reason", "via"],
+    texts: [],
   },
 };
 
@@ -167,7 +189,7 @@ function cutMarkedValue(value) {
  */
 export function buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts, captureToolInputs = false }) {
   const spec = SIGNALS[hookName];
-  const signalData = {};
+  const signalData = { ...spec.constants };
   for (const [key, field] of Object.entries(spec.renamed ?? {})) {
     const value = signalValue(hookEvent[field]);
     if (value !== undefined) signalData[key] = value;

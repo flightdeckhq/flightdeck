@@ -204,6 +204,16 @@ All notable changes to Flightdeck are documented here.
   interactions mode, `use_interactions_api`), on `LiteLlm` and on ADK's
   Anthropic models. Call `patch()` before building runners and before
   the first `LiteLlm` call.
+- **Claude Code sessions show interrupted turns and who stopped them,
+  shell commands run by skills, and directories added.** An interrupt is
+  a `turn_ended` signal with `outcome=interrupted`; the cut-off call is
+  sent with it instead of at the next hook, and a tool call that was
+  stopped while it ran, which was not recorded before, is a failed tool
+  call marked interrupted. A shell command embedded in a skill or command
+  file is a `skill_command_requested` signal, its text only while tool
+  inputs are captured, and a directory that joins the ones Claude may work
+  in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
+  or later, skill commands 2.1.332.
 
 ### Changed
 

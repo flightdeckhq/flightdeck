@@ -22,6 +22,17 @@ export const SYNTHETIC_MODEL = "<synthetic>";
 // turn; it is not a prompt anyone gave.
 export const INTERRUPT_MARKER_RE = /^\[Request interrupted/;
 
+/** Whether the content of a user record is that marker. */
+function isInterruptMarker(content) {
+  const text = Array.isArray(content) ? content[0]?.text : content;
+  return typeof text === "string" && INTERRUPT_MARKER_RE.test(text);
+}
+
+// How Claude Code marks the result it wrote for a tool call it stopped
+// while the tool ran. One it stopped before that, still waiting for
+// permission or for another call, has another mark or none.
+const STOPPED_DURING_RUN = "stopped_during_run";
+
 /**
  * Returns ``true`` when ``model`` is a usable LLM identifier — i.e.,
  * non-empty AND not Claude Code's synthetic-turn sentinel. Callers
@@ -48,6 +59,9 @@ export function isRealModel(model) {
  * entry in the returned array per LLM call, not per user prompt. That
  * matches the Python sensor's one-post_call-per-LLM-call semantics.
  *
+ * ``interrupted`` is true for a turn the interrupt marker follows, with no
+ * prompt between the two: Claude Code never writes such a turn again.
+ *
  * Returns [] when the transcript is missing or has no assistant records.
  */
 export function readTurns(transcriptPath) {
@@ -66,6 +80,8 @@ export function readTurns(transcriptPath) {
   // preceding user-role record, which is the tool_result reply when
   // the assistant is continuing a tool-use loop.
   let lastUser = null;
+  // The turn the last prompt led to, null until it has one.
+  let current = null;
   let lastClaudeVersion = null;
   const groups = new Map();
   const groupOrder = [];
@@ -91,6 +107,11 @@ export function readTurns(transcriptPath) {
             ? content
             : null;
       if (userContent !== null) {
+        if (isInterruptMarker(userContent)) {
+          if (current) current.interrupted = true;
+        } else if (rec.isMeta !== true && !(Array.isArray(userContent) && userContent.some((b) => b?.type === "tool_result"))) {
+          current = null;
+        }
         lastUser = {
           content: userContent,
           timestamp: rec.timestamp,
@@ -128,6 +149,7 @@ export function readTurns(transcriptPath) {
       } else if (!isRealModel(group.model) && isRealModel(recModel)) {
         group.model = recModel;
       }
+      current = group;
       if (recModel !== SYNTHETIC_MODEL) group.synthetic = false;
       if (rec.isApiErrorMessage === true) {
         group.apiError = true;
@@ -170,6 +192,7 @@ export function readTurns(transcriptPath) {
       requestId: group.requestId || null,
       effort: group.effort || null,
       synthetic: group.synthetic,
+      interrupted: group.interrupted === true,
       apiError: group.apiError,
       apiErrorKind: group.apiErrorKind ?? null,
       apiErrorStatus: group.apiErrorStatus ?? null,
@@ -186,8 +209,9 @@ export function readTurns(transcriptPath) {
  * The tool uses a transcript records, keyed by tool_use_id: the tool's
  * name and input from the assistant's ``tool_use`` block, and its result
  * from the ``tool_result`` block of the user record that answered it
- * (the content Claude Code gave the model, whether it was an error, and
- * the record's time), null while the transcript holds no result.
+ * (the content Claude Code gave the model, whether it was an error,
+ * whether Claude Code stopped the tool while it ran, and the record's
+ * prompt id and time), null while the transcript holds no result.
  * Returns an empty map when the transcript is missing.
  */
 export function readToolUses(transcriptPath) {
@@ -226,6 +250,8 @@ export function readToolUses(transcriptPath) {
           result: {
             content: block.content ?? null,
             isError: block.is_error === true,
+            stoppedDuringRun: rec.toolCallEnded === STOPPED_DURING_RUN,
+            promptId: typeof rec.promptId === "string" ? rec.promptId : null,
             timestamp: typeof rec.timestamp === "string" ? rec.timestamp : null,
           },
         });

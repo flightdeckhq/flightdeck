@@ -9004,7 +9004,9 @@ as the row list.
 grouped by run and by the values of the event-level dimensions; the
 run-level dimensions (the agent, the framework, the runtime-context
 keys) join the runs of that result to `sessions` once. Each dimension
-then returns its 50 highest counts.
+then returns its 50 highest counts. Over 30 days of 1,000,000 events the
+facets take about 0.8 s on SQLite and 0.2 s on Postgres, over 7 days
+about 0.1 s on both (the scale check, see Analytics endpoint).
 
 ### Server timeouts
 

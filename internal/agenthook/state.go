@@ -109,10 +109,14 @@ func (s state) lock(ctx context.Context, name string) (*datadir.Lock, error) {
 
 // read decodes a file of the folder into v and reports whether it was
 // there. One that is no JSON counts as missing: the hooks go on without
-// what it held.
-func (s state) read(name string, v any) bool {
+// what it held. The error is a file that could not be read, on Windows
+// because a virus scanner has it open, and may be read a moment later.
+func (s state) read(name string, v any) (found bool, err error) {
 	data, err := os.ReadFile(filepath.Join(s.dir, name))
-	return err == nil && json.Unmarshal(data, v) == nil
+	if err != nil {
+		return false, gone(err)
+	}
+	return json.Unmarshal(data, v) == nil, nil
 }
 
 // write replaces a file of the folder through a temporary one, so a reader
@@ -150,14 +154,16 @@ func (s state) write(name string, v any) error {
 
 // update changes one file of the folder under the lock. v starts as the
 // file's content, or as it is when there is none. Nothing is written when
-// change returns false.
+// change returns false, or over a file that could not be read.
 func (s state) update(ctx context.Context, name string, v any, change func() bool) error {
 	l, err := s.lock(ctx, stateLock)
 	if err != nil {
 		return err
 	}
 	defer l.Release()
-	s.read(name, v)
+	if _, err := s.read(name, v); err != nil {
+		return err
+	}
 	if !change() {
 		return nil
 	}
@@ -166,7 +172,7 @@ func (s state) update(ctx context.Context, name string, v any, change func() boo
 
 func (s state) shared() shared {
 	var v shared
-	s.read(sharedFile, &v)
+	_, _ = s.read(sharedFile, &v)
 	return v
 }
 
@@ -174,7 +180,7 @@ func (s state) shared() shared {
 // id into v, and reports whether anything was kept.
 func (r *Run) Load(id string, v any) bool {
 	var f session
-	r.state.read(sessionPath(sessionKey(id)), &f)
+	_, _ = r.state.read(sessionPath(sessionKey(id)), &f)
 	return len(f.Agent) > 0 && json.Unmarshal(f.Agent, v) == nil
 }
 
@@ -185,7 +191,9 @@ func (r *Run) Load(id string, v any) bool {
 func (r *Run) Update(ctx context.Context, id string, v any, change func()) error {
 	var f session
 	var failed error
-	err := r.state.update(ctx, sessionPath(sessionKey(id)), &f, func() bool {
+	key := sessionKey(id)
+	r.meet(key)
+	err := r.state.update(ctx, sessionPath(key), &f, func() bool {
 		if len(f.Agent) > 0 {
 			if failed = json.Unmarshal(f.Agent, v); failed != nil {
 				return false

@@ -251,7 +251,7 @@ func wordy(unique string) Event {
 	return Event{
 		Type: "tool_call", Session: "s", Unique: unique,
 		Fields: map[string]any{
-			"tool_name": "Bash", "tool_input": planted, "tool_result": planted, "arguments": planted, "rendered": planted,
+			"tool_name": "Bash", "tool_input": planted, "tool_output": planted, "tool_result": planted, "arguments": planted, "rendered": planted,
 			"incoming_message": map[string]any{"body": planted}, "outgoing_message": map[string]any{"body": planted},
 			"error": map[string]any{"error_type": "other", "message": planted},
 		},
@@ -264,8 +264,8 @@ func TestContentIsSentOnlyWhileItIsOn(t *testing.T) {
 	h := newHookTest(t, s.URL)
 	h.post(wordy("1"))
 	q := s.one(t)
-	if n := strings.Count(q.raw, planted); n != 8 || q.body["has_content"] != true || q.body["flavor"] != "codex" {
-		t.Errorf("content on: %d of 8 in %s", n, q.raw)
+	if n := strings.Count(q.raw, planted); n != 9 || q.body["has_content"] != true || q.body["flavor"] != "codex" {
+		t.Errorf("content on: %d of 9 in %s", n, q.raw)
 	}
 	off := func(why string) {
 		t.Helper()
@@ -284,6 +284,98 @@ func TestContentIsSentOnlyWhileItIsOn(t *testing.T) {
 	h.file.CapturePrompts = false
 	h.save()
 	off("the saved choice")
+}
+
+// Tool inputs have a switch of their own, and the error text of a tool can
+// quote its input.
+func TestToolInputsAreSentOnlyWhileTheyAreOn(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	const input = "PLANTED-INPUT"
+	fields := func() map[string]any {
+		return map[string]any{
+			"tool_input": input, "arguments": map[string]any{"q": input}, "tool_result": planted,
+			"error": map[string]any{"error_type": "other", "message": input},
+		}
+	}
+	check := func(why string, inputs int) {
+		t.Helper()
+		for _, eventType := range []string{"tool_call", "mcp_tool_call"} {
+			for where, e := range map[string]Event{"Fields": {Fields: fields()}, "Text": {Text: fields()}} {
+				e.Type, e.Session, e.Unique = eventType, "s", "1"
+				h.post(e)
+				q := s.one(t)
+				if n := strings.Count(q.raw, input); n != inputs || q.body["tool_result"] != planted || q.body["capture_prompts"] != true {
+					t.Errorf("%s, %s in %s: %d inputs, want %d: %s", why, eventType, where, n, inputs, q.raw)
+				}
+				if where == "Fields" && !strings.Contains(q.raw, `"error_type":"other"`) {
+					t.Errorf("%s: the error lost its type: %s", why, q.raw)
+				}
+			}
+		}
+	}
+	check("on", 3)
+	t.Setenv(agentfiles.CaptureToolInputsVar, "false")
+	check("the variable", 0)
+	t.Setenv(agentfiles.CaptureToolInputsVar, "")
+	h.file.CaptureToolInputs = false
+	h.save()
+	check("the saved choice", 0)
+	h.post(Event{Type: "llm_error", Session: "s", Unique: "1", Fields: map[string]any{"error": map[string]any{"error_message": planted}}})
+	if q := s.one(t); !strings.Contains(q.raw, planted) {
+		t.Errorf("a provider's error text is no tool input: %s", q.raw)
+	}
+}
+
+// An error's text is held back under each of its names and in whatever Go
+// type the handler gives it, from the server and from the disk.
+func TestAnErrorsTextIsContent(t *testing.T) {
+	type typed struct {
+		Type    string `json:"error_type"`
+		Message string `json:"error_message"`
+	}
+	for name, failure := range map[string]any{
+		"error_message":  map[string]any{"error_type": "timeout", "error_message": planted},
+		"message":        map[string]any{"error_type": "timeout", "message": planted},
+		"data":           map[string]any{"error_type": "timeout", "data": map[string]any{"detail": planted}},
+		"another case":   map[string]any{"error_type": "timeout", "Message": planted},
+		"a string map":   map[string]string{"error_type": "timeout", "message": planted},
+		"a struct":       typed{"timeout", planted},
+		"a raw message":  json.RawMessage(`{"error_type":"timeout","message":"` + planted + `"}`),
+		"text by itself": planted,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t)
+			h := newHookTest(t, s.URL)
+			e := Event{Type: "llm_error", Session: "s", Unique: "1", Fields: map[string]any{"error": failure}}
+			h.post(e)
+			if q := s.one(t); !strings.Contains(q.raw, planted) {
+				t.Errorf("content on: %s", q.raw)
+			}
+			s.answers(status(503, ""))
+			h.post(e) // kept without its text though content is on
+			h.file.CapturePrompts = false
+			h.save()
+			h.post(e)
+			kept := h.onDisk()
+			if len(h.names(owedDir)) != 2 || strings.Contains(kept, planted) {
+				t.Errorf("on disk:\n%s", kept)
+			}
+			s.got()
+			s.answers(nil)
+			h.post(e)
+			q := s.got()
+			if len(q) != 3 {
+				t.Fatalf("%d requests, want 3", len(q))
+			}
+			for _, r := range q {
+				rest := fmt.Sprint(r.body["error"])
+				if strings.Contains(r.raw, planted) || rest != "map[error_type:timeout]" && name != "text by itself" {
+					t.Errorf("content off: %s", r.raw)
+				}
+			}
+		})
+	}
 }
 
 func TestABodyOverTheLimitGoesWithoutContent(t *testing.T) {
@@ -423,6 +515,26 @@ func TestThePause(t *testing.T) {
 		}
 		return nil
 	})
+	stores := func(why string, want int, e Event) {
+		t.Helper()
+		h.hook(func(ctx context.Context, r *Run) []byte {
+			n := 1
+			if err := r.Update(ctx, e.Session, &n, func() {}); err != nil {
+				t.Error(err)
+			}
+			if _, err := r.Post(ctx, e); err != nil {
+				t.Error(err)
+			}
+			return nil
+		})
+		if got := len(s.got()); got != want {
+			t.Errorf("%s: %d requests, want %d", why, got, want)
+		}
+	}
+	start := Event{Type: sessionStart, Session: "d", Unique: "1"}
+	stores("a new session whose hook stores its state first", 1, start)
+	stores("its second hook", 0, start)
+	stores("a sub-agent whose hook does so", 0, Event{Type: sessionStart, Session: "e", Parent: "d", Unique: "1"})
 	tries("the same session still", 0, tool("a", "4"))
 	h.setPause(time.Now().Add(time.Hour))
 	tries("after the clock was set back", 1, tool("a", "5"))

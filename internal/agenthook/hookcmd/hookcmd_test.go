@@ -33,7 +33,9 @@ const (
 
 const (
 	refusal = `{"hookSpecificOutput":{"permissionDecision":"deny"}}`
-	payload = `{"hook_event_name":"PreToolUse","note":"it's 100% \"fine\""}`
+	// payload has what a shell could change: quotes, a percent sign and
+	// characters outside ASCII, which PowerShell must pass on as UTF-8.
+	payload = `{"hook_event_name":"PreToolUse","note":"it's 100% \"fine\", señor 日本 🙂"}`
 
 	// hangLimit is the runner's limit for the handler that never returns.
 	hangLimit = 400 * time.Millisecond

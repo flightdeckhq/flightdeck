@@ -4615,10 +4615,13 @@ older one does, crashes and hangs.
 **Requests.** Events go to `<server>/ingest/v1/events` with the saved
 token (the development token when none is saved), by the address rule all
 clients share. A connection may take 1 second and a request 1.5 in all.
-Redirects are not followed, so an event reaches the saved server or none;
-the system's proxy settings apply. After a request that got no answer, no
-hook of that agent sends anything for 30 seconds, except the first hook of
-a new session. The pause stops requests, never a decision already stored.
+Redirects are not followed, so an event reaches the saved server or none.
+A proxy is used when `HTTP_PROXY` or `HTTPS_PROXY` in the agent's
+environment names one and `NO_PROXY` does not exempt the server; the proxy
+settings of Windows and macOS are not read. After a request that got no
+answer, no hook of that agent sends anything for 30 seconds, except the
+first hook of a new session, whether that hook stores its state or sends
+its event first. The pause stops requests, never a decision already stored.
 
 The runner writes the fields every event has, so no handler can report
 under another name: the ids (see Identity model), `<user>@<host>` with
@@ -4629,8 +4632,13 @@ out where the contract gives none (the `session_start` of a root session,
 `session_end` and `directive_result`) and where the value does not have
 the contract's form. It is also the one place that decides about content:
 a handler gives what a person, a model or a tool wrote apart from the
-event's other fields, and it is sent only while content is on. A body over
-768 KiB is sent without it.
+event's other fields, and it is sent only while content is on. In an
+event's `error`, `message`, `error_message` and `data` count as such text.
+`tool_input`, `arguments` and the error text of a tool or MCP event, which
+can quote the input, also need tool inputs on. The runner does not look
+inside other fields: a handler that puts a tool's input into `content` or
+`signal_data` checks the switch for tool inputs itself. A body over 768 KiB
+is sent without any of this text.
 
 **Events that could not be sent** are kept, without their content, at most
 200 per agent and 47 hours (ingestion refuses an event older than 48), and

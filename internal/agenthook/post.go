@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,8 +69,15 @@ var turnID = regexp.MustCompile(`^[!-~]{1,128}$`)
 // tool wrote. One of them in Event.Fields is treated as if it were in
 // Event.Text.
 var textFields = []string{
-	"content", "has_content", "tool_input", "tool_result", "arguments", "rendered", "incoming_message", "outgoing_message",
+	"content", "has_content", "tool_input", "tool_output", "tool_result", "arguments", "rendered", "incoming_message", "outgoing_message",
 }
+
+// toolInputs are the text fields that hold what a tool was called with.
+var toolInputs = []string{"tool_input", "arguments"}
+
+// errorText are the fields of an event's error with text of a provider, a
+// tool or an MCP server.
+var errorText = []string{"message", "error_message", "data"}
 
 // Event is one event to report.
 type Event struct {
@@ -87,11 +96,19 @@ type Event struct {
 	Turn string
 	// At is when it happened, now when zero.
 	At time.Time
-	// Fields holds the event's other fields.
+	// Fields holds the event's other fields. The message, error_message and
+	// data of an "error" count as text even when they are a fixed phrase:
+	// without content, its error_type says what failed.
 	Fields map[string]any
 	// Text holds the fields with what a person, a model or a tool wrote:
 	// "content", or an "error" with its message. They are laid over Fields
 	// while content is on, and never written to disk.
+	//
+	// While tool inputs are off, "tool_input", "arguments" and the error
+	// text of a tool event are left out too. The runner does not look
+	// inside other fields: a handler that puts a tool's input into
+	// "content" or "signal_data" does so only when
+	// Run.File.CaptureToolInputs is true.
 	Text map[string]any
 }
 
@@ -104,6 +121,28 @@ func (e Event) key() string {
 		return sessionKey(e.Session + "/" + e.SubAgent)
 	}
 	return sessionKey(e.Session)
+}
+
+// ofTool reports whether the event is of a tool or an MCP server, whose
+// error text can quote the input: a failed edit names the text it looked
+// for.
+func (e Event) ofTool() bool { return e.Type == "tool_call" || strings.HasPrefix(e.Type, "mcp_") }
+
+// withoutText is an event's error without its text, nil when it is no
+// object and so may be nothing but text.
+func withoutText(failure any) (map[string]json.RawMessage, error) {
+	data, err := json.Marshal(failure)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return nil, nil
+	}
+	maps.DeleteFunc(fields, func(name string, _ json.RawMessage) bool {
+		return slices.ContainsFunc(errorText, func(s string) bool { return strings.EqualFold(s, name) })
+	})
+	return fields, nil
 }
 
 // payload is the event as ingestion takes it, without and with what Text
@@ -128,15 +167,28 @@ func (r *Run) payload(e Event) (bare, full map[string]any, err error) {
 			delete(bare, name)
 		}
 	}
-	if failure, ok := bare["error"].(map[string]any); ok && failure["message"] != nil {
+	if failure, ok := bare["error"]; ok {
 		text["error"] = failure
-		failure = maps.Clone(failure)
-		delete(failure, "message")
-		bare["error"] = failure
+		delete(bare, "error")
+		rest, err := withoutText(failure)
+		if err != nil {
+			return nil, nil, err
+		}
+		if rest != nil {
+			bare["error"] = rest
+		}
 	}
 	maps.Copy(text, e.Text)
 
 	f, id := r.File, r.agent.ID
+	if !f.CaptureToolInputs {
+		for _, name := range toolInputs {
+			delete(text, name)
+		}
+		if e.ofTool() {
+			delete(text, "error")
+		}
+	}
 	clientType := strings.ReplaceAll(id, "-", "_")
 	name := f.User + "@" + f.Hostname
 	own := map[string]any{
@@ -193,6 +245,9 @@ func (r *Run) payload(e Event) (bare, full map[string]any, err error) {
 // Post reports one event, after the ones kept from before. sent is true
 // when the server took it. An event that could not be sent is kept, without
 // its Text, for a later hook. The error is an event no server would take.
+//
+// The kept events can take all the time ctx has. A handler whose answer
+// somebody waits for gives Post a ctx that ends sooner.
 func (r *Run) Post(ctx context.Context, e Event) (sent bool, err error) {
 	if e.At.IsZero() {
 		e.At = time.Now()
@@ -211,7 +266,14 @@ func (r *Run) Post(ctx context.Context, e Event) (sent bool, err error) {
 	}
 	key := e.key()
 	if e.root() {
-		r.meet(ctx, key)
+		r.meet(key)
+		if r.met[key] {
+			r.fresh = true
+			delete(r.met, key)
+			// The file is what the session's next hook finds.
+			var f session
+			_ = r.state.update(ctx, sessionPath(key), &f, func() bool { return true })
+		}
 	}
 	kept := owed{Server: r.base, Session: key, Type: e.Type, At: e.At, Event: stored}
 	if !r.sendOwed(ctx) {
@@ -237,7 +299,7 @@ func (r *Run) Heartbeat(ctx context.Context, id, subAgent string) bool {
 		name = identity.SubAgentName(r.agent.ID, id, subAgent)
 	}
 	var f session
-	r.state.read(sessionPath(e.key()), &f)
+	_, _ = r.state.read(sessionPath(e.key()), &f)
 	if !f.Started || !r.maySend(ctx) {
 		return false
 	}
@@ -253,20 +315,19 @@ func (r *Run) Heartbeat(ctx context.Context, id, subAgent string) bool {
 // never did.
 func (r *Run) LastContact(id, subAgent string) time.Time {
 	var f session
-	r.state.read(sessionPath(Event{Session: id, SubAgent: subAgent}.key()), &f)
+	_, _ = r.state.read(sessionPath(Event{Session: id, SubAgent: subAgent}.key()), &f)
 	return f.Contact
 }
 
-// meet marks the first hook of a new session: the one that finds no file
-// of it.
-func (r *Run) meet(ctx context.Context, key string) {
-	name := sessionPath(key)
-	if _, err := os.Stat(filepath.Join(r.state.dir, name)); err == nil {
-		return
+// meet notes a session that has no file yet: this is its first hook. Every
+// call that can create the file comes here before it does.
+func (r *Run) meet(key string) {
+	if _, err := os.Stat(filepath.Join(r.state.dir, sessionPath(key))); errors.Is(err, fs.ErrNotExist) {
+		if r.met == nil {
+			r.met = map[string]bool{}
+		}
+		r.met[key] = true
 	}
-	var f session
-	r.fresh = true
-	_ = r.state.update(ctx, name, &f, func() bool { return true })
 }
 
 func (r *Run) answered(ctx context.Context, key, eventType string) {

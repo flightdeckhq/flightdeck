@@ -340,6 +340,43 @@ func TestHooksThatRunTogetherShareOneFile(t *testing.T) {
 	})
 }
 
+// A file that cannot be read for a moment is neither replaced by an empty
+// one nor deleted.
+func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
+	h := newHookTest(t, "http://127.0.0.1:9")
+	h.hook(func(ctx context.Context, r *Run) []byte {
+		n := 1
+		if err := r.Update(ctx, "s", &n, func() {}); err != nil {
+			t.Error(err)
+		}
+		return nil
+	})
+	path := h.path(sessionPath(sessionKey("s")))
+	// A folder in its place fails to be read on every system.
+	if err := os.Rename(path, path+".away"); err != nil {
+		t.Fatal(err)
+	}
+	owedFile := h.path(owedDir, "1.json")
+	for _, dir := range []string{path, owedFile} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.hook(func(ctx context.Context, r *Run) []byte {
+		n := 7
+		if err := r.Update(ctx, "s", &n, func() { t.Error("changed what could not be read") }); err == nil {
+			t.Error("want an error")
+		}
+		if r.sendOne(ctx, "1.json") {
+			t.Error("a kept event that could not be read counts as done")
+		}
+		return nil
+	})
+	if _, err := os.Stat(owedFile); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestStateIsPrivate(t *testing.T) {
 	h := newHookTest(t, "http://127.0.0.1:9")
 	h.hook(func(ctx context.Context, r *Run) []byte {

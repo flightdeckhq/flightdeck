@@ -91,7 +91,11 @@ func (r *Run) sendOwed(ctx context.Context) bool {
 // no longer be sent. False ends the sending for now.
 func (r *Run) sendOne(ctx context.Context, name string) bool {
 	var o owed
-	if r.state.read(filepath.Join(owedDir, name), &o) && o.Server == r.base && time.Since(o.At) < owedFor {
+	found, err := r.state.read(filepath.Join(owedDir, name), &o)
+	if err != nil {
+		return false
+	}
+	if found && o.Server == r.base && time.Since(o.At) < owedFor {
 		if !r.maySend(ctx) {
 			return false
 		}

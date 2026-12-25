@@ -96,6 +96,8 @@ type Run struct {
 	base    string // the server's base URL
 	state   state
 	client  client
+	// met holds the keys of the sessions this is the first hook of.
+	met map[string]bool
 	// fresh is true in the first hook of a new session, which tries to send
 	// during a pause; down is true once a request of this run got no answer.
 	fresh, down bool

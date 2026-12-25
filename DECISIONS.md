@@ -1548,3 +1548,22 @@ with capture off were already dropped everywhere but here); withholding
 the fields in the plugin alone (installed versions, and other clients,
 would still send them); a list of input keys to remove (a key a newer
 client adds would be stored until the list caught up).
+
+## D-M02A -- Retention removes captured content by event age and sessions by whole tree, on by default
+
+**Date:** 2026-12-25
+**Decision:** captured content goes 30 days after its event, inline copies
+in the payload included, with a marker on the event; a session goes 365
+days after the last sign of life in its sub-agent tree. Both windows can
+be set, 0 keeps everything, and a database that already holds events loses
+nothing for seven days, by a date the migration stores.
+`events.holds_content`, set by the worker, says which rows to look at.
+**Why:** content is most of the bytes and the sensitive part; metadata
+keeps a year of cost analytics.
+**Rejected alternative:** content per finished session (an agent that runs
+for months would keep its content for ever); keeping everything by
+default, or a size cap (deletes unpredictably); deleting single events of
+a kept session (its totals would no longer add up); an index condition
+that lists the JSON fields (each new field needs a migration, and rows of
+runs with capture off never leave the index); a few minutes of notice
+after each start (nobody reads a service's log).

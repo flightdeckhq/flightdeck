@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock
@@ -168,7 +169,14 @@ def test_a_query_run_is_its_own_claude_agent_sdk_session(
     assert caller_options.env == {"KEEP": "1"}, "the caller's options are not mutated"
     assert seen["options"].env == {"KEEP": "1", "FLIGHTDECK_SDK_OBSERVED": "1"}
     kinds = [e["event_type"] for e in queue.events]
-    assert kinds == ["session_start", "post_call", "tool_call", "post_call", "session_end"]
+    assert kinds == [
+        "session_start",
+        "post_call",
+        "tool_call",
+        "post_call",
+        "session_signal",
+        "session_end",
+    ]
     agent_id = str(
         derive_agent_id(
             agent_type="production",
@@ -479,9 +487,10 @@ def test_a_query_with_several_results_ends_once_after_the_last(
     ]
     _run_query(sdk)
     kinds = [e["event_type"] for e in queue.events]
-    assert kinds == ["session_start", "post_call", "post_call", "session_end"]
+    turn = ["post_call", "session_signal"]
+    assert kinds == ["session_start", *turn, *turn, "session_end"]
     assert queue.events[-1]["state"] == "error", "the session ends in the last result's state"
-    assert queue.events[2]["tokens_used_session"] == 30
+    assert queue.events[3]["tokens_used_session"] == 30
 
 
 def test_interleaved_sub_agent_messages_are_each_counted_once(
@@ -681,7 +690,13 @@ def test_a_tool_result_mid_message_does_not_cut_the_message(
     ]
     _run_query(sdk)
     kinds = [e["event_type"] for e in queue.events]
-    assert kinds == ["session_start", "post_call", "tool_call", "tool_call", "session_end"]
+    assert [k for k in kinds if k != "session_signal"] == [
+        "session_start",
+        "post_call",
+        "tool_call",
+        "tool_call",
+        "session_end",
+    ]
     call = queue.events[1]
     assert call["tokens_output"] == 45, "the message's final usage"
     assert [b["id"] for b in call["content"]["response"]["content"]] == ["t1", "t2"]
@@ -1186,7 +1201,16 @@ def _tools(queue: _Queue) -> list[dict[str, Any]]:
 
 
 def _signals(queue: _Queue) -> list[dict[str, Any]]:
-    return [e for e in queue.events if e["event_type"] == "session_signal"]
+    """The signals sent within turns."""
+    return [
+        e
+        for e in queue.events
+        if e["event_type"] == "session_signal" and e["signal"] != "turn_ended"
+    ]
+
+
+def _turns(queue: _Queue) -> list[dict[str, Any]]:
+    return [e for e in queue.events if e.get("signal") == "turn_ended"]
 
 
 @pytest.fixture()
@@ -1222,6 +1246,7 @@ def test_a_tool_that_worked_has_its_output_id_and_time(play: Any) -> None:
         "post_call",
         "tool_call",
         "post_call",
+        "session_signal",
         "session_end",
     ]
     (tool,) = _tools(queue)
@@ -1341,7 +1366,9 @@ def test_an_error_nothing_explains_waits_for_the_result_and_is_a_failure(
     )
     kinds = [e["event_type"] for e in queue.events]
     calls = ["post_call"] * (1 if interrupted else 2)
-    assert kinds == ["session_start", *calls, "tool_call", "session_end"], "held until the result"
+    assert kinds == ["session_start", *calls, "tool_call", "session_signal", "session_end"], (
+        "held until the result"
+    )
     (tool,) = _tools(queue)
     assert tool["error"]["error_class"] == error_class
     assert tool["error"]["message"] == "bad"
@@ -1374,6 +1401,7 @@ def test_a_tool_without_a_result_is_sent_when_the_run_ends(play: Any) -> None:
     assert [e["event_type"] for e in queue.events] == [
         "session_start",
         "post_call",
+        "session_signal",
         "tool_call",
         "session_end",
     ]
@@ -1488,12 +1516,14 @@ def test_a_sub_agents_tools_and_a_block_after_the_result_are_each_one_event(play
 
 
 class _Clock:
-    """The wall clock the interceptor reads, moved by the test."""
+    """The two clocks the interceptor reads, moved by the test."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.start = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
         self.seconds = 0
         monkeypatch.setattr(sdk_mod, "_now", lambda: self.start + timedelta(seconds=self.seconds))
+        # A monotonic clock starts anywhere.
+        monkeypatch.setattr(sdk_mod, "_ticks", lambda: 5000.0 + self.seconds)
 
     def at(self, seconds: int) -> Any:
         async def step(options: Any) -> None:
@@ -1526,7 +1556,8 @@ def test_a_call_is_dated_when_it_ended_and_a_tool_when_its_result_came(
         ("post_call", 10),
         ("tool_call", 70),
         ("post_call", 75),
-        ("session_end", 80),
+        ("session_signal", 80),
+        ("session_end", 80.001),
     ]
 
 
@@ -1548,8 +1579,34 @@ def test_a_tool_that_ran_mid_message_is_dated_after_its_call(
     call = next(e for e in queue.events if e["event_type"] == "post_call")
     first, second = _tools(queue)
     assert clock.of(call) == 3, "the message's last block"
-    assert 3 < clock.of(first) < 3.001
+    assert clock.of(first) == 3.001
     assert clock.of(second) == 9
+
+
+def test_what_happens_at_once_is_dated_in_the_order_it_was_sent(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database that keeps milliseconds has to list it in that order."""
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    note = _assistant(sdk, "note", "API Error", model="<synthetic>")
+    note.error = "server_error"
+    queue = run(
+        _says(sdk, "m1"),
+        note,
+        _turn_result(sdk, is_error=True, model_usage={MAIN: _totals(99, 99)}),
+    )
+    kinds = [e["event_type"] for e in queue.events]
+    assert kinds == [
+        "session_start",
+        "post_call",
+        "post_call",
+        "llm_error",
+        "session_signal",
+        "session_end",
+    ]
+    # The first call is dated when it ended, which is when the run started.
+    assert [clock.of(e) for e in queue.events] == [0, 0, 0.001, 0.002, 0.003, 0.004]
 
 
 def test_a_tools_state_goes_when_its_event_is_sent(
@@ -1812,6 +1869,7 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
         "post_call",
         "tool_call",
         "post_call",
+        "session_signal",
         "session_end",
     ]
     first = queue.events[1]["content"]["response"]["content"]
@@ -1901,6 +1959,7 @@ def test_a_runs_events_add_up_to_the_results_totals(
     assert (rest["tokens_input"], rest["tokens_output"], rest["tokens_total"]) == (815, 54, 869)
     assert rest["tokens_cache_creation"] == rest["tokens_cache_creation_1h"] == 800
     assert (rest["has_content"], rest["content"], rest["latency_ms"]) == (False, None, None)
+    assert _turns(queue)[0]["model"] == MAIN, "the session's model again after the helper's call"
     assert "stop_reason" not in rest
     assert clock.of(rest) == 9, "dated at the result"
     assert rest["billing_mode"] == first["billing_mode"]
@@ -2142,3 +2201,420 @@ def test_a_degrade_names_the_main_loops_model(play: Any) -> None:
     )
     (event,) = [e for e in queue.events if e["event_type"] == "policy_degrade"]
     assert event["from_model"] == MAIN
+
+
+# -- latency ---------------------------------------------------------------
+
+
+def _prompts(options: Any) -> Any:
+    """The CLI calling the UserPromptSubmit callback."""
+    return _hook(options, "UserPromptSubmit")({"prompt": "hi"}, None, None)
+
+
+def _latencies(queue: _Queue) -> dict[str, int | None]:
+    return {
+        c["content"]["response"]["id"]: c["latency_ms"] for c in _model_calls(queue) if c["content"]
+    }
+
+
+def test_a_calls_latency_runs_from_what_it_waited_for(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    init = _messages(sdk)[0]
+    two = _ask(sdk, "t1", message_id="m1")
+    two.content.append(sdk.ToolUseBlock(id="t2", name="Bash", input={}))
+    queue = run(
+        # The first turn, whose prompt callback the init message follows.
+        clock.at(1),
+        _prompts,
+        clock.at(2),
+        init,
+        clock.at(5),
+        two,
+        # Two tools at once: the slower one's callback is what counts, and
+        # not when the results were read.
+        clock.at(20),
+        _calls_hook("PostToolUse", "t2"),
+        clock.at(12),
+        _calls_hook("PostToolUse", "t1"),
+        clock.at(25),
+        _answer(sdk, "t2"),
+        _answer(sdk, "t1"),
+        clock.at(27),
+        _says(sdk, "m2"),
+        # Nothing says what this call waited for.
+        clock.at(30),
+        _says(sdk, "m3"),
+        clock.at(40),
+        _turn_result(sdk),
+        # A turn without the callback starts at its init message.
+        clock.at(100),
+        init,
+        clock.at(103),
+        _says(sdk, "m4"),
+        # And one with neither is not timed from the turn before.
+        sdk.SystemMessage(subtype="compact_boundary", data={}),
+        _turn_result(sdk),
+        clock.at(200),
+        _says(sdk, "m5"),
+        _turn_result(sdk),
+    )
+    assert _latencies(queue) == {"m1": 4000, "m2": 7000, "m3": None, "m4": 3000, "m5": None}
+
+
+def test_a_prompt_that_comes_while_the_turn_before_is_read_times_its_own_turn(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    queue = run(
+        clock.at(3),
+        _says(sdk, "m1"),
+        clock.at(4),
+        _prompts,
+        clock.at(6),
+        _says(sdk, "m2"),
+        _turn_result(sdk),
+        _messages(sdk)[0],
+        clock.at(9),
+        _says(sdk, "m3"),
+        _turn_result(sdk),
+    )
+    assert _latencies(queue) == {"m1": 3000, "m2": None, "m3": 5000}
+
+
+def test_a_tool_without_a_callback_ends_when_its_result_arrives(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    queue = run(
+        _ask(sdk, "t1"),
+        clock.at(10),
+        _answer(sdk, "t1", "refused", is_error=True),
+        clock.at(12),
+        _says(sdk, "m2"),
+        _turn_result(sdk),
+    )
+    assert _latencies(queue)["m2"] == 2000
+
+
+def test_a_tool_done_before_its_message_leaves_the_next_call_to_wait_for_the_message(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    queue = run(
+        _ask(sdk, "t1", message_id="m1"),
+        clock.at(4),
+        _calls_hook("PostToolUse", "t1"),
+        _answer(sdk, "t1"),
+        clock.at(9),
+        _says(sdk, "m1", "still writing"),
+        clock.at(11),
+        _says(sdk, "m2"),
+        _turn_result(sdk),
+    )
+    assert _latencies(queue) == {"m1": 9000, "m2": 2000}
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_sub_agents_first_call_is_timed_from_the_tool_that_runs_it(
+    play: Any, monkeypatch: pytest.MonkeyPatch, sent: bool
+) -> None:
+    """Also when that tool's own event was sent before (``sent``: a
+    sub-agent in the background, whose tool answers at once)."""
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    answered = [_answer(sdk, "agent", "started"), _says(sdk, "m2")]
+    queue = run(
+        _ask(sdk, "agent", "Agent"),
+        clock.at(2),
+        _calls_hook("PreToolUse", "agent", "Agent"),
+        clock.at(3),
+        *(answered if sent else []),
+        clock.at(7),
+        _ask(sdk, "c1", message_id="child1", chain="agent"),
+        clock.at(8),
+        _calls_hook("PostToolUse", "c1"),
+        sdk.UserMessage(
+            content=[sdk.ToolResultBlock(tool_use_id="c1", content="ok")],
+            parent_tool_use_id="agent",
+        ),
+        clock.at(11),
+        _says(sdk, "child2", chain="agent"),
+        # A later call of the chain is not timed from the start again.
+        clock.at(15),
+        _says(sdk, "child3", chain="agent"),
+        _turn_result(sdk),
+    )
+    if sent:
+        assert "agent" in [t["tool_use_id"] for t in _tools(queue)][:1]
+    latencies = _latencies(queue)
+    assert (latencies["child1"], latencies["child2"], latencies["child3"]) == (5000, 3000, None)
+
+
+# -- the end of a turn -----------------------------------------------------
+
+
+def _priced(cost: float, basis: str = "list", **fields: Any) -> dict[str, Any]:
+    return {
+        "total_cost_usd": cost,
+        "model_usage": {MAIN: {**_totals(0, 0), "costBasis": basis}},
+        **fields,
+    }
+
+
+def test_each_result_ends_a_turn_with_its_own_shares(play: Any) -> None:
+    sdk, run = play
+    denied = [{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "SECRET"}}]
+    second = [*denied, {"tool_name": "Bash", "tool_use_id": "t2", "tool_input": {}}]
+    queue = run(
+        _says(sdk, "m1"),
+        _turn_result(
+            sdk,
+            denials=denied,
+            num_turns=3,
+            duration_ms=900,
+            duration_api_ms=700,
+            stop_reason="end_turn",
+            terminal_reason="completed",
+            result="SECRET words",
+            **_priced(0.0107),
+        ),
+        _says(sdk, "m2"),
+        _turn_result(
+            sdk,
+            denials=second,
+            subtype="error_max_turns",
+            is_error=True,
+            errors=["SECRET"],
+            duration_ms=50,
+            duration_api_ms=745,
+            **_priced(0.0109),
+        ),
+        capture_prompts=False,
+    )
+    first, last = _turns(queue)
+    assert first["signal_data"] == {
+        "outcome": "success",
+        "is_error": False,
+        "terminal_reason": "completed",
+        "stop_reason": "end_turn",
+        "model_turns": 3,
+        "duration_ms": 900,
+        "duration_api_ms": 700,
+        "permission_denials": 1,
+        "cost_reported": 0.0107,
+        "cost_source": "agent",
+        "cost_basis": "list",
+    }
+    assert last["signal_data"] == {
+        "outcome": "error_max_turns",
+        "is_error": True,
+        "model_turns": 1,
+        "duration_ms": 50,
+        "duration_api_ms": 45,
+        "permission_denials": 1,
+        "cost_reported": 0.0002,
+        "cost_source": "agent",
+        "cost_basis": "list",
+    }
+    assert first["model"] == MAIN
+    assert (first["has_content"], first["content"]) == (False, None)
+    assert "SECRET" not in repr(queue.events)
+    assert not any("cost_reported" in e for e in queue.events), "no event of its own has a cost"
+    assert "llm_error" not in [e["event_type"] for e in queue.events]
+
+
+@pytest.mark.parametrize(
+    ("source", "env", "metered"),
+    [
+        ("none", {}, False),
+        ("user", {"FLIGHTDECK_BILLING_MODE": "local"}, False),
+        ("user", {}, True),
+    ],
+)
+def test_only_a_metered_run_reports_a_cost(
+    patched: Any, source: str, env: dict[str, str], metered: bool
+) -> None:
+    sdk, _ = patched
+    session, queue = _session()
+    run = sdk_mod.SdkRun(session, env=env)
+    run.on_message(_messages(sdk, api_key_source=source)[0])
+    run.on_message(_turn_result(sdk, **_priced(0.5)))
+    (turn,) = _turns(queue)
+    assert {k for k in turn["signal_data"] if k.startswith("cost")} == (
+        {"cost_reported", "cost_source", "cost_basis"} if metered else set()
+    )
+
+
+def test_a_resumed_runs_first_turn_has_no_share_of_the_totals(play: Any) -> None:
+    sdk, run = play
+    queue = run(
+        _turn_result(sdk, duration_api_ms=9000, **_priced(4.0)),
+        _turn_result(sdk, duration_api_ms=9100, **_priced(4.5)),
+        options=sdk.ClaudeAgentOptions(resume=SDK_SESSION),
+    )
+    shares = [
+        (t["signal_data"].get("cost_reported"), t["signal_data"].get("duration_api_ms"))
+        for t in _turns(queue)
+    ]
+    assert shares == [(None, None), (0.5, 100)]
+
+
+@pytest.mark.parametrize(
+    ("fields", "sent"),
+    [
+        ({}, False),
+        ({"is_error": True}, True),
+        ({"total_cost_usd": 0.01}, True),
+        ({"denials": [{"tool_name": "Bash", "tool_use_id": "t1"}]}, True),
+        ({"model_usage": {MAIN: _totals(9, 9)}}, True),
+        ({"num_turns": 1}, True),
+    ],
+)
+def test_a_result_in_which_nothing_happened_ends_no_turn(
+    play: Any, fields: dict[str, Any], sent: bool
+) -> None:
+    sdk, run = play
+    assert bool(_turns(run(_turn_result(sdk, **{"num_turns": 0, **fields})))) is sent
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_turn_flightdeck_stopped_is_interrupted(play: Any, stopped: bool) -> None:
+    sdk, run = play
+
+    async def stop(options: Any) -> None:
+        if stopped:
+            assert sdk_mod.route_directive(SDK_SESSION, _directive("shutdown"))
+
+    queue = run(stop, _says(sdk, "m1"), _turn_result(sdk, terminal_reason="hook_stopped"))
+    (turn,) = _turns(queue)
+    assert turn["signal_data"]["outcome"] == ("interrupted" if stopped else "success")
+    assert turn["signal_data"]["terminal_reason"] == "hook_stopped"
+
+
+def test_a_compaction_is_a_signal_and_starts_the_next_calls_clock(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk, run = play
+    clock = _Clock(monkeypatch)
+    boundary = {"compact_metadata": {"trigger": "auto", "pre_tokens": 150_000, "post_tokens": 9}}
+    queue = run(
+        clock.at(5),
+        sdk.SystemMessage(subtype="compact_boundary", data=boundary),
+        clock.at(7),
+        _says(sdk, "m1"),
+        sdk.SystemMessage(subtype="compact_boundary", data={}),
+        _turn_result(sdk),
+    )
+    first, bare = _signals(queue)
+    assert first["signal"] == bare["signal"] == "context_compacted"
+    assert first["signal_data"] == {"trigger": "auto", "context_tokens": 150_000}
+    assert bare["signal_data"] == {}
+    assert (first["model"], first["has_content"]) == (None, False)
+    assert _latencies(queue)["m1"] == 2000
+
+
+def _api_failure(sdk: Any, error: str | None, status: int | None, text: str) -> list[Any]:
+    """How the stream ends a turn on a failed model call."""
+    note = _assistant(sdk, str(uuid.uuid4()), text, model="<synthetic>")
+    note.error = error
+    return [
+        note,
+        _turn_result(
+            sdk,
+            is_error=True,
+            terminal_reason="api_error" if status else "blocking_limit",
+            api_error_status=status,
+            result=text,
+        ),
+    ]
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_a_turn_a_failed_call_ended_has_an_llm_error(play: Any, capture: bool) -> None:
+    sdk, run = play
+    init = _messages(sdk)[0]
+    init.data["model"] = "claude-asked-for"
+    queue = run(
+        _says(sdk, "m1"),
+        _turn_result(sdk),
+        init,
+        *_api_failure(sdk, "model_not_found", 404, "SECRET\n" + "x" * 300),
+        capture_prompts=capture,
+    )
+    kinds = [e["event_type"] for e in queue.events]
+    assert kinds[-3:] == ["llm_error", "session_signal", "session_end"]
+    (error,) = [e for e in queue.events if e["event_type"] == "llm_error"]
+    assert error["terminal"] is True
+    assert error["model"] == "claude-asked-for"
+    assert (error["has_content"], error["tokens_total"]) == (False, None)
+    text = f": SECRET {'x' * 190}..." if capture else ""
+    assert error["error"] == {
+        "error_type": "not_found",
+        "provider": "anthropic",
+        "http_status": 404,
+        "provider_error_code": "model_not_found",
+        "error_message": f"Claude Code API error: model_not_found{text}",
+        "request_id": None,
+        "retry_after": None,
+        "is_retryable": False,
+    }
+    turn = _turns(queue)[-1]
+    assert turn["model"] == MAIN, "the session goes back to the model that answered"
+    assert (turn["signal_data"]["outcome"], turn["signal_data"]["api_error_status"]) == (
+        "success",
+        404,
+    )
+    assert ("SECRET" in repr(queue.events)) is capture
+
+
+def test_a_prompt_over_the_window_is_an_error_without_a_status(play: Any) -> None:
+    sdk, run = play
+    queue = run(*_api_failure(sdk, "invalid_request", None, "Prompt is too long"))
+    (error,) = [e["error"] for e in queue.events if e["event_type"] == "llm_error"]
+    assert (error["error_type"], error["http_status"]) == ("context_overflow", None)
+
+
+def test_a_call_that_failed_and_was_answered_after_all_is_no_error(play: Any) -> None:
+    """Nor does it count against the next turn, or a sub-agent's failure
+    against the run's."""
+    sdk, run = play
+    failed, _ = _api_failure(sdk, "server_error", 529, "overloaded")
+    childs, _ = _api_failure(sdk, "rate_limit", 429, "slow down")
+    childs.parent_tool_use_id = "agent"
+    queue = run(
+        failed,
+        _says(sdk, "m1"),
+        childs,
+        _turn_result(sdk, subtype="error_max_turns", is_error=True),
+        *_api_failure(sdk, "server_error", 529, "overloaded"),
+        _turn_result(sdk, subtype="error_max_turns", is_error=True),
+    )
+    errors = [e for e in queue.events if e["event_type"] == "llm_error"]
+    assert [e["error"]["error_type"] for e in errors] == ["overloaded"]
+
+
+def test_a_failure_before_a_client_connects_again_is_not_the_next_sessions(play: Any) -> None:
+    sdk, run = play
+    failed, _ = _api_failure(sdk, "server_error", 529, "overloaded")
+    init = _messages(sdk)[0]
+    init.data["session_id"] = "8e7b5d2f-3c40-4b6c-8d9e-1f2a3b4c5d6e"
+    queue = run(
+        failed,
+        init,
+        _turn_result(sdk, session_id=init.data["session_id"], is_error=True),
+    )
+    assert "llm_error" not in [e["event_type"] for e in queue.events]
+
+
+def test_an_end_of_a_turn_fits_the_servers_bound(play: Any) -> None:
+    sdk, run = play
+    queue = run(_turn_result(sdk, stop_reason="é" * 200, terminal_reason=""))
+    data = _turns(queue)[0]["signal_data"]
+    assert data["stop_reason"] == "é" * 128
+    assert "terminal_reason" not in data

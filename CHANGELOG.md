@@ -223,6 +223,16 @@ All notable changes to Flightdeck are documented here.
   (`entrypoint`, `sdk-py` by default). To read results the sensor raises
   the SDK's `max_buffer_size` when you did not set it; with your own
   value, or a custom transport, tool times are left out.
+- **Claude Agent SDK runs show how long their calls took and how each
+  turn ended.** Each model call the SDK shows has a latency, so SDK runs
+  count in the latency charts. Every turn adds a `turn_ended` signal to
+  the run: its outcome (`interrupted` when someone stopped it), its
+  duration, its model turns and refused calls and, on a run billed per
+  token, the cost Claude Code states for it (`cost_reported`), kept for
+  comparison and never added to Flightdeck's estimate. A turn that ended
+  on a failed model call now has an `llm_error`, so it counts in the
+  error views; before, only the run's state showed it. A compacted
+  conversation adds a `context_compacted` signal.
 
 ### Changed
 

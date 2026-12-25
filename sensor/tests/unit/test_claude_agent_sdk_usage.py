@@ -403,3 +403,39 @@ def test_an_estimate_counts_text_thinking_and_tool_input() -> None:
     ]
     assert estimate_output(blocks) == (40 + 40 + len('{"command": "ls"}')) // 4
     assert estimate_output([]) == 0
+
+
+# -- a turn's share of the running cost and API time -----------------------
+
+
+def _shares(ledger: UsageLedger, *totals: tuple[float | None, int]) -> list[Any]:
+    return [
+        ledger.turn_shares(SimpleNamespace(total_cost_usd=cost, duration_api_ms=ms))
+        for cost, ms in totals
+    ]
+
+
+def test_a_turns_shares_are_what_it_adds_to_the_running_totals() -> None:
+    shares = _shares(UsageLedger(), (0.1, 700), (0.3, 750), (0.3, 750))
+    assert shares == [(0.1, 700), (0.2, 50), (0.0, 0)], "without the noise of a subtraction"
+
+
+def test_a_cost_a_result_leaves_out_is_in_the_next_share_and_a_time_in_none() -> None:
+    shares = _shares(UsageLedger(), (0.1, 700), (None, 0), (0, 0), (0.4, 900), (0.5, 950))
+    assert shares == [(0.1, 700), (None, None), (None, None), (0.3, None), (0.1, 50)]
+
+
+def test_totals_of_an_unknown_past_only_set_the_start() -> None:
+    assert _shares(UsageLedger(resumed=True), (5.0, 9000), (5.5, 9100)) == [
+        (None, None),
+        (0.5, 100),
+    ]
+
+
+def test_totals_that_start_again_are_the_next_turns_own() -> None:
+    ledger = UsageLedger()
+    _shares(ledger, (0.5, 700))
+    ledger.reset()
+    assert _shares(ledger, (0.1, 60)) == [(0.1, 60)]
+    # Without word of a reset the drop is no share.
+    assert _shares(ledger, (0.05, 20), (0.06, 30)) == [(None, None), (0.01, 10)]

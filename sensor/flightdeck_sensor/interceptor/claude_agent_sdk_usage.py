@@ -4,7 +4,8 @@ Claude Agent SDK, Token counts).
 The SDK's assistant messages state input and cache tokens exactly and
 output only as a placeholder, and some calls never appear in its stream.
 Its result messages state the totals. :class:`UsageLedger` works out what
-each call is reported with, so that a run's events add up to those totals.
+each call is reported with, so that a run's events add up to those totals,
+and each turn's share of the running cost and API time.
 
 Nothing here imports the SDK: a result is read by attribute.
 """
@@ -34,6 +35,10 @@ SPLIT = "split"
 # that crossed the budget, or one an interrupt cut off.
 _BUDGET_SUBTYPE = "error_max_budget_usd"
 ABORTED_REASONS = frozenset({"aborted_tools", "aborted_streaming"})
+
+# Decimals kept of a turn's cost in USD: a ten-thousandth of the cheapest
+# token, which costs a few hundredths of a millionth.
+_COST_DIGITS = 12
 
 # The parts of a model id that name a route or a snapshot of the model
 # and not the model, as the worker's canonicalisation strips them. Unlike
@@ -163,6 +168,14 @@ def estimate_output(blocks: Iterable[dict[str, Any]]) -> int:
     return chars // _CHARS_PER_TOKEN_ESTIMATE
 
 
+def _more_than(stated: Any, base: float | None) -> float | None:
+    """What a running total adds to ``base``; None when either is not
+    known. Claude Code states 0 when it did not work the total out."""
+    if not isinstance(stated, (int, float)) or stated <= 0 or base is None or stated < base:
+        return None
+    return stated - base
+
+
 class UsageLedger:
     """What a run's events have carried, per model, beside what its
     results state.
@@ -188,6 +201,32 @@ class UsageLedger:
         self._aliases: dict[str, str] = {}
         # The output reported for this turn's main-loop calls.
         self._turn: list[int] = []
+        # The running cost (USD) and API time (ms) at the last result that
+        # stated them; None while the next one's share cannot be told.
+        self._cost: float | None = None if resumed else 0
+        self._api_ms: float | None = None if resumed else 0
+
+    def turn_shares(self, result: Any) -> tuple[float | None, int | None]:
+        """What a turn adds to the running cost and API time, each None
+        when its result does not say."""
+        total = getattr(result, "total_cost_usd", None)
+        cost = _more_than(total, self._cost)
+        if total:
+            # A result without a cost leaves its turn's to the next share,
+            # so that the shares add up to the total.
+            self._cost = total
+        total_ms = getattr(result, "duration_api_ms", None)
+        api_ms = _more_than(total_ms, self._api_ms)
+        if total_ms:
+            self._api_ms = total_ms
+        elif self._api_ms:
+            # A time is the turn's own or nothing: the next share would
+            # hold this turn's too.
+            self._api_ms = None
+        # The subtraction leaves noise far below a token's price.
+        return None if cost is None else round(cost, _COST_DIGITS), (
+            None if api_ms is None else round(api_ms)
+        )
 
     def record(self, call: Call, *, main_loop: bool) -> Output:
         """The output to report for a call other than a turn's last."""

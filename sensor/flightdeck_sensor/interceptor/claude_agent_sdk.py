@@ -15,8 +15,10 @@ SDK's message stream (ARCHITECTURE.md, Sensor > Claude Agent SDK):
   more per model for the calls the stream does not show; each
   ``tool_use`` block -> one ``tool_call`` (an ``mcp_tool_call`` for an
   MCP tool) once its result is read; a refused call -> a
-  ``permission_denied`` signal; the end of the run (the ``query()``
-  stream, or the client's disconnect) -> ``session_end``;
+  ``permission_denied`` signal; a compaction -> ``context_compacted``;
+  a turn's result -> ``turn_ended``, after an ``llm_error`` when a failed
+  model call ended the turn; the end of the run (the ``query()`` stream,
+  or the client's disconnect) -> ``session_end``;
 * ``PreToolUse`` and ``UserPromptSubmit`` callbacks, added after the
   caller's hooks, apply the run's directives (stop, warn, advisory
   degrade) and the MCP Protection Policy; ``PostToolUse`` and
@@ -51,6 +53,7 @@ from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.context import framework_label
 from flightdeck_sensor.core.session import _sensor_version
 from flightdeck_sensor.core.types import MCPServerFingerprint
+from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
 from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
 from flightdeck_sensor.interceptor.platform import (
     PLATFORM_ANTHROPIC,
@@ -144,14 +147,20 @@ _DEFAULT_ENTRYPOINT = "sdk-py"
 # Bound on context.entrypoint; a longer value is dropped, not cut, by
 # every client that sends one.
 _MAX_ENTRYPOINT_BYTES = 64
-# A tool's event is dated at least this long after the call that asked
-# for it, so the two never share a timestamp and list in order. The
-# databases keep microseconds.
-_AFTER_CALL = timedelta(microseconds=1)
+# How far apart two events of a run are dated at least, when one follows
+# from the other at once: a tool after the call that asked for it, a turn's
+# end after its last call. With the same date they would list in any order,
+# and SQLite keeps milliseconds.
+_DATE_STEP = timedelta(milliseconds=1)
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _ticks() -> float:
+    """The monotonic clock that durations are measured on."""
+    return time.monotonic()
 
 
 def _flatten(name: str) -> str:
@@ -209,6 +218,8 @@ class _Tool:
     session: str | None = None
     # Monotonic time of the PreToolUse callback; None when it never fired.
     started: float | None = None
+    # Monotonic time of the PostToolUse or PostToolUseFailure callback.
+    ended: float | None = None
     # When the result arrived; None until it does.
     at: datetime | None = None
     # The result as the model received it, kept only under capture.
@@ -484,8 +495,9 @@ class SdkRun:
         self._lock = threading.Lock()
         self._stopped: str | None = None
         self._notices: list[str] = []
-        # The main loop's model.
+        # The main loop's model, and the one its next call is to use.
         self._model: str | None = None
+        self._model_asked: str | None = None
         self._last_request = time.monotonic()
         cfg = session.config
         self._agent_id = str(
@@ -525,6 +537,8 @@ class SdkRun:
         # CLI runs tools while the message is still streaming, so a
         # result can arrive between two of its blocks.
         self._pending: dict[str | None, dict[str, Any]] = {}
+        # The latest date an event of the run carries.
+        self._latest: datetime | None = None
         # When the model last sent a block, in any chain.
         self._last_block: datetime | None = None
         # Message ids already reported, so a message is counted once, with
@@ -544,6 +558,19 @@ class SdkRun:
         # When each sub-agent's tool call started (monotonic): the start
         # of the sub-agent's first model call.
         self._agent_started: dict[str, float] = {}
+        # When each chain's next model call had what it needed (monotonic):
+        # its tools' results, or for the main loop the prompt. None once a
+        # message took it; no entry before a chain's first message.
+        self._ready: dict[str | None, float | None] = {}
+        # The UserPromptSubmit callback's time, until the turn's init
+        # message is read: an application that reads the stream slowly can
+        # still be reading the turn before.
+        self._prompted: float | None = None
+        # The ``error`` value of the main loop's last message, when that is
+        # Claude Code's own report of an API error.
+        self._api_error: str | None = None
+        # Refused calls an earlier result of the run listed.
+        self._listed_denials: set[str] = set()
         # From the init message.
         self._server_names: list[str] = []
         self._cwd: str | None = None
@@ -570,8 +597,13 @@ class SdkRun:
         kind = type(message).__name__
         if kind == "SystemMessage" and getattr(message, "subtype", None) == "init":
             self._start(getattr(message, "data", None) or {})
+            # Every turn has an init message, right after its prompt.
+            self._ready[None] = _ticks() if self._prompted is None else self._prompted
+            self._prompted = None
         elif kind == "SystemMessage" and getattr(message, "subtype", None) == "permission_denied":
             self._permission_denied(getattr(message, "data", None) or {})
+        elif kind == "SystemMessage" and getattr(message, "subtype", None) == "compact_boundary":
+            self._compacted(getattr(message, "data", None) or {})
         elif kind == "AssistantMessage":
             self._assistant(message)
         elif kind == "UserMessage":
@@ -587,9 +619,10 @@ class SdkRun:
             # the next session, before its init message.
             if getattr(message, "session_id", None) != self.session_id:
                 return
-            self._close_turn(message)
-            self._settle_turn(message)
+            unlisted = self._close_turn(message)
+            denials = self._settle_turn(message)
             self._last_result = message
+            self._end_turn(message, denials=denials, unlisted=unlisted)
 
     def end(self) -> None:
         """End the run's session, once; its state is the last result's."""
@@ -637,6 +670,8 @@ class SdkRun:
     # -- events ------------------------------------------------------
 
     def _start(self, data: dict[str, Any]) -> None:
+        model = data.get("model")
+        self._model_asked = model if isinstance(model, str) and model else None
         session_id = data.get("session_id")
         if not isinstance(session_id, str) or not session_id or session_id == self.session_id:
             return
@@ -655,6 +690,9 @@ class SdkRun:
             self._sent_tools.clear()
             self._denials.intersection_update(early)
             self._agent_started.clear()
+            self._listed_denials.clear()
+            self._ready.clear()
+            self._api_error = None
         self.session_id = session_id
         self._ended = False
         self._tokens_used = 0
@@ -729,6 +767,7 @@ class SdkRun:
             pending = None
         if pending is None:
             pending = {
+                "started": self._call_started(chain),
                 "id": message_id,
                 "model": None,
                 "blocks": [],
@@ -738,14 +777,35 @@ class SdkRun:
             self._pending[chain] = pending
         # The last block's arrival is when the model finished the message.
         pending["at"] = _now()
-        if getattr(message, "model", None) != _SYNTHETIC_MODEL:
+        pending["ended"] = _ticks()
+        if self._ready.get(chain) is not None:
+            # A tool of this message was done before the message was, so the
+            # next call waits for the message.
+            self._ready[chain] = pending["ended"]
+        synthetic = getattr(message, "model", None) == _SYNTHETIC_MODEL
+        if not synthetic:
             self._last_block = pending["at"]
+        if chain is None:
+            error = getattr(message, "error", None)
+            self._api_error = _cut_bytes(error) if synthetic and isinstance(error, str) else None
         pending["model"] = getattr(message, "model", None) or pending["model"]
         pending["blocks"].extend(getattr(message, "content", None) or [])
         if getattr(message, "usage", None):
             pending["usage"] = message.usage
         if getattr(message, "stop_reason", None):
             pending["stop_reason"] = message.stop_reason
+
+    def _call_started(self, chain: str | None) -> float | None:
+        """When the model had what it needed for the message a chain now
+        starts, on the monotonic clock; None when that is not known."""
+        if chain in self._ready:
+            ready = self._ready[chain]
+        else:
+            # A sub-agent's first call: when the tool that runs it started.
+            tool = self._tools.get(chain or "")
+            ready = tool.started if tool else self._agent_started.get(chain or "")
+        self._ready[chain] = None
+        return ready
 
     def _flush_all(self) -> None:
         for chain in list(self._pending):
@@ -764,15 +824,16 @@ class SdkRun:
             output = usage.Output(call.counts.output, usage.ESTIMATED)
         self._send_call(chain, pending, call, output)
 
-    def _close_turn(self, result: Any) -> None:
+    def _close_turn(self, result: Any) -> bool:
         """At a turn's result: report every message still collected, the
         main loop's last, whose output the result settles, and then what
-        the result counts beyond the calls the stream showed."""
+        the result counts beyond the calls the stream showed; whether it
+        counted any."""
         for chain in list(self._pending):
             if chain is not None:
                 self._flush_chain(chain)
         if self.session_id is None or self._ended:
-            return
+            return False
         taken = self._take(None)
         call = taken[1] if taken else None
         output: usage.Output | None = None
@@ -799,6 +860,55 @@ class SdkRun:
                     query_source=_UNLISTED,
                 )
             )
+        return bool(unlisted)
+
+    def _end_turn(self, result: Any, *, denials: int, unlisted: bool) -> None:
+        """The events of a turn's end: the failed model call that ended
+        it, if one did, and ``turn_ended``."""
+        code, self._api_error = self._api_error, None
+        self._ready[None] = None
+        cost, api_ms = self._ledger.turn_shares(result)
+        error = turn.api_error(result, code, capture_prompts=self._session.config.capture_prompts)
+        if error is not None:
+            self._post(
+                self._control_event(
+                    "llm_error", model=self._model_asked or self._model, terminal=True, error=error
+                )
+            )
+        ran = getattr(result, "num_turns", None) != 0 or getattr(result, "is_error", False)
+        if not (ran or unlisted or denials or cost):
+            # Nothing happened: a blocked prompt, a local command, or a
+            # background notice answered in the turn of another.
+            return
+        data = turn.turn_data(
+            result,
+            stopped=self._stopped is not None,
+            denials=denials,
+            cost=cost if self._billing_mode == "metered" else None,
+            api_ms=api_ms,
+        )
+        self._signal("turn_ended", data, model=self._model or self._model_asked)
+
+    def _compacted(self, data: dict[str, Any]) -> None:
+        """Claude Code compacted the conversation: the next call starts
+        from there."""
+        self._ready[None] = _ticks()
+        details = data.get("compact_metadata")
+        details = details if isinstance(details, dict) else {}
+        self._signal(
+            "context_compacted",
+            {"trigger": details.get("trigger"), "context_tokens": details.get("pre_tokens")},
+        )
+
+    def _signal(self, signal: str, data: dict[str, Any], **fields: Any) -> None:
+        """Send a ``session_signal`` with what of ``data`` is known, its
+        strings within the server's bound."""
+        kept = {
+            k: _cut_bytes(v) if isinstance(v, str) else v
+            for k, v in data.items()
+            if v != "" and isinstance(v, (str, bool, int, float))
+        }
+        self._post(self._control_event("session_signal", signal=signal, signal_data=kept, **fields))
 
     def _partial(self, message: Any) -> None:
         """A partial message, which the application turned on: the one
@@ -873,6 +983,8 @@ class SdkRun:
             at=pending["at"],
             output_tokens_source=output.source,
         )
+        if pending["started"] is not None and pending["ended"] >= pending["started"]:
+            payload["latency_ms"] = round((pending["ended"] - pending["started"]) * 1000)
         if output.reasoning is not None:
             payload["tokens_reasoning"] = output.reasoning
         for field in _PRICE_FIELDS:
@@ -933,6 +1045,7 @@ class SdkRun:
 
     def _tool_results(self, message: Any) -> None:
         content = getattr(message, "content", None)
+        chain = getattr(message, "parent_tool_use_id", None)
         for block in content if isinstance(content, list) else []:
             if type(block).__name__ != "ToolResultBlock":
                 continue
@@ -940,6 +1053,9 @@ class SdkRun:
             if tool is None or tool.at is not None:
                 continue
             tool.at = _now()
+            # The chain's next call waits for the last of its tools.
+            ended = _ticks() if tool.ended is None else tool.ended
+            self._ready[chain] = max(self._ready.get(chain) or ended, ended)
             tool.is_error = bool(block.is_error)
             if self._session.config.capture_prompts:
                 tool.output = block.content
@@ -955,13 +1071,18 @@ class SdkRun:
         if not tool.is_error or tool.refused or tool.failed:
             self._send_tool(tool_use_id)
 
-    def _settle_turn(self, result: Any) -> None:
+    def _settle_turn(self, result: Any) -> int:
         """At a turn's result: report the refusals it lists, then send
         every tool that has its result. An error nothing explained is a
-        failure. A tool still running (a background sub-agent's) waits."""
+        failure. A tool still running (a background sub-agent's) waits.
+        Returns how many refusals no earlier result listed."""
+        listed = set()
         for denial in getattr(result, "permission_denials", None) or []:
             if isinstance(denial, dict):
                 self._refused(denial.get("tool_use_id"), denial.get("tool_name"))
+                listed.add(str(denial.get("tool_use_id")))
+        fresh = len(listed - self._listed_denials)
+        self._listed_denials |= listed
         aborted = getattr(result, "terminal_reason", None) in usage.ABORTED_REASONS
         for tool_use_id in list(self._waiting):
             tool = self._tools.get(tool_use_id)
@@ -972,6 +1093,7 @@ class SdkRun:
                 self._send_tool(tool_use_id, aborted=aborted and not over)
         # A result no message of the stream asked for has no event.
         self._tools = {k: t for k, t in self._tools.items() if t.at is None}
+        return fresh
 
     def _permission_denied(self, data: dict[str, Any]) -> None:
         tool_use_id = data.get("tool_use_id")
@@ -993,20 +1115,14 @@ class SdkRun:
             self._denials.add(tool_use_id)
             name = tool_name if isinstance(tool_name, str) else ""
             mcp = self._mcp_identity(name, tool or _Tool())
-            fields = {
-                "tool_name": name,
-                "tool_use_id": tool_use_id,
-                "reason": reason,
-                "mcp_server": mcp[0] if mcp else None,
-            }
-            self._post(
-                self._control_event(
-                    "session_signal",
-                    signal="permission_denied",
-                    signal_data={
-                        k: _cut_bytes(v) for k, v in fields.items() if isinstance(v, str) and v
-                    },
-                )
+            self._signal(
+                "permission_denied",
+                {
+                    "tool_name": name,
+                    "tool_use_id": tool_use_id,
+                    "reason": reason,
+                    "mcp_server": mcp[0] if mcp else None,
+                },
             )
         self._settle(tool_use_id)
 
@@ -1073,7 +1189,7 @@ class SdkRun:
         if name in _AGENT_TOOLS and tool.started is not None:
             self._agent_started[tool_use_id] = tool.started
         # The CLI can run a tool while its message is still streaming.
-        at = max(tool.at or _now(), call.at + _AFTER_CALL)
+        at = max(tool.at or _now(), call.at + _DATE_STEP)
         mcp = self._mcp_identity(name, tool)
         payload = self._payload("mcp_tool_call" if mcp else "tool_call", at=at)
         payload["originating_event_id"] = call.event_id
@@ -1107,8 +1223,12 @@ class SdkRun:
     # -- wire --------------------------------------------------------
 
     def _payload(self, event_type: str, *, at: datetime | None = None) -> dict[str, Any]:
-        """An event dated ``at``, or now."""
+        """An event dated ``at``, or now and after every event so far."""
         cfg = self._session.config
+        latest = self._latest
+        if at is None:
+            at = _now() if latest is None else max(_now(), latest + _DATE_STEP)
+        self._latest = at if latest is None else max(at, latest)
         return {
             "id": str(uuid.uuid4()),
             "session_id": self.session_id,
@@ -1124,7 +1244,7 @@ class SdkRun:
             "framework": self._framework,
             "tokens_used_session": self._tokens_used,
             "token_limit_session": None,
-            "timestamp": (at or _now()).isoformat(),
+            "timestamp": at.isoformat(),
             "model": None,
             "tokens_input": None,
             "tokens_output": None,
@@ -1288,7 +1408,7 @@ class SdkRun:
     async def pre_tool_use(self, input_data: Any, tool_use_id: Any, context: Any) -> dict[str, Any]:
         """PreToolUse callback: a stopped run's tool call is denied and
         ends the turn; an MCP tool call is held to the MCP policy."""
-        started = time.monotonic()
+        started = _ticks()
         data = input_data if isinstance(input_data, dict) else {}
         tool_use_id = tool_use_id or data.get("tool_use_id")
         try:
@@ -1353,6 +1473,7 @@ class SdkRun:
             tool = self._hook_tool(data, tool_use_id)
             if tool is None:
                 return
+            tool.ended = _ticks()
             duration = data.get("duration_ms")
             if isinstance(duration, (int, float)) and duration >= 0:
                 tool.duration_ms = round(duration)
@@ -1371,6 +1492,7 @@ class SdkRun:
         self, input_data: Any, tool_use_id: Any, context: Any
     ) -> dict[str, Any]:
         """UserPromptSubmit callback: a stopped run's prompt is blocked."""
+        self._prompted = _ticks()
         try:
             stopped = self._stopped
             if stopped is not None:

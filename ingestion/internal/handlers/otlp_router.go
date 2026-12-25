@@ -24,9 +24,8 @@ import (
 const otlpMetricsReason = "metrics repeat span usage"
 
 // OTLPRouter maps each resource of an export request by the dialect its
-// instrumentation scope names: Claude Code (service.name claude-code, or
-// a scope under com.anthropic.claude_code) through the Claude Code
-// dialect, unchanged and matched first, since its own claude_code.tool
+// instrumentation scope names: Claude Code (a scope under
+// com.anthropic.claude_code) through the Claude Code dialect, unchanged and matched first, since its own claude_code.tool
 // spans carry a GenAI operation name; a resource carrying one of the
 // recorded GenAI scopes through the GenAI dialect, which stages its
 // spans (and Google ADK's details log records) for the assembler; and
@@ -128,12 +127,11 @@ func withContentWithheld(m OTLPMapping, n int64, record string) OTLPMapping {
 	return m
 }
 
-// isClaudeCodeResource reports a Claude Code resource: by service.name,
-// or by a scope under Claude Code's prefix.
-func isClaudeCodeResource(res *resourcepb.Resource, scopes []*commonpb.InstrumentationScope) bool {
-	if serviceName(res.GetAttributes()) == claudeCodeServiceName {
-		return true
-	}
+// isClaudeCodeResource reports a resource with a scope of Claude Code's.
+// Its service.name is not asked: Claude Desktop and Agent SDK apps send
+// their own. The dialect refuses the one product that is not Claude Code
+// (coworkServiceName), so its answer names the source.
+func isClaudeCodeResource(_ *resourcepb.Resource, scopes []*commonpb.InstrumentationScope) bool {
 	for _, sc := range scopes {
 		if strings.HasPrefix(sc.GetName(), claudeCodeScopePrefix) {
 			return true

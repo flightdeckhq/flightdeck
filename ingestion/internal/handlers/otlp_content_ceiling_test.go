@@ -25,12 +25,12 @@ import (
 // on, by the source's name. A source added to the router needs its case
 // here: its scenarios, and any content attribute it sends that
 // recordedContentKeys does not name yet.
-var ceilingCases = map[string]string{
-	sourceClaudeCode:        "claude-code-2.1.316",
-	genai.LabelPydanticAI:   "pydantic-ai-2.64.0",
-	genai.LabelStrands:      "strands-agents-1.63.0",
-	genai.LabelOpenAIAgents: "openai-agents-0.24.0",
-	genai.LabelGoogleADK:    "google-adk-2.13.0",
+var ceilingCases = map[string][]string{
+	sourceClaudeCode:        ccVersions,
+	genai.LabelPydanticAI:   {"pydantic-ai-2.64.0"},
+	genai.LabelStrands:      {"strands-agents-1.63.0"},
+	genai.LabelOpenAIAgents: {"openai-agents-0.24.0"},
+	genai.LabelGoogleADK:    {"google-adk-2.13.0"},
 }
 
 // recordedContentKeys are the attributes of log records, spans and span
@@ -126,9 +126,10 @@ func (c contentStrings) addAttrs(kvs []*commonpb.KeyValue) {
 
 // scenarioContent is every content string a recorded scenario's log
 // records and spans carry, after edit. A string that is exactly the name
-// of an agent or a tool of the scenario is left out: Google ADK lists the
-// agents a transfer can name in its tool definition, and the same names
-// are metadata of their spans.
+// of an agent, a tool or an MCP server of the scenario is left out: Google
+// ADK lists the agents a transfer can name in its tool definition, Claude
+// Code's Agent and ToolSearch tools take such a name as their input, and
+// the same names are metadata of their spans and records.
 func scenarioContent(t *testing.T, dir string, edit func(*collogs.ExportLogsServiceRequest)) contentStrings {
 	t.Helper()
 	c := contentStrings{}
@@ -140,6 +141,9 @@ func scenarioContent(t *testing.T, dir string, edit func(*collogs.ExportLogsServ
 			decodeRecorded(t, r, req)
 			edit(req)
 			for _, rec := range recordsOf([]*collogs.ExportLogsServiceRequest{req}) {
+				a := newOTLPAttrs(rec.GetAttributes())
+				server, _, _ := mcpToolNames(a)
+				names[a.text("agent.name")], names[server] = true, true
 				c.addAttrs(rec.GetAttributes())
 			}
 		case "/v1/traces":
@@ -167,7 +171,7 @@ func scenarioContent(t *testing.T, dir string, edit func(*collogs.ExportLogsServ
 }
 
 // failClaudeCodeTool gives a request's first Claude Code tool result an
-// error text, which no recording holds.
+// error text, which no recording of 2.1.316 holds.
 func failClaudeCodeTool(req *collogs.ExportLogsServiceRequest) {
 	for _, rec := range recordsOf([]*collogs.ExportLogsServiceRequest{req}) {
 		if newOTLPAttrs(rec.GetAttributes()).text("event.name") == ccToolResult {
@@ -262,25 +266,31 @@ func TestContentOffKeepsNoContentOfAnySource(t *testing.T) {
 	}
 	declared := []*commonpb.AnyValue{strVal("true")}
 	for _, source := range sources {
-		recording, ok := ceilingCases[source]
+		recordings, ok := ceilingCases[source]
 		if !ok {
 			t.Errorf("the router maps %q, which has no case in ceilingCases", source)
 			continue
 		}
 		t.Run(source, func(t *testing.T) {
-			ents, err := os.ReadDir(filepath.Join(genaiFixtureRoot, recording))
-			if err != nil {
-				t.Fatal(err)
+			var dirs []string
+			for _, recording := range recordings {
+				ents, err := os.ReadDir(filepath.Join(genaiFixtureRoot, recording))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range ents {
+					dirs = append(dirs, filepath.Join(genaiFixtureRoot, recording, e.Name()))
+				}
 			}
 			searched, control, starts := 0, map[string]int{}, 0
-			for _, e := range ents {
-				dir := filepath.Join(genaiFixtureRoot, recording, e.Name())
+			for _, dir := range dirs {
+				name := filepath.Base(filepath.Dir(dir)) + "/" + filepath.Base(dir)
 				content := scenarioContent(t, dir, failClaudeCodeTool)
 				searched += len(content)
 
 				out, events, places := ceilingRun(t, dir, declared, WithContentOff())
 				for place, leaked := range content.found(places) {
-					t.Errorf("%s: %d content strings in %s, one is %q", e.Name(), len(leaked), place, leaked[0])
+					t.Errorf("%s: %d content strings in %s, one is %q", name, len(leaked), place, leaked[0])
 				}
 				for _, body := range events {
 					var ev map[string]any
@@ -288,22 +298,22 @@ func TestContentOffKeepsNoContentOfAnySource(t *testing.T) {
 						t.Fatal(err)
 					}
 					if ev["has_content"] != false || ev["content"] != nil || ev["incoming_message"] != nil || ev["outgoing_message"] != nil {
-						t.Errorf("%s: a %v carries content", e.Name(), ev["event_type"])
+						t.Errorf("%s: a %v carries content", name, ev["event_type"])
 					}
 					if ev["event_type"] == "session_start" {
 						starts++
 						if ev["capture_prompts"] != false {
-							t.Errorf("%s: a session starts with capture_prompts=%v", e.Name(), ev["capture_prompts"])
+							t.Errorf("%s: a session starts with capture_prompts=%v", name, ev["capture_prompts"])
 						}
 					}
 				}
 				for _, b := range out.batches {
 					if bytes.Contains(b.Resource, []byte(otlpAttrCapturePrompts)) {
-						t.Errorf("%s: the stored identity resource names the declaration: %s", e.Name(), b.Resource)
+						t.Errorf("%s: the stored identity resource names the declaration: %s", name, b.Resource)
 					}
 					for _, rec := range b.Records {
 						if rec.Capture || rec.Content != nil {
-							t.Errorf("%s: a record is staged with capture %v, content %s", e.Name(), rec.Capture, rec.Content)
+							t.Errorf("%s: a record is staged with capture %v, content %s", name, rec.Capture, rec.Content)
 						}
 					}
 				}
@@ -311,7 +321,7 @@ func TestContentOffKeepsNoContentOfAnySource(t *testing.T) {
 				undeclared, _, _ := ceilingRun(t, dir, nil)
 				if digestOf(out.published) != digestOf(undeclared.published) ||
 					!bytes.Equal(mustMarshal(t, out.batches), mustMarshal(t, undeclared.batches)) {
-					t.Errorf("%s maps differently from an export that declares nothing", e.Name())
+					t.Errorf("%s maps differently from an export that declares nothing", name)
 				}
 				for i, r := range out.responses {
 					record := "log records"
@@ -324,10 +334,10 @@ func TestContentOffKeepsNoContentOfAnySource(t *testing.T) {
 					want := joinOTLPMessages(undeclared.responses[i].message,
 						fmt.Sprintf("content not stored: content capture is off on this server (%d %s asked for it)", r.records, record))
 					if r.message != want || r.rejected != undeclared.responses[i].rejected {
-						t.Errorf("%s: answered %d %q, want %d %q", e.Name(), r.rejected, r.message, undeclared.responses[i].rejected, want)
+						t.Errorf("%s: answered %d %q, want %d %q", name, r.rejected, r.message, undeclared.responses[i].rejected, want)
 					}
 					if !strings.Contains(out.log, fmt.Sprintf("content_withheld=%d\n", r.records)) {
-						t.Errorf("%s: no export line counts %d records in content_withheld:\n%s", e.Name(), r.records, out.log)
+						t.Errorf("%s: no export line counts %d records in content_withheld:\n%s", name, r.records, out.log)
 					}
 				}
 

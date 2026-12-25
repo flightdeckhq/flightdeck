@@ -251,14 +251,7 @@ const (
 // source means rewrites that source's entries on purpose
 // (FLIGHTDECK_UPDATE_OTLP_DIGESTS=1) and says why.
 func TestOTLPMappingDigests(t *testing.T) {
-	ccScenarios, err := os.ReadDir(ccFixtureRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dirs := genaiScenarioDirs(t)
-	for _, e := range ccScenarios {
-		dirs = append(dirs, filepath.Join(ccFixtureRoot, e.Name()))
-	}
+	dirs := append(genaiScenarioDirs(t), ccScenarioDirs(t)...)
 	got := map[string]mappingDigest{}
 	for _, dir := range dirs {
 		for posture, declarations := range map[string][]*commonpb.AnyValue{

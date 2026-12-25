@@ -200,10 +200,9 @@ type otlpFixtureManifest struct {
 // Every recorded request estimates under a tenth of the cap and the
 // estimate bounds its decode: the cap is far from real traffic.
 func TestOTLPDecodeEstimateOnFixtures(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "tests", "fixtures", "otlp", "claude-code-2.1.316")
-	manifests, err := filepath.Glob(filepath.Join(root, "*", "manifest.json"))
-	if err != nil || len(manifests) == 0 {
-		t.Fatalf("no fixtures under %s: %v", root, err)
+	var manifests []string
+	for _, dir := range ccScenarioDirs(t) {
+		manifests = append(manifests, filepath.Join(dir, "manifest.json"))
 	}
 	newReq := map[string]func() proto.Message{
 		"/v1/logs":    func() proto.Message { return &collogs.ExportLogsServiceRequest{} },

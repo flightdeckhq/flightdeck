@@ -36,9 +36,9 @@ definitions:
       flavor:
         description: |-
           shutdown_flavor: the flavor to stop. custom: every live session of
-          the flavor that is not a sub-agent; with agent_id, keeps the agent's runs of this flavor;
-          with session_id, only narrows the fingerprint check. Empty for
-          shutdown.
+          the flavor that is not a sub-agent; with agent_id, keeps the
+          agent's runs of this flavor; with session_id, only narrows the
+          fingerprint check. Empty for shutdown.
         type: string
       grace_period_ms:
         type: integer

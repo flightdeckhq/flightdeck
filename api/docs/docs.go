@@ -2672,7 +2672,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "flavor": {
-                    "description": "shutdown_flavor: the flavor to stop. custom: every live session of\nthe flavor that is not a sub-agent; with agent_id, keeps the agent's runs of this flavor;\nwith session_id, only narrows the fingerprint check. Empty for\nshutdown.",
+                    "description": "shutdown_flavor: the flavor to stop. custom: every live session of\nthe flavor that is not a sub-agent; with agent_id, keeps the\nagent's runs of this flavor; with session_id, only narrows the\nfingerprint check. Empty for shutdown.",
                     "type": "string"
                 },
                 "grace_period_ms": {

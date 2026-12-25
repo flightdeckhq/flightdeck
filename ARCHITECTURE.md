@@ -2308,7 +2308,7 @@ the run going to both (see Sub-agent framework coverage).
 | LangGraph | yes | yes, for the nodes of a graph built by hand and for graph runs inside another | no | Native: a child session per run of each node of a graph the application builds (a function or a Runnable, its own `ToolNode` included), role from the node name, and per graph run started inside another graph run or a child (a compiled graph used as a node, a graph invoked from a node or a tool), role from the run's name; each nested under the child it runs in. `create_agent`'s steps and generator nodes open none, and a top-level graph run opens none (see LangGraph graphs) |
 | CrewAI 1.14+ | yes on its OpenAI, Anthropic and Gemini (`google.genai`; verified live on 1.15) providers and the litellm fallback; no on its Azure (`azure-ai-inference`) and Bedrock (boto3) providers | yes | no | Native: a child session per `Agent.execute_task`, role from `Agent.role` |
 | Claude Agent SDK (Python) | yes | its own session per run | no | Native: a `claude_agent_sdk` session per run, read from the SDK's message stream, with directives and the MCP policy applied through its hooks (see Claude Agent SDK). The TypeScript SDK reports through Claude Code's own OpenTelemetry (OTLP ingest > Dialects) |
-| Google ADK 2.13+ | yes on its default `Gemini` model (google-genai), on `LiteLlm` and on its `Claude` / `AnthropicLlm` models (Anthropic SDK) | yes | yes | Native: a child session per sub-agent run (an agent reached by transfer, a workflow agent's sub-agent, an `AgentTool`'s agent), with its hand-offs, enforced per session; the root agent is the sensor's session (see Google ADK). OTLP: agents, model calls and tool calls, observe only |
+| Google ADK 2.13+ | yes on its default `Gemini` model (google-genai) in either of its modes (`generateContent`, or the Interactions API with `use_interactions_api`), on `LiteLlm` and on its `Claude` / `AnthropicLlm` models (Anthropic SDK) | yes | yes | Native: a child session per sub-agent run (an agent reached by transfer, a workflow agent's sub-agent, an `AgentTool`'s agent), with its hand-offs, enforced per session; the root agent is the sensor's session (see Google ADK). OTLP: agents, model calls and tool calls, observe only |
 | OpenAI Agents SDK 0.6+ | yes (Responses tool items become `tool_call` events); not over the Responses WebSocket transport | yes | yes, through `opentelemetry-instrumentation-openai-agents-v2` | Native: a child session per agent and per agent used as a tool, hand-offs and guardrail tripwires, enforced per session (see Sub-agent framework coverage). OTLP: agents, hand-offs, model and tool calls, observe only |
 | Microsoft Agent Framework | yes through its OpenAI and Azure OpenAI chat clients (`agent-framework-openai`), its Foundry chat clients (`FoundryChatClient`, `FoundryAgentChatClient`, `AzureAIClient`, on the OpenAI client `azure-ai-projects` returns) and its Anthropic client (`agent-framework-anthropic`); not on `AzureAIAgentClient`, whose model calls the Azure AI Agent Service makes server-side, or on the `azure-ai-inference` embedding clients | planned | no: its GenAI spans are not mapped | Native (planned): a child session per agent run and workflow hand-off |
 | LlamaIndex | yes (`llama-index-llms-anthropic`, `llama-index-llms-openai`) | yes, on llama-index-core 0.14+ | no | Native: a child session per agent of an agent workflow run (`FunctionAgent`, `ReActAgent`, `CodeActAgent`, `AgentWorkflow`), role from the agent's name, with its hand-offs; its LLM and tool calls stay on the sensor's session, as for CrewAI and LangGraph (see LlamaIndex agent workflows) |
@@ -2358,7 +2358,7 @@ wrapping.
 | LangGraph | Transitive via LangChain — graphs routing through `ChatAnthropic` / `ChatOpenAI` / `ChatGoogleGenerativeAI`, including tool loops built from a model node and `ToolNode`, and LangChain's `create_agent` (built on LangGraph) |
 | LlamaIndex | `llama-index-llms-anthropic.complete`, `llama-index-llms-openai.complete`. llama-index-llms-anthropic before 0.13.1 fails on current anthropic SDKs with or without the sensor: through 0.12.3 it always sends `temperature`, which `Messages.create` rejects from anthropic 1.x on, and 0.13.0 fails inside its own response parsing on anthropic 2.x. From 0.13.1 it leaves `temperature` out for the models that take none (the Claude 5 generation, Opus 4.7 and 4.8) and still sends it for older ones, whose calls the SDK rejects |
 | CrewAI 1.14+ | `LLM(model=...).call` via the native Anthropic, OpenAI and Gemini (`gemini/...`, `GeminiCompletion`, through google-genai) provider classes. Model strings without a native-provider prefix (e.g. `openrouter/`, `deepseek/`) fall through to litellm |
-| Google ADK 2.13+ | The default `Gemini` model through google-genai's `aio.models.generate_content` / `generate_content_stream`, one call per model turn; `LiteLlm` and `AnthropicLlm` / `Claude` through the litellm and Anthropic patches |
+| Google ADK 2.13+ | The default `Gemini` model through google-genai's `aio.models.generate_content` / `generate_content_stream`, or `aio.interactions.create` with `use_interactions_api=True`, one call per model turn; `LiteLlm` and `AnthropicLlm` / `Claude` through the litellm and Anthropic patches |
 | litellm | `litellm.completion` / `acompletion`, `text_completion` / `atext_completion` and `responses` / `aresponses`, `stream=True` included (sync and async; chat and text streams metered from the provider's counts: asked for at the OpenAI SDK, or in the provider body on litellm's OpenAI-shaped handlers, and read from what litellm shows or keeps, the estimate only where none of these has them; Responses streams from the terminal event); each call is reported once, by the wrapper of the entry point used, also where litellm serves it through the OpenAI SDK or its own `completion`; `embedding` / `aembedding` |
 | Claude Code plugin | Observational hook-based path; emits the same event shape as the sensor |
 | bifrost | Multi-protocol gateway. Point the openai SDK at bifrost's `base_url` and the OpenAI interceptor fires; point the anthropic SDK at bifrost and the Anthropic interceptor fires. Both protocols are supported as deployment topologies. Events are attributed to the SDK protocol in use (`provider` reads openai or anthropic); on Anthropic calls the gateway's host is recorded as `provider_metadata.platform`, on OpenAI calls the gateway is not recorded |
@@ -3006,7 +3006,8 @@ the same plugin callbacks.
   neither is read.
 - **Model, tool and MCP calls** go through the patched google-genai
   (ADK's default `Gemini` model, one `aio.models` request per model
-  turn), litellm (`LiteLlm`) and Anthropic SDK (`AnthropicLlm`,
+  turn, or one `aio.interactions.create` with
+  `Gemini(use_interactions_api=True)`), litellm (`LiteLlm`) and Anthropic SDK (`AnthropicLlm`,
   `Claude`) and the MCP patch (ADK's `McpToolset` uses the official
   `mcp` SDK), and stay on the sensor's own session. Each model call is
   reported once: ADK's model classes call one provider SDK each. The
@@ -3014,7 +3015,10 @@ the same plugin callbacks.
   calls (an `AgentTool`'s and `transfer_to_agent` included) are already
   the `tool_call` events. The plugin reads no token counts. `AnthropicLlm`
   passes `NOT_GIVEN` for the `tools` of an agent with none, which the
-  captured content stores as None (see `PromptContent` dataclass).
+  captured content stores as None (see `PromptContent` dataclass). In the
+  interactions mode ADK continues a conversation by
+  `previous_interaction_id` and sends the new turn only, so that is what
+  such a call's content holds (see google-genai (Gemini), Interactions).
 - **Enforcement** is per session. A model call's `pre_call` raises
   `DirectiveError` or `BudgetExceededError` through ADK unchanged, out of
   `run_async` (or `run`); once a shutdown directive has arrived, a run
@@ -3049,10 +3053,11 @@ the unpatched run.
 
 Known limits:
 
-- **ADK's interactions mode** (`Gemini(use_interactions_api=True)`)
-  calls google-genai's `client.interactions`, which the google-genai
-  patch meters (see google-genai (Gemini), Interactions); no test covers
-  ADK in this mode.
+- **The deferred tier in ADK's interactions mode**
+  (`RunConfig(service_tier="deferred")`) sends its request with
+  `background=True` and polls for the answer, so the call is reported as
+  every background interaction is: at its `create`, on the pre-call
+  estimate.
 - **A runner built before `patch()`** has no plugin and its runs open no
   children; its model calls are still metered.
 - **A `LiteLlm` call made before `patch()`** leaves that process's

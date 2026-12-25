@@ -15680,6 +15680,21 @@ way its header tells a user to proceed: the token read from
 posted and its session read back, then `down` and `up` again with the
 session still served and the token unchanged.
 
+### Helm chart checks
+
+CI's Helm job runs `scripts/helm-chart-test.sh`: it renders the chart in
+every shape it supports and checks what comes out, renders every
+combination it must refuse and checks the message, and validates each
+successful render against the Kubernetes schemas with kubeconform, where
+an unknown field fails. No cluster is needed. The schemas come from
+raw.githubusercontent.com, so the job keeps them between runs in the
+Actions cache, and `scripts/helm-schema-check.sh` checks a render again,
+a few times with a pause, when failed downloads are its only errors. An
+invalid resource fails at once, and so does a kind that has no schema; a
+schema that cannot be fetched after the last try fails the job, since a
+render nobody validated must not pass. `scripts/test-helm-schema-check.sh`
+pins those rules against a stand-in kubeconform.
+
 ### Manual playground demos
 
 `playground/` runs real-API regression demos per supported framework.

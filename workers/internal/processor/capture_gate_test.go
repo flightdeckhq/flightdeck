@@ -47,6 +47,11 @@ func TestStripExtraContent(t *testing.T) {
 const permissionInput = `{"tool_name":"Bash","tool_use_id":"toolu_1","reason":"[Data Exfiltration]","mcp_server":"files",` +
 	`"command":"cat /secret","file_path":"/secret","query":"q","pattern":"p","prompt":"words","truncated":"command","a_newer_field":"x"}`
 
+// A skill's shell command, in the keys the plugin sends for it and one a
+// newer plugin might add.
+const skillCommandInput = `{"tool_name":"Bash","command_name":"pr-summary","command_source":"projectSettings","invoked_by":"user",` +
+	`"command":"cat /secret","truncated":"command","a_newer_field":"x"}`
+
 func permissionSignal(sessionID, agentID, signal, data string, final bool) consumer.EventPayload {
 	return consumer.EventPayload{
 		SessionID: sessionID, EventType: "session_signal", Flavor: "replica-test",
@@ -73,25 +78,36 @@ func storedSignal(t *testing.T, db *storage.DB, sessionID string) map[string]any
 	return payload
 }
 
-// The tool input a permission signal carries is stored only for a run
-// whose capture is on; what was asked or refused is always stored.
-func TestProcess_PermissionSignalInputFollowsTheRunsCapture(t *testing.T) {
-	metadata := map[string]any{
+// The tool input a signal carries is stored only for a run whose capture
+// is on; what was asked, refused or run is always stored.
+func TestProcess_SignalToolInputFollowsTheRunsCapture(t *testing.T) {
+	permissionMetadata := map[string]any{
 		"tool_name": "Bash", "tool_use_id": "toolu_1", "reason": "[Data Exfiltration]", "mcp_server": "files",
 	}
-	var whole map[string]any
-	if err := json.Unmarshal([]byte(permissionInput), &whole); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		signal, sent string
+		metadata     map[string]any
+	}{
+		{"permission_requested", permissionInput, permissionMetadata},
+		{"permission_denied", permissionInput, permissionMetadata},
+		{"skill_command_requested", skillCommandInput, map[string]any{
+			"tool_name": "Bash", "command_name": "pr-summary", "command_source": "projectSettings", "invoked_by": "user",
+		}},
 	}
 	each(t, func(t *testing.T, db *storage.DB) {
 		ctx := context.Background()
 		p := newTestProcessor(db)
 		agentID := seedTestAgent(t, db)
-		for _, signal := range []string{"permission_requested", "permission_denied"} {
+		for _, tc := range cases {
+			signal := tc.signal
+			var whole map[string]any
+			if err := json.Unmarshal([]byte(tc.sent), &whole); err != nil {
+				t.Fatal(err)
+			}
 			for _, capture := range []bool{true, false} {
 				sessionID := randomID(t)
 				cleanupSession(t, db, sessionID)
-				e := permissionSignal(sessionID, agentID, signal, permissionInput, false)
+				e := permissionSignal(sessionID, agentID, signal, tc.sent, false)
 				// Ahead of its start the run's capture is not known yet.
 				if err := p.Process(ctx, e); !errors.Is(err, consumer.ErrRetryLater) {
 					t.Fatalf("%s before the start: err = %v, want ErrRetryLater", signal, err)
@@ -102,7 +118,7 @@ func TestProcess_PermissionSignalInputFollowsTheRunsCapture(t *testing.T) {
 				if err := p.Process(ctx, e); err != nil {
 					t.Fatal(err)
 				}
-				want := metadata
+				want := tc.metadata
 				if capture {
 					want = whole
 				}

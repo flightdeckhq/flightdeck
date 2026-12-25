@@ -121,9 +121,9 @@ const (
 
 // session_signal bounds. The signal name is an open vocabulary checked
 // for form only; signal_data is metadata, plus the sanitised tool input
-// on the two permission signals, so a few dozen short scalar fields are
-// plenty: Claude Code's richest hook input today (PostModelSwitch) has
-// nine.
+// on the two permission signals and on skill_command_requested, so a few
+// dozen short scalar fields are plenty: Claude Code's richest hook input
+// today (PostModelSwitch) has nine.
 var signalNameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 const (

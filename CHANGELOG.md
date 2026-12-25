@@ -242,7 +242,7 @@ All notable changes to Flightdeck are documented here.
 - **Going back to v0.11.0 or older after this upgrade takes a restore.**
   The first start of this release migrates the database, and v0.11.0 does
   not start on it after that: it stops with golang-migrate's `no
-  migration found for version 38`, and it has no `flightdeck restore`. On
+  migration found for version …`, and it has no `flightdeck restore`. On
   SQLite, stop Flightdeck and run `flightdeck restore` on the copy in
   `backups/before-<release>-<time>.db` with this release, then install
   v0.11.0; or, with v0.11.0 already installed, stop Flightdeck (a service
@@ -251,6 +251,12 @@ All notable changes to Flightdeck are documented here.
   `flightdeck.db-wal` or `flightdeck.db-shm` of the newer database left
   beside it. On Postgres, load a dump taken before the upgrade.
   `guides/self-hosting.md` has the steps.
+- Each stored event now records whether it holds captured content
+  anywhere: in `event_content`, or in its payload, where a small
+  sub-agent message, an MCP resource's body, an error's text and a
+  permission prompt's tool input are kept (`events.holds_content`,
+  migrations 000039 and 000040). It is what removing old content will go
+  by; this change removes nothing.
 - **The Prompts tab's two views are named for what they show:
   Rendered and JSON.** Each box's toggle read "Pretty | Raw", and the
   tab called Raw was the one that showed indented, highlighted JSON. The

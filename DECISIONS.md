@@ -1499,3 +1499,17 @@ SDK reporting the same thread would write to that row, and other agents'
 ids are not UUIDs); `otlp/` in the name, as Claude Code's receiver has (a
 hook's id would differ from the telemetry's); a copy of the Go package in
 the root module (two derivations that can drift).
+
+## D-M15 -- A catalogue refresh keeps the models litellm drops, marked retired
+
+**Date:** 2026-12-25
+**Decision:** extends D169 and D210. `make pricing-refresh` carries an entry
+litellm no longer lists over from the previous catalogue with its last
+rates, `retired: true` and a passed `deprecation_date`. A retired entry
+prices a row only when no current entry does, and is no `degrade_to` target.
+**Why:** cost is computed when it is read, so dropping an id makes its
+stored calls unpriced. The refresh of 2026-12-25 would have dropped 30.
+**Rejected alternative:** adding each dropped model to `pricing.yaml` by
+hand, as D210 did for six. The file is not in the release archives and an
+operator's own file replaces it, so most installs would lose the prices, and
+every refresh would need the step remembered.

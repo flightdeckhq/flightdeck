@@ -8223,15 +8223,22 @@ Prices come from two layers, merged at API startup into the
    `model_prices_and_context_window.json` (the chat, responses and
    embedding modes of the providers above), vendored in the api module
    and embedded in the binary. `make pricing-refresh` regenerates it
-   and the change ships as an ordinary pull request. The API makes no
-   outbound request for prices.
+   before every release and the change ships as an ordinary pull
+   request. The API makes no outbound request for prices. A refresh
+   never drops a model: an entry litellm has stopped listing stays with
+   its last rates, marked `retired` and with a `deprecation_date` that
+   has passed, because cost is computed when it is read and stored calls
+   on that model would otherwise become unpriced. A retired entry prices
+   a row only when no current entry does, and a token policy cannot
+   degrade to it. It loses the mark if litellm lists it again.
 2. **Overrides**: `pricing.yaml` (located through
    `FLIGHTDECK_PRICING_PATH`, then `/etc/flightdeck/`, then the working
    directory). An entry there replaces the catalogue's entry for the
    same model and platform field by field, so an operator with
    negotiated prices states only the rates that differ, or adds a model
-   the catalogue does not list (retired models litellm dropped, which
-   carry their `deprecated_on` retirement date so a token policy cannot
+   the catalogue does not list (the repository's own file adds six
+   Claude models litellm stopped listing before the catalogue existed,
+   with their `deprecated_on` retirement dates so a token policy cannot
    degrade to them). An
    override of a base rate drops the model's context tier, so calls
    above the threshold are priced at the override's rates. It also
@@ -8246,7 +8253,8 @@ rules as event model ids (the API keeps a twin of the worker's rules,
 both pinned by one test-vector file), and when several keys reach the
 same row (a Bedrock model and its regional profiles, an Azure model and
 its `eu` / `us` data-zone keys) the key that names no region wins, then
-a `global` one, then a regional one.
+a `global` one, then a regional one, and any current key wins over a
+retired one.
 
 Each row is keyed by canonical model id and platform family (`direct`
 for the provider's own API, `bedrock`, `vertex`, `foundry`, `azure`) and

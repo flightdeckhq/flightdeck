@@ -763,6 +763,67 @@ def test_billing_message_text_lands_nowhere_when_capture_is_off(
     assert sentinel not in caplog.text
 
 
+# ----- errors litellm raises in place of the provider's ------------------------
+
+
+def _litellm_error(name: str, status: int | None, **attrs: Any) -> Exception:
+    exc = _mk(name, module="litellm.exceptions", status=status)
+    for key, value in attrs.items():
+        setattr(exc, key, value)
+    return exc
+
+
+def _raised_while_handling(exc: Exception, handled: Exception) -> Exception:
+    try:
+        try:
+            raise handled
+        except Exception:
+            raise exc  # noqa: B904 - litellm raises its own with no cause
+    except Exception as caught:
+        return caught
+
+
+def test_a_404_is_not_found_whatever_class_it_came_in() -> None:
+    c = classify_exception(_litellm_error("APIError", 404))
+    assert (c.error_type, c.http_status, c.is_retryable) == (ErrorType.NOT_FOUND, 404, False)
+    assert classify_exception(_mk("MaskedHTTPStatusError", status=404)).error_type is (
+        ErrorType.NOT_FOUND
+    )
+
+
+def test_litellms_fallback_error_is_classified_as_the_error_it_carries() -> None:
+    original = _litellm_error("RateLimitError", 429, request_id="req_1")
+    exc = _litellm_error("MidStreamFallbackError", 503, original_exception=original)
+    c = classify_exception(exc, provider_hint="litellm")
+    assert (c.error_type, c.http_status, c.request_id) == (ErrorType.RATE_LIMIT, 429, "req_1")
+    assert c.error_message == "MidStreamFallbackError"
+    # Carrying none, it is itself.
+    bare = _litellm_error("MidStreamFallbackError", 503, original_exception=None)
+    assert classify_exception(bare).error_type is ErrorType.OTHER
+
+
+def test_a_404_litellm_raised_as_a_connection_error_is_not_found() -> None:
+    handled = _mk("OllamaError", module="litellm.llms.ollama.common_utils", status=404)
+    exc = _raised_while_handling(_litellm_error("APIConnectionError", 500), handled)
+    c = classify_exception(exc)
+    assert (c.error_type, c.http_status) == (ErrorType.NOT_FOUND, 404)
+    assert c.error_message == "APIConnectionError"
+
+
+@pytest.mark.parametrize(
+    "handled",
+    [
+        _mk("OllamaError", module="litellm.llms.ollama.common_utils", status=503),
+        _mk("LookupFailed", module="my_app", status=404),
+    ],
+    ids=["another status", "the application's own"],
+)
+def test_a_connection_error_raised_over_anything_else_stays_one(handled: Exception) -> None:
+    exc = _raised_while_handling(_litellm_error("APIConnectionError", 500), handled)
+    c = classify_exception(exc)
+    assert (c.error_type, c.http_status) == (ErrorType.API_ERROR, 500)
+
+
 def test_exception_request_id_is_capped_on_attribute_and_header_paths() -> None:
     """A hostile gateway can answer with a megabyte-long request id; the
     classifier keeps at most ``REQUEST_ID_MAX_LEN`` characters from either

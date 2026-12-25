@@ -316,6 +316,9 @@ def _override_from_status_and_code(
     # message, not its type, says the cap was hit.
     if http_status == 429 and _mentions_billing(message_hint):
         return ErrorType.QUOTA_EXCEEDED
+    # litellm raises some providers' 404 as its general APIError.
+    if http_status == 404:
+        return ErrorType.NOT_FOUND
     if http_status == 413:
         return ErrorType.REQUEST_TOO_LARGE
     if http_status == 529:  # Anthropic-specific "overloaded"
@@ -521,6 +524,38 @@ def _provider_from_module(module_name: str) -> str:
     return "unknown"
 
 
+_LITELLM_MODULE = "litellm"
+_HTTP_STATUS_NOT_FOUND = 404
+
+
+def _behind_litellm(exc: BaseException) -> BaseException:
+    """The error litellm raised ``exc`` in place of, when ``exc`` hides what
+    the provider answered; else ``exc``. Two of litellm's do:
+
+    * ``MidStreamFallbackError``, which a stream that fails raises so that
+      a Router runs its fallbacks, carries it as ``original_exception``.
+    * ``APIConnectionError``, which litellm 1.83 raises with a status of 500
+      for the error of a provider it has no mapping for, is raised while
+      that error is handled. Only a 404 is looked for: every other status
+      keeps litellm's own reading.
+    """
+    if not type(exc).__module__.startswith(_LITELLM_MODULE):
+        return exc
+    name = type(exc).__name__
+    if name == "MidStreamFallbackError":
+        original = getattr(exc, "original_exception", None)
+        return original if isinstance(original, BaseException) else exc
+    if name == "APIConnectionError":
+        handled = exc.__cause__ or exc.__context__
+        if (
+            handled is not None
+            and type(handled).__module__.startswith(_LITELLM_MODULE)
+            and getattr(handled, "status_code", None) == _HTTP_STATUS_NOT_FOUND
+        ):
+            return handled
+    return exc
+
+
 def classify_exception(
     exc: BaseException,
     *,
@@ -549,10 +584,15 @@ def classify_exception(
     ``_PARSE_FAILURE_DETAILS`` carry a sensor-authored message under
     either posture, which echoes nothing from the provider.
 
+    An error litellm raised in place of the provider's is classified as the
+    provider's (:func:`_behind_litellm`); ``error_message`` still names the
+    exception the caller sees.
+
     Never raises. An internal failure falls through to
     ``error_type="other"``.
     """
     try:
+        raised, exc = exc, _behind_litellm(exc)
         cls_name = type(exc).__name__
         module = type(exc).__module__
         provider = provider_hint or _provider_from_module(module)
@@ -599,7 +639,9 @@ def classify_exception(
         if parse_failure is not None:
             message = f"{cls_name}: {parse_failure[1]}"
         else:
-            message = _redacted_message(exc, cls_name, capture_prompts=capture_prompts)
+            message = _redacted_message(
+                raised, type(raised).__name__, capture_prompts=capture_prompts
+            )
         retryable = _RETRYABLE.get(base, False)
 
         return ErrorClassification(

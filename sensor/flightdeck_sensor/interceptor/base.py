@@ -1568,6 +1568,7 @@ def call_stream(
     call_now: bool = False,
     read_within: Callable[[], contextlib.AbstractContextManager[Any]] | None = None,
     sent_on_first_read: Callable[[Any], bool] | None = None,
+    copy_reader: Callable[[_GuardCore], Any | None] | None = None,
 ) -> GuardedStream:
     """Streaming call intercept.
 
@@ -1589,6 +1590,8 @@ def call_stream(
     sent, and a BLOCK refuses the call here, but the ``pre_call`` (and a
     WARN's event) is enqueued when the request leaves, at the call or at
     the first read, and a stream never read reports nothing.
+    ``copy_reader`` gives, for the guard being copied, the reader of a copy
+    that sends a request of its own, or ``None`` for one that does not.
     """
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
@@ -1614,6 +1617,7 @@ def call_stream(
         read_within=read_within,
         sent_on_first_read=sent_on_first_read,
         held=held,
+        copy_reader=copy_reader,
     )
 
 
@@ -1627,6 +1631,7 @@ def call_stream_async(
     call_now: bool = False,
     read_within: Callable[[], contextlib.AbstractContextManager[Any]] | None = None,
     sent_on_first_read: Callable[[Any], bool] | None = None,
+    copy_reader: Callable[[_GuardCore], Any | None] | None = None,
 ) -> GuardedAsyncStream:
     """Async streaming call intercept.
 
@@ -1634,8 +1639,8 @@ def call_stream_async(
     context-manager + async-iterator protocols. Pre-call policy check
     still runs synchronously before the context is returned so BLOCK is
     honoured before the first network byte. An iterator among the
-    arguments, ``call_now``, ``read_within`` and ``sent_on_first_read``
-    are handled as in :func:`call_stream`.
+    arguments, ``call_now``, ``read_within``, ``sent_on_first_read`` and
+    ``copy_reader`` are handled as in :func:`call_stream`.
     """
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
@@ -1661,6 +1666,7 @@ def call_stream_async(
         read_within=read_within,
         sent_on_first_read=sent_on_first_read,
         held=held,
+        copy_reader=copy_reader,
     )
 
 
@@ -1871,6 +1877,7 @@ class _GuardCore(HandedToCaller):
         read_within: Callable[[], contextlib.AbstractContextManager[Any]] | None = None,
         sent_on_first_read: Callable[[Any], bool] | None = None,
         held: list[dict[str, Any]] | None = None,
+        copy_reader: Callable[[_GuardCore], Any | None] | None = None,
     ) -> None:
         self._real_fn = real_fn
         self._kwargs = kwargs
@@ -1886,6 +1893,10 @@ class _GuardCore(HandedToCaller):
         self._sent_on_first_read = sent_on_first_read
         self._held = held
         self._awaiting_send = False
+        # The reader of a copy of this stream that is a call of its own (a
+        # copy that sends a request of its own when read), or None for a
+        # copy that shares this call; None: every copy does.
+        self._copy_reader = copy_reader
         # A stream helper's entry (see StreamHelperCall): run as the guard
         # is entered, before the request is made, it checks the policy and
         # collects the pre_call.
@@ -1946,9 +1957,14 @@ class _GuardCore(HandedToCaller):
     def __copy__(self) -> Any:
         """A copy reads as the SDK stream's copy reads (see
         :class:`_GuardCopy`); a guard with no stream open yet is copied as
-        itself."""
+        itself, and a copy that is a call of its own is read through the
+        reader ``copy_reader`` gives."""
         if self._stream is None:
             return self
+        if self._copy_reader is not None:
+            reader = self._copy_reader(self)
+            if reader is not None:
+                return reader
         return _guard_copy_type(type(self)).of(self)
 
     def _run_on_entry(self) -> list[dict[str, Any]] | None:
@@ -2132,6 +2148,12 @@ class _GuardCore(HandedToCaller):
         if self._stream is None:
             raise RuntimeError("the stream never opened") from self._open_error
         return self._stream
+
+    def settle_closed(self) -> None:
+        """The caller is closing the SDK stream with the stream's own
+        method (:func:`sdk_stream_twin`): settle the call first, while the
+        stream still holds what it kept."""
+        self._settle_now()
 
     def _settle_now(self) -> None:
         """Settle synchronously with what the guard holds; the sync guard
@@ -3078,6 +3100,8 @@ class StreamReader(Protocol):
 
     async def arun_sending(self, send: Callable[[], Any]) -> Any: ...
 
+    def settle_closed(self) -> None: ...
+
 
 class _StreamTwin(HandedToCaller):
     """Base of the classes :func:`sdk_stream_twin` builds. An instance is
@@ -3086,8 +3110,8 @@ class _StreamTwin(HandedToCaller):
     shares the SDK stream's attribute dictionary, so every attribute,
     private ones included, read or written through it is the SDK
     stream's; only its iteration, and the methods that may send the
-    stream's request, go through the reader, which reads the SDK stream
-    itself. The reader sits in a slot of the built class, so the shared
+    stream's request or that close it, go through the reader, which reads
+    the SDK stream itself. The reader sits in a slot of the built class, so the shared
     dictionary holds nothing of the sensor's. A shallow copy is a twin of
     the reader's copy (see :class:`_GuardCopy`); a deep copy or a pickle
     is the SDK stream's (see :class:`HandedToCaller`)."""
@@ -3144,22 +3168,54 @@ def _twin_async_sender(sdk_method: Callable[..., Any]) -> Callable[..., Any]:
     return _send
 
 
+def _settle_closed(reader: StreamReader) -> None:
+    try:
+        reader.settle_closed()
+    except Exception:
+        # Fail open: the SDK stream is closed all the same.
+        _log.debug("could not settle a closed stream", exc_info=True)
+
+
+def _twin_closer(sdk_method: Callable[..., Any]) -> Callable[..., Any]:
+    """``sdk_method``, a method that closes the SDK stream, with the call
+    settled before it runs."""
+
+    @functools.wraps(sdk_method)
+    def _close(self: Any, *args: Any, **kwargs: Any) -> Any:
+        _settle_closed(self._fd_reader)
+        return sdk_method(self._fd_reader._stream, *args, **kwargs)
+
+    return _close
+
+
+def _twin_async_closer(sdk_method: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(sdk_method)
+    async def _close(self: Any, *args: Any, **kwargs: Any) -> Any:
+        _settle_closed(self._fd_reader)
+        return await sdk_method(self._fd_reader._stream, *args, **kwargs)
+
+    return _close
+
+
 # The instance size of a class whose instances keep all their state in
 # their __dict__ (no __slots__, no state of a built-in base).
 _PLAIN_INSTANCE_SIZE = type("_Plain", (), {}).__basicsize__
 
-# The classes sdk_stream_twin built, one per (SDK class, sending methods).
-_TWIN_TYPES: dict[tuple[type, tuple[str, ...]], type | None] = {}
+# The classes sdk_stream_twin built, one per (SDK class, sending methods,
+# closing methods).
+_TWIN_TYPES: dict[tuple[type, tuple[str, ...], tuple[str, ...]], type | None] = {}
 
 
-def _twin_type(sdk_type: type, sending: tuple[str, ...]) -> type | None:
+def _twin_type(
+    sdk_type: type, sending: tuple[str, ...], closing: tuple[str, ...] = ()
+) -> type | None:
     """The twin class of ``sdk_type``, or ``None`` when its instances
     cannot be twinned: state kept outside the instance dictionary (slots,
     a built-in base), or an iteration protocol that is not an iterator's
     (``__iter__`` without ``__next__``, ``__aiter__`` without
-    ``__anext__``). Built once per pair; two threads building it at once
+    ``__anext__``). Built once per key; two threads building it at once
     keep the first."""
-    key = (sdk_type, sending)
+    key = (sdk_type, sending, closing)
     if key in _TWIN_TYPES:
         return _TWIN_TYPES[key]
     twin_type: type | None = None
@@ -3185,11 +3241,15 @@ def _twin_type(sdk_type: type, sending: tuple[str, ...]) -> type | None:
         if async_:
             namespace["__aiter__"] = _twin_aiter
             namespace["__anext__"] = _twin_anext
-        for name in sending:
-            method = getattr(sdk_type, name, None)
-            if callable(method):
-                build = _twin_async_sender if inspect.iscoroutinefunction(method) else _twin_sender
-                namespace[name] = build(method)
+        for names, build, build_async in (
+            (sending, _twin_sender, _twin_async_sender),
+            (closing, _twin_closer, _twin_async_closer),
+        ):
+            for name in names:
+                method = getattr(sdk_type, name, None)
+                if callable(method):
+                    is_async = inspect.iscoroutinefunction(method)
+                    namespace[name] = (build_async if is_async else build)(method)
         if hasattr(sdk_type, "__del__"):
             namespace["__del__"] = _twin_finalizer
         try:
@@ -3206,19 +3266,24 @@ def _make_twin(twin_type: type, reader: StreamReader, sdk_stream: Any) -> Any:
     return twin
 
 
-def sdk_stream_twin(reader: StreamReader, *, sending: tuple[str, ...] = ()) -> Any | None:
+def sdk_stream_twin(
+    reader: StreamReader, *, sending: tuple[str, ...] = (), closing: tuple[str, ...] = ()
+) -> Any | None:
     """The SDK stream ``reader`` reads, as the caller gets it: an instance
     of the SDK stream's own class (so ``isinstance`` and every attribute,
     private ones included, are the SDK stream's) whose iteration goes
     through ``reader``, as do the methods ``sending`` names (methods of
-    the SDK stream that send its request if it has not left yet). Code
+    the SDK stream that send its request if it has not left yet), and whose
+    methods ``closing`` names settle the call before they close the stream
+    (one the SDK class lacks is skipped; its context manager, which calls
+    them, needs no naming). Code
     that inspects the stream it was handed (a litellm Router checks for
     ``CustomStreamWrapper``, reads its ``_hidden_params`` and sends a
     lazily-sent request itself) sees the SDK stream. ``None`` when the
     SDK stream's class cannot be twinned (see :func:`_twin_type`); the
     caller then hands out a :func:`protocol_view`."""
     stream = reader._stream
-    twin_type = _twin_type(type(stream), sending)
+    twin_type = _twin_type(type(stream), sending, closing)
     if twin_type is None:
         return None
     try:

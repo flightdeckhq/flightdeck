@@ -503,7 +503,20 @@ type RecentSession struct {
 	// A run the reaper closed is older than the Fleet's 24 h sessions
 	// page, so this rollup is where the dashboard learns it was reaped.
 	CloseReasons []string `json:"close_reasons"`
+	// Attachments holds the times the run was re-attached, oldest
+	// first, always an array: the newest MaxListedAttachments of them.
+	// A page can mark each one's session_start without asking for the
+	// run.
+	Attachments []time.Time `json:"attachments"`
 }
+
+// MaxListedAttachments caps the attachment times of one run row on
+// GET /v1/fleet and GET /v1/sessions, newest kept. A scheduled job that
+// re-attaches one session id every few minutes for months has thousands,
+// and both listings are read on every page load. A page can only draw the
+// starts of the events it loaded, and 100 re-attachments of one run are
+// more than a readable window holds. GET /v1/sessions/{id} returns all.
+const MaxListedAttachments = 100
 
 // closeReasonsSQL is the distinct close_reason values of a session's
 // session_end events, sorted, as a JSON array that is never NULL.
@@ -823,6 +836,7 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 		return nil, fmt.Errorf("recent sessions by agent ids: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var sessionIDs []string
 	for rows.Next() {
 		var r RecentSession
 		var closeReasons jsonStrings
@@ -840,10 +854,20 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 		r.CloseReasons = closeReasons.strings()
 		if r.AgentID != nil {
 			out[*r.AgentID] = append(out[*r.AgentID], r)
+			sessionIDs = append(sessionIDs, r.SessionID)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("recent sessions rows: %w", err)
+	}
+	attachments, err := s.attachmentsBySession(ctx, s.reader(), sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, runs := range out {
+		for i := range runs {
+			runs[i].Attachments = listedAttachments(attachments, runs[i].SessionID)
+		}
 	}
 	return out, nil
 }
@@ -1151,6 +1175,59 @@ func (s *Store) GetSessionAttachments(ctx context.Context, sessionID string) ([]
 		return nil, fmt.Errorf("attachments scan: %w", err)
 	}
 	return out, nil
+}
+
+// queryer is what attachmentsBySession reads through: the reader pool,
+// or the transaction whose snapshot the rows came from.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// attachmentsBySession returns the attachment times of the named
+// sessions, oldest first, the newest MaxListedAttachments of each: one
+// query for a whole listing, on session_attachments_session_idx. A
+// session that was never re-attached has no entry.
+func (s *Store) attachmentsBySession(ctx context.Context, q queryer, sessionIDs []string) (map[string][]time.Time, error) {
+	out := make(map[string][]time.Time)
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT CAST(sa.session_id AS TEXT), sa.attached_at
+		FROM session_attachments sa
+		WHERE `+s.d.InUUIDArray("sa.session_id", "$1")+`
+		ORDER BY sa.session_id, sa.attached_at
+	`, s.d.ArrayArg(sessionIDs))
+	if err != nil {
+		return nil, fmt.Errorf("attachments by session: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan attachment by session: %w", err)
+		}
+		out[id] = append(out[id], at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("attachments by session rows: %w", err)
+	}
+	for id, times := range out {
+		if len(times) > MaxListedAttachments {
+			out[id] = times[len(times)-MaxListedAttachments:]
+		}
+	}
+	return out, nil
+}
+
+// listedAttachments is one row's attachments field: never nil, so a run
+// that was never re-attached encodes as an empty array.
+func listedAttachments(bySession map[string][]time.Time, sessionID string) []time.Time {
+	if times := bySession[sessionID]; times != nil {
+		return times
+	}
+	return []time.Time{}
 }
 
 // GetPolicies returns all policies ordered by creation date (newest

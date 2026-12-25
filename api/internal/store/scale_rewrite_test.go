@@ -125,6 +125,24 @@ func TestRecentSessionsRewrite_ReturnsTheSameRows(t *testing.T) {
 				if n == 0 {
 					t.Fatal("the old query returned no rows")
 				}
+				// The old query had no attachments: each run's own history,
+				// one read per run, is what the batched read must equal.
+				reattached := 0
+				for _, runs := range want {
+					for i := range runs {
+						all, err := s.GetSessionAttachments(ctx, runs[i].SessionID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if len(all) > 0 {
+							reattached++
+						}
+						runs[i].Attachments = append([]time.Time{}, all[max(0, len(all)-MaxListedAttachments):]...)
+					}
+				}
+				if reattached == 0 {
+					t.Fatal("no seeded run was re-attached")
+				}
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("perAgent=%d: the rewritten query returns other rows than the old one", perAgent)
 				}

@@ -8,11 +8,14 @@ longer has (``-``) or sends as another type (``~``):
 
 - instrumentation scopes with their versions,
 - resource attribute keys,
-- log records by event name, spans by operation (their name when they have
-  none), span events and metrics by name,
-- per record, span, event or metric the attribute keys.
+- log records by event name, spans by name (one of several words holds a
+  value, such as "chat gpt-x", and is replaced by its operation), span
+  events and metrics by name,
+- per record, span, event or metric the attribute keys; one that changed on
+  all the records, spans or metrics both have is named once.
 
-It never prints an attribute's value or a record's body, so its output can
+It never prints a record's body or an attribute's value, except the event
+name and the operation it calls an item by, so its output can
 go into a commit message. Two runs of one version differ too, where the
 model chose to do something else: read the output, do not gate on it.
 
@@ -78,7 +81,8 @@ def _spans(scope: Any) -> Iterator[tuple[str, Iterable[Any]]]:
             for a in span.attributes
             if a.key == "gen_ai.operation.name"
         ]
-        name = f"span {next(iter(operations), '') or _name(span.name)}"
+        plain = _PLAIN_NAME.fullmatch(span.name)
+        name = f"span {_name(span.name) if plain or not operations else operations[0]}"
         yield name, span.attributes
         for event in span.events:
             yield f"{name} > event {_name(event.name)}", event.attributes
@@ -127,25 +131,47 @@ def shape(scenario: Path) -> Shape:
     return out
 
 
+def _kind(item: str) -> str:
+    """record, span or metric; "" for what no "every" is said of."""
+    kind = item.split(" ", 1)[0]
+    return kind if kind in ("record", "span", "metric") and ">" not in item else ""
+
+
 def differences(old: Shape, new: Shape) -> list[str]:
-    """One line per difference, items in order."""
+    """One line per difference: what changed everywhere, then item by item."""
     out = []
+    shared: dict[str, list[str]] = defaultdict(list)
+    # (sign, key, detail) -> the items it is true of.
+    changes: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for item in sorted(old.keys() | new.keys()):
         if item not in old:
-            out.append(f"+ {item} ({', '.join(sorted(new[item])) or 'no attributes'})")
+            keys = ", ".join(sorted(new[item])) or "no attributes"
+            out.append(f"+ {item} ({keys})")
             continue
         if item not in new:
             out.append(f"- {item}")
             continue
+        shared[_kind(item)].append(item)
         before, after = old[item], new[item]
-        out += [f"+ {item}: {key}" for key in sorted(after.keys() - before.keys())]
-        out += [f"- {item}: {key}" for key in sorted(before.keys() - after.keys())]
-        out += [
-            f"~ {item}: {key} {'/'.join(sorted(before[key]))} -> {'/'.join(sorted(after[key]))}"
-            for key in sorted(before.keys() & after.keys())
-            if before[key] != after[key]
-        ]
-    return out
+        for key in sorted(before.keys() | after.keys()):
+            if key not in before:
+                changes["+", key, ""].append(item)
+            elif key not in after:
+                changes["-", key, ""].append(item)
+            elif before[key] != after[key]:
+                types = ("/".join(sorted(side[key])) for side in (before, after))
+                changes["~", key, " " + " -> ".join(types)].append(item)
+    everywhere, single = [], []
+    for (sign, key, detail), items in changes.items():
+        for kind, of_kind in shared.items():
+            found = [i for i in items if _kind(i) == kind]
+            if kind and len(of_kind) > 1 and found == of_kind:
+                everywhere.append(f"{sign} every {kind} in both: {key}{detail}")
+            else:
+                single += [f"{sign} {i}: {key}{detail}" for i in found]
+    order = {"+": 0, "-": 1, "~": 2}
+    by_item = sorted(out + single, key=lambda n: (n[2:].split(":")[0], order[n[0]], n))
+    return sorted(everywhere) + by_item
 
 
 def compare(old: Path, new: Path) -> list[str]:

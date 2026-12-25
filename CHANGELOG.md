@@ -234,6 +234,13 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- On Windows without Git Bash, the Claude Code plugin no longer blocks
+  every built-in tool call. Claude Code runs hooks in PowerShell on such a
+  machine, where the enforcement gate's command was a syntax error, and a
+  failing `PreToolUse` hook blocks the call there, with enforcement off
+  too. The command now works in both kinds of shell, and a gate that
+  cannot run lets the call through. A plugin hook also no longer counts as
+  failed when Claude Code has stopped reading its output.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

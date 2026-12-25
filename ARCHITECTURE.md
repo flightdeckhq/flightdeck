@@ -600,8 +600,12 @@ flightdeck/
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract),
+│       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
+│       │                       # against a broken server), claude_sandbox,
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
-│       └── fixtures/           # hook payloads recorded from Claude Code 2.1.306
+│       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306
+│       └── tools/              # hook-recorder (records the fixtures), claude-sandbox.sh (runs a command with a
+│                               # copied Claude Code, a throwaway home and never the Flightdeck on port 4000)
 │
 ├── playground/                 # Working examples per supported framework
 │   ├── _helpers.py             # init_sensor with required flavor + capture defaults
@@ -3549,6 +3553,27 @@ detached worker (see `SessionEnd`). `PreToolUse` matches `^mcp__`, the
 MCP tools the policy gate decides on; no process starts for any other
 tool call. The other tool hooks match every tool.
 
+A hook command is run by `sh`, by Git Bash on Windows, or by PowerShell
+on Windows without Git Bash. The two enforcement gates test an option
+before starting Node, so their command is written to be valid in both
+languages: a POSIX shell runs the first part and exits, PowerShell reads
+that part as a comment. With enforcement off the PowerShell part answers
+`{}`, an empty answer, because another program that runs this plugin's
+hooks on Windows can take silence from a permission hook for a failure.
+Every `PreToolUse` handler sets `onFailure: "continue"`, since on Windows
+without Git Bash a hook that fails would otherwise block the tool call.
+`plugin/tests/hook_commands.test.mjs` runs both commands in every shell
+the machine has, and CI runs it on Windows with all four.
+
+Claude Code shows the user a hook that fails, an asynchronous one
+included. Every hook therefore exits 0 and shows nothing whatever the
+server does, `SessionStart`'s one notice aside
+(`plugin/tests/quiet_hooks.test.mjs` runs every registered handler
+against a refused port, a server that never answers, one that answers
+500, and a state directory that cannot be written). The exception is a
+missing or unusable `node`, where no plugin code runs and the failure
+Claude Code shows is the useful message.
+
 The hooks that only report run with `async: true`: `UserPromptSubmit`,
 `PostToolUse` for every tool but MCP tools (matcher `^(?!mcp__)`),
 `PostToolUseFailure`, `Stop`, `StopFailure`, `Notification`,
@@ -4206,8 +4231,9 @@ record's.
 consecutive fetches in a single script invocation crash Node on Windows
 with `STATUS_STACK_BUFFER_OVERRUN` (`0xC0000409`) if `process.exit` fires
 while undici is mid-cleanup; letting `main` return lets the connection
-pool drain. An exception that escapes `main` is logged as one stderr
-line and the hook still exits 0.
+pool drain. An exception or a rejected promise, inside `main` or outside
+it, is logged as one stderr line and the hook still exits 0; a write to a
+stdout or stderr nobody reads any more is ignored.
 
 Sessions carry `flavor=claude-code`, `agent_type=coding`, and
 `client_type=claude_code` (identity); the entrypoint, attended, CI and
@@ -4291,7 +4317,7 @@ every prompt applies the session's control state. Two hooks registered
 for this run only when enforcement is on: `PreToolUse` for every tool
 but MCP tools (the MCP `PreToolUse` hook gates as well) and a second,
 synchronous `UserPromptSubmit`. Their command first checks the option in
-the shell, so with enforcement off Node is never started and the cost is
+the shell, POSIX or PowerShell (see Hook configuration), so with enforcement off Node is never started and the cost is
 a few milliseconds per tool call; with it on, each gated call pays one
 hook process (about 0.2 s).
 

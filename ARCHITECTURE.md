@@ -5526,9 +5526,25 @@ uncompressed body). Authentication is the bearer token every
 ingestion route takes; an exporter sends it with
 `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ftd_..."`.
 
-**Limits and responses.** A request body over 4 MiB, or one that
-decompresses past 16 MiB, is refused with 413 before it is parsed (the
-edge proxy must allow 4 MiB on `/ingest/`). A gzip body is inflated
+**Limits and responses.** A request body may be 16 MiB uncompressed. A
+gzip body may be 4 MiB as sent and inflate to 16 MiB. A larger one is
+refused with 413 before it is parsed, and unread when its
+`Content-Length` says so. The edge proxy must allow 16 MiB on `/ingest/`.
+The uncompressed limit is the higher one because some agents (Gemini CLI)
+can neither compress nor split an export, and one of their model calls
+repeats the whole conversation, images included.
+
+The first 4 MiB of any body are read at once. Reading further takes one
+of two places, held until the body has been decoded and mapped, so bodies
+over 4 MiB add at most 32 MiB of buffers whatever the traffic, and
+exports up to 4 MiB never wait for them, however slowly the large ones
+arrive. A request that finds no place free within 2 seconds is answered
+503 with `Retry-After: 1`. The place is asked for only once 4 MiB have
+arrived, so declaring a large body and sending nothing holds none. The
+whole body must arrive within the server's 10-second read timeout,
+whatever its size: 16 MiB takes a link of about 14 Mbit/s.
+
+A gzip body is inflated
 into a buffer sized from its size trailer: a trailer declaring more than
 16 MiB is a 413 before anything is inflated, and a stream that inflates
 to anything but what its trailer declares is not valid gzip (400).
@@ -5546,11 +5562,11 @@ worst admitted requests together stay within 256 MiB (half the Helm
 chart's default 512 MiB ingestion memory limit, which gives 3 at once;
 decoding is CPU-bound and a pod runs on at most one CPU, so more would
 not add throughput). The budget covers inflating, decoding and mapping
-only: the body as sent (up to 4 MiB) is read before a slot is taken, so
-requests being read or waiting for a slot are outside it, bounded like
-`POST /v1/events` bodies by the server's read timeout and the number of
-connections (taking the slot first would let slow uploads hold every
-slot). A slot is given back however its request ends, a panic
+only: the body as sent is read before a slot is taken, so requests being
+read or waiting for a slot are outside it. Their first 4 MiB are bounded
+like `POST /v1/events` bodies, by the server's read timeout and the
+number of connections, and what is past that by the two places above
+(taking the slot first would let slow uploads hold every slot). A slot is given back however its request ends, a panic
 included. A request that finds none free within 2 seconds is
 answered 503 with `Retry-After: 1`, which OTLP exporters honour. A body
 that does not decode is 400; any other media type is 415. A body that
@@ -5602,7 +5618,8 @@ happens for a request whose records cannot fit the token's budget
 
 A request is checked in this order: bearer token (401), the token's
 minute budget (429), media type and `Content-Encoding` (415 for anything
-but `gzip`, `identity` or none), the size as sent (413), then, holding a decode slot
+but `gzip`, `identity` or none), the size as sent (413) and, past 4 MiB,
+a place for a large body (503), then, holding a decode slot
 (503), the inflated size and the decode estimate (413) and decoding
 (400), the budget check before any session read (413 or 429, below), a
 failed or late session read (503), then the charge for its events (413
@@ -13702,9 +13719,10 @@ sent (the services strip their own prefix; see Public path prefixes).
 A bare `/v1/...` is answered 404 with a hint naming the two prefixes, so
 a sensor pointed at the origin without `/ingest` learns why. When the
 ingestion handler answers without reading the request body (a body
-over the receivers' 4 MiB cap is refused with 413 unread), the router
-drains up to 16 MiB of it, the receivers' inflated-body cap, so the
-client receives the status rather than a connection reset. The
+over the receivers' cap is refused with 413 unread), the router
+drains up to 64 MiB of it, four times the largest body a receiver
+accepts, so the client receives the status rather than a connection
+reset, which an exporter would take for a network fault and retry. The
 dashboard responses carry browser security headers (`X-Frame-Options:
 DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, a
 same-origin `Content-Security-Policy`). The server has a 15-second header read

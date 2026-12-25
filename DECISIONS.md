@@ -1680,3 +1680,19 @@ plugin (its transcripts and payloads differ, so tokens and billing would be
 wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
+
+## D-M30.8 -- An uncompressed OTLP body may be 16 MiB, and two large ones are read at a time
+
+**Date:** 2026-12-25
+**Decision:** an uncompressed OTLP body may be 16 MiB instead of 4. A gzip
+body stays at 4 MiB as sent and 16 inflated. Reading past the first 4 MiB
+takes one of two places, waited for at most 2 seconds, then 503 with
+`Retry-After`. Proxies in front must let 16 MiB through on `/ingest/`.
+**Why:** Gemini CLI can neither compress nor split an export and repeats
+the conversation in every model call, so one image cost a session its
+token counts. Two places bound the extra memory at 32 MiB.
+**Rejected alternative:** 16 MiB for every body without places (memory
+grows with the connections); a decode slot taken before reading (slow
+uploads would hold all three and stop every export); a place taken from
+the `Content-Length` (a client that declares 16 MiB and sends nothing
+would hold it); 16 MiB for gzip as sent (it could inflate no further).

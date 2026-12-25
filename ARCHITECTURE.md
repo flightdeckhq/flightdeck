@@ -629,7 +629,10 @@ flightdeck/
 ├── tests/
 │   ├── integration/            # Full-pipeline pytest suite against the dev stack, on Postgres and on SQLite
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
-│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api)
+│   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
+│   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, GenAI frameworks), the fixture checks, the replayer
+│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
 ```
@@ -15234,6 +15237,66 @@ CONTRIBUTING.md has the commands. The suite covers:
   with its captured input served by the content endpoint, a `post_call`
   carrying `provider_metadata.request_id`, and a `post_call` carrying a
   prompt-cache read as `tokens_cache_read`
+
+### Recorded payloads
+
+What an agent or a framework really sends is recorded by a script,
+scrubbed, checked and committed, and the mappers are tested against
+those files:
+
+- `tests/fixtures/otlp/<agent>-<version>/<scenario>/` holds the OTLP
+  requests of the agents and frameworks that export OpenTelemetry, with
+  the payloads their hooks received in the same run under `hooks/`;
+- `tests/fixtures/agents/<agent>-<version>/<scenario>/` holds the
+  payloads of the coding agents that report another way.
+
+Each scenario has one `manifest.json` that lists its files. For a coding
+agent it also states the agent, the version, the system, the commands,
+whether content was on, and `source`: `recorded` (this repository's
+recorder ran the real program), `third-party capture` (with the project
+and its licence) or `written from source` (with what it was written
+from). A guide or a changelog calls a behaviour supported only when a
+scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
+recording without these fields; it is older than they are.
+
+`tests/otlp/fixture_checks.py` walks both trees, in the recorder before
+it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
+the committed files. It refuses an unlisted file, an incomplete
+manifest, a user name, a home path, an email address, a provider's
+request id and anything shaped like a credential.
+`tests/fixtures/otlp/README.md` has the scenarios and the commands.
+Recording runs by hand, never in CI.
+
+### The agent sandbox
+
+`tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
+with nothing of the caller's: a built-from-scratch environment, and a
+home, configuration folder, working directory and temporary directory of
+its own, with the agent's updates and its vendor's telemetry off. It
+runs on Linux and macOS.
+
+- `PATH` is one folder the sandbox makes, then `/usr/bin:/bin`. The
+  folder holds the stand-in `claude` (`scripts/fake-claude.sh`) and links
+  to `node` and to the agents the run asked for. The caller's `PATH` is
+  never extended, because the folder that holds `node` on a developer's
+  machine often holds the real `claude`, which `flightdeck connect` runs.
+- Before every start it resolves `claude` in that environment and stops
+  unless the answer is the stand-in.
+- It refuses an agent found on the caller's `PATH` inside the caller's
+  home (an agent there is named by its path), one on a Windows drive, a
+  Windows executable, and the real Claude Code under any name.
+- It refuses port 4000, the developer's own Flightdeck, in a variable, an
+  argument or a configuration file of the sandbox's home, and
+  `flightdeck connect <agent>` without `--server`, which could fall back
+  to it.
+- It refuses a home or a configuration folder outside its own, and a
+  credential in an argument, where other processes can read it.
+- Every run has a time limit, and its whole process group is stopped at
+  the end.
+
+A real Claude Code never runs here. `tests/agents/stub_model.py` answers
+as a model provider does, from a script of replies (OpenAI's Responses
+API), so an agent can run a whole turn without a key.
 
 ### Image and compose smoke
 

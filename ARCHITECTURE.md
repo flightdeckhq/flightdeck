@@ -3165,7 +3165,7 @@ background notice answered with another) sends none. `signal_data`:
 | `terminal_reason`, `stop_reason`, `api_error_status` | the result's own, when present |
 | `model_turns` | the result's `num_turns` |
 | `duration_ms` | the turn's wall time as Claude Code measured it |
-| `duration_api_ms` | the turn's share of Claude Code's running total of API time, which counts its helper calls and calls that ran at once, so it can exceed `duration_ms`. Left out when the result states no total (0, as after a `/compact`) and on the result after such a one, whose share would hold two turns' |
+| `duration_api_ms` | the turn's share of Claude Code's running total of API time, which counts its helper calls and calls that ran at once, so it can exceed `duration_ms`. Left out when the result states no total (0, as after a `/compact`) and on the result after such a one, whose share would hold two turns'. A result that ran no model turn and added no cost (a `/clear`) took no time, so the next share is still one turn's |
 | `permission_denials` | how many refused calls the result lists that no earlier result of the run listed |
 | `trigger` | the kind of message that started the turn, when it was not a person's prompt (`task-notification`, `peer`, ...) |
 | `cost_reported`, `cost_source`, `cost_basis` | on a `metered` run only: the turn's share of `total_cost_usd` in USD, `agent`, and Claude Code's `costBasis` for the run's models (`list`, `managed`, `unknown`, or `mixed` when they differ). Left out when the result states no cost; the next share then includes it, so a run's shares add up to its total |

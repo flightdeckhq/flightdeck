@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { SessionDrawer, tabContentView } from "@/components/session/SessionDrawer";
+import { SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
 import type { CustomDirective } from "@/lib/types";
 import { TEXT_SAFE_FLOOR, THEMES, labelRatio, readThemeTokens } from "./support/theme-contrast";
 
@@ -1755,19 +1756,21 @@ describe("SessionDrawer — Stop Agent belongs to its run", () => {
   });
 
   it("its Shutdown pending timer goes with the drawer", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const set = vi.spyOn(globalThis, "setTimeout");
+    const clear = vi.spyOn(globalThis, "clearTimeout");
     try {
       const { unmount } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
-      const before = vi.getTimerCount();
       confirmStop();
-      await act(async () => {});
-      expect(screen.getByTestId("shutdown-pending-indicator")).toBeInTheDocument();
-      expect(vi.getTimerCount()).toBeGreaterThan(before);
+      expect(await screen.findByTestId("shutdown-pending-indicator")).toBeInTheDocument();
+      const started = set.mock.calls.findIndex(([, delay]) => delay === SUCCESS_MESSAGE_DISPLAY_MS);
+      expect(started).toBeGreaterThanOrEqual(0);
+      const timer = set.mock.results[started]!.value;
+      expect(clear).not.toHaveBeenCalledWith(timer);
       unmount();
-      act(() => vi.advanceTimersByTime(0));
-      expect(vi.getTimerCount()).toBe(0);
+      expect(clear).toHaveBeenCalledWith(timer);
     } finally {
-      vi.useRealTimers();
+      set.mockRestore();
+      clear.mockRestore();
     }
   });
 

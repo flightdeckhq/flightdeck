@@ -63,6 +63,11 @@ type OTLPMapping struct {
 	// becomes a session_start and a session_end. The receiver charges it
 	// with the events, before anything is published or staged.
 	StagedUnits int
+	// ContentWithheld counts the request's records whose resource
+	// declared capture while the server keeps no OTLP content: the router
+	// removed the declaration, so nothing of their content is in Events
+	// or staged. The message names the count too.
+	ContentWithheld int64
 }
 
 // otlpTokenKey carries the validated token of an OTLP request in its

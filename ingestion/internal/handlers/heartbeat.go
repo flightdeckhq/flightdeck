@@ -17,7 +17,7 @@ type HeartbeatRequest map[string]any
 // HeartbeatHandler handles POST /v1/heartbeat.
 //
 // @Summary      Agent heartbeat
-// @Description  Validates bearer token, publishes heartbeat to NATS, returns directive envelope
+// @Description  Validates bearer token, publishes heartbeat to NATS, returns directive envelope. A directive names the session it was addressed to in session_id.
 // @Tags         heartbeat
 // @Accept       json
 // @Produce      json
@@ -86,7 +86,7 @@ func HeartbeatHandler(
 
 		// Look up pending directive for this session
 		resp := map[string]any{"status": "ok", "directive": nil}
-		d, lookupErr := dirStore.LookupPending(r.Context(), sessionID)
+		d, lookupErr := dirStore.LookupPending(r.Context(), []string{sessionID})
 		if lookupErr != nil {
 			slog.Error("directive lookup error", "session_id", sessionID, "err", lookupErr)
 		} else if d != nil {

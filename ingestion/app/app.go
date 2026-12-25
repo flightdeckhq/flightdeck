@@ -50,6 +50,9 @@ type Config struct {
 	// GenAIClaimInterval is the OTLP GenAI assembler's claim interval;
 	// zero keeps the assembler's default.
 	GenAIClaimInterval time.Duration
+	// OTLPContentOff keeps no content from any OTLP source, whatever its
+	// exporter declares; see config.Config.OTLPContent.
+	OTLPContentOff bool
 	// StreamMaxAge, StreamMaxBytes and StreamReplicas are the FLIGHTDECK
 	// stream settings ingestion owns (see the nats package).
 	StreamMaxAge   time.Duration
@@ -71,6 +74,7 @@ func fromEnv(c config.Config) Config {
 		NatsURL:            c.NatsURL,
 		RateLimitPerMinute: c.RateLimitPerMinute,
 		GenAIClaimInterval: c.GenAIClaimInterval,
+		OTLPContentOff:     c.OTLPContent == config.OTLPContentOff,
 		StreamMaxAge:       c.StreamMaxAge,
 		StreamMaxBytes:     c.StreamMaxBytes,
 		StreamReplicas:     c.StreamReplicas,
@@ -132,8 +136,8 @@ type directiveAdapter struct {
 	store *directive.Store
 }
 
-func (a *directiveAdapter) LookupPending(ctx context.Context, sessionID string) (*handlers.DirectiveResponse, error) {
-	d, err := a.store.LookupPending(ctx, sessionID)
+func (a *directiveAdapter) LookupPending(ctx context.Context, sessionIDs []string) (*handlers.DirectiveResponse, error) {
+	d, err := a.store.LookupPending(ctx, sessionIDs)
 	if err != nil || d == nil {
 		return nil, err
 	}
@@ -143,6 +147,7 @@ func (a *directiveAdapter) LookupPending(ctx context.Context, sessionID string) 
 	// to the registered handler.
 	return &handlers.DirectiveResponse{
 		ID:            d.ID,
+		SessionID:     d.SessionID,
 		Action:        d.Action,
 		Reason:        d.Reason,
 		DegradeTo:     d.DegradeTo,
@@ -211,7 +216,14 @@ func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
 	// attachment check), the recorded GenAI frameworks to the staging
 	// store the assembler drains, anything else counted as rejected.
 	stagingStore := otlpstage.NewStore(a.db)
-	otlpDialect := handlers.NewOTLPRouter(handlers.NewClaudeCodeDialect(sessAttacher), stagingStore)
+	otlpContent := config.OTLPContentDeclared
+	var routerOpts []handlers.RouterOption
+	if cfg.OTLPContentOff {
+		otlpContent = config.OTLPContentOff
+		routerOpts = append(routerOpts, handlers.WithContentOff())
+	}
+	slog.Info("otlp content capture", "setting", otlpContent)
+	otlpDialect := handlers.NewOTLPRouter(handlers.NewClaudeCodeDialect(sessAttacher), stagingStore, routerOpts...)
 	a.durations = metrics.NewRequestDurations()
 	a.srv = server.New(cfg.ListenAddr, a.validator, publisher, dirStore, sessAttacher, otlpDialect,
 		cfg.RateLimitPerMinute, a.durations)

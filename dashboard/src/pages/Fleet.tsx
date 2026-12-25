@@ -1,7 +1,6 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { useFleet } from "@/hooks/useFleet";
+import { useFleetWindow } from "@/hooks/useFleetWindow";
 import { useFleetStore } from "@/store/fleet";
-import { useHistoricalEvents } from "@/hooks/useHistoricalEvents";
 import { FleetPanel } from "@/components/fleet/FleetPanel";
 import { EventFilterBar } from "@/components/fleet/EventFilterBar";
 import { LiveFeed } from "@/components/fleet/LiveFeed";
@@ -179,7 +178,29 @@ export function Fleet() {
     }
   }, []);
 
-  const { flavors, loading, error } = useFleet(handleNewEvent);
+  // Default to ``1m`` so the page lands on the live-monitor
+  // view: the swimlane shows what the fleet is doing RIGHT
+  // NOW, not the last hour of history. Operators widen via
+  // the time picker (1m / 5m / 15m / 30m / 1h) when they want
+  // historical context. The ``recent_sessions`` rollup on
+  // /v1/fleet still surfaces each agent's most-recent
+  // sessions independently of this window so the merge in
+  // ``buildFlavors`` always has data to populate the row
+  // from; the SwimLane row's clip filter then renders only
+  // the events whose ``occurred_at`` falls inside the user's
+  // chosen window, and ``Return to live`` snaps back to this
+  // 1m default.
+  const [timeRange, setTimeRange] = useState<TimeRange>(DEFAULT_TIME_RANGE);
+
+  // The live roster and the selected window's events, loaded newest
+  // first, page by page, and again when the live stream opens or
+  // reconnects.
+  const {
+    flavors,
+    loading,
+    error,
+    windowEvents: historicalEvents,
+  } = useFleetWindow(timeRange, handleNewEvent);
   const contextFacets = useFleetStore((s) => s.contextFacets);
 
   // The per-agent swimlane modal a row's runs chip opens (a row whose
@@ -249,20 +270,6 @@ export function Fleet() {
     return set;
   }, [flavors, contextFilters, sessionMatchesContext]);
 
-  // Default to ``1m`` so the page lands on the live-monitor
-  // view: the swimlane shows what the fleet is doing RIGHT
-  // NOW, not the last hour of history. Operators widen via
-  // the time picker (1m / 5m / 15m / 30m / 1h) when they want
-  // historical context. The ``recent_sessions`` rollup on
-  // /v1/fleet still surfaces each agent's most-recent
-  // sessions independently of this window so the merge in
-  // ``buildFlavors`` always has data to populate the row
-  // from; the SwimLane row's clip filter then renders only
-  // the events whose ``occurred_at`` falls inside the user's
-  // chosen window, and ``Return to live`` snaps back to this
-  // 1m default.
-  const [timeRange, setTimeRange] = useState<TimeRange>(DEFAULT_TIME_RANGE);
-
   // Wall-clock tick. Re-renders once per second so the token window
   // filter below (Bug 4) ages events out of the rolling window even
   // when no new events are arriving. Pure client-side; no extra
@@ -323,12 +330,6 @@ export function Fleet() {
   const [selectedEvent, setSelectedEvent] = useState<AgentEvent | null>(null);
   const [directEventDetail, setDirectEventDetail] = useState<AgentEvent | null>(null);
   const [activeFilter, setActiveFilter] = useState<string | null>(null);
-
-  // The selected window's events, loaded newest first, page by page.
-  // Loaded again after the live stream reconnects (``resyncSeq``), so
-  // events sent while it was down fill in.
-  const resyncSeq = useFleetStore((s) => s.resyncSeq);
-  const { events: historicalEvents } = useHistoricalEvents(timeRange, resyncSeq);
 
   // Merge every page into eventsCache and the live feed. Both merge by
   // event id, so a range switch only adds circles and history never
@@ -889,6 +890,8 @@ export function Fleet() {
         onClose={() => setSelectedEvent(null)}
         onViewRun={(sessionId) => {
           setSelectedEvent(null);
+          // The run itself, not the event a circle opened before it.
+          setDirectEventDetail(null);
           selectSession(sessionId);
         }}
       />

@@ -209,7 +209,8 @@ func BuildEventExtra(e consumer.EventPayload) ([]byte, error) {
 	}
 	// Operator-actionable enrichment.
 	// Project policy_decision (shared block on the 5 policy event
-	// types) + originating_event_id (chain) + originating_call_context
+	// types) + originating_event_id (chain) + turn_id (the event's turn,
+	// on any event type) + originating_call_context
 	// (MCP-policy events) through to events.payload unchanged. Always
 	// included when present; capture_prompts does not gate state
 	// metadata.
@@ -221,6 +222,9 @@ func BuildEventExtra(e consumer.EventPayload) ([]byte, error) {
 	}
 	if e.OriginatingEventID != "" {
 		extra["originating_event_id"] = e.OriginatingEventID
+	}
+	if e.TurnID != "" {
+		extra["turn_id"] = e.TurnID
 	}
 	if e.OriginatingCallContext != "" {
 		extra["originating_call_context"] = e.OriginatingCallContext

@@ -259,7 +259,8 @@ export function refusedForGood(sent, timestamp, now = Date.now()) {
 
 /**
  * The event id of the ``post_call`` for one model call, derived from the
- * provider's message id. Every copy of the same call carries the same id
+ * provider's message id, or for a compaction's call from the uuid of the
+ * record of its outcome. Every copy of the same call carries the same id
  * (a hook that re-reads the transcript after a reboot cleared the sent
  * markers sends it again), and the worker stores an event id once, so a
  * call is counted once.

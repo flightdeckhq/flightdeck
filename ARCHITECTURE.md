@@ -3706,7 +3706,8 @@ These stay synchronous:
 - `SessionEnd` hands off to its worker inside Claude Code's exit budget;
 - `PreCompact`, `PostCompact` and `PostModelSwitch` are rare and send one
   event each (`PostCompact` after the transcript flush, which seldom finds
-  more than the compaction's own call), and in a print-mode run a compaction or a `/model` switch
+  more to send than the compaction's own call, but also sends what earlier
+  hooks still owe), and in a print-mode run a compaction or a `/model` switch
   is often the run's last act, so Claude Code would cancel them as
   pending async hooks at exit. Claude Code holds the next request up to
   five seconds for a `PostModelSwitch` hook's output; the plugin's
@@ -4263,8 +4264,8 @@ hand-back's own result. Until it is accepted the end is owed:
 before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
-`Stop`, `StopFailure`, `Interrupt` or `SubagentStop`) sends the remaining
-turns and the end, and the `SessionEnd` worker does so last; as with a
+`Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
+the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
 turn's claim, an entry whose process is alive is left to it. An end still owed
 when its subagent is resumed is sent before the resume's
 `session_start`, and dropped if that fails, so that it cannot close the

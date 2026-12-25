@@ -1707,6 +1707,93 @@ def test_adk_interactions_are_metered_once_each_in_the_agents_scope(
     assert child["parent"] == ROOT and _closed(child)
 
 
+def test_adk_s_deferred_tier_is_one_call_reported_by_its_last_poll(
+    adk: ADK, patched: tuple[Session, MagicMock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``RunConfig(service_tier="deferred")`` creates a background run and
+    polls it: one call, with the tokens of the poll that finds it finished."""
+    import json
+
+    import httpx
+    from google import genai
+    from google.adk.agents.run_config import RunConfig
+    from google.adk.models import interactions_utils
+    from google.adk.models.google_llm import Gemini
+
+    from flightdeck_sensor.interceptor import google_interactions
+
+    if not hasattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS"):
+        pytest.skip("this Google ADK does not poll a deferred interaction")
+    monkeypatch.setattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS", 0)
+    session, _client = patched
+    created: list[dict[str, Any]] = []
+    polls: list[str] = []
+
+    def gemini_api(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            created.append(json.loads(request.content))
+            run_id = f"int_{len(created)}"
+            state: dict[str, Any] = {"status": "queued"}
+        else:
+            run_id = request.url.path.rsplit("/", 1)[1]
+            polls.append(run_id)
+            state = {"status": "in_progress"}
+            if polls.count(run_id) > 1:
+                state = {
+                    "status": "completed",
+                    "steps": [
+                        {"type": "model_output", "content": [{"type": "text", "text": "ok"}]}
+                    ],
+                    "usage": {
+                        "total_input_tokens": 10,
+                        "total_output_tokens": 2,
+                        "total_thought_tokens": 3,
+                        "total_tokens": 15,
+                    },
+                    "updated": "2026-12-25T10:00:01Z",
+                }
+        body = {
+            "id": run_id,
+            "object": "interaction",
+            "model": "gemini-3.1-flash-lite",
+            "service_tier": "deferred",
+            "created": "2026-12-25T10:00:00Z",
+            **state,
+        }
+        return httpx.Response(200, json=body)
+
+    model = Gemini(
+        model="gemini-3.1-flash-lite",
+        use_interactions_api=True,
+        client=genai.Client(
+            api_key="test-key",
+            http_options=adk.types.HttpOptions(
+                httpx_async_client=httpx.AsyncClient(transport=httpx.MockTransport(gemini_api))
+            ),
+        ),
+    )
+    root = adk.LlmAgent(name="root_agent", description="root", model=model)
+    google_interactions.patch_google_interactions(quiet=True)
+    try:
+        events = _run(adk, root, run_config=RunConfig(service_tier="deferred"))
+    finally:
+        google_interactions.unpatch_google_interactions()
+
+    assert events[-1].content.parts[0].text == "ok"
+    assert [body["background"] for body in created] == [True]
+    assert polls == ["int_1"] * 2
+    queue = session.event_queue
+    assert isinstance(queue, MagicMock)
+    queued = [c.args[0] for c in queue.enqueue.call_args_list]
+    assert [p["event_type"] for p in queued] == ["pre_call", "post_call"]
+    post_call = queued[1]
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (10, 5)
+    assert (post_call["stop_reason"], post_call["service_tier"]) == ("completed", "deferred")
+    # It waited in a queue: how long it ran is not known.
+    assert post_call["latency_ms"] is None
+    assert post_call["content"]["input"] == created[0]["input"]
+
+
 # ----------------------------------------------------------------------
 # Lazy import
 # ----------------------------------------------------------------------

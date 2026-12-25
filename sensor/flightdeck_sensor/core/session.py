@@ -450,6 +450,12 @@ class Session:
         self.open_stream_guards: weakref.WeakSet[Any] = weakref.WeakSet()
         self.open_stream_guards_lock = threading.Lock()
         self.queued_stream_settles: collections.deque[Any] = collections.deque()
+        # Calls the provider accepted and has not finished (Gemini's
+        # background interactions), by the id their result is read under,
+        # oldest first. Read and written only under open_stream_guards_lock:
+        # the session's end settles them with the open streams, and a
+        # signal's shutdown then checks one lock for both.
+        self.pending_interactions: collections.OrderedDict[str, Any] = collections.OrderedDict()
 
         # Child-session posts a framework wrap handed to a worker thread
         # (see track_child_post); end() waits for them before its own
@@ -664,8 +670,9 @@ class Session:
             raise DirectiveError("shutdown", reason)
 
     def _settle_open_streams(self, lock_wait: float | None = None) -> None:
-        """Settle the streams still open on this session, queuing their
-        post_call events. Never raises. With ``lock_wait`` (a signal's
+        """Settle the streams still open on this session, and the calls
+        whose result was never read, queuing their post_call events. Never
+        raises. With ``lock_wait`` (a signal's
         shutdown) the stream guards' lock is waited for only that long;
         while it stays held the streams are left unsettled."""
         try:

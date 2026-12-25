@@ -19,6 +19,8 @@
 		<string>--allowed-hosts</string>
 		<string>fd.internal,.example.com</string>
 		<string>--metrics</string>
+		<string>--otlp-content</string>
+		<string>off</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

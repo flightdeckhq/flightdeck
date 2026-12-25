@@ -482,9 +482,10 @@ type SubagentMessage struct {
 // settled yet because state another goroutine, or another worker
 // replica, is still writing has not landed: a session_end whose
 // session_start is in flight, an event carrying content whose session
-// has no capture posture yet, a late call of an assembled
-// OpenTelemetry session whose re-attaching session_start is in flight,
-// or a late call of a client with two sources whose session's end is
+// has no capture posture yet, an event with content to withhold whose
+// session's row cannot say yet whether it came over OTLP, a late call of
+// an assembled OpenTelemetry session whose re-attaching session_start is
+// in flight, or a late call of a client with two sources whose session's end is
 // not stored yet.
 // The consumer NAKs the message with a delay instead of logging a
 // processing error, and the message comes back on its next delivery.

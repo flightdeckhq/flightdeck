@@ -431,6 +431,7 @@ flightdeck/
 │   │   │   ├── event.go        # Route incoming event to session, writer, policy evaluator
 │   │   │   ├── model_fields.go # Write-path model rules: billing-mode default, model_requested / model_served, canonical id
 │   │   │   ├── failed_stream.go # A failed stream's delivered and billed tokens on its llm_error, counted like a post_call
+│   │   │   ├── otlp_content.go # The content of OTLP sessions' events removed when the server keeps none
 │   │   │   ├── session.go      # State machine: active/idle/stale/closed/lost + reconciler
 │   │   │   └── policy.go       # Threshold evaluation, directive emission
 │   │   └── writer/
@@ -4908,7 +4909,9 @@ delivery the retry budget allows (an event carrying content waits for
 its session's posture first; see Worker > NATS consumer), is dropped
 and `has_content` is forced false on the stored row. This prevents a forged
 event on the message bus from persisting prompt content for a
-capture-off session. When `capture_prompts=true` for the session, the
+capture-off session. On a server set to keep no OTLP content the workers
+drop an OTLP session's content whatever its row says (OTLP ingest >
+Content). When `capture_prompts=true` for the session, the
 `content` field contains a `PromptContent` object the worker stores in
 `event_content`, setting `has_content=true` on the event row. Its
 `system` is the call's system prompt as the provider received it, by
@@ -4942,11 +4945,14 @@ on `session_start` only; other clients may send it on any event. The
 worker reads it on every type but `session_end`. For every client but two
 it is stored once: the first non-empty context, whichever event brings
 it, becomes `sessions.context`, and the context of a later event does not
-change it. The exception is Codex CLI (`codex`) and Gemini CLI
-(`gemini_cli`): the worker merges the context of each of their events
-into the stored one key by key, and a later `session_start` from their
-hooks replaces the keys it carries (see Session state machine > A context
-from two sources).
+change it. Two cases store nothing: an event that arrives on a closed
+session and does not re-attach it is skipped whole, its context
+included, and a second `session_start` does not fill a stored empty
+object (`{}`), although any other event does. The two clients are Codex
+CLI (`codex`) and Gemini CLI (`gemini_cli`): the worker merges the
+context of each of their events into the stored one key by key, and a
+later `session_start` from their hooks replaces the keys it carries (see
+Session state machine > A context from two sources).
 
 #### Token, model and cost fields
 
@@ -5541,9 +5547,9 @@ record of any other resource, with a message naming its scope (`scope
 
 **Content.** Content that arrives over OTLP is kept only when two things
 hold. The exporter declares it: the resource carries
-`flightdeck.capture_prompts=true`. And the server allows it: ingestion
-runs with `FLIGHTDECK_OTLP_CONTENT` unset or `declared`. With
-`FLIGHTDECK_OTLP_CONTENT=off` the receiver removes the attribute, every
+`flightdeck.capture_prompts=true`. And the server allows it: it runs
+with `--otlp-content declared` (`FLIGHTDECK_OTLP_CONTENT`), the default.
+With `--otlp-content off` the receiver removes the attribute, every
 occurrence of it, from every resource of a logs or traces request before
 a dialect reads the request. Everything after that runs as for an
 exporter that never declared capture: each session a request starts says
@@ -5554,8 +5560,11 @@ setting belongs to the server's operator: no request, resource attribute,
 token or API call changes it, and it can only withhold content, never
 turn capture on. Any other value refuses the start, naming the two, so a
 typo cannot leave content on. It covers the OTLP routes; the sensor and
-the plugin declare capture on `POST /v1/events`. Ingestion logs the
-setting once at start (`otlp content capture`).
+the plugin declare capture on `POST /v1/events`. The binary hands what
+its flag or variable decided to ingestion and the workers in
+`FLIGHTDECK_OTLP_CONTENT`, and each logs it once at start (`otlp content
+capture`), so a deployment that runs them apart shows whether they
+agree.
 
 An exporter whose declaration is not honoured is told in
 `partial_success`: `content not stored: content capture is off on this
@@ -5564,15 +5573,64 @@ resources that declared capture, joined with `; ` to the reasons for any
 rejected records. The export's log line has the same count as
 `content_withheld`. Both are counts; neither quotes an attribute.
 
-What the setting does not reach: it is applied to a request as it
-arrives, by the replica that receives it, so it holds for all traffic
-once every replica has restarted with it. Content already in
-`event_content` stays, and content staged or published to the message bus
-before the restart is still assembled and stored. A session that began
-with capture on keeps `capture_prompts=true` on its row, which is written
-once; its later events carry no content. A session that began under `off`
-stays without content after the server goes back to `declared`; new
-sessions capture again.
+Content that was staged before the setting changed is not stored either.
+With `off` the assembler takes every trace as one without capture,
+whatever posture its row has, so its sessions say `capture_prompts=false`
+and its events, whose ids do not change, carry no content, sub-agent
+message or error text. The content sweep deletes staged content of any
+age instead of waiting a day, once when the assembler starts and then
+every minute (GenAI dialect, below).
+
+Nor is content that was published to the message bus before the restart,
+which can wait there for days while no worker runs. With `off` the
+workers remove it from every event of a session that came over OTLP,
+right after the duplicate check and before anything else reads the event:
+
+| Field | What is left |
+|---|---|
+| `content`, `has_content` | nothing, `false` |
+| `incoming_message`, `outgoing_message` | nothing |
+| `arguments`, `rendered`, and `result` on every event but a `directive_result` | nothing |
+| `error.message` of a `tool_call` or `mcp_tool_call` | `<redacted>` |
+| `error.message` of a `session_end` | nothing |
+| `error.error_message` of an `llm_error` | the summary in front of the first `: ` |
+| `capture_prompts` of a `session_start` | `false` |
+
+An `error` on these events that is not an object is content whole: a
+tool's becomes `<redacted>`, the others' is removed. Tokens, costs,
+names, types and ids stay. The rules do not ask what the session's row
+says about capture, so they also hold on a session that began with
+capture on. Whether a session came over OTLP is decided like this:
+
+- an event whose `client_type` is `otlp` did, and one whose `client_type`
+  is `flightdeck_sensor` did not;
+- a `session_start` says so itself, in `context.telemetry`: `otlp`, or a
+  value that begins with `otlp+` (hooks that report beside the agent's own
+  telemetry), so a session such a hook starts is stored with
+  `capture_prompts=false` too;
+- any other event goes by the `context.telemetry` stored on its session's
+  row. When the row is missing or has no capture posture yet, the event is
+  redelivered as one that waits for its posture is (Worker > NATS
+  consumer). On the last delivery an answer that is still missing, or a
+  read that fails, counts as OTLP.
+
+Only an event that has something to remove is asked about, and the
+sessions of the sensor and of the Claude Code plugin keep their content.
+With `declared` none of this runs and no query is added.
+
+What the setting does not reach: each replica applies it to the requests
+it receives, the traces it assembles and the events it stores, so it
+holds for all traffic once every replica, of the workers as well as of
+ingestion, has restarted with it. Content already in `event_content`
+stays, and a published message stays in the bus's file until the stream's
+age limit, where no API reads it. A trace whose content was swept and
+that is assembled only after the server went back to `declared` keeps its
+own posture: its sessions say capture is on, and only what was staged
+since has content. A session that began with capture on keeps
+`capture_prompts=true` on its row, which is written once; its later
+events carry no content. A session that began under `off` stays without
+content after the server goes back to `declared`; new sessions capture
+again.
 
 Many agents send content whatever their own switches say, so what arrives
 never counts as a declaration. Every dialect follows these rules:
@@ -5599,10 +5657,10 @@ never counts as a declaration. Every dialect follows these rules:
    that holds a command line, a path or a URL is content.
 7. Where an `llm_error` carries the provider's text, the text follows a
    summary and `: `, and the summary alone (`Claude Code API error (HTTP
-   529)`) is what is left with capture off.
+   529)`) is what is left with capture off. The workers cut there too.
 8. Every synthetic `session_start` carries `context.telemetry`: `otlp`, or
    a value that begins with `otlp+` for a source that adds another channel
-   to its telemetry.
+   to its telemetry. The workers recognise the session by it.
 9. Every source the router maps has a case, from its own recordings, in
    the test that sends declared content to a server set to `off` and looks
    for it in every event, staged record, answer and log line. The test
@@ -5994,12 +6052,14 @@ tokens. A trace's staged records are deleted 1 hour after a `complete`
 assembly and 24 hours after any other, so late ancestry can still be
 used while its session can still be re-attached; a sweep every 10
 minutes deletes expired traces, and one every minute deletes staged
-content more than 24 hours and 30 seconds after it was staged. A record
-that arrives after its trace's rows were deleted starts a new trace row
-with no ancestry: it is assembled as a trace whose root never arrived,
-its calls going to the unattributed session, and a record already
-assembled before is published under the same ids again, which the
-worker drops as copies.
+content more than 24 hours and 30 seconds after it was staged. On a
+server that keeps no OTLP content the second sweep deletes staged content
+of any age and also runs when the assembler starts. A record that
+arrives after its trace's rows were deleted starts a new trace row with
+no ancestry: it is assembled as a trace whose root never arrived, its
+calls going to the unattributed session, and a record already assembled
+before is published under the same ids again, which the worker drops as
+copies.
 
 **Sessions.** Each `invoke_agent` span with a `gen_ai.agent.name` is a
 session. An agent span with no agent span among its ancestors is a
@@ -6191,21 +6251,22 @@ Captured content is the one content Flightdeck writes outside
 `otlp_span_content` while its trace is assembled, is written only when
 the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
-seconds. With capture off nothing is staged, and no content reaches any
-table. Assembled content lands in `event_content` like any other, stored
-as the framework sent it, never converted to a provider's format, with
+seconds (at any age when the server keeps no OTLP content). With capture
+off nothing is staged, and no content reaches any table. Assembled
+content lands in `event_content` like any other, stored as the framework
+sent it, never converted to a provider's format, with
 `provider=otel_genai`. A `post_call` carries content when its call has
 input messages, output messages or system instructions (tool definitions
 alone describe the agent, not the call, so a call with only those
-carries none): `system` from `gen_ai.system_instructions`, as staged
-(a string that holds a JSON object or array is read as that JSON): a
-list, the conventions' list of parts that every recorded framework
-sends, is stored in `system_blocks` as the list; text in
-`system_prompt` as the text; any other value (an object, from such a
-string or a map attribute, a number or a boolean) in `system_prompt` as
-its JSON text, which the worker would otherwise drop, since it stores a
-`system` only as text or a list. `messages` from the input messages and `response`
-from the output messages (each `[]` when absent), `tools` from the tool
+carries none): `system` from `gen_ai.system_instructions`, as staged (a
+string that holds a JSON object or array is read as that JSON): a list,
+the conventions' list of parts that every recorded framework sends, is
+stored in `system_blocks` as the list; text in `system_prompt` as the
+text; any other value (an object, from such a string or a map attribute,
+a number or a boolean) in `system_prompt` as its JSON text, which the
+worker would otherwise drop, since it stores a `system` only as text or
+a list. `messages` from the input messages and `response` from the
+output messages (each `[]` when absent), `tools` from the tool
 definitions and `model` the requested model (empty when none). A Google
 ADK `post_call` takes its content from the log record with its span id,
 whichever of the two arrived first; the log record's keys win over the
@@ -6225,8 +6286,9 @@ and result only inside the next model call's messages, so its
 only at assembly, so it is staged like a child's, then deleted with the
 trace's content without being published. The same text is in the root's
 model calls' `messages` and `response`. An assembler that publishes
-without capture (the posture turned off during the assembly) drops all
-of it: content, sub-agent messages and error text.
+without capture (the posture turned off during the assembly, or the
+server keeps no OTLP content) drops all of it: content, sub-agent
+messages and error text.
 
 **Lifecycle.** A GenAI session reaches the dashboard after its run
 ends, 3 to 30 seconds later, already closed, with the run's own start
@@ -6436,7 +6498,11 @@ redelivery of an early `session_end` does, each after one second and
 after two:
 
 - an event carrying content whose row is missing or has no capture
-  posture, before the worker falls back to lazy creation;
+  posture, before the worker falls back to lazy creation. With
+  `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message, an
+  MCP call's input or output, or error text waits the same way, since the
+  row also says whether the session came over OTLP (OTLP ingest >
+  Content);
 - a token-bearing event (a `post_call`, `embeddings`, or an `llm_error`
   carrying partial tokens, with `tokens_total` above zero) that finds
   its row closed with its stream sequence above a known `closed_seq`,
@@ -7842,8 +7908,9 @@ in. The partial indexes keep the due-trace claim and the retention sweep
 on the rows they need: `pending` traces by `resolve_at`, finished ones
 by `assembled_at`; `otlp_span_content_staged_idx` serves the content
 backstop sweep, which deletes rows whose `staged_at` is more than 24
-hours and 30 seconds old. Deleting a trace row removes its records and their
-content by cascade.
+hours and 30 seconds old, or every row staged before the sweep when
+ingestion runs with `FLIGHTDECK_OTLP_CONTENT=off`. Deleting a trace row
+removes its records and their content by cascade.
 
 ### `model_pricing` (prices for estimated cost, written by the API)
 
@@ -8644,19 +8711,22 @@ strips gateway and platform prefixes, Bedrock region prefixes (`us.`,
 `eu.`, `apac.`, `global.`) and the `anthropic.` vendor prefix with its
 `-v1:0` suffix, the Vertex `@date` suffix and OpenRouter's `:free` /
 `:beta` suffixes, and turns dotted Claude versions into the API's
-hyphenated form. Before any of those, a Claude id (one containing
-`claude`) loses a trailing context-window tag, a number and `k` or `m`
-in brackets: `claude-opus-5-5[1m]` is `claude-opus-5-5`. It is the same
-model, and a long prompt's price follows its token count. Claude Code's
-hooks send the tag and its transcripts do not, so without this rule one
-session would alternate between two models. The tag stays in
-`model_requested`. Brackets in any other vendor's id are kept, because
-what they mean there is unknown.
-A dated snapshot keeps its date. An OpenAI fine-tune
-(`ft:<base>:<org>:...`) becomes `ft:` plus its canonical base model, the
-form the catalogue prices it under, and a Hugging Face Hub model a local
-server pulled (`hf.co/<org>/<model>:<quant>`) is kept whole, host and
-organisation included. A Gemini resource name is its last path segment
+hyphenated form. An id that contains `claude` also loses a trailing
+context-window tag, a number and `k` or `m` in brackets, before those
+rules and again after them, since a suffix can follow it:
+`claude-opus-5-5[1m]` and `claude-opus-5-5[1m]:beta` are both
+`claude-opus-5-5`. It is the same model, and a long prompt's price
+follows its token count. Claude Code's hooks send the tag and its
+transcripts do not, so without this rule one session would alternate
+between two models. The tag stays in `model_requested`. The test is on
+the whole id as sent, gateway path included, so `claude-proxy/gpt-5[1m]`
+is `gpt-5`; an id without `claude` anywhere in it keeps its brackets,
+because what they mean there is unknown. A dated snapshot keeps its
+date. An OpenAI fine-tune (`ft:<base>:<org>:...`) becomes `ft:` plus its
+canonical base model, the form the catalogue prices it under, and a
+Hugging Face Hub model a local server pulled
+(`hf.co/<org>/<model>:<quant>`) is kept whole, host and organisation
+included. A Gemini resource name is its last path segment
 (`publishers/google/models/gemini-2.5-flash` is `gemini-2.5-flash`), and
 a Gemini `-latest` alias (`gemini-flash-lite-latest`) is kept: the
 catalogue prices the alias as itself, and a response names the model
@@ -14355,8 +14425,9 @@ fails CI when a compose file other than the dev stack's renders as
 integration tests that pause the worker container to make an ordering
 between a session's events reproducible: the binary's workers are
 goroutines of the one process, where nothing can be paused alone, so
-those tests skip against the dev stack and run here. Nothing ships
-this topology.
+those tests skip against the dev stack and run here. The stack passes
+`FLIGHTDECK_OTLP_CONTENT` from the shell to ingestion and the workers.
+Nothing ships this topology.
 
 **Public path prefixes.** Clients reach ingestion under `/ingest` and
 the query API under `/api` on one origin, and each service also accepts
@@ -14403,9 +14474,13 @@ install `<prefix>/opt/flightdeck/bin/flightdeck`, the path Homebrew
 keeps across upgrades), with the server flags `install` was given, read
 as the server reads them, a flag or else its variable in the shell
 `install` runs in: `--port`, `--public`, `--listen`, `--data-dir`,
-`--allowed-hosts`, `--metrics` and `--database-url-file`. The data dir
-is always written out, made absolute; the listen address is written as
-`--port <port>`, `--public --port <port>` or `--listen <address>`.
+`--allowed-hosts`, `--metrics`, `--otlp-content` and
+`--database-url-file`. The data dir is always written out, made
+absolute; the listen address is written as `--port <port>`, `--public
+--port <port>` or `--listen <address>`. `--otlp-content off` is written
+as the flag, not as a variable of the service, and only when it is
+`off`: an older binary put in its place then refuses to start on a flag
+it does not know, where it would ignore a variable and store content.
 Nothing else of the shell reaches the service: the manager starts it in
 its own environment. A Postgres URL holds a password, so it is never
 written into the file: `install` refuses `--database-url` and
@@ -14521,10 +14596,10 @@ On a Homebrew install (the binary resolves into
 start flightdeck`, runs the binary with no flags, and `install` says to
 use it and writes nothing, exit 4, unless it is given `--no-brew`: then
 it writes this service, which also gives a Homebrew install a port, a
-data dir or a Postgres of its choice. Either way it refuses, exit 4,
-while Homebrew's own service is loaded (`homebrew.mxcl.flightdeck` in
-launchd, `homebrew.flightdeck.service` under systemd), since the two
-would contend for the default data dir.
+data dir, a Postgres or an `--otlp-content` of its choice. Either way it
+refuses, exit 4, while Homebrew's own service is loaded
+(`homebrew.mxcl.flightdeck` in launchd, `homebrew.flightdeck.service`
+under systemd), since the two would contend for the default data dir.
 
 A systemd user manager runs while its user has a session: the service
 starts at login and stops when the last session ends. A server nobody
@@ -14790,6 +14865,7 @@ over the defaults. `--listen` combines with neither `--port` nor
 | `--domain` | `FLIGHTDECK_DOMAIN` | Public host name: TLS on `:443` with Let's Encrypt certificates, `:80` redirects; implies the non-loopback token mode |
 | `--allowed-hosts` | `FLIGHTDECK_ALLOWED_HOSTS` | Host names the binary answers for besides `localhost`, IP addresses and `--domain`, separated by commas (`fd.internal,.example.com`; `*` answers any). Unset, a loopback listen and `--domain` answer only for those and a listen address beyond loopback answers any name; see Host check. The Docker image sets `localhost` |
 | `--metrics` | `FLIGHTDECK_METRICS` | `true` starts the three services' metrics listeners on their default ports (9102, 9103, 9104) |
+| `--otlp-content` | `FLIGHTDECK_OTLP_CONTENT` | Whether content from OpenTelemetry sources may be stored: `declared` (the default) stores it when the exporter declares `flightdeck.capture_prompts=true`, `off` never does. An empty variable is the default; any other value, an empty flag included, is a usage error that names both. See OTLP ingest > Content |
 
 `flightdeck connect` (see Connecting coding agents) takes its own flags
 and reads two variables: `FLIGHTDECK_TOKEN`, the token to save with
@@ -14821,11 +14897,11 @@ domain to find the running instance.
 The three tables below list what each of the three services reads.
 The `flightdeck` binary runs them in one process: the tuning variables
 among them (stream limits, rate limit, pool size, reconciler and orphan
-timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path) and
-`FLIGHTDECK_OTLP_CONTENT` keep their names and defaults under it, and
-the rest it decides itself.
-It sets `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever database its
-flags select, the default SQLite file included) and
+timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path)
+keep their names and defaults under it, and the rest it decides itself.
+It sets `FLIGHTDECK_OTLP_CONTENT` to what `--otlp-content` or that
+variable decided, `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever
+database its flags select, the default SQLite file included) and
 `FLIGHTDECK_JWT_SECRET`, sets `ENVIRONMENT` to `dev` when it serves on
 loopback with the development token and clears it otherwise, and serves
 the services' handlers on its own listener, so no service opens a
@@ -14862,6 +14938,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_WORKER_POOL_SIZE` | NATS consumer goroutine count (default 10) |
 | `FLIGHTDECK_MIGRATE_ONLY` | `true` applies the pending embedded migrations of the database's backend and exits without consuming |
 | `FLIGHTDECK_RECONCILER_INTERVAL_SECS` | Seconds between reconciler ticks, 1 to 3600 (default 60); the worker refuses to start outside that range. The dev stack sets 5 so the integration tests that wait for a tick stay short |
+| `FLIGHTDECK_OTLP_CONTENT` | The setting of the ingestion API's variable of this name; give both services the same value. With `off` the workers store no content of a session that came over OTLP, whatever was queued before the change. The worker refuses to start on a value other than `declared` or `off`. See OTLP ingest > Content |
 | `FLIGHTDECK_ORPHAN_TIMEOUT_HOURS` | Silence window after which a `lost` session is closed with `close_reason=orphan_timeout` (default 24, must be above 0; the worker refuses to start otherwise) |
 | `FLIGHTDECK_METRICS_PORT` | Port of the metrics listener that serves `/metrics` (default 9102; `0` turns it off; the worker refuses to start outside 0 to 65535) |
 | `SHUTDOWN_TIMEOUT_SECS` | Graceful shutdown deadline (default 30) |
@@ -14909,7 +14986,7 @@ from one release tag (RELEASING.md has the sequence):
 |---|---|---|
 | Shell installer | `curl -fsSL https://flightdeck-hq.com/install.sh \| sh` | the release archive for the detected OS and CPU, verified against `checksums.txt`, into `/usr/local/bin` when writable, else `~/.local/bin`; `VERSION`, `INSTALL_DIR` and `FLIGHTDECK_RELEASE_URL` override the tag, the directory and the download host |
 | PowerShell installer | `irm https://flightdeck-hq.com/install.ps1 \| iex` | the Windows `.zip`, verified, into `%LOCALAPPDATA%\Programs\flightdeck`, added to the user's `PATH`; the same overrides |
-| Homebrew | `brew install flightdeckhq/tap/flightdeck` | the formula goreleaser writes to `flightdeckhq/homebrew-tap` on every stable release; `brew services start flightdeck` runs the binary as a user agent with no arguments and no environment, so with its defaults: `127.0.0.1:4000` and the data dir `~/.flightdeck`. The formula gives the service no data dir of its own under Homebrew's `var`, so the service and a `flightdeck` run from a terminal use one database (one of the two runs at a time: they share the port and the data dir's lock); only the service's log goes to `$(brew --prefix)/var/log/flightdeck.log`. A flag or an environment variable cannot be given to that service; for a port, a data dir or a Postgres of its own, `flightdeck service install --no-brew` writes the binary's own user service instead (Deployment > Running in the background) |
+| Homebrew | `brew install flightdeckhq/tap/flightdeck` | the formula goreleaser writes to `flightdeckhq/homebrew-tap` on every stable release; `brew services start flightdeck` runs the binary as a user agent with no arguments and no environment, so with its defaults: `127.0.0.1:4000` and the data dir `~/.flightdeck`. The formula gives the service no data dir of its own under Homebrew's `var`, so the service and a `flightdeck` run from a terminal use one database (one of the two runs at a time: they share the port and the data dir's lock); only the service's log goes to `$(brew --prefix)/var/log/flightdeck.log`. A flag or an environment variable cannot be given to that service; for a port, a data dir, a Postgres or an `--otlp-content` of its own, `flightdeck service install --no-brew` writes the binary's own user service instead (Deployment > Running in the background) |
 | PyPI | `pip install flightdeck-cli`, `uvx flightdeck-cli`, `pipx run flightdeck-cli` | one wheel per platform (`py3-none-<platform>`, built by `packaging/pypi/build_wheels.py` from goreleaser's binaries with `zipfile`, no build backend; the Linux binary gets a manylinux and a musllinux wheel; two builds are byte-identical, timestamps from the tag's commit) carrying the binary at `flightdeck_cli/bin/`, the repository LICENSE and the `flightdeck` and `flightdeck-cli` console scripts, a shim that `exec`s it (runs it as a child on Windows); the package is `flightdeck-cli` because `flightdeck` on PyPI belongs to an unrelated project; a pre-release tag publishes as a PEP 440 pre-release (`0.9.0rc1`), which `pip` and `uvx` do not pick by default |
 | Docker | `docker run --name flightdeck -p 127.0.0.1:4000:4000 -v flightdeck:/data flightdeckhq/flightdeck` | the all-in-one image (root `Dockerfile`, distroless, non-root, `linux/amd64` and `linux/arm64`): the binary with `FLIGHTDECK_DATA_DIR=/data` and `FLIGHTDECK_LISTEN=0.0.0.0:4000` set in the image's environment and nothing else to configure; the image's `HEALTHCHECK` runs `flightdeck health`, which reads the same environment (see Health checks), so `docker ps` shows the container `healthy` once it serves. The image also sets `FLIGHTDECK_ALLOWED_HOSTS=localhost`: the container answers for `localhost` and IP addresses, and a name it is reached by otherwise is added with `-e FLIGHTDECK_ALLOWED_HOSTS=localhost,<name>` (see Host check). The database is the SQLite file `/data/flightdeck.db`, and `-e FLIGHTDECK_DATABASE_URL=postgres://…` names a Postgres instead. Everything the container writes is under `/data` (the root filesystem can be read-only), which the image declares as a volume and ships with mode 0700, owned by the runtime user (uid 65532); a new named volume takes that owner and mode over, while a bind mount keeps the host directory's, which must be writable by uid 65532 and draws the data dir's mode warning when it is wider than 0700. `0.0.0.0:4000` is not loopback, so the first start mints a token, prints it in the start-up block (`docker logs`) and keeps it in `/data/secrets.json` |
 

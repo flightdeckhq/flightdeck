@@ -9,7 +9,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart="/opt/flight deck/bin/flightdeck" "--port" "4100" "--data-dir" "/home/ada/Flight \"Deck\" 'n' 100%% $$HOME $${USER} %%h \\back <&> é" "--database-url-file" "/home/ada/.secrets/fd url" "--allowed-hosts" "fd.internal,.example.com" "--metrics"
+ExecStart="/opt/flight deck/bin/flightdeck" "--port" "4100" "--data-dir" "/home/ada/Flight \"Deck\" 'n' 100%% $$HOME $${USER} %%h \\back <&> é" "--database-url-file" "/home/ada/.secrets/fd url" "--allowed-hosts" "fd.internal,.example.com" "--metrics" "--otlp-content" "off"
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=75

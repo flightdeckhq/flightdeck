@@ -1597,9 +1597,10 @@ sensor and the plugin too (their events carry content in many fields).
 
 **Date:** 2026-12-25
 **Decision:** for an id containing `claude`, canonicalisation drops a
-trailing `[<digits>k]` or `[<digits>m]` before every other rule, in the
-worker and in the API's twin: `claude-opus-5-5[1m]` is stored as
-`claude-opus-5-5`. `model_requested` keeps the id as sent.
+trailing `[<digits>k]` or `[<digits>m]` before every other rule and again
+after them, since a routing suffix can follow it, in the worker and in the
+API's twin: `claude-opus-5-5[1m]` and `claude-opus-5-5[1m]:beta` are stored
+as `claude-opus-5-5`. `model_requested` keeps the id as sent.
 **Why:** Claude Code's hooks carry the tag and its transcripts do not, so
 one session alternated between two models and the model facets listed both.
 **Rejected alternative:** stripping it in the plugin only (installed

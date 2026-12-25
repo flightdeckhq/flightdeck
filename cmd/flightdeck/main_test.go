@@ -149,11 +149,11 @@ func TestPrintBanner_ShowsAnAddressAPersonCanUse(t *testing.T) {
 
 func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 	for _, k := range []string{"FLIGHTDECK_POSTGRES_URL", "FLIGHTDECK_NATS_URL", "FLIGHTDECK_JWT_SECRET",
-		"ENVIRONMENT", "FLIGHTDECK_METRICS_PORT"} {
+		"ENVIRONMENT", "FLIGHTDECK_METRICS_PORT", "FLIGHTDECK_OTLP_CONTENT"} {
 		t.Setenv(k, "inherited")
 	}
 	secrets := &datadir.Secrets{JWTSecret: "abc"}
-	opts := cli.Options{}
+	opts := cli.Options{OTLPContent: cli.OTLPContentDeclared}
 
 	if err := setServiceEnv(opts, "postgres://x/db", true, secrets); err != nil {
 		t.Fatal(err)
@@ -164,6 +164,7 @@ func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 		"FLIGHTDECK_JWT_SECRET":   "abc",
 		"ENVIRONMENT":             "dev",
 		"FLIGHTDECK_METRICS_PORT": "0",
+		"FLIGHTDECK_OTLP_CONTENT": "declared",
 	}
 	for k, v := range want {
 		if got := os.Getenv(k); got != v {
@@ -173,6 +174,7 @@ func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 
 	opts.NatsURL = "nats://external:4222"
 	opts.Metrics = true
+	opts.OTLPContent = cli.OTLPContentOff
 	if err := setServiceEnv(opts, "sqlite:///data/flightdeck.db", false, secrets); err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +186,9 @@ func TestSetServiceEnv_DevAndProductionModes(t *testing.T) {
 	}
 	if got := os.Getenv("FLIGHTDECK_NATS_URL"); got != "nats://external:4222" {
 		t.Errorf("FLIGHTDECK_NATS_URL = %q", got)
+	}
+	if got := os.Getenv("FLIGHTDECK_OTLP_CONTENT"); got != "off" {
+		t.Errorf("FLIGHTDECK_OTLP_CONTENT = %q, want off", got)
 	}
 	// The services' database variable carries the URL of either backend.
 	if got := os.Getenv("FLIGHTDECK_POSTGRES_URL"); got != "sqlite:///data/flightdeck.db" {

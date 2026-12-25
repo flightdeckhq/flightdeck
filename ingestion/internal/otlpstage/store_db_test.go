@@ -1443,6 +1443,43 @@ func TestSweepContentIsTheBackstop(t *testing.T) {
 	})
 }
 
+// A server that keeps no OTLP content sweeps with an age of zero: all
+// content staged before the sweep goes, whatever its trace's state and
+// however much there is, and the records stay.
+func TestSweepContentOfAnyAge(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		e := newTestEnv(t, db)
+		ctx := context.Background()
+		pending, big := e.newKey(), e.newKey()
+		e.stage(e.batch(pending, captured(span(1, 0), `{"a":1}`)))
+		records := make([]Record, SweepBatch+1)
+		for i := range records {
+			records[i] = captured(span(1, 0), `{"b":2}`)
+			records[i].SpanID = [8]byte{0xa1, 5: byte(i >> 16), 6: byte(i >> 8), 7: byte(i)}
+		}
+		e.stage(e.batch(big, records...))
+
+		sweeper := NewStore(db, WithClock(e.clock.Now), WithContentBackstop(0))
+		e.clock.Advance(e.tick())
+		if _, err := e.store.SweepContent(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := e.contentRows(pending) + e.contentRows(big); n != len(records)+1 {
+			t.Fatalf("%d content rows after a sweep at the backstop age, want all %d", n, len(records)+1)
+		}
+		n, err := sweeper.SweepContent(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n < int64(len(records)+1) || e.contentRows(pending)+e.contentRows(big) != 0 {
+			t.Fatalf("deleted %d, %d and %d content rows left, want none", n, e.contentRows(pending), e.contentRows(big))
+		}
+		if e.spanRows(pending) != 1 || e.spanRows(big) != len(records) {
+			t.Fatalf("records=%d and %d, want all kept", e.spanRows(pending), e.spanRows(big))
+		}
+	})
+}
+
 // eachPostgres runs fn on Postgres when the run covers it, for the
 // tests of the Postgres migration files, which have no SQLite
 // counterpart (SQLite starts from one baseline). A run that covers

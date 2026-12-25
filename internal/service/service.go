@@ -286,6 +286,9 @@ type Config struct {
 	AllowedHosts []string
 	// Metrics starts the metrics listeners.
 	Metrics bool
+	// OTLPContentOff stores no content from OpenTelemetry sources
+	// (--otlp-content off).
+	OTLPContentOff bool
 }
 
 // Argv is the command line the service runs: the binary and its flags,
@@ -311,6 +314,12 @@ func (c Config) Argv() []string {
 	if c.Metrics {
 		argv = append(argv, "--metrics")
 	}
+	if c.OTLPContentOff {
+		// A flag, not a variable of the service's environment: an older
+		// binary refuses a flag it does not know, and would ignore the
+		// variable and store content.
+		argv = append(argv, "--otlp-content", cli.OTLPContentOff)
+	}
 	return argv
 }
 
@@ -330,13 +339,18 @@ func configOf(argv []string) (Config, error) {
 	urlFile := fs.String("database-url-file", "", "")
 	hosts := fs.String("allowed-hosts", "", "")
 	metrics := fs.Bool("metrics", false, "")
+	otlpContent := fs.String("otlp-content", cli.OTLPContentDeclared, "")
 	if err := fs.Parse(argv[1:]); err != nil {
 		return Config{}, fmt.Errorf("the service file's command line: %w", err)
 	}
 	if fs.NArg() > 0 {
 		return Config{}, fmt.Errorf("the service file's command line has an argument flightdeck takes no: %q", fs.Arg(0))
 	}
-	c := Config{Binary: argv[0], DataDir: *dataDir, DatabaseURLFile: *urlFile, Metrics: *metrics}
+	if err := cli.CheckOTLPContent(*otlpContent); err != nil {
+		return Config{}, fmt.Errorf("the service file's command line: %w", err)
+	}
+	c := Config{Binary: argv[0], DataDir: *dataDir, DatabaseURLFile: *urlFile, Metrics: *metrics,
+		OTLPContentOff: *otlpContent == cli.OTLPContentOff}
 	if *hosts != "" {
 		c.AllowedHosts = strings.Split(*hosts, ",")
 	}

@@ -1751,13 +1751,13 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/connect, internal/channel and internal/jsonfile, race detector
+      - name: internal/connect, internal/channel, internal/jsonfile and internal/agentfiles, race detector
         shell: pwsh
         env:
           CGO_ENABLED: "1"
         run: |
           gcc --version | Select-Object -First 1
-          go test -race -count=1 ./internal/connect/... ./internal/channel/... ./internal/jsonfile/...
+          go test -race -count=1 ./internal/connect/... ./internal/channel/... ./internal/jsonfile/... ./internal/agentfiles/...
 
       - name: The connect command through the binary
         shell: pwsh
@@ -1815,8 +1815,8 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/service, internal/channel, internal/cli, internal/datadir and internal/jsonfile on macOS
-        run: go test -count=1 ./internal/service/... ./internal/channel/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/...
+      - name: internal/service, internal/channel, internal/cli, internal/datadir, internal/jsonfile and internal/agentfiles on macOS
+        run: go test -count=1 ./internal/service/... ./internal/channel/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/... ./internal/agentfiles/...
 
       - name: Build bin/flightdeck
         run: CGO_ENABLED=0 go build -trimpath -o bin/flightdeck ./cmd/flightdeck

@@ -26,6 +26,10 @@ _SENSOR_ROOT = Path(__file__).resolve().parents[2]
 # Tests that call init() with a server and a token and stub nothing: each
 # reports its session to the environment's server when that is not removed.
 _REPORTING_TESTS = "tests/unit/test_provider_enum.py"
+# The inner run is a whole pytest process that imports the provider SDKs, so
+# it gets longer than one child script: about fifteen seconds on an idle machine,
+# several times that on a slow runner whose cores the parallel suite shares.
+_INNER_RUN_TIMEOUT_SECS = 180.0
 
 
 def test_a_run_with_the_developers_variables_set_reports_nothing_to_their_server() -> None:
@@ -37,7 +41,7 @@ def test_a_run_with_the_developers_variables_set_reports_nothing_to_their_server
             env=env,
             capture_output=True,
             text=True,
-            timeout=CHILD_TIMEOUT_SECS,
+            timeout=_INNER_RUN_TIMEOUT_SECS,
             check=False,
         )
     assert run.returncode == 0, run.stdout + run.stderr

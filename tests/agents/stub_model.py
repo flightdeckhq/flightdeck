@@ -43,7 +43,7 @@ USAGE = {
     "total_tokens": 107,
 }
 # The same counts in Chat Completions' names.
-CHAT_USAGE = {
+CHAT_USAGE: dict[str, Any] = {
     "prompt_tokens": 100,
     "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
     "completion_tokens": 7,
@@ -161,9 +161,16 @@ def http_error(status: int, text: str) -> Reply:
     return lambda n: Answer(status, "application/json", json.dumps(body).encode())
 
 
-def _chat(n: int, deltas: list[dict[str, Any]], finish: str) -> list[bytes]:
+def _chat(
+    n: int, deltas: list[dict[str, Any]], finish: str, more_input: int = 0
+) -> list[bytes]:
     """The chunks of a chat completion: one per delta, the finish reason,
     the usage and the end."""
+    usage = {
+        **CHAT_USAGE,
+        "prompt_tokens": CHAT_USAGE["prompt_tokens"] + more_input,
+        "total_tokens": CHAT_USAGE["total_tokens"] + more_input,
+    }
 
     def chunk(**fields: Any) -> bytes:
         body = {
@@ -182,19 +189,25 @@ def _chat(n: int, deltas: list[dict[str, Any]], finish: str) -> list[bytes]:
     return [
         *(choice(delta, None) for delta in deltas),
         choice({}, finish),
-        chunk(usage=CHAT_USAGE),
+        chunk(usage=usage),
         b"data: [DONE]\n\n",
     ]
 
 
-def chat_message(*parts: str, held: threading.Event | None = None) -> Reply:
+def chat_message(
+    *parts: str, held: threading.Event | None = None, more_input: int = 0
+) -> Reply:
     """A final answer over Chat Completions, streamed in ``parts``. With
     ``held`` everything after the first part waits for that event, for a
-    recording of what happens in the middle of an answer."""
+    recording of what happens in the middle of an answer. ``more_input``
+    is added to the prompt's tokens, to fill a model's context."""
 
     def reply(n: int) -> Answer:
         chunks = _chat(
-            n, [{"role": "assistant", "content": part} for part in parts], "stop"
+            n,
+            [{"role": "assistant", "content": part} for part in parts],
+            "stop",
+            more_input,
         )
         cut = 1 if held else len(chunks)
         return Answer(

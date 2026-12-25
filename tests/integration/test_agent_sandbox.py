@@ -402,7 +402,7 @@ def test_the_stub_model_speaks_chat_completions() -> None:
     and leaves the script alone."""
     with stub_model.StubModel(
         stub_model.chat_calls(("read", {"path": "a"}), ("read", {"path": "b"})),
-        stub_model.chat_message("be", "ta"),
+        stub_model.chat_message("be", "ta", more_input=1000),
         aside=stub_model.chat_message("A title"),
     ) as model:
         url = f"{model.base_url}/chat/completions"
@@ -429,6 +429,8 @@ def test_the_stub_model_speaks_chat_completions() -> None:
         answer = ask(tools)
         assert words(answer) == "beta"
         assert answer[2]["choices"][0]["finish_reason"] == "stop"
+        assert answer[3]["usage"]["prompt_tokens"] == 1100
+        assert answer[3]["usage"]["total_tokens"] == 1107
         assert (len(model.model_requests), len(model.aside_requests)) == (2, 2)
 
 

@@ -161,6 +161,8 @@ class Scenario:
     stub: tuple[Reply, ...] = ()
     acts: tuple[Record, ...] = ()
     servers: tuple[str, ...] = ()
+    # The context window of the stub's models.
+    context: int = 100_000
     # OpenCode 2: what the run may do beside reading notes.txt.
     allow: tuple[str, ...] = ()
     # Whether `opencode run` ends with an error; None when either may happen.
@@ -243,6 +245,21 @@ def _reasoned(seen: Seen) -> str:
 def _two_folders(seen: Seen) -> str:
     instances = {r["inst"] for r in seen.of("event", "session.execution.succeeded")}
     return "" if len(instances) > 1 else "one instance saw the events, not two"
+
+
+def _ahead(seen: Seen) -> str:
+    """Whether the compaction's tokens were in the total before it began."""
+    ((start, *_), (end, *_)) = (
+        seen.of("event", f"session.compaction.{what}") for what in ("started", "ended")
+    )
+    during = [
+        r
+        for r in seen.of("event", "session.usage.updated")
+        if start["n"] < r["n"] < end["n"]
+    ]
+    if start["data"]["data"]["reason"] != "auto":
+        return "a compaction that was asked for"
+    return "the total moved during the compaction" if during else ""
 
 
 SCENARIOS = [
@@ -573,6 +590,29 @@ SCENARIOS = [
         shows={"event session.compaction.ended": 1},
     ),
     Scenario(
+        "background-compaction",
+        "a session whose context is nearly full: OpenCode makes the summary after the first prompt, "
+        "and compacts with it at the second",
+        (V26,),
+        runs=(("--session", RESUMED, OK), ("--session", RESUMED, OK)),
+        folders=("work", "work"),
+        stub=(
+            chat_message("ok", more_input=45_000),
+            chat_message("## Objective\n- Say ok"),
+            chat_message("ok"),
+        ),
+        # Room for the first prompt with OpenCode's own instructions, and
+        # none for the second.
+        context=50_000,
+        serve_until=("event session.execution.succeeded", 2),
+        shows={
+            "event session.compaction.started": 1,
+            "event session.compaction.ended": 1,
+            STEP: 2,
+        },
+        expect=_ahead,
+    ),
+    Scenario(
         "archived",
         "a session that is archived, and then goes on with a second prompt",
         (V26,),
@@ -658,7 +698,7 @@ def _config(scenario: Scenario, major: int, stub: StubModel | None) -> dict[str,
     }
     if servers:
         servers["remote.srv"] = {**remote, **off}
-    limit = {"context": 100000, "output": 1000}
+    limit = {"context": scenario.context, "output": 1000}
     names = [STUB.split("/")[1], STUB_OTHER]
     base_url = stub.base_url if stub else ""
     if major == 1:

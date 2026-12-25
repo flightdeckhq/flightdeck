@@ -169,7 +169,8 @@ var postgresQueries = queries{
 
 	updateSessionFromCall: `
 		UPDATE sessions
-		SET model = COALESCE(NULLIF($2, ''), model),
+		SET model = CASE WHEN $4 THEN COALESCE(NULLIF($2, ''), model)
+		                 ELSE COALESCE(model, NULLIF($2, '')) END,
 		    framework = COALESCE(framework, NULLIF($3, '')),
 		    context = CASE
 		        WHEN $3 <> ''

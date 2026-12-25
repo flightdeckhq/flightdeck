@@ -182,9 +182,10 @@ function buildContent(turn) {
 // ---------------------------------------------------------------------
 // Emit one post_call per un-emitted transcript turn.
 //
-// Called from Stop, StopFailure, PostToolUse, PostToolUseFailure,
-// SubagentStop and the SessionEnd worker. markEmittedTurn dedup (per
-// assistant message.id) keeps emission idempotent across them.
+// Called from Stop, StopFailure, Interrupt, PostToolUse,
+// PostToolUseFailure, SubagentStop and the SessionEnd worker.
+// markEmittedTurn dedup (per assistant message.id) keeps emission
+// idempotent across them.
 // PostToolUse flushes mid-turn so the dashboard shows LLM activity in
 // real time instead of waiting for the turn to end at Stop.
 //

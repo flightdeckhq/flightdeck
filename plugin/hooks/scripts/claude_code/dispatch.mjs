@@ -109,6 +109,7 @@ const SDK_OBSERVED_ENV = "FLIGHTDECK_SDK_OBSERVED";
  */
 export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorker, entryScript, argv = process.argv }) {
   const hookName = hookEvent.hook_event_name || hookEvent.event || "";
+  const hookStartedAt = new Date().toISOString();
   // A run the sensor's Claude Agent SDK interceptor reports (it sets
   // FLIGHTDECK_SDK_OBSERVED in the CLI's environment): the interceptor
   // reports the run and its hook callbacks apply the run's directives
@@ -628,10 +629,13 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
 
   // Interrupt: someone stopped the turn, and Claude Code fires this
   // instead of Stop. The turns and the tool calls the interrupt stopped go
-  // first, then the signal, which is sent whatever became of them and is
-  // built before them so that it carries the interrupt's time.
+  // first, then the signal, which is sent whatever became of them and
+  // carries the time this hook started, not the time of its own POST.
   if (hookName === "Interrupt") {
-    const signal = buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts: cfg.capturePrompts });
+    const signal = {
+      ...buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts: cfg.capturePrompts }),
+      timestamp: hookStartedAt,
+    };
     try {
       await waitForInterruptedTurn(readOwnTurns, transcriptPath);
       oweInterruptedToolCalls({ cfg, sessionId, basePayload, hookEvent, transcriptPath });

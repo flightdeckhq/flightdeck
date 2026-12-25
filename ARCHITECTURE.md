@@ -4213,9 +4213,9 @@ hand-back's own result. Until it is accepted the end is owed:
 before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
-`Stop`, `StopFailure` or `SubagentStop`) sends the remaining turns and
-the end, and the `SessionEnd` worker does so last; as with a turn's
-claim, an entry whose process is alive is left to it. An end still owed
+`Stop`, `StopFailure`, `Interrupt` or `SubagentStop`) sends the remaining
+turns and the end, and the `SessionEnd` worker does so last; as with a
+turn's claim, an entry whose process is alive is left to it. An end still owed
 when its subagent is resumed is sent before the resume's
 `session_start`, and dropped if that fails, so that it cannot close the
 resumed child.

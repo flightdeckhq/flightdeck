@@ -213,7 +213,8 @@ All notable changes to Flightdeck are documented here.
   file is a `skill_command_requested` signal, its text only while tool
   inputs are captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
-  or later, skill commands 2.1.332.
+  or later, the tool call an interrupt stopped 2.1.339, skill commands
+  2.1.332.
 
 ### Changed
 

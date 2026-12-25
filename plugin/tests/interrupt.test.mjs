@@ -159,10 +159,13 @@ describe("the Interrupt hook", () => {
   it("leaves a last turn that can still change to the next Stop, which sends it once", async () => {
     const [done, cut] = [msgId(), msgId()];
     const s = session([assistant(done, "tool_use"), assistant(cut, null)]);
+    capture.delay((b) => s.mine(b) && b.event_type === "session_start", 100);
     await s.interrupt();
     assert.deepEqual(s.sent(), [postCallEventId(done), "turn_ended"]);
-    const [, , signal] = s.bodies();
-    // The signal is dated when the hook started, before its wait.
+    const [start, , signal] = s.bodies();
+    // The signal is dated when the hook started, before its first POST and
+    // before its wait.
+    assert.ok(signal.timestamp <= start.timestamp, `${signal.timestamp}, ${start.timestamp}`);
     const waited = Date.now() - Date.parse(signal.timestamp);
     assert.ok(waited >= INTERRUPT_SETTLE_MS, `${waited} ms`);
     await s.hook("Stop");
@@ -175,10 +178,13 @@ describe("the Interrupt hook", () => {
     const result = stoppedResult(tool, "stopped_during_run");
     const s = session([toolUse(call, tool), result, marker()]);
     await s.interrupt();
-    // A second interrupt of the same turn, and one of a later prompt.
+    // A second interrupt of the same turn sends the call again under the
+    // same id, which the server stores once; one of a later prompt does not.
+    await s.interrupt();
     s.add([user("again", { promptId: "prompt-2" }), marker({ promptId: "prompt-2" })]);
     await s.interrupt({ prompt_id: "prompt-2" });
-    assert.deepEqual(s.sent(), [postCallEventId(call), toolCallEventId(tool), "turn_ended", "turn_ended"]);
+    const stopped = [toolCallEventId(tool), "turn_ended"];
+    assert.deepEqual(s.sent(), [postCallEventId(call), ...stopped, ...stopped, "turn_ended"]);
     const event = s.bodies().find((b) => b.event_type === "tool_call");
     assertIngestionContract(event);
     assert.equal(event.tool_name, "Bash");

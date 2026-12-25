@@ -27,10 +27,6 @@ type queries interface {
 	frameworkLabels() string
 	// frameworkLabelExpr is the label column frameworkLabels defines.
 	frameworkLabelExpr() string
-	// contextFacets is the query behind GetContextFacets: (key, value,
-	// count) over every session's context, arrays unnested element by
-	// element.
-	contextFacets() string
 }
 
 func queriesFor(b storage.Backend) queries {
@@ -75,27 +71,3 @@ func (postgresQueries) frameworkLabels() string {
 }
 
 func (postgresQueries) frameworkLabelExpr() string { return "framework_labels.fw" }
-
-// contextFacets: scalar values take the #>> '{}' branch (text of the
-// scalar), array values the jsonb_array_elements_text branch (one row
-// per element). The jsonb_typeof guards make the branches exclusive.
-func (postgresQueries) contextFacets() string {
-	return `
-		WITH context_pairs AS (
-			SELECT key, value
-			FROM sessions, jsonb_each(context)
-			WHERE context IS NOT NULL
-		)
-		SELECT key, val AS value, COUNT(*) AS count
-		FROM context_pairs,
-		     LATERAL (
-		         SELECT jsonb_array_elements_text(value) AS val
-		         WHERE jsonb_typeof(value) = 'array'
-		         UNION ALL
-		         SELECT value #>> '{}' AS val
-		         WHERE jsonb_typeof(value) <> 'array'
-		     ) expanded
-		WHERE val IS NOT NULL
-		GROUP BY key, val
-		ORDER BY key ASC, count DESC, val ASC`
-}

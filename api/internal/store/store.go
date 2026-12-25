@@ -1619,31 +1619,17 @@ func (s *Store) GetCustomDirectives(ctx context.Context, flavor string) ([]Custo
 	return directives, nil
 }
 
-// GetContextFacets aggregates the runtime context dicts from every
-// session the fleet view surfaces into a (key -> [(value, count)])
-// map. The result powers the dashboard CONTEXT sidebar facet panel.
+// GetContextFacets counts the sessions per value of each runtime-context
+// key (runtimeContextKeys), the facetTopN highest counts of a key, by
+// count descending and then by value. The result powers the dashboard's
+// CONTEXT sidebar. A key no session has is absent.
 //
-// State filter: the only excluded rows are those with an empty
-// context (no runtime data to contribute). Closed and lost sessions
-// are INCLUDED -- the CONTEXT panel describes the composition of
-// the fleet (what frameworks/OSes/git branches this deployment has
-// ever run) rather than a snapshot of live agents. An earlier
-// version of the query restricted to
-// “state IN ('active', 'idle', 'stale')“ which caused the whole
-// panel to vanish the moment every session closed -- a surprising
-// UX that hid useful composition data from operators running
-// post-hoc investigations.
-//
-// Array-typed JSON values (e.g. “frameworks: ["langchain/0.1.12",
-// "crewai/0.42.0"]“) are unnested element-by-element so each
-// framework becomes its own facet entry; a stringified array as one
-// value would show as one bogus facet instead of two distinct
-// framework versions.
-//
-// Within each key, values are ordered by count descending so the
-// most common value sits at the top of its facet group.
+// Closed and lost sessions count: the panel describes the composition of
+// the fleet (the machines, users and repositories this deployment has
+// run on), not a snapshot of its live agents, and must not vanish when
+// the last session closes.
 func (s *Store) GetContextFacets(ctx context.Context) (map[string][]ContextFacetValue, error) {
-	rows, err := s.reader().QueryContext(ctx, s.q.contextFacets())
+	rows, err := s.reader().QueryContext(ctx, s.contextFacetsSQL())
 	if err != nil {
 		return nil, fmt.Errorf("get context facets: %w", err)
 	}
@@ -1662,4 +1648,20 @@ func (s *Store) GetContextFacets(ctx context.Context) (map[string][]ContextFacet
 		return nil, fmt.Errorf("context facets scan: %w", err)
 	}
 	return facets, nil
+}
+
+// contextFacetsSQL is the statement behind GetContextFacets: (key,
+// value, count), one grouped count per key. On SQLite each one walks the
+// key's partial index and reads no context.
+func (s *Store) contextFacetsSQL() string {
+	members := make([]string, len(runtimeContextKeys))
+	for i, key := range runtimeContextKeys {
+		members[i] = fmt.Sprintf(`SELECT * FROM (
+			SELECT '%[1]s' AS key, %[2]s AS value, COUNT(*) AS count
+			FROM sessions s WHERE %[2]s IS NOT NULL
+			GROUP BY %[2]s ORDER BY count DESC, value ASC LIMIT %[3]d
+		) x_%[1]s`, key, s.contextKeyExpr(key), facetTopN)
+	}
+	return strings.Join(members, "\n\t\tUNION ALL\n\t\t") + `
+		ORDER BY key, count DESC, value ASC`
 }

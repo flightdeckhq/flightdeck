@@ -49,32 +49,3 @@ func sqliteFrameworkLabelFor(alias string) string {
 }
 
 func (sqliteQueries) frameworkLabelExpr() string { return sqliteFrameworkLabel }
-
-// contextFacets: json_each over each document gives key, value and
-// type; array values are unnested with a second json_each. Booleans
-// render as 'true' / 'false' (json_each gives 1 / 0), the text Postgres'
-// #>> yields.
-func (sqliteQueries) contextFacets() string {
-	return `
-		WITH context_pairs AS (
-			SELECT kv.key AS key, kv.value AS value, kv.type AS type
-			FROM sessions, json_each(sessions.context) AS kv
-			WHERE sessions.context IS NOT NULL
-		),
-		expanded AS (
-			SELECT cp.key AS key, el.value AS val
-			FROM context_pairs cp, json_each(cp.value) AS el
-			WHERE cp.type = 'array'
-			UNION ALL
-			SELECT cp.key AS key,
-			       CASE cp.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
-			            ELSE CAST(cp.value AS TEXT) END AS val
-			FROM context_pairs cp
-			WHERE cp.type <> 'array'
-		)
-		SELECT key, val AS value, COUNT(*) AS count
-		FROM expanded
-		WHERE val IS NOT NULL
-		GROUP BY key, val
-		ORDER BY key ASC, count DESC, val ASC`
-}

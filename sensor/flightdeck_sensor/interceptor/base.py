@@ -39,7 +39,9 @@ from flightdeck_sensor.core.errors import (
     ErrorType,
     StreamOutcome,
     classify_exception,
+    classify_failure_code,
     classify_stop_reason,
+    is_timeout_code,
 )
 from flightdeck_sensor.core.exceptions import (
     BudgetExceededError,
@@ -71,6 +73,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator, Mapping
     from types import TracebackType
 
+    from flightdeck_sensor.core.errors import ErrorClassification
     from flightdeck_sensor.core.session import Session
     from flightdeck_sensor.providers.protocol import Provider, StreamAccumulator
 
@@ -1786,11 +1789,44 @@ _TRANSPORT_MODULES = frozenset(
 def _abort_reason_for(exc: BaseException, saw_chunk: bool) -> str:
     """``abort_reason`` of a failed stream: where it failed, or ``timeout``
     whatever the position when the exception is a timeout."""
-    if type(exc).__name__ in TIMEOUT_EXCEPTION_NAMES:
+    return _abort_reason(type(exc).__name__ in TIMEOUT_EXCEPTION_NAMES, saw_chunk)
+
+
+def _abort_reason(timed_out: bool, saw_chunk: bool) -> str:
+    if timed_out:
         return AbortReason.TIMEOUT.value
     if saw_chunk:
         return AbortReason.ERROR_MID_STREAM.value
     return AbortReason.ERROR_BEFORE_STREAM.value
+
+
+# Sessions already told that a degrade could not reach a call (see
+# _model_swappable): the warning is logged once per session.
+_UNSWAPPABLE_WARNED: weakref.WeakSet[Session] = weakref.WeakSet()
+
+
+def _model_swappable(provider: Provider, kwargs: dict[str, Any]) -> bool:
+    """Whether a degrade can swap this call's model: the provider's optional
+    ``model_swappable`` hook, True without one or when it fails."""
+    hook = getattr(provider, "model_swappable", None)
+    if hook is None:
+        return True
+    try:
+        return hook(kwargs) is not False
+    except Exception:
+        _log.debug("model_swappable hook raised", exc_info=True)
+        return True
+
+
+def _failure_code(provider: Provider, hook_name: str, value: Any) -> str | None:
+    """The error code an optional failure hook of the provider
+    (``failure_of``, ``failure_from_stream_chunk``) reads from ``value``;
+    ``None`` without the hook, or when it reports no failure."""
+    hook = getattr(provider, hook_name, None)
+    if hook is None:
+        return None
+    code = hook(value)
+    return code if isinstance(code, str) and code else None
 
 
 def _text_of(guard: Any, event: Any) -> str | None:
@@ -1934,6 +1970,11 @@ class _GuardCore(HandedToCaller):
         # The stop reason a streamed event announced (a raw
         # stream has no final message to read it from at settle time).
         self._stop_reason: str | None = None
+        # The error code of a streamed event that said the stream failed
+        # (see OptionalProviderHooks.failure_from_stream_chunk), and when
+        # it arrived: the stream then settles as a failed one.
+        self._failure_code: str | None = None
+        self._failed_t = 0.0
         # Call details the streamed events reported (served model, tier,
         # server-tool counters), folded event by event.
         self._details: CallDetails | None = None
@@ -2244,8 +2285,18 @@ class _GuardCore(HandedToCaller):
     def _record_chunk(self, chunk: Any, *, visible: bool = True) -> None:
         """Meter one chunk. A hidden chunk (one the guard absorbs instead of
         handing to the caller) contributes usage and completion but no
-        count or timing, so the stats describe what the caller saw."""
-        if visible:
+        count or timing, so the stats describe what the caller saw. An
+        event that says the stream failed is no chunk of the response: it
+        is not counted either."""
+        try:
+            code = _failure_code(self._provider, "failure_from_stream_chunk", chunk)
+        except Exception:
+            self._hook_failed("failure_from_stream_chunk")
+            code = None
+        if code is not None and self._failure_code is None:
+            self._failure_code = code
+            self._failed_t = time.monotonic()
+        if visible and code is None:
             now = time.monotonic()
             if self._first_chunk_t is None:
                 self._first_chunk_t = now
@@ -2310,20 +2361,58 @@ class _GuardCore(HandedToCaller):
             self._hook_failed("stream_completed")
             return False
 
+    def _saw_data(self) -> bool:
+        """Whether the provider had delivered data. A helper consumed
+        through get_final_message() bypasses the guard's iterator, so this
+        is judged by the chunks the guard saw or the usage the stream
+        object had accumulated."""
+        return self._first_chunk_t is not None or (
+            self._usage is not None and self._usage.total > 0
+        )
+
+    def _emit_stream_failure(self, code: str) -> None:
+        """Report a stream one of whose events said it failed, with
+        ``code``: the llm_error a read that raised would have given."""
+        self._finalized = True
+        try:
+            self._merge_settled_usage()
+            saw_data = self._saw_data()
+            error = classify_failure_code(
+                code,
+                provider=_provider_name(self._provider),
+                # The stream was answered with a 200; the failure has no
+                # status of its own.
+                http_status=None,
+                is_stream_error=saw_data,
+            ).to_payload()
+            error.update(self._partial_block(_abort_reason(is_timeout_code(code), saw_data)))
+            _enqueue_error_event(
+                self._session,
+                self._provider,
+                error,
+                self._provider.get_model(self._kwargs),
+                int((self._failed_t - self._t0) * 1000),
+                billing_mode=_call_billing_mode(self._session, self._provider),
+            )
+        except Exception as emit_exc:
+            _log.warning(
+                "Failed to emit llm_error for a stream's error event (%s)",
+                type(emit_exc).__name__,
+            )
+
     def _emit_stream_error(self, exc_val: BaseException) -> None:
         if self._finalized:
+            return
+        if self._failure_code is not None:
+            # The provider said why before the read failed.
+            _mark_reported(exc_val)
+            self._emit_stream_failure(self._failure_code)
             return
         self._finalized = True
         latency_ms = int((time.monotonic() - self._t0) * 1000)
         try:
-            # A helper consumed through get_final_message() bypasses the
-            # guard's iterator, so whether data had arrived is judged by
-            # the chunks the guard saw or the usage the stream object had
-            # accumulated by the time it failed.
             self._merge_settled_usage()
-            saw_data = self._first_chunk_t is not None or (
-                self._usage is not None and self._usage.total > 0
-            )
+            saw_data = self._saw_data()
             _emit_error(
                 self._session,
                 self._provider,
@@ -2331,7 +2420,7 @@ class _GuardCore(HandedToCaller):
                 latency_ms,
                 self._kwargs,
                 is_stream_error=saw_data,
-                partial=self._partial_block(exc_val, saw_data),
+                partial=self._partial_block(_abort_reason_for(exc_val, saw_data)),
                 # The partial tokens are billed as the call would have
                 # been; the server prices them by this mode.
                 billing_mode=_call_billing_mode(self._session, self._provider),
@@ -2343,11 +2432,10 @@ class _GuardCore(HandedToCaller):
                 "Failed to emit llm_error for stream exception (%s)", type(emit_exc).__name__
             )
 
-    def _partial_block(self, exc_val: BaseException, saw_data: bool) -> dict[str, Any]:
+    def _partial_block(self, abort_reason: str) -> dict[str, Any]:
         """The llm_error partial block for a failed stream: abort reason,
         chunks read, and the tokens the provider had already delivered
         (which it bills, so they also count against the session)."""
-        abort_reason = _abort_reason_for(exc_val, saw_data)
         partial: dict[str, Any] = {
             _KEY_ABORT_REASON: abort_reason,
             _KEY_PARTIAL_CHUNKS: self._chunk_count,
@@ -2369,6 +2457,9 @@ class _GuardCore(HandedToCaller):
         stores (a half-streamed tool call is not a call the model made,
         and the usage, model and stop reason come from the events)."""
         if self._finalized or not self._entered:
+            return
+        if self._failure_code is not None:
+            self._emit_stream_failure(self._failure_code)
             return
         self._finalized = True
         if self._awaiting_send:
@@ -3651,7 +3742,10 @@ def _pre_call(
       ``fallbacks``), so the degrade target is the only model it can run.
       POLICY_DEGRADE is NOT emitted here — it fires once on
       ``_apply_directive(DEGRADE)`` arrival. Per-call swaps are visible
-      via post_call.model only.
+      via post_call.model only. A call whose model the provider says
+      cannot be swapped (``model_swappable``; a Gemini interaction with an
+      agent) goes out as it is, with no degrade decision on its
+      ``pre_call`` and one warning per session.
     * WARN: emit :attr:`EventType.POLICY_WARN` (source ``"local"`` for
       ``init(limit=...)`` thresholds, ``"server"`` for server policy),
       log warning, return original kwargs.
@@ -3666,6 +3760,17 @@ def _pre_call(
 
     result = session.policy.check(session.tokens_used, estimated)
     decision = result.decision
+    if decision == PolicyDecision.DEGRADE and not _model_swappable(provider, kwargs):
+        if session not in _UNSWAPPABLE_WARNED:
+            _UNSWAPPABLE_WARNED.add(session)
+            _log.warning(
+                "Policy DEGRADE to %s does not apply to %s: this call's model cannot be "
+                "swapped, so it runs as requested (session %s)",
+                session.policy.degrade_to,
+                provider.get_model(kwargs),
+                session.config.session_id,
+            )
+        decision = PolicyDecision.ALLOW
 
     # Build the pre_call decision summary so it can ride on the
     # pre_call event. Omitted on the allow case (the vast majority).
@@ -4331,20 +4436,28 @@ def _emit_stop_reason_error(
     prov_meta: dict[str, Any] | None = None,
 ) -> None:
     """File an llm_error for a 200 response whose stop reason means the
-    call did not succeed. ``stop_reason`` is what a stream guard saw in
+    call did not succeed, or which the provider's ``failure_of`` hook
+    gives an error code for. ``stop_reason`` is what a stream guard saw in
     the events; otherwise the provider reads it from the response. The
     response's request id keys the per-provider retry counter, so two
     refusals in one session are two attempts, not one chain. Never raises
     and emits nothing for every success reason."""
     try:
-        reason = stop_reason
-        if reason is None:
-            reason = provider.response_stop_reason(response)
-        classification = classify_stop_reason(
-            reason,
-            provider=_provider_name(provider),
-            request_id=_response_request_id(response, prov_meta),
-        )
+        name = _provider_name(provider)
+        request_id = _response_request_id(response, prov_meta)
+        classification: ErrorClassification | None
+        code = None
+        try:
+            code = _failure_code(provider, "failure_of", response)
+        except Exception:
+            _log.debug("failure_of hook raised", exc_info=True)
+        if code is not None:
+            classification = classify_failure_code(code, provider=name, request_id=request_id)
+        else:
+            reason = stop_reason
+            if reason is None:
+                reason = provider.response_stop_reason(response)
+            classification = classify_stop_reason(reason, provider=name, request_id=request_id)
         if classification is None:
             return
         _enqueue_error_event(session, provider, classification.to_payload(), model, latency_ms)

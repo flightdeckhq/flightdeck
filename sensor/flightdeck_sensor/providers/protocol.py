@@ -14,6 +14,8 @@ class Provider(Protocol):
 
     All methods must be safe to call on the hot path. None of them
     may raise exceptions -- failures return zero/empty defaults.
+
+    An adapter may also define any of :class:`OptionalProviderHooks`.
     """
 
     # The provider's wire name (``anthropic``, ``openai``, ``litellm``,
@@ -222,6 +224,33 @@ class Provider(Protocol):
         ...
 
 
+class OptionalProviderHooks(Protocol):
+    """Hooks an adapter defines only when its API needs them. The
+    interceptor looks each one up by name and does without the ones an
+    adapter leaves out, so they are not part of :class:`Provider`. None of
+    them may raise."""
+
+    def model_swappable(self, request_kwargs: dict[str, Any]) -> bool:
+        """Whether a policy's degrade can swap this call's model. False for
+        a call that names none (a Gemini interaction with an agent): it
+        then goes out as asked, and no degrade is reported for it. Left
+        out: True."""
+        ...
+
+    def failure_of(self, response: Any) -> str | None:
+        """The provider's error code when an HTTP 200 ``response`` says the
+        call failed, else ``None``. The interceptor files an llm_error
+        beside the post_call, typed by the code (see
+        :func:`flightdeck_sensor.core.errors.classify_failure_code`)."""
+        ...
+
+    def failure_from_stream_chunk(self, chunk: Any) -> str | None:
+        """The provider's error code when a streamed event says the stream
+        failed, else ``None``. The stream guard hands the event to the
+        caller and reports the stream as failed, not as completed."""
+        ...
+
+
 @dataclass
 class ToolInvocation:
     """A single tool/function call emitted by the model in a response.
@@ -284,7 +313,8 @@ class PromptContent:
     call (google-genai) puts here the ``contents`` of the request body the
     SDK built (always a list of turns), with that body's
     ``systemInstruction`` parts in ``system``; Gemini has no messages
-    parameter either.
+    parameter either. A Gemini interaction puts its body's ``input`` here
+    (a string, one content object, or a list of contents or steps).
 
     ``embedding_output`` holds an embeddings call's vectors, each as the
     provider returned it: a list of floats, or the base64 string of its
@@ -305,7 +335,7 @@ class PromptContent:
     session_id: str
     event_id: str
     captured_at: str
-    input: str | list[Any] | None = None
+    input: str | list[Any] | dict[str, Any] | None = None
     embedding_output: list[Any] | None = None
 
 

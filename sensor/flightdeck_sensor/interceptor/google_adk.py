@@ -38,7 +38,9 @@ sensor's session for the root agent.
 Ends. A child closes when its agent ends (``after_agent``); it ends with
 ``state=error`` and the exception's type when the agent raises
 (``on_agent_error``) or its task is cancelled (``after_agent`` running
-under a cancellation). An agent that ends without ``after_agent`` (one
+under a cancellation), unless the cancellation is ADK's way of closing a
+run whose consumer closed its stream early (``run_live`` from 2.16),
+which ends the agent normally. An agent that ends without ``after_agent`` (one
 that transfers, on ADK's node runtime; one whose run ends the invocation
 or is closed early) is closed when the run ends: normally, or in error
 with the run's exception.
@@ -253,6 +255,9 @@ class _Run:
         self.started = False
         self.open: dict[str, _Child] = {}
         self.closed = False
+        # The consumer closed the run's stream: what ADK cancels from then
+        # on ends with the run, not in error.
+        self.closing = False
         self._lock = threading.Lock()
 
     def opens_child(self, agent: Any) -> bool:
@@ -411,7 +416,12 @@ async def _agent_ended(agent: Any, error: BaseException | None) -> None:
 
 def _cancelled_here() -> bool:
     """Whether the current task is being cancelled: ADK runs after_agent
-    for an agent whose task is cancelled, inside the cancellation."""
+    for an agent whose task is cancelled, inside the cancellation. Not
+    when the run's consumer closed its stream, which ADK's ``run_live``
+    (from 2.16) carries out by cancelling the agents' task."""
+    run = _RUN.get()
+    if run is not None and run.closing:
+        return False
     task = asyncio.current_task()
     return task is not None and task.cancelling() > 0
 
@@ -632,6 +642,7 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
                     _exit_step(tokens)
                 yield event
         except GeneratorExit:
+            watched.closing = True
             raise
         except BaseException as exc:
             error = exc

@@ -22,6 +22,7 @@ that one call.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import threading
@@ -34,9 +35,12 @@ litellm = pytest.importorskip("litellm")
 
 import httpx  # noqa: E402
 import openai  # noqa: E402
+from openai._base_client import AsyncAPIClient, SyncAPIClient  # noqa: E402
+from openai.types.chat import ChatCompletionChunk  # noqa: E402
 
 import flightdeck_sensor  # noqa: E402
 from flightdeck_sensor.interceptor import base  # noqa: E402
+from flightdeck_sensor.interceptor import openai as openai_interceptor  # noqa: E402
 from flightdeck_sensor.interceptor.litellm import (  # noqa: E402
     patch_litellm_functions,
     unpatch_litellm_functions,
@@ -231,19 +235,38 @@ def _request_kwargs(legacy: bool) -> dict[str, Any]:
     return {"model": "gpt-4o-mini", "messages": MESSAGES, "stream": True}
 
 
+def _posting(client: Any, is_async: bool) -> Callable[..., Any]:
+    """A chat ``create`` that calls the client's own ``post`` with the
+    finished body, as litellm 1.113 sends its OpenAI chat requests. The
+    frame that calls ``post`` is the caller's: only the arguments are
+    bound here."""
+    body = {**_request_kwargs(legacy=False)}
+    stream_cls = openai.AsyncStream if is_async else openai.Stream
+    return functools.partial(
+        client.post,
+        "/chat/completions",
+        body=body,
+        cast_to=ChatCompletionChunk,
+        options={"extra_json": {"parity_tag": "x"}},
+        stream_cls=stream_cls[ChatCompletionChunk],
+    )
+
+
 def _send_under_a_mark(
-    module: str, name: str, *, legacy: bool, is_async: bool
+    module: str, name: str, *, legacy: bool, is_async: bool, posted: bool = False
 ) -> tuple[list[Any], OpenAIServer, base.OuterCall]:
     server = OpenAIServer()
     client = _client(server, is_async)
-    create = client.completions.create if legacy else client.chat.completions.create
+    if posted:
+        create = _posting(client, is_async)
+        kwargs: dict[str, Any] = {"stream": True}
+    else:
+        create = client.completions.create if legacy else client.chat.completions.create
+        kwargs = _request_kwargs(legacy)
     sender = _function_in(module, name, is_async=is_async)
     mark = base.OuterCall()
     with base.outer_intercept(mark):
-        if is_async:
-            chunks = asyncio.run(sender(create, _request_kwargs(legacy)))
-        else:
-            chunks = sender(create, _request_kwargs(legacy))
+        chunks = asyncio.run(sender(create, kwargs)) if is_async else sender(create, kwargs)
     return chunks, server, mark
 
 
@@ -285,6 +308,76 @@ def test_litellms_provider_request_is_asked_for_usage_and_hands_it_over(
     assert mark.usage is not None
     assert (mark.usage.input_tokens, mark.usage.output_tokens) == OPENAI_USAGE
     assert mark.returned_usage == openai_usage_body()
+
+
+@pytest.mark.usefixtures("patched")
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("caller", ["litellm's chat request", *NOT_THE_REQUEST])
+def test_a_chat_request_posted_through_the_client_is_taken_from_litellm_only(
+    caller: str, is_async: bool
+) -> None:
+    """A streamed chat request sent through the client's own ``post``: from
+    litellm's request code it is asked for usage and hands it over, its
+    other body keys kept; from any other code it is sent as written."""
+    if caller in THE_REQUEST:
+        module, sync_name, async_name = THE_REQUEST[caller]
+        name = async_name if is_async else sync_name
+    else:
+        module, name = NOT_THE_REQUEST[caller]
+    chunks, server, mark = _send_under_a_mark(
+        module, name, legacy=False, is_async=is_async, posted=True
+    )
+    (body,) = server.bodies
+    sent = {**_request_kwargs(legacy=False), "parity_tag": "x"}
+    assert all(getattr(c, "usage", None) is None for c in chunks)
+    if caller not in THE_REQUEST:
+        assert body == sent
+        assert (mark.usage, mark.returned_usage, mark.sent_through_sdk) == (None, None, False)
+        return
+    assert body == {**sent, "stream_options": {"include_usage": True}}
+    assert mark.sent_through_sdk is True
+    assert mark.usage is not None
+    assert (mark.usage.input_tokens, mark.usage.output_tokens) == OPENAI_USAGE
+    assert mark.returned_usage == openai_usage_body()
+
+
+@pytest.mark.usefixtures("patched")
+@pytest.mark.parametrize("posted", [False, True], ids=["create", "post"])
+def test_a_request_is_taken_once_however_it_is_sent(
+    monkeypatch: pytest.MonkeyPatch, posted: bool
+) -> None:
+    """``create`` posts through the client's ``post`` in turn: the request
+    is taken at ``create`` and passes ``post`` untouched."""
+    taken: list[Any] = []
+    take = openai_interceptor._take_request
+
+    def _counted(mark: base.OuterCall, kwargs: dict[str, Any]) -> Any:
+        taken.append(mark)
+        return take(mark, kwargs)
+
+    monkeypatch.setattr(openai_interceptor, "_take_request", _counted)
+    module, sync_name, _async_name = THE_REQUEST["litellm's chat request"]
+    _chunks, _server, mark = _send_under_a_mark(
+        module, sync_name, legacy=False, is_async=False, posted=posted
+    )
+    assert taken == [mark]
+
+
+def test_unpatching_gives_the_sdk_its_own_methods_back() -> None:
+    classes = [
+        (openai.resources.chat.Completions, "create"),
+        (openai.resources.AsyncCompletions, "create"),
+        (SyncAPIClient, "post"),
+        (AsyncAPIClient, "post"),
+    ]
+    own = [cls.__dict__[method] for cls, method in classes]
+    patch_openai_classes(quiet=True)
+    try:
+        assert all(cls.__dict__[m] is not o for (cls, m), o in zip(classes, own, strict=True))
+        patch_openai_classes(quiet=True)
+    finally:
+        unpatch_openai_classes()
+    assert [cls.__dict__[method] for cls, method in classes] == own
 
 
 @pytest.mark.usefixtures("patched")

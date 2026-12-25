@@ -1551,7 +1551,7 @@ cannot be told apart; a sync call with `fallbacks` made while an event
 loop is running in its thread (a notebook, a sync call inside async
 code), whose attempts litellm runs in a worker thread it starts without
 copying the context, so the mark does not reach them and every attempt is reported as a call of its own beside the outer call (for a failed primary and one fallback: three `pre_call`s, two `post_call`s and one `llm_error`)
-(pinned by a strict `xfail` test); and every re-issued call when an instrumentation library
+(pinned by a strict `xfail` test; litellm 1.113 runs the attempts in the calling thread, and the call is reported once there); and every re-issued call when an instrumentation library
 replaces a litellm entry point after `flightdeck_sensor.patch()`, which
 puts its own frame where the re-issue check looks. Three more come from
 how litellm's own SDK request is told apart, each reported as an SDK
@@ -1659,6 +1659,11 @@ be had that way, in three tiers by the route litellm takes:
   other SDK call made under the mark, from a litellm callback, guardrail
   or health check, is an ordinary call, metered as one and asked for
   nothing here) when the body the SDK sends does not ask for usage.
+  litellm sends that request through the SDK resource's `create`, or, for
+  the OpenAI route's chat requests on 1.113, through the client's own
+  `post("/chat/completions", ...)`. The interceptor hooks both, and on
+  `post` acts only when litellm's request function calls it itself, so a
+  request sent through `create`, which posts in turn, is taken once.
   That body is litellm's arguments with `extra_body`
   merged over them key by key, as the SDK merges it, so a
   `stream_options` in `extra_body` replaces the argument whole; the ask
@@ -1798,7 +1803,8 @@ the provider's response headers.
 `patch()` (`Provider.GOOGLE_GENAI`) patches google-genai 1.64 and later
 once `google.genai.models` is imported (which `import google.genai`
 does). CI's SDK-floors lane runs the unit suite against 1.64.0, the
-framework and Google ADK lanes against the release they resolve (2.34).
+SDK-majors, framework and Google ADK lanes against the 3.x release they
+resolve (3.9).
 
 **Interception points.** Every Gemini call the SDK makes goes through
 `google.genai.models.Models` (`client.models`) or `AsyncModels`
@@ -2159,7 +2165,7 @@ wrapping.
 |---|---|
 | LangChain | `ChatAnthropic.invoke` (langchain-anthropic); `ChatOpenAI.invoke` (langchain-openai 0.3+ sends it through `chat.completions.with_raw_response.create`, which is intercepted as a non-streaming chat call); `OpenAIEmbeddings.embed_*` (transitive). `ChatOpenAI.stream` calls `chat.completions.create(stream=True)` and is metered from the stream; with `include_response_headers=True` it goes through the raw view with `stream=True` and parses the response at once, so it is metered from the stream as well. `chat.completions.parse()`, `responses.parse()` and `responses.with_raw_response.create()` / `.parse()` are intercepted when a framework uses them. `ChatGoogleGenerativeAI.invoke` and `.stream` (langchain-google-genai 4.x, through google-genai; verified live on 4.4) |
 | LangGraph | Transitive via LangChain — graphs routing through `ChatAnthropic` / `ChatOpenAI` / `ChatGoogleGenerativeAI`, including tool loops built from a model node and `ToolNode`, and LangChain's `create_agent` (built on LangGraph) |
-| LlamaIndex | `llama-index-llms-anthropic.complete`, `llama-index-llms-openai.complete`. llama-index-llms-anthropic (through 0.12.3) always sends `temperature`, which anthropic 1.x's `Messages.create` rejects, so that pairing fails inside the SDK with or without the sensor |
+| LlamaIndex | `llama-index-llms-anthropic.complete`, `llama-index-llms-openai.complete`. llama-index-llms-anthropic before 0.13.1 fails on current anthropic SDKs with or without the sensor: through 0.12.3 it always sends `temperature`, which `Messages.create` rejects from anthropic 1.x on, and 0.13.0 fails inside its own response parsing on anthropic 2.x |
 | CrewAI 1.14+ | `LLM(model=...).call` via the native Anthropic, OpenAI and Gemini (`gemini/...`, `GeminiCompletion`, through google-genai) provider classes. Model strings without a native-provider prefix (e.g. `openrouter/`, `deepseek/`) fall through to litellm |
 | Google ADK 2.13+ | The default `Gemini` model through google-genai's `aio.models.generate_content` / `generate_content_stream`, one call per model turn; `LiteLlm` and `AnthropicLlm` / `Claude` through the litellm and Anthropic patches |
 | litellm | `litellm.completion` / `acompletion`, `text_completion` / `atext_completion` and `responses` / `aresponses`, `stream=True` included (sync and async; chat and text streams metered from the provider's counts: asked for at the OpenAI SDK, or in the provider body on litellm's OpenAI-shaped handlers, and read from what litellm shows or keeps, the estimate only where none of these has them; Responses streams from the terminal event); each call is reported once, by the wrapper of the entry point used, also where litellm serves it through the OpenAI SDK or its own `completion`; `embedding` / `aembedding` |
@@ -2732,8 +2738,8 @@ deduplicated.
 #### Google ADK
 
 `patch()` (`Provider.GOOGLE_ADK`) wraps Google ADK 2.13 and later (CI's
-Google ADK lane runs the wrap's tests on 2.13.0; they also pass on
-2.14.1) once `google.adk.runners` is imported (nothing of ADK is imported before the
+Google ADK lane runs the wrap's tests on 2.16.1; they also pass on
+2.13.0) once `google.adk.runners` is imported (nothing of ADK is imported before the
 application imports it). It patches `Runner.__init__`, so every runner
 built afterwards (`Runner`, `InMemoryRunner`, the runner an `AgentTool`
 builds for each call) gets the sensor's plugin, named
@@ -2787,7 +2793,9 @@ the same plugin callbacks.
   with the run's exception: an agent that transfers (on ADK's node
   runtime it never gets `after_agent`), an agent whose run ends the
   invocation, and the agents still open when the consumer closes the
-  run's stream early or a timeout cancels it.
+  run's stream early or a timeout cancels it. A consumer that closes the
+  stream early ends its agents normally also where ADK cancels them to do
+  so (`run_live` from 2.16).
 - **Messages.** With capture on, a run's first child takes the run's new
   message (its text) as `incoming_message`, and each child its agent's
   last final response (its text) as `outgoing_message`. With capture off

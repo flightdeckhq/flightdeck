@@ -83,7 +83,9 @@ caller reads the chunks, with their set fields, as without the sensor.
 
 A streamed provider request litellm's own request code sends through
 the SDK while a litellm call is in flight goes through the litellm
-request hook on the SDK's completion resources (see ``_litellm_hooked``):
+request hook on the SDK's completion resources and on the client's
+``post``, which litellm calls itself for some requests (see
+``_litellm_hooked`` and ``_litellm_hooked_post``):
 usage is asked for there when the body the SDK sends does not ask
 (``extra_body`` merged over the arguments; an explicit
 ``include_usage: false`` is sent as ``true``), what the ask causes is
@@ -1358,6 +1360,12 @@ def _hide_asked_usage(chunk: Any) -> bool:
 # is touched: any other SDK call made under the mark (a litellm callback,
 # guardrail or health check) is an ordinary call, which the proxies
 # police and report and the hook leaves as it is.
+#
+# litellm sends a request in one of two ways: through a resource's
+# ``create``, or (its OpenAI chat requests on 1.113) by calling the
+# client's ``post`` itself with the finished body. Both are hooked. A
+# ``create`` posts through the same method, and that request is taken at
+# ``create`` only (see ``_litellm_requests.posted_by_litellm``).
 
 # The SDK's completion resources whose ``create`` the hook wraps:
 # (module, class) for chat completions and legacy completions.
@@ -1367,12 +1375,20 @@ _LITELLM_HOOKED = (
     ("openai.resources", "Completions"),
     ("openai.resources", "AsyncCompletions"),
 )
-# The attribute on a hooked class holding its own ``create``.
+# The SDK's base clients, whose ``post`` the hook wraps.
+_LITELLM_HOOKED_CLIENTS = (
+    ("openai._base_client", "SyncAPIClient"),
+    ("openai._base_client", "AsyncAPIClient"),
+)
+# The attribute on a hooked class holding its own ``create`` or ``post``.
 _LITELLM_HOOK_SENTINEL = "_flightdeck_litellm_hook_create"
 # Marks the hook's wrapper.
 _LITELLM_HOOK_MARK = "_flightdeck_litellm_hook"
-# The resource method the hook wraps.
+# The resource method and the client method the hook wraps.
 _CREATE = "create"
+_POST = "post"
+# The path litellm posts a chat request to itself.
+_CHAT_COMPLETIONS_PATH = "/chat/completions"
 
 
 def _undo_possible() -> bool:
@@ -1504,6 +1520,24 @@ def _with_usage_asked(kwargs: dict[str, Any]) -> dict[str, Any]:
     return {**kwargs, "stream_options": asked}
 
 
+def _take_request(mark: base.OuterCall, kwargs: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Take a streamed request as the litellm call's: its counts are the
+    only ones the call reports (an earlier attempt's never carry over).
+    Returns the arguments to send and whether the hook added the ask."""
+    mark.sent_through_sdk = True
+    mark.usage = None
+    mark.returned_usage = None
+    added = not _usage_asked(kwargs) and _can_ask(kwargs)
+    return (_with_usage_asked(kwargs) if added else kwargs), added
+
+
+async def _hooked_result(pending: Any, added: bool, mark: base.OuterCall) -> Any:
+    """The response an async hooked method awaits, its stream hooked."""
+    result = await pending
+    _hook_the_stream(result, added, mark)
+    return result
+
+
 def _litellm_hooked(create: Any, *, is_async: bool) -> Any:
     """``create`` of an SDK completion resource with the litellm request
     hook: a streamed request litellm's own code makes while a litellm call
@@ -1514,23 +1548,12 @@ def _litellm_hooked(create: Any, *, is_async: bool) -> Any:
         mark = base.current_outer_call()
         if mark is None or not kwargs.get("stream") or not _requested_by_litellm():
             return None
-        # This request is the call's: its counts are the only ones the
-        # call reports (an earlier attempt's never carry over).
-        mark.sent_through_sdk = True
-        mark.usage = None
-        mark.returned_usage = None
-        added = not _usage_asked(kwargs) and _can_ask(kwargs)
-        return mark, (_with_usage_asked(kwargs) if added else kwargs), added
+        sent, added = _take_request(mark, kwargs)
+        return mark, sent, added
 
     if is_async:
         # The SDK's async ``create`` is a plain function returning a
         # coroutine (its argument errors raise at the call), and so is this.
-
-        async def _hooked_result(pending: Any, added: bool, mark: base.OuterCall) -> Any:
-            result = await pending
-            _hook_the_stream(result, added, mark)
-            return result
-
         @functools.wraps(create)
         def _acreate(self: Any, *args: Any, **kwargs: Any) -> Any:
             prepared = _prepared(kwargs)
@@ -1556,32 +1579,109 @@ def _litellm_hooked(create: Any, *, is_async: bool) -> Any:
     return _create
 
 
-def _hooked_classes() -> list[type]:
+def _post_as_create(kwargs: dict[str, Any]) -> dict[str, Any] | None:
+    """A ``post`` call's arguments as the ``create`` arguments the request
+    is made of: the body's keys, and as ``extra_body`` the options'
+    ``extra_json``, which the SDK merges over the body. None when they are
+    not the mappings the hook can read."""
+    body, options = kwargs.get("body"), kwargs.get("options") or {}
+    if not isinstance(body, Mapping) or not isinstance(options, Mapping):
+        return None
+    return {**body, "extra_body": options.get("extra_json")}
+
+
+def _post_with_usage_asked(kwargs: dict[str, Any], asked: dict[str, Any]) -> dict[str, Any]:
+    """The ``post`` arguments ``kwargs`` with the ask that ``asked``, the
+    ``create`` arguments :func:`_with_usage_asked` returned for them, holds."""
+    extra = asked["extra_body"]
+    if isinstance(extra, Mapping) and "stream_options" in extra:
+        return {**kwargs, "options": {**kwargs["options"], "extra_json": extra}}
+    return {**kwargs, "body": {**kwargs["body"], "stream_options": asked["stream_options"]}}
+
+
+def _litellm_hooked_post(post: Any, *, is_async: bool) -> Any:
+    """``post`` of an SDK base client with the litellm request hook, for the
+    streamed chat request litellm posts itself: as :func:`_litellm_hooked`.
+    Every other request, those the SDK's own resources post included, is
+    ``post`` as is."""
+
+    def _prepared(
+        args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> tuple[base.OuterCall, dict[str, Any], bool] | None:
+        mark = base.current_outer_call()
+        if (
+            mark is None
+            or not kwargs.get("stream")
+            or (args[0] if args else kwargs.get("path")) != _CHAT_COMPLETIONS_PATH
+            or not _litellm_requests.posted_by_litellm(sys._getframe(1))
+        ):
+            return None
+        request = _post_as_create(kwargs)
+        if request is None:
+            return None
+        sent, added = _take_request(mark, request)
+        return mark, (_post_with_usage_asked(kwargs, sent) if added else kwargs), added
+
+    if is_async:
+
+        @functools.wraps(post)
+        def _apost(self: Any, *args: Any, **kwargs: Any) -> Any:
+            prepared = _prepared(args, kwargs)
+            if prepared is None:
+                return post(self, *args, **kwargs)
+            mark, sent, added = prepared
+            return _hooked_result(post(self, *args, **sent), added, mark)
+
+        setattr(_apost, _LITELLM_HOOK_MARK, True)
+        return _apost
+
+    @functools.wraps(post)
+    def _post(self: Any, *args: Any, **kwargs: Any) -> Any:
+        prepared = _prepared(args, kwargs)
+        if prepared is None:
+            return post(self, *args, **kwargs)
+        mark, sent, added = prepared
+        result = post(self, *args, **sent)
+        _hook_the_stream(result, added, mark)
+        return result
+
+    setattr(_post, _LITELLM_HOOK_MARK, True)
+    return _post
+
+
+def _hooked_methods() -> list[tuple[type, str, Any]]:
+    """The (class, method name, hook) triples the installed SDK has."""
     import importlib
 
-    found: list[type] = []
-    for module_name, class_name in _LITELLM_HOOKED:
-        with contextlib.suppress(Exception):
-            found.append(getattr(importlib.import_module(module_name), class_name))
+    found: list[tuple[type, str, Any]] = []
+    for classes, method, hook in (
+        (_LITELLM_HOOKED, _CREATE, _litellm_hooked),
+        (_LITELLM_HOOKED_CLIENTS, _POST, _litellm_hooked_post),
+    ):
+        for module_name, class_name in classes:
+            with contextlib.suppress(Exception):
+                cls = getattr(importlib.import_module(module_name), class_name)
+                found.append((cls, method, hook))
     return found
 
 
 def _install_litellm_hook() -> None:
-    """Wrap ``create`` on the SDK's completion resources (idempotent)."""
-    for cls in _hooked_classes():
-        create = cls.__dict__.get(_CREATE)
-        if create is None or getattr(create, _LITELLM_HOOK_MARK, False):
+    """Wrap ``create`` on the SDK's completion resources and ``post`` on
+    its base clients (idempotent)."""
+    for cls, method, hook in _hooked_methods():
+        original = cls.__dict__.get(method)
+        if original is None or getattr(original, _LITELLM_HOOK_MARK, False):
             continue
-        setattr(cls, _LITELLM_HOOK_SENTINEL, create)
-        setattr(cls, _CREATE, _litellm_hooked(create, is_async=cls.__name__.startswith("Async")))
+        setattr(cls, _LITELLM_HOOK_SENTINEL, original)
+        setattr(cls, method, hook(original, is_async=cls.__name__.startswith("Async")))
 
 
 def _remove_litellm_hook() -> None:
-    """Give each hooked resource its own ``create`` back."""
-    for cls in _hooked_classes():
+    """Give each hooked class its own method back."""
+    for cls, method, _hook in _hooked_methods():
         original = cls.__dict__.get(_LITELLM_HOOK_SENTINEL)
         if original is not None:
-            setattr(cls, _CREATE, original)
+            setattr(cls, method, original)
             delattr(cls, _LITELLM_HOOK_SENTINEL)
 
 

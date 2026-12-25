@@ -154,6 +154,12 @@ is unprocessed.
 - **Plugin:** `claude --plugin-dir /path/to/flightdeck/plugin` loads the
   Claude Code plugin from the checkout instead of the marketplace.
 
+  Anything that runs a real Claude Code for a test goes through
+  `plugin/tests/tools/claude-sandbox.sh`, which uses a copy that cannot
+  reach your own setup. [`plugin/tests/tools/README.md`](plugin/tests/tools/README.md)
+  has its rules, and the steps for a new Claude Code version: compare the
+  hook types, record the contract fixtures, run the live suite.
+
 ### Playground
 
 Working examples for every supported framework live in

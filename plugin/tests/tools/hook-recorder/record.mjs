@@ -5,7 +5,15 @@
 //
 // Only the variables below are kept: anything else Claude Code exports
 // to a hook (credentials among them) never reaches a fixture.
+//
+// For the hooks watchedTranscript names it also starts watch.mjs, which notes what
+// Claude Code writes to the transcript after the hook started.
+import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { completeLines, watchedTranscript } from "./transcript-lines.mjs";
 
 const RECORDED_ENV = [
   "CLAUDECODE",
@@ -34,5 +42,24 @@ if (out) {
   for (const key of RECORDED_ENV) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
-  appendFileSync(out, JSON.stringify({ env, input }) + "\n");
+  // When this process started: the earliest moment a hook can act.
+  const startedAt = performance.timeOrigin;
+  const transcript = watchedTranscript(input);
+  if (transcript) {
+    // Detached, so the hook itself ends at once: Claude Code waits for this
+    // hook, and a wait here would hold back the records being timed.
+    const job = {
+      hook: input.hook_event_name,
+      session_id: input.session_id,
+      agent_id: input.agent_id,
+      transcript,
+      started_at: startedAt,
+      lines_at_start: completeLines(transcript).length,
+    };
+    spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "watch.mjs"), JSON.stringify(job)], {
+      detached: true,
+      stdio: "ignore",
+    }).unref();
+  }
+  appendFileSync(out, JSON.stringify({ at: new Date(startedAt).toISOString(), env, input }) + "\n");
 }

@@ -599,14 +599,16 @@ flightdeck/
 │   │       ├── mcp_policy.mjs            # MCP policy fetch, per-session policy cache, per-server classification
 │   │       └── remembered_decisions.mjs  # Per-token cache of operator approvals for unknown MCP servers
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
-│   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract (recorded
-│       │                       # Claude Code hooks replayed against the ingestion contract),
+│   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract* (recorded
+│       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
-│       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306
-│       └── tools/              # hook-recorder (records the fixtures), claude-sandbox.sh (runs a command with a
-│                               # copied Claude Code, a throwaway home and never the Flightdeck on port 4000)
+│       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
+│       │                       # with their transcripts; 2.1.358 also times the transcript around two hooks
+│       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
+│                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
+│                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run)
 │
 ├── playground/                 # Working examples per supported framework
 │   ├── _helpers.py             # init_sensor with required flavor + capture defaults

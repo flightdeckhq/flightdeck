@@ -1,62 +1,38 @@
-// Live contract suite: the plugin loaded into a real `claude -p` run,
+// Live contract suite: the plugin loaded into real `claude -p` runs,
 // posting to a local capture server that applies the ingestion
 // validator's rules to every event. The replay tests pin the plugin to
 // recorded payloads; this one catches what a recording cannot: a Claude
 // Code release that stops firing a hook, or fires it differently.
 //
-// It makes real model calls on whatever login the CLI picks, so it runs
-// only when asked:
+// It makes real model calls, so it runs only when asked, on a copied
+// Claude Code (tests/tools/README.md):
 //
-//   FLIGHTDECK_LIVE_CLAUDE=1 node --test tests/live_claude.test.mjs
+//   plugin/tests/tools/claude-sandbox.sh <claude binary> -- \
+//     env FLIGHTDECK_LIVE_CLAUDE=1 node --test "$PWD/plugin/tests/live_claude.test.mjs"
 //
-// User settings are not loaded (`--setting-sources project`), so no
-// other plugin runs beside this one. Unset ANTHROPIC_API_KEY to run on
-// a Claude login.
+// User settings are not loaded (`--setting-sources project`), so
+// no other plugin runs beside this one.
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertIngestionContract, pollUntil, startCaptureServer } from "./contract_harness.mjs";
+import { requireSandbox, startClaude } from "./tools/claude-stream.mjs";
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LIVE = process.env.FLIGHTDECK_LIVE_CLAUDE === "1";
-// One short scenario; this bounds a stuck run.
+if (LIVE) requireSandbox();
+const MODEL = "claude-haiku-5-5";
+// Each scenario is a few short turns; this bounds a stuck run.
 const RUN_TIMEOUT_MS = 240_000;
 // The SessionEnd worker posts after the CLI exits; it gives up an
 // unflushed backlog after 20 s, so 30 s is past any honest delivery.
 const SESSION_END_DEADLINE_MS = 30_000;
 
-/** Run ``claude`` without blocking the event loop: the capture server
- * answering the plugin's POSTs lives in this process. */
-function runClaude(args, options) {
-  return new Promise((resolve) => {
-    // stdout is not read, so it is not piped: a full pipe would stall
-    // the run. detached puts claude and its hook processes in one group,
-    // so the timeout kills them all.
-    const child = spawn("claude", args, { ...options, stdio: ["ignore", "ignore", "pipe"], detached: true });
-    let stderr = "";
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    const timer = setTimeout(() => {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
-    }, RUN_TIMEOUT_MS);
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      resolve({ status: null, stderr: String(err) });
-    });
-    child.on("close", (status) => {
-      clearTimeout(timer);
-      resolve({ status, stderr });
-    });
-  });
-}
+const isResult = (message) => message.type === "result";
 
 describe("the plugin in a real claude -p run", { skip: LIVE ? false : "set FLIGHTDECK_LIVE_CLAUDE=1 to run" }, () => {
   let capture;
@@ -71,7 +47,10 @@ describe("the plugin in a real claude -p run", { skip: LIVE ? false : "set FLIGH
     if (workdir) rmSync(workdir, { recursive: true, force: true });
   });
 
-  it("reports the session, its model calls and its tool call, each event valid for ingestion", async () => {
+  /** Runs ``drive`` on a Claude Code with the plugin loaded. Resolves with
+   * the events the plugin posted, checked, once the session's end is in. */
+  async function runPlugin(drive, args) {
+    const from = capture.bodies().length;
     const env = { ...process.env };
     for (const key of Object.keys(env)) {
       if (key.startsWith("FLIGHTDECK_") || key === "CLAUDECODE" || key.startsWith("CLAUDE_CODE_")) delete env[key];
@@ -81,43 +60,80 @@ describe("the plugin in a real claude -p run", { skip: LIVE ? false : "set FLIGH
       FLIGHTDECK_TOKEN: "tok_test",
       FLIGHTDECK_QUIET: "1",
     });
-    const run = await runClaude(
-      [
-        "-p",
-        "Run `echo flightdeck-live` with the Bash tool, then reply with one word.",
-        "--model",
-        "claude-haiku-4-5",
-        "--plugin-dir",
-        PLUGIN,
-        "--setting-sources",
-        "project",
-        "--allowedTools",
-        "Bash(echo:*)",
-      ],
-      { cwd: workdir, env },
+    const claude = startClaude(
+      ["--model", MODEL, "--plugin-dir", PLUGIN, "--setting-sources", "project", "--include-hook-events", ...args],
+      { cwd: workdir, env, timeoutMs: RUN_TIMEOUT_MS },
     );
+    let run;
+    try {
+      await drive(claude);
+      run = await claude.finish();
+    } finally {
+      claude.kill();
+    }
     assert.equal(run.status, 0, `claude exited ${run.status}: ${run.stderr}`);
     const events = await pollUntil(
       () => {
-        const bodies = capture.bodies();
+        const bodies = capture.bodies().slice(from);
         return bodies.some((b) => b.event_type === "session_end") ? bodies : null;
       },
       "session_end from the detached worker",
       SESSION_END_DEADLINE_MS,
     );
+    checkQuiet(run.messages);
     for (const body of events) assertIngestionContract(body);
     const types = events.map((b) => b.event_type);
     assert.equal(types.filter((t) => t === "session_start").length, 1);
+    assert.equal(types.filter((t) => t === "session_end").length, 1);
     assert.equal(types.at(-1), "session_end");
     assert.equal(new Set(events.map((b) => b.session_id)).size, 1, "one Flightdeck session");
     const calls = events.filter((b) => b.event_type === "post_call");
-    assert.ok(calls.length >= 1, "at least one model call");
+    assert.equal(new Set(calls.map((c) => c.id)).size, calls.length, "each model call is sent once");
     for (const call of calls) {
       assert.ok(call.tokens_input > 0 && call.tokens_output > 0, `post_call ${call.id} carries tokens`);
-      assert.match(call.model, /^claude-haiku-4-5/);
+      assert.match(call.model, /^claude-haiku-5-5/);
     }
+    return { events, calls };
+  }
+
+  /** No hook failed. An asynchronous one still running when the run ends
+   * is "cancelled", which is not a failure. */
+  function checkQuiet(messages) {
+    const hooks = messages.filter((m) => m.type === "system" && m.subtype === "hook_response");
+    assert.ok(hooks.length > 0, "the run reports its hooks");
+    assert.deepEqual(
+      hooks.filter((h) => !["success", "cancelled"].includes(h.outcome)),
+      [],
+    );
+  }
+
+  it("reports the session, its model calls and its tool call, and no hook fails", async () => {
+    const { events, calls } = await runPlugin(
+      async (claude) => {
+        claude.send("Run `echo flightdeck-live` with the Bash tool, then reply with one word.");
+        await claude.next(isResult, "the end of the turn");
+      },
+      ["--allowedTools", "Bash(echo:*)"],
+    );
+    assert.ok(calls.length >= 1, "at least one model call");
     const [bash] = events.filter((b) => b.event_type === "tool_call");
     assert.equal(bash?.tool_name, "Bash");
     assert.equal(events[0].context.entrypoint, "sdk-cli");
+  });
+
+  it("goes on reporting after an interrupted turn, the call before the interrupt included", async () => {
+    const { calls } = await runPlugin(
+      async (claude) => {
+        claude.send("Run exactly `touch started && sleep 30` with the Bash tool, in the foreground. Then reply with one word.");
+        await claude.when(() => existsSync(join(workdir, "started")), "the command to start");
+        await claude.request({ subtype: "interrupt" });
+        await claude.next(isResult, "the end of the interrupted turn");
+        claude.send("Reply with the one word: resumed.");
+        await claude.next(isResult, "the end of the next turn");
+      },
+      ["--allowedTools", "Bash"],
+    );
+    assert.equal(calls[0].stop_reason, "tool_use", "the call that asked for the interrupted command");
+    assert.equal(calls.at(-1).stop_reason, "end_turn", "the call after the interrupt");
   });
 });

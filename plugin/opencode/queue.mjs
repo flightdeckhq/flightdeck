@@ -41,7 +41,8 @@ const bytesOf = (value) => (value ? Buffer.byteLength(JSON.stringify(value), "ut
  * - `content`: fields laid over it while prompts are captured (`content` and
  *   `has_content`, a sub-agent's message, an error's text);
  * - `toolInput`: fields laid over it while tool inputs are captured too;
- * - `owner`: the plugin instance the session belongs to.
+ * - `owner`: the plugin instance the session belongs to, if nobody has it.
+ *   The owner is the session's and not the event's: see own().
  */
 export class Queue {
   #settings;
@@ -52,6 +53,8 @@ export class Queue {
   // #compose(). Kept after the session_end, and under a new token for the same
   // server: a session that runs again still has the posture of its first start.
   #sessions = new Map();
+  // Per session id, the plugin instance that has it, until that one closed.
+  #owners = new Map();
   // The target of the settings the entries were last checked against.
   #target;
   // Per session id, while its first event fails: { failures, at }.
@@ -87,6 +90,18 @@ export class Queue {
     return session !== undefined && session.open && session.target === this.#settings.last?.target;
   }
 
+  /** The instance that has the session, or undefined. */
+  ownerOf(sessionId) {
+    return this.#owners.get(sessionId);
+  }
+
+  /** From now on `owner` has the session, with what waits of it and what comes. */
+  own(sessionId, owner) {
+    this.#owners.set(sessionId, owner);
+    // The one before may be waiting for these events to be sent.
+    this.#checkFlushes();
+  }
+
   /** Throws only on an event that cannot be written as JSON, before it is queued. */
   push({ owner = null, event, content = null, toolInput = null }) {
     const { last } = this.#settings;
@@ -97,11 +112,12 @@ export class Queue {
       return;
     }
     const sessionId = event.session_id;
-    const entry = { owner, sessionId, target: last.target, event, content: null, toolInput: null, bytes: 0, sending: false };
+    const entry = { sessionId, target: last.target, event, content: null, toolInput: null, bytes: 0, sending: false };
     if (last.capturePrompts) entry.content = content;
     if (last.captureToolInputs) entry.toolInput = toolInput;
     this.#measure(entry);
     this.#entries.push(entry);
+    if (!this.#owners.has(sessionId)) this.#owners.set(sessionId, owner);
     const session = this.#sessions.get(sessionId);
     if (event.event_type === "session_start") {
       const captures = session?.server === last.server ? session.captures : undefined;
@@ -116,19 +132,20 @@ export class Queue {
   }
 
   /**
-   * Send what `owner` has waiting now, for at most `limitMs`, then drop the
-   * rest. Ends at once when the last request failed, or the first one that
-   * does.
+   * Send what waits of the sessions `owner` has, for at most `limitMs`, then
+   * drop the rest and let go of the sessions. Ends at once when the last
+   * request failed, or the first one that does. A session that gets another
+   * owner meanwhile is no longer waited for, and nothing of it is dropped.
    */
   async flush(owner, limitMs) {
-    const mine = () => this.#entries.some((entry) => entry.owner === owner);
-    if (mine() && !this.failing) {
-      for (const entry of this.#entries) if (entry.owner === owner) this.#waits.delete(entry.sessionId);
+    const mine = ({ sessionId }) => this.#owners.get(sessionId) === owner;
+    if (this.#entries.some(mine) && !this.failing) {
+      for (const entry of this.#entries.filter(mine)) this.#waits.delete(entry.sessionId);
       let timer;
       let flush;
       await new Promise((resolve) => {
         flush = () => {
-          if (!mine() || this.failing) resolve();
+          if (!this.#entries.some(mine) || this.failing) resolve();
         };
         timer = setTimeout(resolve, limitMs);
         this.#flushes.add(flush);
@@ -137,10 +154,15 @@ export class Queue {
       clearTimeout(timer);
       this.#flushes.delete(flush);
     }
-    const left = this.#entries.filter((entry) => entry.owner === owner);
+    const left = this.#entries.filter(mine);
     for (const entry of left) this.#remove(entry);
     if (left.length > 0) log(`${left.length} events were not sent before OpenCode closed the folder`);
+    for (const [sessionId, has] of this.#owners) if (has === owner) this.#owners.delete(sessionId);
     this.#pump();
+  }
+
+  #checkFlushes() {
+    for (const flush of [...this.#flushes]) flush();
   }
 
   /** Start what can be sent, and the timer for what has to wait. */
@@ -164,7 +186,7 @@ export class Queue {
       // Waiting for a dead server must not keep OpenCode from ending.
       this.#timer.unref?.();
     }
-    for (const flush of [...this.#flushes]) flush();
+    this.#checkFlushes();
   }
 
   async #deliver(entry) {

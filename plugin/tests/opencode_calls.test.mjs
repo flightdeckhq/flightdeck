@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { billingMode, errorTypeOf, messageOf } from "../opencode/payloads.mjs";
-import { newRun, take, takeHook } from "../opencode/runs.mjs";
+import { ASIDE_LIMIT_MS, newRun, take, takeHook } from "../opencode/runs.mjs";
 import { load, recordings } from "./opencode_replay.mjs";
 import { bySession, ofType, report, reportServer } from "./opencode_report.mjs";
 
@@ -210,7 +210,7 @@ describe("the tokens OpenCode does not announce", () => {
 
   it("of a compaction made in the background are counted once", () => {
     const run = begun();
-    takeHook(run, "compaction", { model: { id: "c", providerID: "p" }, system: null });
+    takeHook(run, "compaction", { model: { id: "c", providerID: "p" }, system: null, at: 1000 });
     const ahead = seen(run, "session.usage.updated", usage(500, 4));
     assert.deepEqual(tokens(ahead), [[400, "compaction"]]);
     assert.deepEqual([ahead[0].fields.model, ahead[0].fields.cost_reported], ["c", 4]);
@@ -231,11 +231,21 @@ describe("the tokens OpenCode does not announce", () => {
   it("are not called a compaction's when the compaction is over", () => {
     const run = begun();
     for (const [type, data] of [["ended", usage(40)], ["failed", {}]]) {
-      takeHook(run, "compaction", { model: { id: "c", providerID: "p" }, system: null });
+      takeHook(run, "compaction", { model: { id: "c", providerID: "p" }, system: null, at: 1000 });
       seen(run, "session.compaction.started");
       seen(run, `session.compaction.${type}`, data);
       const { input } = run.totals;
       assert.deepEqual(tokens(seen(run, "session.usage.updated", usage(input + 60))), [[60, undefined]], type);
+    }
+  });
+
+  it("are not named after a call that must have failed long ago", () => {
+    for (const [late, source] of [[0, "title"], [1, undefined]]) {
+      const run = begun();
+      takeHook(run, "title", { model: { id: "t", providerID: "p" }, system: null, at: 1000 });
+      const event = { id: "evt_late", type: "session.usage.updated", created: 1000 + ASIDE_LIMIT_MS + late, data: usage(130) };
+      const [{ fields }] = take(run, event, { settings, parentTurn: null });
+      assert.deepEqual([fields.tokens_total, fields.model, fields.provider_metadata.query_source], [30, source ? "t" : "m", source]);
     }
   });
 

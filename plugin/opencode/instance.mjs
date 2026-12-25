@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { log, setLog } from "../hooks/scripts/core/log.mjs";
 import { Queue } from "./queue.mjs";
+import { forgetContent } from "./runs.mjs";
 import { Settings } from "./settings.mjs";
 
 // How long an instance may take to send what waits when OpenCode closes it.
@@ -31,13 +32,19 @@ const KEPT_LOG_BYTES = MAX_LOG_BYTES / 2;
 const LEFT_BEHIND = Symbol.for("flightdeck.opencode");
 const LEFT_BEHIND_VERSION = 1;
 
+// How long it stays. OpenCode opens the next instance within milliseconds of
+// the last one's end, so a minute is ample for a busy machine. After that
+// none is coming: the plugin was turned off there, and with no instance left
+// nobody would see that capture was turned off either.
+export const LEFT_BEHIND_LIMIT_MS = 60_000;
+
 // What the instances of all folders share, by version and settings file. The
 // number changes when code from before the change could not use what code
 // from after it made, or the other way round: with what others call on
 // Settings and Queue, and with the shape of a session (v2.mjs) or its run
 // (runs.mjs).
 const SHARED = Symbol.for("flightdeck.opencode.shared");
-const SHARED_VERSION = 1;
+const SHARED_VERSION = 2;
 
 /**
  * Where an installed plugin's files are, from the place of this one:
@@ -74,6 +81,36 @@ export function fileLog(state) {
   };
 }
 
+/** What this code left behind for `folder`, or null. */
+const leftFor = (folder) => {
+  const left = globalThis[LEFT_BEHIND]?.[folder];
+  return left?.version === LEFT_BEHIND_VERSION ? left.data : null;
+};
+
+function leaveBehind(folder, data) {
+  const all = (globalThis[LEFT_BEHIND] ??= {});
+  const left = { version: LEFT_BEHIND_VERSION, data };
+  all[folder] = left;
+  const timer = setTimeout(() => {
+    if (all[folder] === left) delete all[folder];
+  }, LEFT_BEHIND_LIMIT_MS);
+  timer.unref?.();
+}
+
+function takeLeft(folder) {
+  const data = leftFor(folder);
+  if (globalThis[LEFT_BEHIND]) delete globalThis[LEFT_BEHIND][folder];
+  return data;
+}
+
+/** Drop the content of everything on globalThis but the queue, which drops its own. */
+function dropContent(sessions) {
+  for (const { run } of sessions.values()) if (run) forgetContent(run);
+  for (const folder of Object.keys(globalThis[LEFT_BEHIND] ?? {})) {
+    for (const run of leftFor(folder)?.runs ?? []) forgetContent(run);
+  }
+}
+
 /**
  * { settings, queue, sessions }, one for every instance of the process that
  * has these files. `sessions` belongs to what reports them (v2.mjs). What
@@ -85,7 +122,11 @@ function sharedFor(files, env) {
   const shared = versions.get(SHARED_VERSION);
   if (!shared.has(files.settings)) {
     const settings = new Settings(files.settings, env);
-    shared.set(files.settings, { settings, queue: new Queue(settings), sessions: new Map() });
+    const sessions = new Map();
+    settings.watch((current) => {
+      if (!current?.capturePrompts) dropContent(sessions);
+    });
+    shared.set(files.settings, { settings, queue: new Queue(settings), sessions });
   }
   return shared.get(files.settings);
 }
@@ -149,13 +190,33 @@ export class Instance {
   #closing = null;
   #closed = false;
 
-  constructor(folder, files, env) {
-    Object.assign(this, sharedFor(files, env));
+  constructor(folder, shared, inherited) {
+    Object.assign(this, shared);
     this.#folder = folder;
-    const all = globalThis[LEFT_BEHIND];
-    const left = all?.[folder];
-    if (all) delete all[folder];
-    this.inherited = left?.version === LEFT_BEHIND_VERSION ? left.data : null;
+    this.inherited = inherited;
+  }
+
+  // Instances of other folders are of another evaluation of this class, so
+  // what one asks of another cannot be private.
+
+  /** Whether nothing more of this instance's sessions is taken. */
+  get closed() {
+    return this.#closed;
+  }
+
+  /** Resolves when what was taken in up to now is queued. */
+  settled() {
+    return this.#reporter?.settled();
+  }
+
+  /**
+   * This instance has the session from now on. Resolves when the one that
+   * had it has queued what it knew of it: nothing may be reported before.
+   */
+  async takeOver(sessionId) {
+    const before = this.queue.ownerOf(sessionId);
+    this.queue.own(sessionId, this);
+    if (before !== this) await before?.settled();
   }
 
   /**
@@ -163,6 +224,7 @@ export class Instance {
    *
    * - `stop()`: take nothing in any more; resolves when what was taken in is
    *   pushed;
+   * - `settled()`: the same, without stopping;
    * - `sessions()`: the open ones, as { id, parent, end }, `end` being the
    *   session_end to push;
    * - `running({ capture })`: plain data on the sessions with a model call
@@ -174,9 +236,13 @@ export class Instance {
     this.#reporter = reporter;
   }
 
-  /** Queue an event ({ event, content, toolInput }, see Queue) of a session of this instance. */
+  /**
+   * Queue an event ({ event, content, toolInput }, see Queue) of a session
+   * this instance has, or had when the event was taken in.
+   */
   push(entry) {
-    if (!this.#closed) this.queue.push({ ...entry, owner: this });
+    const owner = this.queue.ownerOf(entry.event.session_id) ?? this;
+    if (!owner.closed) this.queue.push({ ...entry, owner });
   }
 
   /** The one way to close, awaited by OpenCode. Never rejects. */
@@ -190,15 +256,16 @@ export class Instance {
     if (this.#reporter) await within(this.#reporter.stop(), SETTLE_LIMIT_MS);
     this.#closed = true;
     const settings = await this.settings.current();
-    // Nobody to report to, now or for the next instance.
-    if (!settings) return;
-    await guarded("ending the open sessions", () => {
-      for (const { end } of childrenFirst(this.#reporter?.sessions() ?? [])) this.queue.push({ event: end, owner: this });
-    })();
-    await guarded("leaving the running calls", () => {
-      const data = this.#reporter?.running({ capture: settings.capturePrompts }) ?? null;
-      if (data) (globalThis[LEFT_BEHIND] ??= {})[this.#folder] = { version: LEFT_BEHIND_VERSION, data };
-    })();
+    // Else there is nobody to report to, now or for the next instance.
+    if (settings) {
+      await guarded("ending the open sessions", () => {
+        for (const { end } of childrenFirst(this.#reporter?.sessions() ?? [])) this.queue.push({ event: end, owner: this });
+      })();
+      await guarded("leaving the running calls", () => {
+        const data = this.#reporter?.running({ capture: this.settings.last?.capturePrompts ?? false }) ?? null;
+        if (data) leaveBehind(this.#folder, data);
+      })();
+    }
     await this.queue.flush(this, CLOSE_LIMIT_MS - (performance.now() - began));
   }
 }
@@ -210,7 +277,9 @@ export class Instance {
 export async function openInstance(folder, { files = installedFiles(), env = process.env } = {}) {
   if (!files) return null;
   setLog(fileLog(files.state));
-  const instance = new Instance(folder, files, env);
-  await instance.settings.current();
-  return instance;
+  const shared = sharedFor(files, env);
+  // Looked at first: what was left loses its content when capture is off.
+  const settings = await shared.settings.current();
+  const left = takeLeft(folder);
+  return new Instance(folder, shared, settings && left);
 }

@@ -11,7 +11,7 @@ import { describe, it } from "node:test";
 
 import { CLOSE_LIMIT_MS, SETTLE_LIMIT_MS } from "../opencode/instance.mjs";
 import { eventIdOf, sessionIdOf } from "../opencode/payloads.mjs";
-import { LOST_AFTER_MS } from "../opencode/v2.mjs";
+import { LOST_AFTER_MS, Reporter } from "../opencode/v2.mjs";
 import { startFaultyServer } from "./contract_harness.mjs";
 import { until } from "./opencode_home.mjs";
 import { load } from "./opencode_replay.mjs";
@@ -203,6 +203,17 @@ describe("a session", () => {
   });
 });
 
+/** `2.6.7/moved`, the old folder closing in the middle of the run in the new one. */
+function movedThenClosed() {
+  const recording = load("2.6.7/moved");
+  const closing = recording.records.filter((r) => r.kind === "cleanup" && r.inst === 0);
+  assert.equal(closing.length, 2);
+  recording.records = recording.records.filter((r) => !closing.includes(r));
+  const at = recording.records.findIndex((r) => r.inst === 1 && r.name === "session.step.started");
+  recording.records.splice(at + 1, 0, ...closing);
+  return recording;
+}
+
 describe("several instances", () => {
   it("each report the sessions of their own folder, and end them once", async (t) => {
     const { events } = await report(t, server, "2.6.7/two-folders");
@@ -254,19 +265,56 @@ describe("several instances", () => {
   });
 
   it("do not end a session that goes on in another folder when its old one closes", async (t) => {
-    const recording = load("2.6.7/moved");
-    const { records } = recording;
-    const closing = records.filter((r) => r.kind === "cleanup" && r.inst === 0);
-    assert.equal(closing.length, 2);
-    recording.records = records.filter((r) => !closing.includes(r));
-    // In the middle of the run in the new folder.
-    const at = recording.records.findIndex((r) => r.inst === 1 && r.name === "session.step.started");
-    recording.records.splice(at + 1, 0, ...closing);
-    const { events } = await report(t, server, recording);
+    const { events } = await report(t, server, movedThenClosed());
     assert.deepEqual(types(events), [
       "session_start", "pre_call", "post_call", "post_call", "session_signal", "pre_call", "post_call", "session_end",
     ]);
     assert.equal(tokens(events), 321);
+  });
+
+  it("lose nothing of it when the server was away until the old folder had closed", async (t) => {
+    const { box, replay, sent } = await reporting(t, server, movedThenClosed());
+    let away = true;
+    server.capture.fail(() => away, { status: 502, times: Infinity });
+    await replay.until("cleanup end");
+    assert.deepEqual(sent(), []);
+    away = false;
+    await until(() => server.capture.attempts().length > 0, "an attempt");
+    // The session's next attempt is due by the recording's clock.
+    replay.now += 60_000;
+    for (const record of replay.recording.records) if (record.t < replay.now) record.t = replay.now;
+    await replay.run();
+    const events = sent();
+    assert.deepEqual(types(events), [
+      "session_start", "pre_call", "post_call", "post_call", "session_signal", "pre_call", "post_call", "session_end",
+    ]);
+    assert.equal(tokens(events), 321);
+    assert.equal(ofType(events, "pre_call", "post_call").filter((event) => event.content).length, 4);
+    assert.equal(/not sent/.test(box.log()), false, box.log());
+  });
+
+  it("start a session once when the old one still works on its first hook", async (t) => {
+    let answer;
+    const asked = new Promise((resolve) => (answer = resolve));
+    // Of the old folder only the first hook: its events would wait for the answer too.
+    const recording = changed("2.6.7/moved", ({ inst, kind, name }) => inst === 1 || kind !== "event" || name === "location.shutdown");
+    const given = (ctx) => ({ ...ctx, session: { ...ctx.session, get: (input) => asked.then(() => ctx.session.get(input)) } });
+    const { replay, sent } = await reporting(t, server, recording, { given });
+    await replay.until((r) => r.inst === 1 && r.name === "session.prompt");
+    answer();
+    await replay.run();
+    assert.deepEqual([ofType(sent(), "session_start").length, types(sent())[0], ends(sent())], [1, "session_start", ["unloaded"]]);
+  });
+
+  it("leave a session where it went, though the folder before it has a call of it left", () => {
+    const theirs = { owner: "another folder", run: { id: "s" } };
+    const sessions = new Map([["s", theirs]]);
+    const taken = [];
+    const inherited = { runs: [{ id: "s" }, { id: "own" }] };
+    const reporter = new Reporter({}, { inherited, sessions, takeOver: async (id) => taken.push(id) });
+    assert.equal(sessions.get("s"), theirs);
+    assert.equal(sessions.get("own").owner, reporter);
+    assert.deepEqual(taken, [sessionIdOf("own")]);
   });
 
   it("end a session that was moved and not used there", async (t) => {

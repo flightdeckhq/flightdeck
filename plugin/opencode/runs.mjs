@@ -19,6 +19,12 @@ import {
   usageOf,
 } from "./payloads.mjs";
 
+// How long the last hook for a call without an event of its own may name the
+// tokens nothing else explains. A call that fails uses none, and OpenCode
+// does not tell. Ten minutes is what the providers' own SDKs wait for an
+// answer at most.
+export const ASIDE_LIMIT_MS = 10 * 60 * 1000;
+
 /** The run of a session OpenCode answered `info` for (null: no answer), seen from `folder`. */
 export function newRun(id, info, folder) {
   return {
@@ -37,7 +43,7 @@ export function newRun(id, info, folder) {
     failed: false,
     // When the open compaction began, and the last hook for a call that
     // OpenCode does not announce, or makes before it announces a compaction:
-    // { source, model }.
+    // { source, model, at }.
     compacting: null,
     aside: null,
     // Per provider id, whether OpenCode is signed in there with OAuth.
@@ -78,13 +84,13 @@ export function handOver(run, { capture }) {
   return copy;
 }
 
-/** Take in a session hook: `note` is { model, system }, `system` null without capture. */
-export function takeHook(run, name, { model, system }) {
+/** Take in a session hook: `note` is { model, system, at }, `system` null without capture. */
+export function takeHook(run, name, { model, system, at }) {
   if (name === "context") {
     run.model = model;
     run.system = system;
   } else if (name === "title" || name === "generate" || name === "compaction") {
-    run.aside = { source: name, model };
+    run.aside = { source: name, model, at };
   }
 }
 
@@ -98,7 +104,8 @@ function unexplained(run, settings) {
   const rest = run.totals && minus(usage, run.totals);
   run.totals = usage;
   if (!rest || tokensIn(rest) === 0) return [];
-  const { source, model } = run.aside ?? { model: run.model };
+  const recent = run.aside && at - run.aside.at <= ASIDE_LIMIT_MS;
+  const { source, model } = recent ? run.aside : { model: run.model };
   run.aside = null;
   return [{ type: "post_call", unique, at, turn: run.turn, fields: callFields(run, settings, { model, usage: rest, querySource: source }) }];
 }

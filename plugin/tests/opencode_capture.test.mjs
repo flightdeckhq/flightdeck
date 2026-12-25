@@ -59,6 +59,10 @@ function marked(name) {
   return recording;
 }
 
+/** What the instances of all folders share, for the settings file of `box`. */
+const sharedBy = ({ box }) =>
+  [...globalThis[Symbol.for("flightdeck.opencode.shared")].values()].map((sets) => sets.get(box.files.settings)).find(Boolean);
+
 /** The kinds of content in what was sent. */
 const found = (sent) => [...new Set([...JSON.stringify(sent).matchAll(/<<(\w+)>>/g)].map((m) => m[1]))].sort();
 
@@ -187,6 +191,32 @@ describe("capture turned off in the middle of a run", () => {
     assert.equal(found(sent()).includes("system"), false);
     assert.equal(ofType(sent(), "post_call").at(-1).tokens_total, 107);
   });
+
+  for (const [what, change] of [
+    ["capture is off", ({ save }) => save({ capture_prompts: false })],
+    ["the settings are gone", ({ box }) => box.forget()],
+  ]) {
+    it(`nothing of it stays in the process once an instance finds that ${what}`, async (t) => {
+      let played;
+      for (const [moment, held] of [
+        ["event session.step.started", () => [...sharedBy(played).sessions.values()].map(({ run }) => run)],
+        ["cleanup end", () => globalThis[Symbol.for("flightdeck.opencode")]],
+      ]) {
+        played = await reporting(t, server, marked("2.6.7/reload-in-answer"));
+        await played.replay.until(moment);
+        assert.deepEqual(found(held()), ["prompt", "system"], moment);
+        change(played);
+        // Any folder's look: they share the settings.
+        await sharedBy(played).settings.current();
+        assert.deepEqual(found(held()), [], moment);
+        played.save();
+        const before = played.sent().length;
+        await played.replay.run();
+        assert.deepEqual(found(ofType(played.sent().slice(before), "post_call")).filter((kind) => kind !== "answer"), []);
+        t.mock.restoreAll();
+      }
+    });
+  }
 
   it("nothing is left for the next instance of an answer that had begun", async (t) => {
     const { replay, save } = await reporting(t, server, marked("2.6.7/reload-in-answer"));

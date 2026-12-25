@@ -74,7 +74,10 @@ export class Reporter {
     this.#ctx = ctx;
     this.#instance = instance;
     for (const inherited of instance.inherited?.runs ?? []) {
+      // One that has moved on meanwhile is another folder's, which knows more.
+      if (instance.sessions.has(inherited.id)) continue;
       instance.sessions.set(inherited.id, { owner: this, info: null, run: inherited });
+      this.#takeOver(inherited.id);
     }
   }
 
@@ -88,6 +91,11 @@ export class Reporter {
   /** Take nothing in any more. Resolves when what was taken in is queued. */
   stop() {
     this.#stop.abort();
+    return this.#work;
+  }
+
+  /** Resolves when what was taken in up to now is queued. */
+  settled() {
     return this.#work;
   }
 
@@ -125,6 +133,12 @@ export class Reporter {
     return this.#work;
   }
 
+  /** The session is this instance's; work on it waits for what another still has to say of it. */
+  #takeOver(id) {
+    const told = this.#instance.takeOver(sessionIdOf(id));
+    void this.#later("taking a session over", () => told);
+  }
+
   async #listen() {
     for await (const event of this.#ctx.event.subscribe({ signal: this.#stop.signal })) {
       const id = event.data?.sessionID;
@@ -143,8 +157,9 @@ export class Reporter {
     else sessions.set(id, { owner: this, info: answerTo(() => this.#ctx.session.get({ sessionID: id })), run: null });
     // Of a system prompt only the text, not what OpenCode keeps beside it.
     const texts = settings.last?.capturePrompts && Array.isArray(system) ? system.map(({ type, text }) => ({ type, text })) : null;
-    const note = { model: model && { ...model }, system: texts };
     const at = Date.now();
+    const note = { model: model && { ...model }, system: texts, at };
+    this.#takeOver(id);
     void this.#later(name, () => this.#hook(id, name, note, { unique: messageID ?? `${name}/${at}`, at }));
   }
 

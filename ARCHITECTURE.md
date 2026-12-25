@@ -4722,8 +4722,8 @@ evaluates the plugin's files again for each: a variable of a module is one
 folder's. The settings, the queue and what is known of each session are the
 process's: one set per settings file, in
 `globalThis[Symbol.for("flightdeck.opencode.shared")]`, used by the
-instances of all folders. A session belongs to one instance at a time (see
-Sessions).
+instances of all folders. A session belongs to one instance at a time, and
+with it everything of the session that waits in the queue (see Sessions).
 
 The set outlives the instances, so a session keeps its capture posture over
 a reload. It is stored under a version number, which changes whenever code
@@ -4762,11 +4762,11 @@ asks for the current settings:
 
 | Change | Effect in a running OpenCode |
 |---|---|
-| capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again |
+| capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again. What the plugin holds of open sessions, and what a closed instance left for the next one (see Closing), loses its content in the same look at the file |
 | capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture: also when it has ended and is started again, or when the token changed or the file was gone in between. Another server, a restarted OpenCode, or plugin code that shares nothing with the code before it (see Loading) knows no posture yet |
 | another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
 | enforcement turned on or off | the next decision follows it; waiting events are sent |
-| the file is gone | the plugin is quiet: waiting events are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
+| the file is gone | the plugin is quiet: waiting events and all content it holds are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
 | the file has a newer `version` | quiet in the same way |
 | the file cannot be read, or names no server, user or host | the last good settings stay, with one line in the log |
 
@@ -4798,10 +4798,15 @@ folder or reloads the plugin:
    `globalThis[Symbol.for("flightdeck.opencode")]`, under the folder, as
    plain data with a version number of its own. A reload keeps `globalThis`, and the
    next instance of the folder takes the data out, so a call cut by the
-   reload keeps its tokens and its content. The data never leaves the
-   process, and holds content only while capture is on.
-3. The instance's queue is flushed, not at all while the last request
-   failed. What is left is dropped.
+   reload keeps its tokens and its content. An instance that opens after a
+   reload does so within milliseconds; what nobody took after a minute is
+   deleted. The data never leaves the process. It holds content only while
+   capture is on: the instance that finds capture turned off removes it,
+   whichever folder it is in, and with no instance left to look, the minute
+   does. A session that another folder has taken over meanwhile stays there.
+3. What waits of the instance's sessions is sent, not at all while the last
+   request failed. What is left is dropped. Events of a session that has
+   moved on to another folder are that folder's, and stay.
 
 OpenCode waits for all of it, so it takes two seconds at most, of which at
 most half a second goes to events that arrived and are not mapped yet.
@@ -4820,8 +4825,12 @@ parent: it carries `parent_session_id`, its agent (`general`, `explore`) as
 folder's events, but a session's hooks reach only the instance of its
 folder. So a session belongs to the instance whose hook last fired for it,
 and the others pass its events over. A session that is moved to another
-folder changes hands with its first hook there, with all that is known of
-it. An event of a session no hook has fired for is passed over.
+folder changes hands with its first hook there: what is known of it, what
+waits of it in the queue, and what the old instance had taken in but not
+queued yet, which the new one lets go first. The old folder can then close
+without ending the session or losing anything of it. When it closes before
+that first hook, it ends the session, which starts again in the new folder.
+An event of a session no hook has fired for is passed over.
 
 **Start.** The first thing an instance sees of a session sends its
 `session_start`, and so does the next thing after its `session_end`, after
@@ -4882,9 +4891,10 @@ every `session.usage.updated` carries. The plugin keeps the total of what it
 has reported, from the session's own total when it first sees the session,
 and reports a difference as a `post_call` without content or times. Its
 model and `query_source` (`title`, `compaction`, or `generate` for a
-plugin's own call) are those of the last hook for such a call. With no such hook, the
-difference is what the plugin missed while it was reloaded, and is counted
-under the session's model. A total that went down is taken as the new base.
+plugin's own call) are those of the last hook for such a call, for at most
+ten minutes: OpenCode does not say when such a call failed. With no such
+hook, the difference is what the plugin missed while it was reloaded, and is
+counted under the session's model. A total that went down is taken as the new base.
 While a compaction runs, the difference waits for its end, because the total
 moves first. So the tokens reported equal OpenCode's own total. An event of
 a step the plugin did not see begin is passed over and counted this way.
@@ -4895,7 +4905,10 @@ later. Its total moves when the summary is written, and
 `session.compaction.ended` names the same tokens again. The plugin reports
 the call when the total moves, as a difference with `query_source`
 `compaction`, and of a compaction that ends only what the total has moved
-beyond what is reported. A summary OpenCode never uses is counted too.
+beyond what is reported. A summary OpenCode never uses is counted too. When
+the total moves for a title while OpenCode applies such a summary, the
+title's tokens are reported once, but as the compaction's: OpenCode gives
+one total and does not say whose tokens they are.
 
 **A call's other fields.** `latency_ms` runs from the request to the end of
 the stream, `streaming.ttft_ms` to its first token (OpenCode 2.0 reports

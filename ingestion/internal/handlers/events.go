@@ -1226,7 +1226,8 @@ func validateEmbeddingsPayload(payload map[string]any) string {
 
 // validateLLMErrorPayload enforces llm_error enrichment when the new
 // fields are present. retry_attempt is sensor-emitted; terminal comes
-// from the sensor and from the Claude Code plugin's StopFailure path.
+// from the sensor, from the Claude Code plugin's StopFailure path and
+// from the OTLP receiver's Claude Code dialect.
 func validateLLMErrorPayload(payload map[string]any) string {
 	if raw, present := payload["retry_attempt"]; present {
 		if num, ok := raw.(float64); !ok || num < 1 {

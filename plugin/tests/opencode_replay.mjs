@@ -49,7 +49,8 @@ export function recordings() {
 /**
  * Read a recording. With `startAt` (unix milliseconds) every time in it moves
  * by the same amount, so that it starts then: ingestion refuses an event that
- * is two days old.
+ * is two days old. A time written as text stays: OpenCode 1 puts one in the
+ * title of a new session.
  */
 export function load(name, { startAt } = {}) {
   const folder = join(FIXTURES, `opencode-${name}`);
@@ -247,17 +248,19 @@ export class Replay {
   }
 
   /** What OpenCode answered to a call: the last answer recorded so far, else
-   * the first one after, which was asked for at the same moment. */
+   * the first one after, which was asked for at the same moment. A session is
+   * the same for every instance, so any instance's answer counts. The rest
+   * belongs to a folder: there the instance's own answers come first. */
   #answer(inst, name, input) {
     const { records } = this.recording;
     const same = (r) =>
       r.kind === "answer" &&
       r.name === name &&
       JSON.stringify(r.data.input) === JSON.stringify(input);
-    const found =
-      records.slice(0, this.#next).findLast((r) => same(r) && r.inst === inst) ??
-      records.slice(this.#next).find((r) => same(r) && r.inst === inst) ??
-      records.findLast(same);
+    const own = (r) => same(r) && r.inst === inst;
+    const nearest = (wanted) =>
+      records.slice(0, this.#next).findLast(wanted) ?? records.slice(this.#next).find(wanted);
+    const found = (name === "session.get" ? undefined : nearest(own)) ?? nearest(same);
     if (!found) throw new Error(`${this.recording.name} has no answer to ${name} ${JSON.stringify(input)}`);
     if (found.data.error) throw new Error(found.data.error);
     return copy(found.data.result);

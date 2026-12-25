@@ -25,6 +25,13 @@ const PRIVATE = [
   /[A-Za-z0-9+/_=-]{120,}/,
 ];
 
+// The tokens of one answer of the stub model (CHAT_USAGE in
+// tests/agents/stub_model.py).
+const STUB_CALL = 107;
+// No model answers a call for a title here: the run fails before it, or the
+// recorder refuses it.
+const UNTITLED = ["2.6.7/no-route", "2.6.7/stop-in-context"];
+
 const count = (recording, kind, name) =>
   recording.records.filter((r) => r.kind === kind && (!name || r.name === name)).length;
 
@@ -94,22 +101,40 @@ describe("the recordings", () => {
       assert.equal(seen.filter((s) => s.what === "closed").length, count(recording, "cleanup", "end"));
     });
 
+    // OpenCode 1 has no running total.
+    if (load(name).major === 1) continue;
+
     // Each model call is in the running total exactly once; what the steps and
-    // the compaction do not explain is the call for the title.
-    test(`${name}: the session's running total is its calls`, () => {
-      const { major, records } = load(name);
-      if (major === 1) return;
+    // the compaction do not explain is the call for the title, which a
+    // sub-agent's session does not make.
+    test(`${name}: the session's running total is its calls and the one for its title`, () => {
+      const { manifest, records } = load(name);
       const sum = ({ input, output, reasoning, cache }) => input + output + reasoning + cache.read + cache.write;
+      const seen = new Set();
+      const children = new Set();
+      // What the calls of a session do not explain of its total.
       const total = new Map();
       const calls = new Map();
-      for (const { inst, kind, name: type, data } of records) {
-        if (kind !== "event" || !data.data?.tokens) continue;
-        const key = `${inst} ${data.data.sessionID}`;
-        const tokens = sum(data.data.tokens);
-        if (type === "session.usage.updated") total.set(key, tokens);
-        else if (/^session\.(step|compaction)\./.test(type)) calls.set(key, (calls.get(key) ?? 0) + tokens);
+      for (const { kind, name: type, data: event } of records) {
+        const { sessionID, parentID, tokens } = event.data ?? {};
+        // Several instances are given the same event; a session is one.
+        if (kind !== "event" || !sessionID || seen.has(event.id)) continue;
+        seen.add(event.id);
+        if (parentID) children.add(sessionID);
+        if (!total.has(sessionID)) total.set(sessionID, 0);
+        if (!tokens) continue;
+        if (type === "session.usage.updated") total.set(sessionID, sum(tokens));
+        else if (/^session\.(step|compaction)\./.test(type)) {
+          calls.set(sessionID, (calls.get(sessionID) ?? 0) + sum(tokens));
+        }
       }
-      for (const [key, tokens] of calls) assert.ok(total.get(key) >= tokens, `${key}: ${total.get(key)} < ${tokens}`);
+      assert.ok(total.size > children.size);
+      for (const [session, tokens] of total) {
+        const title = tokens - (calls.get(session) ?? 0);
+        if (children.has(session) || UNTITLED.includes(name)) assert.equal(title, 0, session);
+        else if (manifest.provider === "stub model") assert.equal(title, STUB_CALL, session);
+        else assert.ok(title > 0, `${session}: ${title}`);
+      }
     });
   }
 });
@@ -150,6 +175,14 @@ describe("the recordings show", () => {
     assert.equal(cut.data.data.tokens, undefined);
     assert.ok(late.data.data.tokens.input > 0);
     assert.ok(late.n < ended.n);
+  });
+
+  test("a session that is deleted after its compaction", () => {
+    const name = "2.6.7/compaction-and-delete";
+    const [compacted] = of(name, "session.compaction.ended");
+    const [deleted] = of(name, "session.deleted");
+    assert.ok(compacted.n < deleted.n);
+    assert.equal(deleted.data.data.sessionID, compacted.data.data.sessionID);
   });
 
   test("OpenCode 1 says one failure in the session and in its message", () => {
@@ -204,6 +237,35 @@ describe("the replay", () => {
       "new session.step.ended",
       "new closed",
     ]);
+  });
+
+  test("a reloaded copy is told the session's total so far, whichever copy asked for it then", async () => {
+    const recording = load("2.6.7/reload-in-answer");
+    const { sessionID } = recording.records.find((r) => r.name === "session.prompt").data.event;
+    const totals = [];
+    const plugin = (inst) => ({
+      async setup(ctx) {
+        if (inst === 0) return;
+        const { input, output, reasoning, cache } = (await ctx.session.get({ sessionID })).tokens;
+        totals.push(input + output + reasoning + cache.read + cache.write);
+      },
+    });
+    await new Replay(recording, plugin).run();
+    // The title's call. The step of the answer has not ended.
+    assert.deepEqual(totals, [STUB_CALL]);
+  });
+
+  test("each instance is given the MCP servers of its own folder", async () => {
+    const recording = load("2.6.7/two-folders");
+    for (const r of recording.records) {
+      if (r.name === "mcp.list") r.data.result = `servers of ${r.inst}`;
+    }
+    const asked = [];
+    const plugin = (inst) => ({
+      setup: (ctx) => ctx.session.hook("context", async () => asked.push([inst, await ctx.mcp.list()])),
+    });
+    await new Replay(recording, plugin).run();
+    assert.deepEqual(asked, [[0, "servers of 0"], [1, "servers of 1"]]);
   });
 
   test("OpenCode 1 calls server(), and setup() with a context that has no sessions", async () => {

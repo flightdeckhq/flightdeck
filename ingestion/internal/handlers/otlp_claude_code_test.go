@@ -261,6 +261,9 @@ func mapAll(t *testing.T, d *ClaudeCodeDialect, reqs []*collogs.ExportLogsServic
 			if p["event_type"] != ev.EventType || p["session_id"] != ev.SessionID {
 				t.Fatalf("event %s/%s carries %v/%v", ev.EventType, ev.SessionID, p["event_type"], p["session_id"])
 			}
+			if ev.EventType == "session_signal" {
+				checkSharedSignal(t, p)
+			}
 			events = append(events, mappedEvent{Type: ev.EventType, Session: ev.SessionID, Raw: ev.Payload, P: p})
 		}
 	}

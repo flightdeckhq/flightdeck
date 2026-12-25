@@ -121,7 +121,11 @@ function expectPlain() {
   expect(b.textContent).toBe("Open in swimlane");
   expect(b).not.toHaveAttribute("data-run-count");
   expect(b).not.toHaveAttribute("title");
-  expect(b.style.background).toBe("transparent");
+  // No fill: the count's tint is gone and nothing took its place. Read from
+  // the longhands, as ``transparent`` and ``none`` are the same shorthand;
+  // the tint, or no background at all, leaves both empty.
+  expect(b.style.backgroundColor).toBe("transparent");
+  expect(b.style.backgroundImage).toBe("none");
   expect(b.style.border).toBe("1px solid var(--border)");
   expect(b.querySelector("svg")!.style.color).toBe("");
 }

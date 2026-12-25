@@ -301,7 +301,7 @@ export function assertTokenCostContract(p) {
 
 export function runScript(stdinData, env, extraArgs = []) {
   return new Promise((resolve) => {
-    const started = Date.now();
+    const started = performance.now();
     const child = execFile(
       process.execPath,
       [SCRIPT, ...extraArgs],
@@ -311,7 +311,7 @@ export function runScript(stdinData, env, extraArgs = []) {
           code: error ? error.code ?? 1 : 0,
           stdout,
           stderr,
-          wallMs: Date.now() - started,
+          wallMs: performance.now() - started,
         });
       },
     );
@@ -517,11 +517,11 @@ export function startGatedServer() {
 // value. The deadline is a safety bound against a hung worker, not a
 // wait -- the loop returns the moment the condition holds.
 export async function pollUntil(predicate, label, deadlineMs = 15000) {
-  const start = Date.now();
+  const start = performance.now();
   for (;;) {
     const value = predicate();
     if (value) return value;
-    if (Date.now() - start > deadlineMs) {
+    if (performance.now() - start > deadlineMs) {
       throw new Error(`pollUntil(${label}): condition not met within ${deadlineMs} ms`);
     }
     await new Promise((r) => setTimeout(r, 20));

@@ -239,17 +239,20 @@ describe("waitForSubagentFiles", () => {
       writeFileSync(transcript, "");
       writeFileSync(_subagentMetaPath(transcript), "{}");
     }, 200);
-    const started = Date.now();
+    const started = performance.now();
     await waitForSubagentFiles(transcript);
     assert.ok(existsSync(transcript) && existsSync(_subagentMetaPath(transcript)));
-    assert.ok(Date.now() - started < SUBAGENT_FILES_WAIT_MS);
+    assert.ok(performance.now() - started < SUBAGENT_FILES_WAIT_MS);
   });
 
   it("gives up at SUBAGENT_FILES_WAIT_MS when the files never appear", async () => {
-    const started = Date.now();
+    // At least the limit by the clock the wait goes by, which can step; not
+    // much longer by one that cannot.
+    const [started, began] = [Date.now(), performance.now()];
     await waitForSubagentFiles(join(root, "never.jsonl"));
-    const waited = Date.now() - started;
-    assert.ok(waited >= SUBAGENT_FILES_WAIT_MS - 10, `waited ${waited} ms`);
+    const byClock = Date.now() - started;
+    const waited = performance.now() - began;
+    assert.ok(byClock >= SUBAGENT_FILES_WAIT_MS - 10, `waited ${byClock} ms`);
     assert.ok(waited < SUBAGENT_FILES_WAIT_MS * 3, `waited ${waited} ms`);
   });
 });

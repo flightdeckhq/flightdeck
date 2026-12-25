@@ -11348,9 +11348,9 @@ though the screen still shows the run active. The state badge carries
 `data-testid="session-drawer-state"` and the state in `data-state`.
 
 A closed run whose latest `session_end` has `end_reason=interrupted` (a
-Claude Code subagent someone cut off) reads `closed · interrupted` in the
-state badge, whose `data-state` stays `closed`, and in the Sub-agents
-tab: on the run's row under its parent, and on the parent's card when
+Claude Code subagent cut off by an interrupt or `TaskStop`) reads
+`closed · interrupted` in the state badge, whose `data-state` stays
+`closed`, and in the Sub-agents tab: on the run's row under its parent, and on the parent's card when
 the parent is such a run. Its end row reads `run ended · interrupted`
 wherever an event's feed line shows, unless a `close_reason` other than
 `normal_exit` is there to show instead. No other `end_reason` changes

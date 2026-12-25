@@ -631,7 +631,7 @@ flightdeck/
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
 │   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
-│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, GenAI frameworks), the fixture checks, the replayer
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
 │   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
@@ -15268,6 +15268,32 @@ name and the user name of its own machine, and the value of any
 credential in its environment.
 `tests/fixtures/otlp/README.md` has the scenarios and the commands.
 Recording runs by hand, never in CI.
+
+`tests/otlp/record_claude_code.py` runs the real Claude Code, which the
+agent sandbox below refuses, so it has an isolation of its own. The
+program is named by its path and has to be a copy: the recorder refuses
+the `claude` on `PATH`, one in a folder Claude Code's installers use, and
+a Windows executable. Each scenario starts with an environment built from
+scratch, a throwaway home and configuration folder outside the
+developer's home, updates off, an API key, and its telemetry pointed at
+the recorder. No developer's login, settings, plugin or memory file is
+read.
+
+`tests/otlp/anthropic_fault_proxy.py` stands between Claude Code and the
+Anthropic API in the scenarios that need a failure: it answers 529, breaks
+a streamed reply after its first text, or holds it there until the run is
+interrupted. It does so only to the requests that carry the scenario's own
+prompt and tools, and forwards every other one, so a request Claude Code
+makes by itself neither fails nor uses a fault up. It listens on the
+loopback interface and prints nothing, because the API key passes through
+it.
+
+`tests/otlp/compare_recordings.py <old> <new>` names what two versions of
+one agent send differently, scenario by scenario: scopes, resource keys,
+record, span and metric names, and per name the attribute keys that were
+added, removed or changed in type. It prints keys and never a value.
+Recordings of older versions stay in the tree, since clients in the field
+still send what they show.
 
 ### The agent sandbox
 

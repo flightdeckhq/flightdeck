@@ -1790,5 +1790,7 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
         "post_call",
         "session_end",
     ]
+    first = queue.events[1]["content"]["response"]["content"]
+    assert [b["type"] for b in first] == ["text", "tool_use"], "no block is taken twice"
     sdk_mod.unpatch_claude_agent_sdk()
     assert sdk.ClaudeSDKClient.receive_response is fake_response

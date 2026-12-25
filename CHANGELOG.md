@@ -204,6 +204,9 @@ All notable changes to Flightdeck are documented here.
   interactions mode, `use_interactions_api`), on `LiteLlm` and on ADK's
   Anthropic models. Call `patch()` before building runners and before
   the first `LiteLlm` call.
+- `flightdeck connect claude-code` says so when the shell finds no
+  Node.js, or one older than 22, which the plugin's hooks run on: a line
+  with the plan and after the closing line. It connects all the same.
 
 ### Changed
 

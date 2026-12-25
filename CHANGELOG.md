@@ -243,11 +243,13 @@ All notable changes to Flightdeck are documented here.
   streamed call was reported with the sensor's estimated input tokens and
   no output tokens, and its cost with them. The sensor now asks on both
   paths. litellm 1.83 and 1.104 are as before.
-- **A Google ADK live run closed early ends its agents normally on ADK
-  2.16.** That release closes a `run_live` stream by cancelling the
-  agent's task, so an agent open when the application stopped reading was
-  reported as failed with `CancelledError`. A run that is itself
-  cancelled still ends its agents in error.
+- **A Google ADK live run closed early ends its agents normally.** ADK
+  closes a `run_live` stream by cancelling the agent's task (always on
+  2.16, on 2.13 when the application had awaited something since the last
+  event), so an agent open when the application stopped reading was
+  reported as failed with `CancelledError`. When the application's own
+  task is cancelled or times out, while it waits for an event or handles
+  one, its open agents still end in error.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

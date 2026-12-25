@@ -567,6 +567,12 @@ def test_a_workflow_opens_no_child_and_its_agents_do(adk: ADK, patched: Any) -> 
 # ----------------------------------------------------------------------
 
 
+# Turns of the event loop a live consumer spends on an event: enough for
+# ADK's task to go back to waiting on the agent's live connection (it takes
+# a handful), so that closing the run finds the agent mid-wait.
+HANDLING_LOOP_TURNS = 50
+
+
 def _live_tree(adk: ADK, *b_script: Any) -> Any:
     b = adk.live_agent("b_agent", *b_script)
     return adk.live_agent(
@@ -622,6 +628,70 @@ def test_run_live_is_watched_and_its_events_unchanged(
     assert b_child["parent"] == ROOT and _closed(b_child)
     (handoff,) = _handoffs(posts)
     assert handoff["signal_data"] == {"from": "root_agent", "to": "b_agent"}
+
+
+@pytest.mark.parametrize("leaves", ["cancelled", "timed out", "breaks", "raises"])
+def test_a_live_consumer_that_leaves_while_handling_an_event(
+    adk: ADK, patched: Any, leaves: str
+) -> None:
+    """The consumer awaits something of its own for an event (a websocket
+    send), so the agent waits on its live connection, and leaves from
+    there. ADK closes the run by cancelling the agent either way: the child
+    ends in error when the consumer's task was cancelled, and normally when
+    the consumer chose to leave."""
+    session, client = patched
+    runner = adk.InMemoryRunner(agent=_live_tree(adk, "from b"), app_name=APP)
+    handling = asyncio.Event()
+    deadlines: list[Any] = []
+
+    async def consume() -> None:
+        adk_session = await runner.session_service.create_session(app_name=APP, user_id=USER)
+        queue = adk.LiveRequestQueue()
+        queue.send_content(adk.message("hi"))
+        async with (
+            asyncio.timeout(None) as deadline,
+            contextlib.aclosing(
+                runner.run_live(user_id=USER, session_id=adk_session.id, live_request_queue=queue)
+            ) as agen,
+        ):
+            deadlines.append(deadline)
+            async for event in agen:
+                if event.author != "b_agent":
+                    continue
+                handling.set()
+                if leaves in ("cancelled", "timed out"):
+                    await asyncio.Event().wait()
+                # The agent's task runs on to its connection meanwhile.
+                for _ in range(HANDLING_LOOP_TURNS):
+                    await asyncio.sleep(0)
+                if leaves == "raises":
+                    raise LookupError("the application's own")
+                break
+
+    async def main() -> None:
+        task = asyncio.create_task(consume())
+        await handling.wait()
+        for _ in range(HANDLING_LOOP_TURNS):
+            await asyncio.sleep(0)
+        if leaves == "cancelled":
+            task.cancel()
+        elif leaves == "timed out":
+            deadlines[0].reschedule(asyncio.get_running_loop().time())
+        (result,) = await asyncio.gather(task, return_exceptions=True)
+        expected = {
+            "cancelled": asyncio.CancelledError,
+            "timed out": TimeoutError,
+            "breaks": type(None),
+            "raises": LookupError,
+        }[leaves]
+        assert type(result) is expected
+
+    asyncio.run(main())
+    child = _one(_children(_posted(session, client)), "b_agent")
+    if leaves in ("cancelled", "timed out"):
+        assert _errored(child, "CancelledError")
+    else:
+        assert _closed(child)
 
 
 def test_a_live_run_that_times_out_ends_the_open_child_in_error(adk: ADK, patched: Any) -> None:

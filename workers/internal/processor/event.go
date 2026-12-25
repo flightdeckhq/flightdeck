@@ -533,6 +533,18 @@ type Processor struct {
 	// clearSequences is the database touch point of StreamReady; nil
 	// means the writer's own, and tests substitute a scripted one.
 	clearSequences func(ctx context.Context, lastSeq uint64) (int64, error)
+	// otlpContentOff removes the content of every event whose session
+	// came over OTLP (withholdOTLPContent).
+	otlpContentOff bool
+}
+
+// Option configures a Processor.
+type Option func(*Processor)
+
+// WithOTLPContentOff stores no content of a session that came over OTLP,
+// whatever its events carry and whatever posture its row has.
+func WithOTLPContentOff() Option {
+	return func(p *Processor) { p.otlpContentOff = true }
 }
 
 // eventInserter is the writer's two event inserts: the seam storeEvent
@@ -610,15 +622,19 @@ func (p *Processor) awaitCapturePosture(ctx context.Context, e consumer.EventPay
 
 // NewProcessor creates a fully wired Processor on db, announcing the
 // changes it commits on bus.
-func NewProcessor(db *storage.DB, bus storage.Bus) *Processor {
+func NewProcessor(db *storage.DB, bus storage.Bus, opts ...Option) *Processor {
 	w := writer.New(db, bus)
-	return &Processor{
+	p := &Processor{
 		session: NewSessionProcessor(w, db),
 		policy:  NewPolicyEvaluator(db),
 		w:       w,
 		db:      db,
 		bus:     bus,
 	}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // normalizeIDs lower-cases the event's UUID fields. Ingestion and the
@@ -692,6 +708,13 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 			slog.Debug("dropping duplicate event", "event_id", logcap.ID(e.ID), "event_type", logcap.EventType(e.EventType), "session_id", e.SessionID)
 			return nil
 		}
+	}
+	if p.otlpContentOff {
+		withheld, err := p.withholdOTLPContent(ctx, e)
+		if err != nil {
+			return err
+		}
+		e = withheld
 	}
 	// A failed stream's llm_error reports the tokens the provider billed
 	// before the failure; they become the event's token fields, which

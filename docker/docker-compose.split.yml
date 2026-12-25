@@ -88,6 +88,9 @@ services:
       FLIGHTDECK_PORT: "8080"
       FLIGHTDECK_POSTGRES_URL: postgres://flightdeck:flightdeck_dev@postgres:5432/flightdeck?sslmode=disable
       FLIGHTDECK_NATS_URL: nats://nats:4222
+      # Unset or empty is the default, `declared`. `off` keeps no content
+      # from OTLP sources; the workers read the same setting.
+      FLIGHTDECK_OTLP_CONTENT: ${FLIGHTDECK_OTLP_CONTENT:-}
       # tok_dev is accepted only when ENVIRONMENT=dev.
       ENVIRONMENT: dev
       SHUTDOWN_TIMEOUT_SECS: "30"
@@ -120,6 +123,7 @@ services:
       GOFLAGS: ${GOFLAGS:-}
       FLIGHTDECK_POSTGRES_URL: postgres://flightdeck:flightdeck_dev@postgres:5432/flightdeck?sslmode=disable
       FLIGHTDECK_NATS_URL: nats://nats:4222
+      FLIGHTDECK_OTLP_CONTENT: ${FLIGHTDECK_OTLP_CONTENT:-}
       FLIGHTDECK_WORKER_POOL_SIZE: "10"
       SHUTDOWN_TIMEOUT_SECS: "30"
       # The reconciler ticks every 5 s instead of 60, as in the dev

@@ -13967,29 +13967,29 @@ deliberate choice: a remote server, a TLS proxy); for one too old to
 show its integration's options (an outdated agent, Connecting coding
 agents), whose options are not asked for: where it reports cannot be
 known, and a line on every start that might be wrong would be noise;
-or when a command fails, which is logged at debug level. A command is run only for a connector
-that needs one to tell (`Traits.StatusRunsCLI`: Claude Code), with the
-connector's own timeouts. For one that reads its status from files the
-check reads those files and starts nothing, not even the agent's
-`--version`, and has two more lines: that what is installed is older than
-what this binary writes, and that the integration is installed and
-turned off, with what turns it on. Claude Code's plugin turned off has
-none: that is its user's own switch. An agent that is gone from the
-machine has no line, whatever it left behind, because nothing reports.
-The check never delays or fails
-the start: it runs beside serving, each command is bounded by its
-connector's timeout, and the stop cancels it at the first signal,
-ending a command still running, and waits for it before anything is
-closed. The agents' commands run in the environment the binary was
-started with, read before it sets its services' variables and without
-any `FLIGHTDECK_` variable: the JWT secret and the database URL (with
-its password) the binary sets, a supplied dashboard token and an agent
-token stay out of the agent's CLI and of whatever it starts. In
-`--public` and `--domain` mode it does not run and no
-agent's command is started: such an instance serves other machines.
-There is no switch to turn it off: where no agent is installed (a
-container, a CI runner) it costs one failed `PATH` lookup, and where
-one is, it logs at most one line per agent and start.
+or when a command fails, which is logged at debug level. A command is
+run only for a connector that needs one to tell (`Traits.StatusRunsCLI`:
+Claude Code), with the connector's own timeouts. For one that reads its
+status from files the check reads those files and starts nothing, not
+even the agent's `--version`, and has two more lines: that what is
+installed is older than what this binary writes, and that the
+integration is installed and turned off, with what turns it on. Claude
+Code's plugin turned off has none: that is its user's own switch. An
+agent that is gone from the machine has no line, whatever it left
+behind, because nothing reports. The check never delays or fails the
+start: it runs beside serving, each command is bounded by its
+connector's timeout, and the stop cancels it at the first signal, ending
+a command still running, and waits for it before anything is closed. The
+agents' commands run in the environment the binary was started with,
+read before it sets its services' variables and without any
+`FLIGHTDECK_` variable: the JWT secret and the database URL (with its
+password) the binary sets, a supplied dashboard token and an agent token
+stay out of the agent's CLI and of whatever it starts. In `--public` and
+`--domain` mode it does not run and no agent's command is started: such
+an instance serves other machines. There is no switch to turn it off:
+where no agent is installed (a container, a CI runner) it costs one
+failed `PATH` lookup, and where one is, it logs at most one line per
+agent and start.
 
 **Tuning.** The services' tuning variables keep their names and
 defaults under the binary (`FLIGHTDECK_RATE_LIMIT_PER_MINUTE`,
@@ -14448,27 +14448,28 @@ The file is 0644 and holds no secret. It runs the absolute path of the
 binary that ran `install`, symbolic links resolved (on a Homebrew
 install `<prefix>/opt/flightdeck/bin/flightdeck`, the path Homebrew
 keeps across upgrades; `internal/channel` finds it, for whatever else
-writes this binary's path into another program's file), with the server flags `install` was given, read
-as the server reads them, a flag or else its variable in the shell
-`install` runs in: `--port`, `--public`, `--listen`, `--data-dir`,
-`--allowed-hosts`, `--metrics` and `--database-url-file`. The data dir
-is always written out, made absolute; the listen address is written as
-`--port <port>`, `--public --port <port>` or `--listen <address>`.
-Nothing else of the shell reaches the service: the manager starts it in
-its own environment. A Postgres URL holds a password, so it is never
-written into the file: `install` refuses `--database-url` and
-`FLIGHTDECK_DATABASE_URL` and names `--database-url-file`, checks that
-the file holds a URL the server accepts, warns when other users can
-read it, and the service runs with `--database-url-file <that file>`,
-read at every start (Database, above). It refuses `--domain` too (ports
-80 and 443 need privileges a user's service does not have) and
-`--nats-url` (its URL can carry a token). Each value is written escaped
-for the file's format: in the unit every argument is in double quotes,
-with `\` and `"` escaped and `%` and `$` doubled, since systemd reads
-them as specifiers and variables; in the plist every value is XML-escaped.
-A value with a control character, or one that is not UTF-8, is refused:
-neither format carries it intact. A data dir with spaces, quotes, `%`
-or `$` in its name is written as it is.
+writes this binary's path into another program's file), with the server
+flags `install` was given, read as the server reads them, a flag or else
+its variable in the shell `install` runs in: `--port`, `--public`,
+`--listen`, `--data-dir`, `--allowed-hosts`, `--metrics` and
+`--database-url-file`. The data dir is always written out, made
+absolute; the listen address is written as `--port <port>`, `--public
+--port <port>` or `--listen <address>`. Nothing else of the shell
+reaches the service: the manager starts it in its own environment. A
+Postgres URL holds a password, so it is never written into the file:
+`install` refuses `--database-url` and `FLIGHTDECK_DATABASE_URL` and
+names `--database-url-file`, checks that the file holds a URL the server
+accepts, warns when other users can read it, and the service runs with
+`--database-url-file <that file>`, read at every start (Database,
+above). It refuses `--domain` too (ports 80 and 443 need privileges a
+user's service does not have) and `--nats-url` (its URL can carry a
+token). Each value is written escaped for the file's format: in the unit
+every argument is in double quotes, with `\` and `"` escaped and `%` and
+`$` doubled, since systemd reads them as specifiers and variables; in
+the plist every value is XML-escaped. A value with a control character,
+or one that is not UTF-8, is refused: neither format carries it intact.
+A data dir with spaces, quotes, `%` or `$` in its name is written as it
+is.
 
 | Command | What it does |
 |---|---|
@@ -14498,29 +14499,30 @@ directory that may be gone at the next login (the temporary directory; a
 `environments-v<n>` bucket or anywhere under `UV_CACHE_DIR`,
 `$XDG_CACHE_HOME/uv`, `~/.cache/uv` or `~/Library/Caches/uv`, as `uvx`
 runs it; the cache of `pipx run`, `.cache` under `PIPX_HOME` or its
-default homes, or `pipx` in the user's cache directory), exit 4; when a file not written by `flightdeck service install`
-is at the service's path (the unit's first line and the plist's first
-comment say who wrote it, and a file that does not open with that line
-is never changed or removed), exit 1; when
-another `flightdeck`, not this service, holds the data dir's lock (its
-PID is named), exit 1; and when another process listens on the port,
-unless it is this service on the same address, exit 1. Once the manager
-has started the service, `install` waits for it: it is up when its
-health routes answer and the PID in the data dir's lock file is the one
-the manager started, so a `flightdeck` that took the port in between
-does not pass for it. A service that does not come up within its allowance, and one whose wait is
-interrupted (Ctrl+C, SIGTERM), is rolled back: the last lines of its
-log are printed, and the file it replaced is written back and started
-again, or, on a first install, the service is removed, the link that
-enables it included; exit 1. The rollback's manager commands run on a
-context of their own, bounded by two manager commands' time (180 s), so
-an interrupt that ends the wait does not also cancel them, and the
-closing line says what the manager reports afterwards: the earlier
-service back and running, nothing installed, or what is left and the
-command that clears it. A loopback service is then asked where the coding agents on this
-machine report, as a loopback start does (Agents that report elsewhere,
-above), and each line is printed, with the `flightdeck connect` command
-that points the agent at the service.
+default homes, or `pipx` in the user's cache directory), exit 4; when a
+file not written by `flightdeck service install` is at the service's
+path (the unit's first line and the plist's first comment say who wrote
+it, and a file that does not open with that line is never changed or
+removed), exit 1; when another `flightdeck`, not this service, holds the
+data dir's lock (its PID is named), exit 1; and when another process
+listens on the port, unless it is this service on the same address, exit
+1. Once the manager has started the service, `install` waits for it: it
+is up when its health routes answer and the PID in the data dir's lock
+file is the one the manager started, so a `flightdeck` that took the
+port in between does not pass for it. A service that does not come up
+within its allowance, and one whose wait is interrupted (Ctrl+C,
+SIGTERM), is rolled back: the last lines of its log are printed, and the
+file it replaced is written back and started again, or, on a first
+install, the service is removed, the link that enables it included; exit
+1. The rollback's manager commands run on a context of their own,
+bounded by two manager commands' time (180 s), so an interrupt that ends
+the wait does not also cancel them, and the closing line says what the
+manager reports afterwards: the earlier service back and running,
+nothing installed, or what is left and the command that clears it. A
+loopback service is then asked where the coding agents on this machine
+report, as a loopback start does (Agents that report elsewhere, above),
+and each line is printed, with the `flightdeck connect` command that
+points the agent at the service.
 
 **How long the wait is.** `install` and `restart` give the service 90 s
 to answer: the binary's own minute for a database that does not answer
@@ -14534,11 +14536,11 @@ SQLite file with an absolute path gets that file's allowance. Any other
 gets 300 s, the Helm chart's start-up allowance: the command does not
 open a Postgres, so it does not know its size, and an `install` that
 gave up would stop the server inside a migration, where an interrupted
-`CREATE INDEX CONCURRENTLY` leaves a schema every later start refuses. When the allowance is above
-90 s the command says so in one line before it starts the service, with
-the database's size when it knows it. The allowance is only a limit: the
-wait ends as soon as the service answers, and a process that exited is
-reported at once.
+`CREATE INDEX CONCURRENTLY` leaves a schema every later start refuses.
+When the allowance is above 90 s the command says so in one line before
+it starts the service, with the database's size when it knows it. The
+allowance is only a limit: the wait ends as soon as the service answers,
+and a process that exited is reported at once.
 
 **The log on macOS.** launchd appends the server's output to
 `<data dir>/flightdeck.log` and never cuts it, so the server does. At

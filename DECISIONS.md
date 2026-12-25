@@ -1593,6 +1593,26 @@ silently end capture for users who declare it); a check in each dialect
 still be stored with content for up to three days); one flag over the
 sensor and the plugin too (their events carry content in many fields).
 
+## D-M30.7 -- An OTLP exporter may declare attributes in a request header, and the header wins
+
+**Date:** 2026-12-25
+**Decision:** extends D224. `X-Flightdeck-Attributes` carries
+`flightdeck.capture_prompts`, `.flavor`, `.billing_mode`, `.user` and
+`host.name` for every resource in the request and replaces the resource's
+values. `capture_prompts=false` wins from either side, a header that does
+not parse turns capture off, and the server's content setting (D-M18a)
+wins over both.
+**Why:** Codex could not set resource attributes before 0.180.0 and Gemini
+CLI cannot at all, but both send configured headers. The hooks beside them
+read the same values from the file `connect` wrote, so both halves of a
+session name one agent.
+**Rejected alternative:** requiring Codex 0.180.0 (two days old); the
+query string (it ends up in access logs); the resource winning (Gemini CLI
+always sends its own `host.name`, and another program's
+`OTEL_RESOURCE_ATTRIBUTES` can set a flavor); reading the agent's own
+content switch as the declaration (it is on by default); refusing a
+request whose header does not parse (exporters drop refused records).
+
 ## D-M19b -- A Claude model id loses its context-window tag when canonicalised
 
 **Date:** 2026-12-25

@@ -393,6 +393,7 @@ flightdeck/
 │   │   │   ├── otlp_json.go    # OTLP JSON decoding (streaming in-place hex id rewrite)
 │   │   │   ├── otlp_dialect.go # OTLPDialect: decoded export request → events to publish + rejected count
 │   │   │   ├── otlp_attrs.go   # OTLP attribute reads whatever the value's sent type
+│   │   │   ├── otlp_declared.go # X-Flightdeck-Attributes: resource attributes declared in a request header, folded into every resource
 │   │   │   ├── otlp_claude_code.go # Claude Code dialect: log records → events, content bounds, event ids
 │   │   │   ├── otlp_claude_code_session.go # Session reads the Claude Code dialect makes before it publishes
 │   │   │   ├── otlp_publish.go # The receiver's publish path (token stamp, attachment check, start sequence), shared with the GenAI assembler
@@ -5572,8 +5573,10 @@ exporters retry; the deterministic event ids make the retry safe. So is a
 failed session read (below): the request publishes nothing, is charged
 nothing, and is answered 503.
 A request whose records are all used carries no `partial_success`,
-unless content it declared was withheld (Content, below): the message
-then says so, with a rejected count of 0, the form OTLP gives a warning
+unless content it declared was withheld (Content, below) or its
+`X-Flightdeck-Attributes` header was ignored (Declared attributes, below):
+the message then says so, with a rejected count of 0, the form OTLP
+gives a warning
 (an exporter does not resend because of it).
 A request carrying GenAI records is answered 200 only once they are
 staged, and 503 with `Retry-After: 1` when staging fails (see GenAI
@@ -5613,7 +5616,8 @@ a streaming pass rewrites its hex trace and span ids as base64 in place;
 an id must be empty, 8 bytes or 16 bytes (16 or 32 hex characters), and
 unknown fields are ignored. Every export, answered or refused, is logged
 with its signal, status and counts (events published, units staged,
-records rejected, records whose content was withheld) or reason, since an
+records rejected, records whose content was withheld, and why an
+`X-Flightdeck-Attributes` header was ignored) or reason, since an
 exporter seldom reports what the receiver answered: at info level, except a missing or
 invalid token (401), which is logged at debug so a flood of
 unauthenticated requests cannot flood the log.
@@ -5644,6 +5648,58 @@ whose publish then fails (503) is not refunded, so an exporter that
 retries it is charged again for the same events. The budget is the one
 `POST /v1/events` draws on, one per token.
 
+**Declared attributes.** What Flightdeck cannot learn from the telemetry
+itself, the exporter declares in resource attributes, which an
+OpenTelemetry SDK takes from `OTEL_RESOURCE_ATTRIBUTES`:
+
+| Attribute | Declares |
+|---|---|
+| `flightdeck.capture_prompts` | `true` lets content be kept (Content, below) |
+| `flightdeck.flavor` | the agent's flavor |
+| `flightdeck.billing_mode` | `metered`, `subscription` or `local` |
+| `flightdeck.user` | the user of the agent's identity, before any user the telemetry names |
+| `host.name` | the host of the agent's identity |
+
+Some agents let a user configure the headers of their export and no
+resource attribute, or send a `host.name` of their own. For them the same
+five attributes can be sent in a request header, on all three routes:
+
+```
+X-Flightdeck-Attributes: flightdeck.capture_prompts=true,flightdeck.user=ana
+```
+
+(`flightdeck.agent_type`, which the GenAI dialect alone reads, is taken
+from the resource only.) The syntax is that of
+`OTEL_RESOURCE_ATTRIBUTES`: `key=value` items separated by commas, spaces
+around a key or a value ignored, keys and values percent-encoded UTF-8, so a `,` or a `%` in a value is written
+`%2C` or `%25`. Empty items are skipped, a header sent more than once is
+read as one list, and an empty header is no header. It may be 2 KiB long
+in all. Any other key is ignored.
+
+The receiver folds the attributes into every resource of the request, one
+that has none included, before the server's content setting is applied and
+before a dialect is chosen, so everything after it reads them as if the
+exporter had put them on the resource. A key in the header replaces the
+resource's, because the header is set by whoever configured the export,
+while a resource can be set by a repository or by an
+`OTEL_RESOURCE_ATTRIBUTES` meant for another program. Capture is the exception, and can only be
+narrowed: a header that names it turns capture on only when it says
+`true` and the resource says `true` or nothing. So
+`flightdeck.capture_prompts=false` wins from either side, and `--otlp-content off` wins over both.
+
+A header that is longer, has an item without `=` or without a key, is not
+valid percent-encoded UTF-8, or names one of the five keys twice is
+ignored whole. It may have said `false`, so the request is then mapped
+without capture, whatever its resources declare, and `partial_success`
+says why (`X-Flightdeck-Attributes ignored, so this request is read
+without capture: an item is not key=value`), as does the export's log line
+in `attributes_ignored`. The request is not refused: an exporter would
+drop its records. Neither message quotes the header.
+
+The header speaks for every resource of its request, so it does not
+belong on a collector that forwards the telemetry of several machines or
+users: they would all become one agent.
+
 **Dialects.** A resource is mapped by the dialect its instrumentation
 scope names. Claude Code (`service.name=claude-code`, or a scope under
 `com.anthropic.claude_code`) is mapped from its log records; its spans
@@ -5670,17 +5726,19 @@ record of any other resource, with a message naming its scope (`scope
 
 **Content.** Content that arrives over OTLP is kept only when two things
 hold. The exporter declares it: the resource carries
-`flightdeck.capture_prompts=true`. And the server allows it: it runs
+`flightdeck.capture_prompts=true`, sent on it or in the request header
+(Declared attributes, above). And the server allows it: it runs
 with `--otlp-content declared` (`FLIGHTDECK_OTLP_CONTENT`), the default.
 With `--otlp-content off` the receiver removes the attribute, every
 occurrence of it, from every resource of a logs or traces request before
-a dialect reads the request. Everything after that runs as for an
+a dialect reads the request. A declaration in the request header (Declared
+attributes, above) has been folded into the resources by then, so it goes with the rest. Everything after that runs as for an
 exporter that never declared capture: each session a request starts says
 `capture_prompts=false`, its events carry no content or error text, and
 GenAI records are staged as metadata only, which also turns off a trace
 that was being staged with content and deletes what it had staged. The
-setting belongs to the server's operator: no request, resource attribute,
-token or API call changes it, and it can only withhold content, never
+setting belongs to the server's operator: no request, header, resource
+attribute, token or API call changes it, and it can only withhold content, never
 turn capture on. Any other value refuses the start, naming the two, so a
 typo cannot leave content on. It covers the OTLP routes; the sensor and
 the plugin declare capture on `POST /v1/events`. The binary hands what
@@ -5758,7 +5816,8 @@ again.
 Many agents send content whatever their own switches say, so what arrives
 never counts as a declaration. Every dialect follows these rules:
 
-1. Only the resource attribute declares capture. That a record carries
+1. Only the resource attribute declares capture, sent on the resource or
+   in `X-Flightdeck-Attributes`. That a record carries
    content, or that the agent has a content switch of its own and it is
    on, is never a declaration.
 2. A dialect reads by allowlist: it names every attribute it reads and
@@ -5932,11 +5991,12 @@ run that also ends before then is never re-attached.
 
 **Identity and billing.** `agent_type` is `coding`; the flavor is
 `claude-code` unless the resource sets `flightdeck.flavor`; the user is
-the record's `user.email`, else `user.account_id`, else `unknown` (an
+the resource's `flightdeck.user`, else the record's `user.email`, else
+`user.account_id`, else `unknown` (an
 email address, unlike the plugin's OS user, so it is personal data in
 `agents.user_name`); the host is the resource's `host.name`, else
 `unknown` (Claude Code sends none; operators set one with
-`OTEL_RESOURCE_ATTRIBUTES`); `agent_name` is `{user}@{host}`; the agent id
+`OTEL_RESOURCE_ATTRIBUTES` or the request header); `agent_name` is `{user}@{host}`; the agent id
 is derived from them as for every client, by the Go port of the
 derivation (`ingestion/identity`).
 `contracts/identity_vectors.json`, generated from the sensor by
@@ -6318,8 +6378,9 @@ is `coding` or `production`, else `production`. The flavor is
 agent's `agent_name` is `<flavor>/<agent name>`, a child's is `<root
 agent_name>/<role>`, and the unattributed session's is the flavor, so
 agents of the same name in different frameworks or apps stay apart when
-the flavor differs. User and host come from the resource's `user.id`
-(else `user.name`) and `host.name`, else `unknown`; ADK's per-record
+the flavor differs. User and host come from the resource's
+`flightdeck.user` (else `user.id`, else `user.name`) and `host.name`,
+else `unknown`; ADK's per-record
 `user.id` names the application's user and is not read. The agent id is
 derived from them as for every client (see Identity model), every part
 cut to 256 bytes at a UTF-8 boundary first, a child's from its root's `agent_name` and

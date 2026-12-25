@@ -434,6 +434,7 @@ flightdeck/
 │   │       ├── writer.go       # Upsert agents, sessions, events, event_content on storage.DB (shared SQL)
 │   │       ├── queries_postgres.go # The statements that differ per backend: jsonb operators, FOR UPDATE CTEs, xmax
 │   │       ├── queries_sqlite.go   # Their SQLite forms: json_* functions, IMMEDIATE transactions
+│   │       ├── two_sources.go      # Codex and Gemini CLI sessions: late calls by date, the context merged key by key
 │   │       ├── db.go           # Database URL: Postgres lock timeout under the processing deadline
 │   │       ├── uuid.go         # Canonical lower-case ids on both backends
 │   │       ├── backfill.go     # Batched model-id backfill of events stored with raw ids

@@ -609,13 +609,19 @@ flightdeck/
 │   │       ├── mcp_identity.mjs          # MCP server identity (Node twin of sensor interceptor/mcp_identity.py)
 │   │       ├── mcp_policy.mjs            # MCP policy fetch, per-session policy cache, per-server classification
 │   │       └── remembered_decisions.mjs  # Per-token cache of the user's approvals for unknown MCP servers, in a folder per agent
+│   ├── opencode/               # The plugin that runs inside OpenCode
+│   │   ├── index.mjs           # What OpenCode loads: setup() for OpenCode 2, server() for OpenCode 1
+│   │   ├── instance.mjs        # One instance per folder: its files, its log, what its sessions share, closing
+│   │   ├── settings.mjs        # The saved settings, read again when the file changes
+│   │   └── queue.mjs           # Ordered delivery with retries, bounds and the last flush
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract* (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract), hook_recorder (the tools below),
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
-│       │                       # mcp_identity, mcp_policy, remembered_decisions
+│       │                       # mcp_identity, mcp_policy, remembered_decisions, opencode_* (the OpenCode plugin)
+│       ├── opencode_home.mjs   # installs the OpenCode plugin in a throwaway data dir for a test
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
 │       │                       # with their transcripts, whose thinking signatures are emptied (some hold an API
@@ -3611,7 +3617,10 @@ else differs between agents is passed in:
 
 - **Messages.** The shared modules write through `core/log.mjs`: one line
   each, to stderr unless the integration sets another place with
-  `setLog`. A log that cannot be written is ignored.
+  `setLog`. A log that cannot be written is ignored. What a failed POST
+  writes is the caller's: `sendEvent` takes a function for it, and by
+  default writes Claude Code's line, which says that the events are
+  dropped. OpenCode's plugin keeps them and says so.
 - **Directives.** `core/directives.mjs` builds the events a directive owes
   from the agent's words: its name, the name of its integration, what a
   stop does to the session, what a budget warning told the user, and what
@@ -4555,6 +4564,108 @@ ephemeral CI runner is) loses that session's final flush and
 reaper path like any other whose end never arrived.
 
 ---
+
+## Plugin (OpenCode)
+
+`plugin/opencode/` is a plugin that runs inside OpenCode's own process,
+for OpenCode 1 and OpenCode 2. It loads, reads its settings, delivers
+events to the server and closes. It maps nothing of what OpenCode does to
+events, so it reports no session.
+
+### Loading
+
+The default export of `index.mjs` is one object for both majors: OpenCode
+2 calls `setup(ctx)` and, when it closes the folder, the function `setup`
+returned; OpenCode 1 calls `server(input)` and later the returned
+`dispose`. OpenCode 1.19 calls `setup` of the same object as well, with a
+context that has no sessions, and `setup` does nothing then. Both lead to
+one instance (`instance.mjs`) for the folder.
+
+An installed plugin is a copy of `plugin/opencode/`, the shared modules
+(see Shared modules) and `package.json`, in their places under
+`plugin/`, in `<data dir>/agents/opencode/code/<hash>/`. It finds its
+other files from its own place on disk and not from a variable:
+
+| File | Content |
+|---|---|
+| `<data dir>/agents/opencode.json` | the saved settings |
+| `<data dir>/agents/opencode/state/flightdeck.log` | the plugin's log, 0600, at most 256 KiB |
+
+A copy anywhere else, such as a checkout, has no settings and stays quiet.
+OpenCode shows nobody what a plugin writes to stderr, so every message
+goes to that log: a line when the server stops answering, refuses the
+token or answers again, when events are dropped, when the settings cannot
+be read, and the first time a part of the plugin fails. No line holds
+content, the token or an error's own text, which can quote content.
+
+OpenCode 2 runs one process for all folders with an instance for each. The
+settings and the queue are the process's, shared by its instances; a
+session belongs to one instance.
+
+No failure of the plugin reaches OpenCode: every function OpenCode calls
+is wrapped (`guarded`). The plugin starts no process and waits for the
+network nowhere but in the last flush.
+
+### Settings
+
+The settings file holds a `version`, the `server`, `api`, `token`, `user`,
+`hostname`, `flavor`, `capture_prompts`, `capture_tool_inputs`,
+`enforcement` and `billing_mode`. An empty `token` with a loopback server
+is the development token; an empty `api` is `<server>/api`. Content is
+sent only when the file says `true`, and tool inputs only when prompts are
+captured too. The environment can only take away:
+`FLIGHTDECK_CAPTURE_PROMPTS=false`, `FLIGHTDECK_CAPTURE_TOOL_INPUTS=false`
+and `FLIGHTDECK_ENFORCEMENT=0` turn theirs off, and no other variable is
+read, because `FLIGHTDECK_SERVER` and the others are often exported for
+the Python sensor.
+
+An OpenCode process lives for days and nothing reloads a plugin whose
+settings changed. So the file is looked at again (one `stat`, and a read
+when its time, size or inode differs) before every POST, and by whoever
+asks for the current settings:
+
+| Change | Effect in a running OpenCode |
+|---|---|
+| capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again |
+| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture |
+| another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
+| enforcement turned on or off | the next decision follows it; waiting events are sent |
+| the file is gone | the plugin is quiet: waiting events are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
+| the file has a newer `version` | quiet in the same way |
+| the file cannot be read, or names no server, user or host | the last good settings stay, with one line in the log |
+
+### Delivery
+
+Events wait in memory, in one queue per session, sent in order; at most
+four sessions send at the same time. An event's content waits apart from
+the event, whose own fields hold none, and is laid over it when it is
+sent, if the settings and the session's own posture then allow it. The
+queue sets `capture_prompts` of a `session_start` in the same moment.
+
+A POST that failed and can succeed later (see Hook configuration for which
+those are) is made again after 1, 2, 5, 15 and then every 30 seconds, and
+the session's later events wait behind it. An event the server refuses for
+good is dropped. The queue holds at most 2,000 events and 16 MiB. Over
+that it drops content first, the oldest first, then the oldest events, and
+never a `session_start`; the log says how many when the server answers
+again. No timer runs while the queue is empty.
+
+### Closing
+
+An instance closes in one way, whether OpenCode shuts down, closes an idle
+folder or reloads the plugin:
+
+1. A `session_end` for every session the instance still has open goes into
+   the queue, children before their parents.
+2. What is known of the sessions with a model call still running goes into
+   `globalThis[Symbol.for("flightdeck.opencode")]`, under the folder, as
+   plain data with a version number. A reload keeps `globalThis`, and the
+   next instance of the folder takes the data out, so a call cut by the
+   reload keeps its tokens. The data never leaves the process, and holds
+   content only while capture is on.
+3. The instance's queue is flushed, for at most two seconds, because
+   OpenCode waits for it; not at all while the last request failed. What
+   is left is dropped.
 
 ## Identity model
 

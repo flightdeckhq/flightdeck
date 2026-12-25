@@ -1495,8 +1495,10 @@ way to arrive. A directive is delivered once, and sensors up to 0.11 discard
 the response to a child's start and end.
 **Cost accepted:** a valid token can use up the directives of 16 sessions
 with one event. It already could by posting as each; the take is logged at
-debug level.
+info level, which the server prints by default.
 **Rejected alternative:** falling back for every event with a parent (older
 sensors would lose the kill switch); walking `sessions` in ingestion (the
 rows may not exist yet); a heartbeat for the root after each child event (a
-second request per event).
+second request per event); a 400 for a `parent_session_id` equal to the
+session (the 0.11 plugin sends it on a `Task` call and would lose the event;
+it is read as absent).

@@ -3844,7 +3844,9 @@ in it is escaped as RFC 6901 says (`~1`, `~0`).
 dashboard can distinguish sub-agent spawns from regular tool calls.
 Consumed alongside `parent_session_id` by the dashboard's
 swimlane connectors and the SessionDrawer Sub-agents tab to render
-the parent's spawn event as the anchor for child rows.
+the parent's spawn event as the anchor for child rows. The call belongs
+to the session that made it, so its `parent_session_id` is that
+session's own parent: null when the main session made the call.
 
 ### Tool output
 
@@ -4792,8 +4794,7 @@ The ingestion handler rejects events with 400 when:
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
 - `session_id` does not match the UUID regex.
-- `parent_session_id` is not a UUID, or is the event's own `session_id`
-  (ignoring case): a session is not its own parent.
+- `parent_session_id` is not a UUID.
 - `directive_session_ids` is not a list, holds more than 16 entries, or
   holds one that is not a UUID.
 - `occurred_at` is more than 48h in the past (`maxClockSkewPast`) OR
@@ -4824,8 +4825,17 @@ The ingestion handler rejects events with 400 when:
   `partial_tokens_input` or `partial_tokens_output` is not an integer
   from 0 to 2^53.
 
-A JSON null counts as absent for each of these. A stream outcome, abort
-reason or error type outside its vocabulary is not rejected:
+A JSON null counts as absent for each of these.
+
+A `parent_session_id` equal to the event's own `session_id` (ignoring
+case) also counts as absent: a session is not its own parent, and the
+worker would meet a loop in the tree. `POST /v1/events` publishes the
+event with the field set to null rather than refusing it, because the
+Claude Code plugin up to 0.11 names the session itself on the `tool_call`
+of a tool called `Task`, and it does not resend an event that got a 400.
+
+A stream outcome, abort reason or error type outside its vocabulary is
+not rejected:
 `streaming.final_outcome` (`completed`, `aborted`), `streaming.abort_reason`
 and an `llm_error`'s `error.abort_reason` (`client_aborted`,
 `error_before_stream`, `error_mid_stream`, `timeout`) and `error.error_type`
@@ -4949,8 +4959,9 @@ with `directive_session_ids`: the response then carries the oldest
 directive pending for the event's session, its flavor or any listed
 session. Age alone decides, so an older directive for an ancestor comes
 before one for the event's own session, which the next event gets.
-Ingestion logs both ids at debug level when it hands out another
-session's directive.
+When it hands out another session's directive, ingestion logs both ids
+and the directive's id at info level, so an operator can see which
+session's event took a Stop.
 
 An event that names only a `parent_session_id` never receives its parent's
 directive. A directive is delivered once, and a client that does not ask

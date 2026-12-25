@@ -697,8 +697,8 @@ func (g *scaleGen) contextJSON(fam *scaleFamily, h scaleHost, s *scaleSession) a
 	return string(b)
 }
 
-// scaleMaxPID is the largest process id of a 64-bit Linux (its default
-// kernel.pid_max), so that two runs rarely share one.
+// scaleMaxPID is the largest process id a 64-bit Linux allows (systemd
+// sets kernel.pid_max to it), so that two runs rarely share one.
 const scaleMaxPID = 1 << 22
 
 func hash64(s string) uint64 {

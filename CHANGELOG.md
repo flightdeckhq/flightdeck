@@ -260,7 +260,7 @@ All notable changes to Flightdeck are documented here.
 - The dashboard stays fast on a large SQLite database. SQLite now keeps
   statistics for its query planner, and without them a page read the
   wrong index: on a year of 1,000,000 events the Fleet took 30 s (the
-  API's timeout) and now takes 1.4 s, the run listing (`/v1/sessions`)
+  API's timeout) and now takes 0.7 s, the run listing (`/v1/sessions`)
   3.6 s and now a few milliseconds, and a deep page of it went from the
   30 s timeout to 73 ms. The statistics are gathered when Flightdeck
   starts, after its migrations: a moment when they are current, and
@@ -270,7 +270,7 @@ All notable changes to Flightdeck are documented here.
   then reports in a `Statistics` line). While Flightdeck runs they are
   refreshed hourly, in steps that never hold up writes for more than
   750 ms. The Events page's sidebar counts over 7 days went from 3.3 s
-  to 0.7 s on SQLite, and the Fleet's recent runs no longer compute
+  to 0.1 s on SQLite, and the Fleet's recent runs no longer compute
   their columns for every run of an agent.
 - A release started on a database that a newer release has migrated
   now says so, with the two schema versions and what to do (install

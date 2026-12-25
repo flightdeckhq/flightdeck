@@ -1652,7 +1652,7 @@ func (s *Store) GetContextFacets(ctx context.Context) (map[string][]ContextFacet
 
 // contextFacetsSQL is the statement behind GetContextFacets: (key,
 // value, count), one grouped count per key. On SQLite each one walks the
-// key's partial index and reads no context.
+// key's partial index and reads almost no context.
 func (s *Store) contextFacetsSQL() string {
 	members := make([]string, len(runtimeContextKeys))
 	for i, key := range runtimeContextKeys {

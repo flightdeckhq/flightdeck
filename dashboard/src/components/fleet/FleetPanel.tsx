@@ -575,13 +575,13 @@ const FLEET_SIDEBAR_CONTEXT_KEYS = [
 
 /**
  * CONTEXT sidebar section. Renders every curated whitelist key that
- * the backend returned with at least one value. Single-value curated keys still render -- they
- * are informational today and become clickable filters the moment a
- * second value lands in the fleet. The prior ``length >= 2`` gate
- * hid the whole section on a one-host / one-user fleet which broke
- * the "CONTEXT is where I learn what axes exist" glanceability the
- * sidebar is supposed to provide (Supervisor regression after the
- * curated-whitelist rollout).
+ * the backend returned with at least one value. Single-value curated
+ * keys still render -- they are informational today and become
+ * clickable filters the moment a second value lands in the fleet. The
+ * prior ``length >= 2`` gate hid the whole section on a one-host /
+ * one-user fleet which broke the "CONTEXT is where I learn what axes
+ * exist" glanceability the sidebar is supposed to provide (Supervisor
+ * regression after the curated-whitelist rollout).
  */
 function ContextFacetSection({
   facets,

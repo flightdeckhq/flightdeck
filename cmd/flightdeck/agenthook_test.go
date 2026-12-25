@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -14,9 +15,14 @@ import (
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
 )
 
+// heartbeatHook is the event for which the test's handler asks for the
+// session's directive and prints what it got.
+const heartbeatHook = "Heartbeat"
+
 // testHookAgent is an agent with a handler, which the binary the tests run
 // has in place of the real ones: a start, a tool call with content and an
-// end, as its input names them.
+// end, as its input names them, and a heartbeat after the start and by
+// itself.
 var testHookAgent = agenthook.Agent{ID: "codex", Handle: func(ctx context.Context, r *agenthook.Run) []byte {
 	var in struct {
 		SessionID string `json:"session_id"`
@@ -36,9 +42,18 @@ var testHookAgent = agenthook.Agent{ID: "codex", Handle: func(ctx context.Contex
 	case "SessionEnd":
 		e.Type = "session_end"
 		e.Fields = map[string]any{"close_reason": "normal_exit"}
+	case heartbeatHook:
+		if !r.Heartbeat(ctx, in.SessionID, "") {
+			return []byte("no heartbeat")
+		}
+		out, _ := json.Marshal(r.Directives)
+		return out
 	}
 	if sent, err := r.Post(ctx, e); err != nil || !sent {
 		return []byte("not sent")
+	}
+	if e.Type == "session_start" && !r.Heartbeat(ctx, in.SessionID, "") {
+		return []byte("no heartbeat")
 	}
 	return []byte("sent")
 }}
@@ -66,7 +81,8 @@ func TestBinary_AgentHookNeverFails(t *testing.T) {
 }
 
 // Hooks against the real server: a session with its events, none of what a
-// variable says, and content only where it is on.
+// variable says, content only where it is on, and a directive that a
+// heartbeat brings once.
 func TestBinary_AgentHookReportsASession(t *testing.T) {
 	port := freePort(t)
 	c := start(t, "127.0.0.1:"+port, port, tempDir(t))
@@ -81,14 +97,36 @@ func TestBinary_AgentHookReportsASession(t *testing.T) {
 				t.Fatal(err)
 			}
 			env := []string{"FLIGHTDECK_SERVER=http://127.0.0.1:9", "FLIGHTDECK_TOKEN=wrong", "FLIGHTDECK_HOSTNAME=other", "FLIGHTDECK_CAPTURE_PROMPTS=true"}
-			for _, event := range []string{"SessionStart", "PreToolUse", "SessionEnd"} {
+			hook := func(event string) string {
 				in, _ := json.Marshal(map[string]string{"hook_event_name": event, "session_id": name})
-				if got := runAgentHook(t, env, string(in), "codex", agenthook.ConfigFlag, place.File); got != "sent" {
-					t.Fatalf("%s: %q\n%s", event, got, c.out.String())
+				return runAgentHook(t, env, string(in), "codex", agenthook.ConfigFlag, place.File)
+			}
+			posts := func(events ...string) {
+				t.Helper()
+				for _, event := range events {
+					if got := hook(event); got != "sent" {
+						t.Fatalf("%s: %q\n%s", event, got, c.out.String())
+					}
 				}
 			}
-
+			posts("SessionStart", "PreToolUse")
 			id := identity.UUID5(identity.NamespaceFlightdeck, identity.SessionName("codex", name))
+			waitFor(t, "the session", storeTimeout, func() bool { return c.get(t, "/api/v1/sessions/"+id, token, nil) == http.StatusOK })
+			c.createShutdown(t, token, id)
+			var directives []struct {
+				SessionID string `json:"session_id"`
+				Action    string `json:"action"`
+			}
+			beat := hook(heartbeatHook)
+			if err := json.Unmarshal([]byte(beat), &directives); err != nil || len(directives) != 1 ||
+				directives[0].SessionID != id || directives[0].Action != "shutdown" {
+				t.Errorf("the heartbeat brought %q, want the session's shutdown", beat)
+			}
+			if again := hook(heartbeatHook); again != "null" {
+				t.Errorf("the next heartbeat brought %q, want no directive", again)
+			}
+			posts("SessionEnd")
+
 			var got struct {
 				Session struct {
 					State, Flavor, Host string
@@ -96,15 +134,16 @@ func TestBinary_AgentHookReportsASession(t *testing.T) {
 					ClientType          string `json:"client_type"`
 					CapturePrompts      *bool  `json:"capture_prompts"`
 				} `json:"session"`
-				Events         []struct {
+				Events []struct {
 					ID         string         `json:"id"`
 					EventType  string         `json:"event_type"`
 					HasContent bool           `json:"has_content"`
 					Payload    map[string]any `json:"payload"`
 				} `json:"events"`
 			}
+			// Three posted ones and the three heartbeats, which are stored too.
 			waitFor(t, "the closed session with its events", storeTimeout, func() bool {
-				return c.get(t, "/api/v1/sessions/"+id, token, &got) == http.StatusOK && len(got.Events) == 3 && got.Session.State == "closed"
+				return c.get(t, "/api/v1/sessions/"+id, token, &got) == http.StatusOK && len(got.Events) == 6 && got.Session.State == "closed"
 			})
 			s := got.Session
 			if s.Flavor != "codex" || s.Host != "ana-laptop" || s.AgentName != "ana@ana-laptop" || s.ClientType != "codex" ||
@@ -128,6 +167,26 @@ func TestBinary_AgentHookReportsASession(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// createShutdown stores a shutdown directive for one session.
+func (c *child) createShutdown(t *testing.T, token, sessionID string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"action": "shutdown", "session_id": sessionID})
+	req, err := http.NewRequest(http.MethodPost, c.base+"/api/v1/directives", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/v1/directives: %d\n%s", resp.StatusCode, c.out.String())
 	}
 }
 

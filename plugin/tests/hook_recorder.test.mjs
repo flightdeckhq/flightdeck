@@ -40,6 +40,10 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 // Every file of every recording, so that a new one is checked without being named here.
 const FIXTURES = join(RECORDER, "..", "..", "fixtures");
+// opencode/ is not a recording of Claude Code: it is what the plugin sends
+// for OpenCode's. The contract is not its shape; it is still searched for
+// identities.
+const CLAUDE_CODE_RECORDINGS = readdirSync(FIXTURES).filter((name) => name !== "opencode");
 function recordedFiles(recording) {
   const path = join(FIXTURES, recording);
   if (statSync(path).isFile()) return [path];
@@ -315,7 +319,7 @@ describe("the texts a recording keeps", () => {
 });
 
 describe("the committed recordings", () => {
-  for (const recording of readdirSync(FIXTURES)) {
+  for (const recording of CLAUDE_CODE_RECORDINGS) {
     it(`${recording} holds only what contract.mjs lists`, () => {
       const files = recordedFiles(recording);
       assert.ok(files.length > 0);
@@ -328,7 +332,7 @@ describe("the committed recordings", () => {
   }
 
   it("use every asserted text and every prompt but the compaction's, which no hook or record repeats", () => {
-    const all = readdirSync(FIXTURES).flatMap(recordedFiles).map((file) => readFileSync(file, "utf8")).join("");
+    const all = CLAUDE_CODE_RECORDINGS.flatMap(recordedFiles).map((file) => readFileSync(file, "utf8")).join("");
     const listed = [...Object.values(PROMPTS), ...ASSERTED_TEXTS.map((t) => t.text)];
     assert.deepEqual(listed.filter((text) => !all.includes(JSON.stringify(text))), [PROMPTS.compact]);
   });

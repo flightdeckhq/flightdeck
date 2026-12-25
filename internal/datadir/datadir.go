@@ -46,6 +46,14 @@ const (
 // it serves the file, and `flightdeck restore` while it replaces it.
 const DatabaseLockSuffix = ".lock"
 
+// ServiceLogFile is the log of the service `flightdeck service install`
+// makes on macOS: launchd appends the server's output to it, and the
+// server caps it. ServiceLogPreviousFile is the part it moved aside last.
+const (
+	ServiceLogFile         = "flightdeck.log"
+	ServiceLogPreviousFile = ServiceLogFile + ".1"
+)
+
 // BackupsDir is the directory under the data dir that holds the copies
 // `flightdeck backup` writes by default and the ones kept before a
 // migration. It is created, mode 0700, when a copy is first written.

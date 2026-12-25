@@ -4627,7 +4627,7 @@ asks for the current settings:
 | Change | Effect in a running OpenCode |
 |---|---|
 | capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again |
-| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, also when it has ended and is started again, as the server keeps a session's first posture |
+| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture: also when it has ended and is started again, or when the token changed or the file was gone in between. Another server, or a restarted OpenCode, knows no posture yet |
 | another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
 | enforcement turned on or off | the next decision follows it; waiting events are sent |
 | the file is gone | the plugin is quiet: waiting events are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
@@ -4648,8 +4648,8 @@ the session's later events wait behind it. An event the server refuses for
 good is dropped. The queue holds at most 2,000 events and 16 MiB. Over
 that it drops content first, the oldest first, then the oldest events, and
 never a `session_start`; the log says how many when the server answers
-again, or nothing when the settings name another by then. No timer runs
-while the queue is empty.
+again, or nothing when the server or the token changed or the settings
+file was gone meanwhile. No timer runs while the queue is empty.
 
 ### Closing
 

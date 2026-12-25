@@ -39,9 +39,9 @@ export class Queue {
   // Oldest first, over all sessions. An entry stays until the server has it.
   #entries = [];
   #bytes = 0;
-  // Per session id: { target, open, captures }, see started() and #compose().
-  // Kept after the session_end: every close of a folder ends its sessions, and
-  // one that runs again still has the posture of its first start.
+  // Per session id: { server, target, open, captures }, see started() and
+  // #compose(). Kept after the session_end, and under a new token for the same
+  // server: a session that runs again still has the posture of its first start.
   #sessions = new Map();
   // The target of the settings the entries were last checked against.
   #target;
@@ -95,8 +95,8 @@ export class Queue {
     this.#entries.push(entry);
     const session = this.#sessions.get(sessionId);
     if (event.event_type === "session_start") {
-      const captures = session?.target === last.target ? session.captures : undefined;
-      this.#sessions.set(sessionId, { target: last.target, open: true, captures });
+      const captures = session?.server === last.server ? session.captures : undefined;
+      this.#sessions.set(sessionId, { server: last.server, target: last.target, open: true, captures });
     } else if (event.event_type === "session_end" && session) {
       session.open = false;
     }
@@ -182,8 +182,9 @@ export class Queue {
   }
 
   /** The event as it may leave now. */
-  #compose({ sessionId, event, content, toolInput }, settings) {
-    const session = this.#sessions.get(sessionId);
+  #compose({ sessionId, target, event, content, toolInput }, settings) {
+    const known = this.#sessions.get(sessionId);
+    const session = known?.target === target ? known : undefined;
     const body = { ...event };
     // A session keeps the posture its first start declared, on the server
     // too, so a session that began without content stays without. One whose
@@ -254,7 +255,7 @@ export class Queue {
       this.#measure(entry);
     }
     for (const [sessionId, session] of this.#sessions) {
-      if (session.target !== settings?.target) this.#sessions.delete(sessionId);
+      if (settings && session.server !== settings.server) this.#sessions.delete(sessionId);
     }
     if (this.#target !== settings?.target) {
       // What failed was the server before; the next one is tried at once.

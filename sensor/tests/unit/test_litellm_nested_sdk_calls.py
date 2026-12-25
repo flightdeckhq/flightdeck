@@ -744,11 +744,13 @@ def test_a_request_through_a_wrapper_function_of_its_own_is_reported_twice(
     """Pins a known double count: litellm's request reaches the SDK through
     a function of the client wrapper's own (a tracing ``create``), so the
     one request is reported as the litellm call and as the SDK call rather
-    than risk hiding requests that function makes itself."""
+    than risk hiding requests that function makes itself. On the Azure
+    route, whose chat requests go through ``create`` on every litellm
+    release the lanes install."""
     session = sensor()
     provider = _Provider(_openai_reply)
-    wrapper = _TracingWrapper(_openai_client(provider))
-    litellm.completion(model=OUTER_MODEL, messages=MESSAGES, client=wrapper)
+    wrapper = _TracingWrapper(_azure_client(provider))
+    litellm.completion(model=f"azure/{OUTER_MODEL}", messages=MESSAGES, client=wrapper)
     assert wrapper.traced == [OUTER_MODEL]
     assert len(provider.bodies) == 1
     assert len(events_of(session, "pre_call")) == 2

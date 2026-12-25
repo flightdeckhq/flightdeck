@@ -28,6 +28,7 @@ import flightdeck_sensor
 from flightdeck_sensor import Provider
 from tests.unit._child_process import (
     CAPTURE_TOOL_NAME,
+    PRICE_LIST_PATH,
     CaptureServer,
     child_env,
     finish,
@@ -98,6 +99,8 @@ def _run_child(
         )
         if local_price_list:
             env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+        else:
+            env["LITELLM_MODEL_COST_MAP_URL"] = f"{capture.url}{PRICE_LIST_PATH}"
         proc = start_child("_lazy_patch_child.py", capture.url, sdk, order, env=env)
         code, out, err = finish(proc)
         assert code == 0, (code, out, err)
@@ -205,9 +208,9 @@ def test_a_captured_llm_tool_call_imports_no_other_sdk() -> None:
 def test_litellm_fetches_its_price_list_only_when_the_application_imports_it() -> None:
     report, _events = _run_child("litellm", "after", local_price_list=False)
     # No fetch through import, init() and patch(); litellm's own import
-    # then tries it (and is refused), which shows the guard sees it.
+    # then makes it, which shows the capture server sees it.
     assert report["price_fetch_at_patch"] is False
-    assert "raw.githubusercontent.com" in report["network"]
+    assert report["price_fetch"] is True
     assert report["patched"] is True
 
 

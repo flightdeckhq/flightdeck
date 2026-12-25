@@ -6282,20 +6282,20 @@ the parent it was published with. An ancestor that arrived in a later
 assembly is a root of its own, with its own calls and tools, in that
 assembly and every one after it, and the agent's later events keep the
 `agent_name`, agent id and parent it was published with
-(`parent_session_id` is also written once). A late ADK log record whose call
-was already assembled is dropped with its content; the call keeps its
-tokens. A trace's staged records are deleted 1 hour after a `complete`
-assembly and 24 hours after any other, so late ancestry can still be
-used while its session can still be re-attached; a sweep every 10
-minutes deletes expired traces, and one every minute deletes staged
+(`parent_session_id` is also written once). A late ADK log record whose
+call was already assembled is dropped with its content; the call keeps
+its tokens. A trace's staged records are deleted 1 hour after a
+`complete` assembly and 24 hours after any other, so late ancestry can
+still be used while its session can still be re-attached; a sweep every
+10 minutes deletes expired traces, and one every minute deletes staged
 content more than 24 hours and 30 seconds after it was staged. On a
 server that keeps no OTLP content the second sweep deletes all staged
 content, reading no timestamp, and also runs when the assembler starts.
 A record that arrives after its trace's rows were deleted starts a new
-trace row with no ancestry: it is assembled as a trace whose root never arrived, its
-calls going to the unattributed session, and a record already assembled
-before is published under the same ids again, which the worker drops as
-copies.
+trace row with no ancestry: it is assembled as a trace whose root never
+arrived, its calls going to the unattributed session, and a record
+already assembled before is published under the same ids again, which
+the worker drops as copies.
 
 **Sessions.** Each `invoke_agent` span with a `gen_ai.agent.name` is a
 session. An agent span with no agent span among its ancestors is a
@@ -6489,8 +6489,8 @@ the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
 seconds (all of it at every sweep when the server keeps no OTLP
 content). With capture off nothing is staged, and no content reaches any
-table. Assembled content lands in `event_content` like any other, stored as the framework
-sent it, never converted to a provider's format, with
+table. Assembled content lands in `event_content` like any other, stored
+as the framework sent it, never converted to a provider's format, with
 `provider=otel_genai`. A `post_call` carries content when its call has
 input messages, output messages or system instructions (tool definitions
 alone describe the agent, not the call, so a call with only those

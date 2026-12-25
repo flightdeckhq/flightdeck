@@ -454,7 +454,8 @@ This runs:
 Run `shellcheck` on any script under `scripts/` you touch
 (`uvx --from shellcheck-py shellcheck scripts/<name>.sh` needs no install).
 After a change to the Helm chart run `make -C helm test`, which renders every
-supported shape and every refusal (`scripts/helm-chart-test.sh`); after a
+supported shape and every refusal (`scripts/helm-chart-test.sh`), and after a
+change to its schema check, `scripts/test-helm-schema-check.sh`; after a
 change to the user compose files, `scripts/compose-smoke.sh <image>` against
 an image built with `docker build -t flightdeck:dev .`.
 

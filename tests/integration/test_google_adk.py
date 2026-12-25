@@ -140,9 +140,7 @@ def _event_stream(interaction: dict[str, Any]) -> bytes:
         {"event_type": "step.stop", "index": 0},
         {"event_type": "interaction.completed", "interaction": whole},
     ]
-    return b"".join(
-        f"event: {e['event_type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events
-    )
+    return b"".join(f"event: {e['event_type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
 
 
 class _Endpoint:

@@ -510,6 +510,8 @@ class SdkRun:
         # CLI runs tools while the message is still streaming, so a
         # result can arrive between two of its blocks.
         self._pending: dict[str | None, dict[str, Any]] = {}
+        # When the model last sent a block, in any chain.
+        self._last_block: datetime | None = None
         # Message ids already reported, so a message is counted once, with
         # the call each became (None for Claude Code's own messages).
         self._reported: dict[str, _Call | None] = {}
@@ -633,6 +635,7 @@ class SdkRun:
         with _runs_lock:
             _runs[session_id] = self
         self._last_result = None
+        self._last_block = None
         self._reported.clear()
         self._billing_mode = billing_mode(self._env, data.get("apiKeySource"))
         servers = data.get("mcp_servers")
@@ -706,6 +709,8 @@ class SdkRun:
             self._pending[chain] = pending
         # The last block's arrival is when the model finished the message.
         pending["at"] = _now()
+        if getattr(message, "model", None) != _SYNTHETIC_MODEL:
+            self._last_block = pending["at"]
         pending["model"] = getattr(message, "model", None) or pending["model"]
         pending["blocks"].extend(getattr(message, "content", None) or [])
         if getattr(message, "usage", None):
@@ -829,7 +834,10 @@ class SdkRun:
         for tool_use_id in list(self._waiting):
             tool = self._tools.get(tool_use_id)
             if tool is not None and tool.at is not None:
-                self._send_tool(tool_use_id, aborted=aborted)
+                # A result the model wrote on after was in before the
+                # interrupt.
+                over = self._last_block is not None and tool.at < self._last_block
+                self._send_tool(tool_use_id, aborted=aborted and not over)
         # A result no message of the stream asked for has no event.
         self._tools = {k: t for k, t in self._tools.items() if t.at is None}
 

@@ -3107,7 +3107,8 @@ result's, cut at 1000 characters plus an ellipsis; `<redacted>` with
 capture off) and `interrupted` when it is known: from the failure
 callback, or true when the turn was interrupted while its tools ran or
 the model was replying (its result's `terminal_reason`), which fires no
-callback.
+callback, unless the model wrote on after the call's result: that call
+was over before the interrupt.
 
 A `PostToolUse` request repeats the tool's input and its structured
 output on one line of the CLI's output. The SDK ends the run when a line

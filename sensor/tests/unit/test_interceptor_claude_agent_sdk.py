@@ -1333,17 +1333,37 @@ def test_an_error_nothing_explains_waits_for_the_result_and_is_a_failure(
         _ask(sdk, "t1"),
         *([_calls_hook("PreToolUse", "t1")] if ran else []),
         _answer(sdk, "t1", [{"type": "text", "text": "bad"}, {"type": "image"}], is_error=True),
-        _assistant(sdk, "m2", "hm"),
+        # The model writes on after the result, unless it was cut off there.
+        *([] if interrupted else [_assistant(sdk, "m2", "hm")]),
         _turn_result(sdk, terminal_reason=reason),
     )
     kinds = [e["event_type"] for e in queue.events]
-    assert kinds == ["session_start", "post_call", "post_call", "tool_call", "session_end"], (
-        "held until the result"
-    )
+    calls = ["post_call"] * (1 if interrupted else 2)
+    assert kinds == ["session_start", *calls, "tool_call", "session_end"], "held until the result"
     (tool,) = _tools(queue)
     assert tool["error"]["error_class"] == error_class
     assert tool["error"]["message"] == "bad"
     assert tool["error"].get("interrupted") is interrupted
+
+
+def test_only_a_call_the_interrupt_cut_off_is_interrupted(play: Any) -> None:
+    """A call that was rejected before the model wrote on was over when
+    the turn was interrupted."""
+    sdk, run = play
+    queue = run(
+        _ask(sdk, "t1"),
+        _answer(sdk, "t1", "invalid input", is_error=True),
+        _ask(sdk, "t2"),
+        _calls_hook("PreToolUse", "t2"),
+        _answer(sdk, "t2", "interrupted", is_error=True),
+        # Claude Code's own message is not the model writing on.
+        _assistant(sdk, "note", "interrupted by the user", model="<synthetic>"),
+        _turn_result(sdk, terminal_reason="aborted_tools"),
+    )
+    assert [(t["error"]["error_class"], t["error"].get("interrupted")) for t in _tools(queue)] == [
+        ("AgentSdkToolRejected", None),
+        ("AgentSdkToolError", True),
+    ]
 
 
 def test_a_tool_without_a_result_is_sent_when_the_run_ends(play: Any) -> None:

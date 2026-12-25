@@ -98,7 +98,7 @@ func TestMain_ListWithoutClaude(t *testing.T) {
 		Registry: Registry{NewClaudeCode(func(string) (string, error) { return "", exec.ErrNotFound }, Exec)},
 		Stdout:   &stdout, Stderr: &stdout,
 	})
-	if code != ExitOK || !strings.Contains(stdout.String(), "not found      no claude command on PATH; install Claude Code") {
+	if code != ExitOK || stdout.String() != listingHead+"\n  Not found here: Claude Code (claude-code)\n"+listingTail {
 		t.Fatalf("exit %d:\n%s", code, stdout.String())
 	}
 }

@@ -59,6 +59,12 @@ const (
 // migration. It is created, mode 0700, when a copy is first written.
 const BackupsDir = "backups"
 
+// AgentsDir is the directory under the default data dir that holds what
+// `flightdeck connect` saved for the coding agents (internal/agentfiles).
+// Connect creates it, mode 0700, when it first saves an agent; the server
+// neither makes nor reads it.
+const AgentsDir = "agents"
+
 // Layout names the paths under a data directory.
 type Layout struct {
 	Root     string

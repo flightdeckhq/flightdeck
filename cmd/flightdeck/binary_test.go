@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 	"github.com/flightdeckhq/flightdeck/internal/connect"
 	"github.com/flightdeckhq/flightdeck/internal/connect/fakeclaude"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
@@ -107,6 +108,7 @@ func TestMain(m *testing.M) {
 		if os.Getenv(agentCheckEnv) != "1" {
 			agentRegistry = func([]string) connect.Registry { return nil }
 		}
+		hookAgents = []agenthook.Agent{testHookAgent}
 		main() // exits the process
 		return
 	}

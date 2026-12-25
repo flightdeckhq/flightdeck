@@ -589,6 +589,7 @@ flightdeck/
 │   │       │   ├── session.mjs           # Native + Flightdeck session id, marker clearing, session_start backstop
 │   │       │   ├── context.mjs           # Runtime context and Claude Code run-mode signals (entrypoint, CI, remote)
 │   │       │   ├── transcript.mjs        # Transcript JSONL reader: per-call turns, tokens, latency
+│   │       │   ├── compaction_calls.mjs  # The model calls Claude Code made to compact, from its record of its own calls
 │   │       │   ├── post_call.mjs         # Session billing endpoint, cost fields, deduplicated post_call flush
 │   │       │   ├── stop_failure.mjs      # StopFailure -> llm_error: Claude Code's API-error codes in the shared taxonomy
 │   │       │   ├── interrupt.mjs         # Interrupt: the wait for the cut-off turn, the tool calls it stopped
@@ -3638,9 +3639,10 @@ Each value is sized for the hook's normal worst case:
 | `UserPromptSubmit` (the enforcement gate) | 10 | the same control-state read and heartbeat |
 | `PostToolUse`, `PostToolUseFailure`, `Stop`, `StopFailure` | 30 | the transcript flush: up to two `claude auth status` runs (5 s each) for a session whose billing mode is not settled, then 2 s per unsent turn |
 | `Interrupt` | 30 | up to 1 s for the cut-off turn to be final in the transcript, the same flush, the tool calls the interrupt stopped, then the signal's POST (2 s) |
+| `PostCompact` | 30 | the same flush, the compaction's own model call included, then the signal's POST (2 s) |
 | `SubagentStop` | 30 | up to 2 s for the subagent's final turn to reach its transcript, the same flush over that transcript, then the child `session_end` |
 | `SubagentStart` | 15 | up to 1 s for the subagent's files, then the child `session_start`; on a resume, first up to 3 s for an end the previous execution still owes that another hook is sending, or that end itself, after that execution's unsent turns (under the 25 s flush deadline). The hook runs async, so Claude Code does not enforce the timeout on it |
-| `PreCompact`, `PostCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
+| `PreCompact`, `PostModelSwitch`, `Notification`, `PermissionRequest`, `PermissionDenied`, `UserPromptExpansion`, `TaskCreated`, `TaskCompleted`, `TeammateIdle`, `CwdChanged`, `DirectoryAdded`, `ConfigChange`, `PreSkillShellCommand`, `Elicitation`, `ElicitationResult` | 15 | one or two POSTs |
 
 Claude Code cancels a synchronous hook that runs out of time and carries on, as for
 any non-blocking error. What the hook had not done by then is deferred
@@ -3703,7 +3705,8 @@ These stay synchronous:
   approval the next call's `PreToolUse` reads;
 - `SessionEnd` hands off to its worker inside Claude Code's exit budget;
 - `PreCompact`, `PostCompact` and `PostModelSwitch` are rare and send one
-  event each, and in a print-mode run a compaction or a `/model` switch
+  event each (`PostCompact` after the transcript flush, which seldom finds
+  more than the compaction's own call), and in a print-mode run a compaction or a `/model` switch
   is often the run's last act, so Claude Code would cancel them as
   pending async hooks at exit. Claude Code holds the next request up to
   five seconds for a `PostModelSwitch` hook's output; the plugin's
@@ -4348,6 +4351,41 @@ turns included); a subagent's counts only its own turns. The plugin
 sends no `cost_reported`: Claude Code's transcript holds its cost only
 as occasional cumulative session totals, so its calls are priced from
 the pricing table like any other.
+
+**Compaction calls.** The model call that writes a compaction's summary is
+in no transcript. Claude Code keeps it in
+`<parent>/subagents/model-calls/calls.jsonl.record`, one file for the
+session and all its subagents, as a chain of three records: the request
+(`attachment.sent`: the model, the reasoning effort, and in `from.runs` the
+stretches of conversation it was made from), the instruction, and the
+outcome (`attachment.came`: the request id, stop reason and usage). The
+outcome is on disk before `PostCompact` runs, and a later `--resume`
+appends to the same file. In the versions checked (2.1.339 to 2.1.358) only
+compactions are recorded there (`attachment.source` is `compact`); a
+version that writes no such file has its compactions' tokens uncounted.
+
+Every flush reads the file together with the transcript and sends each
+compaction call among the turns, in time order and under the same rules
+(once, retried, bounded by the session's mint time), so it counts in
+`tokens_used_session` too. Its `post_call` has the request's model as
+`model` and `model_requested`, no `model_served` (the record does not name
+the model that answered), `provider_metadata.query_source` = `compact`, the
+outcome's time as its timestamp, and the time since the request as
+`latency_ms`. Its event id is derived from the outcome record's `uuid`,
+which stands in for the message id Claude Code does not record.
+`PostCompact` flushes, so the call shows when the compaction ends, before
+its `context_compacted` signal.
+
+A call belongs to the conversation that was compacted. The last of
+`from.runs` that is not the instruction's own (`agentId` `model-calls`)
+names it: a subagent by its `agentId`, the main conversation by having
+none. So a subagent's compaction is reported on its child session. A call
+is not sent when its request record is missing, because its session is then
+unknown; when its outcome has no usage, which is how Claude Code records a
+compaction that was interrupted; or when its `source` is anything but
+`compact`, because such a call could be in a transcript as well. The event
+carries no content, with capture on either: the record holds no response,
+and the summary is on the `context_compacted` signal.
 
 A turn whose every record carries Claude Code's `<synthetic>` model is
 not a model call: Claude Code writes one, with zero usage, for a turn
@@ -11385,8 +11423,9 @@ Operator-actionable enrichment additionally carries:
   same reply report the same id.
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
-  a UTF-8 boundary and set only on calls reported over OTLP (see
-  Ingestion API > OTLP ingest).
+  a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
+  ingest). The plugin sets it only on the call that compacted a
+  conversation, to `compact` (see Plugin > Per-turn flush).
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
   `azure` for Azure OpenAI hosts; an Anthropic call reports `anthropic`, `bedrock`, `bedrock-mantle`, `aws`,

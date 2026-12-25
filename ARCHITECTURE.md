@@ -15797,10 +15797,10 @@ in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
 `cmd.exe`, the CLI and the CLI's child together. CI runs them on
 Windows in the `connect-windows` job: `internal/connect`,
-`internal/channel`, `internal/jsonfile` and `internal/agentfiles` under the
-race detector, the command-line tests of `cmd/flightdeck` without it.
-`internal/channel`, `internal/jsonfile` and `internal/agentfiles` also run
-on macOS, in the `service-macos` job.
+`internal/agenthook`, `internal/channel`, `internal/jsonfile` and
+`internal/agentfiles` under the race detector, the command-line tests of
+`cmd/flightdeck` without it. The same packages run on macOS, in the
+`service-macos` job.
 
 **Claude Code.** The connector drives the `claude` CLI (`claude.exe` or
 `claude.cmd` on Windows, found through `PATHEXT`) in the environment the

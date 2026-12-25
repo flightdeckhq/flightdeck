@@ -57,6 +57,10 @@ type Querier interface {
 	// LIMIT N`` and the result is re-sorted ASC before returning so the
 	// response shape stays chronological).
 	GetSessionEvents(ctx context.Context, sessionID string, limit int) ([]Event, error)
+	// GetSessionTurns returns a page of a run arranged into turns; nil
+	// when the run does not exist, ErrTurnNotFound when a key in params
+	// names no turn of it. See turns.go.
+	GetSessionTurns(ctx context.Context, params TurnsParams) (*SessionTurns, error)
 	GetEvent(ctx context.Context, eventID string) (*Event, error)
 	GetSessionAttachments(ctx context.Context, sessionID string) ([]time.Time, error)
 	GetEventContent(ctx context.Context, eventID string) (*EventContent, error)

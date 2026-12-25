@@ -32,9 +32,10 @@ const (
 	// turnsDefaultLimit is a page of turns when the caller names no size:
 	// a screenful of closed turns in the run drawer.
 	turnsDefaultLimit = 20
-	// turnsMaxLimit is the largest page a caller may ask for. Past it the
-	// sub-agents of most of a run are priced for one answer.
-	turnsMaxLimit = 50
+	// TurnsMaxLimit is the largest page a caller may ask for, and the
+	// handler refuses a larger one. Past it the sub-agents of most of a run
+	// are priced for one answer.
+	TurnsMaxLimit = 50
 )
 
 // ErrTurnNotFound is returned by GetSessionTurns when Before or Turn names
@@ -45,7 +46,7 @@ var ErrTurnNotFound = errors.New("turn not found")
 type TurnsParams struct {
 	SessionID string
 	// Limit is how many turns: turnsDefaultLimit when zero or less, at
-	// most turnsMaxLimit.
+	// most TurnsMaxLimit.
 	Limit int
 	// Before is the key of the oldest turn the caller holds: the page is
 	// the turns before it. Empty for the newest page.
@@ -158,7 +159,8 @@ type TurnNode struct {
 	ErrorType           *string  `json:"error_type"`
 	ErrorClass          *string  `json:"error_class"`
 	Signal              *string  `json:"signal"`
-	// SignalData holds only the keys turnSignalKeys lists.
+	// SignalData holds a fixed few keys per signal (turnSignalKeys), never
+	// what a user typed or a tool was given.
 	SignalData map[string]any `json:"signal_data"`
 	// ThresholdPct is the budget share a token policy event fired at.
 	ThresholdPct    *int64   `json:"threshold_pct"`
@@ -385,7 +387,7 @@ func (s *Store) GetSessionTurns(ctx context.Context, params TurnsParams) (*Sessi
 	if limit <= 0 {
 		limit = turnsDefaultLimit
 	}
-	limit = min(limit, turnsMaxLimit)
+	limit = min(limit, TurnsMaxLimit)
 
 	tx, err := s.readTx(ctx)
 	if err != nil {

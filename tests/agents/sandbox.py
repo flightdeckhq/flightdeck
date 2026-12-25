@@ -13,11 +13,24 @@ What it guarantees, and raises ``SandboxRefused`` instead of breaking:
 - ``claude`` is the stand-in (``scripts/fake-claude.sh``). ``PATH`` is one
   folder made here, then ``/usr/bin:/bin``; the caller's ``PATH`` is never
   extended. Before every start ``claude`` is resolved in that environment.
-- Nothing talks to port 4000, where a developer's own Flightdeck listens:
-  not by a variable, an argument or a configuration file.
+- The real Claude Code is not run, neither as the program nor as an
+  argument that names an existing file or folder (``node <cli.js>``). It
+  is known by its name and by the paths its installers use, links followed.
+- No variable, argument or configuration file names port 4000, where a
+  developer's own Flightdeck listens.
+- The working directory is a project of its own (an empty ``.git``), so an
+  agent that reads instruction files such as ``AGENTS.md`` from its
+  project's root down reads none of the caller's, and git finds no
+  repository of the caller's.
 - Every home and configuration variable points inside the sandbox.
 - No credential is in an argument. Pass it with ``env``, for one run.
 - Every run ends: it has a time limit, and its process group is stopped.
+
+What it does not stop: a copy of Claude Code under another name in another
+folder, whatever a program starts by itself, and an agent that looks for
+instructions in every folder above, ``.git`` or not, or opens a path
+outside. The sandbox is no file system jail, and its folder is below the
+caller's home; ``base`` moves it.
 
 README.md beside this file says when to use this and when to use the
 Claude Code sandbox instead. Standard library only. Linux and macOS.
@@ -45,12 +58,15 @@ STAND_IN_CLAUDE = REPO / "scripts" / "fake-claude.sh"
 # below the system's temporary directory.
 DEFAULT_BASE = Path.home() / ".cache" / "flightdeck-agent-sandbox"
 SYSTEM_PATH = ("/usr/bin", "/bin")
+# Where WSL mounts the Windows drives.
+WINDOWS_DRIVES = Path("/mnt")
 
 # The port a developer's own Flightdeck listens on, the default of
 # `flightdeck` and of everything that connects to it.
 REAL_FLIGHTDECK_PORT = 4000
 # After a host, so that a number in an agent's JSON ("limit":4000) is none.
 _REAL_PORT = re.compile(rf"(?<=[\w\].-]):{REAL_FLIGHTDECK_PORT}(?!\d)")
+_SERVER_FLAG = re.compile(r"--?(?P<name>server|port)=(?P<value>.*)", re.DOTALL)
 # Files an agent reads its settings from, looked through for that port.
 _CONFIG_SUFFIXES = {".toml", ".json", ".jsonc", ".yaml", ".yml", ".env"}
 # An agent's settings are a few KiB; anything larger is a cache of its own.
@@ -165,13 +181,13 @@ def _is_windows_program(path: Path) -> bool:
 
 
 def _is_real_claude(path: Path) -> bool:
-    """Whether a program is Claude Code itself, by any of the places its
-    installers put it, following links."""
+    """Whether a path is Claude Code itself or its package's folder, by its
+    name or any of the places its installers put it, following links. A
+    copy under another name in another folder is not recognised."""
     real = path.resolve()
-    if path.name.lower() in ("claude", "claude.exe") or real.name.lower() in (
-        "claude",
-        "claude.exe",
-    ):
+    names = {path.name.lower(), real.name.lower()}
+    # A folder may be called claude and hold anything.
+    if names & {"claude", "claude.exe"} and not real.is_dir():
         return True
     text = real.as_posix().lower()
     return "/claude/versions/" in text or "/@anthropic-ai/claude-code" in text
@@ -220,6 +236,10 @@ class Sandbox:
         state = self.root / "claude-state"
         for folder in (self.home, self.bin, self.work, temp, state):
             folder.mkdir()
+        # An agent takes the nearest folder with a .git for its project's
+        # root. The root's own is for a run that starts beside work.
+        for folder in (self.root, self.work):
+            (folder / ".git").mkdir()
         shutil.copy(STAND_IN_CLAUDE, self.bin / "claude")
         (self.bin / "claude").chmod(0o755)
         self.env = {
@@ -229,7 +249,11 @@ class Sandbox:
             "LOCALAPPDATA": str(self.home / "AppData" / "Local"),
             "TMPDIR": str(temp),
             "PATH": os.pathsep.join([str(self.bin), *SYSTEM_PATH]),
+            # git passes over an empty .git and goes on upwards.
+            "GIT_CEILING_DIRECTORIES": str(self.root),
             "LANG": "C.UTF-8",
+            # Local times in a recording tell where it was made.
+            "TZ": "UTC",
             "TERM": "dumb",
             "FAKE_CLAUDE_STATE": str(state),
         }
@@ -259,9 +283,7 @@ class Sandbox:
                 raise SandboxRefused(f"no such program: {path}")
         if _is_real_claude(path):
             raise SandboxRefused(f"{path} is Claude Code, which never runs here")
-        if path.as_posix().startswith("/mnt/") or path.resolve().as_posix().startswith(
-            "/mnt/"
-        ):
+        if _inside(path, WINDOWS_DRIVES) or _inside(path.resolve(), WINDOWS_DRIVES):
             raise SandboxRefused(f"{path} is on a Windows drive")
         if _is_windows_program(path):
             raise SandboxRefused(f"{path} is a Windows executable")
@@ -306,7 +328,7 @@ class Sandbox:
         if not _inside(cwd.resolve(), self.root):
             raise SandboxRefused("the working directory is outside the sandbox")
         self._check_claude(env)
-        self._check_program(argv, env)
+        self._check_program(argv, env, cwd)
         self._check_port(argv, env)
         credentials = [
             value
@@ -329,13 +351,19 @@ class Sandbox:
         ):
             raise SandboxRefused(f"claude is {found!r} here, not the stand-in")
 
-    def _check_program(self, argv: Sequence[str], env: Mapping[str, str]) -> None:
+    def _check_program(
+        self, argv: Sequence[str], env: Mapping[str, str], cwd: Path
+    ) -> None:
         found = shutil.which(argv[0], path=env["PATH"])
         if found is None:
             raise SandboxRefused(f"no program {argv[0]!r} in the sandbox")
         program = Path(found)
-        if program != self.bin / "claude" and _is_real_claude(program):
-            raise SandboxRefused(f"{program} is Claude Code, which never runs here")
+        # os.path.exists, because a prompt can be too long for a path, which
+        # Path.exists raises for.
+        named = [cwd / arg for arg in argv[1:] if os.path.exists(cwd / arg)]
+        for path in (program, *named):
+            if path != self.bin / "claude" and _is_real_claude(path):
+                raise SandboxRefused(f"{path} is Claude Code, which never runs here")
         if _is_windows_program(program):
             raise SandboxRefused(f"{program} is a Windows executable")
 
@@ -363,15 +391,29 @@ class Sandbox:
                     continue
                 if _REAL_PORT.search(text):
                     raise SandboxRefused(f"{path.relative_to(self.root)} names {port}")
+        if Path(argv[0]).name != "flightdeck":
+            return
+        # Its own flags, as Go reads them: one dash or two, the value in the
+        # same word or the next.
+        flags = [
+            _SERVER_FLAG.fullmatch(f"{a}={b}" if "=" not in a else a)
+            for a, b in zip(argv[1:], [*argv[2:], ""], strict=True)
+        ]
+        servers = [f for f in flags if f]
+        if any(
+            f["name"] == "port"
+            and f["value"].strip().lstrip("0") == str(REAL_FLIGHTDECK_PORT)
+            for f in servers
+        ):
+            raise SandboxRefused(f"an argument names {port}")
         if (
-            Path(argv[0]).name == "flightdeck"
-            and "connect" in argv[1:2]
+            "connect" in argv[1:2]
             and (_CONNECTABLE & set(argv[2:]) or "--all" in argv)
             and "--remove" not in argv
-            and not any(a == "--server" or a.startswith("--server=") for a in argv)
+            and not servers
         ):
             raise SandboxRefused(
-                f"flightdeck connect without --server can fall back to {port}"
+                f"flightdeck connect without --server or --port can fall back to {port}"
             )
 
     # -- running -------------------------------------------------------------

@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from ..agents import record_hook, stub_model
+from ..agents import record_hook, sandbox, stub_model
 from ..agents.sandbox import Sandbox, SandboxRefused
 
 pytestmark = pytest.mark.skipif(
@@ -64,12 +64,61 @@ def test_a_run_sees_only_the_sandbox(
         shown = made.run(["env"], timeout=TIMEOUT_SECS).stdout
         assert "FLIGHTDECK_SERVER" not in shown
         assert f"PATH={made.bin}:/usr/bin:/bin\n" in shown
+        assert "TZ=UTC\n" in shown
         claude = made.run(["sh", "-c", "command -v claude"], timeout=TIMEOUT_SECS)
         assert claude.stdout.strip() == str(made.bin / "claude")
         version = made.run(["claude", "--version"], timeout=TIMEOUT_SECS)
         assert version.returncode == 0 and "the real one" not in version.stdout
         root = made.root
     assert not root.exists()
+
+
+# Prints each AGENTS.md from the nearest folder with a .git down to the
+# working directory, as Codex reads them; without a .git, only the working
+# directory's.
+READ_INSTRUCTIONS = """
+root=$PWD
+while [ ! -e "$root/.git" ] && [ "$root" != / ]; do root=$(dirname "$root"); done
+[ -e "$root/.git" ] || root=$PWD
+folder=$PWD
+while :; do
+  [ ! -f "$folder/AGENTS.md" ] || cat "$folder/AGENTS.md"
+  [ "$folder" != "$root" ] || break
+  folder=$(dirname "$folder")
+done
+"""
+
+
+def test_the_caller_s_instructions_and_repository_are_out_of_reach(
+    tmp_path: Path,
+) -> None:
+    """The sandbox is below the caller's home, which may be a repository
+    with instructions for agents in it. Neither an agent that starts at its
+    project's root nor git finds that repository, in any folder a run may
+    start in."""
+    home = tmp_path / "callers-home"
+    home.mkdir()
+    subprocess.run(["git", "init", "-q", str(home)], check=True, timeout=TIMEOUT_SECS)
+    (home / "AGENTS.md").write_text("the caller's own instructions\n")
+    reader = _program(tmp_path / "tools" / "codex", READ_INSTRUCTIONS)
+    with Sandbox({"codex": reader}, base=home / ".cache" / "boxes") as made:
+        (made.work / "AGENTS.md").write_text("the run's\n")
+        below = made.work / "below"
+        below.mkdir()
+        for cwd, seen in ((made.work, "the run's\n"), (below, "the run's\n")):
+            assert made.run(["codex"], timeout=TIMEOUT_SECS, cwd=cwd).stdout == seen
+        assert made.run(["codex"], timeout=TIMEOUT_SECS, cwd=made.home).stdout == ""
+        # The working directory is a root itself, not only the folder above.
+        (made.root / "AGENTS.md").write_text("beside the project\n")
+        assert made.run(["codex"], timeout=TIMEOUT_SECS).stdout == "the run's\n"
+        ask = ["git", "rev-parse", "--show-toplevel"]
+        for cwd in (made.work, below, made.home):
+            asked = made.run(ask, timeout=TIMEOUT_SECS, cwd=cwd)
+            assert (asked.returncode, asked.stdout) == (128, "")
+        # A run that needs a repository of its own can still make one.
+        made.run(["git", "init", "-q"], timeout=TIMEOUT_SECS)
+        own = made.run(ask, timeout=TIMEOUT_SECS, cwd=below)
+        assert own.stdout.strip() == str(made.work)
 
 
 def test_a_claude_that_is_not_the_stand_in_stops_every_run(
@@ -97,7 +146,9 @@ def test_path_cannot_be_extended(box: Sandbox) -> None:
         )
 
 
-def test_the_real_claude_code_is_refused_under_any_name(tmp_path: Path) -> None:
+def test_the_real_claude_code_is_refused_by_its_name_and_install_paths(
+    tmp_path: Path,
+) -> None:
     installed = _program(tmp_path / "claude" / "versions" / "2.1.358")
     package = _program(tmp_path / "@anthropic-ai" / "claude-code" / "cli.js")
     link = tmp_path / "codex"
@@ -111,6 +162,23 @@ def test_the_real_claude_code_is_refused_under_any_name(tmp_path: Path) -> None:
             made.run([installed], timeout=TIMEOUT_SECS)
     # A refused sandbox leaves nothing behind.
     assert list((tmp_path / "boxes").iterdir()) == []
+
+
+def test_claude_code_as_an_argument_is_refused(box: Sandbox, tmp_path: Path) -> None:
+    """`node <cli.js>` starts it as well: by its path, relative to the
+    working directory, through a link, or as the package's folder."""
+    package = _program(tmp_path / "@anthropic-ai" / "claude-code" / "cli.js")
+    link = box.work / "agent.js"
+    link.symlink_to(package)
+    renamed = _program(tmp_path / "elsewhere" / "claude")
+    for argument in (package, "agent.js", package.parent, renamed):
+        with pytest.raises(SandboxRefused, match="Claude Code"):
+            box.run(["sh", argument], timeout=TIMEOUT_SECS)
+    # The stand-in, a folder that is only named so, the agent's id, and a
+    # prompt longer than any file name are no Claude Code.
+    (box.work / "claude").mkdir()
+    for argument in (box.bin / "claude", "claude", "claude-code", "claude " * 1000):
+        assert box.run(["codex", argument], timeout=TIMEOUT_SECS).returncode == 0
 
 
 def test_an_agent_in_the_caller_s_home_is_used_only_by_its_path(
@@ -139,6 +207,28 @@ def test_a_windows_program_is_refused(tmp_path: Path) -> None:
     program.chmod(0o755)
     with pytest.raises(SandboxRefused, match="Windows"):
         Sandbox({"codex": program}, base=tmp_path / "boxes")
+
+
+def test_an_agent_on_a_windows_drive_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A script there has nothing a Windows executable is known by. It is
+    refused by its path, through a link to the drive, and through a link on
+    the drive."""
+    assert sandbox.WINDOWS_DRIVES == Path("/mnt")
+    drives = tmp_path.resolve() / "mnt"
+    monkeypatch.setattr(sandbox, "WINDOWS_DRIVES", drives)
+    shim = _program(drives / "c" / "npm" / "codex")
+    link = tmp_path / "codex"
+    link.symlink_to(shim)
+    elsewhere = _program(tmp_path / "tools" / "codex")
+    link_on_drive = drives / "c" / "codex"
+    link_on_drive.symlink_to(elsewhere)
+    for program in (shim, link, link_on_drive):
+        with pytest.raises(SandboxRefused, match="on a Windows drive"):
+            Sandbox({"codex": program}, base=tmp_path / "boxes")
+    with Sandbox({"codex": elsewhere}, base=tmp_path / "boxes") as made:
+        assert made.run(["codex"], timeout=TIMEOUT_SECS).returncode == 0
 
 
 def test_a_folder_outside_the_sandbox_is_refused(
@@ -171,14 +261,18 @@ def test_port_4000_is_refused_wherever_it_is_named(box: Sandbox) -> None:
 
 
 def test_connect_must_name_its_server(box: Sandbox, tmp_path: Path) -> None:
-    """Without --server, connect may fall back to port 4000. The listing
-    and a removal send nothing."""
+    """Without --server or --port, connect may fall back to port 4000. The
+    listing and a removal choose no server."""
     flightdeck = _program(tmp_path / "flightdeck")
     server = ["--server", "http://localhost:4490"]
     for refused in (["codex"], ["codex", "--dry-run"], ["--all"]):
         with pytest.raises(SandboxRefused, match="--server"):
             box.run([flightdeck, "connect", *refused], timeout=TIMEOUT_SECS)
-        box.run([flightdeck, "connect", *refused, *server], timeout=TIMEOUT_SECS)
+        for named in (server, ["--port", "4490"], ["--port=4490"]):
+            box.run([flightdeck, "connect", *refused, *named], timeout=TIMEOUT_SECS)
+        for real in (["--port", "4000"], ["--port=4000"], ["-port", " 04000"]):
+            with pytest.raises(SandboxRefused, match="names port 4000"):
+                box.run([flightdeck, "connect", *refused, *real], timeout=TIMEOUT_SECS)
     for allowed in ([], ["codex", "--remove"]):
         box.run([flightdeck, "connect", *allowed], timeout=TIMEOUT_SECS)
 

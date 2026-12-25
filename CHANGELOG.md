@@ -234,6 +234,11 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **The Fleet page no longer misses events stored while it opens.** An
+  event stored after the page had loaded its time window and before its
+  live stream connected appeared only after a reload or a range change.
+  The page now loads the window's events once more when the stream first
+  connects.
 - **Switching the run drawer to another run closes the call that was
   open in it.** A call opened in the Prompts tab, or an event opened with
   "Open full detail →" or from its Fleet circle, stayed open under the

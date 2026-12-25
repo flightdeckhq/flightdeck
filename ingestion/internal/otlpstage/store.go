@@ -977,8 +977,8 @@ func (s *Store) SweepTraces(ctx context.Context) (int64, error) {
 
 // SweepContent deletes staged content more than ContentBackstopAge old
 // (or the age WithContentBackstop set), whatever its trace's state: the
-// backstop for content no assembly reached. It deletes in batches of SweepBatch until none is left, and
-// returns how many rows it deleted.
+// backstop for content no assembly reached. It deletes in batches of
+// SweepBatch until none is left, and returns how many rows it deleted.
 func (s *Store) SweepContent(ctx context.Context) (int64, error) {
 	return sweep(ctx, s.db, s.q.sweepContent, s.clock().Add(-s.contentBackstop), SweepBatch)
 }

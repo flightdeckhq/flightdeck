@@ -210,7 +210,11 @@ var turnSignalKeys = map[string][]string{
 	"guardrail_tripwire":         {"guardrail", "kind"},
 	"elicitation_requested":      {"mcp_server", "action"},
 	"elicitation_responded":      {"mcp_server", "action"},
-	"turn_ended":                 {"outcome", "interrupted_by", "reason"},
+	"turn_ended": {
+		"outcome", "interrupted_by", "reason",
+		// Figures of the whole turn, from a source that is told them.
+		"is_error", "duration_ms", "model_turns", "cost_reported",
+	},
 }
 
 // turnSignalData cuts a stored signal_data document to the keys

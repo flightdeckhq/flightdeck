@@ -751,8 +751,10 @@ func TestTurns_SignalDataKeysOfTheOneLineDescriptions(t *testing.T) {
 		want map[string]any
 	}{
 		"turn_ended": {
-			`{"outcome": "interrupted", "interrupted_by": "user", "reason": "permission_denied", "via": "terminal"}`,
-			map[string]any{"outcome": "interrupted", "interrupted_by": "user", "reason": "permission_denied"},
+			`{"outcome": "interrupted", "interrupted_by": "user", "reason": "permission_denied", "via": "terminal",
+			  "is_error": false, "duration_ms": 12400, "model_turns": 3, "cost_reported": 0.0123}`,
+			map[string]any{"outcome": "interrupted", "interrupted_by": "user", "reason": "permission_denied",
+				"is_error": false, "duration_ms": 12400.0, "model_turns": 3.0, "cost_reported": 0.0123},
 		},
 		"skill_command_requested": {
 			`{"tool_name": "Bash", "command_name": "/pr-summary", "command_source": "project", "invoked_by": "user", "command": "SECRET"}`,

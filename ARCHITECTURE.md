@@ -4514,8 +4514,9 @@ and that path decides which file counts.
 - `user` is the operating system's user name without a Windows domain,
   `hostname` the machine's name or `FLIGHTDECK_HOSTNAME`. Connect finds
   them once; connecting again keeps them, apart from a
-  `FLIGHTDECK_HOSTNAME` that is set then. A home directory that several
-  machines share shows as one host.
+  `FLIGHTDECK_HOSTNAME` that is set then and from one saved as `unknown`
+  because the system could not say, which is looked up again. A home
+  directory that several machines share shows as one host.
 - `billing_mode` is empty when the integration detects it.
 - `agent` holds what one connector needs, such as the settings it replaced.
 - The file is 0600 and its folder 0700 (on Windows the profile folder's
@@ -4532,13 +4533,20 @@ reads the file:
 | Variable | `flightdeck connect` | During a run of the agent |
 |---|---|---|
 | `FLIGHTDECK_TOKEN` | read with `--server` (Operational Concerns > Connecting coding agents) | ignored |
-| `FLIGHTDECK_API_URL` | read with `--server` only, under the same rules as that value: saved as `api`, and the plan says where MCP policies are read from. A connect to another server without it clears the saved one | ignored |
+| `FLIGHTDECK_API_URL` | read with `--server` only, under the same rules as that value (an address on another machine needs an access token, and over plain `http://` it is warned about): saved as `api`, and the plan says where MCP policies are read from. A connect to another server without it clears the saved one | ignored |
 | `FLIGHTDECK_SERVER`, `FLIGHTDECK_AGENT_NAME`, `FLIGHTDECK_BILLING_MODE` | ignored | ignored |
 | `FLIGHTDECK_HOSTNAME` | saved | ignored |
-| `FLIGHTDECK_CAPTURE_PROMPTS`, `FLIGHTDECK_CAPTURE_TOOL_INPUTS` turned off (`false`, `0`, `no`, `off`) | at a first connect without `--capture`, saved as off, and the plan says so. Prompts off turns tool inputs off too | off for that run. No effect on an agent whose content travels in its own telemetry (Codex CLI, Gemini CLI): connect says so while content is on for it |
+| `FLIGHTDECK_CAPTURE_PROMPTS`, `FLIGHTDECK_CAPTURE_TOOL_INPUTS` turned off (`false`, `0`, `no`, `off`) | at a first connect without `--capture`, saved as off, and the plan says so. Prompts off turns tool inputs off too | off for that run. No effect on an agent whose content travels in its own telemetry (Codex CLI, Gemini CLI): connect warns of it while content is on for it |
 | either one turned on | ignored | ignored |
 | `FLIGHTDECK_ENFORCEMENT` turned off | ignored | stops are off for that run |
 | `FLIGHTDECK_ENFORCEMENT` turned on | ignored | ignored |
+
+Connect's two warnings, a variable that has no effect and an API address
+that is plain `http://` on another machine, go to stderr on every run, as
+the one about `--server` does: with `--dry-run`, with `--yes`, without a
+terminal, and for an agent that is already connected as asked. What the
+plan says is shown only with its steps, before the question and by
+`--dry-run`.
 
 So a variable can only make a run report less or enforce less, and never
 sends it to another server: `FLIGHTDECK_SERVER` and
@@ -15349,10 +15357,10 @@ with 4; 5 when the agent is found but too old for the command (an
 outdated agent, below): a connect, with or without `--dry-run` or
 `--yes`, changes nothing and prints one line saying to update the
 agent and the other way to install its integration (one already
-connected from inside the agent, with no `--server` or `--port`, has
-nothing to do and exits 0, below), and a step that
-the agent's CLI refuses as an unknown command or option says so too,
-with 5 rather than 1, since running it again fails the same way until
+connected from inside the agent, with no `--server`, `--port`,
+`--enforce` or `--no-enforce`, has nothing to do and exits 0, below),
+and a step that the agent's CLI refuses as an unknown command or option
+says so too, with 5 rather than 1, since running it again fails the same way until
 the agent is updated. The installers read 0, 4 and 5 by number, and a
 Go test pins them.
 
@@ -15720,13 +15728,13 @@ installed and enabled that way is connected: the listing shows
 `connected` with the plugin's version and that this version cannot
 show the server it reports to, and `--detected` prints `connected`.
 `flightdeck connect claude-code` with nothing asked of it (no
-`--server`, no `--port`) then has nothing to do: a plan with no step,
-exit status 0, whose line says it is already connected from inside
+`--server`, `--port`, `--enforce` or `--no-enforce`) then has nothing to
+do: a plan with no step, exit status 0, whose line says it is already connected from inside
 Claude Code and that seeing or changing its server needs `claude
 update` (so an installer told `FLIGHTDECK_CONNECT=claude-code` prints
-that it is already connected); with `--server` or `--port` it is
-refused with exit status 5 and that line, since changing the server
-needs the command it lacks. One with the plugin installed that way and
+that it is already connected); with any of the four it is refused with
+exit status 5 and that line, since changing the server or the plugin's
+options needs the command it lacks. One with the plugin installed that way and
 turned off is listed as `turned off`, with turning it on from inside
 Claude Code (`/plugin`) or updating it, and a connect refuses with exit
 status 5 and the same advice, not the advice to install what is

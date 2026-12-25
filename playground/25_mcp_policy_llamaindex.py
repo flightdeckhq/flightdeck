@@ -70,6 +70,7 @@ for _modname in (
 import flightdeck_sensor  # noqa: E402  (after the optional-dependency guard above)
 
 from _helpers import (  # noqa: E402  (after the optional-dependency guard above)
+    API_TOKEN,
     API_URL,
     LLAMA_INDEX_ANTHROPIC_MODEL,
     fetch_events_for_session,
@@ -87,7 +88,7 @@ if _INCOMPATIBLE is not None:
 
 
 def _admin_headers(content_type: str | None = None) -> dict[str, str]:
-    headers = {"Authorization": "Bearer tok_dev"}
+    headers = {"Authorization": f"Bearer {API_TOKEN}"}
     if content_type:
         headers["Content-Type"] = content_type
     return headers

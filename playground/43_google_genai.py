@@ -49,6 +49,7 @@ from flightdeck_sensor import BudgetExceededError, Provider
 from flightdeck_sensor.core.policy import PolicyCache
 
 from _helpers import (
+    GEMINI_TIMEOUT_S,
     MS_PER_S,
     assert_token_cost_fields,
     fetch_event_content,
@@ -77,6 +78,10 @@ UNAVAILABLE_STATUSES = frozenset({429, 503, 504})
 # models have answered 504 at a 45 s deadline. Two attempts and the rest
 # of the script (about 30 s) stay inside run_all.py's 180 s budget.
 THINKING_TIMEOUT_MS = 60_000
+# Attempts per call: a busy model answers a single 503, or not at all, and
+# the SDK's own retry gets past it. The sensor counts the call, not its attempts, so the
+# counts checked below stay the script's own.
+CALL_ATTEMPTS = 3
 EMBED_MODEL = "gemini-embedding-001"
 # Enough for a word or a sentence; the calls stay cheap.
 MAX_TOKENS = 40
@@ -153,7 +158,11 @@ def _think(client: genai.Client) -> tuple[str, Any, list[str]]:
                     thinking_config=types.ThinkingConfig(
                         thinking_budget=THINKING_BUDGET, include_thoughts=True
                     ),
-                    http_options=types.HttpOptions(timeout=THINKING_TIMEOUT_MS),
+                    # One attempt: an unavailable model is skipped, not retried.
+                    http_options=types.HttpOptions(
+                        timeout=THINKING_TIMEOUT_MS,
+                        retry_options=types.HttpRetryOptions(attempts=1),
+                    ),
                 ),
             )
         except (errors.APIError, httpx.TimeoutException) as exc:
@@ -188,7 +197,12 @@ def main() -> None:
     init_sensor(session_id, flavor=FLAVOR)
     flightdeck_sensor.patch(providers=[Provider.GOOGLE_GENAI], quiet=True)
     print(f"[playground:43_google_genai] session_id={session_id}")
-    client = genai.Client()
+    client = genai.Client(
+        http_options=types.HttpOptions(
+            timeout=GEMINI_TIMEOUT_S * MS_PER_S,
+            retry_options=types.HttpRetryOptions(attempts=CALL_ATTEMPTS),
+        )
+    )
     config = types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=MAX_TOKENS)
 
     try:

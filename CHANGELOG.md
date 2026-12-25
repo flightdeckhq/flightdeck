@@ -388,6 +388,43 @@ All notable changes to Flightdeck are documented here.
   to have that for every cancellation: after a plain `async for`, one that
   `asyncio.timeout` made while the application was handling an event can
   no longer be seen when the stream closes, and the agents end normally.
+- **The agents of an `AgentTool` end with the Google ADK live run around
+  them.** When an application stopped reading a `run_live` stream while an
+  agent called as a tool was running, that agent was reported as failed
+  with `CancelledError`. It now ends as the live run's own agents do:
+  normally when the application chose to stop, in error when its task was
+  cancelled.
+- **The sensor warns when a Google ADK run would be counted twice.** When
+  ADK's OpenTelemetry spans also go to the sensor's own Flightdeck server,
+  the first run logs one warning that names
+  [#279](https://github.com/flightdeckhq/flightdeck/issues/279), as the
+  OpenAI Agents SDK wrap already did. For both, `127.0.0.1` and
+  `localhost` are now the same host.
+- **A litellm stream closed early is reported when it closes.** litellm
+  1.113's streams have `close()` and a `with` block, and the chat stream
+  has had `aclose()` in every release; a call left that way was reported
+  only at the application's next model call, or when its session ended.
+- **A block by `init(mcp_block_on_uncertainty=True)` reaches the
+  server.** When no MCP policy could be fetched the sensor blocked the
+  call as asked, but its `policy_mcp_block` event carried an empty
+  `policy_id`, so ingestion refused it with a 400 and the block showed
+  nowhere. It now carries `policy_id="local"`, as the sensor's own token
+  limit does, and a reason that names the init argument instead of an
+  allow list.
+- **A copy of a litellm stream reports the request it sends.** A Gemini
+  stream sends its request when it is first read, so a `copy.copy` of an
+  unread one sends a second, which no event reported and no policy
+  checked. The copy is now a call of its own. A copied `text_completion`
+  stream made before `init()` no longer reports its one request twice.
+- **Provider errors litellm raises in place of the provider's own are
+  classified as what the provider answered.** A Gemini stream refused at
+  its first read (429, 500, 503) was filed as `other`, and a 404 from
+  Hugging Face, or from Azure, Ollama or Voyage on older litellm releases,
+  as a retryable `api_error`; they are now `rate_limit`, `api_error`,
+  `overloaded` and `not_found`.
+- **A LlamaIndex step that starts as its run ends leaves nothing behind.**
+  It could open a child session that nothing ended, or keep its scope on
+  the worker thread it ran on.
 - On Windows without Git Bash, the Claude Code plugin no longer blocks
   every built-in tool call. Claude Code runs hooks in PowerShell on such a
   machine, where the enforcement gate's command was a syntax error, and a

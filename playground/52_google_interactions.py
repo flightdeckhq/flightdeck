@@ -6,14 +6,17 @@ instruction, a streamed one, the async pair, a streamed call left early,
 the raw view, a second turn that names ``previous_interaction_id``, a
 function call answered in a second request, a Google Search call, a URL
 context call, an ``input`` given as one content object, a model that does
-not exist and a policy block. Checked through the API: one ``pre_call``
+not exist, a policy block, and three background runs: one read to its end,
+one cancelled, one still running when the session ends. Checked through the API: one ``pre_call``
 per request and one outcome each; every ``post_call``'s tokens, status and
 model against the interaction the SDK returned, and input plus output equal
 to Google's own ``total_tokens`` (the tokens of a tool Google runs, the
 page the URL context tool reads, are input); a ``tool_call`` per call step;
 the stored content as the request sent; the failed call as an ``llm_error``
-of type ``not_found``. A key with no quota for Google Search has that call
-refused (429), which is then checked as an ``llm_error`` of its own.
+of type ``not_found``; the background run read to its end with its tokens,
+the other two on the estimate, as Google counts nothing for them. A key
+with no quota for Google Search has that call refused (429), which is then
+checked as an ``llm_error`` of its own.
 
 A Deep Research agent is not run: it costs dollars and takes minutes. The
 ``agent=`` path is covered by the sensor's unit tests and the integration
@@ -21,7 +24,7 @@ test ``test_sensor_google_interactions.py``.
 
 Exits 2 (SKIP) without ``GEMINI_API_KEY`` (or ``GOOGLE_API_KEY``) or
 without google-genai 2.9 or later. Live spend: a dozen short calls and one
-Google Search query, under two cents.
+Google Search query, under two cents, the background runs included.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ import os
 import sys
 import time
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 try:
@@ -82,6 +86,8 @@ CALL_ATTEMPTS = 3
 # attempt is checked as an llm_error. Three such calls still fit run_all.py's
 # 180 s budget.
 TIMEOUT_S = 20
+# The sensor's estimate of a request.
+CHARS_PER_TOKEN = 4
 # A short, stable page for the URL context tool to read.
 PAGE = "https://example.com/"
 WEATHER_TOOL = {
@@ -94,6 +100,16 @@ WEATHER_TOOL = {
         "required": ["city"],
     },
 }
+# A background run: how often its result is asked for, and for how long at
+# most.
+POLL_S = 1
+RUN_LIMIT_S = 60
+# The states of a run that has not finished.
+RUNNING = ("in_progress", "queued")
+# Takes the model a few seconds, long enough for Google's whole-second times.
+TASK = "Write a 600 word story about a lighthouse."
+# Takes the model several seconds, so it is still running a moment later.
+LONG_TASK = "Write a 3000 word essay on rivers."
 # The steps that are calls of the tools used here.
 CALL_STEPS = ("function_call", "google_search_call", "url_context_call")
 
@@ -325,11 +341,43 @@ def main() -> None:
         finally:
             session.policy = policy
         _ran("policy BLOCK raises BudgetExceededError", blocked, t0)
+
+        t0 = time.monotonic()
+        # A longer answer than the other calls': neither instruction nor cap.
+        unbounded = {"model": MODEL, "background": True}
+        accepted = ask(lambda: client.interactions.create(input=TASK, **unbounded))
+        run = accepted
+        while run.status in RUNNING and time.monotonic() - t0 < RUN_LIMIT_S:
+            time.sleep(POLL_S)
+            run = ask(lambda: client.interactions.get(accepted.id))
+        answers.append(run)
+        _ran(
+            "a background run read to its end",
+            (accepted.status, run.status) == ("in_progress", "completed"),
+            t0,
+            f"accepted {accepted.created}, finished {run.updated},"
+            f" total tokens {run.usage.total_tokens}",
+        )
+
+        t0 = time.monotonic()
+        to_cancel = ask(lambda: client.interactions.create(input=LONG_TASK, **unbounded))
+        cancelled = ask(lambda: client.interactions.cancel(to_cancel.id))
+        _ran(
+            "a background run cancelled",
+            cancelled.status == "cancelled",
+            t0,
+            f"usage {cancelled.usage}, updated {cancelled.updated}",
+        )
+
+        t0 = time.monotonic()
+        unread = ask(lambda: client.interactions.create(input=LONG_TASK, **unbounded))
+        _ran("a background run nobody reads", unread.status == "in_progress", t0)
     finally:
         flightdeck_sensor.teardown()
 
-    # The answered interactions and the stream left early.
-    billed = len(answers) + 1
+    # The answered interactions, the stream left early, and the two
+    # background runs without a result.
+    billed = len(answers) + 3
     events_landed(session_id, "session_end", 1)
     post_calls = events_landed(session_id, "post_call", billed)
     failed = events_landed(session_id, "llm_error", len(refused))
@@ -345,7 +393,8 @@ def main() -> None:
     assert_token_cost_fields(session_id, provider="google", platform=GEMINI_API_PLATFORM)
     contents = {p["id"]: fetch_event_content(p["id"]) for p in post_calls}
     by_id = {(contents[p["id"]]["response"] or {}).get("id"): p for p in post_calls}
-    _check("each interaction's post_call", set(by_id) == {a.id for a in answers} | {left_id}, by_id)
+    others = {left_id, cancelled.id, unread.id}
+    _check("each interaction's post_call", set(by_id) == {a.id for a in answers} | others, by_id)
     wrong = []
     for answer in answers:
         event, counts = by_id[answer.id], answer.usage
@@ -361,6 +410,30 @@ def main() -> None:
         if seen != (counts.total_tokens, output, thoughts, answer.status, MODEL):
             wrong.append((answer.id, seen, counts, answer.status))
     _check("tokens are Google's total, and the status is the stop reason", not wrong, wrong)
+    without_result = [
+        (
+            event["payload"]["stop_reason"],
+            event["tokens_input"],
+            event["tokens_output"],
+            event.get("latency_ms"),
+        )
+        for event in (by_id[cancelled.id], by_id[unread.id])
+    ]
+    estimate = len(LONG_TASK) // CHARS_PER_TOKEN
+    _check(
+        "the runs cancelled and unread are on the estimate, with their last status",
+        without_result == [("cancelled", estimate, 0, None), ("in_progress", estimate, 0, None)],
+        without_result,
+    )
+    took = datetime.fromisoformat(run.updated) - datetime.fromisoformat(accepted.created)
+    # Whole seconds, so a short run can read as longer than it took to be
+    # read, and is then reported without a duration.
+    latency = by_id[run.id].get("latency_ms")
+    _check(
+        f"the finished run's latency is its own duration ({latency} ms)",
+        latency in (None, took.total_seconds() * MS_PER_S),
+        (latency, took),
+    )
     early = by_id[left_id]["payload"]["streaming"]
     _check(
         "the stream left early is an aborted call",

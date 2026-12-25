@@ -4648,7 +4648,8 @@ the session's later events wait behind it. An event the server refuses for
 good is dropped. The queue holds at most 2,000 events and 16 MiB. Over
 that it drops content first, the oldest first, then the oldest events, and
 never a `session_start`; the log says how many when the server answers
-again. No timer runs while the queue is empty.
+again, or nothing when the settings name another by then. No timer runs
+while the queue is empty.
 
 ### Closing
 

@@ -185,6 +185,26 @@ describe("a full queue", () => {
     assert.ok(lines.some((line) => /0 events, the content of 4$/.test(line)), lines.join("\n"));
   });
 
+  it("is counted for one server: after a change of server the count starts over", async (t) => {
+    const { box, settings, queue } = await nowhere(t);
+    const overfill = async () => {
+      queue.push({ event: eventOf("a", "session_start") });
+      await until(() => queue.failing, "the failure");
+      for (let i = 0; i < MAX_EVENTS; i++) queue.push({ event: eventOf("a", "post_call") });
+    };
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    await overfill();
+    box.save({ server: `http://127.0.0.1:${capture.port}` });
+    await settings.current();
+    capture.fail(() => true, { status: 503 });
+    await overfill();
+    assert.equal(lines.filter((line) => /queue is full/.test(line)).length, 2);
+    t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 200 }));
+    t.mock.timers.tick(RETRY_DELAYS_MS[0]);
+    await until(() => queue.size === 0, "everything left");
+    assert.equal(lines.at(-1), `${settings.last.server} answers again; dropped meanwhile: 1 events, the content of 0`);
+  });
+
   it("goes over the limit rather than drop a session_start", async (t) => {
     const { queue } = await nowhere(t);
     for (let i = 0; i < MAX_EVENTS + 5; i++) queue.push({ event: eventOf(`s${i}`, "session_start") });

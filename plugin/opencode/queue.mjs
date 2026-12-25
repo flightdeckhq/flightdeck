@@ -260,6 +260,7 @@ export class Queue {
       // What failed was the server before; the next one is tried at once.
       this.#waits.clear();
       this.#trouble = null;
+      this.#dropped = { events: 0, contents: 0 };
     }
     this.#target = settings?.target;
   }

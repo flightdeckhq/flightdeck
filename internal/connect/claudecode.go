@@ -86,7 +86,7 @@ func (c *ClaudeCode) Name() string { return claudeCodeName }
 // Traits implements Connector. The plugin's options are Claude Code's
 // own, which only its command shows, and it has none for content or
 // billing.
-func (c *ClaudeCode) Traits() Traits { return Traits{StatusRunsCLI: true} }
+func (c *ClaudeCode) Traits() Traits { return Traits{Enforce: true, StatusRunsCLI: true} }
 
 // Detect implements Connector.
 func (c *ClaudeCode) Detect(ctx context.Context) (Detection, error) {
@@ -328,9 +328,14 @@ type installedPlugin struct {
 // pluginOptions is `claude plugin configure <id> --json`: the values of
 // the options that are not sensitive, and which options are saved.
 type pluginOptions struct {
-	Inputs     map[string]string `json:"inputs"`
-	Configured []string          `json:"configured"`
+	Schema     map[string]json.RawMessage `json:"schema"`
+	Inputs     map[string]string          `json:"inputs"`
+	Configured []string                   `json:"configured"`
 }
+
+// enforcementOption is the plugin's option for stops and token budgets, "true" or
+// "false" as Claude Code prints and takes a boolean option.
+const enforcementOption = "enforcement"
 
 // cliResult is the one result line a `--json` change command prints.
 type cliResult struct {
@@ -351,7 +356,8 @@ func (c *ClaudeCode) Status(ctx context.Context) (Status, error) {
 	if err != nil || !found {
 		return Status{}, err
 	}
-	return c.options(ctx, path, plugin, true)
+	st, _, err := c.options(ctx, path, plugin, true)
+	return st, err
 }
 
 // installed returns the flightdeck plugin's entry of `claude plugin list
@@ -377,7 +383,7 @@ func (c *ClaudeCode) installed(ctx context.Context, path, advice string) (instal
 // from `claude plugin configure <id> --json`. A CLI that refuses that
 // command (an outdated Claude Code) gives a status with ServerUnknown
 // when unreadable is true, and an ErrOutdated otherwise.
-func (c *ClaudeCode) options(ctx context.Context, path string, plugin installedPlugin, unreadable bool) (Status, error) {
+func (c *ClaudeCode) options(ctx context.Context, path string, plugin installedPlugin, unreadable bool) (Status, pluginOptions, error) {
 	st := Status{Installed: true, Enabled: plugin.Enabled, Integration: "plugin", Version: printable(plugin.Version)}
 	if !st.Enabled {
 		st.TurnOn = fmt.Sprintf("the plugin is installed but disabled; flightdeck connect %s turns it on", claudeCodeID)
@@ -386,17 +392,17 @@ func (c *ClaudeCode) options(ctx context.Context, path string, plugin installedP
 	if err != nil {
 		if unreadable && !errors.Is(err, ErrTimeout) && refused(stderr) {
 			st.ServerUnknown = true
-			return st, nil
+			return st, pluginOptions{}, nil
 		}
-		return Status{}, c.fail(ctx, path, outdatedAdvice, "claude plugin configure "+pluginID+" --json", claudeLocalTimeout, stdout, stderr, err, "")
+		return Status{}, pluginOptions{}, c.fail(ctx, path, outdatedAdvice, "claude plugin configure "+pluginID+" --json", claudeLocalTimeout, stdout, stderr, err, "")
 	}
 	var opts pluginOptions
 	if err := json.Unmarshal(stdout, &opts); err != nil {
-		return Status{}, fmt.Errorf("`claude plugin configure %s --json` printed no options this command can read: %v", pluginID, err)
+		return Status{}, pluginOptions{}, fmt.Errorf("`claude plugin configure %s --json` printed no options this command can read: %v", pluginID, err)
 	}
 	st.Server = strings.TrimSpace(opts.Inputs["server"])
 	st.TokenSaved = slices.Contains(opts.Configured, "token")
-	return st, nil
+	return st, opts, nil
 }
 
 // cli finds `claude`, or reports the agent missing.
@@ -441,16 +447,20 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 		version, _ := c.version(ctx, path)
 		connected := listErr == nil && found && plugin.Enabled
 		switch {
-		case connected && target.Server == "":
+		case connected && target.Server == "" && target.Choices.Enforce == nil:
 			// Installed and turned on from inside Claude Code, and nothing
 			// asked that needs what it lacks: connected, nothing to do.
 			return Plan{Unchanged: fmt.Sprintf("%s is already connected to Flightdeck: the %s plugin %s is installed and turned on "+
 				"from inside Claude Code; nothing changed. This version cannot show or change the server the plugin reports to: "+
 				"update it with `claude update` to see or change it.", namedVersion(version), pluginName, printable(plugin.Version))}, nil
 		case connected:
-			return Plan{}, fmt.Errorf("%w: %s is connected from inside it, but too old to change the server the plugin reports to "+
+			what := "the server the plugin reports to"
+			if target.Server == "" {
+				what = "the plugin's options"
+			}
+			return Plan{}, fmt.Errorf("%w: %s is connected from inside it, but too old to change %s "+
 				"(it has no %s), so nothing changed: update it with `claude update`, then run this command again",
-				ErrOutdated, namedVersion(version), strings.Join(lacks, " and no "))
+				ErrOutdated, namedVersion(version), what, strings.Join(lacks, " and no "))
 		case listErr == nil && found:
 			return Plan{}, outdatedError(version, lacks, turnOnAdvice)
 		}
@@ -459,9 +469,12 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 	if listErr != nil {
 		return Plan{}, listErr
 	}
-	var st Status
+	var (
+		st   Status
+		opts pluginOptions
+	)
 	if found {
-		if st, err = c.options(ctx, path, plugin, false); err != nil {
+		if st, opts, err = c.options(ctx, path, plugin, false); err != nil {
 			return Plan{}, err
 		}
 	}
@@ -471,8 +484,16 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 	sameAsSaved := target.Server == "" || sameServer(target.Server, st.Server)
 	keepsToken := st.TokenSaved && sameAsSaved
 	if target.Server != "" && !target.Local && target.Token == "" && !keepsToken {
-		return Plan{}, usageError("%s is not on this machine, so it needs an access token (the dashboard's Settings > Access tokens, "+
-			"or the one the server printed at its first start): give it with --token-file PATH or FLIGHTDECK_TOKEN", target.Server)
+		return Plan{}, needsToken(target.Server)
+	}
+	enforce := target.Choices.Enforce
+	if enforce != nil && *enforce == (opts.Inputs[enforcementOption] == "true") {
+		enforce = nil // as saved, and off when never saved
+	}
+	if _, has := opts.Schema[enforcementOption]; enforce != nil && found && !has {
+		return Plan{}, fmt.Errorf("the installed %s plugin %s has no option for stops and token budgets, so nothing changed: "+
+			"update it with `claude plugin update %s --scope %s`, then run this command again",
+			pluginName, printable(plugin.Version), pluginID, pluginScope)
 	}
 
 	var steps []Step
@@ -552,6 +573,10 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 		})
 	}
 
+	if enforce != nil {
+		steps = append(steps, c.enforcementStep(path, *enforce))
+	}
+
 	where := describeServer(server)
 	pluginVersion := ""
 	if st.Version != "" {
@@ -573,6 +598,23 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 		Done: joinLines(fmt.Sprintf("Claude Code is connected: sessions started from now on report to %s; sessions already open report once restarted.",
 			where), node),
 	}, nil
+}
+
+// enforcementStep saves the plugin's option for stops and token budgets.
+func (c *ClaudeCode) enforcementStep(path string, on bool) Step {
+	summary := "turn off stops and token budgets in the plugin's options"
+	done := "Turned off stops and token budgets."
+	if on {
+		summary = "turn on stops and token budgets in the plugin's options: Flightdeck can then stop a session and hold it to a token policy, " +
+			"at about 0.2 s for each tool call"
+		done = "Turned on stops and token budgets."
+	}
+	return Step{
+		Summary: summary,
+		Run: func(ctx context.Context) (string, error) {
+			return done, c.configure(ctx, path, map[string]string{enforcementOption: strconv.FormatBool(on)})
+		},
+	}
 }
 
 // nodeVersion matches what `node --version` prints: "v24.15.0", possibly

@@ -191,6 +191,11 @@ func standInSequence() []standInStep {
 		{args: configureRead},
 		{args: configure, stdin: values(`{"server":"https://a.example.com","server":"https://b.example.com"}`)},
 		{args: configureRead},
+		// The option for stops, alone and beside a server.
+		{args: configure, stdin: values(`{"enforcement":"true"}`)},
+		{args: configureRead},
+		{args: configure, stdin: values(`{"enforcement":"false","server":"http://localhost:4100"}`)},
+		{args: configureRead},
 		// No stdin at all.
 		{args: configure},
 		// A plugin turned off, then on.

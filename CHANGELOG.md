@@ -34,6 +34,11 @@ All notable changes to Flightdeck are documented here.
 
 ### Added
 
+- `flightdeck connect claude-code --enforce` turns on stops and token
+  budgets, the plugin's **Enforcement** option, and `--no-enforce` turns
+  them off, with no trip through `/plugin`. `--no-capture` and
+  `--billing-mode` are refused for Claude Code, whose plugin has no option
+  for them; the message names the variable to set instead.
 - `flightdeck backup` copies the SQLite database while Flightdeck runs,
   with nothing else installed (no `sqlite3`, on Windows too), to
   `~/.flightdeck/backups/` or the file you name, checks the copy and

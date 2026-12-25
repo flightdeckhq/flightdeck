@@ -119,6 +119,7 @@ func run(args []string, stdout, stderr *os.File) int {
 		defer stop()
 		return connect.Main(ctx, args[1:], connect.IO{
 			Registry: connect.Default(),
+			Version:  version,
 			Getenv:   os.Getenv,
 			Stdin:    os.Stdin,
 			Stdout:   stdout,

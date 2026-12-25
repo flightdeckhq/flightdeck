@@ -145,7 +145,8 @@ func (s Status) Connected() bool { return s.Installed && s.Enabled }
 type Choices struct {
 	// Enforce turns stops and token budgets on or off, Capture content.
 	Enforce, Capture *bool
-	// Billing corrects how the agent's calls are paid for.
+	// Billing corrects how the agent's calls are paid for: one of
+	// billingModes, billingAuto for detecting it.
 	Billing string
 }
 
@@ -162,6 +163,9 @@ type Target struct {
 	// Choices is what else to save; only what Traits says the connector
 	// can save is set.
 	Choices Choices
+	// Shell is what the command read from its environment, for a connector
+	// that saves a file (planSaved).
+	Shell Shell
 	// Choose, when set with Server "", is called by PlanConnect with the
 	// status it read, once the agent is known to be one it can connect,
 	// and returns the target to plan for: how a connect that names no
@@ -402,27 +406,33 @@ const maxTokenFileBytes = 4096
 // whether its host is this machine's loopback. No message repeats the
 // value: one that is refused may hold a token or a password.
 func CheckServer(raw string) (string, bool, error) {
+	return checkURL("--server", raw)
+}
+
+// checkURL is CheckServer for the value that name gave: a flag, or the
+// variable of the query API's address.
+func checkURL(name, raw string) (string, bool, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
-		return "", false, usageError("--server is empty; give the server's URL, for example https://flightdeck.example.com")
+		return "", false, usageError("%s is empty; give the server's URL, for example https://flightdeck.example.com", name)
 	}
 	lower := strings.ToLower(value)
 	if strings.HasPrefix(lower, "ftd_") || strings.HasPrefix(lower, "tok_") {
-		return "", false, usageError("--server got a value that looks like an access token; give the token with --token-file or FLIGHTDECK_TOKEN, and the server's URL with --server")
+		return "", false, usageError("%s got a value that looks like an access token; give the token with --token-file or FLIGHTDECK_TOKEN, and the server's URL with --server", name)
 	}
 	if strings.ContainsRune(value, '\\') || strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-		return "", false, usageError("--server must be a URL with no spaces or backslashes, for example https://flightdeck.example.com")
+		return "", false, usageError("%s must be a URL with no spaces or backslashes, for example https://flightdeck.example.com", name)
 	}
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" {
-		return "", false, usageError("--server takes the server's http:// or https:// URL, for example https://flightdeck.example.com, or the ingestion URL its start-up block prints")
+		return "", false, usageError("%s takes the server's http:// or https:// URL, for example https://flightdeck.example.com, or the ingestion URL its start-up block prints", name)
 	}
 	if u.User != nil {
-		return "", false, usageError("--server carries credentials (user:password@); they would be saved in plain text and the plugin ignores them: give the token with --token-file or FLIGHTDECK_TOKEN")
+		return "", false, usageError("%s carries credentials (user:password@); they would be saved in plain text and are never sent: give the token with --token-file or FLIGHTDECK_TOKEN", name)
 	}
 	host := u.Hostname()
 	if host == "" {
-		return "", false, usageError("--server names no host, for example https://flightdeck.example.com")
+		return "", false, usageError("%s names no host, for example https://flightdeck.example.com", name)
 	}
 	return value, isLoopbackHost(host), nil
 }

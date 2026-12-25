@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +60,8 @@ const (
 type IO struct {
 	// Registry is the connectors the command knows.
 	Registry Registry
-	// Getenv reads a variable ("" when unset): FLIGHTDECK_TOKEN.
+	// Getenv reads a variable ("" when unset): FLIGHTDECK_TOKEN and those
+	// of readShell.
 	Getenv func(string) string
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -67,6 +69,9 @@ type IO struct {
 	// Interactive is true when stdin and stdout are a terminal: the
 	// command then asks before it changes anything, unless --yes.
 	Interactive bool
+	// Version is this binary's version, which a connector writes into the
+	// file it saves.
+	Version string
 	// Answers reports whether a Flightdeck answers at a server on this
 	// machine; nil is the health check of the binary (flightdeckAnswers).
 	Answers AnswersFunc
@@ -88,6 +93,11 @@ func Main(ctx context.Context, args []string, rt IO) int {
 	fs.BoolVar(&yes, "y", false, "shorthand for --yes")
 	detected := fs.Bool("detected", false, "print one line per agent found on this machine: id, connected, not-connected or outdated, name and, for a preview, the word preview, separated by tabs (for scripts)")
 	dryRun := fs.Bool("dry-run", false, "print what connecting (or with --remove, disconnecting) would change and what the integration records, and change nothing")
+	enforce := fs.Bool("enforce", false, "let Flightdeck stop the agent and hold it to token budgets (saved; off until turned on)")
+	noEnforce := fs.Bool("no-enforce", false, "turn that off again")
+	capture := fs.Bool("capture", false, "record content: prompts, answers, tool inputs and results (saved; on until turned off)")
+	noCapture := fs.Bool("no-capture", false, "keep content back; tokens, models and tool names are still recorded")
+	billing := fs.String("billing-mode", "", "how the agent's calls are paid for, when it cannot tell: `mode` is "+strings.Join(billingModes, ", ")+" (saved)")
 	fs.Usage = func() { usage(rt.Stderr, rt.Registry, fs) }
 
 	// Flags may come before or after the agent's id.
@@ -147,9 +157,31 @@ func Main(ctx context.Context, args []string, rt IO) int {
 	if !ok {
 		return fail("no agent named %q; the agents are %s (flightdeck connect lists them)", positional[0], strings.Join(rt.Registry.IDs(), ", "))
 	}
+	asked := Choices{Billing: *billing}
+	for _, pair := range []struct {
+		name    string
+		on, off *bool
+		choice  **bool
+	}{{"enforce", enforce, noEnforce, &asked.Enforce}, {"capture", capture, noCapture, &asked.Capture}} {
+		switch onGiven, offGiven := given[pair.name], given["no-"+pair.name]; {
+		case onGiven && offGiven:
+			return fail("--%s and --no-%s were both given; give one of them", pair.name, pair.name)
+		case onGiven:
+			*pair.choice = pair.on
+		case offGiven:
+			value := !*pair.off
+			*pair.choice = &value
+		}
+	}
+	if given["billing-mode"] && !slices.Contains(billingModes, *billing) {
+		return fail("--billing-mode takes one of %s", strings.Join(billingModes, ", "))
+	}
 	if *remove {
 		if given["server"] || given["port"] || given["token-file"] {
 			return fail("--remove takes no --server, --port or --token-file")
+		}
+		if asked != (Choices{}) {
+			return fail("--remove takes no --enforce, --capture or --billing-mode: what was saved goes with the integration")
 		}
 		plan, err := c.PlanDisconnect(ctx)
 		if err != nil {
@@ -181,7 +213,15 @@ func Main(ctx context.Context, args []string, rt IO) int {
 		}
 		*server, given["server"] = "http://localhost:"+strconv.Itoa(n), true
 	}
-	var target Target
+	choices, err := checkChoices(c, asked)
+	if err != nil {
+		return report(rt, c, err)
+	}
+	getenv := rt.Getenv
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	target := Target{Choices: choices, Shell: readShell(getenv, rt.Version)}
 	var choice serverChoice
 	if given["server"] {
 		s, local, err := CheckServer(*server)
@@ -201,8 +241,8 @@ func Main(ctx context.Context, args []string, rt IO) int {
 			if warning := TokenFileWarning(*tokenFile); warning != "" {
 				_, _ = fmt.Fprintln(rt.Stderr, warning)
 			}
-		} else if rt.Getenv != nil {
-			token = strings.TrimSpace(rt.Getenv("FLIGHTDECK_TOKEN"))
+		} else {
+			token = strings.TrimSpace(getenv("FLIGHTDECK_TOKEN"))
 		}
 		if token != "" {
 			if err := CheckToken(token); err != nil {
@@ -214,6 +254,7 @@ func Main(ctx context.Context, args []string, rt IO) int {
 			}
 			target.Token = token
 		}
+		target.Shell.API = strings.TrimSpace(getenv(apiVar))
 	} else if given["token-file"] {
 		return fail("--token-file goes with --server: the token belongs to the server it was minted on")
 	} else {
@@ -222,7 +263,9 @@ func Main(ctx context.Context, args []string, rt IO) int {
 		// connector can connect.
 		target.Choose = func(ctx context.Context, st Status) Target {
 			choice = chooseServer(ctx, c, st, dir, answers)
-			return choice.target
+			chosen := choice.target
+			chosen.Choices, chosen.Shell = target.Choices, target.Shell
+			return chosen
 		}
 	}
 	plan, err := c.PlanConnect(ctx, target)
@@ -537,6 +580,7 @@ func usage(w io.Writer, reg Registry, fs *flag.FlagSet) {
 	}
 	_, _ = fmt.Fprintf(w, `Usage: flightdeck connect                       list the coding agents and whether each is connected
        flightdeck connect <agent> [flags]        connect one to Flightdeck
+       flightdeck connect <agent> --enforce      let Flightdeck stop the agent and hold it to token budgets
        flightdeck connect <agent> --remove       disconnect it
        flightdeck connect --detected             one line per agent found, for scripts
 
@@ -552,6 +596,12 @@ server read is the one saved in the integration; a FLIGHTDECK_SERVER in the agen
 own environment overrides it there and is not seen here. With --server, the token
 is read from --token-file, else from FLIGHTDECK_TOKEN; no flag takes the token
 itself, since a command line is visible to every user of the machine.
+
+--enforce, --capture and --billing-mode are saved with the agent, and one that is
+not given keeps what was saved. Claude Code's plugin has no option for the last
+two: --no-capture and --billing-mode are refused for it, and the message names the
+variable to set where Claude Code starts. FLIGHTDECK_ENFORCEMENT in its environment
+overrides --enforce.
 
 On a terminal the command lists what it will change and asks first; --yes skips
 that. Without a terminal, connecting goes ahead (a script asked for it) and

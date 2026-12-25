@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -393,6 +394,57 @@ def test_the_stub_model_refuses_a_websocket_with_426() -> None:
             urllib.request.urlopen(request, timeout=TIMEOUT_SECS)
         assert refused.value.code == 426
         assert (model.upgrades, model.model_requests) == (1, [])
+
+
+def test_the_stub_model_speaks_chat_completions() -> None:
+    """Text in parts, two calls side by side, the finish reason and the
+    counts under that API's names; a request without tools takes ``aside``
+    and leaves the script alone."""
+    with stub_model.StubModel(
+        stub_model.chat_calls(("read", {"path": "a"}), ("read", {"path": "b"})),
+        stub_model.chat_message("be", "ta"),
+        aside=stub_model.chat_message("A title"),
+    ) as model:
+        url = f"{model.base_url}/chat/completions"
+
+        def ask(body: dict[str, Any]) -> list[dict[str, Any]]:
+            text = _post(url, body)[1]
+            assert text.endswith("data: [DONE]\n\n")
+            return _events(text.removesuffix("data: [DONE]\n\n"))
+
+        def words(chunks: list[dict[str, Any]]) -> str:
+            choices = [c for chunk in chunks for c in chunk["choices"]]
+            return "".join(c["delta"].get("content", "") for c in choices)
+
+        tools = {"tools": [{"type": "function"}]}
+        assert words(ask({"messages": []})) == "A title"
+        calls = ask(tools)
+        assert words(ask({"tools": []})) == "A title"
+        asked = [c["choices"][0]["delta"]["tool_calls"][0] for c in calls[:2]]
+        assert [c["index"] for c in asked] == [0, 1]
+        assert len({c["id"] for c in asked}) == 2
+        assert json.loads(asked[1]["function"]["arguments"]) == {"path": "b"}
+        assert calls[2]["choices"][0]["finish_reason"] == "tool_calls"
+        assert calls[3]["usage"] == stub_model.CHAT_USAGE
+        answer = ask(tools)
+        assert words(answer) == "beta"
+        assert answer[2]["choices"][0]["finish_reason"] == "stop"
+        assert (len(model.model_requests), len(model.aside_requests)) == (2, 2)
+
+
+def test_a_held_answer_stops_after_its_first_part() -> None:
+    gate = threading.Event()
+    with stub_model.StubModel(
+        stub_model.chat_message("one", "two", held=gate)
+    ) as model:
+        request = urllib.request.Request(
+            f"{model.base_url}/chat/completions", data=b"{}"
+        )
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECS) as response:
+            # The second part is sent only once the first was read.
+            assert b"one" in response.readline()
+            gate.set()
+            assert b"two" in response.read()
 
 
 # -- the hook recorder ---------------------------------------------------------

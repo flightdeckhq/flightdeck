@@ -421,7 +421,8 @@ func (w *Writer) SessionCapturePosture(ctx context.Context, sessionID string) (k
 // any non-closed state (active, idle, stale->active, lost->active,
 // or lazy-created). Closed rows are skipped one level up -- a user
 // explicitly ended the session and we do not rewrite their context
-// retroactively.
+// retroactively. The sessions of a client with two sources go through
+// MergeSessionContext instead.
 func (w *Writer) UpgradeSessionContext(ctx context.Context, sessionID string, contextJSON []byte) error {
 	if len(contextJSON) == 0 {
 		return nil
@@ -1409,6 +1410,7 @@ type queries struct {
 	bumpAgentSessionCount string
 	markStale             string
 	markLost              string
+	callTiming            string
 
 	// Per-backend statements (queries_postgres.go, queries_sqlite.go).
 	upsertSessionClaim    string
@@ -1513,6 +1515,7 @@ func newQueries(db *storage.DB) queries {
 	q.bumpAgentSessionCount = render(bumpAgentSessionCountSQL)
 	q.markStale = render(markStaleSQL)
 	q.markLost = render(markLostSQL)
+	q.callTiming = fmt.Sprintf(callTimingSQL, d.JSONText("payload", "close_reason"))
 	q.upsertSessionClaim = render(q.upsertSessionClaim)
 	q.upsertSessionRefresh = render(q.upsertSessionRefresh)
 	q.bumpParent = render(q.bumpParent)

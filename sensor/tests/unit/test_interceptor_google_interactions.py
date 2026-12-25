@@ -408,6 +408,22 @@ def test_an_agent_run_reports_the_agent_as_its_model(
 
 
 @each_client
+@pytest.mark.parametrize("named", [{"model": MODEL}, {"agent": AGENT}], ids=["model", "agent"])
+def test_a_background_run_is_reported_at_its_create_on_the_estimate(
+    sensor: Sensor, gemini: Gemini, is_async: bool, named: dict[str, str]
+) -> None:
+    sensor.start()
+    gemini.fields = {"status": "in_progress", "steps": [], "usage": None}
+    got, _events = _create(_client(gemini), is_async, input=PROMPT, background=True, **named)
+    assert got.status == "in_progress"
+    assert sensor.types() == ["pre_call", "post_call"]
+    pre_call, post_call = sensor.events
+    assert post_call["stop_reason"] == "in_progress"
+    assert post_call["tokens_input"] == pre_call["tokens_input"] > 0
+    assert post_call["tokens_output"] == 0
+
+
+@each_client
 def test_a_stream_answered_whole_is_a_plain_call(
     sensor: Sensor, gemini: Gemini, is_async: bool
 ) -> None:
@@ -1012,7 +1028,7 @@ def test_a_resource_that_cannot_be_copied_is_metered_without_content(
 def test_a_stream_the_sensor_cannot_read_still_reaches_the_caller(
     sensor: Sensor, gemini: Gemini, monkeypatch: pytest.MonkeyPatch, is_async: bool, view: bool
 ) -> None:
-    sensor.start()
+    session = sensor.start()
     unreadable = MagicMock(side_effect=AttributeError("generator"))
     monkeypatch.setattr(interceptor, "_AsyncEvents" if is_async else "_Events", unreadable)
     client = _client(gemini)
@@ -1030,8 +1046,12 @@ def test_a_stream_the_sensor_cannot_read_still_reaches_the_caller(
         with client.interactions.with_streaming_response.create(**form) as response:
             events = list(response.parse())
     assert len(events) == 6
-    assert sensor.types()[0] == "pre_call"
-    assert "llm_error" not in sensor.types()
+    # Reported on the estimate, at the latest as the session ends.
+    base.settle_open_guards(session)
+    assert sensor.types() == ["pre_call", "post_call"]
+    pre_call, post_call = sensor.events
+    assert post_call["tokens_input"] == pre_call["tokens_input"] > 0
+    assert post_call["tokens_output"] == 0
 
 
 def test_unpatch_restores_the_sdk_s_methods() -> None:

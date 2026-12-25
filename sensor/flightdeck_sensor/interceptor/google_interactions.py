@@ -275,7 +275,9 @@ def _events_of(answer: Any) -> Any:
     try:
         return _AsyncEvents(answer) if hasattr(answer, "__aiter__") else _Events(answer)
     except AttributeError:
-        _log.warning("an interaction's stream could not be read: it is not metered")
+        _log.warning(
+            "an interaction's stream could not be read: the call is reported on its token estimate"
+        )
         return None
 
 

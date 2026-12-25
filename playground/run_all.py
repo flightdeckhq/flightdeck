@@ -128,7 +128,8 @@ def main() -> int:
         # Gemini calls, one of them on a thinking model (up to 20s).
         # 03_langchain, 04_langgraph, 06_crewai, 44_litellm_router,
         # 45_litellm_callback_sdk_calls and 52_google_interactions make
-        # several Gemini calls in a row, and a busy Gemini model has taken 15 to 37s over one.
+        # several Gemini calls in a row, and a busy Gemini model has taken
+        # 15 to 37s over one.
         if (
             "subagents" in name
             or "_genai_" in name

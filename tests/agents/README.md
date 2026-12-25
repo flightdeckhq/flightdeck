@@ -20,7 +20,8 @@ Flightdeck listens, and both use a throwaway home.
 
 This one knows Claude Code by its name and by the paths its installers
 use, links followed, whether it is the program or an argument
-(`node <folder>/cli.js`). It does not know a copy under another name in
+(`node <folder>/cli.js`, `node <folder>/cli`, `--require=<path>`). It does
+not know a copy under another name in
 another folder, so never hand it one.
 
 ## Use

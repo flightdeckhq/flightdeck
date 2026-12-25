@@ -167,18 +167,35 @@ def test_the_real_claude_code_is_refused_by_its_name_and_install_paths(
 
 def test_claude_code_as_an_argument_is_refused(box: Sandbox, tmp_path: Path) -> None:
     """`node <cli.js>` starts it as well: by its path, relative to the
-    working directory, through a link, or as the package's folder."""
+    working directory, through a link, without the `.js` that node adds, as
+    a flag's value, or as the package's folder."""
     package = _program(tmp_path / "@anthropic-ai" / "claude-code" / "cli.js")
     link = box.work / "agent.js"
     link.symlink_to(package)
     renamed = _program(tmp_path / "elsewhere" / "claude")
-    for argument in (package, "agent.js", package.parent, renamed):
+    for argument in (
+        package,
+        "agent.js",
+        package.parent,
+        renamed,
+        package.with_suffix(""),
+        "agent",
+        f"--require={package}",
+        "--import=./agent",
+    ):
         with pytest.raises(SandboxRefused, match="Claude Code"):
             box.run(["sh", argument], timeout=TIMEOUT_SECS)
     # The stand-in, a folder that is only named so, the agent's id, and a
     # prompt longer than any file name are no Claude Code.
     (box.work / "claude").mkdir()
-    for argument in (box.bin / "claude", "claude", "claude-code", "claude " * 1000):
+    for argument in (
+        box.bin / "claude",
+        "claude",
+        "claude-code",
+        "--agent=claude",
+        "claude " * 1000,
+        "--prompt=" + "claude " * 1000,
+    ):
         assert box.run(["codex", argument], timeout=TIMEOUT_SECS).returncode == 0
 
 

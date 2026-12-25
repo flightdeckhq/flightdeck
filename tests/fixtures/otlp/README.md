@@ -70,7 +70,8 @@ two versions, by key and without values. In short:
   id and `canonical_model` is not.
 - `tool_decision` gains `model`, and every record gains
   `anthropic.provider` and `anthropic.custom_base_url`. `retention_sweep`
-  is a new record. The failed `tool_result` (`success=false`, `error`,
+  is a new record. The `effort` key that is new on `api_request` and two
+  metrics comes from the change of model, not of version. The failed `tool_result` (`success=false`, `error`,
   `error_type`) is new in the recordings, not known to be new in Claude
   Code: no tool failed in those of 2.1.316.
 - No record lost a key, except those of a signed-in user (`user.email`,

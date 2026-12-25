@@ -15975,7 +15975,7 @@ Recording runs by hand, never in CI.
 `tests/otlp/record_claude_code.py` runs the real Claude Code, which the
 agent sandbox below refuses, so it has an isolation of its own. The
 program is named by its path and has to be a copy: the recorder refuses
-the `claude` on `PATH`, one in a folder Claude Code's installers use, and
+every `claude` on `PATH`, one in a folder of the native installer, and
 a Windows executable. Each scenario starts with an environment built from
 scratch, a throwaway home and configuration folder outside the
 developer's home, updates off, an API key, and its telemetry pointed at
@@ -16030,7 +16030,8 @@ runs on Linux and macOS.
   home (an agent there is named by its path), one on a Windows drive and a
   Windows executable.
 - It refuses the real Claude Code, as the program and as any argument that
-  names an existing file or folder (`node <folder>/cli.js`). It knows
+  names an existing file or folder (`node <folder>/cli.js`), also without
+  its `.js` or as a flag's value (`--require=<path>`). It knows
   Claude Code by its name and by the paths its installers use, links
   followed. It does not know a copy under another name in another folder,
   nor what a program starts by itself.

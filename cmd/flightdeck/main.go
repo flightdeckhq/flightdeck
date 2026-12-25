@@ -600,8 +600,8 @@ func serveAll(opts cli.Options, stdout *os.File) error {
 	// The planner's statistics after the migrations, so an index one
 	// created is analyzed, and before the handle is shared, so every
 	// service's read connections plan with them. Nothing writes yet, so
-	// it takes as long as the file needs: a moment when the statistics
-	// are current, seconds on a large database read from disk.
+	// it takes as long as the file needs, up to 30 s: a moment when the
+	// statistics are current, seconds on a large database read from disk.
 	statistics, err := db.GatherStatistics(ctx)
 	if err != nil {
 		slog.Warn("database statistics not gathered; queries plan without them until the hourly refresh", "err", err)

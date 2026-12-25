@@ -6741,8 +6741,10 @@ own (`json_group_array`, `json_each`, `json_set`, string functions).
     OTLP staging write's statement timeout is 2 s. An interrupted
     attempt has read pages into the page cache, so the next one, two
     seconds later, gets further; after 30 interrupted attempts in a row
-    the writer waits the hour again, and a table too large to analyze
-    within the bound is analyzed at the next start. On a cold file
+    the writer waits the hour again. A table too large to analyze
+    within the bound is tried again at the next start, for up to the
+    30 seconds a start allows; one that needs longer than that keeps
+    the statistics it has, or none. On a cold file
     of 1,000,000 events with no statistics, refreshed while writes ran
     at about 150 requests a second, eleven attempts were interrupted at
     751-753 ms and the twelfth completed in 615 ms; no request waited

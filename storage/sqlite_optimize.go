@@ -77,8 +77,8 @@ const (
 	// are tried before waiting the full interval again: thirty
 	// attempts read 22 s of pages at most, more than a cold file of
 	// 1,000,000 events needs (measured: it completed within that
-	// budget), and a table too large for that is analyzed at the next
-	// start, which has no bound.
+	// budget). A table too large for that is tried again the next hour,
+	// and at the next start for up to sqliteStatisticsTimeout.
 	sqliteOptimizeRetries = 30
 	// sqliteOptimizeSlowLog is how long a refresh may take before it is
 	// logged at info level: a second is far past a warm one (0.1 ms
@@ -229,8 +229,8 @@ func (o *sqliteOptimizer) run() {
 			interrupted++
 			next = o.pause
 		case cut:
-			slog.Warn("sqlite planner statistics not refreshed: every attempt was interrupted at its bound; the next start gathers them without it",
-				"attempts", interrupted+1, "bound", o.bound, "next_attempt_in", o.interval)
+			slog.Warn("sqlite planner statistics not refreshed: every attempt was interrupted at its bound; the next start tries again with a longer one",
+				"attempts", interrupted+1, "bound", o.bound, "next_attempt_in", o.interval, "bound_at_start", sqliteStatisticsTimeout)
 			interrupted = 0
 		case err != nil:
 			slog.Warn("sqlite planner statistics not refreshed", "err", err)

@@ -5351,15 +5351,26 @@ resources that declared capture, joined with `; ` to the reasons for any
 rejected records. The export's log line has the same count as
 `content_withheld`. Both are counts; neither quotes an attribute.
 
-What the setting does not reach: it is applied to a request as it
-arrives, by the replica that receives it, so it holds for all traffic
+Content that was staged before the setting changed is not stored either.
+With `off` the assembler takes every trace as one without capture,
+whatever posture its row has, so its sessions say `capture_prompts=false`
+and its events, whose ids do not change, carry no content, sub-agent
+message or error text. The content sweep deletes staged content of any
+age instead of waiting a day, once when the assembler starts and then
+every minute (GenAI dialect, below).
+
+What the setting does not reach: each replica applies it to the requests
+it receives and the traces it assembles, so it holds for all traffic
 once every replica has restarted with it. Content already in
-`event_content` stays, and content staged or published to the message bus
-before the restart is still assembled and stored. A session that began
-with capture on keeps `capture_prompts=true` on its row, which is written
-once; its later events carry no content. A session that began under `off`
-stays without content after the server goes back to `declared`; new
-sessions capture again.
+`event_content` stays, and content published to the message bus before
+the restart is still stored. A trace whose content was swept and that is
+assembled only after the server went back to `declared` keeps its own
+posture: its sessions say capture is on, and only what was staged since
+has content. A session that began with capture on keeps
+`capture_prompts=true` on its row, which is written once; its later
+events carry no content. A session that began under `off` stays without
+content after the server goes back to `declared`; new sessions capture
+again.
 
 Many agents send content whatever their own switches say, so what arrives
 never counts as a declaration. Every dialect follows these rules:
@@ -5780,12 +5791,14 @@ tokens. A trace's staged records are deleted 1 hour after a `complete`
 assembly and 24 hours after any other, so late ancestry can still be
 used while its session can still be re-attached; a sweep every 10
 minutes deletes expired traces, and one every minute deletes staged
-content more than 24 hours and 30 seconds after it was staged. A record
-that arrives after its trace's rows were deleted starts a new trace row
-with no ancestry: it is assembled as a trace whose root never arrived,
-its calls going to the unattributed session, and a record already
-assembled before is published under the same ids again, which the
-worker drops as copies.
+content more than 24 hours and 30 seconds after it was staged. On a
+server that keeps no OTLP content the second sweep deletes staged content
+of any age and also runs when the assembler starts. A record that
+arrives after its trace's rows were deleted starts a new trace row with
+no ancestry: it is assembled as a trace whose root never arrived, its
+calls going to the unattributed session, and a record already assembled
+before is published under the same ids again, which the worker drops as
+copies.
 
 **Sessions.** Each `invoke_agent` span with a `gen_ai.agent.name` is a
 session. An agent span with no agent span among its ancestors is a
@@ -5977,21 +5990,22 @@ Captured content is the one content Flightdeck writes outside
 `otlp_span_content` while its trace is assembled, is written only when
 the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
-seconds. With capture off nothing is staged, and no content reaches any
-table. Assembled content lands in `event_content` like any other, stored
-as the framework sent it, never converted to a provider's format, with
+seconds (at any age when the server keeps no OTLP content). With capture
+off nothing is staged, and no content reaches any table. Assembled
+content lands in `event_content` like any other, stored as the framework
+sent it, never converted to a provider's format, with
 `provider=otel_genai`. A `post_call` carries content when its call has
 input messages, output messages or system instructions (tool definitions
 alone describe the agent, not the call, so a call with only those
-carries none): `system` from `gen_ai.system_instructions`, as staged
-(a string that holds a JSON object or array is read as that JSON): a
-list, the conventions' list of parts that every recorded framework
-sends, is stored in `system_blocks` as the list; text in
-`system_prompt` as the text; any other value (an object, from such a
-string or a map attribute, a number or a boolean) in `system_prompt` as
-its JSON text, which the worker would otherwise drop, since it stores a
-`system` only as text or a list. `messages` from the input messages and `response`
-from the output messages (each `[]` when absent), `tools` from the tool
+carries none): `system` from `gen_ai.system_instructions`, as staged (a
+string that holds a JSON object or array is read as that JSON): a list,
+the conventions' list of parts that every recorded framework sends, is
+stored in `system_blocks` as the list; text in `system_prompt` as the
+text; any other value (an object, from such a string or a map attribute,
+a number or a boolean) in `system_prompt` as its JSON text, which the
+worker would otherwise drop, since it stores a `system` only as text or
+a list. `messages` from the input messages and `response` from the
+output messages (each `[]` when absent), `tools` from the tool
 definitions and `model` the requested model (empty when none). A Google
 ADK `post_call` takes its content from the log record with its span id,
 whichever of the two arrived first; the log record's keys win over the
@@ -6011,8 +6025,9 @@ and result only inside the next model call's messages, so its
 only at assembly, so it is staged like a child's, then deleted with the
 trace's content without being published. The same text is in the root's
 model calls' `messages` and `response`. An assembler that publishes
-without capture (the posture turned off during the assembly) drops all
-of it: content, sub-agent messages and error text.
+without capture (the posture turned off during the assembly, or the
+server keeps no OTLP content) drops all of it: content, sub-agent
+messages and error text.
 
 **Lifecycle.** A GenAI session reaches the dashboard after its run
 ends, 3 to 30 seconds later, already closed, with the run's own start
@@ -7627,8 +7642,9 @@ in. The partial indexes keep the due-trace claim and the retention sweep
 on the rows they need: `pending` traces by `resolve_at`, finished ones
 by `assembled_at`; `otlp_span_content_staged_idx` serves the content
 backstop sweep, which deletes rows whose `staged_at` is more than 24
-hours and 30 seconds old. Deleting a trace row removes its records and their
-content by cascade.
+hours and 30 seconds old, or every row staged before the sweep when
+ingestion runs with `FLIGHTDECK_OTLP_CONTENT=off`. Deleting a trace row
+removes its records and their content by cascade.
 
 ### `model_pricing` (prices for estimated cost, written by the API)
 

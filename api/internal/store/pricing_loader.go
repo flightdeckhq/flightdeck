@@ -490,6 +490,10 @@ func retryUntilDone(ctx context.Context, sync func(context.Context) error, initi
 // detector), 47 ms at 25 (0.26 s) and 36 ms at 10, the fastest
 // (measured). 25 is close to that and keeps the rebuild at about 36
 // round trips on Postgres, where a batch's size does not matter.
+// Positional "?" parameters have no such cost, and the OTLP staging
+// store's large inserts use them on SQLite (sqliteValuesList in
+// ingestion/internal/otlpstage/queries_sqlite.go). Small batches are used
+// here because this one statement, with its $N, serves both databases.
 const pricingInsertBatch = 25
 
 // pricingColumns are the model_pricing columns SyncPricingTable writes,

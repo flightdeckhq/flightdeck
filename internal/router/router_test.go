@@ -236,8 +236,9 @@ func TestIngest_RefusedBodyIsDrainedSoTheClientSeesTheStatus(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	// Well over net/http's own 256 KiB leftover drain, under edgeDrainBytes.
-	body := bytes.Repeat([]byte(" "), 2<<20)
+	// Over the receivers' 16 MiB cap by well more than net/http's own
+	// 256 KiB leftover drain.
+	body := bytes.Repeat([]byte(" "), 20<<20)
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/ingest/v1/logs", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

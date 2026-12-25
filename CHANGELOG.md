@@ -42,6 +42,12 @@ All notable changes to Flightdeck are documented here.
   except that `flightdeck.capture_prompts=false` on either side keeps
   content out. `flightdeck.user`, new as a resource attribute too, names
   the user of the agent instead of the one the telemetry carries.
+- The OpenTelemetry receiver accepts an uncompressed request body of up
+  to 16 MiB instead of 4, for exporters that can neither compress nor
+  split an export. A gzip body stays at 4 MiB as sent and 16 MiB
+  inflated. A proxy of your own in front of Flightdeck must let 16 MiB
+  through on `/ingest/`; the Helm chart's `values.prod.yaml` and the
+  split compose file do.
 - `flightdeck backup` copies the SQLite database while Flightdeck runs,
   with nothing else installed (no `sqlite3`, on Windows too), to
   `~/.flightdeck/backups/` or the file you name, checks the copy and

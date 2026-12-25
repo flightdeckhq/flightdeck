@@ -1695,4 +1695,5 @@ token counts. Two places bound the extra memory at 32 MiB.
 grows with the connections); a decode slot taken before reading (slow
 uploads would hold all three and stop every export); a place taken from
 the `Content-Length` (a client that declares 16 MiB and sends nothing
-would hold it); 16 MiB for gzip as sent (it could inflate no further).
+would hold it); 16 MiB for gzip as sent (it may inflate to 16 MiB,
+and OTLP compresses several times over).

@@ -217,11 +217,12 @@ All notable changes to Flightdeck are documented here.
   migration found for version 38`, and it has no `flightdeck restore`. On
   SQLite, stop Flightdeck and run `flightdeck restore` on the copy in
   `backups/before-<release>-<time>.db` with this release, then install
-  v0.11.0; or, with v0.11.0 already installed, replace `flightdeck.db`
-  with that copy by hand, with no `flightdeck.db-wal` or
-  `flightdeck.db-shm` of the newer database left beside it. On Postgres,
-  load a dump taken before the upgrade. `guides/self-hosting.md` has the
-  steps.
+  v0.11.0; or, with v0.11.0 already installed, stop Flightdeck (a service
+  with `systemctl` or `launchctl`: v0.11.0 has no `flightdeck service`)
+  and replace `flightdeck.db` with that copy by hand, with no
+  `flightdeck.db-wal` or `flightdeck.db-shm` of the newer database left
+  beside it. On Postgres, load a dump taken before the upgrade.
+  `guides/self-hosting.md` has the steps.
 - **The Prompts tab's two views are named for what they show:
   Rendered and JSON.** Each box's toggle read "Pretty | Raw", and the
   tab called Raw was the one that showed indented, highlighted JSON. The

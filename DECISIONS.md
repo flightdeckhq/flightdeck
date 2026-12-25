@@ -1453,9 +1453,10 @@ stream's report to the cyclic collector); patching `Router`.
 **Date:** 2026-12-25
 **Decision:** extends D246 and D256. The GenAI dialect maps the four
 instrumentation scopes whose telemetry was recorded (Pydantic AI, Strands,
-OpenAI Agents, Google ADK). Records of any other emitter, OpenInference and
-OpenLLMetry included, are accepted and counted as rejected, naming the
-scope. One is added when a user asks for it, from a recording.
+OpenAI Agents, Google ADK); Claude Code has a dialect of its own. Spans and
+log records of any other emitter, OpenInference and OpenLLMetry included,
+are accepted and counted as rejected, naming the scope. One is added when
+a user asks for it, from a recording.
 **Why:** the four recorded exports already differ in what a span means,
 where the version is and whether the provider is the model's, so an
 unrecorded mapping is a guess that could store wrong tokens. Agno, Haystack

@@ -41,8 +41,14 @@ BASE="http://127.0.0.1:$PORT"
 READY_TIMEOUT_SECS=120
 # How long the workers get to store the one event.
 STORE_TIMEOUT_SECS=30
+# How long a start that answers its health checks gets to log its
+# settings. Health does not wait for the workers, which start beside
+# the HTTP server; by then they need no more than a moment.
+LOG_TIMEOUT_SECS=15
 
 export FLIGHTDECK_IMAGE="$IMAGE" FLIGHTDECK_PUBLISH_PORT="$PORT"
+# The first start runs without it, whatever the caller's shell has.
+unset FLIGHTDECK_OTLP_CONTENT
 # A password for the overlay that no real install uses.
 SMOKE_PASSWORD="compose-smoke-$$"
 
@@ -103,6 +109,16 @@ otlp_content_lines() {
   grep -Ec "otlp content capture.*setting\"?[=:]\"?$1" <<<"$out" || true
 }
 
+# wait_otlp_content <setting>: waits until ingestion and the workers have
+# both logged it; fails when they have not in time.
+wait_otlp_content() {
+  local deadline=$((SECONDS + LOG_TIMEOUT_SECS))
+  until [ "$(otlp_content_lines "$1")" = 2 ]; do
+    ((SECONDS < deadline)) || return 1
+    sleep 1
+  done
+}
+
 # smoke <name> <database label> <compose file>...
 smoke() {
   local name="$1" database="$2" f token again sid aid now code deadline
@@ -147,13 +163,13 @@ smoke() {
 
   # Both services say what they took the content setting to be. Unset,
   # compose passes it empty, which is the default.
-  [ "$(otlp_content_lines declared)" = 2 ] || fail "ingestion and the workers do not both log setting=declared"
+  wait_otlp_content declared || fail "ingestion and the workers do not both log setting=declared"
 
   echo "== $name: down, volumes kept; up again, with OpenTelemetry content off"
   "${compose[@]}" down
   FLIGHTDECK_OTLP_CONTENT=off "${compose[@]}" up -d
   wait_ready
-  [ "$(otlp_content_lines off)" = 2 ] || fail "FLIGHTDECK_OTLP_CONTENT=off did not reach ingestion and the workers"
+  wait_otlp_content off || fail "FLIGHTDECK_OTLP_CONTENT=off did not reach ingestion and the workers"
   again="$(runtime_token)"
   [ "$again" = "$token" ] || fail "the token changed across down and up"
   has "\"session_id\":\"$sid\"" curl -sf -H "Authorization: Bearer $token" "$BASE/api/v1/sessions/$sid" ||

@@ -9031,7 +9031,8 @@ sub-agents active while the chosen turns ran, their spend per run,
 `turn_id`, model and billing mode. The statements that read sub-agents'
 events take the run ids as an array. Joined to the query that finds the
 runs, Postgres misjudges how few events they have and reads the whole events
-table.
+table; given the array it does so only for some thousands of runs, where that
+is the cheaper way.
 `session_start`, `session_end`, `mcp_server_attached`,
 `mcp_server_name_changed` and the sensor's own `pre_call` (the one with
 `estimated_via`, which the call after it repeats) are not read as rows.

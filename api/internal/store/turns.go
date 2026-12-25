@@ -199,7 +199,7 @@ var turnSignalKeys = map[string][]string{
 	"permission_requested":       {"tool_name"},
 	"permission_denied":          {"tool_name", "reason"},
 	"command_expanded":           {"command_name", "expansion_type"},
-	"skill_command_requested":    {"command_name"},
+	"skill_command_requested":    {"command_name", "tool_name"},
 	"task_created":               {"teammate_name"},
 	"task_completed":             {"teammate_name"},
 	"teammate_idle":              {"teammate_name"},
@@ -210,7 +210,7 @@ var turnSignalKeys = map[string][]string{
 	"guardrail_tripwire":         {"guardrail", "kind"},
 	"elicitation_requested":      {"mcp_server", "action"},
 	"elicitation_responded":      {"mcp_server", "action"},
-	"turn_ended":                 {"outcome", "interrupted_by"},
+	"turn_ended":                 {"outcome", "interrupted_by", "reason"},
 }
 
 // turnSignalData cuts a stored signal_data document to the keys
@@ -319,7 +319,8 @@ func (s *Store) turnChildrenSQL() string {
 // turnStartsSQL reads the session_start events of the runs in the array $1.
 // It is a statement of its own, with the ids as an argument, for the reason
 // turnSpendSQL is: joined to the runs, Postgres reads every event once a
-// few hundred are asked for. The CASE keeps the event type out of the index
+// few hundred are asked for; as an argument, only at some thousands, when
+// that is the cheaper way. The CASE keeps the event type out of the index
 // choice: SQLite without planner statistics would otherwise read every
 // session_start of the database.
 func (s *Store) turnStartsSQL() string {
@@ -353,7 +354,8 @@ func (s *Store) turnDescendantsSQL() string {
 // turnSpendSQL sums what the runs in the array $1 did, per run, turn id,
 // model and billing mode. The ids are an argument on purpose: joined to the
 // recursive walk that finds them, Postgres cannot tell how few there are
-// and reads the whole events table.
+// and reads the whole events table. For some thousands of ids it still
+// does, as the cheaper way.
 func (s *Store) turnSpendSQL() string {
 	sum := func(col string) string {
 		return "CAST(COALESCE(SUM(CASE WHEN " + costEventFilter + " THEN " + col + " END), 0) AS BIGINT)"

@@ -705,6 +705,19 @@ func TestTurns_Coverage(t *testing.T) {
 	}
 }
 
+func TestTurns_UnpricedModelsAreCut(t *testing.T) {
+	var events []*turnEvent
+	for i := range maxUnpricedModels + 1 {
+		events = append(events, ev(fmt.Sprint(i), "post_call", int64(i), inTurn("T"), func(e *turnEvent) {
+			e.isCall, e.unpriced, e.billing, e.model = true, true, ptr("metered"), ptr(fmt.Sprintf("m%03d", i))
+		}))
+	}
+	got := build(t, events, nil)
+	if n := len(got.ModelsUnpriced); n != maxUnpricedModels || got.ModelsUnpriced[0] != "m000" || !got.PartialEstimate {
+		t.Errorf("%d unpriced models from %v, partial %v", n, got.ModelsUnpriced[0], got.PartialEstimate)
+	}
+}
+
 // signal_data can hold what a user typed or a tool was given.
 func TestTurns_SignalDataKeysHoldNoCapturedText(t *testing.T) {
 	captured := []string{"command", "query", "pattern", "prompt", "file_path"}
@@ -727,6 +740,28 @@ func TestTurns_SignalDataKeysHoldNoCapturedText(t *testing.T) {
 	nested := `{"trigger": {"command": "SECRET"}}`
 	if got := turnSignalData(ptr("context_compacted"), &nested); got != nil {
 		t.Errorf("a nested value returned %v", got)
+	}
+}
+
+// What the one-line descriptions of these signals read, written out here so
+// that a key missing from turnSignalKeys is seen.
+func TestTurns_SignalDataKeysOfTheOneLineDescriptions(t *testing.T) {
+	for signal, tc := range map[string]struct {
+		raw  string
+		want map[string]any
+	}{
+		"turn_ended": {
+			`{"outcome": "interrupted", "interrupted_by": "user", "reason": "permission_denied", "via": "terminal"}`,
+			map[string]any{"outcome": "interrupted", "interrupted_by": "user", "reason": "permission_denied"},
+		},
+		"skill_command_requested": {
+			`{"tool_name": "Bash", "command_name": "/pr-summary", "command_source": "project", "invoked_by": "user", "command": "SECRET"}`,
+			map[string]any{"tool_name": "Bash", "command_name": "/pr-summary"},
+		},
+	} {
+		if got := turnSignalData(&signal, &tc.raw); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %v, want %v", signal, got, tc.want)
+		}
 	}
 }
 

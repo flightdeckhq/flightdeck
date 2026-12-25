@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -281,6 +282,107 @@ func TestGetSessionTurns_SubAgentsAddUpOverPages(t *testing.T) {
 		own := f.turns(TurnsParams{SessionID: kid, Turn: *row.Run.TurnKey})
 		if !near(own.Turns[0].Totals.CostUSD, callCost) || !near(own.Turns[0].SubAgentTotals.CostUSD, callCost) {
 			t.Errorf("the sub-agent's own turn = %+v", own.Turns[0])
+		}
+	})
+}
+
+func TestGetSessionTurns_PageSizes(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		f := newTurnSeed(t, s)
+		run := f.run("", 0)
+		const turns = 55
+		for i := 1; i <= turns; i++ {
+			f.call(run, i, map[string]any{"turn_id": strconv.Itoa(i)})
+		}
+		// The sizes ARCHITECTURE.md states, not the constants.
+		for limit, want := range map[int]int{0: 20, -1: 20, 7: 7, 50: 50, 1000: 50} {
+			got := f.turns(TurnsParams{SessionID: run, Limit: limit})
+			if len(got.Turns) != want || got.TurnCount != turns || !got.HasMore ||
+				got.Turns[0].Key != "turn:"+strconv.Itoa(turns) {
+				t.Errorf("limit %d: %d of %d turns from %s, more %v; want %d from the newest", limit,
+					len(got.Turns), got.TurnCount, got.Turns[0].Key, got.HasMore, want)
+			}
+		}
+	})
+}
+
+// A sub-agent that ended in one turn still has a row in the next when a run
+// below it went on working there.
+func TestGetSessionTurns_WorkBelowAnEndedSubAgent(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		f := newTurnSeed(t, s)
+		run := f.run("", 0)
+		turn := func(id string) map[string]any { return map[string]any{"turn_id": id} }
+		f.call(run, 10, turn("A"))
+		f.call(run, 100, turn("B"))
+		kid := f.run(run, 11)
+		f.call(kid, 12, turn("A"))
+		grandkid := f.run(kid, 13)
+		f.call(grandkid, 110, turn("B"))
+
+		b := f.turns(TurnsParams{SessionID: run, Turn: "turn:B"}).Turns[0]
+		if !near(b.SubAgentTotals.CostUSD, callCost) {
+			t.Fatalf("turn B: sub-agents spent %v, want one call's worth (%v)", b.SubAgentTotals.CostUSD, callCost)
+		}
+		if row := runRow(t, b); row.SessionID != kid || !row.Run.Continued {
+			t.Errorf("run row = %+v %+v", row, row.Run)
+		}
+	})
+}
+
+func TestGetSessionTurns_ChildCountIsDirectChildren(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		f := newTurnSeed(t, s)
+		run := f.run("", 0)
+		kid := f.run(run, 1)
+		grandkid := f.run(kid, 2)
+		f.run(kid, 3)
+		f.run(grandkid, 4)
+		if n := runRow(t, f.turns(TurnsParams{SessionID: run}).Turns[0]).Run.ChildCount; n != 2 {
+			t.Errorf("child_count = %d, want the 2 it started itself of the 3 below it", n)
+		}
+	})
+}
+
+func TestGetSessionTurns_KeepsTheNewestSubAgents(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		f := newTurnSeed(t, s)
+		ctx := context.Background()
+		run := f.run("", 0)
+		const kept = 5000 // as ARCHITECTURE.md states, not the constant
+		// The i-th sub-agent started i seconds before the run; its id is
+		// the prefix and a number of twelve digits.
+		prefix := randomUUID(t)[:24]
+		const firstID = 100000000000
+		kid := func(i int) string { return prefix + strconv.Itoa(firstID+i) }
+		id := "'" + prefix + "' || CAST(" + strconv.Itoa(firstID) + " + n.i AS TEXT)"
+		if s.d.Backend() == storage.Postgres {
+			id = "CAST(" + id + " AS UUID)"
+		}
+		t.Cleanup(func() {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM events WHERE session_id IN ($1, $2)`, kid(1), kid(kept+1))
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE parent_session_id = $1`, run)
+		})
+		if _, err := s.db.ExecContext(ctx, `
+			INSERT INTO sessions (session_id, agent_id, flavor, state, started_at, last_seen_at,
+				tokens_used, agent_type, client_type, parent_session_id)
+			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < `+strconv.Itoa(kept+1)+`)
+			SELECT `+id+`, s.agent_id, s.flavor, 'closed', `+s.d.AddInterval("s.started_at", "-n.i")+`, s.last_seen_at,
+				0, s.agent_type, s.client_type, s.session_id
+			FROM n, sessions s WHERE s.session_id = $1`, run); err != nil {
+			t.Fatal(err)
+		}
+		f.call(kid(1), 1, nil)
+		f.call(kid(kept+1), 1, nil)
+		f.call(kid(kept+1), 2, nil)
+
+		turn := f.turns(TurnsParams{SessionID: run}).Turns[0]
+		if rows := len(turn.Nodes) + turn.NodesOmitted; rows != kept {
+			t.Errorf("%d sub-agents, want %d", rows, kept)
+		}
+		// One call is the newest sub-agent's, two are the oldest's.
+		if !near(turn.SubAgentTotals.CostUSD, callCost) {
+			t.Errorf("sub-agents spent %v, want the newest one's call (%v)", turn.SubAgentTotals.CostUSD, callCost)
 		}
 	})
 }

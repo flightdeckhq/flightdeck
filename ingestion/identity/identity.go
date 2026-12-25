@@ -7,6 +7,9 @@
 // from the sensor by contracts/generate_identity_vectors.py, holds the
 // vectors that the sensor's, the plugin's and this package's tests each
 // assert.
+//
+// The package is not under internal/ because the flightdeck binary, a
+// module of its own, derives its ids with it too.
 package identity
 
 import (

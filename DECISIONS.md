@@ -1483,6 +1483,40 @@ would rest on a public hook instead of private modules, but it drops users
 on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
 release breaks the layout in a way the patch cannot follow.
 
+## D-M30.4a -- Every coding agent's session and event ids come from one recipe, and Go has one package for them
+
+**Date:** 2026-12-25
+**Decision:** a session of Codex, OpenCode, Gemini CLI, Copilot or Cursor is
+`uuid5(NAMESPACE_FLIGHTDECK, "flightdeck://<agent>/session/<its own id>")`,
+an event `.../event/<its own session id>/<what makes it unique>`. The
+agent's own id goes in `context`. `contracts/identity_vectors.json` pins a
+session, a sub-agent and an event of each. The receiver and the binary
+derive them with `ingestion/identity`. Claude Code's ids do not change.
+**Why:** hooks, telemetry and a plugin can report one session, and must
+land on one row; the names cannot change once an id is stored.
+**Rejected alternative:** Codex's thread id as the session id (a sensor or
+SDK reporting the same thread would write to that row, and other agents'
+ids are not UUIDs); `otlp/` in the name, as Claude Code's receiver has (a
+hook's id would differ from the telemetry's); a copy of the Go package in
+the root module (two derivations that can drift).
+
+## D-M15 -- A catalogue refresh keeps the models litellm drops, marked retired
+
+**Date:** 2026-12-25
+**Decision:** extends D169 and D210. `make pricing-refresh` carries an entry
+litellm no longer lists over from the previous catalogue with its last
+rates, `retired: true` and a passed `deprecation_date`. A retired entry
+prices a row only when no current entry does, and is no `degrade_to` target.
+A listed model keeps its last fast-mode multiplier when litellm drops it.
+**Why:** cost is computed when it is read, so dropping an id makes its
+stored calls unpriced (the refresh of 2026-12-25 would have dropped 30), and
+dropping a multiplier halves stored fast-mode calls (claude-opus-4-8). The
+priority rate is not carried: one that vanished was an upstream error.
+**Rejected alternative:** adding each dropped model to `pricing.yaml` by
+hand, as D210 did for six. The file is not in the release archives and an
+operator's own file replaces it, so most installs would lose the prices, and
+every refresh would need the step remembered.
+
 ## D-M18a -- An operator can turn OTLP content off for the whole server; an exporter's declaration can only ask
 
 **Date:** 2026-12-25

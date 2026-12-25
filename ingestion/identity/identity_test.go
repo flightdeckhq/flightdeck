@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,7 +51,7 @@ func TestTrimRoleIsStrStrip(t *testing.T) {
 
 func loadVectors(t *testing.T) identityVectors {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "contracts", "identity_vectors.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "identity_vectors.json"))
 	if err != nil {
 		t.Fatalf("read contracts/identity_vectors.json: %v", err)
 	}
@@ -75,6 +76,55 @@ func TestUUID5MatchesTheSensor(t *testing.T) {
 		if got := UUID5(v.Namespace, v.Name); got != v.UUID {
 			t.Errorf("UUID5(%s, %q) = %s, want %s", v.Namespace, v.Name, got, v.UUID)
 		}
+	}
+}
+
+// Every coding agent in the client type registry has a session, a
+// sub-agent and an event of that session among the vectors, so an agent
+// added to the registry cannot go without them. Claude Code keeps names
+// of its own.
+func TestEveryCodingAgentHasVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "client_types.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry struct {
+		ClientTypes []struct {
+			ID        string `json:"id"`
+			AgentType string `json:"agent_type"`
+		} `json:"client_types"`
+	}
+	if err := json.Unmarshal(raw, &registry); err != nil {
+		t.Fatal(err)
+	}
+	vectors := loadVectors(t).UUID5
+	checked := 0
+	for _, c := range registry.ClientTypes {
+		if c.AgentType != "coding" || c.ID == "claude_code" {
+			continue
+		}
+		checked++
+		prefix := "flightdeck://" + strings.ReplaceAll(c.ID, "_", "-")
+		var sessions []string
+		events := 0
+		for _, v := range vectors {
+			if v.Namespace != NamespaceFlightdeck {
+				continue
+			}
+			if s, ok := strings.CutPrefix(v.Name, prefix+"/session/"); ok {
+				sessions = append(sessions, s)
+			}
+			if len(sessions) > 0 && strings.HasPrefix(v.Name, prefix+"/event/"+sessions[0]+"/") {
+				events++
+			}
+		}
+		if len(sessions) != 2 || events != 1 {
+			t.Errorf("%s: %d session names and %d events of the first, want a session, a sub-agent and one event",
+				c.ID, len(sessions), events)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no coding agent in the client type registry")
 	}
 }
 

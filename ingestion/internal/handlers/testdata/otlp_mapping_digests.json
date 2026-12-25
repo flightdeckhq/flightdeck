@@ -1,0 +1,300 @@
+{
+  "claude-code-2.1.316/api-error-json (capture)": {
+    "published": "ebf509f8885804996d556f5dea887c9505be364e7bf47249a1d9d158e8513c6b"
+  },
+  "claude-code-2.1.316/api-error-json (no capture)": {
+    "published": "c6858a66e81e33f3535202960fed907a87894c4c463dddf3bbb749aaed46f521"
+  },
+  "claude-code-2.1.316/bash-json-prompts (capture)": {
+    "published": "ef2ba7176b1164354bfe2c73bdc04e68a385cd061f585d55d43349e3b546dbfc"
+  },
+  "claude-code-2.1.316/bash-json-prompts (no capture)": {
+    "published": "be62dbe0d951eec2a283d4f5ce36d0ac515b2bdefa5f7b9dd9b55bbab61d7bc0"
+  },
+  "claude-code-2.1.316/bash-protobuf-gzip (capture)": {
+    "published": "181f60059d81ea933e5fd15d690803b63ead2a6d46e8eb79e3b6720b3ba6b6df"
+  },
+  "claude-code-2.1.316/bash-protobuf-gzip (no capture)": {
+    "published": "25c8a90aaa6386c508f78967161cb83a29e3c7cb9bcdffaaac417694dac1f850"
+  },
+  "claude-code-2.1.316/mcp-json (capture)": {
+    "published": "6aa65e4296c91da584fff12e69369ba602743f62c93e0fa31d4d175b13d2cb6d"
+  },
+  "claude-code-2.1.316/mcp-json (no capture)": {
+    "published": "6909be2017d80bfad670d85d2153385f68cec82d9b23235f6d184ccaf5e56928"
+  },
+  "claude-code-2.1.316/subagent-json (capture)": {
+    "published": "df42820ff36487939a9f8d8b59b5f3d5a8086a32447f6450955fca49bfa65986"
+  },
+  "claude-code-2.1.316/subagent-json (no capture)": {
+    "published": "cc51c1495e9a5cbce06e5c9981fc1111a80c8010fcbe32a6605c22ade4b5883d"
+  },
+  "claude-code-2.1.316/subagent-resume-json (capture)": {
+    "published": "f2ffc63440dbf98ef53d22df739813aa80bddf67c1a57b6bceb6c0e4285d8497"
+  },
+  "claude-code-2.1.316/subagent-resume-json (no capture)": {
+    "published": "0032600ae06aa319d8b7125ec504c2a263c6127e44347cafb800f3edf175cf65"
+  },
+  "claude-code-2.1.316/subagent-wake-json (capture)": {
+    "published": "df60cbcbc6b961d8cd19260dc977f064a4f4ea50d0812760d3c864aaeea03e6e"
+  },
+  "claude-code-2.1.316/subagent-wake-json (no capture)": {
+    "published": "b42a688be0fdcb4ea84dd63005273e4d2bd9e3187a07afc31112bbc7cec18e18"
+  },
+  "google-adk-2.13.0/cache-no-content-protobuf (capture)": {
+    "staged": "d6d65a2512bfc5a7dc1011bb8dde0d39e5077eb713153c8b6a30dda09688ce49",
+    "assembled": "20b46d35e0323969ea4e06acc01ffe0400f3b7860491cf43421cf9837fa915ce"
+  },
+  "google-adk-2.13.0/cache-no-content-protobuf (no capture)": {
+    "staged": "0e264b95f9c3d073b46442c396ede36afc4025ec3ed017dfede0031aec32d9af",
+    "assembled": "414f0d833a3b8bca140210d7e24fe113b0befb956e948e1c9648fafba2954ec3"
+  },
+  "google-adk-2.13.0/handoff-protobuf (capture)": {
+    "staged": "aa791624d8fe17580be3d4c1ed8bb46e36695bab915fe0ac4815a4586395e730",
+    "assembled": "54ef29f87a35bb2e2904a7a3562a067cc82a057cb45914b2b8c0d4535bc6b642"
+  },
+  "google-adk-2.13.0/handoff-protobuf (no capture)": {
+    "staged": "8427766de627d9b2952384ea9f7a5fcaa8a7afd2bd7b76e53834416af7d07493",
+    "assembled": "78322d6a8203b454bead45c88d457e0967f2ce7fd27933f323b380c96e248d83"
+  },
+  "google-adk-2.13.0/model-error-protobuf (capture)": {
+    "staged": "8694d23309edd3268fb64e23043b51b4ff084947fb75a7a8a8cb2d5cb5e1d274",
+    "assembled": "1520965dfd4f32251597da6c80e8a3ddb127340206904fd2a826564d62cb359c"
+  },
+  "google-adk-2.13.0/model-error-protobuf (no capture)": {
+    "staged": "f66c24637ca47444608b81d437dbda41c80061c2dc519e43bd34a6a05eef8033",
+    "assembled": "e26f0eb925f61dd0414749dc41a371c65d208a02410821921b2fc18d290d87fb"
+  },
+  "google-adk-2.13.0/subagent-protobuf (capture)": {
+    "staged": "a841b61e033a246c9a104a0b308f5fdcae6cc0c1f24060988500c191ec697ad5",
+    "assembled": "b6dbba12a08cd6f4cd51494e18459b4e142f49ca911e48d1c299aabcc863f23f"
+  },
+  "google-adk-2.13.0/subagent-protobuf (no capture)": {
+    "staged": "58e0e4a037333061b12a30915447887a2b5d493f3fb6fdf8854fe39e51538db4",
+    "assembled": "369231d203b395c7bf3cb822a72fc54f46ecf8e5e7b901cb88439597eebf01a8"
+  },
+  "google-adk-2.13.0/tool-error-protobuf (capture)": {
+    "staged": "b552bd65bbd85d4e72b797e77fb8f60f9f4f73f1f6cce2e3a59d1ff5e5cdb4fb",
+    "assembled": "4f626b89e3ebdf0e3a8e2abc7098146b9854bb857a4a885a03a3a9c83a87424d"
+  },
+  "google-adk-2.13.0/tool-error-protobuf (no capture)": {
+    "staged": "29d01d91c22a8a960545eb8e88257386c0462d90a6c28721393085b8f3db25a2",
+    "assembled": "8500aecbf8af4eeff3298ecffd27877f8aa410e3219e3e5303d40e170ad0a7b6"
+  },
+  "google-adk-2.13.0/tool-no-content-protobuf (capture)": {
+    "staged": "87b6c225b387718383c67a884a6578888ea2f41b73aa89216ad2d81b210c099d",
+    "assembled": "4305616b68993abe79bbaa89233a11d9f75dd9708ce65654b9b1beb644213e86"
+  },
+  "google-adk-2.13.0/tool-no-content-protobuf (no capture)": {
+    "staged": "177a84ba336754cce8753e5953e5596e6c9314433ffd952f71161b975b937e29",
+    "assembled": "85cb211815d3f484859fd35fd194a05f9a1e86893d5caa463a61a76ba5a35de8"
+  },
+  "google-adk-2.13.0/tool-protobuf (capture)": {
+    "staged": "cc2f1922d432aaec6dc84966309d16bdf62ae2cc0b4230dfc15cd079d963f03f",
+    "assembled": "8cd610dcb30cb73f6423c062340005c540b0b49f09de622391fe538a2aba8a3f"
+  },
+  "google-adk-2.13.0/tool-protobuf (no capture)": {
+    "staged": "6bd8369b038bf5be6cf1a84c04d0a74c18144f7027c8426f08448d7a9b6aa5c0",
+    "assembled": "c622b6edf90581d26d6d4e994453234e747b7b16d102235e6c532251f21386a3"
+  },
+  "openai-agents-0.24.0/cache-no-content-protobuf (capture)": {
+    "staged": "0176ee23d14a57508780d5943b1787740c0ba671bb85cf30521e2ed8da096ed5",
+    "assembled": "fd325a832ac6d577cd1f4e481dc37c67b3b239f63c06f5134cac4fbd522426f6"
+  },
+  "openai-agents-0.24.0/cache-no-content-protobuf (no capture)": {
+    "staged": "9b65f42f6cb287bb66f9a365ba6efb96b470d5a11a3ac9abfe3f6551df61ba4f",
+    "assembled": "082bb7012204fc678a40c2c84a68eebafc152fcbc8528f41b84c5e1110b36a16"
+  },
+  "openai-agents-0.24.0/handoff-protobuf (capture)": {
+    "staged": "5a0af291f0afe782bf0f37fdca0cd91eabf98308ee761e5380acec62a9b81822",
+    "assembled": "eabdb6c5cc0e9fefd0f3a16ac65a0095e5c7e3e87ef21ddd34cd274e6f31924c"
+  },
+  "openai-agents-0.24.0/handoff-protobuf (no capture)": {
+    "staged": "b84103f59a0d55d2f3e787cb6d82a2b0f74ad8d1ede11f67dce13fda6c9bfa4c",
+    "assembled": "15d801741896717c7a6e9b114dde1d21f667f3af40ba8661d8142f78de999fc0"
+  },
+  "openai-agents-0.24.0/model-error-json (capture)": {
+    "staged": "1cbd2eff49fee497726291756b6e4ba78920f29a664d6ca61c7c6da65077b737",
+    "assembled": "5f9123b0ff5879da0d3d34f8196d276727702d66b828e6deb7fb41398af172aa"
+  },
+  "openai-agents-0.24.0/model-error-json (no capture)": {
+    "staged": "4ea00b8cd7aec32be5d2914f1a2029b492052942e19d6fd015d5367fc40f29a5",
+    "assembled": "dadadbd2cadc88f1a8f32ad9a39c35d140c7462d6a10d30ce513014cc72aa67f"
+  },
+  "openai-agents-0.24.0/model-error-protobuf (capture)": {
+    "staged": "fbc56cba4c06b92efdbdbdc82db5e3f1c2b685f72c191bdf9721a0234e0c2f12",
+    "assembled": "a732f334161c94c9ccbfaab7881aa93449b9ab7675b37d873ab647c28d9539c7"
+  },
+  "openai-agents-0.24.0/model-error-protobuf (no capture)": {
+    "staged": "8514706755ed8a62bc5deb700a52d18ee7f8c25fe58fcd1a0bae06c650116d57",
+    "assembled": "7b538cbbcc96205dc4ef20d6b6a31893e7f41ef6823519ac37825671fd00343e"
+  },
+  "openai-agents-0.24.0/subagent-protobuf (capture)": {
+    "staged": "5a1f103795db3b9ef01aea4edf1d0693de201a9e3058f6eb16a553a58682d5f9",
+    "assembled": "51a0fbf9d08e0ea16e86464f4415d962cf9e617f08c944a5d3f3683ddb6a5a4c"
+  },
+  "openai-agents-0.24.0/subagent-protobuf (no capture)": {
+    "staged": "bc4ae967799df8da0b28adff306559925d7393769f8967f1e2507159a1a171f0",
+    "assembled": "3ffaa0777fc4d69c86ddb86d2f5568062c65debc1dc0ecfbed3a2979d0d43131"
+  },
+  "openai-agents-0.24.0/tool-error-protobuf (capture)": {
+    "staged": "bf1c54fa00ada63fa6422962d9b92e12cfa6d2729c9aeda2fa58cfcb9de01b7d",
+    "assembled": "0183c1c96821c77e50e70cc88436750da8783fec8d7d4f46ba71c40531346787"
+  },
+  "openai-agents-0.24.0/tool-error-protobuf (no capture)": {
+    "staged": "c85a9f53d10db28daf2c67c98e2dee46939cd67422c8c4d8856aca8ab804cd54",
+    "assembled": "c9da91c9b979f4f254ff6aedebfd74f3ab3ca89eba3cfa231dede0ddb625956a"
+  },
+  "openai-agents-0.24.0/tool-json (capture)": {
+    "staged": "ef59d00125385eb1f4df4d1a3cc0d87f64d6b65cca78260eab0b74e659c81c4a",
+    "assembled": "ef71ddb0d98b0259f2973e3b4ae68d833c2f17fb618c275959667ba3fe8bd14a"
+  },
+  "openai-agents-0.24.0/tool-json (no capture)": {
+    "staged": "69a1c7084542f8c4242de9f725b40a2b3c8c0127dcf11073e19ef2df0a158dc5",
+    "assembled": "cf99e3fd6f714e585de08f3c4b943c1b0a355ce37f55d97e5f6c0344b02f95ad"
+  },
+  "openai-agents-0.24.0/tool-no-content-protobuf (capture)": {
+    "staged": "fbda4bf70e19689a0e279c4f29969af9ba96239c99169c282351fb74e4c8affc",
+    "assembled": "3f9338b0ec7551654cebab206da49768855a5a402175e675d951721478701848"
+  },
+  "openai-agents-0.24.0/tool-no-content-protobuf (no capture)": {
+    "staged": "131f17a156c13245e5ddbcd89bcb8e16c0217b7816e22cd7828b785cfe8fd332",
+    "assembled": "522b94b13415370e9cd41a5afcc08269b4b87ca19bf4694fa16ff6ab16c7aee7"
+  },
+  "openai-agents-0.24.0/tool-protobuf (capture)": {
+    "staged": "87a288532d588c3785b3e96509460f841f821aaeae2083b55ed8d5b1d4b2e408",
+    "assembled": "71f70f8224e1c684bfd732827971c5a7e910562e3c8f8550a27a3a792d69a6fa"
+  },
+  "openai-agents-0.24.0/tool-protobuf (no capture)": {
+    "staged": "d56aec87b309ce4d8b6fbdf7b340476545e0d254e0256c8a5c366301d84769e1",
+    "assembled": "c1bb91d3c170651f1a3b48ef8dcf9d44c9986fcc41e5560df0fcda237f5d515b"
+  },
+  "pydantic-ai-2.64.0/cache-no-content-protobuf (capture)": {
+    "staged": "6d201ae759bc40723ac56dd4038f48e4eaa783df604383ed9ee94c303ae9fe79",
+    "assembled": "e052f2b1b612dbf46c27a80606160c8a0c3243e4fd87109c7f0111dccee9164a"
+  },
+  "pydantic-ai-2.64.0/cache-no-content-protobuf (no capture)": {
+    "staged": "5625d3f96703c1db7146294cbc83f362a5216aa7a7a8f9d1909e7cc652a9d790",
+    "assembled": "615f5fbd23bfadbef62bd1d8546e47bd236793d1d9425813cadba15487c9c75b"
+  },
+  "pydantic-ai-2.64.0/model-error-json (capture)": {
+    "staged": "b2e4b81e07b2149b1b4cb54b0c27d98617ef3b44d7942ae5f25f7de4ad11d5a6",
+    "assembled": "4fdfc53674081bf704141e5ba7d4e0d9c45f96a7a0d0830207be8cd62f1bb34e"
+  },
+  "pydantic-ai-2.64.0/model-error-json (no capture)": {
+    "staged": "7fa656b9d922875ac5a87fd162dccbcc40881dcdb09abf2b243f132a1f12c203",
+    "assembled": "cfd4cee117f7d7af1d6120a7168bf2b5c5a4d02278ab5d5ec6ba2427ff0c5005"
+  },
+  "pydantic-ai-2.64.0/model-error-protobuf (capture)": {
+    "staged": "056018efcbea43e8453a6e81f6f87705ff2deff229c61d74937bc664857f2bb3",
+    "assembled": "c2608a580a3bf56ddf31ecf67d74ec28fd05a1f02ec2cac38e5e6e018580841a"
+  },
+  "pydantic-ai-2.64.0/model-error-protobuf (no capture)": {
+    "staged": "cb35d20fb1aa31eb4b15d1df321393f5119aed7e2d68d7b96ab96bfe735146e0",
+    "assembled": "e5742c856076a6a5757eb725ecc5292ec4bd0c05b14d6c3006e487cfdbc0ec3c"
+  },
+  "pydantic-ai-2.64.0/subagent-protobuf (capture)": {
+    "staged": "64ab4cb428bc7bc4b93388e2dbd687517889758f6b7e91fc55957879433362c6",
+    "assembled": "e52ef57160a1ed0a528279ef7a45ece216c2ca69b90fe7f1a307aa01acd02177"
+  },
+  "pydantic-ai-2.64.0/subagent-protobuf (no capture)": {
+    "staged": "0ed4019bfc2a9b18c41e9f98fed5d6837f311eab0e0e3ff580be7234aac9c21c",
+    "assembled": "8e53845ea2dde32b697542f0760518c5a206b6b29cbcb057be7d52d1b7885f20"
+  },
+  "pydantic-ai-2.64.0/tool-error-protobuf (capture)": {
+    "staged": "1125a5d0958e2c4d7b7f39a7a2d4baf89af7f8984962587e26a5bc0038641d6c",
+    "assembled": "00650a0e310e6a412d9090f04b227eb05dcbaa34ffa4dd1032c4d105f8e3ca3b"
+  },
+  "pydantic-ai-2.64.0/tool-error-protobuf (no capture)": {
+    "staged": "700165d6e6c2198aead609b923104dac6898511a1b13a637829087c791846265",
+    "assembled": "e89ff078954d757416bc4d2b9f52812248040ba1c1875ab64a057e2738909fe9"
+  },
+  "pydantic-ai-2.64.0/tool-json (capture)": {
+    "staged": "dcc8fb616e4406073f0418a2c5e5452bddaa182b455bf285982e6c18e004a5a2",
+    "assembled": "2b7a346218a96f92c4dd745491786d6fec8d6e1559095e1a707513558d2bb799"
+  },
+  "pydantic-ai-2.64.0/tool-json (no capture)": {
+    "staged": "29cb37c11445c0f5697dfb3ac4ccbaacfe0853a0e7676f21080b498975f51081",
+    "assembled": "6eb8853dca6a81e2a643764ed06d326ca5e2e1fc87095bca6370342918715840"
+  },
+  "pydantic-ai-2.64.0/tool-no-content-protobuf (capture)": {
+    "staged": "76c25142e0469ca9ca8edb22108b26278ff7a76c44eb5fabf8c2a2cee15b161a",
+    "assembled": "f1b3ea1354fafb5238f344461019416fa4dcfdc556d3b9aae17c4dd17e16ffbf"
+  },
+  "pydantic-ai-2.64.0/tool-no-content-protobuf (no capture)": {
+    "staged": "58e1aaf6852c415d72eb97aa90d412d2397109fb2d440800ae98a2c743a1466e",
+    "assembled": "3585dbdd8721873031acdaa7b725346ee162ab35d7f09f7fb593c36799eae8f6"
+  },
+  "pydantic-ai-2.64.0/tool-protobuf (capture)": {
+    "staged": "21376af8665dbb8e1bed89c927189a1008de33d29d070de523209ced7516caf9",
+    "assembled": "188d2048f7dd94dc9a503b1f0e69810c30fbe2e8e4fd9cd84e5fc5781fa322d9"
+  },
+  "pydantic-ai-2.64.0/tool-protobuf (no capture)": {
+    "staged": "816b9365f49c916e946cbf548c83542c016069d46e11cd9bd0957de46cec4a86",
+    "assembled": "8d75c0947685b81fe84d8bff068e6036f6148a0f506192d076452364d210a205"
+  },
+  "strands-agents-1.63.0/cache-protobuf (capture)": {
+    "staged": "7869e31410dfb0827145ef4c466f035974858f8838eacbcbb110566930dcc798",
+    "assembled": "9d4cd48c057e9cf974f6884d187b8adfc58223c6e018145a4fcb54c818bc36bb"
+  },
+  "strands-agents-1.63.0/cache-protobuf (no capture)": {
+    "staged": "ff2489d34e9d2682d5408dbb0b546b3c545c031895f0374b39248628989f5f8c",
+    "assembled": "525d6b12046d683d4294ca89d04600369ec259db3248e611289ee1d269613bdd"
+  },
+  "strands-agents-1.63.0/model-error-json (capture)": {
+    "staged": "598bfa2890d79f0c2563bb20f2c212c73c8ed9b342fe3d6dbc69e7b2ad631203",
+    "assembled": "c77510d485be1d6dd346c6b8c53d3218c812bf2b3acfaa3962d9030ba2004e3c"
+  },
+  "strands-agents-1.63.0/model-error-json (no capture)": {
+    "staged": "1b6642a6d52617e6320368944b7470c37ceb3efbd6a1f71c87d36bb65e52e7a2",
+    "assembled": "8459929ac3fbfdafba4239d18801da91f44e1102cb821e83b4143bc45d00222c"
+  },
+  "strands-agents-1.63.0/model-error-protobuf (capture)": {
+    "staged": "19c8333f7e504eb912bdc7c9c28ffe38d38215da301e337cb4ab1f4e557ffafd",
+    "assembled": "1af316858dfd82aa79f2667711be071321f7dead3f3c68efd3a62668165ccae8"
+  },
+  "strands-agents-1.63.0/model-error-protobuf (no capture)": {
+    "staged": "efdf6d7fe39605375dbb06186f72c4dfabdc762ba2a9a4f62b88dfb69325d982",
+    "assembled": "7fc7dbf7196a4a9f91136dd7330cad03d74b9abfb74409a63cc7e220161bce2a"
+  },
+  "strands-agents-1.63.0/subagent-protobuf (capture)": {
+    "staged": "a68e3d8656f57057da2b5713e0e9b91f82ccae77a3e5c78e59d1f62f6cd878d6",
+    "assembled": "fbc53f6f3bef196cc2084c87e55cc42d3d4e1ac204a0fedf555f1d1662c2ee7f"
+  },
+  "strands-agents-1.63.0/subagent-protobuf (no capture)": {
+    "staged": "418d472c8484d6baa5243b4afdba30dfd673e23e2b6f75684aac41e2a57bed45",
+    "assembled": "063f20ae944c57fddc6f90e56a88686cb16a86d477897220a8af9782dd50d343"
+  },
+  "strands-agents-1.63.0/tool-error-protobuf (capture)": {
+    "staged": "e51602f475544b9fede2af357cac02f45627ea2253f3738c2c576a125475f2bf",
+    "assembled": "5c4baaf98f9b1b2189d1c24a1f563ba1d6489789bba0aa369bf1eaa9f12cbf07"
+  },
+  "strands-agents-1.63.0/tool-error-protobuf (no capture)": {
+    "staged": "1101061fec07ac5504711a9a7572c45a36647d68a000155d49a3be358d962e43",
+    "assembled": "4b402453c8297b866ee3dd77738be36e71ff3333cf6b6b94d02c417aee2fcf46"
+  },
+  "strands-agents-1.63.0/tool-latest-json (capture)": {
+    "staged": "430d4a740ee5887531b72e762c15a0037d15bc4ce67fa3907939c49b1e7b4673",
+    "assembled": "e48c50d34a2d71ab192d042a5d6093ccc2d313b53da899417075fdad511c4d72"
+  },
+  "strands-agents-1.63.0/tool-latest-json (no capture)": {
+    "staged": "fd2e1005d08b5ef0d248dff75b61f2d7cd3e0ea396b2ed162f2b9a4f2a5e570c",
+    "assembled": "4f7ae3f9543874ba6e1b347d9cab6fed3d2811096d6ce0fb41a059ba704e9c51"
+  },
+  "strands-agents-1.63.0/tool-protobuf (capture)": {
+    "staged": "44e584da5b4d506fe054b5538e2094b3a5193262663e0d6a69e393e1735f9623",
+    "assembled": "0077d78e1019f43267514237ccbadd4b4175fdd759e1f92c1591c74519c81ad3"
+  },
+  "strands-agents-1.63.0/tool-protobuf (no capture)": {
+    "staged": "63b43f1a76092774b3b841f3cbd4edddab7c8234faa69115b633ecd4dd325bf5",
+    "assembled": "23159571934227725ce6fd8edb6dbe467762440b829a5caec9ae4775cfa207df"
+  },
+  "strands-agents-1.63.0/tool-redacted-protobuf (capture)": {
+    "staged": "8e37c460e8bf7b7d63672c97d9a00bce5628f980081c8b0222d2d4162a6bd21f",
+    "assembled": "0d5a9b73a58b6f2eed8c22e6e1cc61f850f816115a237101670921e679b4dca0"
+  },
+  "strands-agents-1.63.0/tool-redacted-protobuf (no capture)": {
+    "staged": "1e10a649d1a79d657473ba1bea8c1a227af94f190de0ba4aa81913f63032a9b9",
+    "assembled": "7a7c1f528782b7363f92c97435bc77578efb55693a436b64b51a13272e95e5c4"
+  }
+}

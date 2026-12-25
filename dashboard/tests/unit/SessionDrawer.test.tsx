@@ -1558,6 +1558,110 @@ describe("SessionDrawer — each tab keeps its own scroll position, and Back ret
   });
 });
 
+describe("SessionDrawer — what is open belongs to its run", () => {
+  /** The drawer of ``id``: the previous run's may still be animating out
+   *  beside it. */
+  const drawerOf = (id: string) =>
+    within(document.querySelector<HTMLElement>(`[data-testid="session-drawer"][data-session-id="${id}"]`)!);
+
+  beforeEach(() => {
+    mockEventsOverride = eventsWithContent;
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it("a call open in the Prompts tab is closed when the drawer switches runs, and the tab stays", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    fireEvent.click(screen.getByTestId("prompts-row-e3"));
+    expect(screen.getByText("← Back to event list")).toBeInTheDocument();
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(drawerOf("s2").queryByText("← Back to event list")).toBeNull();
+    // Its own list, on the tab the user was on; focus is not taken.
+    expect(drawerOf("s2").getByTestId("prompts-row-e3")).not.toHaveFocus();
+
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    expect(drawerOf("s1").queryByText("← Back to event list")).toBeNull();
+  });
+
+  it("the row the Prompts list highlights is not highlighted in another run's list", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("event-row")[0]!);
+    fireEvent.click(screen.getByText("View Prompts →"));
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(drawerOf("s2").getByTestId("prompts-row-e3")).not.toHaveAttribute("data-focused");
+  });
+
+  it("an event opened with Open full detail is closed when the drawer switches runs", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("event-row")[0]!);
+    fireEvent.click(screen.getByTestId("open-full-detail"));
+    expect(screen.getByTestId("back-to-session")).toBeInTheDocument();
+
+    rerender(<SessionDrawer sessionId="s2" onClose={() => {}} />);
+    expect(drawerOf("s2").queryByTestId("back-to-session")).toBeNull();
+    expect(drawerOf("s2").getByTestId("session-event-feed")).toBeInTheDocument();
+  });
+
+  it("Back from one run's event does not hide the event another run is opened on", () => {
+    const { rerender } = render(
+      <SessionDrawer sessionId="s1" onClose={() => {}} directEventDetail={baseEvents[1]} />,
+    );
+    fireEvent.click(screen.getByTestId("back-to-session"));
+    expect(screen.queryByTestId("back-to-session")).toBeNull();
+
+    rerender(
+      <SessionDrawer sessionId="s2" onClose={() => {}} directEventDetail={{ ...baseEvents[1]!, id: "e9", session_id: "s2" }} />,
+    );
+    expect(drawerOf("s2").getByTestId("back-to-session")).toBeInTheDocument();
+  });
+
+  it("a live update of the same run leaves the open call open", () => {
+    const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} version={0} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    fireEvent.click(screen.getByTestId("prompts-row-e3"));
+    rerender(<SessionDrawer sessionId="s1" onClose={() => {}} version={1} />);
+    expect(screen.getByText("← Back to event list")).toBeInTheDocument();
+  });
+});
+
+describe("SessionDrawer — opening a call keeps keyboard focus in the drawer", () => {
+  beforeEach(() => {
+    mockEventsOverride = eventsWithContent;
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it("a call opened from the Prompts list takes focus to its Back button", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    const row = screen.getByTestId("prompts-row-e3");
+    row.focus();
+    fireEvent.click(row);
+    expect(screen.getByRole("button", { name: "← Back to event list" })).toHaveFocus();
+  });
+
+  it("a call opened with the Timeline's View Prompts → does too", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("event-row")[0]!);
+    const open = screen.getByText("View Prompts →");
+    open.focus();
+    fireEvent.click(open);
+    expect(screen.getByRole("button", { name: "← Back to event list" })).toHaveFocus();
+  });
+
+  it("returning to the Prompts tab with a call open leaves focus on the tab", () => {
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByText("Prompts"));
+    fireEvent.click(screen.getByTestId("prompts-row-e3"));
+    fireEvent.click(screen.getByText("Timeline"));
+    const tab = screen.getByTestId("drawer-tab-prompts");
+    tab.focus();
+    fireEvent.click(tab);
+    expect(screen.getByRole("button", { name: "← Back to event list" })).toBeInTheDocument();
+    expect(tab).toHaveFocus();
+  });
+});
+
 describe("SessionDrawer pagination", () => {
   beforeEach(() => {
     mockSessionOverride = {};

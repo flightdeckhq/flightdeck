@@ -128,7 +128,16 @@ describe("gateDecision", () => {
     assert.equal(await gateDecision({ cfg, hookName: "PreToolUse", sessionIds: ["s1"], stopOnly: true }), null);
     const first = await gateDecision({ cfg, hookName: "PreToolUse", sessionIds: ["s1"] });
     assert.match(first.systemMessage, /warning threshold/);
+    assert.equal("decision" in first, false);
     assert.equal(await gateDecision({ cfg, hookName: "PreToolUse", sessionIds: ["s1"] }), null);
+  });
+
+  it("answers a prompt with a decision only for a stopped session, since Claude Code blocks on one", async () => {
+    recentPoll();
+    assert.equal(await gateDecision({ cfg, hookName: "UserPromptSubmit", sessionIds: ["s1"] }), null);
+    recordDirective(true, "s1", { id: "g", action: "degrade", degrade_to: "claude-haiku-5-5" });
+    const notice = await gateDecision({ cfg, hookName: "UserPromptSubmit", sessionIds: ["s1"] });
+    assert.deepEqual(Object.keys(notice), ["systemMessage"]);
   });
 
   it("polls the heartbeat for a pending stop when the session has been quiet, and allows when the server is down", async () => {

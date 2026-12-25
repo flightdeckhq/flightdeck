@@ -419,6 +419,15 @@ jobs:
         working-directory: api
         run: golangci-lint run ./... --timeout=5m
 
+      # The scale check (build tag scale, make test-scale) is run by hand,
+      # not here; vetting it with its tag keeps it and the storage
+      # module's scale-only hooks compiling as the stores change.
+      - name: Vet the scale check (storage, api, build tag scale)
+        run: |
+          for m in storage api; do
+            (cd "$m" && go vet -tags scale ./...)
+          done
+
       - name: Install govulncheck
         # A module version is immutable once the Go checksum database
         # has recorded it, so a version pin is as fixed as a commit SHA.
@@ -1717,13 +1726,13 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/connect, race detector
+      - name: internal/connect and internal/jsonfile, race detector
         shell: pwsh
         env:
           CGO_ENABLED: "1"
         run: |
           gcc --version | Select-Object -First 1
-          go test -race -count=1 ./internal/connect/...
+          go test -race -count=1 ./internal/connect/... ./internal/jsonfile/...
 
       - name: The connect command through the binary
         shell: pwsh
@@ -1781,8 +1790,8 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/service, internal/cli and internal/datadir on macOS
-        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/...
+      - name: internal/service, internal/cli, internal/datadir and internal/jsonfile on macOS
+        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/...
 
       - name: Build bin/flightdeck
         run: CGO_ENABLED=0 go build -trimpath -o bin/flightdeck ./cmd/flightdeck

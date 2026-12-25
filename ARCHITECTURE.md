@@ -646,7 +646,7 @@ flightdeck/
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
 │   ├── fixtures/               # mcp_identity_vectors.json: cross-language MCP identity vectors (sensor, plugin, api);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
-│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
 │   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
@@ -15965,7 +15965,8 @@ recording without these fields; it is older than they are.
 `tests/otlp/fixture_checks.py` walks both trees, in the recorder before
 it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
 the committed files. It refuses an unlisted file, an incomplete
-manifest, a home path, an email address, a provider's request id and
+manifest, a home path, an email address, a provider's request id, a Google
+Cloud project's number, a command line the manifest does not state and
 anything shaped like a credential. The recorder also refuses the host
 name and the user name of its own machine, and the value of any
 credential in its environment.
@@ -15997,6 +15998,18 @@ record, span and metric names, and per name the attribute keys that were
 added, removed or changed in type. It prints keys and never a value.
 Recordings of older versions stay in the tree, since clients in the field
 still send what they show.
+
+`tests/otlp/record_gemini_cli.py` records Gemini CLI, headless and in a
+terminal, with the folder it works in trusted by its own
+`trustedFolders.json`, as a user's is. It needs more cleaning than the
+others, because Gemini CLI puts the user, the installation and its whole
+command line into every request. The user, the installation and Google's
+ids of its answers become placeholders, a base64 run (a thought's
+signature, which only Google can read) is replaced, and its own system
+prompt and list of tools, which it sends with every call whether prompts are
+logged or not, are cut to their beginning. The command line is kept, because
+a prompt given with `-p` is in it even when prompts are not logged; the
+fixture checks accept there only the words of a command the manifest states.
 
 `tests/agents/record_opencode.py` records OpenCode, whose adapter is code
 that runs inside it. A recorder plugin
@@ -16052,8 +16065,8 @@ runs on Linux and macOS.
   the end.
 
 `tests/agents/stub_model.py` answers as a model provider does, from a
-script of replies (OpenAI's Responses and Chat Completions APIs), so an
-agent can run a whole turn without a key. A reply can be held in the
+script of replies (OpenAI's Responses and Chat Completions APIs, and the
+Gemini API), so an agent can run a whole turn without a key. A reply can be held in the
 middle, and requests that offer the model no tool, such as the one for a
 session's title, are answered outside the script.
 

@@ -4789,7 +4789,9 @@ carries a display label and the defaults below:
   on to withhold it. For these types the worker replaces `error.message`
   with `<redacted>` on a session whose stored capture posture is off,
   whatever the event says. The sensor and the Agent SDK interceptor run
-  inside the agent's own process and apply capture before sending.
+  inside the agent's own process and apply capture before sending. The
+  tool input of a permission or skill-command signal is dropped on such a
+  session for every client type (see `session_signal`).
 
 An unknown `client_type` never reaches storage (ingestion rejects it).
 A session row with a NULL `client_type` (a parent stub written before
@@ -5131,9 +5133,12 @@ Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
 write-once onto `sessions.capture_prompts` (the first authoritative
 `session_start` pins it and no later event can flip an established
-session's posture). Every content sink — the `event_content` table and
-the inline MCP `content` projection into `events.payload` — is gated on
-that stored session value, not on the per-event `has_content` flag.
+session's posture). Every content sink — the `event_content` table,
+the inline MCP `content` projection into `events.payload` and the tool
+input in a permission or skill-command signal's `signal_data` (see
+`session_signal`) — is
+gated on that stored session value, not on the per-event `has_content`
+flag.
 Content whose session posture is off, or still not known on the last
 delivery the retry budget allows (an event carrying content waits for
 its session's posture first; see Worker > NATS consumer), is dropped
@@ -5821,6 +5826,7 @@ right after the duplicate check and before anything else reads the event:
 | `content`, `has_content` | nothing, `false` |
 | `incoming_message`, `outgoing_message` | nothing |
 | `arguments`, `rendered`, and `result` on every event but a `directive_result` | nothing |
+| `signal_data` of a signal that can hold a tool's input (see `session_signal`) | the keys the capture gate keeps |
 | `error.message` of a `tool_call` or `mcp_tool_call` | `<redacted>` |
 | `error.message` of a `session_end` | nothing |
 | `error.error_message` of an `llm_error` | the summary in front of the first `: ` |
@@ -6732,7 +6738,7 @@ after two:
 - an event carrying content whose row is missing or has no capture
   posture, before the worker falls back to lazy creation. With
   `FLIGHTDECK_OTLP_CONTENT=off` an event carrying a sub-agent message, an
-  MCP call's input or output, or error text waits the same way, since the
+  MCP call's input or output, a signal's tool input, or error text waits the same way, since the
   row also says whether the session came over OTLP (OTLP ingest >
   Content);
 - a token-bearing event (a `post_call`, `embeddings`, or an `llm_error`
@@ -7036,7 +7042,8 @@ event's agent and counted toward its `total_sessions`.
 The event's normal side effects then proceed, and the event row is
 inserted, unless the event carries a client-supplied id that is already
 stored: such a copy is dropped before any handler runs (see
-`originating_event_id` chain).
+`originating_event_id` chain). The insert records in `holds_content`
+whether the row holds captured content (see Database, `events`).
 
 SIGKILL bypasses all handlers. Affected sessions transition to stale
 after 2 minutes and lost after 30 minutes via the background reconciler;
@@ -7141,7 +7148,8 @@ event's assumption. Three scenarios, three code paths:
 post_call event:
 
 - Look up the active policy in scope precedence: session → flavor → org →
-  no-limit.
+  no-limit. The most specific policy that exists wins (see the cache
+  below).
 - Compare cumulative `tokens_used` against `warn_at_pct`,
   `degrade_at_pct`, `block_at_pct`.
 - When a threshold is crossed, write a directive row to `directives`
@@ -7151,6 +7159,22 @@ post_call event:
 - Platform engineers cannot POST `degrade` / `warn` / `policy_update`
   directly; only `shutdown`, `shutdown_flavor`, and `custom` are
   user-creatable.
+
+The evaluator reads each scope through an in-memory cache, so a run's
+calls do not each query `token_policies`. The cache holds one entry per
+scope and scope value, and an entry records either the policy or that
+the scope has none. A lookup walks session, flavor, org and stops at the
+first scope with a policy; a scope with no fresh entry is read from the
+database before a wider one is considered, so a cached org policy never
+stands in for a flavor or session policy the worker has not read yet. A
+policy is kept for five minutes (`policyCacheTTL`): an edited or deleted
+policy stays in force that long at most. "None" is kept for 30 seconds
+(`absentPolicyTTL`): a policy created for a running agent applies to its
+next call after that at the latest. A failed read caches nothing and
+ends the evaluation of that call, logged: applying a wider scope's
+policy instead could stop a run its own policy allows. A session's entry
+goes when the session closes, and expired entries are swept as new ones
+are added, so the cache stays bounded.
 
 Bias: dedup on `(action, scope_value)` before writing so a single
 threshold crossing in a flavor with N sessions does not write N
@@ -7257,9 +7281,9 @@ engines, not of the worker: JSON key order (Postgres
 documents compare as decoded values) and timestamp precision (Postgres
 keeps microseconds, SQLite milliseconds, so timestamps compare at the
 millisecond). The Postgres connections
-carry `lock_timeout` as a URL runtime parameter (`writer.DatabaseURL`,
-8 s, under the lane's 10 s processing deadline); SQLite has no row
-locks. The worker applies the embedded migrations of its backend at
+run with `lock_timeout` at 8 s, under the lane's 10 s processing
+deadline (`writer.DatabaseURL` puts it in the URL; Storage > Postgres
+connection settings); SQLite has no row locks. The worker applies the embedded migrations of its backend at
 start (`storage.Migrate`), and `FLIGHTDECK_MIGRATE_ONLY=true` exits
 after them.
 
@@ -7391,6 +7415,33 @@ aggregate; `ARRAY(SELECT DISTINCT …)` becomes a JSON array
 becomes the buckets computed in Go; `array_agg` / `unnest` /
 `jsonb_set` / `split_part` / `jsonb_each` get a SQLite query of their
 own (`json_group_array`, `json_each`, `json_set`, string functions).
+
+### Postgres connection settings
+
+The query API runs with `jit=off` and the workers with `lock_timeout`.
+Each service adds its setting to the database URL with
+`storage.WithPostgresSetting`, which leaves the rest of the URL byte for
+byte as the operator wrote it and adds nothing when the URL already sets
+it, as a parameter (`lock_timeout=100`) or inside `options`
+(`options=-c%20lock_timeout%3D100`). The URL is never rebuilt with a URL
+library's query encoder: pgx decodes a URL as libpq does, where `+` is a
+plus sign and a space is only `%20`, so `-c%20work_mem%3D64MB`
+re-encoded as `-c+work_mem%3D64MB` ends every connection with
+`unrecognized configuration parameter "+work_mem"`.
+
+Every Postgres connection the `storage` module opens (the pools, the
+bus's `LISTEN` connections, the migrator and its lock) goes through
+`postgresConfig`, which takes `jit` and `lock_timeout` out of the
+startup packet and sets them with `set_config` as soon as the connection
+is up. PgBouncer refuses a connection whose startup packet names a
+parameter it does not track (`unsupported startup parameter: jit`), so
+sent at startup they would keep Flightdeck from connecting through one
+with its default settings. A setting that Postgres refuses fails the
+connection. The other parameters of the URL, `options` included, are the
+operator's and stay in the startup packet. The URL is parsed again for
+each connection, so a password or certificate rotated in a file it or
+the environment names (`passfile`, `PGPASSFILE`, `sslrootcert`) is used
+by the next connection without a restart.
 
 ### SQLite semantics
 
@@ -7626,7 +7677,8 @@ drops a session's advisory locks with its connection, the kernel drops
 a file lock with its process.
 
 The Postgres lock is a session's, so the URL the binary migrates with
-must reach the server directly or through a pooler in session mode: a
+must reach the server directly or through a pooler in session mode, which
+the bus's `LISTEN` connections need too: a
 transaction pooler (PgBouncer with `pool_mode = transaction`) hands the
 session's statements to different server connections, so the lock is
 not held by the session that asked for it and the instances are not
@@ -7921,7 +7973,7 @@ worker creates the session row. Rows older than 50 hours are deleted by
 `Attach`, the age past which no copy of the start passes ingestion's
 clock-skew check.
 
-### `events` (metadata only — no prompt content inline)
+### `events` (metadata; prompt content is in `event_content`)
 
 ```sql
 CREATE TABLE events (
@@ -7949,6 +8001,7 @@ CREATE TABLE events (
     cost_source           TEXT,                        -- provider / agent; set exactly when cost_reported is
     model_requested       TEXT,                        -- verbatim request model id
     model_served          TEXT,                        -- verbatim response model id
+    holds_content         BOOLEAN,                     -- captured content anywhere in the row; NULL: nobody has looked
     PRIMARY KEY (id, occurred_at)
 );
 
@@ -7959,7 +8012,29 @@ CREATE INDEX events_type_idx    ON events (event_type, occurred_at);
 -- facet filters and counts: one on `model`, one per payload-JSONB
 -- facet key, each `WHERE (<expr>) IS NOT NULL` so the index stays
 -- small (only the minority of events carrying the field is indexed).
+CREATE INDEX events_held_content_idx ON events (occurred_at, has_content)
+    WHERE holds_content IS NOT FALSE;
 ```
+
+`holds_content` says whether the event still has captured content
+anywhere, in `event_content` or inline in `payload` (see Content
+Capture > Content kept inline). It is wider than `has_content`, which
+only says that `GET /v1/events/:id/content` has something to serve, and
+it is internal: no API returns it.
+
+| Value | Meaning | Written by |
+|---|---|---|
+| NULL | nobody has looked | nothing: the rows from before the column, and any writer that leaves it out |
+| true | content was stored with the event | the worker, when it inserts the event |
+| false | the row holds none | the worker, when it inserts the event, the reconciler's synthetic `session_end` included |
+
+NULL is the safe default: a row nobody looked at counts as one that may
+hold content. The partial index holds exactly the rows that may, oldest
+first, so finding old events with content does not read the others. A
+query uses it only when its condition is written as the index has it,
+`holds_content IS NOT FALSE`, capitals included: SQLite compares the
+word `FALSE` with its letter case, and `is not false` silently reads
+another index.
 
 The token columns other than the cache pair are nullable so that "not
 reported" stays distinct from zero. On an `llm_error` row they hold the
@@ -7982,6 +8057,23 @@ call links), error taxonomy fields on `llm_error`, `directive_name` /
 `fingerprint` / `parameters` on `directive`, `tool_use_id` /
 `duration_ms` / `error` (and `mcp_server` on MCP calls) on the Claude
 Code plugin's tool events, `end_reason` on a plugin `session_end`, etc.
+
+### `retention_state` (when removing old data may start)
+
+```sql
+CREATE TABLE retention_state (
+    singleton         BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    removal_starts_at TIMESTAMPTZ NOT NULL
+);
+```
+
+One row, written by the migration that creates the table: the time
+before which no stored data may be removed for its age. It is seven days
+after the migration on a database that already holds an event, so that
+whoever runs it has time to learn of the removal and to turn it off, and
+the time of the migration on an empty one. The date is in the database
+so that it survives restarts and is the same for every pod. Nothing
+changes it afterwards.
 
 ### `event_content` (prompt storage — separate table, fetched on demand)
 
@@ -8007,8 +8099,17 @@ CREATE INDEX event_content_session_idx ON event_content (session_id);
 ```
 
 `event_content` is fetched on demand via `GET /v1/events/:id/content`,
-which returns 404 when capture was off for that session. The events table
-never carries content inline.
+which returns 404 when capture was off for that session. A few small
+pieces of captured content are kept inline in `events.payload` instead
+(see Content Capture > Content kept inline).
+
+`event_content` is written in the transaction that inserts its event. A
+copy of an event that is already stored (a redelivery that raced the
+first copy; every later copy is dropped before it is written, see
+`originating_event_id` chain) writes content only when the stored event
+still has `has_content = true`. Otherwise the copy's content is left
+out: it would sit beside an event that says it has none, where nothing
+would serve it or remove it.
 
 **Per-column semantics by event family:**
 
@@ -8041,7 +8142,8 @@ column-name overload semantics. `mcp_resource_read` body
 overflow uses the `response` column path because resource
 bodies are blobs, not request/response shapes.
 
-`event_content` is where captured content is stored. The one other
+`event_content` is where captured content is stored, beside the inline
+pieces in `events.payload`. The one other
 table that holds content is `otlp_span_content`, and only transiently:
 captured GenAI content waits there while its trace is assembled (see
 OTLP GenAI staging, below).
@@ -8389,6 +8491,8 @@ schema this history reaches at 000036.
 | 000036 | `otlp_spans.assembled_in`: the assembly that marked a record, with a check that it is set exactly when `assembled` is (records marked before it get their trace's `assembly_count`); the down file drops the column |
 | 000037 | `session_start_receipts` and its `received_at` index: one row per attached `session_start` event id, so a resent copy is not attached again; the down file drops the table |
 | 000038 | `event_content.system_blocks` JSONB: a system prompt given as a list of content blocks, stored as the list, with a check (added `NOT VALID`, as every existing row holds NULL there) that it is a list and that a row sets at most one of it and `system_prompt`; the down file drops the check and the column, so a row that stored a list loses its system prompt (the row itself stays) |
+| 000039 | `events.holds_content` nullable BOOLEAN, and `retention_state` with its one row: seven days ahead on a database that holds an event, now on an empty one; the down file drops both |
+| 000040 | `events_held_content_idx`: partial index on `events (occurred_at, has_content) WHERE holds_content IS NOT FALSE`, the events that may hold captured content, oldest first |
 
 ---
 
@@ -9326,6 +9430,17 @@ the facets take 3.1-3.2 s on SQLite and 1.1-1.2 s on Postgres, over
 7 days 0.7-0.8 s and 0.8-0.9 s (the scale check, see Analytics
 endpoint).
 
+### Swagger specifications
+
+The specs name no host: the query API's (Swagger 2.0) has the base path
+`/api` and the ingestion API's (OpenAPI 3.1) the server `/ingest`, so
+"Try it out" in the Swagger UI calls the origin that served the page,
+under the path every deployment publishes the service at. Both declare
+the bearer token as the `BearerAuth` scheme, applied to every operation,
+so the UI's Authorize button sends it: as `Bearer <token>` typed in full
+for the query API, whose format has no bearer scheme, and as the token
+alone for ingestion.
+
 ### Server timeouts
 
 `withRESTTimeout` middleware wraps every REST handler in
@@ -9336,6 +9451,16 @@ this wrapper — the WebSocket pump runs for the lifetime of a client
 connection and applies its own per-message write deadline. The HTTP
 server's `WriteTimeout` is intentionally not set so the long-lived
 WebSocket stream is not killed by a global write deadline.
+
+A read deadline of 15 seconds bounds reading a request, so a client that
+stalls in the middle of a body does not hold its connection: the
+service's own listener sets it as `ReadTimeout`, and in the `flightdeck`
+binary the router sets it per request, only on a request that has a body
+(`internal/router` `withDeadlines`). It never shortens the 30 seconds a
+handler has. `net/http` keeps a read pending on the connection while a
+handler runs and cancels the request when that read fails, so a deadline
+left on a request with nothing to read would answer a slow query with a
+503 and no body when it passed.
 
 ### Context facets
 
@@ -12598,7 +12723,10 @@ plugin emits it from its hooks.
   dashboard labels the signals it knows and shows any other by name.
 - `signal_data` (optional): an object of at most 32 keys whose values
   are strings of at most 256 bytes, numbers, booleans or null. It
-  carries metadata only, never content.
+  carries metadata, with one exception: the tool input of
+  `permission_requested`, `permission_denied` and
+  `skill_command_requested`, which is content and is stored only for a
+  run whose capture is on (below).
 - A signal's text (a compaction summary, the instructions given to
   `/compact`) is content: it is sent only while `capturePrompts` is on,
   as `has_content=true` with `content.provider = "flightdeck-signal"`
@@ -12654,10 +12782,17 @@ The sanitised input fields are the whitelist `tool_call` events use
 Capture), with line breaks and tabs turned into spaces and each cut
 to 256 bytes, sent only while `captureToolInputs` is on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
-content. The directory paths and the settings-file path are metadata,
-like the session's `working_dir`, and are cut to 256 bytes rather than
-dropped. The expansion hook's `prompt` is not repeated in the signal:
-the turn's own events carry it (its `pre_call`, and the user message in
+content. When the run's capture is off the worker drops them, as it
+drops a `tool_call`'s input: of these three signals' `signal_data` it
+keeps `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`,
+`command_source` and `invoked_by`, and removes every other key,
+`truncated` included. The gate is the session's stored capture posture,
+whatever client sent the event, and such a signal that carries another
+key waits for its session's posture as any event
+with content does. The directory paths and the settings-file path are
+metadata, like the session's `working_dir`, and are cut to 256 bytes
+rather than dropped. The expansion hook's `prompt` is not repeated in the
+signal: the turn's own events carry it (its `pre_call`, and the user message in
 its `post_call` content).
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
@@ -12859,11 +12994,12 @@ emits the framework label (`pydantic_ai`, `strands`, `openai_agents`,
 
 ## Content Capture
 
-Event payloads carry two classes of captured content, each gated by an
-independent knob. The two-knob split is deliberate: the
-privacy calculus and the safe handling differ per class, and a single
-knob would either strip too much or too little for the developer use case
-the plugin targets.
+Event payloads carry two classes of captured content, each with its own
+knob in the plugin. The knobs are not equals: `capturePrompts` is the
+run's capture setting, and capture off wins. With it off no content of
+either class is stored, whatever `captureToolInputs` says; with it on,
+`captureToolInputs` decides whether tool-call arguments are captured
+too.
 
 ### `captureToolInputs` — tool-call arguments
 
@@ -12885,6 +13021,11 @@ sanitiser is a strict whitelist implemented in
 - Raw file bodies written by `Write` / `Edit` are never forwarded. Those
   tools carry their body as the `content` key, which is not on the
   whitelist.
+
+The knob narrows what a run with capture on records. On a run whose
+capture is off the worker stores no tool input: a `tool_call`'s and an
+`mcp_tool_call`'s content is dropped, and so are the input fields of a
+permission or skill-command signal (see `session_signal`).
 
 Plugin default: ON. The Python sensor has no direct equivalent because it
 captures tool use via the LLM message array when `capture_prompts=true`.
@@ -12972,12 +13113,60 @@ posture.
 
 ### Why two knobs
 
-A developer who wants tool-call visibility but not LLM response bodies
-sets `capturePrompts=false` and keeps `captureToolInputs=true`. That
-configuration matters for tools whose outputs are sensitive (internal
-search indexes, fetched documents) even though their inputs are narrow
-strings. A single knob would either strip tool visibility entirely or
-leak response bodies alongside safe tool args.
+A developer who wants the conversation but not the arguments tools were
+called with (commands, file paths, search strings) sets
+`captureToolInputs=false` and keeps `capturePrompts=true`. The reverse,
+`capturePrompts=false` with `captureToolInputs=true`, stores no tool
+input: a run whose capture is off holds tool names, durations, token
+counts and model names, and no tool inputs or outputs.
+
+### Content kept inline
+
+Captured content is stored in `event_content`, except these small pieces,
+which the clients send as fields of the event and the worker stores in
+`events.payload`:
+
+| Payload field | Event types | What it holds |
+|---|---|---|
+| `content`, `arguments`, `result`, `rendered` | the six `mcp_*` call and list types | a resource's body up to 8 KiB; the arguments and results of rows from before the tool columns of `event_content` |
+| `incoming_message`, `outgoing_message` | any | a sub-agent message's `body` up to 8 KiB, or, for a larger one, `has_content` pointing at `event_content` |
+| `error.message` | `tool_call`, the `mcp_*` types, `session_end` | the text of a failed tool, MCP request, sub-agent or run |
+| `error.data` | the `mcp_*` types | the MCP server's own error data |
+| `error.error_message` | `llm_error` | the provider's text, after a beginning the client wrote |
+| `signal_data`, every key but `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`, `command_source` and `invoked_by` | `session_signal` with `signal` `permission_requested`, `permission_denied` or `skill_command_requested` | the tool's sanitised input |
+
+`RemoveInlineContent` (`workers/internal/writer/inline_content.go`) is
+the one list of them in code: it returns a payload without that content
+and says whether it held any. The worker calls it on each event it
+inserts without an `event_content` row, after the capture gate, to set
+`holds_content`. What it takes out and what it leaves:
+
+- `content`, `arguments`, `result`, `rendered` and `error.data` go; a
+  JSON null in any of these fields is no content.
+- A sub-agent message loses `body` and `has_content` and keeps
+  `captured_at` and `content_bytes`.
+- `error.message` becomes `<removed>`. `<redacted>`, which stands for
+  text that was never stored, is no content and stays.
+- `error.error_message` keeps its beginning and gets `<removed>` for the
+  rest: `BadRequestError: <removed>`. The beginnings are one word of
+  letters, digits, `_` and `.` (an exception class), `StopFailure:
+  <code>`, `Claude Code API error` with or without `(HTTP <n>)`, `model
+  call failed` and `stop_reason=<reason>`; a message that is only that is
+  no content. Any other text is replaced whole.
+- Those signals keep the seven keys the capture gate keeps (see
+  `session_signal`), from the same list. On other signals the same key
+  names are metadata: `config_changed` has the settings file's path in
+  `file_path`.
+- Everything else keeps its bytes. `result` and `error` of a
+  `directive_result` are a custom directive's return value, not captured
+  content, and `mime_type` names a type.
+
+**A new field.** A client field that can hold captured content and is
+stored in `events.payload` is added to `RemoveInlineContent`, and to its
+marker test, in the same change. It needs no migration. Rows stored
+before that change say `holds_content = false` and are not looked at
+again, so the field has to be in the function when the first such event
+is stored.
 
 ### Modality parity principle
 
@@ -14043,11 +14232,15 @@ bus holds 3 `LISTEN` connections. A Postgres server accepts 100
 connections by default and keeps 3 for superusers, so the budget
 leaves 17 for a psql session, a backup or a migration; several
 instances on one database need `max_connections` raised by 80 each,
-or a connection pooler in front. Every
-pool's connections carry the
-workers' `lock_timeout` (8 s) and the query API's `jit=off` as URL
-runtime parameters, the settings each service puts on its pool when
-it runs alone: a statement that waits longer than that for a row lock would
+or a connection pooler in session mode in front (guides/self-hosting.md
+has the PgBouncer settings; in session mode a client connection keeps a
+server connection for as long as it is open, so the pooler's own pool
+needs the 80 as well, and Postgres sees only the connections that are
+open). Every
+pool's connections run with the
+workers' `lock_timeout` (8 s) and the query API's `jit=off`
+(Storage > Postgres connection settings), the settings each service puts
+on its pool when it runs alone: a statement that waits longer than that for a row lock would
 outlast its caller's deadline in any of the three services, and
 Postgres only considers the JIT for the query API's analytics queries.
 The migrations run without the lock timeout.
@@ -14476,7 +14669,8 @@ the replica count. Each pod opens at most 80 Postgres connections
 `max_connections` at 80 for every pod it may run (the HPA's maximum
 when it is on) plus 20 for everything else, and refuses a
 `postgres.maxConnections` set below that; a Postgres outside the chart
-needs the same room, or a pooler, which the chart cannot check. With
+needs the same room, or a pooler in session mode, which the chart cannot
+check. With
 `flightdeck.dashboardTokenSecret` (a Secret's name and key) every pod
 serves one supplied dashboard token: the chart mounts the key
 read-only as a file at `/etc/flightdeck/dashboard-token/token` and

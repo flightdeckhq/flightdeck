@@ -43,11 +43,13 @@ function aliasesOfPluginRoot(env) {
  * the ``reply`` to print for it ("" for nothing) and the ``warning`` to
  * log ("" for none). Null under Claude Code.
  *
- * Every host found so far that loads this plugin format sets a
- * ``<NAME>_PLUGIN_ROOT`` of its own to the plugin's directory, so any such
- * name counts and the next host is covered without a release. An unknown
- * name can also be the user's (``claude --plugin-dir "$MY_PLUGIN_ROOT"``),
- * which would silence a real session, so it alone comes with a warning.
+ * Most hosts that load this plugin format set a second variable to the
+ * plugin's directory: ``<NAME>_PLUGIN_ROOT``, or plain ``PLUGIN_ROOT`` for
+ * Codex. So any such name counts, and the next host that sets one is
+ * covered without a release. VS Code's Local harness sets none and passes
+ * for Claude Code. An unknown name can also be the user's
+ * (``claude --plugin-dir "$MY_PLUGIN_ROOT"``), which would silence a real
+ * session, so it alone comes with a warning.
  */
 export function foreignHost(hookEvent, env = process.env) {
   if (typeof hookEvent?.cursor_version === "string") return CURSOR;

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/genai"
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	coltrace "go.opentelemetry.io/proto/slim/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"

@@ -126,6 +126,31 @@ describe("useWebSocket", () => {
     expect(onReconnect).toHaveBeenCalledTimes(1);
   });
 
+  it("calls onFirstOpen when the first socket opens, once, and never with onReconnect", () => {
+    const onReconnect = vi.fn();
+    const onFirstOpen = vi.fn();
+    renderHook(() => useWebSocket("ws://x/fleet", () => {}, onReconnect, onFirstOpen));
+
+    // An attempt that fails before opening is not an open: the retry's is.
+    act(() => FakeSocket.instances[0]!.close());
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(onFirstOpen).not.toHaveBeenCalled();
+    act(() => FakeSocket.instances[1]!.onopen?.());
+    expect(onFirstOpen).toHaveBeenCalledTimes(1);
+    expect(onReconnect).not.toHaveBeenCalled();
+
+    // The stream drops; the reopen is a reconnect and nothing else.
+    act(() => FakeSocket.instances[1]!.close());
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    act(() => FakeSocket.instances[2]!.onopen?.());
+    expect(onFirstOpen).toHaveBeenCalledTimes(1);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
   it("opens nothing for a null url", () => {
     renderHook(() => useWebSocket(null, () => {}));
     expect(FakeSocket.instances).toHaveLength(0);

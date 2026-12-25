@@ -214,6 +214,14 @@ make -C api test
 make -C dashboard test
 ```
 
+The sensor, plugin and integration suites ignore the `FLIGHTDECK_*` variables
+in your shell (only the integration suite's own `FLIGHTDECK_TEST_*` and the
+plugin's `FLIGHTDECK_LIVE_CLAUDE` count). A run of the sensor or plugin suite
+therefore never reports to the Flightdeck you use. The integration suite does
+write to a Flightdeck: the stack under test, by default the dev stack on
+`localhost:4000`. If that stack is the one you use, the run adds its fixtures and
+test sessions to your data.
+
 `make test-integration` runs against the dev stack on whichever database it was
 started with (CI runs it on Postgres 16, Postgres 18 and SQLite). It seeds the
 canonical fixtures, then runs the suite in two phases. The parallel phase runs under [pytest-xdist](https://pypi.org/project/pytest-xdist/)
@@ -454,7 +462,8 @@ This runs:
 Run `shellcheck` on any script under `scripts/` you touch
 (`uvx --from shellcheck-py shellcheck scripts/<name>.sh` needs no install).
 After a change to the Helm chart run `make -C helm test`, which renders every
-supported shape and every refusal (`scripts/helm-chart-test.sh`); after a
+supported shape and every refusal (`scripts/helm-chart-test.sh`), and after a
+change to its schema check, `scripts/test-helm-schema-check.sh`; after a
 change to the user compose files, `scripts/compose-smoke.sh <image>` against
 an image built with `docker build -t flightdeck:dev .`.
 
@@ -796,21 +805,39 @@ Model prices come from two layers (ARCHITECTURE.md, "Cost estimation"):
   and long-context rates, for the providers' own APIs and for Bedrock,
   Vertex AI, Azure OpenAI and Foundry.
 - **`pricing.yaml`** at the repo root: overrides on top of the
-  catalogue (negotiated prices, retired models the catalogue dropped),
+  catalogue (negotiated prices, models the catalogue does not list),
   deployment-name aliases, and the flat multipliers and server-tool
   fees.
 
 ### Refreshing the catalogue
 
+The refresh is a required step of every release, done before the release
+PR is opened ([RELEASING.md](RELEASING.md), step 0). Run it between
+releases too when a provider ships a model or changes a price: until the
+catalogue lists a model, metered calls on it show no estimated cost and
+no token policy can degrade to it.
+
 ```bash
 make pricing-refresh        # downloads litellm's current file and prunes it
-cd api && go test ./internal/store/ -run 'Catalogue|PricingYaml' -count=1
+(cd api && go test ./internal/store/ -run 'Catalogue|PricingYaml' -count=1)
 ```
+
+The script starts from the catalogue in the tree. A model litellm has
+stopped listing keeps its last rates, marked `"retired": true` with a
+deprecation date, so sessions recorded on it keep their cost and no
+token policy degrades to it; the script prints the models it retired.
+A listed model that no longer has a fast-mode multiplier keeps its last
+one, so stored fast-mode calls keep their cost; the script prints those
+models too. To remove an entry or a multiplier that was never right,
+delete it from the file by hand.
 
 Commit the regenerated `pricing_catalogue.json` in a PR titled
 `pricing: refresh catalogue`. The diff shows every price that moved;
-skim it for surprises (a model priced at zero, a large jump) before
-opening the PR. `scripts/pricing_refresh.py --source <file>` prunes a
+skim it for surprises (a model priced at zero, a large jump, a long
+list of retired models, which can mean a partial download) before
+opening the PR. `TestRepoPricingYaml_NoOverrideIsStale` fails when the
+catalogue has gained a model `pricing.yaml` adds by hand; delete that
+override. `scripts/pricing_refresh.py --source <file>` prunes a
 local copy instead of downloading.
 
 ### Overriding or adding a price

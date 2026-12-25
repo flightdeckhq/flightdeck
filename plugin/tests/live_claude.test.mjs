@@ -12,6 +12,7 @@
 //
 // User settings are not loaded (`--setting-sources project`), so
 // no other plugin runs beside this one.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -121,8 +122,8 @@ describe("the plugin in a real claude -p run", { skip: LIVE ? false : "set FLIGH
     assert.equal(events[0].context.entrypoint, "sdk-cli");
   });
 
-  it("goes on reporting after an interrupted turn, the call before the interrupt included", async () => {
-    const { calls } = await runPlugin(
+  it("reports an interrupted turn and the command it stopped, and goes on after it", async () => {
+    const { events, calls } = await runPlugin(
       async (claude) => {
         claude.send("Run exactly `touch started && sleep 30` with the Bash tool, in the foreground. Then reply with one word.");
         await claude.when(() => existsSync(join(workdir, "started")), "the command to start");
@@ -135,5 +136,9 @@ describe("the plugin in a real claude -p run", { skip: LIVE ? false : "set FLIGH
     );
     assert.equal(calls[0].stop_reason, "tool_use", "the call that asked for the interrupted command");
     assert.equal(calls.at(-1).stop_reason, "end_turn", "the call after the interrupt");
+    const stopped = events.filter((b) => b.event_type === "tool_call");
+    assert.deepEqual(stopped.map((b) => [b.tool_name, b.error?.interrupted]), [["Bash", true]]);
+    const ends = events.filter((b) => b.signal === "turn_ended");
+    assert.deepEqual(ends.map((b) => [b.signal_data.outcome, b.signal_data.interrupted_by]), [["interrupted", "user"]]);
   });
 });

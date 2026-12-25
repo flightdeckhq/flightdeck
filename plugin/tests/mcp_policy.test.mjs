@@ -5,6 +5,7 @@
 // (PreToolUse decision-mapping), and the per-session policy cache
 // I/O round-trip.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

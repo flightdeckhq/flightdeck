@@ -21,6 +21,7 @@ import { clearSessionPolicyCache } from "../mcp_policy.mjs";
 import { safeCollectContext } from "./context.mjs";
 import { GATE_FLAG, finishControl, gateDecision, recordDirective, sendPendingControlEvents } from "./control.mjs";
 import { CLAUDE_CODE_EVENTS } from "./events.mjs";
+import { finalTurns, oweInterruptedToolCalls, waitForInterruptedTurn } from "./interrupt.mjs";
 import { buildMcpToolCallPayload, resolveMcpToolIdentity } from "./mcp.mjs";
 import {
   dispatchMcpPolicyPostToolUse,
@@ -357,21 +358,19 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // Read transcript lazily -- some hooks don't need it and the file
   // may not exist yet (first-hook SessionStart before the JSONL is
   // flushed).
-  let cachedTurns = null;
-  const getTurns = () => {
-    if (cachedTurns !== null) return cachedTurns;
-    cachedTurns = readTurns(transcriptPath);
+  const readOwnTurns = () => {
+    const turns = readTurns(transcriptPath);
+    if (!interiorCtx) return turns;
     // Inside a fork subagent the transcript starts with a copy of the
     // parent's history; those turns are the parent's to report.
-    if (interiorCtx) {
-      cachedTurns = ownSubagentTurns(cachedTurns, {
-        role: interiorCtx.agentRole,
-        subagentTranscript: transcriptPath,
-        parentTranscript: hookEvent.transcript_path,
-      });
-    }
-    return cachedTurns;
+    return ownSubagentTurns(turns, {
+      role: interiorCtx.agentRole,
+      subagentTranscript: transcriptPath,
+      parentTranscript: hookEvent.transcript_path,
+    });
   };
+  let cachedTurns = null;
+  const getTurns = () => (cachedTurns ??= readOwnTurns());
   const getLatestTurn = () => {
     const turns = getTurns();
     return turns.length > 0 ? turns.at(-1) : null;
@@ -544,8 +543,8 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // then, unless a POST failed, the tool events its session owes (after
   // the turns that decided on them) and the ends the session's subagents
   // still owe.
-  const flushTurns = async () => {
-    const { turns, notAfter } = readTurnsBounded(getTurns, laterMint);
+  const flushTurns = async (read = getTurns) => {
+    const { turns, notAfter } = readTurnsBounded(read, laterMint);
     const flushed = await flushPostCallTurns({
       cfg,
       sessionId,
@@ -627,6 +626,23 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     return;
   }
 
+  // Interrupt: someone stopped the turn, and Claude Code fires this
+  // instead of Stop. The turns and the tool calls the interrupt stopped go
+  // first, then the signal, which is sent whatever became of them and is
+  // built before them so that it carries the interrupt's time.
+  if (hookName === "Interrupt") {
+    const signal = buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts: cfg.capturePrompts });
+    try {
+      await waitForInterruptedTurn(readOwnTurns, transcriptPath);
+      oweInterruptedToolCalls({ cfg, sessionId, basePayload, hookEvent, transcriptPath });
+      await flushTurns(() => finalTurns(readOwnTurns()));
+    } catch (err) {
+      process.stderr.write(`flightdeck: flush on ${hookName} failed: ${err?.message || err}\n`);
+    }
+    await postEvent(cfg.server, cfg.token, sessionId, signal);
+    return;
+  }
+
   // UserPromptSubmit: user hit enter on a prompt. Emit pre_call for
   // the upcoming LLM turn, but only when we can resolve a concrete
   // model. Resolution order: (1) most recent assistant in the
@@ -669,10 +685,11 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
 
   // PreCompact, PostCompact, PostModelSwitch, Notification,
   // PermissionRequest, PermissionDenied, UserPromptExpansion,
-  // TaskCreated, TaskCompleted, TeammateIdle, CwdChanged, ConfigChange,
-  // Elicitation, ElicitationResult: a change in the session, reported
-  // as a session_signal. A model switch also
-  // becomes the model later pre_call events are labelled with.
+  // PreSkillShellCommand, TaskCreated, TaskCompleted, TeammateIdle,
+  // CwdChanged, DirectoryAdded, ConfigChange, Elicitation,
+  // ElicitationResult: a change in the session, reported as a
+  // session_signal. A model switch also becomes the model later pre_call
+  // events are labelled with.
   if (SIGNAL_HOOKS.includes(hookName)) {
     const payload = buildSignalEvent({
       hookName,

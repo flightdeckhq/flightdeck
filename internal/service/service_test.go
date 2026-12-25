@@ -886,3 +886,122 @@ func TestMain_UsageAndOtherSystems(t *testing.T) {
 		}
 	}
 }
+
+// sparseDatabase gives dataDir a SQLite database of size bytes that takes
+// no space on disk.
+func sparseDatabase(t *testing.T, dataDir string, size int64) {
+	t.Helper()
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dataDir, datadir.DatabaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadyAllowance_FollowsTheDatabase(t *testing.T) {
+	none, small, large, withWAL := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	sparseDatabase(t, small, databaseBytesPerSecond-1)
+	sparseDatabase(t, large, 2_451_189_760)
+	sparseDatabase(t, withWAL, databaseBytesPerSecond-1)
+	if err := os.WriteFile(filepath.Join(withWAL, datadir.DatabaseFile+"-wal"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		c    Config
+		want time.Duration
+	}{
+		{"no database yet", Config{DataDir: none}, 90 * time.Second},
+		{"a small one", Config{DataDir: small}, 90 * time.Second},
+		{"a large one", Config{DataDir: large}, 139 * time.Second},
+		{"its write-ahead log counts", Config{DataDir: withWAL}, 91 * time.Second},
+		{"a database URL file", Config{DataDir: none, DatabaseURLFile: "/etc/fd-url"}, 300 * time.Second},
+		{"a database URL file beside an old SQLite file", Config{DataDir: large, DatabaseURLFile: "/etc/fd-url"}, 300 * time.Second},
+	} {
+		if got, _ := readyAllowance(readyTimeout, tc.c); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+const waitingLine = "Waiting up to "
+
+// install and restart say once, and before the service is started, that a
+// large database can take longer; a usual one gets no such line.
+func TestInstallAndRestart_AnnounceALongWaitOnce(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin"} {
+		for _, tc := range []struct {
+			name  string
+			setup func(t *testing.T, te *testEnv, data string) (args []string)
+			want  string
+		}{
+			{"no database", func(*testing.T, *testEnv, string) []string { return nil }, ""},
+			{"a large database", func(t *testing.T, _ *testEnv, data string) []string {
+				sparseDatabase(t, data, 2_451_189_760)
+				return nil
+			}, "Waiting up to 54 s for it to answer: the first start after an upgrade copies and migrates the database (2.5 GB).\n"},
+			{"a database URL file", func(t *testing.T, te *testEnv, _ string) []string {
+				urlFile := filepath.Join(te.rt.Home, "db-url")
+				if err := os.WriteFile(urlFile, []byte("postgres://fd:secret@db/fd"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return []string{"--database-url-file", urlFile}
+			}, "Waiting up to 300 s for it to answer: the first start after an upgrade migrates the database.\n"},
+		} {
+			t.Run(goos+"/"+tc.name, func(t *testing.T) {
+				te := newTestEnv(t, goos) // ReadyTimeout 5 s, in place of 90
+				data := te.dataDir("data")
+				args := append([]string{"install", "--port", freePort(t), "--data-dir", data}, tc.setup(t, te, data)...)
+				for _, run := range [][]string{args, {"restart"}} {
+					if code := te.main(run...); code != ExitOK {
+						t.Fatalf("%s exited %d:\n%s", run[0], code, te.output())
+					}
+					out := te.stdout.String()
+					if tc.want == "" {
+						if strings.Contains(out, waitingLine) {
+							t.Errorf("%s announces a long wait with no database:\n%s", run[0], out)
+						}
+						continue
+					}
+					if !strings.HasPrefix(out, tc.want) || strings.Count(out, waitingLine) != 1 {
+						t.Errorf("%s does not open with one line %q:\n%s", run[0], tc.want, out)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The wait itself follows the database, and a process that exits ends it
+// at once, however long the allowance.
+func TestInstallAndRestart_WaitTheAllowanceAndNoLongerThanTheProcessLives(t *testing.T) {
+	te := newTestEnv(t, "linux")
+	te.rt.ReadyTimeout = 100 * time.Millisecond
+	data := te.dataDir("data")
+	sparseDatabase(t, data, databaseBytesPerSecond)
+	if code := te.main("install", "--port", freePort(t), "--data-dir", data); code != ExitOK {
+		t.Fatalf("install exited %d:\n%s", code, te.output())
+	}
+	te.sys.otherPID = 77
+	if code := te.main("restart"); code != ExitFailed || !strings.Contains(te.stderr.String(), "no answer within 1.1s") {
+		t.Errorf("restart of a service that never answers exited %d, want a wait of 1.1s:\n%s", code, te.output())
+	}
+	te.sys.otherPID = 0
+
+	te.rt.ReadyTimeout = readyTimeout
+	sparseDatabase(t, data, 100*databaseBytesPerSecond)
+	te.sys.failStart = true
+	for _, args := range [][]string{{"restart"}, {"install", "--port", freePort(t), "--data-dir", data}} {
+		if code := te.main(args...); code != ExitFailed || !strings.Contains(te.stderr.String(), "did not come up: it exited") {
+			t.Errorf("%s of a service that exits: status %d:\n%s", args[0], code, te.output())
+		}
+	}
+}

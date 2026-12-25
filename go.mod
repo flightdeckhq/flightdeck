@@ -10,6 +10,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
+	github.com/tailscale/hujson v0.0.0-20261208193648-91791f591629
 	golang.org/x/crypto v0.61.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0

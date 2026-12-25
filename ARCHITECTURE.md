@@ -14782,10 +14782,10 @@ only through `internal/jsonfile`:
   removing takes out those of them that are empty again. An empty object
   the user wrote stays.
 - A file that does not parse, whose top level is not an object, that is
-  over 1 MiB or is not a regular file is refused and named, never
-  rewritten. So is an edit under a key that holds something other than an
-  object or a list, or that appears twice, where programs disagree about
-  which one counts. The message gives the line and column and never quotes
+  over 1 MiB, holds more than 100,000 objects and lists or is not a
+  regular file is refused and named, never rewritten. So is an edit under
+  a key that holds something other than an object or a list, or that
+  appears twice, where programs disagree about which one counts. The message gives the line and column and never quotes
   a value from the file, which may be a token.
 - A symbolic link is followed and its target written; the link stays.
 - The result is parsed again and compared before anything is written. It

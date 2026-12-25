@@ -1754,6 +1754,23 @@ describe("SessionDrawer — Stop Agent belongs to its run", () => {
     expect(panelOf("s2").getByTestId("session-drawer-stop-agent")).toBeInTheDocument();
   });
 
+  it("its Shutdown pending timer goes with the drawer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { unmount } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+      const before = vi.getTimerCount();
+      confirmStop();
+      await act(async () => {});
+      expect(screen.getByTestId("shutdown-pending-indicator")).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBeGreaterThan(before);
+      unmount();
+      act(() => vi.advanceTimersByTime(0));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a run stopped just before does not make the next one read Shutdown pending", async () => {
     const { rerender } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
     confirmStop();

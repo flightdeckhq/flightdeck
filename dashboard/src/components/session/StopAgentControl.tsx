@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIsPresent } from "motion/react";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,6 +54,14 @@ export function StopAgentControl({ session, keepFocusInDrawer }: StopAgentContro
   // the operator. See dashboard/src/lib/directives.ts.
   const showButton = !isTerminal && sessionSupportsDirectives(session);
 
+  // Cleared with the control: a run switch or a closed drawer leaves no
+  // timer behind.
+  useEffect(() => {
+    if (!killSent) return;
+    const timer = setTimeout(() => setKillSent(false), SUCCESS_MESSAGE_DISPLAY_MS);
+    return () => clearTimeout(timer);
+  }, [killSent]);
+
   async function handleKill() {
     setKillLoading(true);
     setKillError(null);
@@ -70,7 +78,6 @@ export function StopAgentControl({ session, keepFocusInDrawer }: StopAgentContro
       markShuttingDown(session.session_id);
       setKillSent(true);
       setDialogOpen(false);
-      setTimeout(() => setKillSent(false), SUCCESS_MESSAGE_DISPLAY_MS);
     } catch (e) {
       setKillError((e as Error).message);
     } finally {

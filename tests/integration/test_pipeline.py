@@ -78,6 +78,68 @@ def test_multiple_events_returned_in_order() -> None:
     )
 
 
+def test_turn_id_is_stored_with_the_event() -> None:
+    """turn_id comes back in the payload; an event sent without one has no key."""
+    sid = str(uuid.uuid4())
+    child = str(uuid.uuid4())
+    flavor = f"test-turn-{uuid.uuid4().hex[:6]}"
+    turn = str(uuid.uuid4())
+    call_id, tool_id, bare_id, child_start_id = (str(uuid.uuid4()) for _ in range(4))
+
+    post_event(make_event(sid, flavor, "session_start"))
+    wait_for_session_in_fleet(sid, timeout=10)
+    post_event(
+        make_event(sid, flavor, "post_call", id=call_id, turn_id=turn, tokens_total=100)
+    )
+    post_event(
+        make_event(
+            sid,
+            flavor,
+            "tool_call",
+            id=tool_id,
+            tool_name="Agent",
+            turn_id=turn,
+            originating_event_id=call_id,
+        )
+    )
+    post_event(make_event(sid, flavor, "post_call", id=bare_id, tokens_total=50))
+    post_event(
+        make_event(
+            child,
+            flavor,
+            "session_start",
+            id=child_start_id,
+            parent_session_id=sid,
+            agent_role="Explore",
+            turn_id=turn,
+            originating_event_id=tool_id,
+        )
+    )
+
+    wait_until(
+        lambda: get_session_event_count(sid) >= 4,
+        timeout=10,
+        msg=f"events not processed for session {sid}",
+    )
+    wait_until(
+        lambda: session_exists_in_fleet(child) and get_session_event_count(child) >= 1,
+        timeout=10,
+        msg=f"start not processed for sub-agent session {child}",
+    )
+
+    events = {
+        e["id"]: e.get("payload") or {}
+        for run in (sid, child)
+        for e in get_session(run)["events"]
+    }
+    assert events[call_id]["turn_id"] == turn
+    assert events[tool_id]["turn_id"] == turn
+    assert events[tool_id]["originating_event_id"] == call_id
+    assert events[child_start_id]["turn_id"] == turn
+    assert events[child_start_id]["originating_event_id"] == tool_id
+    assert "turn_id" not in events[bare_id]
+
+
 def test_heartbeat_updates_last_seen() -> None:
     """POST heartbeat → last_seen_at updates in the session detail response."""
     sid = str(uuid.uuid4())

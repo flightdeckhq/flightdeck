@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import sys
 import time
 import urllib.request
@@ -32,16 +31,14 @@ except ImportError:
 import flightdeck_sensor
 from flightdeck_sensor import Provider
 
-from _helpers import init_sensor, print_result
+from _helpers import ANTHROPIC_SONNET_MODEL, API_TOKEN, API_URL, init_sensor, print_result
 
-API = os.environ.get("FLIGHTDECK_API_URL", "http://localhost:4000/api")
-TOK = os.environ.get("FLIGHTDECK_TOKEN", "tok_dev")
-AUTH = {"Authorization": f"Bearer {TOK}", "Content-Type": "application/json"}
+AUTH = {"Authorization": f"Bearer {API_TOKEN}", "Content-Type": "application/json"}
 
 
 def _api(method: str, path: str, body=None):
     data = json.dumps(body).encode() if body else None
-    req = urllib.request.Request(API + path, data=data, method=method, headers=AUTH)
+    req = urllib.request.Request(API_URL + path, data=data, method=method, headers=AUTH)
     raw = urllib.request.urlopen(req, timeout=5).read()
     return json.loads(raw) if raw else None
 
@@ -49,7 +46,6 @@ def _api(method: str, path: str, body=None):
 def main() -> None:
     session_id = str(uuid.uuid4())
     flavor = f"playground-policy-degrade-{uuid.uuid4().hex[:6]}"
-    sonnet = "claude-sonnet-4-5-20250929"
     haiku = "claude-haiku-4-5-20251001"
     # token_limit large enough that BLOCK never fires; DEGRADE at 1%
     # so the first call's tokens already cross the threshold.
@@ -74,7 +70,7 @@ def main() -> None:
         for i in range(3):
             t0 = time.monotonic()
             r = c.messages.create(
-                model=sonnet,
+                model=ANTHROPIC_SONNET_MODEL,
                 max_tokens=5,
                 messages=[{"role": "user", "content": "hi"}],
             )

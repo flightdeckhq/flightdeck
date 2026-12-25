@@ -44,6 +44,7 @@ from flightdeck_sensor.providers.litellm import (
     LitellmTextCompletionProvider,
 )
 
+from ._stream_parity_fakes import litellm_callback
 from .test_interceptor_litellm import (
     MSG,
     SDK_COMPLETION_TOKENS,
@@ -664,8 +665,7 @@ def test_responses_stream_left_early_stores_the_in_progress_response(
             try:
                 return await _aread_until_first_delta(stream)
             finally:
-                # litellm's iterator has no close(); the caller leaves it,
-                # and the guard settles (here at once, as at collection).
+                # The guard settles at once, as at collection.
                 await base.guard_of(stream).close()
 
         kinds = asyncio.run(_read())
@@ -807,17 +807,21 @@ def test_a_nested_litellm_call_from_a_callback_is_policed_and_reported(
             )
 
     transport = _Transport()
-    previous = litellm.callbacks
-    litellm.callbacks = [_Hook()]
-    try:
+    with litellm_callback(_Hook()):
         litellm.completion(model="gpt-4o-mini", messages=MSG, client=_sdk_client(transport))
-    finally:
-        litellm.callbacks = previous
     assert len(nested) == 1
     assert len(hook_transport.requests) == 1
     assert len(transport.requests) == 1
     assert len(_events_of(session, "pre_call")) == 2
     assert len(_post_calls(session)) == 2
+    # litellm copies a registered callback into its other lists; one left
+    # in any of them would run in every later test of this process.
+    left = [
+        name
+        for name, value in vars(litellm).items()
+        if isinstance(value, list) and any(isinstance(entry, _Hook) for entry in value)
+    ]
+    assert left == []
 
 
 def test_a_litellm_call_made_under_a_bare_mark_is_reported(session: Session) -> None:

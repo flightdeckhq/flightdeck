@@ -303,6 +303,7 @@ flightdeck/
 │   │   │   ├── langgraph.py    # LangGraph StateGraph.add_node and Pregel.stream/astream patches → one child session per run of a hand-built graph's node and per graph run started inside another
 │   │   │   ├── llama_index.py  # LlamaIndex instrumentation span handler → one child session per agent of an agent workflow run
 │   │   │   ├── openai_agents.py # OpenAI Agents SDK wrap → one child session per agent, hand-offs, guardrail tripwires
+│   │   │   ├── _double_count.py # Whether a framework's OpenTelemetry exporter reports to this sensor's server too (OpenAI Agents, ADK)
 │   │   │   ├── google_adk.py   # Google ADK runner plugin → one child session per sub-agent run, hand-offs
 │   │   │   ├── _child_posts.py # Child-session events posted off the event loop, in order (LangGraph and Google ADK wraps)
 │   │   │   └── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
@@ -311,6 +312,7 @@ flightdeck/
 │   │   │   ├── anthropic.py    # AnthropicProvider: handles system, messages, tools, response
 │   │   │   ├── openai.py       # OpenAIProvider: handles messages, tools, response, embeddings input
 │   │   │   ├── google.py       # Gemini provider: usage and content of google-genai requests
+│   │   │   ├── google_interactions.py # Gemini Interactions API: usage, tool calls, stream assembly and content of an interaction
 │   │   │   └── litellm.py      # LitellmProvider: ModelResponse usage / tool-invocation extraction
 │   │   └── compat/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
@@ -1632,9 +1634,10 @@ builds of the class litellm returned, under its name and module (so its
 stream's attribute dictionary (`base.sdk_stream_twin`). So
 `isinstance`, every attribute, private ones included (`_hidden_params`,
 `completion_stream`, `chunks`), and every method are litellm's; only its
-iteration and the two methods that send a lazily-sent stream's request
-(`fetch_sync_stream` and `fetch_stream`) go through the guard, which
-reads litellm's stream itself. It iterates both ways, `for` and `async
+iteration, the two methods that send a lazily-sent stream's request
+(`fetch_sync_stream` and `fetch_stream`) and the two that close it
+(`close` and `aclose`) go through the guard, which reads litellm's
+stream itself. It iterates both ways, `for` and `async
 for`, whichever call made it, as `CustomStreamWrapper` does, and reading
 it either way is metered once and fails as litellm's does. The guard
 sits in a slot of the subclass, outside the shared dictionary, so the
@@ -1789,6 +1792,11 @@ leaves only through litellm's iteration or its `fetch_sync_stream` /
 `fetch_stream`, which go through the guard (or, for a stream made with
 no session, through the reader that finds its session then), so neither
 path sends it unpoliced; a Router's fetch is that stream's first read.
+A shallow copy of a stream that has not sent its request sends one of its
+own when read if it is a `CustomStreamWrapper` (Gemini's routes), so it is
+a call of its own, policed and reported at its first read; a copy of a
+`text_completion` stream shares the original's generator, so the two make
+one request, reported once, for whichever is read first.
 Every read of a litellm stream runs under the litellm call's mark, so
 the request a first read sends through the OpenAI SDK is the call's, and
 its usage is asked for and handed over as at the call.
@@ -1809,9 +1817,13 @@ iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
 and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
 `CustomStreamWrapper` is a context manager, sync and async, with
 `close()`, and the sync Responses stream has `close()`; on 1.83 and 1.104
-neither is so. Closing is litellm's own and does not report the call: a
-stream left early, closed or not, is reported once it is collected, or
-when its session ends. litellm's `text_completion` stream sends its
+neither is so. `aclose()` is on the chat stream in every one of them, and
+on 1.113 on the async Responses stream too. Closing a stream, with either
+method or by leaving its `with` block, reports the call then, as a stream
+left early unless it had been read to its end, and then runs litellm's
+own close, whose result and exceptions the caller gets; a stream closed
+before its request left reports nothing. A stream left early and never
+closed is reported once it is collected, or when its session ends. litellm's `text_completion` stream sends its
 request at its first read, while the sensor polices it and emits its
 `pre_call` at the call, so a `text_completion` stream never read reports
 a call that was never made. A call that asks to stream but gets a whole
@@ -2072,6 +2084,84 @@ An `embed_content` call stores in `input` the contents its request sent
 these terms, and an `embed_content` call's stored contents under
 Contents (see Session drawer, the Prompts tab).
 
+**Interactions.** `providers/google_interactions.py`
+(`InteractionsProvider`) reads the requests and answers of the
+Interactions API (`client.interactions.create`), whose shapes are not
+`generateContent`'s. No interceptor uses it: `client.interactions` is
+not patched, so an interaction is not metered. What the adapter reads:
+
+- *Arguments.* The SDK takes them as keyword fields or as one `request`
+  (an object or a dict with a `body`); both are read. The model is
+  `model`, or the `agent` id of a request that names an agent, which is
+  what the price catalogue lists the Deep Research agents under. The
+  model of an agent request cannot be swapped (see Token race /
+  forced degrade).
+- *Tokens.* Google's `total_tokens` sums input, tool use, output and
+  thoughts, and an answer can leave the tool-use count out while the
+  total includes it (a Deep Research run's is more than half its
+  tokens). So the total decides:
+
+  | Event field | With `total_tokens` | Without it |
+  |---|---|---|
+  | `tokens_input` | `total_tokens` - `total_output_tokens` - `total_thought_tokens`, never below `total_input_tokens` | `total_input_tokens` + `total_tool_use_tokens` |
+  | `tokens_output` | `total_output_tokens` + `total_thought_tokens` | the same |
+  | `tokens_reasoning` | `total_thought_tokens` | the same |
+  | `tokens_cache_read` | `total_cached_tokens` | the same |
+
+  Tool-use tokens are billed at the input rate. The running count a
+  stream reports before its end (`usage` on `step.stop` and
+  `interaction.status_update`, the `total_usage` of a `step.delta`'s
+  metadata) is read by its named
+  fields only: its total can hold tokens that only the final count
+  names, and as the larger of each count is kept, tokens taken as input
+  here and named as thoughts there would be counted twice.
+- *Outcome.* `stop_reason` is the interaction's `status`, verbatim
+  (`completed`, `requires_action`, `incomplete`, `failed`, ...), and
+  `service_tier` its own, else the `x-gemini-service-tier` header. A
+  `failed` interaction answered with HTTP 200 files an `llm_error`
+  beside its `post_call`, by the code of its first error; an `error`
+  event of a stream is the stream failing (see `llm_error`).
+- *Tool calls.* One per step that is a call: a `function_call` and an
+  `mcp_server_tool_call` under the tool's own name (the second with its
+  `server_name`), a call of a tool Google hosts under its step type
+  (`google_search_call`, `url_context_call`, `code_execution_call`,
+  `file_search_call`, `google_maps_call`, `retrieval_call`,
+  `tool_search_call`, `processing_call`), with the step's `arguments` as
+  input. A result step is never one.
+- *Content.* With capture on, the pieces of the request body as sent:
+  `input` its `input` (a string, one content object, or a list of
+  contents or steps), `system` its `system_instruction`, `tools` its
+  `tools`; `messages` stays empty. `response` is the response body as
+  received, or for a stream the interaction of its last lifecycle event
+  with `steps` rebuilt from the step events: text joined, argument
+  fragments joined and parsed, a thought's summary and signature kept,
+  any other piece kept whole. A turn that names
+  `previous_interaction_id` stores what that request carried.
+
+An interaction error names its cause in a string code, which decides the
+`error_type` ahead of the HTTP status. One table serves the three places
+a code appears: the body of an HTTP error, a stream's `error` event, and
+the `errors` of a failed interaction (gRPC names there, compared in lower
+case):
+
+| Code | `error_type` |
+|---|---|
+| `authentication`, `unauthenticated` | `authentication` |
+| `permission_denied` | `permission` |
+| `not_found`, `model_not_found` | `not_found` |
+| `rate_limit_exceeded`, `too_many_requests`, `resource_exhausted` | `rate_limit` |
+| `quota_exceeded`, `payment_required` | `quota_exceeded` |
+| `service_unavailable`, `unavailable` | `overloaded` |
+| `deadline_exceeded`, `gateway_timeout` | `timeout` |
+| `api_error`, `internal` | `api_error` |
+| `safety`, `recitation`, `prohibited_content`, `spii`, `blocklist`, `content_blocked`, `image_safety`, `image_prohibited_content`, `image_recitation` | `content_filter` |
+| `invalid_request`, `invalid_argument`, `failed_precondition`, `out_of_range`, `parameter_unknown`, `already_exists`, `aborted`, `unimplemented` | `invalid_request` |
+| anything else | by the HTTP status, as above; `other` where there is none |
+
+The `google.rpc` details of a body (a per-day quota, a rejected API key)
+still come first. A `generateContent` error's code is the HTTP status, a
+number, so this table does not apply to it.
+
 **Not patched.** `count_tokens` and `compute_tokens` (no inference
 call; the sensor's estimate is local); the image, video and other
 generation methods of `client.models` (`generate_images`, `edit_image`,
@@ -2140,8 +2230,8 @@ its calls and OTLP carries its structure. An agent reports one way: a
 run reported by both the sensor and an OTLP exporter is counted twice,
 and nothing removes the duplicate
 ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)). The
-OpenAI Agents SDK wrap logs a warning when it can see the run going to
-both (see Sub-agent framework coverage).
+OpenAI Agents SDK and Google ADK wraps log a warning when they can see
+the run going to both (see Sub-agent framework coverage).
 
 "Planned" below is work in [#185](https://github.com/flightdeckhq/flightdeck/issues/185).
 
@@ -2691,7 +2781,9 @@ LlamaIndex ends the run with it (awaiting the handler raises it), and
 the open child ends with `state=error`. The dispatcher discards anything
 a span handler raises, so the handler never stops a run itself. A run
 that never ends (its handler is dropped unawaited) leaves its child
-open until the worker's orphan detection closes it.
+open until the worker's orphan detection closes it. A step that starts
+while its run is ending (a sync step on a worker thread) opens no child
+and is not followed.
 
 The wrap needs llama-index-core 0.14 or later (llama-index-workflows 2),
 the release line whose step spans it reads; on an older release `patch()`
@@ -2766,8 +2858,8 @@ on) logs one warning that the run may be counted twice, naming
 [#279](https://github.com/flightdeckhq/flightdeck/issues/279), when the
 exporter's endpoint (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else
 `OTEL_EXPORTER_OTLP_ENDPOINT`) is this sensor's server host and port or
-is not set; an endpoint on another host logs at debug level. Nothing is
-deduplicated.
+is not set; an endpoint on another host logs at debug level. `localhost`
+and the loopback addresses are one host. Nothing is deduplicated.
 
 #### Google ADK
 
@@ -2838,7 +2930,9 @@ the same plugin callbacks.
   the stream: a cancelled task is known, but `asyncio.timeout`, or a task
   group whose own body reads the stream, has taken the cancellation back
   by then, and a task made per read never had it, so there the agents end
-  normally. `aclosing` avoids that.
+  normally. `aclosing` avoids that. The same holds for the agents of a run
+  nested in the live run (an `AgentTool`'s, at any depth), which ADK
+  cancels with it: they end as the outer run's do.
 - **Messages.** With capture on, a run's first child takes the run's new
   message (its text) as `incoming_message`, and each child its agent's
   last final response (its text) as `outgoing_message`. With capture off
@@ -2904,7 +2998,11 @@ Known limits:
   when `OTEL_EXPORTER_OTLP_ENDPOINT` is set); one pointed at this
   Flightdeck counts each run twice, once by the sensor and once as an
   `otlp` session ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
-  The wrap does not detect it.
+  The first run whose spans go to an OTLP exporter on the process's
+  OpenTelemetry tracer provider logs one warning that says so when the
+  exporter's endpoint is this sensor's server host and port, or cannot be
+  read; an endpoint on another host logs at debug level. Nothing is
+  deduplicated.
 - `run_live` is wrapped as `run_async` is, and is exercised with a
   scripted live connection (the same events patched and unpatched, the
   hand-off and the child, a timeout ending the open child in error), not
@@ -3148,6 +3246,15 @@ degrade target is itself an OpenRouter or SAP model, request parameters
 such as OpenRouter's `models` / `route` (in `extra_body`) or SAP's
 `fallback_sap_modules` pass through unchanged, and that provider may
 serve another model.
+
+A call can have no model to swap (a Gemini interaction with an agent,
+whose id the call is priced under). A provider says so through the
+optional hook `model_swappable`; a degrade then leaves the call as it is.
+It goes out with its own arguments, its `pre_call` carries no degrade
+decision, its events name what ran, and the sensor logs one warning per
+session. A block and a Stop still apply; as for every call, once the
+server has ordered a degrade the sensor no longer checks the block
+threshold itself, and the server enforces it with a Stop.
 
 ### Pydantic schemas
 
@@ -6427,8 +6534,10 @@ second, an index probe of the empty set of pending traces, and the two
 sweeps. The staging tables answer what is waiting: the pending
 traces, the oldest pending trace's age, and the reasons traces were
 assembled. A sensor and an OTLP exporter reporting the same run report
-it twice, and nothing detects it, so an agent should report one way
-(detection: [#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
+it twice, and the server does not detect it, so an agent should report
+one way (detection: [#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
+The sensor's OpenAI Agents SDK and Google ADK wraps log a warning when
+they can see the run going to both.
 
 ---
 
@@ -11886,8 +11995,9 @@ with`, iteration and async iteration, and `await`, on the object and on
 its class. A deep copy or a pickle of it does what it does to that
 object, raising what that raises. A shallow copy works, as for the SDK
 object: a manager's or a response proxy's is the object itself, and an
-opened stream guard's (a litellm stream's included) is a guard over the
-SDK stream's own copy that
+opened stream guard's (a litellm stream's included, except one copied
+before it sent its request, see the litellm streams above) is a guard
+over the SDK stream's own copy that
 shares the original's accounting, so it reads as the SDK's copy reads
 (on anthropic 2.x a copy made before the stream was read reads the
 response afresh, which raises `httpx.StreamConsumed` once the original
@@ -12146,7 +12256,15 @@ message override it. By status: 402 is `quota_exceeded` and 504 is
 raises a dedicated class for either: `DeadlineExceededError` is declared
 and mapped by name, but the SDK's status mapping delivers a 504 as
 `InternalServerError` and a 402 as a bare `APIStatusError`; 413 is
-`request_too_large`; 529 is `overloaded`. By message, for Anthropic
+`request_too_large`; 529 is `overloaded`; 404 is `not_found`, because
+litellm raises some providers' 404 as its general `APIError`. litellm
+also raises some provider errors inside one of its own: a stream that
+fails before its first chunk as `MidStreamFallbackError`, classified as
+the error it carries (`original_exception`), and, on 1.83, a 404 of the
+providers it has no mapping for (Ollama, Voyage) as an
+`APIConnectionError` with a status of 500 the provider never sent,
+classified as the 404 it was raised from. `error_message` names the class
+the caller sees. By message, for Anthropic
 exceptions only: a 429 or 400 whose provider message contains the
 phrase `spend limit`, `spending limit`, `spend cap` or `credit balance`
 is `quota_exceeded` rather than `rate_limit` or `invalid_request`, since
@@ -12215,6 +12333,22 @@ carries `finish_reason`) through
 events pass. Only `post_call` events get this treatment; `embeddings`
 responses carry no stop reason.
 
+Some answers name their failure in an error code rather than in the stop
+reason. Two optional provider hooks report it. `failure_of(response)`
+gives the code of an HTTP 200 answer that says the call failed (a Gemini
+interaction with `status` `failed`): the `llm_error` beside the
+`post_call` is typed by that code, which is its `provider_error_code`,
+and is retryable when its type is.
+`failure_from_stream_chunk(chunk)` gives the code of a streamed event
+that says the stream failed: the caller still receives the event, and the
+stream then settles as a failed stream does, with an `llm_error` and no
+`post_call`: `stream_error`, the code as `provider_error_code`, and the
+partial tokens the stream had reported. As for an exception, an error
+event that comes before any other event is typed by its code instead,
+with `abort_reason=error_before_stream`, and a timeout code gives
+`abort_reason=timeout`. The code table is in Sensor > google-genai
+(Gemini), Interactions. In both cases `error_message` names the code only.
+
 The same rule covers a call the provider answered with HTTP 200 and
 billed but that still failed for the caller: it is reported as both a
 `post_call` and an `llm_error`. OpenAI's `chat.completions.parse()` raises
@@ -12272,9 +12406,11 @@ state metadata. Always included regardless of `capture_prompts`.
 Required fields on every policy event:
 
 - `policy_id` — UUID of the policy row, `"local"` for sensor-side
-  init(limit=...) thresholds, or `"server"` when a warn / degrade
-  directive arrives for a policy the sensor never fetched (one created
-  after the session started).
+  init(limit=...) thresholds and for the block that
+  `init(mcp_block_on_uncertainty=True)` makes when no MCP policy could
+  be fetched, or `"server"` when a warn / degrade directive arrives for
+  a policy the sensor never fetched (one created after the session
+  started).
 - `scope` — `"org"` / `"flavor:<v>"` / `"session:<v>"` /
   `"global"` / `"local_failsafe"` / `"fail_open"` / `"server"` (the
   same unfetched-policy case as `policy_id="server"`).
@@ -13171,9 +13307,15 @@ lifetime. A `policy_update` directive received in a response envelope
 refreshes the cache in place; the new policy applies at the next
 `session_start` (in-flight sessions keep the policy that was active at
 their start). Fail-open: if the control plane is unreachable AND
-`FLIGHTDECK_UNAVAILABLE_POLICY=continue` AND `block_on_uncertainty`
-is not in force on a relevant flavor, the agent proceeds with no
-enforcement.
+`FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with no
+MCP enforcement, unless it was started with
+`init(mcp_block_on_uncertainty=True)`. A flavor's `block_on_uncertainty`
+cannot apply there, because it is part of the policy that was not
+fetched. With the init argument every MCP server is blocked until a
+policy is fetched, and each block is a `policy_mcp_block` event with
+`policy_id="local"`, `scope="local_failsafe"` and
+`decision_path="mode_default"`, which lands when ingestion can be
+reached (the API can be down on its own in the split deployment).
 
 **Plugin (Claude Code).** The `SessionStart` hook fetches the policy
 applicable to the active flavor. Cached on disk at
@@ -13417,7 +13559,8 @@ entries.
 
 - **`policy_mcp_warn`** — emitted when an evaluation resolves to
   `warn`. Payload: `server_url`, `server_name`, `fingerprint`,
-  `tool_name`, `policy_id`, `scope` (`global` or `flavor:<value>`),
+  `tool_name`, `policy_id`, `scope` (`global`, `flavor:<value>`, or
+  `local_failsafe` on a block made without a fetched policy),
   `decision_path` (one of `flavor_entry`, `global_entry`,
   `mode_default`).
 - **`policy_mcp_block`** — emitted when an evaluation resolves to
@@ -16383,7 +16526,11 @@ on any box.
 `playground/_helpers.py` carries the shared bootstrap (`init_sensor`,
 `require_env`, `wait_for_dev_stack`, `mcp_server_params`,
 `fetch_events_for_session`, `assert_event_landed`) so each demo stays
-focused on what it's demonstrating. Scripts assert payload shape
+focused on what it's demonstrating. It is also the only place that
+reads the server's address and token (`FLIGHTDECK_SERVER`,
+`FLIGHTDECK_API_URL`, `FLIGHTDECK_TOKEN`): a script takes `API_URL`,
+`INGESTION_URL` and `API_TOKEN` from it, so a run pointed at one stack
+never writes to another. Scripts assert payload shape
 inline using `print_result` + `raise AssertionError`; `run_all.py`
 exits 0 only when every script returned 0 (PASS) or 2 (SKIP).
 

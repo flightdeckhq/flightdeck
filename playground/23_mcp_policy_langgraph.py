@@ -45,6 +45,8 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    ANTHROPIC_SONNET_MODEL,
+    API_TOKEN,
     API_URL,
     fetch_events_for_session,
     init_sensor,
@@ -55,7 +57,7 @@ from _helpers import (
 
 
 def _admin_headers(content_type: str | None = None) -> dict[str, str]:
-    headers = {"Authorization": "Bearer tok_dev"}
+    headers = {"Authorization": f"Bearer {API_TOKEN}"}
     if content_type:
         headers["Content-Type"] = content_type
     return headers
@@ -116,7 +118,7 @@ async def run_demo() -> int:
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = await load_mcp_tools(session)
-            llm = ChatAnthropic(model="claude-sonnet-4-5", max_tokens=400).bind_tools(tools)
+            llm = ChatAnthropic(model=ANTHROPIC_SONNET_MODEL, max_tokens=400).bind_tools(tools)
 
             async def call_model(state: MessagesState) -> dict[str, list[object]]:
                 return {"messages": [await llm.ainvoke(state["messages"])]}

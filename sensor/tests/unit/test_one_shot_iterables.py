@@ -14,12 +14,11 @@ same request body, or the same exception), and the sensor's estimate and
 stored content are those of the same call made with lists.
 
 The tests that compare estimates run on both of the OpenAI estimate's
-paths, on every machine: tiktoken, and its char/4 fallback, forced. Which
-one a call takes otherwise depends on the machine: tiktoken downloads its
-encoding data on first use and the unit suite blocks sockets, so a fresh
-CI runner takes the fallback while a developer machine with the data
-cached takes tiktoken. The tiktoken runs skip, saying so, where the data
-is not there.
+paths, on every machine: tiktoken, and its char/4 fallback, forced by
+making tiktoken's encodings unavailable to the test (``tiktoken_unavailable``
+in tests/conftest.py). Where tiktoken reads its encodings is fixed for the
+whole run (tests/tiktoken_cache.py); the tiktoken runs skip, saying so,
+where the run has none.
 """
 
 from __future__ import annotations
@@ -27,7 +26,6 @@ from __future__ import annotations
 import asyncio
 import collections.abc
 import copy
-import functools
 import gc
 import inspect
 import io
@@ -59,11 +57,11 @@ from flightdeck_sensor.interceptor.openai import (
     patch_openai_classes,
     unpatch_openai_classes,
 )
-from flightdeck_sensor.providers import openai as openai_provider
 from flightdeck_sensor.providers.anthropic import AnthropicProvider
 from flightdeck_sensor.providers.openai import OpenAIProvider
 from flightdeck_sensor.transport.body_limit import serialize_event
 from flightdeck_sensor.transport.client import ControlPlaneClient
+from tests import tiktoken_cache
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -251,29 +249,17 @@ def _sdks_unpatched() -> Iterator[None]:
     unpatch_openai_classes()
 
 
-@functools.cache
-def _tiktoken_unavailable() -> str | None:
-    """Why tiktoken cannot encode for :data:`OPENAI_MODEL` here, or None."""
-    try:
-        import tiktoken
-
-        tiktoken.encoding_for_model(OPENAI_MODEL).encode("x")
-    except Exception as exc:
-        return f"{type(exc).__name__}: {exc}"
-    return None
-
-
 @pytest.fixture(params=["tiktoken", "char-4 fallback"])
-def estimate_path(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+def estimate_path(request: pytest.FixtureRequest) -> str:
     """The OpenAI estimate's path for the test: tiktoken, or the char/4
     fallback it takes when tiktoken cannot count (see the module
     docstring)."""
     if request.param == "tiktoken":
-        reason = _tiktoken_unavailable()
+        reason = tiktoken_cache.cannot_encode(OPENAI_MODEL)
         if reason is not None:
-            pytest.skip(f"tiktoken has no encoding data for {OPENAI_MODEL} here: {reason}")
+            pytest.skip(reason)
     else:
-        monkeypatch.setattr(openai_provider, "_try_tiktoken_count", lambda messages, model: None)
+        request.getfixturevalue("tiktoken_unavailable")
     return str(request.param)
 
 

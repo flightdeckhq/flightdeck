@@ -1,9 +1,14 @@
-"""Checks that a recorded OTLP fixture holds nothing of the recording machine
-or of the accounts and keys it ran with.
+"""Checks that a recorded fixture holds nothing of the recording machine or
+of the accounts and keys it ran with, and says where it came from.
+
+Two trees: ``tests/fixtures/otlp`` (what exports OpenTelemetry) and
+``tests/fixtures/agents`` (coding agents that report another way), each
+``<agent>-<version>/<scenario>/manifest.json`` with its files beside it.
 
 Shared by the recorders (tests/otlp/recorder.py, used by
-record_claude_code.py and record_genai.py), which refuse to write a
-scenario that fails them, and by tests/integration/test_otlp_fixtures.py.
+record_claude_code.py, record_codex.py and record_genai.py), which refuse
+to write a scenario that fails them, and by
+tests/integration/test_otlp_fixtures.py.
 Dependency-free: protobuf files are read with a minimal wire-format
 walker, so the checks run where opentelemetry-proto is not installed.
 """
@@ -34,6 +39,14 @@ PLACEHOLDERS = {
     "anthropic.organization.id": "00000000-0000-4000-8000-000000000003",
     "anthropic.workspace.id": "wrkspc_000000000000000000000001",
 }
+# OpenAI's id of one request: with it, the provider finds the account. Not
+# matched: Anthropic's ids, which are not hex, and the zero-padded numbers
+# the recorder writes in place of these.
+PROVIDER_REQUEST_ID = re.compile(r"\breq_(?!0{16})[0-9a-f]{32}\b")
+# Cloudflare's id of a request, which ends in the code of the airport
+# nearest to whoever sent it, and what the recorder writes instead.
+PROVIDER_RAY = re.compile(r"\b(?!0{16})[0-9a-f]{16}-[A-Z]{3}\b")
+PLACEHOLDER_RAY = "0" * 16 + "-XXX"
 DROPPED_EVENTS = {"claude_code.managed_settings_resolved", "claude_code.plugin_loaded"}
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # Credentials and account ids, by their published shapes: an Anthropic or
@@ -62,6 +75,25 @@ TILDE_HOME = re.compile(r"(?<![\w~])~([A-Za-z][A-Za-z0-9._-]*)/")
 FORBIDDEN = ("/mnt/", "C:\\", "/Users/", "/root/", "/var/folders/")
 # Control characters a string value may hold and still be text.
 _TEXT_CONTROLS = ("\n", "\r", "\t")
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+TREES = (FIXTURES / "otlp", FIXTURES / "agents")
+# The coding agents a fixture can be of, by connector id: the coding types
+# of contracts/client_types.json (a test compares the two).
+AGENTS = {"claude-code", "codex", "opencode", "gemini-cli", "copilot", "cursor"}
+# Where a coding agent's payloads came from, and what each origin has to
+# state beside itself.
+SOURCES: dict[str, tuple[str, ...]] = {
+    # This repository's recorder ran the real program.
+    "recorded": (),
+    "third-party capture": ("project", "licence"),
+    "written from source": ("written_from",),
+}
+# Recorded before a manifest said where it came from.
+_BEFORE_SOURCES = {"claude-code-2.1.316"}
+# The lists of a manifest that name files: OTLP requests, what the agent's
+# hooks read, and any other payload.
+_FILE_LISTS = ("requests", "hooks", "files")
+
 # What the protobuf walker reports as the value of a KeyValue whose value
 # is not a string, so a placeholder key holding a number is still caught.
 NOT_A_STRING = "<not a string>"
@@ -175,7 +207,8 @@ def _json_walk(doc: Any) -> Iterator[tuple[str, Any]]:
             text = _as_text(raw) if raw else None
             if text is not None:
                 yield "text", text
-        for v in doc.values():
+        for k, v in doc.items():
+            yield "text", k
             yield from _json_walk(v)
     elif isinstance(doc, list):
         for v in doc:
@@ -203,6 +236,11 @@ def problems(path: Path, machine: Mapping[str, str] | None = None) -> list[str]:
         if not data:
             return [f"{path.name}: empty protobuf"]
         items = list(_pb_walk(data))
+    elif path.suffix == ".jsonl":
+        lines = data.decode("utf-8").splitlines()
+        items = [i for n in lines if n.strip() for i in _json_walk(json.loads(n))]
+    elif path.suffix != ".json":
+        items = [("text", data.decode("utf-8", errors="replace"))]
     else:
         items = list(_json_walk(json.loads(data)))
     named = [(label, _whole_word(v)) for label, v in (machine or {}).items() if v]
@@ -225,6 +263,8 @@ def problems(path: Path, machine: Mapping[str, str] | None = None) -> list[str]:
         if CREDENTIAL.search(text):
             # The match itself is not repeated: it may be a live key.
             out.append(f"{path.name}: a provider API key, token or account id")
+        if PROVIDER_REQUEST_ID.search(text) or PROVIDER_RAY.search(text):
+            out.append(f"{path.name}: a provider's request id")
         for user in HOME.findall(text):
             if user != "user":
                 out.append(f"{path.name}: home directory /home/{user}")
@@ -240,6 +280,53 @@ def problems(path: Path, machine: Mapping[str, str] | None = None) -> list[str]:
     return sorted(set(out))
 
 
+def scenarios() -> list[Path]:
+    """Every committed scenario of both trees."""
+    return sorted(p.parent for t in TREES for p in t.glob("*/*/manifest.json"))
+
+
+def fixture_files(scenario: Path) -> list[Path]:
+    """Every file of a scenario, in its folders too, the manifest included."""
+    return sorted(p for p in scenario.rglob("*") if p.is_file())
+
+
+def manifest_problems(scenario: Path) -> list[str]:
+    """What a scenario's manifest does not say about where the scenario
+    came from. An agent framework's manifest names its ``framework``
+    instead of an ``agent``."""
+    folder = scenario.parent.name
+    if folder in _BEFORE_SOURCES:
+        return []
+    manifest = json.loads((scenario / "manifest.json").read_text())
+    if "framework" in manifest and "agent" not in manifest:
+        return []
+    where = f"{folder}/{scenario.name}: manifest"
+    out = []
+    for key in ("scenario", "agent", "version", "system"):
+        if not (isinstance(manifest.get(key), str) and manifest[key]):
+            out.append(f"{where} has no {key}")
+    if not (isinstance(manifest.get("commands"), list) and manifest["commands"]):
+        out.append(f"{where} has no commands")
+    if not isinstance(manifest.get("content"), bool):
+        out.append(f"{where} does not say whether content was on")
+    if manifest.get("scenario") != scenario.name:
+        out.append(f"{where} is for another scenario")
+    if manifest.get("agent") not in AGENTS:
+        out.append(f"{where} names no known agent")
+    if folder != f"{manifest.get('agent')}-{manifest.get('version')}":
+        out.append(f"{where} is for another agent or version")
+    source = manifest.get("source")
+    if source not in SOURCES:
+        out.append(f"{where} has source {source!r}, not one of {list(SOURCES)}")
+    else:
+        out += [
+            f"{where} is a {source} and does not state its {key}"
+            for key in SOURCES[source]
+            if not manifest.get(key)
+        ]
+    return out
+
+
 def directory_problems(
     scenario: Path, machine: Mapping[str, str] | None = None
 ) -> list[str]:
@@ -248,8 +335,9 @@ def directory_problems(
     exactly the request files present."""
     out: list[str] = []
     manifest = json.loads((scenario / "manifest.json").read_text())
-    listed = {r["file"] for r in manifest["requests"]}
-    present = {p.name for p in scenario.iterdir() if p.name != "manifest.json"}
+    listed = {f["file"] for key in _FILE_LISTS for f in manifest.get(key, [])}
+    present = {p.relative_to(scenario).as_posix() for p in fixture_files(scenario)}
+    present.discard("manifest.json")
     if listed != present:
         out.append(
             f"{scenario.name}: manifest lists {sorted(listed ^ present)} differently from the files"

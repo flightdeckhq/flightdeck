@@ -50,7 +50,7 @@ func TestTrimRoleIsStrStrip(t *testing.T) {
 
 func loadVectors(t *testing.T) identityVectors {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "contracts", "identity_vectors.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "identity_vectors.json"))
 	if err != nil {
 		t.Fatalf("read contracts/identity_vectors.json: %v", err)
 	}

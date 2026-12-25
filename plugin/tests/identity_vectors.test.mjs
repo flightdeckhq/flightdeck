@@ -1,6 +1,6 @@
 // The plugin reproduces contracts/identity_vectors.json, the identity
 // derivation vectors generated from the Python sensor. The Go ingestion
-// port (ingestion/internal/identity) asserts the same file, so the three
+// port (ingestion/identity) asserts the same file, so the three
 // implementations cannot drift apart unnoticed.
 
 import { describe, it } from "node:test";

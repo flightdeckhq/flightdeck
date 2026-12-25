@@ -162,6 +162,9 @@ type EventPayload struct {
 	// the plugin's session_start POST failed because the stack was
 	// down at process start -- the worker lazy-creates the row with NULL
 	// context, and a later event's context finally populates it).
+	// For a client with two sources (writer.HasTwoSources) the worker
+	// merges the context of every event but a session_end into the
+	// stored one key by key instead (MergeSessionContext).
 	Context map[string]interface{} `json:"context,omitempty"`
 
 	// Token attribution. Injected by the ingestion API on
@@ -466,8 +469,10 @@ type SubagentMessage struct {
 // settled yet because state another goroutine, or another worker
 // replica, is still writing has not landed: a session_end whose
 // session_start is in flight, an event carrying content whose session
-// has no capture posture yet, or a late call of an assembled
-// OpenTelemetry session whose re-attaching session_start is in flight.
+// has no capture posture yet, a late call of an assembled
+// OpenTelemetry session whose re-attaching session_start is in flight,
+// or a late call of a client with two sources whose session's end is
+// not stored yet.
 // The consumer NAKs the message with a delay instead of logging a
 // processing error, and the message comes back on its next delivery.
 // The processor never returns it on the final delivery (FinalDelivery):

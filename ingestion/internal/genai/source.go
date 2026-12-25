@@ -64,6 +64,16 @@ var sources = []Source{
 	{Scope: "gcp.vertex.agent", Label: LabelGoogleADK, VersionFrom: VersionFromScope, TrustProvider: true},
 }
 
+// Labels returns the label of every framework the dialect maps, in the
+// scope table's order.
+func Labels() []string {
+	out := make([]string, len(sources))
+	for i, s := range sources {
+		out[i] = s.Label
+	}
+	return out
+}
+
 // SourceForScope returns the framework a scope name belongs to.
 func SourceForScope(scope string) (Source, bool) {
 	for _, s := range sources {

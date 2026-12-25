@@ -436,6 +436,7 @@ flightdeck/
 │   │       ├── writer.go       # Upsert agents, sessions, events, event_content on storage.DB (shared SQL)
 │   │       ├── queries_postgres.go # The statements that differ per backend: jsonb operators, FOR UPDATE CTEs, xmax
 │   │       ├── queries_sqlite.go   # Their SQLite forms: json_* functions, IMMEDIATE transactions
+│   │       ├── two_sources.go      # Codex and Gemini CLI sessions: late calls by date, the context merged key by key
 │   │       ├── db.go           # Database URL: Postgres lock timeout under the processing deadline
 │   │       ├── uuid.go         # Canonical lower-case ids on both backends
 │   │       ├── backfill.go     # Batched model-id backfill of events stored with raw ids
@@ -544,8 +545,8 @@ flightdeck/
 │   │   │   ├── directives/     # DirectiveCard
 │   │   │   └── ui/             # shadcn/ui primitives (owned, copied into project) plus DateRangePicker,
 │   │   │                       # Pagination, TruncatedText, OSIcon, OrchestrationIcon, provider icons / logos
-│   │   ├── hooks/              # useFleet, useSession, useSessionEvents, useAnalytics, useSearch, useWebSocket,
-│   │   │                       # useHistoricalEvents, useAgentSummary, useAgentEvents, useAgentRuns,
+│   │   ├── hooks/              # useFleet, useFleetWindow, useSession, useSessionEvents, useAnalytics, useSearch,
+│   │   │                       # useWebSocket, useHistoricalEvents, useAgentSummary, useAgentEvents, useAgentRuns,
 │   │   │                       # useDebouncedValue, useTheme
 │   │   ├── store/
 │   │   │   ├── fleet.ts        # Zustand: fleet state, session map, WebSocket stream
@@ -4831,11 +4832,17 @@ the event is redelivered whole. An event that sets
 `has_content` without a `content` blob is stored with
 `has_content=false`.
 
-`session_start` events additionally carry an optional top-level `context`
-field with the runtime context dict (orchestration, git, frameworks, etc.).
-Other event types omit it. The worker writes it once to `sessions.context`
-via `UpsertSession ON CONFLICT` deliberately omitting `context` on
-subsequent writes (set-once semantics).
+Events may carry an optional top-level `context` field with the runtime
+context dict (orchestration, git, frameworks, etc.). The sensor sends it
+on `session_start` only; other clients may send it on any event. The
+worker reads it on every type but `session_end`. For every client but two
+it is stored once: the first non-empty context, whichever event brings
+it, becomes `sessions.context`, and the context of a later event does not
+change it. The exception is Codex CLI (`codex`) and Gemini CLI
+(`gemini_cli`): the worker merges the context of each of their events
+into the stored one key by key, and a later `session_start` from their
+hooks replaces the keys it carries (see Session state machine > A context
+from two sources).
 
 #### Token, model and cost fields
 
@@ -5252,7 +5259,10 @@ message in its reason. A failed publish to NATS is 503, which OTLP
 exporters retry; the deterministic event ids make the retry safe. So is a
 failed session read (below): the request publishes nothing, is charged
 nothing, and is answered 503.
-A request whose records are all used carries no `partial_success`.
+A request whose records are all used carries no `partial_success`,
+unless content it declared was withheld (Content, below): the message
+then says so, with a rejected count of 0, the form OTLP gives a warning
+(an exporter does not resend because of it).
 A request carrying GenAI records is answered 200 only once they are
 staged, and 503 with `Retry-After: 1` when staging fails (see GenAI
 dialect > Staging); a GenAI record counts as used once it is staged.
@@ -5290,8 +5300,9 @@ the media type is not supported. OTLP JSON is decoded as protojson after
 a streaming pass rewrites its hex trace and span ids as base64 in place;
 an id must be empty, 8 bytes or 16 bytes (16 or 32 hex characters), and
 unknown fields are ignored. Every export, answered or refused, is logged
-with its signal, status and counts or reason, since an exporter seldom
-reports what the receiver answered: at info level, except a missing or
+with its signal, status and counts (events published, units staged,
+records rejected, records whose content was withheld) or reason, since an
+exporter seldom reports what the receiver answered: at info level, except a missing or
 invalid token (401), which is logged at debug so a flood of
 unauthenticated requests cannot flood the log.
 
@@ -5345,6 +5356,75 @@ Code dialect's `source "claude-code" is not mapped`), and so is every
 record of any other resource, with a message naming its scope (`scope
 "<name>" is not mapped`).
 
+**Content.** Content that arrives over OTLP is kept only when two things
+hold. The exporter declares it: the resource carries
+`flightdeck.capture_prompts=true`. And the server allows it: ingestion
+runs with `FLIGHTDECK_OTLP_CONTENT` unset or `declared`. With
+`FLIGHTDECK_OTLP_CONTENT=off` the receiver removes the attribute, every
+occurrence of it, from every resource of a logs or traces request before
+a dialect reads the request. Everything after that runs as for an
+exporter that never declared capture: each session a request starts says
+`capture_prompts=false`, its events carry no content or error text, and
+GenAI records are staged as metadata only, which also turns off a trace
+that was being staged with content and deletes what it had staged. The
+setting belongs to the server's operator: no request, resource attribute,
+token or API call changes it, and it can only withhold content, never
+turn capture on. Any other value refuses the start, naming the two, so a
+typo cannot leave content on. It covers the OTLP routes; the sensor and
+the plugin declare capture on `POST /v1/events`. Ingestion logs the
+setting once at start (`otlp content capture`).
+
+An exporter whose declaration is not honoured is told in
+`partial_success`: `content not stored: content capture is off on this
+server (3 log records asked for it)`, counting the records of the
+resources that declared capture, joined with `; ` to the reasons for any
+rejected records. The export's log line has the same count as
+`content_withheld`. Both are counts; neither quotes an attribute.
+
+What the setting does not reach: it is applied to a request as it
+arrives, by the replica that receives it, so it holds for all traffic
+once every replica has restarted with it. Content already in
+`event_content` stays, and content staged or published to the message bus
+before the restart is still assembled and stored. A session that began
+with capture on keeps `capture_prompts=true` on its row, which is written
+once; its later events carry no content. A session that began under `off`
+stays without content after the server goes back to `declared`; new
+sessions capture again.
+
+Many agents send content whatever their own switches say, so what arrives
+never counts as a declaration. Every dialect follows these rules:
+
+1. Only the resource attribute declares capture. That a record carries
+   content, or that the agent has a content switch of its own and it is
+   on, is never a declaration.
+2. A dialect reads by allowlist: it names every attribute it reads and
+   treats each as metadata or as content. An attribute it does not name is
+   not copied, stored, echoed in a response or logged.
+3. Content goes through one accessor per dialect, which yields nothing
+   while the resource's capture is off. This is what keeps content out
+   when capture was not declared, and under `off` too: the router removes
+   the declaration, not the content.
+4. Three reads of content are allowed with capture off, in memory only:
+   error text, to choose one of the fixed error types; Claude Code's
+   `tool_parameters`, for the MCP server and tool names alone; and
+   whether a Google ADK log record carries messages at all. Nothing else
+   of them reaches an event, a staged record or a log.
+5. A record that is only content is counted as rejected
+   (`claude_code.assistant_response`).
+6. A tool, agent or server name is metadata, and an event carries at most
+   its first 256 bytes, cut at a UTF-8 boundary. A field called a name
+   that holds a command line, a path or a URL is content.
+7. Where an `llm_error` carries the provider's text, the text follows a
+   summary and `: `, and the summary alone (`Claude Code API error (HTTP
+   529)`) is what is left with capture off.
+8. Every synthetic `session_start` carries `context.telemetry`: `otlp`, or
+   a value that begins with `otlp+` for a source that adds another channel
+   to its telemetry.
+9. Every source the router maps has a case, from its own recordings, in
+   the test that sends declared content to a server set to `off` and looks
+   for it in every event, staged record, answer and log line. The test
+   takes the sources from the router and fails for one without a case.
+
 The rest of this section up to GenAI dialect describes the Claude Code
 dialect. Attribute values are read whatever their OTLP type: Claude Code sends
 numbers and booleans as strings (`"409"`, `"true"`), and the literal
@@ -5374,7 +5454,8 @@ belong to a child session, `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>/<agent_id>")`, with
 `parent_session_id` the parent's id and `agent_role` the record's
 `agent.name`, else the `<type>` of a `query_source` of the form
-`agent:builtin:<type>`, else none. A sub-agent's tool records carry
+`agent:builtin:<type>`, else none; the role is trimmed and cut to 256
+bytes at a UTF-8 boundary, as every name is. A sub-agent's tool records carry
 neither, so they take the role another record of the same sub-agent in
 the request names, else the one stored on the child's row (read with the
 session, below) or, when the replica has the session cached, the one it
@@ -5508,26 +5589,26 @@ own default; any other value fails validation, so the session's
 `cost_reported` therefore counts toward
 `estimated_cost` only on a session the operator declares metered.
 
-**Capture.** OTLP content is off unless the exporter declares it: a
-session captures prompts when its resource carries
-`flightdeck.capture_prompts=true`. With capture off, ingestion sends no
-prompt text, response text, `tool_input`, MCP arguments or results, or
-error text: only names, ids, counts, durations and success. With capture
-on, the prompt goes on the `pre_call` as a `PromptContent`
-(`provider=anthropic`, the prompt as one user message, the shape the
-plugin's `pre_call` uses; Claude Code names no model on a prompt, so
-the `pre_call` has none), `tool_input` goes on the `tool_call` or
-`mcp_tool_call` as the record carries it (the JSON document it encodes,
-else the string), in the `event_content.tool_input` column through the
-tool-capture envelope the sensor and plugin use (`provider` `anthropic`,
-or `mcp` with `model` the server name), and error text on its error
-block; content is cut to
-fit the 768 KiB event body limit as the plugin cuts it. Claude Code sends
-the prompt only when `OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a
-failed tool's error text only when `OTEL_LOG_TOOL_DETAILS=1`. A
-repository's project settings can set `OTEL_RESOURCE_ATTRIBUTES` (and
-with it `flightdeck.capture_prompts`) and `OTEL_SERVICE_NAME` through
-their `env`, which Claude Code applies over the shell, but not the
+**Capture.** OTLP content is off unless the exporter declares it and the
+server allows it (Content, above): a session captures prompts when its
+resource carries `flightdeck.capture_prompts=true`. With capture off,
+ingestion sends no prompt text, response text, `tool_input`, MCP
+arguments or results, or error text: only names, ids, counts, durations
+and success. With capture on, the prompt goes on the `pre_call` as a
+`PromptContent` (`provider=anthropic`, the prompt as one user message,
+the shape the plugin's `pre_call` uses; Claude Code names no model on a
+prompt, so the `pre_call` has none), `tool_input` goes on the
+`tool_call` or `mcp_tool_call` as the record carries it (the JSON
+document it encodes, else the string), in the `event_content.tool_input`
+column through the tool-capture envelope the sensor and plugin use
+(`provider` `anthropic`, or `mcp` with `model` the server name), and
+error text on its error block; content is cut to fit the 768 KiB event
+body limit as the plugin cuts it. Claude Code sends the prompt only when
+`OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a failed tool's error
+text only when `OTEL_LOG_TOOL_DETAILS=1`. A repository's project
+settings can set `OTEL_RESOURCE_ATTRIBUTES` (and with it
+`flightdeck.capture_prompts`) and `OTEL_SERVICE_NAME` through their
+`env`, which Claude Code applies over the shell, but not the
 `OTEL_LOG_*` switches, which Claude Code ignores there; only managed
 settings, or `--settings`, outrank a repository's settings.
 
@@ -5888,7 +5969,8 @@ until each sets
 default, `metered`.
 
 **Capture.** A GenAI record's content is kept only when its own
-resource declares `flightdeck.capture_prompts=true`, and a trace's
+resource declares `flightdeck.capture_prompts=true` on a server that
+keeps OTLP content (Content, above), and a trace's
 posture is the AND of every resource that contributed to it: once one
 record of a trace comes without capture, the trace's staged content is
 deleted and none is staged after it. A record is read only for the
@@ -6166,8 +6248,9 @@ stored the re-attaching `session_start` published ahead of it finds the
 row closed with its own stream sequence above `closed_seq`, and its
 tokens are not added.
 
-Two redeliveries close these gaps, as the delayed redelivery of an
-early `session_end` does, each after one second and after two:
+Three redeliveries close these and one more gap, as the delayed
+redelivery of an early `session_end` does, each after one second and
+after two:
 
 - an event carrying content whose row is missing or has no capture
   posture, before the worker falls back to lazy creation;
@@ -6176,11 +6259,18 @@ early `session_end` does, each after one second and after two:
   its row closed with its stream sequence above a known `closed_seq`,
   when the row's `context` carries `otel_trace_id`, before the worker
   falls back to the closed-session skip. The session guard already reads the row, so the check costs no
-  extra query. Every other event on a closed row, and every other
-  client's session, is skipped at once, as before a redelivery existed:
-  a plugin's or sensor's straggler after its end is not delayed.
+  extra query;
+- a token-bearing event of a `codex` or `gemini_cli` session that finds
+  its row closed while the end of that run is not stored as an event
+  yet, so the call's date has nothing to be compared with (see Session
+  state machine > Late calls by date).
 
-A start published ahead of them on another replica lands in that time.
+Every other event on a closed row, and every other client's session, is
+skipped at once: a plugin's or sensor's straggler after its end is not
+delayed.
+
+A start published ahead of them on another replica, or the event row of
+an end being applied, lands in that time.
 The waiting spends deliveries, so the last delivery the budget allows
 always takes the fallback (lazy creation, or the skip with the event
 row stored) and never ends the message: a transient database error on
@@ -6371,6 +6461,54 @@ the user's explicit end signal. The one exception is a re-attachment: a
 `session_start` revives a closed row unless its own `session_end` was
 published after it (see Session attachment flow).
 
+**Late calls by date.** Codex CLI (`codex`) and Gemini CLI
+(`gemini_cli`) export their telemetry after their session-end hook has
+run, so the last call of nearly every run is published after the end it
+precedes, and its stream sequence cannot tell it from a call made later.
+For sessions of these two clients, a token-bearing event the sequence
+does not place before the end is compared by date as well:
+
+| The run's end | The call | Result |
+|---|---|---|
+| stored | dated at or before it | its tokens are added to the session and the agent; the session stays closed |
+| stored | dated after it | left out |
+| not stored | any date | redelivered after 1 s and 2 s; left out, with a log line, on the last delivery |
+
+The end is the session's latest stored `session_end` that the client
+sent, and it is this run's only when no stored `session_start` is dated
+after it. It is not stored when the worker has closed the row and not yet
+written the end's event, and when the reaper closed the run
+(`close_reason=orphan_timeout`): the reaper dates its end by the server's
+clock, so that date is never compared. Call and end are dated on the
+user's machine by one clock; `ended_at` and the server's clock take no
+part, so a server whose clock is ahead or behind changes nothing. Dates
+compare at the database's precision (microseconds on Postgres,
+milliseconds on SQLite). The rule is limited to these clients because old
+versions of the Claude Code plugin send a call again under a new id,
+which it would count twice.
+
+One call can be left out although its run is open: with several worker
+replicas, a resumed run's call can be handled before the `session_start`
+that re-attaches the session. It is then compared with the previous run's
+end, is dated after it, and is not redelivered. The hook sends that start
+when the run begins, normally seconds before the first call.
+
+**A context from two sources.** The same two clients describe a session
+from two sides: Flightdeck's hooks know the directory, the Git state and
+`supports_directives`, the telemetry knows the client's version and
+terminal. Their `sessions.context` is therefore merged key by key, where
+every other client's is written once and kept whole:
+
+- a `session_start` whose context says `telemetry=otlp+hooks` (sent by
+  the hooks) replaces the keys it carries and keeps the others, so it
+  wins over what telemetry wrote whichever came first, and a resume
+  refreshes the directory;
+- the context of any other event, a `session_start` that telemetry
+  caused included, adds the keys the row lacks and never changes one that
+  is there. This also happens on a closed session, because in a short run
+  the first record can arrive after the end. A `session_end` is the one
+  event whose context is not read.
+
 ### Handlers
 
 `workers/internal/processor/session.go` exposes:
@@ -6408,7 +6546,8 @@ published after it (see Session attachment flow).
 Every handler except `HandleSessionStart`, `HandleSessionEnd` and
 `HandleMCPServerAttached` (which always follows `HandlePostCall`) runs
 `handleSessionGuard` before its write: `closed` sessions skip the session
-side effects with a warn log; `stale` and `lost` sessions are revived to
+side effects with a warn log (but for the late calls and the context fill
+described above); `stale` and `lost` sessions are revived to
 `active` with `last_seen_at` advanced; unknown `session_id`s are
 lazy-created so the event lands instead of FK-violating at `InsertEvent`;
 a row that no agent owns yet (a parent stub) is first attributed to the
@@ -6463,7 +6602,9 @@ five focused functions:
    identity columns from the event payload; COALESCE and CASE branches
    let a lazy-created row absorb the real session_start data when it
    arrives. Real values are write-once; only the `"unknown"` sentinel is
-   upgradable.
+   upgradable. The context of a `codex` or `gemini_cli` session is merged
+   after the upsert (`MergeSessionContext`; see Session state machine > A
+   context from two sources).
 4. **`workers/internal/writer/writer.go::ReviveIfRevivable`**.
    State flip only: `{stale, lost} → active` plus `last_seen_at = NOW`.
    Called by `handleSessionGuard` before any non-`session_start` side
@@ -8294,7 +8435,15 @@ strips gateway and platform prefixes, Bedrock region prefixes (`us.`,
 `eu.`, `apac.`, `global.`) and the `anthropic.` vendor prefix with its
 `-v1:0` suffix, the Vertex `@date` suffix and OpenRouter's `:free` /
 `:beta` suffixes, and turns dotted Claude versions into the API's
-hyphenated form. A dated snapshot keeps its date. An OpenAI fine-tune
+hyphenated form. Before any of those, a Claude id (one containing
+`claude`) loses a trailing context-window tag, a number and `k` or `m`
+in brackets: `claude-opus-5-5[1m]` is `claude-opus-5-5`. It is the same
+model, and a long prompt's price follows its token count. Claude Code's
+hooks send the tag and its transcripts do not, so without this rule one
+session would alternate between two models. The tag stays in
+`model_requested`. Brackets in any other vendor's id are kept, because
+what they mean there is unknown.
+A dated snapshot keeps its date. An OpenAI fine-tune
 (`ft:<base>:<org>:...`) becomes `ft:` plus its canonical base model, the
 form the catalogue prices it under, and a Hugging Face Hub model a local
 server pulled (`hf.co/<org>/<model>:<quant>`) is kept whole, host and
@@ -9163,8 +9312,9 @@ Modal layout:
   Toggling **Show sub-agents** rescopes the lanes and the
   feed in lockstep. The modal does not open its own
   WebSocket — the host page drives `lastEvent`: `Fleet.tsx`
-  via its `useFleet()` call on `/fleet`, `Agents.tsx` via the
-  same hook called purely for its side-effect on `/agents`. A
+  through `useFleetWindow`, which calls `useFleet`, on `/fleet`,
+  `Agents.tsx` by calling `useFleet` purely for its side-effect
+  on `/agents`. A
   feed row click reuses the same `setSelectedEvent` setter
   the swimlane circle click does, so the event detail drawer
   mounted inside the Dialog opens identically from either
@@ -9800,6 +9950,14 @@ a call opened from it) keeps its own scroll position for the run: a
 tab opens at its top the first time and where it was left after that,
 and a newly opened call opens at its top.
 
+What is open in the drawer belongs to its run. When the drawer switches
+to another run or closes, it drops the call open in the Prompts tab, the
+row the Prompts list highlights and the event opened in Mode 2, so the
+next run shows its own list or Timeline, and so does the first run when
+the user returns to it. The selected tab carries over (an `initialTab`
+from the caller replaces it). Fleet, which owns `directEventDetail`,
+clears it whenever it switches the drawer to a run without an event.
+
 The drawer reads its run through its own fetch (`useSession`), and the
 fleet store's live stream tells it when to refetch: on an
 `mcp_server_attached` event of the run (the MCP SERVERS panel), when
@@ -9861,7 +10019,11 @@ loaded events (the ones its Timeline holds) that stored content of the
 types `post_call`, `tool_call`, `mcp_tool_call`, `mcp_prompt_get` and
 `embeddings`, newest first, one row each with its event-type badge,
 its time and its model (a tool call's tool name), each opening in
-`PromptViewer`; "← Back to event list" returns to the opened call's
+`PromptViewer`. Opening a call, from the list or with the Timeline's
+"View Prompts →", removes the control that opened it, so keyboard focus
+goes to the call's "← Back to event list" button and stays in the
+drawer; returning to the Prompts tab with a call open moves no focus.
+"← Back to event list" returns to the opened call's
 row: back at the distance from the top of the view it had when the
 call was opened (calls that arrived at the list's top meanwhile do not
 move it), brought into view if it would be outside it, and holding
@@ -10245,6 +10407,15 @@ in the server's order, with `order=desc`. The drawer's page-size pill
 sets how many events its fetch and each "Show older" page ask for;
 changing it refetches the run and merges the answer, so the drawer
 keeps showing every event it already holds.
+
+Fleet also loads the window once more when the live stream first opens
+(`dashboard/src/hooks/useFleetWindow.ts`), so an event stored between
+the load and the open is not missed for a run the page holds. Only the
+events are loaded: the roster, the run list and an open drawer are
+fetched again after a reconnect, not on the first open. A run that
+starts in that moment may have no row until the next load. A first load
+still in flight when the stream opens is aborted, and the one that
+replaces it ends at the open.
 
 The live feed is seeded from the same pages and keeps the newest
 `FEED_MAX_EVENTS` events by arrival (`mergeFeedEvents`), so history
@@ -10926,9 +11097,12 @@ session map, WebSocket stream, customDirectives slice.
 
 `dashboard/src/hooks/useWebSocket.ts` reconnects with exponential
 backoff: 1s → 2s → 4s, capped at 30s, starting over after every
-successful open. When a socket opens after an earlier one was lost it
-calls the caller's `onReconnect`; `useFleet` uses it to refetch what
-the page missed while the stream was down (see Fleet view).
+successful open. The first socket that opens calls the caller's
+`onFirstOpen`, which the Fleet page uses to load its window's events
+again (see Bulk historical events hook). When a socket opens after an
+earlier one was lost it calls `onReconnect` instead; `useFleet` uses it
+to refetch what the page missed while the stream was down (see Fleet
+view).
 
 ---
 
@@ -10958,9 +11132,12 @@ Protection Policy, Event taxonomy) and the rest of the
 
 Carries the identity 5-tuple plus `flavor`, `framework`, `model`,
 `agent_type`, and an optional `context` dict (orchestration, git,
-frameworks, hostname, OS, Python version, k8s details). Set-once: the
-worker's `UpsertSession ON CONFLICT` deliberately omits `context` on
-subsequent writes.
+frameworks, hostname, OS, Python version, k8s details). The worker
+stores the context once: a later `session_start` does not change a stored
+one. The exception is a `codex` or `gemini_cli` session, whose context is
+merged key by key from its `session_start` events and its other events,
+so a later `session_start` can change it (see Session state machine > A
+context from two sources).
 
 Operator-actionable enrichment:
 
@@ -11074,8 +11251,9 @@ Operator-actionable enrichment additionally carries:
   from the same header), so a plain call and a raw-view call with the
   same reply report the same id.
   `query_source` is the Claude Code call site a call came from (for
-  example `sdk` or `agent:builtin:general-purpose`), set only on calls
-  reported over OTLP (see Ingestion API > OTLP ingest).
+  example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
+  a UTF-8 boundary and set only on calls reported over OTLP (see
+  Ingestion API > OTLP ingest).
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
   `azure` for Azure OpenAI hosts; an Anthropic call reports `anthropic`, `bedrock`, `bedrock-mantle`, `aws`,
@@ -14387,8 +14565,9 @@ domain to find the running instance.
 The three tables below list what each of the three services reads.
 The `flightdeck` binary runs them in one process: the tuning variables
 among them (stream limits, rate limit, pool size, reconciler and orphan
-timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path)
-keep their names and defaults under it, and the rest it decides itself.
+timings, `SHUTDOWN_TIMEOUT_SECS`, the CORS origin, the pricing path) and
+`FLIGHTDECK_OTLP_CONTENT` keep their names and defaults under it, and
+the rest it decides itself.
 It sets `FLIGHTDECK_POSTGRES_URL` (to the URL of whichever database its
 flags select, the default SQLite file included) and
 `FLIGHTDECK_JWT_SECRET`, sets `ENVIRONMENT` to `dev` when it serves on
@@ -14411,6 +14590,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_POSTGRES_URL` | Postgres DSN, required by the standalone service; percent-encode reserved characters in the password (`@` as `%40`), since the URL's `user:password` part ends at the first `@` |
 | `FLIGHTDECK_NATS_URL` | NATS connection URL (default `nats://nats:4222`). A token goes in the URL's user slot (`nats://<token>@nats:4222`; a lone user is sent as the auth token, so the token is limited to URL-unreserved characters), as the Helm chart does for its NATS cluster |
 | `ENVIRONMENT` | `dev` enables `tok_dev` token; any other value rejects it with 401 |
+| `FLIGHTDECK_OTLP_CONTENT` | Whether content from OTLP sources may be kept: `declared` (the default) keeps it when the exporter declares `flightdeck.capture_prompts=true`; `off` never does, whatever an exporter declares. The service refuses to start on any other value. See OTLP ingest > Content |
 | `FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS` | Age limit of the `FLIGHTDECK` stream in hours (default 72, at least 1); see Worker / Event Processing > The FLIGHTDECK stream |
 | `FLIGHTDECK_NATS_STREAM_MAX_SIZE_MIB` | Size limit of the stream on each NATS server in MiB (default 5120, at least 64) |
 | `FLIGHTDECK_NATS_STREAM_REPLICAS` | NATS servers holding a copy of the stream, 1 to 5 (default 1). One server, the embedded one included, accepts a higher count without placing any further copy |

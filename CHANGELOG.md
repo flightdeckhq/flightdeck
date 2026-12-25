@@ -276,6 +276,21 @@ All notable changes to Flightdeck are documented here.
   the fast-mode premium of a model that no longer offers fast mode, such
   as claude-opus-4-8, so its recorded fast-mode calls keep theirs.
   Refreshing the list is a required step of every release.
+- **The Fleet page no longer misses events stored while it opens.** An
+  event stored after the page had loaded its time window and before its
+  live stream connected appeared only after a reload or a range change.
+  The page now loads the window's events once more when the stream first
+  connects.
+- **Switching the run drawer to another run closes the call that was
+  open in it.** A call opened in the Prompts tab, or an event opened with
+  "Open full detail →" or from its Fleet circle, stayed open under the
+  next run's header, so one run appeared to hold another run's call. The
+  next run now shows its own Prompts list or Timeline.
+- **Opening a call in the run drawer keeps keyboard focus in the
+  drawer.** Opening a call from the Prompts list, or with "View
+  Prompts →", dropped focus to the page behind the drawer. Focus now goes
+  to the call's "← Back to event list" button, so Enter returns to the
+  call's row and Tab goes on into the call.
 - **litellm streams on OpenAI are metered with the provider's counts on
   litellm 1.113.** That release sends the chat requests of its OpenAI
   route (OpenAI and the OpenAI-compatible providers it serves with the
@@ -719,6 +734,14 @@ All notable changes to Flightdeck are documented here.
   and cut the same way, with one **Show full inputs** for the whole
   list; and a stored input of any other shape (an empty list, a list
   mixing text and numbers, an object) as its JSON.
+
+- **A Claude Code session on a 1M-context model shows one model, not
+  two.** Claude Code's hooks name the model with a context-window tag
+  (`claude-opus-5-5[1m]`) and its model calls without one, so the
+  session's model alternated between the two names and the model filter
+  listed both. The workers now drop the tag from a Claude id; the id as
+  sent stays in the event's requested model. Rows stored before the
+  upgrade keep the tag.
 
 ## v0.11.0 — 2026-11-15
 

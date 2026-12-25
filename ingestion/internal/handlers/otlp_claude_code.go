@@ -134,7 +134,7 @@ func newCCResource(attrs otlpAttrs) *ccResource {
 	if r.billing == "" {
 		r.billing = claudeCodeDefaultBilling
 	}
-	r.capture, _, _ = attrs.boolean(otlpAttrCapturePrompts)
+	r.capture = attrs.declaresCapture()
 	return r
 }
 
@@ -165,6 +165,19 @@ type ccRecord struct {
 	eventID             string
 	sessionID           string // Flightdeck session id
 	rootID              string // the run's root Flightdeck session id
+}
+
+// content is a content attribute of the record (its prompt, a tool's
+// input, error text), and nothing while its resource's capture is off.
+// Everything of a record that is content is read through it, except the
+// two reads that stay in memory: an API error's text, to choose its type
+// (llmError), and tool_parameters, for an MCP tool's names
+// (mcpToolNames).
+func (rec *ccRecord) content(key string) (string, bool) {
+	if !rec.res.capture {
+		return "", false
+	}
+	return rec.attrs.content(key)
 }
 
 // otlpSessionID is the Flightdeck id of a Claude Code session, or of
@@ -206,10 +219,10 @@ func parseCCRecord(res *ccResource, lr *logspb.LogRecord, now time.Time) (*ccRec
 	if name == ccSubagentCompleted && rec.agentID == "" {
 		return nil, fmt.Sprintf("%q without agent_id", claudeCodeRecordPrefix+name)
 	}
-	rec.role = attrs.text("agent.name")
+	rec.role = boundedRole(attrs.text("agent.name"))
 	if rec.role == "" {
 		if t, ok := strings.CutPrefix(attrs.text("query_source"), "agent:builtin:"); ok {
-			rec.role = t
+			rec.role = boundedRole(t)
 		}
 	}
 	if rec.agentID == "" {
@@ -501,10 +514,7 @@ func (d *ClaudeCodeDialect) mapRecord(rec *ccRecord, s *ccSession) (map[string]a
 
 func (d *ClaudeCodeDialect) preCall(rec *ccRecord, s *ccSession) map[string]any {
 	p := d.basePayload(rec, s, "pre_call")
-	if !rec.res.capture {
-		return p
-	}
-	if prompt, ok := rec.attrs.content("prompt"); ok {
+	if prompt, ok := rec.content("prompt"); ok {
 		p["has_content"] = true
 		p["content"] = map[string]any{
 			"provider": claudeCodeProvider,
@@ -577,7 +587,7 @@ func (d *ClaudeCodeDialect) postCall(rec *ccRecord, s *ccSession) map[string]any
 		meta["request_id"] = id
 	}
 	if qs := a.text("query_source"); qs != "" {
-		meta["query_source"] = qs
+		meta["query_source"] = boundedName(qs) // it can hold a sub-agent's name
 	}
 	if len(meta) > 0 {
 		p["provider_metadata"] = meta
@@ -602,15 +612,15 @@ func (d *ClaudeCodeDialect) llmError(rec *ccRecord, s *ccSession) map[string]any
 	} else {
 		code = 0
 	}
-	// The error text is read to classify the error, and copied into the
-	// event only when capture is on.
-	text, hasText := a.content("error")
-	errorType := classifyClaudeCodeAPIError(code, text)
+	// The error text is read here only to choose the error's type; the
+	// event gets it through rec.content.
+	errorText, _ := a.content("error")
+	errorType := classifyClaudeCodeAPIError(code, errorText)
 	message := "Claude Code API error"
 	if code != 0 {
 		message += fmt.Sprintf(" (HTTP %d)", code)
 	}
-	if rec.res.capture && hasText {
+	if text, ok := rec.content("error"); ok {
 		message += ": " + clipOneLine(text, otlpAPIErrorMaxChars)
 	}
 	var requestID any
@@ -649,7 +659,7 @@ func mcpToolNames(a otlpAttrs) (server, tool string, ok bool) {
 	if json.Unmarshal([]byte(raw), &params) != nil || params.Server == "" || params.Tool == "" {
 		return "", "", false
 	}
-	return params.Server, params.Tool, true
+	return boundedName(params.Server), boundedName(params.Tool), true
 }
 
 func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]any, string) {
@@ -664,7 +674,7 @@ func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]an
 		p["server_name"] = server
 		p["tool_name"] = mcpTool
 	} else if name := a.text("tool_name"); name != "" {
-		p["tool_name"] = name
+		p["tool_name"] = boundedName(name)
 	}
 	if id := a.text("tool_use_id"); id != "" {
 		p["tool_use_id"] = id
@@ -675,11 +685,10 @@ func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]an
 	}
 	if success, present, ok := a.boolean("success"); present && ok && !success {
 		message := otlpRedactedErrorMessage
-		if rec.res.capture {
+		if text, ok := rec.content("error"); ok {
+			message = clipChars(text, otlpToolErrorMaxChars)
+		} else if rec.res.capture {
 			message = otlpNoToolErrorDetail
-			if text, ok := a.content("error"); ok {
-				message = clipChars(text, otlpToolErrorMaxChars)
-			}
 		}
 		p["error"] = map[string]any{
 			"error_type":  "other",
@@ -687,27 +696,25 @@ func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]an
 			"message":     message,
 		}
 	}
-	if rec.res.capture {
-		// A tool input that decodes to JSON null carries nothing, so the
-		// event claims no content rather than a content row whose input
-		// is empty.
-		if input, ok := a.content("tool_input"); ok && asJSONValue(input) != nil {
-			provider, model := claudeCodeProvider, ""
-			if isMCP {
-				provider, model = "mcp", server
-			}
-			p["has_content"] = true
-			p["content"] = map[string]any{
-				"system":      nil,
-				"messages":    []any{},
-				"tools":       nil,
-				"response":    map[string]any{},
-				"input":       nil,
-				"tool_input":  asJSONValue(input),
-				"tool_output": nil,
-				"provider":    provider,
-				"model":       model,
-			}
+	// A tool input that decodes to JSON null carries nothing, so the
+	// event claims no content rather than a content row whose input is
+	// empty.
+	if input, ok := rec.content("tool_input"); ok && asJSONValue(input) != nil {
+		provider, model := claudeCodeProvider, ""
+		if isMCP {
+			provider, model = "mcp", server
+		}
+		p["has_content"] = true
+		p["content"] = map[string]any{
+			"system":      nil,
+			"messages":    []any{},
+			"tools":       nil,
+			"response":    map[string]any{},
+			"input":       nil,
+			"tool_input":  asJSONValue(input),
+			"tool_output": nil,
+			"provider":    provider,
+			"model":       model,
 		}
 	}
 	return p, eventType
@@ -733,7 +740,7 @@ func (d *ClaudeCodeDialect) permissionDenied(rec *ccRecord, s *ccSession) map[st
 		data["tool_name"] = mcpTool
 		data["mcp_server"] = server
 	} else if name := a.text("tool_name"); name != "" {
-		data["tool_name"] = name
+		data["tool_name"] = boundedName(name)
 	}
 	if id := a.text("tool_use_id"); id != "" {
 		data["tool_use_id"] = id

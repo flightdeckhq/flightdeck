@@ -51,8 +51,7 @@ type genaiResource struct {
 }
 
 func newGenAIResource(src genai.Source, scope *commonpb.InstrumentationScope, attrs []*commonpb.KeyValue) genaiResource {
-	capture, _, _ := newOTLPAttrs(attrs).boolean(otlpAttrCapturePrompts)
-	return genaiResource{source: src, scope: scope, attrs: attrs, capture: capture}
+	return genaiResource{source: src, scope: scope, attrs: attrs, capture: newOTLPAttrs(attrs).declaresCapture()}
 }
 
 // add stages one record's fact, and its content, in its trace's batch.

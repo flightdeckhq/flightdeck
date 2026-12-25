@@ -205,11 +205,22 @@ function canonicalPath(p, pathModule) {
   }
 }
 
+/** Log an unexpected failure as one line, and keep the hook's exit status 0. */
+function logHookFailure(err) {
+  process.exitCode = 0;
+  process.stderr.write(`[flightdeck] WARN: hook failed: ${err?.message || err}\n`);
+}
+
 if (isMainModule()) {
-  // A hook must exit 0 and stay quiet: an unexpected throw is logged as
-  // one line instead of an unhandled rejection's stack trace and
-  // non-zero exit.
-  main().catch((err) => {
-    process.stderr.write(`[flightdeck] WARN: hook failed: ${err?.message || err}\n`);
-  });
+  // A hook must exit 0 and stay quiet: Claude Code shows the user every
+  // hook that fails. An unexpected throw, inside main() or in a callback
+  // outside it, is logged as one line instead of a stack trace and a
+  // non-zero exit; Node.js raises an unhandled rejection as an uncaught
+  // exception, so one listener takes both. A reader that has gone away
+  // (Claude Code exiting while an asynchronous hook still runs) is no
+  // failure at all. Nothing here calls process.exit: on Windows that
+  // crashes Node while a request is being cleaned up.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+  process.on("uncaughtException", logHookFailure);
+  main().catch(logHookFailure);
 }

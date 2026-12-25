@@ -772,6 +772,32 @@ jobs:
       - name: Plugin unit tests (Node 24)
         run: make test-plugin
 
+  # The plugin's hook commands on Windows, where Claude Code runs them in
+  # Git Bash, or in PowerShell when Git Bash is missing. hook_commands
+  # runs every command of hooks.json in sh, bash, Windows PowerShell 5.1
+  # and PowerShell 7, the last two with the rewrite and the statements
+  # Claude Code adds, and fails when one of the four is not installed;
+  # quiet_hooks runs every registered handler through PowerShell against a
+  # broken server. No Claude Code runs here.
+  plugin-windows:
+    name: Plugin hook commands on Windows
+    runs-on: windows-2022
+    # Both files take about half a minute; ten minutes ends a hung hook.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Hook commands in every shell, and quiet hooks
+        shell: pwsh
+        working-directory: plugin
+        run: node --test tests/hook_commands.test.mjs tests/quiet_hooks.test.mjs
+
   # Known-vulnerability scan of the npm (dashboard, plugin) and pip
   # (sensor) dependencies; the Go job's govulncheck covers the Go
   # modules and the release workflow's Trivy scan covers the images.

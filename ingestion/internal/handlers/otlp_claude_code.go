@@ -123,7 +123,7 @@ func newCCResource(attrs otlpAttrs) *ccResource {
 	r := &ccResource{
 		version: attrs.text("service.version"),
 		host:    attrs.text(otlpAttrHostName),
-		user:    attrs.text(otlpAttrUser),
+		user:    boundedName(strings.TrimSpace(attrs.text(otlpAttrUser))),
 		os:      attrs.text("os.type"),
 		arch:    attrs.text("host.arch"),
 		flavor:  attrs.text(otlpAttrFlavor),

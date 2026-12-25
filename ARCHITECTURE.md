@@ -5657,7 +5657,7 @@ OpenTelemetry SDK takes from `OTEL_RESOURCE_ATTRIBUTES`:
 | `flightdeck.capture_prompts` | `true` lets content be kept (Content, below) |
 | `flightdeck.flavor` | the agent's flavor |
 | `flightdeck.billing_mode` | `metered`, `subscription` or `local` |
-| `flightdeck.user` | the user of the agent's identity, before any user the telemetry names |
+| `flightdeck.user` | the user of the agent's identity, before any user the telemetry names; trimmed, cut to 256 bytes, and a blank one names nobody |
 | `host.name` | the host of the agent's identity |
 
 Some agents let a user configure the headers of their export and no
@@ -5682,7 +5682,9 @@ before a dialect is chosen, so everything after it reads them as if the
 exporter had put them on the resource. A key in the header replaces the
 resource's, because the header is set by whoever configured the export,
 while a resource can be set by a repository or by an
-`OTEL_RESOURCE_ATTRIBUTES` meant for another program. Capture is the exception, and can only be
+`OTEL_RESOURCE_ATTRIBUTES` meant for another program. One with an empty
+value replaces it too, and the dialect's default then applies, as if
+neither side had named the key. Capture is the exception, and can only be
 narrowed: a header that names it turns capture on only when it says
 `true` and the resource says `true` or nothing. So
 `flightdeck.capture_prompts=false` wins from either side, and `--otlp-content off` wins over both.

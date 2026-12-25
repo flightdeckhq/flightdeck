@@ -317,6 +317,46 @@ func TestFoldStaysWithinTheDecodeEstimate(t *testing.T) {
 	}
 }
 
+// A key with an empty value in the header takes the resource's away, and
+// the dialect's default applies as if neither side had named it. A blank
+// user names nobody either.
+func TestHeaderWithAnEmptyValueLeavesTheDefault(t *testing.T) {
+	for _, scenario := range declarationScenarios {
+		// The events alone: a staged GenAI resource keeps the empty value.
+		eventsOf := func(onResource, header []string) []byte {
+			_, events := declaredRun(t, scenario, onResource, header)
+			return mustMarshal(t, events)
+		}
+		unnamed := eventsOf(nil, nil)
+		for _, tc := range []struct{ key, header string }{
+			{otlpAttrFlavor, "flightdeck.flavor="},
+			{otlpAttrBillingMode, "flightdeck.billing_mode="},
+			{otlpAttrUser, "flightdeck.user="},
+			{otlpAttrUser, "flightdeck.user=%20"},
+		} {
+			if !bytes.Equal(eventsOf([]string{tc.key, "local"}, []string{tc.header}), unnamed) {
+				t.Errorf("%s: %q over the resource's own maps differently from no %s", scenario, tc.header, tc.key)
+			}
+			if bytes.Equal(eventsOf([]string{tc.key, "local"}, nil), unnamed) {
+				t.Errorf("%s: %s on the resource changes nothing, so this test shows nothing", scenario, tc.key)
+			}
+		}
+	}
+}
+
+// Both dialects trim the declared user and cut it to the length an
+// identity part may have.
+func TestDeclaredUserIsTrimmedAndBounded(t *testing.T) {
+	for _, scenario := range declarationScenarios {
+		_, events := declaredRun(t, scenario, nil, []string{"flightdeck.user=%20" + strings.Repeat("u", maxOTLPNameBytes+1) + "%20"})
+		for _, ev := range events {
+			if ev["user"] != strings.Repeat("u", maxOTLPNameBytes) {
+				t.Fatalf("%s: user %q", scenario, ev["user"])
+			}
+		}
+	}
+}
+
 // Every resource of a request gets the attributes, one without a resource
 // of its own included, on each signal.
 func TestFoldReachesEveryResourceOfEachSignal(t *testing.T) {

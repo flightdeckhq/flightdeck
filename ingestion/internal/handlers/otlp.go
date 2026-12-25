@@ -204,7 +204,8 @@ type OTLPStatus struct {
 
 // OTLPExportLogsResponse documents the JSON form of the OTLP
 // ExportLogsServiceResponse. partialSuccess is absent when every record
-// was used and no declared content was withheld.
+// was used, no declared content was withheld and no attributes header was
+// ignored.
 type OTLPExportLogsResponse struct {
 	PartialSuccess *OTLPLogsPartialSuccess `json:"partialSuccess,omitempty"`
 }
@@ -218,7 +219,8 @@ type OTLPLogsPartialSuccess struct {
 
 // OTLPExportTraceResponse documents the JSON form of the OTLP
 // ExportTraceServiceResponse. partialSuccess is absent when every span
-// was used and no declared content was withheld.
+// was used, no declared content was withheld and no attributes header was
+// ignored.
 type OTLPExportTraceResponse struct {
 	PartialSuccess *OTLPTracePartialSuccess `json:"partialSuccess,omitempty"`
 }
@@ -231,8 +233,8 @@ type OTLPTracePartialSuccess struct {
 }
 
 // OTLPExportMetricsResponse documents the JSON form of the OTLP
-// ExportMetricsServiceResponse. partialSuccess is absent when every
-// data point was used.
+// ExportMetricsServiceResponse. partialSuccess is absent when the request
+// held no data point and no attributes header was ignored.
 type OTLPExportMetricsResponse struct {
 	PartialSuccess *OTLPMetricsPartialSuccess `json:"partialSuccess,omitempty"`
 }

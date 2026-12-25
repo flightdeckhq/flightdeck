@@ -1,0 +1,339 @@
+"""The sandbox real coding agents run in keeps them away from the
+developer's own Claude Code, home and Flightdeck.
+
+tests/agents/sandbox.py, stub_model.py and record_hook.py, run here with
+shell scripts in place of the agents: no agent, model or network is
+involved.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ..agents import record_hook, stub_model
+from ..agents.sandbox import Sandbox, SandboxRefused
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the sandbox runs on Linux and macOS"
+)
+
+# Long enough for a shell script on a loaded machine; a hang fails.
+TIMEOUT_SECS = 30.0
+
+
+def _program(path: Path, body: str = "exit 0") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def codex(tmp_path: Path) -> Path:
+    return _program(tmp_path / "tools" / "codex", 'echo "home=$HOME codex=$CODEX_HOME"')
+
+
+@pytest.fixture
+def box(tmp_path: Path, codex: Path) -> Iterator[Sandbox]:
+    with Sandbox({"codex": codex}, base=tmp_path / "boxes") as made:
+        yield made
+
+
+def test_a_run_sees_only_the_sandbox(
+    tmp_path: Path, codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing of the caller's environment arrives, a real `claude` first on
+    the caller's PATH included, and the folder is gone afterwards."""
+    _program(tmp_path / "callers" / "claude", "echo the real one")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'callers'}:{os.environ['PATH']}")
+    monkeypatch.setenv("FLIGHTDECK_SERVER", "http://localhost:4000")
+    with Sandbox({"codex": codex}, base=tmp_path / "boxes", home_name="a home") as made:
+        out = made.run(["codex"], timeout=TIMEOUT_SECS).stdout
+        assert out == f"home={made.root}/a home codex={made.root}/a home/.codex\n"
+        shown = made.run(["env"], timeout=TIMEOUT_SECS).stdout
+        assert "FLIGHTDECK_SERVER" not in shown
+        assert f"PATH={made.bin}:/usr/bin:/bin\n" in shown
+        claude = made.run(["sh", "-c", "command -v claude"], timeout=TIMEOUT_SECS)
+        assert claude.stdout.strip() == str(made.bin / "claude")
+        version = made.run(["claude", "--version"], timeout=TIMEOUT_SECS)
+        assert version.returncode == 0 and "the real one" not in version.stdout
+        root = made.root
+    assert not root.exists()
+
+
+def test_a_claude_that_is_not_the_stand_in_stops_every_run(
+    box: Sandbox, tmp_path: Path
+) -> None:
+    other = _program(tmp_path / "other-claude", "echo the real one")
+    stand_in = box.bin / "claude"
+    for replace in (
+        lambda: shutil.copy(other, stand_in),
+        lambda: stand_in.symlink_to(other),
+        lambda: None,
+    ):
+        stand_in.unlink(missing_ok=True)
+        replace()
+        with pytest.raises(SandboxRefused, match="not the stand-in"):
+            box.run(["codex"], timeout=TIMEOUT_SECS)
+
+
+def test_path_cannot_be_extended(box: Sandbox) -> None:
+    with pytest.raises(SandboxRefused, match="PATH"):
+        box.run(
+            ["codex"],
+            timeout=TIMEOUT_SECS,
+            env={"PATH": f"{box.env['PATH']}:/opt/tools"},
+        )
+
+
+def test_the_real_claude_code_is_refused_under_any_name(tmp_path: Path) -> None:
+    installed = _program(tmp_path / "claude" / "versions" / "2.1.358")
+    package = _program(tmp_path / "@anthropic-ai" / "claude-code" / "cli.js")
+    link = tmp_path / "codex"
+    for program in (installed, package):
+        link.unlink(missing_ok=True)
+        link.symlink_to(program)
+        with pytest.raises(SandboxRefused, match="Claude Code"):
+            Sandbox({"codex": link}, base=tmp_path / "boxes")
+    with Sandbox(base=tmp_path / "boxes") as made:
+        with pytest.raises(SandboxRefused, match="Claude Code"):
+            made.run([installed], timeout=TIMEOUT_SECS)
+    # A refused sandbox leaves nothing behind.
+    assert list((tmp_path / "boxes").iterdir()) == []
+
+
+def test_an_agent_in_the_caller_s_home_is_used_only_by_its_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "callers-home"
+    program = _program(home / ".local" / "bin" / "codex")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", f"{program.parent}:/usr/bin:/bin")
+    with pytest.raises(SandboxRefused, match="in your home"):
+        Sandbox({"codex": None}, base=tmp_path / "boxes")
+    # Reached through a link outside the home, it still is in it.
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / "codex").symlink_to(program)
+    monkeypatch.setenv("PATH", f"{linked}:/usr/bin:/bin")
+    with pytest.raises(SandboxRefused, match="in your home"):
+        Sandbox({"codex": None}, base=tmp_path / "boxes")
+    with Sandbox({"codex": program}, base=tmp_path / "boxes") as made:
+        assert made.run(["codex"], timeout=TIMEOUT_SECS).returncode == 0
+
+
+def test_a_windows_program_is_refused(tmp_path: Path) -> None:
+    program = tmp_path / "codex"
+    program.write_bytes(b"MZ\x90\x00")
+    program.chmod(0o755)
+    with pytest.raises(SandboxRefused, match="Windows"):
+        Sandbox({"codex": program}, base=tmp_path / "boxes")
+
+
+def test_a_folder_outside_the_sandbox_is_refused(
+    tmp_path: Path, codex: Path, box: Sandbox
+) -> None:
+    for name in ("../elsewhere", str(tmp_path / "elsewhere")):
+        with pytest.raises(SandboxRefused, match="outside"):
+            Sandbox({"codex": codex}, base=tmp_path / "boxes", home_name=name)
+    for variable in ("HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"):
+        with pytest.raises(SandboxRefused, match=variable):
+            box.run(["codex"], timeout=TIMEOUT_SECS, env={variable: str(tmp_path)})
+    with pytest.raises(SandboxRefused, match="working directory"):
+        box.run(["codex"], timeout=TIMEOUT_SECS, cwd=tmp_path)
+
+
+def test_port_4000_is_refused_wherever_it_is_named(box: Sandbox) -> None:
+    address = "http://localhost:4000/ingest/v1/logs"
+    with pytest.raises(SandboxRefused, match="variable FLIGHTDECK_SERVER"):
+        box.run(["codex"], timeout=TIMEOUT_SECS, env={"FLIGHTDECK_SERVER": address})
+    for argument in (address, "--server=http://[::1]:4000", "127.0.0.1:4000"):
+        with pytest.raises(SandboxRefused, match="an argument"):
+            box.run(["codex", argument], timeout=TIMEOUT_SECS)
+    box.write_config("codex", f'[otel]\nendpoint = "{address}"\n')
+    with pytest.raises(SandboxRefused, match="config.toml"):
+        box.run(["codex"], timeout=TIMEOUT_SECS)
+    # Another port that starts with the same digits, and a plain number.
+    box.write_config("codex", '[otel]\nendpoint = "http://localhost:40001"\n')
+    (box.home / "models.json").write_text('{"limit":4000}')
+    assert box.run(["codex"], timeout=TIMEOUT_SECS).returncode == 0
+
+
+def test_connect_must_name_its_server(box: Sandbox, tmp_path: Path) -> None:
+    """Without --server, connect may fall back to port 4000. The listing
+    and a removal send nothing."""
+    flightdeck = _program(tmp_path / "flightdeck")
+    server = ["--server", "http://localhost:4490"]
+    for refused in (["codex"], ["codex", "--dry-run"], ["--all"]):
+        with pytest.raises(SandboxRefused, match="--server"):
+            box.run([flightdeck, "connect", *refused], timeout=TIMEOUT_SECS)
+        box.run([flightdeck, "connect", *refused, *server], timeout=TIMEOUT_SECS)
+    for allowed in ([], ["codex", "--remove"]):
+        box.run([flightdeck, "connect", *allowed], timeout=TIMEOUT_SECS)
+
+
+def test_a_credential_in_an_argument_is_refused(
+    box: Sandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In an argument every process of the machine can read it. As a
+    variable of the one run it is passed on, and the refusal is silent
+    about its value."""
+    secret = "probe-" + "q7" * 15
+    monkeypatch.setenv("FD_SANDBOX_PROBE_API_KEY", secret)
+    with pytest.raises(SandboxRefused) as refused:
+        box.run(["codex", f"key={secret}"], timeout=TIMEOUT_SECS)
+    assert secret not in str(refused.value)
+    show = ["sh", "-c", 'test -n "$CODEX_API_KEY"']
+    run = box.run(show, timeout=TIMEOUT_SECS, env={"CODEX_API_KEY": secret})
+    assert run.returncode == 0
+    assert box.run(show, timeout=TIMEOUT_SECS).returncode == 1
+
+
+def test_updates_and_vendor_telemetry_are_off(box: Sandbox) -> None:
+    settings = box.home / ".codex" / "config.toml"
+    for text in (
+        settings.read_text(),
+        box.write_config("codex", "a = 1\n").read_text(),
+    ):
+        assert "check_for_update_on_startup = false" in text
+        assert "analytics.enabled = false" in text
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A process whose parent never reads its status stays as a zombie.
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def test_a_run_ends_with_everything_it_started(box: Sandbox, tmp_path: Path) -> None:
+    """At its time limit, when ``until`` says so, and when the program ends
+    before a child it left behind."""
+    child = box.work / "child.pid"
+    start = "sleep 600 & echo $! > child.pid; echo started"
+    with pytest.raises(subprocess.TimeoutExpired):
+        box.run(["sh", "-c", f"{start}; wait"], timeout=1.0)
+    assert not _alive(int(child.read_text()))
+
+    child.unlink()
+    stopped = box.run(
+        ["sh", "-c", f"{start}; wait"],
+        timeout=TIMEOUT_SECS,
+        until=lambda: child.exists() and bool(child.read_text()),
+    )
+    assert stopped.stopped
+    assert not _alive(int(child.read_text()))
+
+    ended = box.run(["sh", "-c", start], timeout=TIMEOUT_SECS)
+    assert (ended.returncode, ended.stdout, ended.stopped) == (0, "started\n", False)
+    assert not _alive(int(child.read_text()))
+
+
+# -- the stub model ------------------------------------------------------------
+
+
+def _post(url: str, body: dict[str, Any]) -> tuple[int, str]:
+    request = urllib.request.Request(url, data=json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECS) as response:
+            return response.status, response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode()
+
+
+def _events(text: str) -> list[dict[str, Any]]:
+    return [json.loads(n[6:]) for n in text.splitlines() if n.startswith("data: ")]
+
+
+def test_the_stub_model_follows_its_script() -> None:
+    """One reply per model request, the last one repeated; each stream
+    names the call it asks for or the failure, and other routes do not use
+    a reply up."""
+    with stub_model.StubModel(
+        stub_model.function_call("exec_command", {"cmd": "ls"}),
+        stub_model.failed("no luck"),
+        stub_model.http_error(500, "down"),
+        stub_model.message("ok"),
+    ) as model:
+        url = f"{model.base_url}/responses"
+        assert _post(f"{model.base_url}/turn-costs", {})[0] == 404
+        call = _events(_post(url, {"model": "m"})[1])
+        assert call[1]["item"]["name"] == "exec_command"
+        assert json.loads(call[1]["item"]["arguments"]) == {"cmd": "ls"}
+        assert call[2]["response"]["usage"] == stub_model.USAGE
+        assert _events(_post(url, {})[1])[-1]["type"] == "response.failed"
+        assert _post(url, {})[0] == 500
+        ids = set()
+        for _ in range(2):
+            done = _events(_post(url, {})[1])[-1]["response"]
+            assert done["output"][0]["content"][0]["text"] == "ok"
+            ids.add(done["id"])
+        assert len(ids) == 2
+        assert len(model.model_requests) == 5
+        assert model.model_requests[0] == {"model": "m"}
+
+
+def test_the_stub_model_refuses_a_websocket_with_426() -> None:
+    with stub_model.StubModel(stub_model.message("ok")) as model:
+        request = urllib.request.Request(
+            f"{model.base_url}/responses",
+            headers={"Upgrade": "websocket", "Connection": "Upgrade"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(request, timeout=TIMEOUT_SECS)
+        assert refused.value.code == 426
+        assert (model.upgrades, model.model_requests) == (1, [])
+
+
+# -- the hook recorder ---------------------------------------------------------
+
+
+def _hook(folder: Path, payload: bytes) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        [sys.executable, str(Path(record_hook.__file__)), str(folder)],
+        input=payload,
+        capture_output=True,
+        timeout=TIMEOUT_SECS,
+    )
+
+
+def test_the_hook_recorder_keeps_payloads_in_order_and_answers(tmp_path: Path) -> None:
+    deny = {"decision": "block"}
+    rule = {"event": "PreToolUse", "contains": '"two"', "answer": deny}
+    (tmp_path / record_hook.ANSWERS).write_text(json.dumps([rule]))
+    payloads = [
+        b'{"hook_event_name":"SessionStart"}',
+        b'{"hook_event_name":"PreToolUse","text":"one"}',
+        b'{"hook_event_name":"PreToolUse","text":"two"}',
+        b'{"hook_event_name":"PostToolUse","text":"two"}',
+    ]
+    answers = []
+    for payload in payloads:
+        ran = _hook(tmp_path, payload)
+        assert (ran.returncode, ran.stderr) == (0, b"")
+        answers.append(json.loads(ran.stdout) if ran.stdout else None)
+    assert answers == [None, None, deny, None]
+    assert [h["body"] for h in record_hook.read_hooks(tmp_path)] == payloads
+
+
+def test_the_hook_recorder_never_disturbs_the_agent(tmp_path: Path) -> None:
+    """Input that is not JSON, and a folder that is not there."""
+    for folder, payload in ((tmp_path, b"not json"), (tmp_path / "gone", b"{}")):
+        ran = _hook(folder, payload)
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, b"", b"")

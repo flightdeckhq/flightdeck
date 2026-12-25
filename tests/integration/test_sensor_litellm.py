@@ -165,7 +165,8 @@ def test_a_router_stream_its_fallback_answers_lands_the_refused_attempt_and_the_
             stream = router.completion(model="primary", messages=messages, stream=True)
             chunks = list(stream)
         assert isinstance(stream, CustomStreamWrapper)
-        assert type(stream).__name__.endswith("FallbackStreamWrapper")
+        # A class of ``litellm.router``, or on 1.113 of ``litellm.router_rust``.
+        assert type(stream).__module__.startswith("litellm.router")
         assert "".join(c.choices[0].delta.content or "" for c in chunks if c.choices) == "Hi there"
         assert (refused.call_count, answered.call_count) == (1, 1)
         del stream, chunks

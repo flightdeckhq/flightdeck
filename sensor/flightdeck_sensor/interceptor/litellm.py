@@ -138,9 +138,10 @@ request leaves, and one never read reports nothing; one made with no
 session active finds its session at that first read
 (:class:`_SessionAtFirstRead`). A stream's reads, and its
 ``fetch_sync_stream`` / ``fetch_stream``, run under the call's mark, so
-the request a first read or a fetch sends is the call's. litellm's stream
-wrappers are not context managers and have no ``close()``, so the guard
-is used as a plain iterator; the ``post_call`` is emitted when the stream
+the request a first read or a fetch sends is the call's. The guard
+is used as a plain iterator (litellm's stream wrappers have no
+``close()`` before 1.113, whose ``close()`` and ``with`` stay litellm's
+own); the ``post_call`` is emitted when the stream
 is read to its end, or when the guard is collected after a loop left
 early.
 

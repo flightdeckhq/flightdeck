@@ -1774,11 +1774,13 @@ call. Each of these classes has a protocol of its own, and the stream
 the caller gets is an instance of the class litellm returned, with its
 protocol: `CustomStreamWrapper` and `TextCompletionStreamWrapper`
 iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
-and `ResponsesAPIStreamingIterator` only with `async for`. None is a
-context manager or has `close()`, so the guard is used as a plain
-iterator; a loop left early is reported once the stream is collected, or
-when its session ends. litellm's `text_completion` stream sends its
-request at its first read, while the sensor polices it and emits its
+and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
+`CustomStreamWrapper` is a context manager, sync and async, with `close()`,
+and the sync Responses stream has `close()`; on 1.83 and 1.104 neither is
+so. Closing
+is litellm's own and does not report the call: a stream left early, closed
+or not, is reported once it is collected, or when its session ends.
+litellm's `text_completion` stream sends its request at its first read, while the sensor polices it and emits its
 `pre_call` at the call, so a `text_completion` stream never read reports
 a call that was never made. A call that asks to stream but gets a whole
 response back (litellm answers `responses(stream=True,

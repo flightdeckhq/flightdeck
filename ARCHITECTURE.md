@@ -14259,9 +14259,9 @@ it first (A copy before each migration, above), and a large file takes a
 while to copy (about 7 s per GB on a laptop's disk), so the allowance
 grows by one second for every 50 MB of `flightdeck.db` and its
 write-ahead log in the service's data dir, less than half the slowest
-rate measured: 139 s for 2.45 GB. A service on `--database-url-file` gets 300 s, the Helm chart's
-start-up allowance: the command does not open that database, so it does
-not know its size, and an `install` that gave up would stop the server
+rate measured: 139 s for 2.45 GB. A service on `--database-url-file`
+gets 300 s, the Helm chart's start-up allowance: the command does not
+open that database, so it does not know its size, and an `install` that gave up would stop the server
 inside a migration, where an interrupted `CREATE INDEX CONCURRENTLY`
 leaves a schema every later start refuses. When the allowance is above
 90 s the command says so in one line before it starts the service, with
@@ -14275,9 +14275,10 @@ start, before its first line, and once an hour, a log above 10 MiB is
 copied to `flightdeck.log.1`, over the one before, and emptied, so the
 two together stay near 20 MiB. Of a log that has grown past 20 MiB (one
 from before the server capped it) only the last 20 MiB are copied, from
-the start of a line. The server does this only when its own standard output is that very file, a regular one, opened for append,
-as launchd opens it: only then does the next write land at the start of
-the emptied file. A file a user redirected the output into, a pipe, a
+the start of a line. The server does this only when its own standard
+output is that very file, a regular one, opened for append, as launchd
+opens it: only then does the next write land at the start of the emptied
+file. A file a user redirected the output into, a pipe, a
 terminal and the log of Homebrew's own service are never touched. Lines
 written between the end of the copy and the emptying, milliseconds, are
 lost. When the copy cannot be made (a full disk), the log is left as it

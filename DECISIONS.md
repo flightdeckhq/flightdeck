@@ -1482,3 +1482,36 @@ adapter would still have to patch the client class to reach the user's.
 would rest on a public hook instead of private modules, but it drops users
 on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
 release breaks the layout in a way the patch cannot follow.
+
+## D-M19a -- A plugin gate is one command for two shells, and lets the call through when it fails
+
+**Date:** 2026-12-25
+**Decision:** the enforcement gate's command in `hooks.json` is valid in
+POSIX shells and in PowerShell, answers `{}` in PowerShell when
+enforcement is off, and both `PreToolUse` handlers set
+`onFailure: "continue"`.
+**Why:** on Windows without Git Bash, Claude Code runs hooks in PowerShell.
+The POSIX-only command was a syntax error there, and a failing
+`PreToolUse` hook blocks the call on such a machine, so the plugin stopped
+every built-in tool with enforcement off.
+**Rejected alternative:** exec form, `command` plus `args` (skipped
+silently before Claude Code 2.1.139, and starts Node on every tool call);
+`"shell": "bash"` (fails where there is no bash); a plain `node` command
+(about 0.2 s on every tool call with enforcement off).
+
+## D-M19c -- The Claude Code plugin does nothing under another host
+
+**Date:** 2026-12-25
+**Decision:** a hook sends nothing and decides nothing when its environment
+holds another `PLUGIN_ROOT` or `<NAME>_PLUGIN_ROOT` equal to
+`CLAUDE_PLUGIN_ROOT`, or when its payload carries `cursor_version` or a
+top-level `hookEventName`. Cursor is answered `{}`.
+**Why:** Codex, Copilot CLI, Grok Build and Factory Droid load Claude-format
+plugins, Grok Build straight from Claude Code's own list of installed
+plugins. Their runs would be stored as subscription Claude Code sessions
+with no tokens.
+**Rejected alternative:** reporting the host's own `client_type` from this
+plugin (its transcripts and payloads differ, so tokens and billing would be
+wrong); a fixed list of host names (the next host is missed until a
+release); requiring a Claude Code variable instead (a version that lacks it
+would go silent).

@@ -576,6 +576,7 @@ flightdeck/
 │   │       │   ├── state.mjs             # The state directory: every on-disk marker and cache, pruning
 │   │       │   └── events.mjs            # Hook-name -> event_type alias table a binding supplies
 │   │       ├── claude_code/              # Claude Code binding
+│   │       │   ├── host.mjs              # Whether another program than Claude Code runs the hook (the plugin then does nothing)
 │   │       │   ├── dispatch.mjs          # Routes one hook event to its emission
 │   │       │   ├── events.mjs            # Claude Code hook -> event_type table (EVENT_MAP)
 │   │       │   ├── session.mjs           # Native + Flightdeck session id, marker clearing, session_start backstop
@@ -600,8 +601,12 @@ flightdeck/
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
 │   └── tests/                  # node --test: observe_cli, dispatchers, hook_contract (recorded
 │       │                       # Claude Code hooks replayed against the ingestion contract),
+│       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
+│       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # agent_id, uuid5, mcp_identity, mcp_policy, remembered_decisions
-│       └── fixtures/           # hook payloads recorded from Claude Code 2.1.306
+│       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306
+│       └── tools/              # hook-recorder (records the fixtures), claude-sandbox.sh (runs a command with a
+│                               # copied Claude Code, a throwaway home and never the Flightdeck on port 4000)
 │
 ├── playground/                 # Working examples per supported framework
 │   ├── _helpers.py             # init_sensor with required flavor + capture defaults
@@ -3527,6 +3532,37 @@ place of the cut text. Keys, block structure and the metadata outside
 the limit), the event is sent with `has_content=false` and no content.
 Either case writes one warning line to the hook's stderr.
 
+### Other hosts
+
+Other coding agents load plugins in Claude Code's format and set
+`CLAUDE_PLUGIN_ROOT` for their hooks; Grok Build finds this one in Claude
+Code's own list of installed plugins. Each also gives itself away: it sets
+a variable of its own to the same path (`COPILOT_PLUGIN_ROOT`,
+`DROID_PLUGIN_ROOT`, `GROK_PLUGIN_ROOT`, `CURSOR_PLUGIN_ROOT`, or plain
+`PLUGIN_ROOT` for Codex), or it marks its payload (`cursor_version` for
+Cursor, a top-level `hookEventName` for Grok Build). The plugin treats any
+`PLUGIN_ROOT` or `<NAME>_PLUGIN_ROOT` whose value equals
+`CLAUDE_PLUGIN_ROOT` that way, `CLAUDE_` and `FLIGHTDECK_` names excepted,
+so a host it has never heard of is covered too; for such a name it writes
+one line to stderr, since the variable could also be the user's own.
+
+Under another host the plugin does nothing: no event, no decision, no
+file, and no output except `{}`, an empty answer, for Cursor, whose hooks
+can decide an action and which can take silence from one for a failure.
+Those programs' payloads and transcripts are not Claude Code's, so a
+session reported from them would carry the wrong client, identity and
+billing mode. A variable with another value is ignored: it belongs to
+something else, such as an agent whose terminal Claude Code was started
+in. A Claude Code that sets no variable of its own is still reported,
+because losing its sessions silently would be worse than a mislabelled
+one. The one known host that cannot be told apart is VS Code's Local
+harness, which sets no second variable.
+
+`observe_cli.mjs` asks `foreignHost` (`claude_code/host.mjs`) as soon as it
+has parsed stdin, before the configuration is read and before the
+enforcement gate, so nothing else has run. It drops a leading byte-order
+mark from stdin first, which Cursor has been reported to send on Windows.
+
 ### Hook configuration
 
 `plugin/hooks/hooks.json` registers the twenty-four hooks, each running
@@ -3568,6 +3604,27 @@ Claude Code's exit; the hook instead hands its network work to a
 detached worker (see `SessionEnd`). `PreToolUse` matches `^mcp__`, the
 MCP tools the policy gate decides on; no process starts for any other
 tool call. The other tool hooks match every tool.
+
+A hook command is run by `sh`, by Git Bash on Windows, or by PowerShell
+on Windows without Git Bash. The two enforcement gates test an option
+before starting Node, so their command is written to be valid in both
+languages: a POSIX shell runs the first part and exits, PowerShell reads
+that part as a comment. With enforcement off the PowerShell part answers
+`{}`, an empty answer, because another program that runs this plugin's
+hooks on Windows can take silence from a permission hook for a failure.
+Every `PreToolUse` handler sets `onFailure: "continue"`, since on Windows
+without Git Bash a hook that fails would otherwise block the tool call.
+`plugin/tests/hook_commands.test.mjs` runs both commands in every shell
+the machine has, and CI runs it on Windows with all four.
+
+Claude Code shows the user a hook that fails, an asynchronous one
+included. Every hook therefore exits 0 and shows nothing whatever the
+server does, `SessionStart`'s one notice aside
+(`plugin/tests/quiet_hooks.test.mjs` runs every registered handler
+against a refused port, a server that never answers, one that answers
+500, and a state directory that cannot be written). The exception is a
+missing or unusable `node`, where no plugin code runs and the failure
+Claude Code shows is the useful message.
 
 The hooks that only report run with `async: true`: `UserPromptSubmit`,
 `PostToolUse` for every tool but MCP tools (matcher `^(?!mcp__)`),
@@ -4226,8 +4283,9 @@ record's.
 consecutive fetches in a single script invocation crash Node on Windows
 with `STATUS_STACK_BUFFER_OVERRUN` (`0xC0000409`) if `process.exit` fires
 while undici is mid-cleanup; letting `main` return lets the connection
-pool drain. An exception that escapes `main` is logged as one stderr
-line and the hook still exits 0.
+pool drain. An exception or a rejected promise, inside `main` or outside
+it, is logged as one stderr line and the hook still exits 0; a write to a
+stdout or stderr nobody reads any more is ignored.
 
 Sessions carry `flavor=claude-code`, `agent_type=coding`, and
 `client_type=claude_code` (identity); the entrypoint, attended, CI and
@@ -4311,9 +4369,11 @@ every prompt applies the session's control state. Two hooks registered
 for this run only when enforcement is on: `PreToolUse` for every tool
 but MCP tools (the MCP `PreToolUse` hook gates as well) and a second,
 synchronous `UserPromptSubmit`. Their command first checks the option in
-the shell, so with enforcement off Node is never started and the cost is
-a few milliseconds per tool call; with it on, each gated call pays one
-hook process (about 0.2 s).
+the shell, POSIX or PowerShell (see Hook configuration), so with
+enforcement off Node is never started and the cost is that of starting
+the shell: a few milliseconds per tool call for a POSIX shell, more for
+PowerShell. With it on, each gated call pays one hook process (about
+0.2 s).
 
 **Directives.** The ingestion API returns a session's pending directive
 in the response to any of its event POSTs or to `POST /v1/heartbeat`.

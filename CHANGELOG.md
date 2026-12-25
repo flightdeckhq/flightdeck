@@ -265,6 +265,19 @@ All notable changes to Flightdeck are documented here.
   to have that for every cancellation: after a plain `async for`, one that
   `asyncio.timeout` made while the application was handling an event can
   no longer be seen when the stream closes, and the agents end normally.
+- On Windows without Git Bash, the Claude Code plugin no longer blocks
+  every built-in tool call. Claude Code runs hooks in PowerShell on such a
+  machine, where the enforcement gate's command was a syntax error, and a
+  failing `PreToolUse` hook blocks the call there, with enforcement off
+  too. The command now works in both kinds of shell, and a gate that
+  cannot run lets the call through. A plugin hook also no longer counts as
+  failed when Claude Code has stopped reading its output.
+- The Claude Code plugin stays silent when another coding agent runs it,
+  instead of recording that agent as Claude Code. Codex, GitHub Copilot
+  CLI, Grok Build, Factory Droid and Cursor can load a plugin made for
+  Claude Code; Grok Build does so as soon as Claude Code has it. Their runs
+  could appear as Claude Code sessions with no tokens. VS Code's deprecated
+  Local harness cannot be told apart and is still recorded.
 - **An SDK call a litellm callback makes while a litellm call is in
   flight is policed and reported.** The sensor handed every OpenAI,
   Anthropic or google-genai SDK call made during a litellm call to the

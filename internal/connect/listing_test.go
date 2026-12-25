@@ -85,6 +85,7 @@ type testAgent struct {
 	detErr            error
 	st                Status
 	stErr             error
+	connectErr        error
 	remove            Plan
 	onDetect          func()
 }
@@ -98,9 +99,11 @@ func (a *testAgent) Detect(context.Context) (Detection, error) {
 	}
 	return a.det, a.detErr
 }
-func (a *testAgent) Status(context.Context) (Status, error)            { return a.st, a.stErr }
-func (a *testAgent) PlanConnect(context.Context, Target) (Plan, error) { return Plan{}, nil }
-func (a *testAgent) PlanDisconnect(context.Context) (Plan, error)      { return a.remove, nil }
+func (a *testAgent) Status(context.Context) (Status, error) { return a.st, a.stErr }
+func (a *testAgent) PlanConnect(context.Context, Target) (Plan, error) {
+	return Plan{}, a.connectErr
+}
+func (a *testAgent) PlanDisconnect(context.Context) (Plan, error) { return a.remove, nil }
 
 // fiveAgents are connectors with the ids and names of the coding agents
 // beside Claude Code, none of them on this machine.

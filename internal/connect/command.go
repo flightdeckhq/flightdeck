@@ -345,7 +345,11 @@ func ask(rt IO, defaultYes bool) bool {
 
 // report prints err as one line and returns its exit status.
 func report(rt IO, c Connector, err error) int {
+	var elsewhere elsewhereError
 	switch {
+	case errors.As(err, &elsewhere):
+		_, _ = fmt.Fprintf(rt.Stderr, "flightdeck connect %s: %s is %s\n", c.ID(), c.Name(), elsewhere)
+		return ExitNotFound
 	case errors.Is(err, ErrNotFound):
 		_, _ = fmt.Fprintf(rt.Stderr, "flightdeck connect %s: %s is not on this machine (%s); install it, then run flightdeck connect %s again\n",
 			c.ID(), c.Name(), errorText(err), c.ID())

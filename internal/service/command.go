@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/internal/channel"
 	"github.com/flightdeckhq/flightdeck/internal/cli"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
 	"github.com/flightdeckhq/flightdeck/storage"
@@ -206,113 +207,15 @@ func configFor(rt IO, opts cli.Options) (c Config, brew bool, status int, ok boo
 	return c, brew, 0, true
 }
 
-// homebrewCellar is the part of a Homebrew install's path that names the
-// formula's versions: <prefix>/Cellar/flightdeck/<version>/bin/flightdeck.
-const homebrewCellar = "/Cellar/flightdeck/"
-
-// ephemeralCache names the cache exe runs from when it is one that can
-// be cleaned at any time, "" otherwise: uv's (uvx and uv run unpack
-// wheels into <cache>/archive-v<n> and build environments in
-// <cache>/environments-v<n>, wherever UV_CACHE_DIR puts the cache), that
-// of pipx run (<PIPX_HOME>/.cache), and go run's builds (a go-build
-// directory, under GOTMPDIR when it is set).
-func ephemeralCache(rt IO, exe string) string {
-	for _, part := range strings.Split(filepath.ToSlash(exe), "/") {
-		switch {
-		case uvBucket(part):
-			return "uv's cache (uvx)"
-		case strings.HasPrefix(part, "go-build"):
-			return "a go run build"
-		}
-	}
-	uvCaches := []string{filepath.Join(rt.Home, ".cache", "uv"), filepath.Join(rt.Home, "Library", "Caches", "uv")}
-	for _, v := range []string{"UV_CACHE_DIR", "XDG_CACHE_HOME"} {
-		if dir := rt.Getenv(v); dir != "" {
-			if v == "XDG_CACHE_HOME" {
-				dir = filepath.Join(dir, "uv")
-			}
-			uvCaches = append(uvCaches, dir)
-		}
-	}
-	for _, dir := range uvCaches {
-		if within(exe, resolved(dir)) {
-			return "uv's cache (uvx)"
-		}
-	}
-	pipxCaches := []string{filepath.Join(rt.Home, ".local", "pipx", ".cache"), filepath.Join(rt.Home, ".local", "share", "pipx", ".cache"),
-		filepath.Join(rt.Home, ".local", "state", "pipx", ".cache"), filepath.Join(rt.Home, "Library", "Application Support", "pipx", ".cache")}
-	if home := rt.Getenv("PIPX_HOME"); home != "" {
-		pipxCaches = append(pipxCaches, filepath.Join(home, ".cache"))
-	}
-	for _, dir := range pipxCaches {
-		if within(exe, resolved(dir)) {
-			return "the cache of pipx run"
-		}
-	}
-	return ""
-}
-
-// uvBucket reports whether a path component is one of uv's cache buckets
-// that hold what uvx runs: archive-v<n> (unpacked wheels) and
-// environments-v<n> (the environments built from them).
-func uvBucket(part string) bool {
-	for _, bucket := range []string{"archive-v", "environments-v"} {
-		if v, ok := strings.CutPrefix(part, bucket); ok && v != "" && strings.Trim(v, "0123456789") == "" {
-			return true
-		}
-	}
-	return false
-}
-
-// binaryPath is the absolute path the service runs: the running binary,
-// symbolic links resolved, or on a Homebrew install the path Homebrew
-// keeps across upgrades (<prefix>/opt/flightdeck/bin/flightdeck). A
-// binary that may be gone at the next login (a temporary directory, a
-// cache) is refused with the reason.
+// binaryPath is the absolute path the service runs, the one that lasts
+// across upgrades (channel.Find). A binary that may be gone at the next
+// login (a temporary directory, a cache) is refused with the reason.
 func binaryPath(rt IO) (path string, brew bool, refusal string, err error) {
-	exe, err := rt.Executable()
+	b, err := channel.Find(channel.Env{Getenv: rt.Getenv, Home: rt.Home, TempDir: rt.TempDir, Executable: rt.Executable})
 	if err != nil {
 		return "", false, "", err
 	}
-	if exe, err = filepath.Abs(exe); err != nil {
-		return "", false, "", err
-	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = real
-	}
-	if i := strings.Index(exe, homebrewCellar); i >= 0 {
-		opt := filepath.Join(exe[:i], "opt", "flightdeck", "bin", "flightdeck")
-		if _, err := os.Stat(opt); err == nil {
-			return opt, true, "", nil
-		}
-		return exe, true, "", nil
-	}
-	if cache := ephemeralCache(rt, exe); cache != "" {
-		return "", false, fmt.Sprintf("this flightdeck runs from %s (%s), which may be cleaned before the next login; "+
-			"install it first (the install command, brew or pip install flightdeck-cli), then run flightdeck service install "+
-			"with that flightdeck. Nothing was written", cache, exe), nil
-	}
-	if tmp := resolved(rt.TempDir); tmp != "" && within(exe, tmp) {
-		return "", false, fmt.Sprintf("this flightdeck runs from the temporary directory %s, which may be emptied before the next login; "+
-			"put it somewhere it stays, then run flightdeck service install with it. Nothing was written", filepath.Dir(exe)), nil
-	}
-	return exe, false, "", nil
-}
-
-func resolved(dir string) string {
-	if dir == "" {
-		return ""
-	}
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		return real
-	}
-	return filepath.Clean(dir)
-}
-
-// within reports whether path is dir or under it.
-func within(path, dir string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return b.Path, b.Homebrew, b.Refusal("the next login", "flightdeck service install"), nil
 }
 
 // installWith checks what is there, writes the file, loads it and waits

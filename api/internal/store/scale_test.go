@@ -20,11 +20,12 @@ package store_test
 //	SCALE_RESEED=1      write the fixtures again
 //
 // Each size's fixture is seeded once (storagetest.SeedScale, with the
-// seeding time as its "now") and kept pristine; every run copies it,
-// applies this checkout's migrations to the copy (timed: an index built
-// on upgrade shows here), opens it as the binary does and times each
-// request once cold (the first request on fresh connections) and three
-// more times; warm is the median of those three. A warm time over the
+// seeding time as its "now"), kept pristine and refused once it is
+// older than maxFixtureAge; every run copies it, applies this
+// checkout's migrations to the copy (timed: an index built on upgrade
+// shows here), opens it as the binary does and times each request once
+// cold (the first request on fresh connections) and three more times;
+// warm is the median of those three. A warm time over the
 // budget fails the test unless the request is in knownOverBudget, which
 // fails it only past its ceiling or back within its budget; on SQLite
 // the plan of every statement of a failing request is printed (on
@@ -74,6 +75,14 @@ const (
 // warmRuns is how many runs after the first the warm median is taken
 // over: three keeps one slow outlier from deciding it.
 const warmRuns = 3
+
+// maxFixtureAge is how old a fixture may be. The analytics windows end
+// at the handlers' clock and the seeded history at the fixture's, so
+// each day takes a day of events out of them: a fixture four weeks old
+// answers every 7-day chart from an empty window in 1 ms, and the check
+// passes without having timed it. A day costs the shortest window a
+// seventh of its events, and lets one seeding serve a day's work.
+const maxFixtureAge = 24 * time.Hour
 
 // scaleSeed is the seed of every fixture.
 const scaleSeed = 20261127
@@ -371,6 +380,10 @@ func workingCopy(t *testing.T, dir string, b storage.Backend, size scaleSize) (m
 	if raw, err := os.ReadFile(manPath); err == nil && !reseed {
 		if err := json.Unmarshal(raw, &man); err != nil {
 			t.Fatalf("%s: %v", manPath, err)
+		}
+		if age := time.Since(man.Spec.End); age > maxFixtureAge {
+			t.Fatalf("the %s %s fixture ends %v ago, past the %v its analytics windows allow: SCALE_RESEED=1 writes it again",
+				b, size.name, age.Round(time.Hour), maxFixtureAge)
 		}
 	} else {
 		man = seedFixture(t, dir, b, size, manPath)

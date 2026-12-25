@@ -368,8 +368,9 @@ SCALE_DIR=$HOME/.cache/fd-scale \
 - The fixtures come from `storagetest.SeedScale`
   (`storage/storagetest/scale_seed.go`): a year of Claude Code and Python-sensor
   runs with sub-agents, content and policy, MCP and error events, the same rows
-  for the same seed. A fixture's "now" is the time it was written, so its last
-  week empties as it ages: `SCALE_RESEED=1` writes them again.
+  for the same seed. A fixture's "now" is the time it was written, so the
+  analytics windows, which end today, empty as it ages: the check refuses a
+  fixture older than a day, and `SCALE_RESEED=1` writes them again.
 - Every run times a fresh copy of each fixture, migrated with the checkout's
   migrations (the time is logged, so an index that is slow to build on upgrade
   shows), and writes `results-<SCALE_LABEL>-<backend>-<size>.json` to

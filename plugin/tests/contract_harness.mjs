@@ -82,8 +82,8 @@ export function assertIngestionContract(p) {
     `agent_type must be coding|production (got ${p.agent_type})`,
   );
   assert.ok(
-    ["claude_code", "flightdeck_sensor"].includes(p.client_type),
-    `client_type must be claude_code|flightdeck_sensor (got ${p.client_type})`,
+    ["claude_code", "flightdeck_sensor", "opencode"].includes(p.client_type),
+    `client_type must be claude_code|flightdeck_sensor|opencode (got ${p.client_type})`,
   );
   if (p.parent_session_id != null) {
     assert.equal(typeof p.parent_session_id, "string", "parent_session_id must be a string");

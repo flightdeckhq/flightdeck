@@ -1,0 +1,144 @@
+// What leaves the machine of a session's content (ARCHITECTURE.md, Plugin
+// (OpenCode) > Content; Prompt capture). Every text of a recording is
+// replaced by one that can be told apart, and looked for in the bytes sent.
+import "./clean_env.mjs";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { until } from "./opencode_home.mjs";
+import { load, recordings } from "./opencode_replay.mjs";
+import { ofType, report, reporting, reportServer } from "./opencode_report.mjs";
+
+const RECORDINGS = recordings().filter((name) => load(name).major === 2);
+const server = reportServer();
+
+// Per event type, the texts in its data, by what they are.
+const TEXTS = {
+  "session.inbox.enqueued": { prompt: ["item", "payload", "text"] },
+  "session.text.ended": { answer: ["text"] },
+  "session.reasoning.ended": { answer: ["text"] },
+  "session.compaction.ended": { summary: ["text"] },
+  "session.renamed": { title: ["title"] },
+  "session.tool.input.ended": { input: ["text"] },
+  "session.tool.failed": { error: ["error", "message"] },
+  "session.step.failed": { error: ["error", "message"], body: ["error", "response", "body"] },
+  "session.retry.scheduled": { error: ["error", "message"], body: ["error", "response", "body"] },
+  "session.compaction.failed": { error: ["error", "message"] },
+  "session.execution.failed": { error: ["error", "message"], body: ["error", "response", "body"] },
+};
+
+const mark = (what) => `<<${what}>>`;
+
+function replace(data, [key, ...rest], text) {
+  if (rest.length > 0) return data?.[key] && replace(data[key], rest, text);
+  if (typeof data?.[key] === "string") data[key] = text;
+  return undefined;
+}
+
+/** The recording with every content in it marked. */
+function marked(name) {
+  const recording = load(name);
+  for (const { kind, name: type, data } of recording.records) {
+    if (kind === "event") {
+      for (const [what, path] of Object.entries(TEXTS[type] ?? {})) replace(data.data, path, mark(what));
+      if (type === "session.tool.called") {
+        for (const key of Object.keys(data.data.input)) data.data.input[key] = mark("input");
+      }
+      if (type === "session.tool.success") {
+        for (const part of data.data.content) part.text = mark("output");
+        data.data.metadata = { all: mark("output") };
+      }
+      if (type === "session.created") data.data.title = mark("title");
+    } else if (kind === "hook") {
+      const { system, messages, prompt } = data.event;
+      for (const part of system ?? []) Object.assign(part, { text: mark("system"), metadata: { text: mark("metadata") } });
+      if (messages) data.event.messages = [{ role: "user", content: [{ type: "text", text: mark("history") }] }];
+      if (prompt) prompt.text = mark("prompt");
+    } else if (kind === "answer" && data.result?.title) data.result.title = mark("title");
+  }
+  return recording;
+}
+
+/** The kinds of content in what was sent. */
+const found = (sent) => [...new Set([...JSON.stringify(sent).matchAll(/<<(\w+)>>/g)].map((m) => m[1]))].sort();
+
+describe("with capture on", () => {
+  it("prompts, system prompts, answers, tool inputs and outputs and error texts are sent, and nothing else", async (t) => {
+    const all = new Set();
+    for (const name of RECORDINGS) for (const what of found((await report(t, server, marked(name))).events)) all.add(what);
+    assert.deepEqual([...all].sort(), ["answer", "error", "input", "output", "prompt", "system"]);
+  });
+});
+
+describe("with capture off", () => {
+  for (const name of RECORDINGS) {
+    it(`${name}: no content leaves, and the rest is the same`, async (t) => {
+      const on = (await report(t, server, marked(name))).events;
+      t.mock.restoreAll();
+      const off = (await report(t, server, marked(name), { saved: { capture_prompts: false } })).events;
+      assert.deepEqual(found(off), []);
+      for (const event of off) assert.deepEqual([event.has_content, event.content], [false, null]);
+      assert.equal(off.length, on.length);
+      const metadata = (events) =>
+        events.map((e) => [e.id, e.event_type, e.tokens_total, e.tool_name, e.model, e.turn_id, e.error?.error_type]).sort();
+      assert.deepEqual(metadata(off), metadata(on));
+      for (const start of ofType(off, "session_start")) assert.equal(start.capture_prompts, false);
+    });
+  }
+
+  it("a tool's error is there, without its text", async (t) => {
+    const { events } = await report(t, server, "2.6.7/mcp-refused", { saved: { capture_prompts: false } });
+    assert.equal(ofType(events, "tool_call")[0].error.message, "<redacted>");
+    const failed = (await report(t, server, "2.6.7/auth-error", { saved: { capture_prompts: false } })).events;
+    assert.equal(ofType(failed, "llm_error")[0].error.error_message, "OpenCode API error");
+  });
+
+  it("nothing of it is kept for the next instance", async (t) => {
+    for (const [capture, wanted] of [
+      [true, ["prompt", "system"]],
+      [false, []],
+    ]) {
+      const { replay } = await reporting(t, server, marked("2.6.7/reload-in-answer"), { saved: { capture_prompts: capture } });
+      await replay.until("cleanup end");
+      const left = globalThis[Symbol.for("flightdeck.opencode")];
+      assert.equal(Object.keys(left).length, 1);
+      assert.deepEqual(found(left), wanted);
+      await replay.run();
+      t.mock.restoreAll();
+    }
+  });
+});
+
+describe("with tool inputs off", () => {
+  it("no input leaves, in a tool's event or in the call that asked for it, and no error text", async (t) => {
+    const saved = { capture_tool_inputs: false };
+    const { events } = await report(t, server, marked("2.6.7/read-file"), { saved });
+    assert.deepEqual(found(events), ["answer", "output", "prompt", "system"]);
+    const [call] = ofType(events, "post_call").filter((event) => event.content);
+    assert.deepEqual(call.content.tools, [{ type: "tool_use", id: "toolu_01E1vATVZ1qFQwU8iTnxs3pi", name: "read" }]);
+    const [tool] = ofType(events, "tool_call");
+    assert.deepEqual([tool.tool_input, tool.content.tools], [null, [{ type: "tool_use", name: "read" }]]);
+    const failed = (await report(t, server, marked("2.6.7/mcp-refused"), { saved })).events;
+    assert.equal(ofType(failed, "tool_call")[0].error.message, "<redacted>");
+  });
+});
+
+describe("capture turned off in the middle of a run", () => {
+  it("nothing leaves from then on, of what waits either, nor of a step that had begun", async (t) => {
+    const { replay, save, sent } = await reporting(t, server, marked("2.6.7/read-file"));
+    await replay.until("event session.tool.called");
+    await until(() => sent().length === 3, "what came before");
+    // Held back, so that events wait.
+    server.capture.hold(() => true);
+    await replay.until("event session.step.ended");
+    save({ capture_prompts: false });
+    await replay.until("event session.step.started");
+    server.capture.release();
+    save();
+    await replay.run();
+    const after = sent().slice(3);
+    assert.deepEqual(after.map((e) => e.event_type), ["tool_call", "post_call", "post_call", "session_end"]);
+    // The first of them was on its way already.
+    assert.deepEqual(found(after.slice(1)), []);
+  });
+});

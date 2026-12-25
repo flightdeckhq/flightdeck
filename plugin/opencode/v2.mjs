@@ -1,0 +1,238 @@
+// OpenCode 2: takes in its events and hooks in the order they came, decides
+// which sessions are this instance's, and queues what runs.mjs reports of
+// them (ARCHITECTURE.md, Plugin (OpenCode) > Sessions).
+
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+import { PLUGIN_VERSION, truncateUtf8 } from "../hooks/scripts/core/config.mjs";
+import { guarded, within } from "./instance.mjs";
+import { baseEvent, sessionIdOf } from "./payloads.mjs";
+import { endOf, forgetContent, handOver, newRun, take, takeHook, taken } from "./runs.mjs";
+
+// The hooks that say a session is at work here. OpenCode calls each on the
+// instance of the session's folder only.
+const HOOKS = ["prompt", "context", "compaction", "generate", "title"];
+
+// How long OpenCode may take over a question. It answers from memory within
+// a few milliseconds; the limit keeps one lost answer from holding back
+// everything behind it.
+export const ANSWER_LIMIT_MS = 2000;
+
+// The same as the Claude Code plugin gives each of its git commands.
+const GIT_LIMIT_MS = 500;
+
+// When the server calls a silent session lost, after which it may close it.
+export const LOST_AFTER_MS = 30 * 60 * 1000;
+
+// Ingestion takes any context; a path is kept to what a signal's may be long.
+const MAX_CONTEXT_BYTES = 256;
+
+const SYSTEMS = { win32: "Windows", darwin: "Darwin" };
+
+const run = promisify(execFile);
+
+async function git(folder, ...args) {
+  try {
+    // By -C and not by the working directory, where Windows would look for
+    // a git.exe first.
+    const { stdout } = await run("git", ["-C", folder, ...args], { timeout: GIT_LIMIT_MS, windowsHide: true });
+    return stdout.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function gitFields(folder) {
+  const [commit, branch, remote] = await Promise.all([
+    git(folder, "rev-parse", "--short", "HEAD"),
+    git(folder, "branch", "--show-current"),
+    git(folder, "remote", "get-url", "origin"),
+  ]);
+  // The last part alone: a remote's address can hold a password.
+  const repo = remote?.split(/[\\/:]/).pop().replace(/\.git$/, "");
+  return { git_commit: commit, git_branch: branch, git_repo: repo || undefined };
+}
+
+/** OpenCode's answer, or null for an error or none in time. */
+async function answerTo(question) {
+  try {
+    return (await within(question(), ANSWER_LIMIT_MS)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export class Reporter {
+  #ctx;
+  #instance;
+  // Everything taken in, one after the other.
+  #work = Promise.resolve();
+  #stop = new AbortController();
+
+  constructor(ctx, instance) {
+    this.#ctx = ctx;
+    this.#instance = instance;
+    for (const inherited of instance.inherited?.runs ?? []) {
+      instance.sessions.set(inherited.id, { owner: this, info: null, run: inherited });
+    }
+  }
+
+  async start() {
+    void guarded("listening", () => this.#listen())();
+    for (const name of HOOKS) {
+      await guarded(`registering ${name}`, () => this.#ctx.session.hook(name, guarded(name, (event) => this.#hooked(name, event))))();
+    }
+  }
+
+  /** Take nothing in any more. Resolves when what was taken in is queued. */
+  stop() {
+    this.#stop.abort();
+    return this.#work;
+  }
+
+  /** The sessions to end, for a closing instance. */
+  sessions() {
+    const at = Date.now();
+    return this.#own()
+      .filter(({ run }) => run && this.#instance.queue.started(sessionIdOf(run.id)))
+      .map(({ run }) => {
+        const end = endOf("unloaded", run.started, at);
+        return { id: run.id, parent: run.parent, end: { ...baseEvent(run, this.#instance.settings.last, end), ...end.fields } };
+      });
+  }
+
+  /** What the folder's next instance needs, for a closing one. */
+  running(options) {
+    const runs = this.#own()
+      .map(({ run }) => run && handOver(run, options))
+      .filter(Boolean);
+    return runs.length > 0 ? { runs } : null;
+  }
+
+  /** Let go of every session, once the instance has closed. */
+  forget() {
+    for (const [id, { owner }] of this.#instance.sessions) if (owner === this) this.#instance.sessions.delete(id);
+  }
+
+  #own() {
+    return [...this.#instance.sessions.values()].filter(({ owner }) => owner === this);
+  }
+
+  /** Do `work` after everything before it. */
+  #later(name, work) {
+    this.#work = this.#work.then(guarded(name, work));
+    return this.#work;
+  }
+
+  async #listen() {
+    for await (const event of this.#ctx.event.subscribe({ signal: this.#stop.signal })) {
+      const id = event.data?.sessionID;
+      if (!taken(event.type) || this.#instance.sessions.get(id)?.owner !== this) continue;
+      await this.#later(event.type, () => this.#event(id, event));
+    }
+  }
+
+  /** Called by OpenCode, which waits: only note what the hook was given. */
+  #hooked(name, { sessionID: id, messageID, model, system }) {
+    if (this.#stop.signal.aborted) return;
+    const { sessions, settings } = this.#instance;
+    const session = sessions.get(id);
+    if (session) session.owner = this;
+    // Asked now: the answer has to be the state before what comes next.
+    else sessions.set(id, { owner: this, info: answerTo(() => this.#ctx.session.get({ sessionID: id })), run: null });
+    // Of a system prompt only the text, not what OpenCode keeps beside it.
+    const texts = settings.last?.capturePrompts && Array.isArray(system) ? system.map(({ type, text }) => ({ type, text })) : null;
+    const note = { model: model && { ...model }, system: texts };
+    const at = Date.now();
+    void this.#later(name, () => this.#hook(id, name, note, { unique: messageID ?? `${name}/${at}`, at, newRun: name === "prompt" }));
+  }
+
+  /**
+   * The run of session `id` and the settings of now, or null when there is
+   * nobody to report to. What was known is forgotten then: calls made while
+   * nobody listens are not to be counted later.
+   */
+  async #known(id) {
+    const { sessions } = this.#instance;
+    const settings = await this.#instance.settings.current();
+    if (!settings) sessions.delete(id);
+    const session = sessions.get(id);
+    if (!session) return null;
+    if (!session.run) {
+      session.run = newRun(id, await session.info, this.#ctx.location.directory);
+      if (session.run.parent) session.run.turn = this.#turnOf(session.run.parent);
+    }
+    if (!settings.capturePrompts) forgetContent(session.run);
+    return { run: session.run, settings };
+  }
+
+  #turnOf(id) {
+    return this.#instance.sessions.get(id)?.run?.turn ?? null;
+  }
+
+  async #hook(id, name, note, cause) {
+    const known = await this.#known(id);
+    if (!known) return;
+    const { run, settings } = known;
+    takeHook(run, name, note);
+    const provider = note.model?.providerID;
+    if (provider && !(provider in run.oauth)) {
+      const connection = await answerTo(() => this.#ctx.integration.connection.active(provider));
+      run.oauth[provider] = connection?.type === "credential" && connection.method === "oauth";
+    }
+    await this.#ensureStarted(run, settings, cause);
+  }
+
+  async #event(id, event) {
+    const known = await this.#known(id);
+    if (!known) return;
+    const { run, settings } = known;
+    const reports = take(run, event, { settings, parentTurn: run.parent && this.#turnOf(run.parent) });
+    for (const report of reports) {
+      const { type, fields, content, toolInput } = report;
+      if (type === "session_end") {
+        // Nothing to end where nothing was started.
+        if (!this.#instance.queue.started(sessionIdOf(id))) continue;
+      } else {
+        await this.#ensureStarted(run, settings, { unique: event.id, at: report.at, newRun: false });
+      }
+      run.lastAt = report.at;
+      this.#instance.push({ event: { ...baseEvent(run, settings, report), ...fields }, content, toolInput });
+    }
+    if (reports.some(({ type }) => type === "session_end")) this.#instance.sessions.delete(id);
+  }
+
+  /** Send a session_start when the server needs one before `unique`. */
+  async #ensureStarted(run, settings, { unique, at, newRun }) {
+    const lost = newRun && run.lastAt !== null && at - run.lastAt > LOST_AFTER_MS;
+    if (this.#instance.queue.started(sessionIdOf(run.id)) && !lost) return;
+    run.git ??= await gitFields(run.folder);
+    run.started = unique;
+    run.lastAt = at;
+    const { name, version } = this.#ctx.app ?? {};
+    this.#instance.push({
+      event: {
+        ...baseEvent(run, settings, { type: "session_start", unique, at, turn: run.turn }),
+        model: run.model?.id,
+        sensor_version: PLUGIN_VERSION,
+        context: {
+          telemetry: "plugin",
+          // What the framework dimension of the analytics reads.
+          frameworks: [version ? `opencode/${version}` : "opencode"],
+          opencode_session_id: run.id,
+          opencode_version: version,
+          entrypoint: name,
+          user: settings.user,
+          hostname: settings.hostname,
+          os: SYSTEMS[process.platform] ?? "Linux",
+          arch: process.arch,
+          pid: process.pid,
+          process_name: "opencode",
+          working_dir: truncateUtf8(run.folder, MAX_CONTEXT_BYTES),
+          ...run.git,
+        },
+      },
+    });
+  }
+}

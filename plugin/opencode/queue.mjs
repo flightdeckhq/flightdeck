@@ -23,6 +23,15 @@ export const MAX_SENDING = 4;
 export const MAX_EVENTS = 2000;
 export const MAX_BYTES = 16 * 1024 * 1024;
 
+// What a turn's id may look like (ingestion refuses the event otherwise).
+const TURN_ID = /^[!-~]{1,128}$/;
+
+/** Whether `event` belongs to a turn (ARCHITECTURE.md, Turn and call links). */
+function hasTurn({ event_type: type, parent_session_id: parent, turn_id: turn }) {
+  if (type === "session_end" || type === "directive_result") return false;
+  return TURN_ID.test(turn ?? "") && (type !== "session_start" || Boolean(parent));
+}
+
 const bytesOf = (value) => (value ? Buffer.byteLength(JSON.stringify(value), "utf8") : 0);
 
 /**
@@ -186,6 +195,7 @@ export class Queue {
     const known = this.#sessions.get(sessionId);
     const session = known?.target === target ? known : undefined;
     const body = { ...event };
+    if (!hasTurn(event)) delete body.turn_id;
     // A session keeps the posture its first start declared, on the server
     // too, so a session that began without content stays without. One whose
     // start was never sent declares nothing, and gets none.

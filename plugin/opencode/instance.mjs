@@ -15,6 +15,10 @@ import { Settings } from "./settings.mjs";
 // seconds) fits.
 export const CLOSE_LIMIT_MS = 2000;
 
+// How much of that may go to what arrived and is not mapped yet. Mapping
+// takes milliseconds; only a session's first event waits longer, for git.
+export const SETTLE_LIMIT_MS = 500;
+
 // The log's most, and what is kept of it when it gets there: enough for
 // weeks of a line per outage.
 export const MAX_LOG_BYTES = 256 * 1024;
@@ -60,15 +64,29 @@ export function fileLog(state) {
   };
 }
 
-// By settings file: { settings, queue }, one for every instance of the process.
+// By settings file: { settings, queue, sessions }, one for every instance of
+// the process. `sessions` belongs to what reports them (v2.mjs).
 const shared = new Map();
 
 function sharedFor(files, env) {
   if (!shared.has(files.settings)) {
     const settings = new Settings(files.settings, env);
-    shared.set(files.settings, { settings, queue: new Queue(settings) });
+    shared.set(files.settings, { settings, queue: new Queue(settings), sessions: new Map() });
   }
   return shared.get(files.settings);
+}
+
+/** `promise`, or undefined when it takes longer than `ms`. */
+export async function within(promise, ms) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const said = new Set();
@@ -109,11 +127,13 @@ function childrenFirst(sessions) {
 export class Instance {
   settings;
   queue;
+  sessions;
   /** What the instance before this one in the folder left, or null. */
   inherited;
   #folder;
   #reporter = null;
   #closing = null;
+  #closed = false;
 
   constructor(folder, files, env) {
     Object.assign(this, sharedFor(files, env));
@@ -127,11 +147,14 @@ export class Instance {
   /**
    * What reports this folder's sessions:
    *
+   * - `stop()`: take nothing in any more; resolves when what was taken in is
+   *   pushed;
    * - `sessions()`: the open ones, as { id, parent, end }, `end` being the
    *   session_end to push;
    * - `running({ capture })`: plain data on the sessions with a model call
    *   still running, for the folder's next instance, or null. Without
-   *   `capture` it holds no content.
+   *   `capture` it holds no content;
+   * - `forget()`: let go of all of them, called last.
    */
   reportWith(reporter) {
     this.#reporter = reporter;
@@ -139,16 +162,19 @@ export class Instance {
 
   /** Queue an event ({ event, content, toolInput }, see Queue) of a session of this instance. */
   push(entry) {
-    if (!this.#closing) this.queue.push({ ...entry, owner: this });
+    if (!this.#closed) this.queue.push({ ...entry, owner: this });
   }
 
   /** The one way to close, awaited by OpenCode. Never rejects. */
   close() {
-    this.#closing ??= this.#close();
+    this.#closing ??= this.#close().finally(() => this.#reporter?.forget());
     return this.#closing;
   }
 
   async #close() {
+    const began = performance.now();
+    if (this.#reporter) await within(this.#reporter.stop(), SETTLE_LIMIT_MS);
+    this.#closed = true;
     const settings = await this.settings.current();
     // Nobody to report to, now or for the next instance.
     if (!settings) return;
@@ -159,7 +185,7 @@ export class Instance {
       const data = this.#reporter?.running({ capture: settings.capturePrompts }) ?? null;
       if (data) (globalThis[LEFT_BEHIND] ??= {})[this.#folder] = { version: LEFT_BEHIND_VERSION, data };
     })();
-    await this.queue.flush(this, CLOSE_LIMIT_MS);
+    await this.queue.flush(this, CLOSE_LIMIT_MS - (performance.now() - began));
   }
 }
 

@@ -36,6 +36,8 @@ async function instanceWith(t, ids, { saved = {}, running = () => null, box = op
   const instance = await openInstance(FOLDER, { files: box.files, env: {} });
   for (const id of Object.keys(ids)) instance.push({ event: eventOf(id, "session_start") });
   instance.reportWith({
+    stop: async () => {},
+    forget: () => {},
     sessions: () => Object.entries(ids).map(([id, parent]) => ({ id, parent, end: eventOf(id, "session_end") })),
     running,
   });
@@ -276,14 +278,14 @@ describe("what OpenCode loads", () => {
     assert.deepEqual(lines, ["a hook failed (EIO); OpenCode goes on without it"]);
   });
 
-  it("starts and closes with every recorded OpenCode, and reports nothing yet", async (t) => {
+  it("starts and closes with every recorded OpenCode 1, and reports nothing of it", async (t) => {
     const box = opencodeHome(t);
     box.save({ server: server() });
     const installed = await box.load();
     const sent = capture.attempts().length;
-    for (const name of recordings()) {
-      const replay = await new Replay(load(name), installed).run();
-      assert.deepEqual(replay.hooks.filter(({ error }) => error), [], name);
+    for (const recording of recordings().map((name) => load(name)).filter(({ major }) => major === 1)) {
+      const replay = await new Replay(recording, installed).run();
+      assert.deepEqual(replay.hooks.filter(({ error }) => error), [], recording.name);
     }
     assert.equal(capture.attempts().length, sent);
     assert.equal(box.log(), "");

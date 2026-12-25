@@ -1,0 +1,304 @@
+// When a session of OpenCode 2 starts and ends in Flightdeck, and which
+// instance of the plugin reports it (ARCHITECTURE.md, Plugin (OpenCode) >
+// Sessions).
+import "./clean_env.mjs";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+import { CLOSE_LIMIT_MS, SETTLE_LIMIT_MS } from "../opencode/instance.mjs";
+import { eventIdOf, sessionIdOf } from "../opencode/payloads.mjs";
+import { LOST_AFTER_MS } from "../opencode/v2.mjs";
+import { startFaultyServer } from "./contract_harness.mjs";
+import { until } from "./opencode_home.mjs";
+import { load } from "./opencode_replay.mjs";
+import { bySession, ofType, report, reporting, reportServer } from "./opencode_report.mjs";
+
+const server = reportServer();
+
+const types = (events) => events.map((event) => event.event_type);
+const ends = (events) => ofType(events, "session_end").map((event) => event.end_reason);
+const tokens = (events) => events.reduce((sum, event) => sum + (event.tokens_total ?? 0), 0);
+
+/** `recording` with its records changed by `change(record)`; one it answers false for is left out. */
+function changed(name, change) {
+  const recording = load(name);
+  recording.records = recording.records.filter((record) => change(record) !== false);
+  return recording;
+}
+
+/**
+ * The recording, then once more from its first prompt, `later` ms on and with
+ * other ids: a second prompt of the same session. With `reopened`, OpenCode
+ * closed the folder in between, and another instance gets the second.
+ */
+function twice(name, later, { reopened = false } = {}) {
+  const recording = load(name);
+  const from = recording.records.findIndex((r) => r.name === "session.prompt");
+  const to = recording.records.findIndex((r) => r.name === "location.shutdown");
+  const again = structuredClone(recording.records.slice(from, to));
+  const had = recording.records.findLast((r) => r.name === "session.usage.updated").data.data;
+  const sum = (a, b) =>
+    Object.fromEntries(Object.entries(a).map(([key, value]) => [key, typeof value === "number" ? value + b[key] : sum(value, b[key])]));
+  const other = (id) => id.replace(/_../, "_zz");
+  for (const record of again) {
+    record.t += later;
+    const { data } = record;
+    if (record.kind === "event") Object.assign(data, { id: other(data.id), created: data.created + later });
+    const inner = record.kind === "hook" ? data.event : data.data;
+    for (const key of ["messageID", "inboxID", "assistantMessageID"]) if (inner?.[key]) inner[key] = other(inner[key]);
+    // The totals go on from where they were.
+    if (record.name === "session.usage.updated") {
+      inner.cost += had.cost;
+      inner.tokens = sum(inner.tokens, had.tokens);
+    }
+  }
+  for (const record of recording.records.slice(to)) record.t += later;
+  if (reopened) {
+    const [setup] = recording.records;
+    const closed = recording.records.filter((r) => r.kind === "cleanup");
+    for (const record of [...again, ...recording.records.slice(to)]) record.inst = 1;
+    const at = recording.records[to - 1].t;
+    again.unshift(...closed.map((r) => ({ ...r, inst: 0, t: at })), { ...setup, inst: 1, t: at + later });
+  }
+  recording.records.splice(to, 0, ...again);
+  return recording;
+}
+
+describe("a session", () => {
+  it("has the ids every client derives, who runs it, and what OpenCode is", async (t) => {
+    const { events } = await report(t, server, "2.6.7/prompt");
+    const [start] = events;
+    const own = load("2.6.7/prompt").records.find((r) => r.name === "session.prompt").data.event;
+    assert.equal(start.session_id, sessionIdOf(own.sessionID));
+    assert.equal(start.id, eventIdOf(own.sessionID, own.messageID, "session_start"));
+    assert.deepEqual(
+      [start.agent_name, start.user, start.hostname, start.flavor, start.framework, start.client_type],
+      ["ana@ana-laptop", "ana", "ana-laptop", "opencode", "opencode", "opencode"],
+    );
+    const { context } = start;
+    assert.deepEqual([context.telemetry, context.opencode_version, context.entrypoint], ["plugin", "2.6.7", "cli"]);
+    assert.deepEqual(context.frameworks, ["opencode/2.6.7"]);
+    assert.deepEqual([context.opencode_session_id, context.working_dir], [own.sessionID, "/home/user/project"]);
+    assert.equal("supports_directives" in context, false, "nothing here acts on a directive");
+  });
+
+  it("names the folder's repository, without the password in its address", async (t) => {
+    const folder = mkdtempSync(join(tmpdir(), "fd-repo-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const git = (...args) => execFileSync("git", ["-C", folder, "-c", "user.name=ana", "-c", "user.email=ana@localhost", ...args]);
+    git("init", "-q", "-b", "topic");
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    git("remote", "add", "origin", "https://ana:hunter2@example.com/team/tool.git");
+    const recording = changed("2.6.7/prompt", ({ data }) => {
+      if (data.result?.location) data.result.location.directory = folder;
+    });
+    const { events } = await report(t, server, recording);
+    const { git_repo: repo, git_branch: branch, git_commit: commit } = events[0].context;
+    assert.deepEqual([repo, branch], ["tool", "topic"]);
+    assert.match(commit, /^[0-9a-f]{7,}$/);
+    assert.equal(JSON.stringify(events).includes("hunter2"), false);
+  });
+
+  it("goes on with a second prompt without another start", async (t) => {
+    const { events } = await report(t, server, twice("2.6.7/prompt", 60_000));
+    assert.equal(ofType(events, "session_start").length, 1);
+    assert.equal(ofType(events, "pre_call").length, 2);
+    assert.deepEqual(ends(events), ["unloaded"]);
+  });
+
+  it("starts again with a prompt after half an hour of silence, when the server may have closed it", async (t) => {
+    const { events } = await report(t, server, twice("2.6.7/prompt", LOST_AFTER_MS + 60_000));
+    const starts = ofType(events, "session_start");
+    assert.equal(starts.length, 2);
+    assert.notEqual(starts[0].id, starts[1].id);
+    assert.equal(types(events).lastIndexOf("session_start") < types(events).lastIndexOf("pre_call"), true);
+  });
+
+  it("ends when it is archived, and the next prompt starts it again with the tokens it had", async (t) => {
+    const { events } = await report(t, server, "2.6.7/archived");
+    assert.deepEqual(ends(events), ["archived", "unloaded"]);
+    assert.equal(ofType(events, "session_start").length, 2);
+    assert.equal(new Set(events.map((e) => e.session_id)).size, 1);
+    assert.equal(tokens(events), 321);
+    assert.equal(ofType(events, "post_call").at(-1).tokens_used_session, 321);
+  });
+
+  it("ends when it is deleted, and only once", async (t) => {
+    const { events } = await report(t, server, "2.6.7/compaction-and-delete");
+    assert.deepEqual(ends(events), ["deleted"]);
+    assert.equal(events.at(-1).close_reason, "normal_exit");
+  });
+
+  it("that no hook fired for is passed over", async (t) => {
+    const recording = changed("2.6.7/prompt", ({ kind }) => kind !== "hook");
+    const { events } = await report(t, server, recording);
+    assert.deepEqual(events, []);
+  });
+
+  it("of a sub-agent has its parent, its role, and its parent's turn", async (t) => {
+    const { events } = await report(t, server, "2.6.7/subagent");
+    const [[parentId, parent], [, child]] = bySession(events);
+    for (const event of child) {
+      assert.deepEqual([event.parent_session_id, event.agent_role], [sessionIdOf(parentId), "general"]);
+      assert.equal(event.agent_name, "ana@ana-laptop/general");
+      assert.notEqual(event.agent_id, parent[0].agent_id);
+    }
+    const { turn_id: turn } = ofType(parent, "pre_call")[0];
+    for (const event of child) assert.equal(event.turn_id, event.event_type === "session_end" ? undefined : turn, event.event_type);
+    assert.equal(parent.some((event) => "parent_session_id" in event), false);
+  });
+});
+
+describe("several instances", () => {
+  it("each report the sessions of their own folder, and end them once", async (t) => {
+    const { events } = await report(t, server, "2.6.7/two-folders");
+    const sessions = bySession(events);
+    assert.equal(sessions.length, 2);
+    for (const [, list] of sessions) {
+      assert.deepEqual(types(list), ["session_start", "pre_call", "post_call", "post_call", "session_end"]);
+    }
+    assert.deepEqual(sessions.map(([, [start]]) => start.context.working_dir), ["/home/user/project", "/home/user/other"]);
+  });
+
+  it("open a session again that an instance before them ended", async (t) => {
+    const { events } = await report(t, server, twice("2.6.7/prompt", 60 * 60_000, { reopened: true }));
+    assert.deepEqual(ends(events), ["unloaded", "unloaded"]);
+    const again = events.slice(types(events).indexOf("session_end") + 1);
+    assert.deepEqual([types(again)[0], types(again).at(-1)], ["session_start", "session_end"]);
+    assert.equal(new Set(events.map((e) => e.session_id)).size, 1);
+  });
+
+  it("hand a session over that is moved to another folder, with all that is known of it", async (t) => {
+    const { events } = await report(t, server, "2.6.7/moved");
+    assert.deepEqual(types(events), [
+      "session_start", "pre_call", "post_call", "post_call", "session_signal", "pre_call", "post_call", "session_end",
+    ]);
+    const [signal] = ofType(events, "session_signal");
+    assert.deepEqual([signal.signal, signal.signal_data], ["cwd_changed", { old_cwd: "/home/user/project", new_cwd: "/home/user/other" }]);
+    assert.equal(tokens(events), 321);
+  });
+
+  it("end a session that was moved and not used there", async (t) => {
+    const name = "2.6.7/moved";
+    const moved = load(name).records.find((r) => r.name === "session.moved").n;
+    const { events } = await report(t, server, changed(name, ({ n, kind, inst }) => n <= moved || (kind === "cleanup" && inst === 0)));
+    assert.deepEqual(ends(events), ["unloaded"]);
+  });
+});
+
+describe("a reload in the middle of an answer", () => {
+  const name = "2.6.7/reload-in-answer";
+
+  it("keeps the call: its tokens, its system prompt and its times", async (t) => {
+    const { events } = await report(t, server, name);
+    assert.deepEqual(types(events), [
+      "session_start", "pre_call", "post_call", "session_end", "session_start", "post_call", "session_end",
+    ]);
+    const call = ofType(events, "post_call").at(-1);
+    const hook = load(name).records.find((r) => r.name === "session.context").data.event;
+    assert.deepEqual(call.content.system.map((part) => part.text), hook.system.map((part) => part.text));
+    assert.equal(call.content.messages[0].content, "Reply with the single word ok");
+    assert.ok(call.streaming.ttft_ms > 0);
+    assert.equal(tokens(events), 214);
+  });
+
+  it("does not lose the tokens of a call whose end nobody saw", async (t) => {
+    const recording = changed(name, (r) => r.name !== "session.step.ended");
+    const { events } = await report(t, server, recording);
+    const missed = ofType(events, "post_call").at(-1);
+    assert.deepEqual([missed.tokens_total, missed.provider_metadata.query_source, missed.content], [107, undefined, null]);
+  });
+
+  it("leaves nothing for the next instance when no call was running", async (t) => {
+    await report(t, server, "2.6.7/prompt");
+    assert.deepEqual(globalThis[Symbol.for("flightdeck.opencode")] ?? {}, {});
+  });
+});
+
+describe("OpenCode", () => {
+  it("is not made to wait for the server by a hook", async (t) => {
+    const { box, replay } = await reporting(t, server, "2.6.7/prompt");
+    server.capture.hold(() => true);
+    await replay.until("event session.execution.succeeded");
+    server.capture.release();
+    await replay.run();
+    assert.equal(box.log(), "");
+  });
+
+  it("goes on with a server that is down", async (t) => {
+    const { replay, box } = await report(t, server, "2.6.7/read-file", { saved: { server: "http://127.0.0.1:1" } });
+    assert.deepEqual(replay.hooks.filter(({ error }) => error), []);
+    assert.match(box.log(), /cannot reach/);
+  });
+
+  it("gets no error from an event or a hook in another shape, and the rest is reported", async (t) => {
+    const recording = changed("2.6.7/read-file", ({ name, data }) => {
+      if (name === "session.tool.success") data.data.content = { odd: "secret words" };
+      if (name === "session.inbox.delivered") data.data = { sessionID: data.data.sessionID };
+      if (name === "session.step.first-token") data.data.assistantMessageID = undefined;
+      if (name === "session.title") data.event.model = undefined;
+    });
+    const { events, replay, box } = await report(t, server, recording);
+    assert.deepEqual(replay.hooks.filter(({ error }) => error), []);
+    assert.equal(tokens(events), 3350);
+    assert.equal(box.log().includes("secret"), false);
+  });
+
+  it("that does not answer a question is reported without the answer", async (t) => {
+    const recording = changed("2.6.7/prompt", ({ kind, name }) => kind !== "answer" || name === "mcp.transform");
+    const { events } = await report(t, server, recording);
+    assert.equal(events[0].context.working_dir, "/home/user/project", "the instance's own folder");
+    // Nobody said what the session had: the title's tokens may be older.
+    assert.equal(tokens(events), 107);
+  });
+});
+
+describe("closing", () => {
+  it("does not wait for an answer OpenCode never gives", async (t) => {
+    const { replay } = await reporting(t, server, "2.6.7/prompt", { asked: () => new Promise(() => {}) });
+    await replay.until("hook session.prompt");
+    replay.recording.records = replay.recording.records.filter((r) => r.n < 5 || r.kind === "cleanup");
+    const began = performance.now();
+    await replay.run();
+    const took = performance.now() - began;
+    assert.ok(took >= SETTLE_LIMIT_MS - 50 && took < CLOSE_LIMIT_MS, `${took} ms`);
+  });
+
+  it("does not hold on to a session whose settings are gone", async (t) => {
+    const { box, replay, save, sent } = await reporting(t, server, twice("2.6.7/prompt", 60_000));
+    await replay.until("event session.execution.succeeded");
+    await until(() => types(sent()).includes("post_call"), "the calls");
+    box.forget();
+    const before = sent().length;
+    await replay.until("event session.inbox.enqueued");
+    save();
+    await replay.run();
+    const after = sent().slice(before);
+    // The next hook starts it again, from the tokens OpenCode names then.
+    assert.deepEqual([types(after)[0], types(after).at(-1)], ["session_start", "session_end"]);
+    assert.equal(types(after).includes("pre_call"), false, "nobody listened when it was given");
+  });
+});
+
+describe("another server", () => {
+  it("gets a start of its own with the session's next activity, and only what comes after", async (t) => {
+    const other = await startFaultyServer();
+    t.after(() => {
+      other.server.closeAllConnections();
+      other.server.close();
+    });
+    const { replay, save, sent } = await reporting(t, server, "2.6.7/read-file");
+    await replay.until("event session.step.ended");
+    await until(() => ofType(sent(), "post_call").length === 2, "the first step");
+    const before = sent().length;
+    save({ server: `http://127.0.0.1:${other.port}` });
+    await replay.run();
+    assert.equal(sent().length, before);
+    assert.deepEqual(types(other.accepted()), ["session_start", "post_call", "session_end"]);
+    assert.equal(other.accepted()[1].tokens_used_session, 3350);
+  });
+});

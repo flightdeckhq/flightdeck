@@ -4700,8 +4700,9 @@ it. An event of a session no hook has fired for is passed over.
 a change of server, and a new run after 30 minutes without an event, by
 when the server may have closed it. A `session_start` re-opens a closed
 session; without one, the tokens of later calls would not count. Its
-`context` has `telemetry=plugin`, `opencode_version`, `entrypoint`
-(OpenCode's name for the program: `cli`), the folder as `working_dir` and
+`context` has `telemetry=plugin`, `opencode_version`, the same version in
+`frameworks` (`opencode/2.6.7`), `entrypoint` (OpenCode's name for the
+program: `cli`), the folder as `working_dir` and
 its Git commit, branch and repository. It says nothing of
 `supports_directives`, so the default of the client type, `false`, holds.
 
@@ -12968,7 +12969,8 @@ Claude Agent SDK interceptor emits `framework="claude_agent_sdk"` on its
 sessions' events, with `claude_agent_sdk/<version>` first in their
 `context.frameworks[]`. The Claude Code plugin emits `framework="claude-code"`, with
 `claude-code/<version>` in `context.frameworks[]`, or a bare
-`claude-code` when it cannot tell the version; the OTLP receiver
+`claude-code` when it cannot tell the version, and the OpenCode plugin
+`opencode` with `opencode/<version>` in the same way; the OTLP receiver
 sends `framework="claude-code"` for Claude Code's telemetry too, and
 `context.claude_code_version` in place of the versioned entry. Its GenAI dialect
 emits the framework label (`pydantic_ai`, `strands`, `openai_agents`,

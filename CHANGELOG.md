@@ -217,6 +217,21 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **The addresses in an MCP policy are read by one written algorithm**,
+  not by each language's URL parser, so spellings of one address are one
+  server: escaped characters, `..` segments, a trailing dot on the host,
+  IPv6 forms, `ws://` and `wss://`. The API keeps `${VAR}` references
+  in an entry as typed instead of expanding them from its own
+  environment, and drops the query and user-info beside them. It refuses
+  with 400, naming the entry, a URL that common parsers read differently
+  (write it as `https://host/path`, an international host in its `xn--`
+  form) and an entry that repeats another's server and name, which was a
+  500; `/v1/mcp-policies/resolve` gives such a URL the strictest decision
+  the policy holds. An entry can name a server that has no address, as
+  `named://claude.ai/Gmail`. Existing entries stay as they are, but an entry
+  for an IPv6 address (stored without its brackets, `https://::1:8080/mcp`)
+  or for an international host in Unicode matches nothing any more, and
+  its policy cannot be saved until it is typed again.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
   (the Directives page's "All … runs") reaches the flavor's live sessions
@@ -287,6 +302,10 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- An MCP policy entry for a URL with an escaped character in its path,
+  such as `https://example.com/a%20b/mcp`, was stored decoded and matched
+  no agent. It is stored as agents send it, and an entry with a `${VAR}`
+  in its host is no longer refused.
 - A run no longer shows "Shutdown in progress" because a stop is still
   pending for another run of the same flavor: `has_pending_directive` on
   `GET /v1/sessions/{id}` now counts only stops that will reach that

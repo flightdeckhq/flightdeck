@@ -21,11 +21,8 @@ import (
 	"github.com/flightdeckhq/flightdeck/storage"
 )
 
-// fingerprintLiteral mirrors the canonical identity hash without
-// importing the api/internal/mcp_identity package (would be a
-// cyclic-test artifact for store-only tests). The store's
-// ResolveMCPPolicy takes the fingerprint as input from the
-// handler — store tests can use any 16+ hex string.
+// fingerprintLiteral stands for an entry's fingerprint. The store takes
+// fingerprints from the handler, so store tests can use any 16+ hex string.
 func fingerprintLiteral(seed string) string {
 	// Stable per-seed pseudo-fingerprint sufficient for store
 	// uniqueness — store tests don't validate the hash itself,
@@ -581,4 +578,130 @@ func TestResolveMCPPolicyMatchesOnURLAndPicksTheStrictestEntry(t *testing.T) {
 			t.Errorf("got %s / %s, want flavor_entry / warn", r.DecisionPath, r.Decision)
 		}
 	})
+}
+
+// setGlobalPolicy replaces the global policy for one test.
+func setGlobalPolicy(t *testing.T, s *Store, mode string, entries []MCPPolicyEntry) {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.EnsureGlobalMCPPolicy(ctx); err != nil {
+		t.Fatalf("ensure global: %v", err)
+	}
+	before, err := s.GetGlobalMCPPolicy(ctx)
+	if err != nil {
+		t.Fatalf("get global: %v", err)
+	}
+	put := func(mode *string, uncertainty bool, entries []MCPPolicyEntry) error {
+		_, err := s.UpdateMCPPolicy(ctx, "global", "",
+			MCPPolicyMutation{Mode: mode, BlockOnUncertainty: uncertainty}, entries, nil, nil)
+		return err
+	}
+	t.Cleanup(func() {
+		if err := put(before.Mode, before.BlockOnUncertainty, before.Entries); err != nil {
+			t.Errorf("restore global: %v", err)
+		}
+	})
+	if err := put(&mode, false, entries); err != nil {
+		t.Fatalf("set global: %v", err)
+	}
+}
+
+// policyEntry is an entry as the database holds it. enforcement "" is
+// none.
+func policyEntry(address, kind, enforcement string) MCPPolicyEntry {
+	e := MCPPolicyEntry{
+		ServerURLCanonical: address,
+		ServerName:         "srv",
+		Fingerprint:        fingerprintLiteral(address),
+		EntryKind:          kind,
+	}
+	if enforcement != "" {
+		e.Enforcement = &enforcement
+	}
+	return e
+}
+
+func TestResolveMCPPolicyComparesShownForms(t *testing.T) {
+	eachStore(t, func(t *testing.T, store *Store) {
+		ctx := context.Background()
+		setGlobalPolicy(t, store, "blocklist", nil)
+		flavor := uniqueFlavor(t)
+		t.Cleanup(func() { cleanupMCPPolicyByFlavor(t, store, flavor) })
+		if _, err := store.CreateMCPPolicy(ctx, flavor, MCPPolicyMutation{}, []MCPPolicyEntry{
+			policyEntry("https://${MCP_HOST:-mcp.example.com}/mcp", "deny", ""),
+			// As versions that decoded the path, and read a WebSocket URL as
+			// a command, stored them.
+			policyEntry("https://old.example.com/a b/mcp", "deny", ""),
+			policyEntry("stdio://wss://ws.example.com/mcp?x=1", "deny", ""),
+			policyEntry("named://claude.ai/My Docs", "deny", ""),
+		}, nil); err != nil {
+			t.Fatalf("create flavor: %v", err)
+		}
+		for shown, want := range map[string]string{
+			"https://${MCP_HOST}/mcp":           "flavor_entry",
+			"https://old.example.com/a%20b/mcp": "flavor_entry",
+			"wss://ws.example.com/mcp":          "flavor_entry",
+			"named://claude.ai/My Docs":         "flavor_entry",
+			"https://${OTHER_HOST}/mcp":         "mode_default",
+			"https://mcp.example.com/mcp":       "mode_default",
+			"named://claude.ai/my docs":         "mode_default",
+		} {
+			r, err := store.ResolveMCPPolicy(ctx, flavor, shown, "fp")
+			if err != nil {
+				t.Fatalf("resolve %q: %v", shown, err)
+			}
+			if r.DecisionPath != want {
+				t.Errorf("%q: decision_path = %q, want %q", shown, r.DecisionPath, want)
+			}
+		}
+	})
+}
+
+func TestResolveMCPPolicyGivesAnUnreadableURLTheStrictestDecision(t *testing.T) {
+	const url = "https://a.example.com/mcp"
+	allow := policyEntry(url, "allow", "")
+	warn := policyEntry(url, "deny", "warn")
+	ask := policyEntry(url, "deny", "interactive")
+	deny := policyEntry(url, "deny", "")
+	for _, tc := range []struct {
+		name           string
+		mode           string
+		global, flavor []MCPPolicyEntry
+		decision, path string
+	}{
+		{"no entries, blocklist", "blocklist", nil, nil, "allow", "mode_default"},
+		{"no entries, allowlist", "allowlist", nil, nil, "block", "mode_default"},
+		{"an allow entry lets nothing through", "allowlist", []MCPPolicyEntry{allow}, []MCPPolicyEntry{allow}, "block", "mode_default"},
+		{"a global deny counts beside a flavor allow", "blocklist", []MCPPolicyEntry{deny}, []MCPPolicyEntry{allow}, "block", "global_entry"},
+		{"a warning is stricter than the default", "blocklist", []MCPPolicyEntry{warn}, nil, "warn", "global_entry"},
+		{"the global policy can be the stricter", "blocklist", []MCPPolicyEntry{deny}, []MCPPolicyEntry{warn}, "block", "global_entry"},
+		{"the flavor can be the stricter", "blocklist", []MCPPolicyEntry{warn}, []MCPPolicyEntry{ask}, "interactive", "flavor_entry"},
+		{"the mode can be the stricter", "allowlist", []MCPPolicyEntry{warn}, []MCPPolicyEntry{ask}, "block", "mode_default"},
+		{"equal decisions name the flavor's", "allowlist", []MCPPolicyEntry{deny}, []MCPPolicyEntry{deny}, "block", "flavor_entry"},
+		{"entries that are no URL do not count", "blocklist", []MCPPolicyEntry{
+			policyEntry("stdio://npx srv", "deny", ""), policyEntry("named://claude.ai/x", "deny", ""),
+		}, nil, "allow", "mode_default"},
+		{"an entry that may be a URL counts", "blocklist", []MCPPolicyEntry{
+			policyEntry("${BASE}/mcp", "deny", ""),
+		}, nil, "block", "global_entry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eachStore(t, func(t *testing.T, store *Store) {
+				ctx := context.Background()
+				setGlobalPolicy(t, store, tc.mode, tc.global)
+				flavor := uniqueFlavor(t)
+				t.Cleanup(func() { cleanupMCPPolicyByFlavor(t, store, flavor) })
+				if _, err := store.CreateMCPPolicy(ctx, flavor, MCPPolicyMutation{}, tc.flavor, nil); err != nil {
+					t.Fatalf("create flavor: %v", err)
+				}
+				r, err := store.ResolveMCPPolicy(ctx, flavor, "named://unreadable/srv", "fp")
+				if err != nil {
+					t.Fatalf("resolve: %v", err)
+				}
+				if r.Decision != tc.decision || r.DecisionPath != tc.path {
+					t.Errorf("got %s / %s, want %s / %s", r.Decision, r.DecisionPath, tc.decision, tc.path)
+				}
+			})
+		})
+	}
 }

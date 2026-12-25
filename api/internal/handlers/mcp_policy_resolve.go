@@ -4,8 +4,9 @@
 // calls at init() and the plugin calls at SessionStart). GET-only;
 // idempotent, safe, cacheable.
 //
-// The resolver canonicalizes the raw URL server-side using the Go
-// identity helper so callers don't have to. Returns the decision
+// The caller sends the address as it has it, with ${VAR} references
+// unexpanded; the handler computes the form entries are compared in.
+// Returns the decision
 // (flavor entry, else global entry, else the global-mode default)
 // plus the decision_path so callers can render an
 // actionable failure message ("policy X blocked tool Y on flavor Z").
@@ -17,18 +18,18 @@ import (
 	"net/http"
 	"strings"
 
-	mcpid "github.com/flightdeckhq/flightdeck/api/internal/mcp_identity"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
+	"github.com/flightdeckhq/flightdeck/api/mcpidentity"
 )
 
 // ResolveMCPPolicyHandler handles GET /v1/mcp-policies/resolve.
 //
 // @Summary      Resolve MCP policy decision
-// @Description  Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the canonical server URL alone (the server name is display metadata); when a scope holds several entries for one URL the most restrictive wins. The server canonicalizes the URL using the same algorithm as the Python and JS identity primitives.
+// @Description  Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the server's address alone (the server name is display metadata); when a scope holds several entries for one address the most restrictive wins. The address is read by the identity algorithm the sensor and the plugin use; ${VAR} references are never expanded, and an entry with a reference matches a query with the same one. A URL that cannot be read for certain matches no entry: it gets the strictest of the mode default and what the policies' URL entries decide, allow entries counting for nothing.
 // @Tags         mcp-policy
 // @Produce      json
 // @Param        flavor       query  string  false  "Agent flavor; omit to resolve against global only"
-// @Param        server_url   query  string  true   "Raw MCP server URL or stdio command"
+// @Param        server_url   query  string  true   "MCP server URL or stdio command, ${VAR} references unexpanded"
 // @Param        server_name  query  string  false  "Server display name; recorded in the fingerprint, not used to match entries"
 // @Success      200  {object}  store.MCPPolicyResolveResult
 // @Failure      400  {object}  ErrorResponse
@@ -38,22 +39,18 @@ import (
 func ResolveMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		flavor := strings.TrimSpace(r.URL.Query().Get("flavor"))
-		serverURL := strings.TrimSpace(r.URL.Query().Get("server_url"))
+		serverURL := r.URL.Query().Get("server_url")
 		serverName := strings.TrimSpace(r.URL.Query().Get("server_name"))
 
-		if serverURL == "" {
+		if strings.TrimSpace(serverURL) == "" {
 			writeError(w, http.StatusBadRequest, "server_url is required")
 			return
 		}
 
-		canonical, err := mcpid.CanonicalizeURL(serverURL)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "canonicalize url: "+err.Error())
-			return
-		}
-		fingerprint := mcpid.FingerprintShort(canonical, serverName)
+		shown := mcpidentity.ShownForm(serverURL, mcpidentity.KindEntry, serverName)
+		fingerprint := mcpidentity.FingerprintShort(shown, serverName)
 
-		result, err := s.ResolveMCPPolicy(r.Context(), flavor, canonical, fingerprint)
+		result, err := s.ResolveMCPPolicy(r.Context(), flavor, shown, fingerprint)
 		if err != nil {
 			slog.Error("resolve mcp policy",
 				"err", err, "flavor", flavor, "fingerprint", fingerprint)

@@ -12838,7 +12838,9 @@ with references the query, the fragment and the user-info are dropped, a
 reference counting as one character; when that leaves no reference the rest
 is read as in step 4, otherwise the scheme and the authority are, unless
 they hold a reference themselves. A URL that is unreadable whatever its
-references hold (`https:/${HOST}/mcp`) is shown as unreadable. In a command
+references hold (`https:/${HOST}/mcp`) is shown as unreadable, and so is
+one that starts with a reference and holds an `@` before its first `/`,
+whose user-info cannot be told from its scheme. In a command
 whitespace collapses. Then each reference is written `${NAME}`.
 
 **Stored form.** The API never expands a reference: the environment that

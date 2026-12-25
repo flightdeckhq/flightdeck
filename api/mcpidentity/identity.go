@@ -1,0 +1,594 @@
+// Package mcpidentity computes the identity of an MCP server for the MCP
+// Protection Policy: the text two addresses must share to be the same
+// server.
+//
+// It follows one written algorithm (ARCHITECTURE.md, MCP Protection Policy
+// > Identity model) rather than net/url, because the URL parsers of Go,
+// Python and Node read some URLs differently and a policy entry must mean
+// one server everywhere. The other two implementations are
+// sensor/flightdeck_sensor/interceptor/mcp_identity.py and
+// plugin/hooks/scripts/mcp_identity.mjs; contracts/mcp_identity_vectors.json
+// holds the cases all three pass.
+//
+// The package is outside api/internal so that the flightdeck binary, which
+// is another module, can evaluate a policy with the same code as the API.
+package mcpidentity
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Kind says what a text is. It decides whether the text may be a URL: a
+// program whose command reads like a URL must not borrow that URL's entry.
+type Kind string
+
+const (
+	// KindURL is a text from a field that holds a server's URL.
+	KindURL Kind = "url"
+	// KindCommand is the command line of a stdio server.
+	KindCommand Kind = "command"
+	// KindEntry is a policy entry, or a text whose caller does not know
+	// which of the two it is.
+	KindEntry Kind = "entry"
+)
+
+// LookupEnv reads one environment variable, as os.LookupEnv does. A nil
+// LookupEnv is an environment with nothing set.
+type LookupEnv func(name string) (string, bool)
+
+// Errors StoredForm returns. Their texts reach the operator.
+var (
+	ErrUnreadableURL = errors.New("server_url cannot be read for certain; write it as https://host/path, " +
+		"with an international host in its xn-- form")
+	ErrNamedAddress = errors.New("a named:// address is named://<authority>/<name>, " +
+		"the authority one of claude-code, claude.ai, litellm, openai, unidentified")
+)
+
+const (
+	namedPrefix = "named://"
+	stdioPrefix = "stdio://"
+	// unreadablePrefix starts the shown form of a URL that cannot be read.
+	unreadablePrefix = namedPrefix + "unreadable/"
+	// unnamedServer stands for the name of a server that reports none.
+	unnamedServer = "unnamed"
+
+	// whitespace is all the algorithm calls whitespace. strings.TrimSpace
+	// and \s also take characters the other languages' versions do not.
+	whitespace = " \t\n\v\f\r"
+
+	// maskByte replaces a reference where a text is searched for the
+	// characters that delimit a URL's parts. A URL holding a real NUL is
+	// refused before the mask is read.
+	maskByte = "\x00"
+
+	maxPort = 65535
+	// maxPortDigits is the length of maxPort: a longer number, leading
+	// zeros aside, is out of range whatever it is.
+	maxPortDigits = 5
+	ipv6Groups    = 8
+)
+
+var (
+	// A reference to an environment variable: ${NAME} or ${NAME:-default}.
+	refRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}`)
+	// What a command expands: a reference, or a bare $NAME.
+	commandVarRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
+
+	whitespaceRunRE = regexp.MustCompile(`[ \t\n\v\f\r]+`)
+
+	// The classes are written out: (?i) also folds U+017F into "s".
+	urlSchemeRE = regexp.MustCompile(`^(?:[hH][tT][tT][pP][sS]?|[wW][sS][sS]?):`)
+	urlRE       = regexp.MustCompile(`^([hH][tT][tT][pP][sS]?|[wW][sS][sS]?)://([^/\\?#]+)([^?#]*)`)
+	hostPortRE  = regexp.MustCompile(`^(\[[^\]]*\]|[^:]*)(?::([0-9]*))?$`)
+	hostRE      = regexp.MustCompile(`^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$`)
+	numberRE    = regexp.MustCompile(`^(?:[0-9]+|0x[0-9a-f]*)$`)
+	octetRE     = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,2})$`)
+	ipv6CharsRE = regexp.MustCompile(`^[0-9a-f:.]+$`)
+	ipv6GroupRE = regexp.MustCompile(`^[0-9a-f]{1,4}$`)
+
+	// The start of a masked URL that holds references: what may be a
+	// scheme, its colon and the slashes after it.
+	maskedStartRE = regexp.MustCompile(`^([A-Za-z\x00]*)(:?)(/*)`)
+)
+
+var defaultPorts = map[string]string{"http": "80", "ws": "80", "https": "443", "wss": "443"}
+
+// namedAuthorities are the platforms that name servers. The authority says
+// who gave the name, so an entry with another one would match nothing.
+var namedAuthorities = map[string]bool{
+	"claude-code": true, "claude.ai": true, "litellm": true, "openai": true, "unidentified": true,
+}
+
+// MatchForm returns the form two servers are compared in, with references
+// expanded from env. ok is false for a URL that cannot be read for certain:
+// it is no server's address and matches no entry.
+//
+// The result can hold the value of a secret variable. It must not be sent,
+// logged or stored; ShownForm is for that.
+func MatchForm(text string, kind Kind, env LookupEnv) (form string, ok bool) {
+	text = trim(text)
+	if kind == KindEntry {
+		if hasPrefixFold(text, namedPrefix) {
+			return canonicalNamed(text), true
+		}
+		text = dropStdioPrefix(text)
+	}
+	if kind != KindCommand {
+		expanded := trim(expand(refRE, text, env))
+		if kind == KindURL || urlSchemeRE.MatchString(expanded) {
+			return canonicalURL(expanded)
+		}
+	}
+	return canonicalCommand(expand(commandVarRE, text, env)), true
+}
+
+// ShownForm returns the form that may leave the process. It is computed
+// without an environment: a reference stays ${NAME}, its default left out.
+// A URL that cannot be read becomes named://unreadable/<serverName>, since
+// its text may hold a password.
+func ShownForm(text string, kind Kind, serverName string) string {
+	text = trim(text)
+	if kind == KindEntry {
+		if hasPrefixFold(text, namedPrefix) {
+			return canonicalNamed(text)
+		}
+		text = dropStdioPrefix(text)
+	}
+	if kind == KindURL || (kind == KindEntry && readsAsURL(text)) {
+		form, ok := urlKeepingReferences(text)
+		if !ok {
+			return unreadableForm(serverName)
+		}
+		return hideDefaults(form)
+	}
+	return canonicalCommand(hideDefaults(text))
+}
+
+// StoredForm returns the text the API keeps for a policy entry: references
+// stay as typed, because the environment that counts is the agent's.
+func StoredForm(text string) (string, error) {
+	text = trim(text)
+	if hasPrefixFold(text, namedPrefix) {
+		named := canonicalNamed(text)
+		authority, name, _ := strings.Cut(named[len(namedPrefix):], "/")
+		if !namedAuthorities[authority] || name == "" {
+			return "", ErrNamedAddress
+		}
+		return named, nil
+	}
+	address := dropStdioPrefix(text)
+	if readsAsURL(address) {
+		form, ok := urlKeepingReferences(address)
+		if !ok {
+			return "", ErrUnreadableURL
+		}
+		return form, nil
+	}
+	if refRE.MatchString(text) {
+		return text, nil
+	}
+	return canonicalCommand(address), nil
+}
+
+// IsUnreadable reports whether a shown form stands for a URL that cannot be
+// read.
+func IsUnreadable(shownForm string) bool {
+	return strings.HasPrefix(shownForm, unreadablePrefix)
+}
+
+// EntryMayBeURL reports whether a policy entry is a URL, or could be one on
+// a host where the reference it starts with holds one.
+func EntryMayBeURL(text string) bool {
+	text = trim(text)
+	if hasPrefixFold(text, namedPrefix) {
+		return false
+	}
+	text = dropStdioPrefix(text)
+	if readsAsURL(text) {
+		return true
+	}
+	first := refRE.FindStringSubmatchIndex(text)
+	const defaultStart = 4 // the index pair of the ":-default" group
+	return first != nil && first[0] == 0 && first[defaultStart] < 0
+}
+
+// Fingerprint is the full 64-character hex SHA-256 of
+// `address + 0x00 + name`. The 0x00 separator prevents
+// collisions between (https://a.com, bservice) and
+// (https://a.combservice, "") — without a non-printable separator a
+// plain concatenation hash collides on those.
+func Fingerprint(address, name string) string {
+	sum := sha256.Sum256([]byte(address + "\x00" + name))
+	return hex.EncodeToString(sum[:])
+}
+
+// FingerprintShort is the first 16 hex characters of Fingerprint —
+// the display fingerprint surfaced in the dashboard and in policy
+// entries.
+func FingerprintShort(address, name string) string {
+	return Fingerprint(address, name)[:16]
+}
+
+// ----- text -----------------------------------------------------
+
+func trim(s string) string { return strings.Trim(s, whitespace) }
+
+func collapse(s string) string { return trim(whitespaceRunRE.ReplaceAllString(s, " ")) }
+
+// lower lowercases A to Z and nothing else.
+func lower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && lower(s[:len(prefix)]) == prefix
+}
+
+// dropStdioPrefix drops every leading stdio://, so that reading a form
+// again gives the same form.
+func dropStdioPrefix(s string) string {
+	for hasPrefixFold(s, stdioPrefix) {
+		s = trim(s[len(stdioPrefix):])
+	}
+	return s
+}
+
+// expand replaces what re finds with its value in env, else with its
+// default, else leaves it. A value is not expanded again.
+func expand(re *regexp.Regexp, text string, env LookupEnv) string {
+	return re.ReplaceAllStringFunc(text, func(match string) string {
+		groups := re.FindStringSubmatch(match)
+		name := groups[1]
+		if name == "" {
+			name = groups[4] // a bare $NAME
+		}
+		if env != nil {
+			if value, ok := env(name); ok {
+				return value
+			}
+		}
+		if groups[2] != "" {
+			return groups[3]
+		}
+		return match
+	})
+}
+
+// hideDefaults writes every reference as ${NAME}.
+func hideDefaults(text string) string { return refRE.ReplaceAllString(text, "$${$1}") }
+
+// ----- addresses that are not URLs --------------------------------
+
+func canonicalNamed(text string) string {
+	authority, name, _ := strings.Cut(text[len(namedPrefix):], "/")
+	return namedPrefix + lower(authority) + "/" + collapse(name)
+}
+
+func canonicalCommand(text string) string {
+	return stdioPrefix + collapse(dropStdioPrefix(trim(text)))
+}
+
+func unreadableForm(serverName string) string {
+	name := collapse(serverName)
+	if name == "" {
+		name = unnamedServer
+	}
+	return unreadablePrefix + name
+}
+
+// ----- URLs -------------------------------------------------------
+
+// readsAsURL reports whether an entry's text is a URL as far as the text
+// alone says, its references standing for their defaults.
+func readsAsURL(text string) bool {
+	return urlSchemeRE.MatchString(trim(expand(refRE, text, nil)))
+}
+
+// urlKeepingReferences drops the query, the fragment and the user-info of a
+// URL whose references are not expanded, and canonicalises what does not
+// depend on them. ok is false when no value of the references makes the URL
+// readable.
+func urlKeepingReferences(text string) (form string, ok bool) {
+	if !refRE.MatchString(text) {
+		return canonicalURL(text)
+	}
+	// Same length as text, so a position in one is a position in the other.
+	masked := refRE.ReplaceAllStringFunc(text, func(ref string) string {
+		return strings.Repeat(maskByte, len(ref))
+	})
+	if end := strings.IndexAny(masked, "?#"); end >= 0 {
+		text, masked = text[:end], masked[:end]
+	}
+	// A space the query followed is part of the path; a form must not end
+	// in one, or reading it again would trim it.
+	if kept := strings.TrimRight(masked, " "); kept != masked {
+		escaped := strings.Repeat("%20", len(masked)-len(kept))
+		text, masked = text[:len(kept)]+escaped, kept+escaped
+	}
+	if hasControlOrBackslash(refRE.ReplaceAllString(text, "")) {
+		return "", false
+	}
+
+	start := maskedStartRE.FindStringSubmatch(masked)
+	scheme, colon, slashes := start[1], start[2] != "", len(start[3])
+	authorityStart := 0
+	switch {
+	case colon && slashes == len("//"):
+		authorityStart = len(start[0])
+	case !strings.Contains(scheme, maskByte), colon && slashes > 0:
+		return "", false
+	}
+	authorityEnd := len(text)
+	if slash := strings.Index(masked[authorityStart:], "/"); slash >= 0 {
+		authorityEnd = authorityStart + slash
+	}
+	userInfo := strings.LastIndex(masked[authorityStart:authorityEnd], "@") + 1
+	if authorityStart > 0 && authorityStart+userInfo == authorityEnd {
+		return "", false
+	}
+	if authorityStart == 0 && userInfo > 0 {
+		// The reference it starts with may hold the scheme as well as the
+		// user-info, so the user-info cannot be cut off for certain.
+		return "", false
+	}
+	before := text[:authorityStart]
+	authority := text[authorityStart+userInfo : authorityEnd]
+	path := text[authorityEnd:]
+
+	if authorityStart == 0 || refRE.MatchString(before) {
+		return before + authority + path, true
+	}
+	if !urlSchemeRE.MatchString(before) {
+		return "", false
+	}
+	if refRE.MatchString(authority) {
+		return lower(before) + authority + path, true
+	}
+	if !refRE.MatchString(path) {
+		return canonicalURL(before + authority + path)
+	}
+	origin, ok := canonicalURL(before + authority)
+	return origin + path, ok
+}
+
+func hasControlOrBackslash(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] == 0x7f || s[i] == '\\' {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalURL reads a URL without references strictly. ok is false for
+// anything that common parsers may read differently.
+func canonicalURL(text string) (form string, ok bool) {
+	head := text
+	if end := strings.IndexAny(text, "?#"); end >= 0 {
+		head = text[:end]
+	}
+	if hasControlOrBackslash(head) {
+		return "", false
+	}
+	parts := urlRE.FindStringSubmatch(text)
+	if parts == nil {
+		return "", false
+	}
+	scheme, authority, path := lower(parts[1]), parts[2], parts[3]
+	hostPort := hostPortRE.FindStringSubmatch(authority[strings.LastIndex(authority, "@")+1:])
+	if hostPort == nil {
+		return "", false
+	}
+	host, ok := canonicalHost(hostPort[1])
+	if !ok {
+		return "", false
+	}
+	port, ok := canonicalPort(hostPort[2], scheme)
+	if !ok {
+		return "", false
+	}
+	return scheme + "://" + host + port + canonicalPath(path), true
+}
+
+// canonicalPort returns ":<port>", or nothing for the scheme's default.
+func canonicalPort(digits, scheme string) (port string, ok bool) {
+	if digits == "" {
+		return "", true
+	}
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" {
+		digits = "0"
+	}
+	if len(digits) > maxPortDigits {
+		return "", false
+	}
+	if n, err := strconv.Atoi(digits); err != nil || n > maxPort {
+		return "", false
+	}
+	if digits == defaultPorts[scheme] {
+		return "", true
+	}
+	return ":" + digits, true
+}
+
+func canonicalHost(host string) (string, bool) {
+	host = lower(host)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		return canonicalIPv6(host[1 : len(host)-1])
+	}
+	host = strings.TrimSuffix(host, ".")
+	if !hostRE.MatchString(host) {
+		return "", false
+	}
+	labels := strings.Split(host, ".")
+	if numberRE.MatchString(labels[len(labels)-1]) {
+		// Browsers' parsers read 127.1 and 0x7f000001 as 127.0.0.1, others
+		// as a name.
+		if _, ok := ipv4Octets(labels); !ok {
+			return "", false
+		}
+	}
+	return host, true
+}
+
+func ipv4Octets(labels []string) (octets [4]int, ok bool) {
+	if len(labels) != len(octets) {
+		return octets, false
+	}
+	for i, label := range labels {
+		n, err := strconv.Atoi(label)
+		if !octetRE.MatchString(label) || err != nil || n > 255 {
+			return octets, false
+		}
+		octets[i] = n
+	}
+	return octets, true
+}
+
+// canonicalIPv6 writes an address in its short form: no leading zeros, the
+// first longest run of two or more zero groups as "::".
+func canonicalIPv6(address string) (string, bool) {
+	if !ipv6CharsRE.MatchString(address) {
+		return "", false
+	}
+	if strings.Contains(address, ".") {
+		colon := strings.LastIndex(address, ":")
+		if colon <= 0 {
+			return "", false
+		}
+		o, ok := ipv4Octets(strings.Split(address[colon+1:], "."))
+		if !ok {
+			return "", false
+		}
+		address = fmt.Sprintf("%s:%x:%x", address[:colon], o[0]<<8|o[1], o[2]<<8|o[3])
+	}
+	if strings.Count(address, "::") > 1 || strings.Contains(address, ":::") {
+		return "", false
+	}
+	var groups []string
+	if before, after, short := strings.Cut(address, "::"); short {
+		head, tail := splitGroups(before), splitGroups(after)
+		if len(head)+len(tail) >= ipv6Groups {
+			return "", false
+		}
+		groups = head
+		for len(groups) < ipv6Groups-len(tail) {
+			groups = append(groups, "0")
+		}
+		groups = append(groups, tail...)
+	} else {
+		groups = strings.Split(address, ":")
+	}
+	if len(groups) != ipv6Groups {
+		return "", false
+	}
+	for i, group := range groups {
+		if !ipv6GroupRE.MatchString(group) {
+			return "", false
+		}
+		if groups[i] = strings.TrimLeft(group, "0"); groups[i] == "" {
+			groups[i] = "0"
+		}
+	}
+	runStart, runLen := -1, 1
+	for i := 0; i < ipv6Groups; {
+		end := i
+		for end < ipv6Groups && groups[end] == "0" {
+			end++
+		}
+		if end-i > runLen {
+			runStart, runLen = i, end-i
+		}
+		i = max(end, i+1)
+	}
+	if runStart < 0 {
+		return "[" + strings.Join(groups, ":") + "]", true
+	}
+	return "[" + strings.Join(groups[:runStart], ":") + "::" + strings.Join(groups[runStart+runLen:], ":") + "]", true
+}
+
+func splitGroups(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ":")
+}
+
+// canonicalPath decodes the escapes that change nothing, escapes the bytes
+// a path may not hold and resolves dot segments.
+func canonicalPath(path string) string {
+	path = strings.ToValidUTF8(path, "\uFFFD")
+	var out strings.Builder
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if c == '%' {
+			if decoded, ok := decodeEscape(path[i+1:]); ok {
+				if isUnreserved(decoded) {
+					out.WriteByte(decoded)
+				} else {
+					fmt.Fprintf(&out, "%%%02X", decoded)
+				}
+				i += 2
+				continue
+			}
+		}
+		if isUnreserved(c) || strings.IndexByte("!$&'()*+,;=:@/%", c) >= 0 {
+			out.WriteByte(c)
+		} else {
+			fmt.Fprintf(&out, "%%%02X", c)
+		}
+	}
+	if out.Len() == 0 {
+		return ""
+	}
+	segments := strings.Split(out.String(), "/")[1:]
+	kept := make([]string, 0, len(segments))
+	for i, segment := range segments {
+		last := i == len(segments)-1
+		switch segment {
+		case "..":
+			if len(kept) > 0 {
+				kept = kept[:len(kept)-1]
+			}
+		case ".":
+		default:
+			kept = append(kept, segment)
+			continue
+		}
+		if last {
+			kept = append(kept, "")
+		}
+	}
+	if resolved := "/" + strings.Join(kept, "/"); resolved != "/" {
+		return resolved
+	}
+	return ""
+}
+
+func decodeEscape(s string) (decoded byte, ok bool) {
+	if len(s) < 2 {
+		return 0, false
+	}
+	b, err := hex.DecodeString(s[:2])
+	if err != nil {
+		return 0, false
+	}
+	return b[0], true
+}
+
+func isUnreserved(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
+		strings.IndexByte("-._~", c) >= 0
+}

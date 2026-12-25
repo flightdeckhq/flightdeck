@@ -16,8 +16,8 @@ import (
 	"strings"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
-	mcpid "github.com/flightdeckhq/flightdeck/api/internal/mcp_identity"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
+	"github.com/flightdeckhq/flightdeck/api/mcpidentity"
 )
 
 // validEnforcement is the closed set documented in ARCHITECTURE.md
@@ -93,25 +93,34 @@ func itoa(i int) string {
 	return string(digits)
 }
 
-// resolveMutationEntries computes server_url_canonical + fingerprint
-// for each entry, using the Go identity helper. Returns an error if
-// any URL fails canonicalisation.
-func resolveMutationEntries(mut store.MCPPolicyMutation) ([]store.MCPPolicyEntry, error) {
-	resolved := make([]store.MCPPolicyEntry, 0, len(mut.Entries))
-	for _, em := range mut.Entries {
-		canonical, err := mcpid.CanonicalizeURL(em.ServerURL)
+// resolveMutationEntries computes the stored form of each entry's
+// address and its fingerprint, which names the server as events do: by
+// the shown form. It returns a message for the first entry whose address
+// cannot be stored, or that repeats an earlier entry's server and name
+// (one policy holds a fingerprint once).
+func resolveMutationEntries(mut store.MCPPolicyMutation) (resolved []store.MCPPolicyEntry, msg string) {
+	resolved = make([]store.MCPPolicyEntry, 0, len(mut.Entries))
+	firstWith := make(map[string]int, len(mut.Entries))
+	for i, em := range mut.Entries {
+		stored, err := mcpidentity.StoredForm(em.ServerURL)
 		if err != nil {
-			return nil, err
+			return nil, entryError(i, err.Error())
 		}
+		shown := mcpidentity.ShownForm(stored, mcpidentity.KindEntry, em.ServerName)
+		fingerprint := mcpidentity.FingerprintShort(shown, em.ServerName)
+		if first, repeated := firstWith[fingerprint]; repeated {
+			return nil, entryError(i, "the same server and name as entry["+itoa(first)+"]")
+		}
+		firstWith[fingerprint] = i
 		resolved = append(resolved, store.MCPPolicyEntry{
-			ServerURLCanonical: canonical,
+			ServerURLCanonical: stored,
 			ServerName:         em.ServerName,
-			Fingerprint:        mcpid.FingerprintShort(canonical, em.ServerName),
+			Fingerprint:        fingerprint,
 			EntryKind:          em.EntryKind,
 			Enforcement:        em.Enforcement,
 		})
 	}
-	return resolved, nil
+	return resolved, ""
 }
 
 // flavorFromPath extracts the {flavor} segment from a path like
@@ -203,7 +212,7 @@ func GetMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // CreateMCPPolicyHandler handles POST /v1/mcp-policies/{flavor}.
 //
 // @Summary      Create flavor MCP protection policy
-// @Description  Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it.
+// @Description  Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json
@@ -231,9 +240,9 @@ func CreateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, err := resolveMutationEntries(mut)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "canonicalize url: "+err.Error())
+		resolved, msg := resolveMutationEntries(mut)
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
 		actor := actorTokenIDFromContext(r)
@@ -255,7 +264,7 @@ func CreateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // UpdateGlobalMCPPolicyHandler handles PUT /v1/mcp-policies/global.
 //
 // @Summary      Update global MCP protection policy
-// @Description  Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction.
+// @Description  Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json
@@ -277,9 +286,9 @@ func UpdateGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, err := resolveMutationEntries(mut)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "canonicalize url: "+err.Error())
+		resolved, msg := resolveMutationEntries(mut)
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
 		actor := actorTokenIDFromContext(r)
@@ -300,7 +309,7 @@ func UpdateGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // UpdateMCPPolicyHandler handles PUT /v1/mcp-policies/{flavor}.
 //
 // @Summary      Update flavor MCP protection policy
-// @Description  Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT.
+// @Description  Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; a URL that cannot be read for certain is 400, naming the entry.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json
@@ -328,9 +337,9 @@ func UpdateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, err := resolveMutationEntries(mut)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "canonicalize url: "+err.Error())
+		resolved, msg := resolveMutationEntries(mut)
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
 		actor := actorTokenIDFromContext(r)

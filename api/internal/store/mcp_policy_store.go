@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/mcpidentity"
 	"github.com/flightdeckhq/flightdeck/storage"
 )
 
@@ -126,9 +127,8 @@ func (s *Store) fetchEntries(ctx context.Context, policyID string) ([]MCPPolicyE
 // transaction with an audit-log entry.
 //
 // Resolved entries (each entry's server_url_canonical + fingerprint)
-// must be supplied by the caller — this layer does not import the
-// identity helper to avoid the test boundary, but per Rule 35 the
-// SQL stays here.
+// must be supplied by the caller, which reports an address that cannot be
+// stored.
 func (s *Store) CreateMCPPolicy(
 	ctx context.Context,
 	flavor string,
@@ -324,129 +324,108 @@ func (s *Store) DeleteMCPPolicy(ctx context.Context, flavor string, actorTokenID
 	return nil
 }
 
-// entryRestrictivenessOrder orders a scope's entries for one server URL
-// most restrictive first, so a URL that carries several entries (names
-// differ) resolves to the strictest: a deny that blocks (bare deny,
-// block, interactive), then a deny that warns, then an allow. Entries of
-// equal rank yield the same decision, so which of them is returned does
-// not matter. The sensor and the plugin rank the same way.
-const entryRestrictivenessOrder = `CASE
-	WHEN mpe.entry_kind = 'allow' THEN 2
-	WHEN mpe.enforcement = 'warn' THEN 1
-	ELSE 0
-END, mpe.created_at DESC`
+// decisionStrictness ranks the decisions; higher is stricter. An
+// interactive deny asks where something can prompt, so a plain block is
+// the stricter of the two.
+var decisionStrictness = map[string]int{"allow": 0, "warn": 1, "interactive": 2, "block": 3}
 
 // ResolveMCPPolicy implements the resolution algorithm: flavor entry →
-// global entry → global mode default. The caller passes the
-// fingerprint that the API-side identity helper has already computed
-// from server_url + server_name. Returns a non-nil result on every
-// path; flavor=="" routes the resolve against global only.
-func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, canonicalURL, fingerprint string) (*MCPPolicyResolveResult, error) {
-	// Step 1: flavor entry?
+// global entry → global mode default. The caller passes the server's
+// shown form (package mcpidentity) and the fingerprint computed from it and
+// the server's name. Returns a non-nil result on every path; flavor==""
+// routes the resolve against global only.
+//
+// Entries are compared here rather than in SQL: the shown form of an entry
+// that holds ${VAR} references, or that an earlier version wrote in
+// another spelling, is not the text in its row.
+func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerprint string) (*MCPPolicyResolveResult, error) {
+	global, err := s.GetGlobalMCPPolicy(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve global policy: %w", err)
+	}
+	if global == nil || global.Mode == nil {
+		return nil, fmt.Errorf("resolve mcp policy: %w", ErrMCPPolicyNotFound)
+	}
+	var flavorPolicy *MCPPolicy
 	if flavor != "" {
-		const flavorEntrySQL = `
-			SELECT CAST(mp.id AS TEXT), mpe.entry_kind, mpe.enforcement
-			  FROM mcp_policies mp
-			  JOIN mcp_policy_entries mpe ON mpe.policy_id = mp.id
-			 WHERE mp.scope = 'flavor' AND mp.scope_value = $1
-			   AND mpe.server_url_canonical = $2
-			 ORDER BY ` + entryRestrictivenessOrder + `
-			 LIMIT 1
-		`
-		var (
-			policyID    string
-			entryKind   string
-			enforcement *string
-		)
-		err := s.reader().QueryRowContext(ctx, flavorEntrySQL, flavor, canonicalURL).Scan(
-			&policyID, &entryKind, &enforcement)
-		switch {
-		case err == nil:
-			return &MCPPolicyResolveResult{
-				Decision:     decisionFromEntry(entryKind, enforcement),
-				DecisionPath: "flavor_entry",
-				PolicyID:     policyID,
-				Scope:        "flavor:" + flavor,
-				Fingerprint:  fingerprint,
-			}, nil
-		case !errors.Is(err, sql.ErrNoRows):
-			return nil, fmt.Errorf("resolve flavor entry: %w", err)
+		if flavorPolicy, err = s.GetMCPPolicy(ctx, flavor); err != nil {
+			return nil, fmt.Errorf("resolve flavor policy: %w", err)
 		}
 	}
 
-	// Step 2: global entry?
-	const globalEntrySQL = `
-		SELECT CAST(mp.id AS TEXT), mpe.entry_kind, mpe.enforcement
-		  FROM mcp_policies mp
-		  JOIN mcp_policy_entries mpe ON mpe.policy_id = mp.id
-		 WHERE mp.scope = 'global'
-		   AND mpe.server_url_canonical = $1
-		 ORDER BY ` + entryRestrictivenessOrder + `
-		 LIMIT 1
-	`
-	var (
-		gPolicyID    string
-		gEntryKind   string
-		gEnforcement *string
-	)
-	err := s.reader().QueryRowContext(ctx, globalEntrySQL, canonicalURL).Scan(
-		&gPolicyID, &gEntryKind, &gEnforcement)
-	switch {
-	case err == nil:
-		return &MCPPolicyResolveResult{
-			Decision:     decisionFromEntry(gEntryKind, gEnforcement),
-			DecisionPath: "global_entry",
-			PolicyID:     gPolicyID,
-			Scope:        "global",
-			Fingerprint:  fingerprint,
-		}, nil
-	case !errors.Is(err, sql.ErrNoRows):
-		return nil, fmt.Errorf("resolve global entry: %w", err)
+	modeDefault := &MCPPolicyResolveResult{
+		Decision:     "allow",
+		DecisionPath: "mode_default",
+		PolicyID:     global.ID,
+		Scope:        "global",
+		Fingerprint:  fingerprint,
+	}
+	if *global.Mode == "allowlist" {
+		modeDefault.Decision = "block"
+		if flavorPolicy != nil && flavorPolicy.BlockOnUncertainty {
+			modeDefault.Scope = "flavor:" + flavor // attributed to the flavor that asked for BOU
+		}
 	}
 
-	// Step 3: global mode default
-	const globalSQL = `
-		SELECT CAST(id AS TEXT), mode, block_on_uncertainty
-		  FROM mcp_policies
-		 WHERE scope = 'global'
-	`
-	var (
-		mPolicyID string
-		mMode     string
-		mBOU      bool
-	)
-	if err := s.reader().QueryRowContext(ctx, globalSQL).Scan(&mPolicyID, &mMode, &mBOU); err != nil {
-		return nil, fmt.Errorf("resolve global mode default: %w", err)
+	unreadable := mcpidentity.IsUnreadable(shownForm)
+	applies := func(e MCPPolicyEntry) bool {
+		return mcpidentity.ShownForm(e.ServerURLCanonical, mcpidentity.KindEntry, e.ServerName) == shownForm
 	}
+	if unreadable {
+		// Nobody can say which server this is, so it may be any server a
+		// deny entry names, and an allow entry says nothing about it.
+		applies = func(e MCPPolicyEntry) bool {
+			return e.EntryKind != "allow" && mcpidentity.EntryMayBeURL(e.ServerURLCanonical)
+		}
+	}
+	var found []*MCPPolicyResolveResult
+	if flavorPolicy != nil {
+		if r := strictestEntry(flavorPolicy, applies, "flavor_entry", "flavor:"+flavor, fingerprint); r != nil {
+			found = append(found, r)
+		}
+	}
+	if r := strictestEntry(global, applies, "global_entry", "global", fingerprint); r != nil {
+		found = append(found, r)
+	}
+	found = append(found, modeDefault)
+	if !unreadable {
+		return found[0], nil
+	}
+	strictest := found[0]
+	for _, r := range found[1:] {
+		if decisionStrictness[r.Decision] > decisionStrictness[strictest.Decision] {
+			strictest = r
+		}
+	}
+	return strictest, nil
+}
 
-	// Per-flavor block_on_uncertainty. When global mode is
-	// allowlist AND flavor's BOU is true, fall-through still
-	// resolves to block but with the audit-grade signal.
-	flavorBOU := false
-	if flavor != "" {
-		const fbouSQL = `
-			SELECT block_on_uncertainty
-			  FROM mcp_policies
-			 WHERE scope = 'flavor' AND scope_value = $1
-		`
-		_ = s.reader().QueryRowContext(ctx, fbouSQL, flavor).Scan(&flavorBOU)
+// strictestEntry is the result of the strictest of a policy's entries that
+// apply, or nil when none does. A policy holds several entries for one
+// server when their names differ.
+func strictestEntry(
+	policy *MCPPolicy, applies func(MCPPolicyEntry) bool, path, scope, fingerprint string,
+) *MCPPolicyResolveResult {
+	decision := ""
+	for _, e := range policy.Entries {
+		if !applies(e) {
+			continue
+		}
+		if d := decisionFromEntry(e.EntryKind, e.Enforcement); decision == "" ||
+			decisionStrictness[d] > decisionStrictness[decision] {
+			decision = d
+		}
 	}
-
-	decision := "allow"
-	if mMode == "allowlist" {
-		decision = "block"
-	}
-	scope := "global"
-	if flavor != "" && flavorBOU && mMode == "allowlist" {
-		scope = "flavor:" + flavor // attributed to the flavor that asked for BOU
+	if decision == "" {
+		return nil
 	}
 	return &MCPPolicyResolveResult{
 		Decision:     decision,
-		DecisionPath: "mode_default",
-		PolicyID:     mPolicyID,
+		DecisionPath: path,
+		PolicyID:     policy.ID,
 		Scope:        scope,
 		Fingerprint:  fingerprint,
-	}, nil
+	}
 }
 
 func decisionFromEntry(entryKind string, enforcement *string) string {

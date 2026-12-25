@@ -243,22 +243,65 @@ describe("a compaction's call through the hooks", () => {
     assert.deepEqual(calls.map((c) => c.tokens_used_session), [15, 15 + 20962, 30 + 20962]);
   });
 
-  it("of a sub-agent is sent on the child session", async () => {
+  /** A session with a running sub-agent whose conversation was just compacted. */
+  async function compactedSubagent() {
     const s = session();
     const subagent = { agent_id: "a1", agent_type: "general-purpose" };
     await s.hook("SessionStart", { source: "startup" });
     writeFileSync(s.subagentTranscript("a1"), "");
     writeFileSync(s.subagentTranscript("a1").replace(".jsonl", ".meta.json"), JSON.stringify({ agentType: "general-purpose" }));
     await s.hook("SubagentStart", subagent);
-    writeFileSync(s.ownCalls, lines(ownCall({ agentId: "a1" })));
+    const call = ownCall({ agentId: "a1" });
+    writeFileSync(s.ownCalls, lines(call));
+    const started = s.sent().filter((b) => b.event_type === "session_start");
+    const child = started.find((b) => b.parent_session_id);
+    return { ...s, subagent, call, child: child.session_id, parent: child.parent_session_id };
+  }
+
+  /** The call was sent once, on the child session. */
+  function assertSentOnChild(s) {
+    assert.deepEqual(
+      s.calls().map((b) => [b.id, b.session_id, b.parent_session_id]),
+      [[postCallEventId(s.call[2].uuid), s.child, s.parent]],
+    );
+  }
+
+  /** The child's own PostCompact, whose POST of the call fails. */
+  async function failChildPostCompact(s) {
+    capture.fail((b) => s.mine(b) && b.event_type === "post_call");
+    await s.hook("PostCompact", { trigger: "auto", ...s.subagent });
+    assert.equal(s.calls().length, 0);
+  }
+
+  it("of a sub-agent is sent on the child session", async () => {
+    const s = await compactedSubagent();
     // The parent's own hook does not take it.
     await s.hook("Stop");
     assert.equal(s.calls().length, 0);
-    await s.hook("PostCompact", { trigger: "auto", ...subagent });
-    const [post, ...more] = s.calls();
-    assert.deepEqual(more, []);
-    const parent = s.sent()[0].session_id;
-    assert.equal(post.parent_session_id, parent);
-    assert.notEqual(post.session_id, parent);
+    await s.hook("PostCompact", { trigger: "auto", ...s.subagent });
+    assertSentOnChild(s);
+  });
+
+  it("of a sub-agent goes out with SubagentStop when its POST failed, before the child's end", async () => {
+    const s = await compactedSubagent();
+    await failChildPostCompact(s);
+    appendFileSync(s.subagentTranscript("a1"), lines(turn("msg_child", Date.now() + 1000)));
+    await s.hook("SubagentStop", s.subagent);
+    const child = s.sent().filter((b) => b.session_id === s.child && ["post_call", "session_end"].includes(b.event_type));
+    assert.deepEqual(
+      child.map((b) => b.id),
+      [postCallEventId(s.call[2].uuid), postCallEventId("msg_child"), child.at(-1).id],
+    );
+    assert.equal(child.at(-1).event_type, "session_end");
+    assert.deepEqual(child.slice(0, 2).map((b) => b.tokens_used_session), [20962, 20962 + 15]);
+    assert.equal(s.calls().length, 2, "neither call is on another session");
+  });
+
+  it("of a sub-agent goes out with the SessionEnd worker when its POST failed and it never stopped", async () => {
+    const s = await compactedSubagent();
+    await failChildPostCompact(s);
+    await s.hook("SessionEnd", { reason: "other" });
+    await pollUntil(() => s.sent().some((b) => b.event_type === "session_end" && b.session_id === s.parent), "session_end");
+    assertSentOnChild(s);
   });
 });

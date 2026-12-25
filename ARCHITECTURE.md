@@ -221,6 +221,7 @@ flightdeck/
 │                               # natsembed (in-process nats-server), router (dashboard, /api, /ingest, runtime-config),
 │                               # connect (`flightdeck connect`: the coding-agent connectors, Claude Code first;
 │                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows),
+│                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
 │                               # service (`flightdeck service`: the per-user systemd unit or launchd agent),
 │                               # backup (`flightdeck backup` / `restore`, the copy before a migration)
 ├── webui/                      # go:embed of the dashboard bundle; dist/ is filled by `make build-webui` (gitignored)
@@ -14766,6 +14767,37 @@ one behaves as the first does:
   run later (for an outdated agent, to update it first); the install
   still succeeds.
 
+**Editing an agent's JSON settings.** A settings file belongs to the user
+and to every other tool that writes there, so a connector changes one
+only through `internal/jsonfile`:
+
+- The file is JSON, with comments and trailing commas allowed (parsed
+  with `github.com/tailscale/hujson`). Every byte outside the values
+  edited stays: comments, order, indentation, line endings and whether
+  the last entry has a trailing comma. A new key or list entry goes last
+  in its object or list, in the file's own indentation. Setting a value
+  the file already has changes nothing, so connecting twice writes once.
+- Removing an entry keeps the comments around it. The edit reports which
+  objects and lists it had to create; the connector saves that, and
+  removing takes out those of them that are empty again. An empty object
+  the user wrote stays.
+- A file that does not parse, whose top level is not an object, that is
+  over 1 MiB or is not a regular file is refused and named, never
+  rewritten. So is an edit under a key that holds something other than an
+  object or a list, or that appears twice, where programs disagree about
+  which one counts. The message gives the line and column and never quotes
+  a value from the file, which may be a token.
+- A symbolic link is followed and its target written; the link stays.
+- The result is parsed again and compared before anything is written. It
+  goes to a temporary file in the same folder, mode 0600, and is renamed
+  over the old one, so a crash leaves the old file whole. If the file
+  changed since it was read, nothing is written and the message says to
+  run the command again.
+- The file keeps its permissions. A connector that saves an access token
+  asks for a private file, which takes them from everybody but the owner
+  (on Windows the profile folder's own access list does that). A file that
+  did not exist is created 0600; its folder is never created here.
+
 **Tests on every platform the connector runs on.** The connect tests
 drive a stand-in for the agent's CLI on `PATH`, one per platform, held
 to the same assertions: on Unix `scripts/fake-claude.sh`, which the
@@ -14784,8 +14816,10 @@ as npm installs Claude Code, from a directory with and without a space
 in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
 `cmd.exe`, the CLI and the CLI's child together. CI runs them on
-Windows in the `connect-windows` job: `internal/connect` under the race
-detector, the command-line tests of `cmd/flightdeck` without it.
+Windows in the `connect-windows` job: `internal/connect` and
+`internal/jsonfile` under the race detector, the command-line tests of
+`cmd/flightdeck` without it. `internal/jsonfile` also runs on macOS, in
+the `service-macos` job.
 
 **Claude Code.** The connector drives the `claude` CLI (`claude.exe` or
 `claude.cmd` on Windows, found through `PATHEXT`) in the environment the

@@ -18,6 +18,8 @@ where your own Flightdeck listens, and both use a throwaway home.
 
 ## Use
 
+With `tests/` on `sys.path`:
+
 ```python
 from agents.sandbox import Sandbox
 from agents.stub_model import StubModel, function_call, message

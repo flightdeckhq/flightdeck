@@ -15262,8 +15262,10 @@ recording without these fields; it is older than they are.
 `tests/otlp/fixture_checks.py` walks both trees, in the recorder before
 it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
 the committed files. It refuses an unlisted file, an incomplete
-manifest, a user name, a home path, an email address, a provider's
-request id and anything shaped like a credential.
+manifest, a home path, an email address, a provider's request id and
+anything shaped like a credential. The recorder also refuses the host
+name and the user name of its own machine, and the value of any
+credential in its environment.
 `tests/fixtures/otlp/README.md` has the scenarios and the commands.
 Recording runs by hand, never in CI.
 

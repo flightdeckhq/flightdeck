@@ -53,10 +53,17 @@ func (m *mockPublisher) Publish(_ string, data []byte) (uint64, error) {
 	return uint64(len(m.published)), nil
 }
 
-type mockDirStore struct{ directive *handlers.DirectiveResponse }
+// mockDirStore answers every lookup with directive and err, and keeps the
+// sessions each lookup asked for.
+type mockDirStore struct {
+	directive *handlers.DirectiveResponse
+	err       error
+	asked     [][]string
+}
 
-func (m *mockDirStore) LookupPending(_ context.Context, _ string) (*handlers.DirectiveResponse, error) {
-	return m.directive, nil
+func (m *mockDirStore) LookupPending(_ context.Context, sessionIDs []string) (*handlers.DirectiveResponse, error) {
+	m.asked = append(m.asked, sessionIDs)
+	return m.directive, m.err
 }
 
 // mockSessAttacher satisfies handlers.SessionAttacher. attached and

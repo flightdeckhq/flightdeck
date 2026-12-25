@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/auth"
+	"github.com/flightdeckhq/flightdeck/ingestion/internal/directive"
 	inats "github.com/flightdeckhq/flightdeck/ingestion/internal/nats"
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/pgtext"
 )
@@ -88,6 +89,19 @@ var validClientTypes = func() map[string]bool {
 // length boundary the validation contract was specified against.
 const maxAgentRoleLen = 256
 
+// maxDirectiveSessionIDs caps directive_session_ids: what one directive
+// lookup covers besides the event's own session.
+const maxDirectiveSessionIDs = directive.MaxLookupSessions - 1
+
+// featureChildDirectives says this server honours directive_session_ids:
+// it answers an event with the oldest directive pending for the event's
+// session or any session the event lists.
+const featureChildDirectives = "child_directives"
+
+// serverFeatures is the features list of every POST /v1/events response:
+// what this server does that a client must not assume of every server.
+var serverFeatures = []string{featureChildDirectives}
+
 // Bounds on the Claude Code plugin's tool-event and session-end fields.
 // tool_use_id and the mcp_server name / source are identity strings and
 // share agent_role's 256-character cap; end_reason is one of Claude
@@ -149,9 +163,11 @@ type EventPublisher interface {
 	Publish(subject string, data []byte) (uint64, error)
 }
 
-// DirectiveLookup finds pending directives for a given session.
+// DirectiveLookup takes the oldest directive pending for the sessions an
+// event asks for: its own, sessionIDs[0], and those it lists in
+// directive_session_ids.
 type DirectiveLookup interface {
-	LookupPending(ctx context.Context, sessionID string) (*DirectiveResponse, error)
+	LookupPending(ctx context.Context, sessionIDs []string) (*DirectiveResponse, error)
 }
 
 // SessionAttacher reports whether a session_start event is attaching
@@ -170,6 +186,9 @@ type SessionAttacher interface {
 
 // DirectiveResponse represents the directive payload returned in the response envelope.
 //
+// SessionID is the session the directive was addressed to, which is not
+// the event's when the event asked for other sessions' directives.
+//
 // Payload is a JSONB blob carrying action-specific data -- for action="custom"
 // it contains directive_name / fingerprint / parameters which the sensor's
 // DirectivePayloadSchema validates before dispatching to the registered
@@ -178,6 +197,7 @@ type SessionAttacher interface {
 // Pydantic validation error on every custom directive.
 type DirectiveResponse struct {
 	ID            string           `json:"id"`
+	SessionID     string           `json:"session_id"`
 	Action        string           `json:"action"`
 	Reason        string           `json:"reason"`
 	DegradeTo     *string          `json:"degrade_to,omitempty"`
@@ -192,10 +212,13 @@ type DirectiveResponse struct {
 // event types always return Attached=false). When true, the sensor's
 // Session._post_event logs a single INFO line so operators can trace
 // which agent executions reused a prior session_id.
+//
+// Features is serverFeatures, on every response.
 type EventResponse struct {
 	Status    string             `json:"status"`
 	Directive *DirectiveResponse `json:"directive,omitempty"`
 	Attached  bool               `json:"attached"`
+	Features  []string           `json:"features"`
 }
 
 // EventRequest documents the POST /v1/events body: one event as a JSON
@@ -206,7 +229,7 @@ type EventRequest map[string]any
 // EventsHandler handles POST /v1/events.
 //
 // @Summary      Submit agent event
-// @Description  Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row.
+// @Description  Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row. An event may list up to 16 other session ids in directive_session_ids; the response then carries the oldest directive pending for the event's own session or any of them, and directive.session_id names the one it is for. features lists what this server supports: child_directives means it honours directive_session_ids.
 // @Tags         events
 // @Accept       json
 // @Produce      json
@@ -385,7 +408,7 @@ func EventsHandler(
 		}
 
 		// Look up pending directive
-		resp := buildResponse(ctx, dirStore, sessionID)
+		resp := buildResponse(ctx, dirStore, sessionID, listedDirectiveSessions(payload))
 		resp["attached"] = attached
 
 		w.Header().Set("Content-Type", "application/json")
@@ -528,6 +551,14 @@ func validateEventPayload(payload map[string]any, now time.Time) string {
 		if parentID != "" && !uuidRegex.MatchString(parentID) {
 			return "parent_session_id must be a canonical UUID"
 		}
+		// A session that is its own parent would be a loop in the tree
+		// every walk up or down it meets.
+		if strings.EqualFold(parentID, sessionID) {
+			return "parent_session_id must not be the event's own session_id"
+		}
+	}
+	if msg := validateDirectiveSessionIDs(payload); msg != "" {
+		return msg
 	}
 	if rawRole, ok := payload["agent_role"]; ok && rawRole != nil {
 		role, isStr := rawRole.(string)
@@ -679,18 +710,66 @@ func patchJSON(body []byte, edits []rawEdit) ([]byte, error) {
 	return json.Marshal(top)
 }
 
-func buildResponse(ctx context.Context, dirStore DirectiveLookup, sessionID string) map[string]any {
+// validateDirectiveSessionIDs enforces the shape of the optional
+// directive_session_ids: a list of at most maxDirectiveSessionIDs
+// canonical UUIDs. Null counts as absent.
+func validateDirectiveSessionIDs(payload map[string]any) string {
+	raw, present := payload["directive_session_ids"]
+	if !present || raw == nil {
+		return ""
+	}
+	ids, ok := raw.([]any)
+	if !ok {
+		return "directive_session_ids must be a list when present"
+	}
+	if len(ids) > maxDirectiveSessionIDs {
+		return fmt.Sprintf("directive_session_ids exceeds %d entries", maxDirectiveSessionIDs)
+	}
+	for _, v := range ids {
+		if id, ok := v.(string); !ok || !uuidRegex.MatchString(id) {
+			return "directive_session_ids must hold canonical UUIDs"
+		}
+	}
+	return ""
+}
+
+// listedDirectiveSessions is the directive_session_ids of a validated
+// event. A parent_session_id alone lists nothing: a directive is
+// delivered once, and a client that did not ask for its parent's may
+// discard the response to a sub-agent's event, which would lose it.
+func listedDirectiveSessions(payload map[string]any) []string {
+	raw, _ := payload["directive_session_ids"].([]any)
+	ids := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if id, ok := v.(string); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// buildResponse is the response envelope of an accepted event, with the
+// oldest directive pending for its session or one it listed.
+func buildResponse(ctx context.Context, dirStore DirectiveLookup, sessionID string, listed []string) map[string]any {
 	resp := map[string]any{
 		"status":    "ok",
 		"directive": nil,
+		"features":  serverFeatures,
 	}
 
-	d, err := dirStore.LookupPending(ctx, sessionID)
+	d, err := dirStore.LookupPending(ctx, append([]string{sessionID}, listed...))
 	if err != nil {
 		slog.Error("directive lookup error", "session_id", sessionID, "err", err)
 		return resp
 	}
 	if d != nil {
+		if !strings.EqualFold(d.SessionID, sessionID) {
+			slog.Debug("directive of another session delivered",
+				"event_session_id", sessionID,
+				"directive_session_id", d.SessionID,
+				"directive_id", d.ID,
+			)
+		}
 		resp["directive"] = d
 	}
 	return resp

@@ -380,6 +380,13 @@ type EventPayload struct {
 	RetryAttempt       *int                   `json:"retry_attempt,omitempty"`
 	Terminal           *bool                  `json:"terminal,omitempty"`
 
+	// DirectiveSessionIDs is for ingestion only: the other sessions whose
+	// pending directive the client asked for with this event. It is
+	// declared here because ingestion refuses case variants of exactly
+	// this struct's field names; the worker reads it nowhere and
+	// BuildEventExtra never projects it, so it is not stored.
+	DirectiveSessionIDs []string `json:"directive_session_ids,omitempty"`
+
 	// StreamSeq and FinalDelivery are set by the consumer from the
 	// JetStream metadata of each delivery, never from the wire.
 	// StreamSeq is the event's position in the stream, the order in

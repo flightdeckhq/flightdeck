@@ -207,6 +207,13 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **The response to an event says which session a directive is for**, in
+  `directive.session_id`, and an event may ask for the directives of up to
+  16 other sessions in `directive_session_ids`, so a client that runs
+  sub-agents can receive a Stop on the run while only they make calls.
+  `features` on every response lists `child_directives` when the server
+  does this. Sensors and plugins up to 0.11 work as before. An event whose
+  `parent_session_id` is its own `session_id` is now refused with 400.
 - **The sensor's `mcp` extra needs mcp 1.30 or later** (`mcp>=1.30,<3`,
   was 1.28): mcp 1.28 carries five published advisories fixed in 1.30.0.
   The floor sat at 1.28 because CrewAI pinned `mcp~=1.28.1`; CrewAI

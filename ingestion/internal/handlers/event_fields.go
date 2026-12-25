@@ -51,7 +51,7 @@ var eventFieldNames = []string{
 	"policy_actions_summary", "last_event_id", "policy_decision_at_attach",
 	"policy_entries_orphaned", "estimated_via", "provider_metadata",
 	"policy_decision_pre", "policy_decision_post", "output_dimensions",
-	"retry_attempt", "terminal",
+	"retry_attempt", "terminal", "directive_session_ids",
 }
 
 // subagentMessageFieldNames are the fields of an incoming_message or an

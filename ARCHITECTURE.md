@@ -301,6 +301,7 @@ flightdeck/
 │   │   │   ├── langgraph.py    # LangGraph StateGraph.add_node and Pregel.stream/astream patches → one child session per run of a hand-built graph's node and per graph run started inside another
 │   │   │   ├── llama_index.py  # LlamaIndex instrumentation span handler → one child session per agent of an agent workflow run
 │   │   │   ├── openai_agents.py # OpenAI Agents SDK wrap → one child session per agent, hand-offs, guardrail tripwires
+│   │   │   ├── _double_count.py # Whether a framework's OpenTelemetry exporter reports to this sensor's server too (OpenAI Agents, ADK)
 │   │   │   ├── google_adk.py   # Google ADK runner plugin → one child session per sub-agent run, hand-offs
 │   │   │   ├── _child_posts.py # Child-session events posted off the event loop, in order (LangGraph and Google ADK wraps)
 │   │   │   └── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
@@ -1607,9 +1608,10 @@ builds of the class litellm returned, under its name and module (so its
 stream's attribute dictionary (`base.sdk_stream_twin`). So
 `isinstance`, every attribute, private ones included (`_hidden_params`,
 `completion_stream`, `chunks`), and every method are litellm's; only its
-iteration and the two methods that send a lazily-sent stream's request
-(`fetch_sync_stream` and `fetch_stream`) go through the guard, which
-reads litellm's stream itself. It iterates both ways, `for` and `async
+iteration, the two methods that send a lazily-sent stream's request
+(`fetch_sync_stream` and `fetch_stream`) and the two that close it
+(`close` and `aclose`) go through the guard, which reads litellm's
+stream itself. It iterates both ways, `for` and `async
 for`, whichever call made it, as `CustomStreamWrapper` does, and reading
 it either way is metered once and fails as litellm's does. The guard
 sits in a slot of the subclass, outside the shared dictionary, so the
@@ -1764,6 +1766,11 @@ leaves only through litellm's iteration or its `fetch_sync_stream` /
 `fetch_stream`, which go through the guard (or, for a stream made with
 no session, through the reader that finds its session then), so neither
 path sends it unpoliced; a Router's fetch is that stream's first read.
+A shallow copy of a stream that has not sent its request sends one of its
+own when read if it is a `CustomStreamWrapper` (Gemini's routes), so it is
+a call of its own, policed and reported at its first read; a copy of a
+`text_completion` stream shares the original's generator, so the two make
+one request, reported once, for whichever is read first.
 Every read of a litellm stream runs under the litellm call's mark, so
 the request a first read sends through the OpenAI SDK is the call's, and
 its usage is asked for and handed over as at the call.
@@ -1784,9 +1791,13 @@ iterate both ways, `SyncResponsesAPIStreamingIterator` only with `for`
 and `ResponsesAPIStreamingIterator` only with `async for`. On 1.113
 `CustomStreamWrapper` is a context manager, sync and async, with
 `close()`, and the sync Responses stream has `close()`; on 1.83 and 1.104
-neither is so. Closing is litellm's own and does not report the call: a
-stream left early, closed or not, is reported once it is collected, or
-when its session ends. litellm's `text_completion` stream sends its
+neither is so. `aclose()` is on the chat stream in every one of them, and
+on 1.113 on the async Responses stream too. Closing a stream, with either
+method or by leaving its `with` block, reports the call then, as a stream
+left early unless it had been read to its end, and then runs litellm's
+own close, whose result and exceptions the caller gets; a stream closed
+before its request left reports nothing. A stream left early and never
+closed is reported once it is collected, or when its session ends. litellm's `text_completion` stream sends its
 request at its first read, while the sensor polices it and emits its
 `pre_call` at the call, so a `text_completion` stream never read reports
 a call that was never made. A call that asks to stream but gets a whole
@@ -2666,7 +2677,9 @@ LlamaIndex ends the run with it (awaiting the handler raises it), and
 the open child ends with `state=error`. The dispatcher discards anything
 a span handler raises, so the handler never stops a run itself. A run
 that never ends (its handler is dropped unawaited) leaves its child
-open until the worker's orphan detection closes it.
+open until the worker's orphan detection closes it. A step that starts
+while its run is ending (a sync step on a worker thread) opens no child
+and is not followed.
 
 The wrap needs llama-index-core 0.14 or later (llama-index-workflows 2),
 the release line whose step spans it reads; on an older release `patch()`
@@ -2741,8 +2754,8 @@ on) logs one warning that the run may be counted twice, naming
 [#279](https://github.com/flightdeckhq/flightdeck/issues/279), when the
 exporter's endpoint (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else
 `OTEL_EXPORTER_OTLP_ENDPOINT`) is this sensor's server host and port or
-is not set; an endpoint on another host logs at debug level. Nothing is
-deduplicated.
+is not set; an endpoint on another host logs at debug level. `localhost`
+and the loopback addresses are one host. Nothing is deduplicated.
 
 #### Google ADK
 
@@ -2813,7 +2826,9 @@ the same plugin callbacks.
   the stream: a cancelled task is known, but `asyncio.timeout`, or a task
   group whose own body reads the stream, has taken the cancellation back
   by then, and a task made per read never had it, so there the agents end
-  normally. `aclosing` avoids that.
+  normally. `aclosing` avoids that. The same holds for the agents of a run
+  nested in the live run (an `AgentTool`'s, at any depth), which ADK
+  cancels with it: they end as the outer run's do.
 - **Messages.** With capture on, a run's first child takes the run's new
   message (its text) as `incoming_message`, and each child its agent's
   last final response (its text) as `outgoing_message`. With capture off
@@ -2879,7 +2894,11 @@ Known limits:
   when `OTEL_EXPORTER_OTLP_ENDPOINT` is set); one pointed at this
   Flightdeck counts each run twice, once by the sensor and once as an
   `otlp` session ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
-  The wrap does not detect it.
+  The first run whose spans go to an OTLP exporter on the process's
+  OpenTelemetry tracer provider logs one warning that says so when the
+  exporter's endpoint is this sensor's server host and port, or cannot be
+  read; an endpoint on another host logs at debug level. Nothing is
+  deduplicated.
 - `run_live` is wrapped as `run_async` is, and is exercised with a
   scripted live connection (the same events patched and unpatched, the
   hand-off and the child, a timeout ending the open child in error), not
@@ -11081,8 +11100,9 @@ with`, iteration and async iteration, and `await`, on the object and on
 its class. A deep copy or a pickle of it does what it does to that
 object, raising what that raises. A shallow copy works, as for the SDK
 object: a manager's or a response proxy's is the object itself, and an
-opened stream guard's (a litellm stream's included) is a guard over the
-SDK stream's own copy that
+opened stream guard's (a litellm stream's included, except one copied
+before it sent its request, see the litellm streams above) is a guard
+over the SDK stream's own copy that
 shares the original's accounting, so it reads as the SDK's copy reads
 (on anthropic 2.x a copy made before the stream was read reads the
 response afresh, which raises `httpx.StreamConsumed` once the original
@@ -11341,7 +11361,15 @@ message override it. By status: 402 is `quota_exceeded` and 504 is
 raises a dedicated class for either: `DeadlineExceededError` is declared
 and mapped by name, but the SDK's status mapping delivers a 504 as
 `InternalServerError` and a 402 as a bare `APIStatusError`; 413 is
-`request_too_large`; 529 is `overloaded`. By message, for Anthropic
+`request_too_large`; 529 is `overloaded`; 404 is `not_found`, because
+litellm raises some providers' 404 as its general `APIError`. litellm
+also raises some provider errors inside one of its own: a stream that
+fails before its first chunk as `MidStreamFallbackError`, classified as
+the error it carries (`original_exception`), and, on 1.83, a 404 of the
+providers it has no mapping for (Ollama, Voyage) as an
+`APIConnectionError` with a status of 500 the provider never sent,
+classified as the 404 it was raised from. `error_message` names the class
+the caller sees. By message, for Anthropic
 exceptions only: a 429 or 400 whose provider message contains the
 phrase `spend limit`, `spending limit`, `spend cap` or `credit balance`
 is `quota_exceeded` rather than `rate_limit` or `invalid_request`, since

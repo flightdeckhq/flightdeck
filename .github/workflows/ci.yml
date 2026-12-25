@@ -1527,7 +1527,7 @@ jobs:
       # metadata check and build byte-identical wheels twice.
       - name: ruff, twine and reproducibility of the wheel builder
         run: |
-          pip install --quiet ruff==0.17.1 twine==7.0.0
+          pip install --quiet ruff==0.17.7 twine==7.0.0
           ruff check --config sensor/pyproject.toml packaging/pypi scripts/release_notes.py scripts/test_release_notes.py \
             scripts/e2e_retried_tests.py scripts/test_e2e_retried_tests.py scripts/demo_seed.py scripts/test_demo_seed.py
           ruff format --check --config sensor/pyproject.toml packaging/pypi scripts/release_notes.py scripts/test_release_notes.py \

@@ -505,18 +505,22 @@ def mcp_server_params(module: str) -> Any:
 
 
 # The newest llama-index-llms-anthropic release known to fail on current
-# anthropic SDKs: releases through 0.12.3 send ``temperature``, which
-# anthropic 1.x's Messages.create rejects, and 0.13.0 fails inside its
-# own response parsing on anthropic 2.x.
+# anthropic SDKs whatever the model: releases through 0.12.3 send
+# ``temperature``, which anthropic 1.x's Messages.create rejects, and
+# 0.13.0 fails inside its own response parsing on anthropic 2.x.
 LLAMA_INDEX_ANTHROPIC_LAST_INCOMPATIBLE = (0, 13, 0)
+# The model the LlamaIndex scripts call. From 0.13.1 the adapter leaves
+# ``temperature`` out for the models that take none (this one), and still
+# sends it for older ones (claude-haiku-4-5), whose calls the SDK rejects.
+LLAMA_INDEX_ANTHROPIC_MODEL = "claude-haiku-5-5"
 
 
 def llama_index_anthropic_incompatibility() -> str | None:
-    """Why LlamaIndex's Anthropic LLM cannot run against the installed
-    ``anthropic`` SDK, or None. llama-index-llms-anthropic through
-    0.13.0 fails on an SDK whose ``Messages.create`` takes no
-    ``temperature`` (anthropic 1.x and later), with or without the
-    sensor; 0.13.1 fixes it."""
+    """Why LlamaIndex's Anthropic LLM cannot call
+    :data:`LLAMA_INDEX_ANTHROPIC_MODEL` through the installed ``anthropic``
+    SDK, or None. llama-index-llms-anthropic through 0.13.0 fails on an
+    SDK whose ``Messages.create`` takes no ``temperature`` (anthropic 1.x
+    and later), with or without the sensor."""
     import inspect
     from importlib import metadata
 

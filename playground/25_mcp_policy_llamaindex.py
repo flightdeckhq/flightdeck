@@ -71,6 +71,7 @@ import flightdeck_sensor  # noqa: E402  (after the optional-dependency guard abo
 
 from _helpers import (  # noqa: E402  (after the optional-dependency guard above)
     API_URL,
+    LLAMA_INDEX_ANTHROPIC_MODEL,
     fetch_events_for_session,
     init_sensor,
     llama_index_anthropic_incompatibility,
@@ -139,7 +140,7 @@ async def _run_llamaindex_agent(prompt_text: str) -> None:
     )
     spec = McpToolSpec(client=client)
     tools = await spec.to_tool_list_async()
-    llm = Anthropic(model="claude-sonnet-4-5", max_tokens=400)
+    llm = Anthropic(model=LLAMA_INDEX_ANTHROPIC_MODEL, max_tokens=400)
     agent = FunctionAgent(
         tools=tools,
         llm=llm,

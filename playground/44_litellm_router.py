@@ -80,6 +80,10 @@ def _router(api_key: str) -> Any:
         ],
         fallbacks=[{"missing": ["flash"]}],
         num_retries=0,
+        # litellm 1.113 cools a deployment down after one 404, and the next
+        # call would go straight to the fallback: every call here is to
+        # send its own request to the missing model.
+        disable_cooldowns=True,
     )
 
 
@@ -88,10 +92,13 @@ def _text(chunks: list[Any]) -> str:
 
 
 def _check_stream(label: str, stream: Any, chunks: list[Any], t0: float) -> None:
-    """The Router handed back its own stream wrapper, a
+    """The Router handed back its own stream wrapper (a class of
+    ``litellm.router``, or on 1.113 of ``litellm.router_rust``), a
     ``CustomStreamWrapper``, and the model's text came through it."""
     wrapper = type(stream).__name__
-    ok = isinstance(stream, CustomStreamWrapper) and wrapper.endswith("FallbackStreamWrapper")
+    ok = isinstance(stream, CustomStreamWrapper) and type(stream).__module__.startswith(
+        "litellm.router"
+    )
     text = _text(chunks)
     print_result(
         label,

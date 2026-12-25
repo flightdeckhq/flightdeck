@@ -145,9 +145,10 @@ dev = [
     # langchain umbrella package — provides ``langchain.agents.
     # create_agent`` used by the LangChain MCP-policy playground (24).
     "langchain>=1,<2",
-    # 0.13.1: the first release whose calls work on anthropic 2.x (0.12
-    # sends the ``temperature`` anthropic 1.x removed, 0.13.0 fails
-    # inside its own response parsing).
+    # 0.13.1: the first release whose calls work on anthropic 2.x, for the
+    # models it sends no ``temperature`` for (0.12 always sends it, which
+    # anthropic 1.x removed; 0.13.0 fails inside its own response
+    # parsing).
     "llama-index-llms-anthropic>=0.13.1",
     "llama-index-llms-openai>=0.1",
     # MCP adapters per framework. langgraph's ToolNode + langchain

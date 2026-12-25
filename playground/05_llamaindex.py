@@ -27,6 +27,7 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    LLAMA_INDEX_ANTHROPIC_MODEL,
     assert_event_landed,
     fetch_events_for_session,
     init_sensor,
@@ -42,7 +43,7 @@ def _run_chat() -> None:
         print(f"SKIP LlamaAnthropic.complete: {reason}")
     else:
         t0 = time.monotonic()
-        LlamaAnthropic(model="claude-haiku-4-5-20251001", max_tokens=5).complete("hi")
+        LlamaAnthropic(model=LLAMA_INDEX_ANTHROPIC_MODEL, max_tokens=5).complete("hi")
         print_result(
             "LlamaAnthropic.complete",
             True,

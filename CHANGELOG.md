@@ -203,7 +203,9 @@ All notable changes to Flightdeck are documented here.
   floor stays 1.64), litellm 1.113, mcp 1.30 and 2.3, CrewAI 1.15.51,
   LangGraph 1.3, OpenAI Agents 0.27 and Google ADK 2.16. LlamaIndex's
   Anthropic LLM works again on current anthropic releases from
-  llama-index-llms-anthropic 0.13.1, and its integration test runs.
+  llama-index-llms-anthropic 0.13.1 for the Claude 5 generation and Opus
+  4.7 and 4.8; for older models it still sends the `temperature` the SDK
+  rejects.
 - A release started on a database that a newer release has migrated
   now says so, with the two schema versions and what to do (install
   the newer release, or restore the copy taken before the upgrade),

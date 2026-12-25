@@ -384,6 +384,10 @@ def test_llama_index_anthropic_patched_intercepts_call(
     After ``patch()``, both go through the sensor's class-level
     descriptor on first ``.messages`` access. Calls via ``complete()``
     or ``chat()`` produce post_call events in the DB.
+
+    The model is one the adapter sends no ``temperature`` for: it sends
+    one for older models, which ``Messages.create`` rejects from
+    anthropic 1.x on, with or without the sensor.
     """
     flavor = unique_flavor
 
@@ -397,12 +401,12 @@ def test_llama_index_anthropic_patched_intercepts_call(
 
             from llama_index.llms.anthropic import Anthropic as LIAnthropic
 
-            llm = LIAnthropic(model="claude-sonnet-4-6")
+            llm = LIAnthropic(model="claude-sonnet-5-5")
             # llama_index complete() returns a CompletionResponse.
             response = llm.complete("Hello from llama-index")
             assert response is not None
 
-            _assert_full_pipeline_event_chain(flavor, "claude-sonnet-4-6")
+            _assert_full_pipeline_event_chain(flavor, "claude-sonnet-5-5")
             _assert_session_in_fleet_with_context(flavor)
     finally:
         os.environ.pop("ANTHROPIC_API_KEY", None)

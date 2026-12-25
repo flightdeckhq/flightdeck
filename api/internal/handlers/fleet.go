@@ -11,8 +11,9 @@ import (
 
 // FleetResponse is the agent-level response body for GET /v1/fleet.
 // Rows are agents rather than flavor groups, so each one maps to a
-// single agent identity; context_facets carries the aggregated runtime-context
-// facets used by the dashboard CONTEXT sidebar.
+// single agent identity; context_facets carries, for each of the nine
+// runtime-context keys, the 50 most common values over the sessions of
+// every state, for the dashboard CONTEXT sidebar.
 type FleetResponse struct {
 	Agents        []store.AgentSummary                 `json:"agents"`
 	Total         int                                  `json:"total"`
@@ -24,7 +25,7 @@ type FleetResponse struct {
 // FleetHandler handles GET /v1/fleet.
 //
 // @Summary      Get fleet state (agent-level)
-// @Description  Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (`agent_role` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; `topology` — one of `lone` / `parent` / `child`). Includes runtime context facets aggregated across all non-terminal sessions for the dashboard CONTEXT sidebar.
+// @Description  Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (`agent_role` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; `topology` — one of `lone` / `parent` / `child`). `context_facets` counts the sessions, in every state, per value of nine runtime-context keys (`os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`): the 50 highest counts of each key, highest first, then by value. A key no session has is absent.
 // @Tags         fleet
 // @Produce      json
 // @Param        page        query  int     false  "Page number (1-based, default 1)"

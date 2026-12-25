@@ -1231,7 +1231,7 @@ const docTemplate = `{
         },
         "/v1/fleet": {
             "get": {
-                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). Includes runtime context facets aggregated across all non-terminal sessions for the dashboard CONTEXT sidebar.",
+                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). ` + "`" + `context_facets` + "`" + ` counts the sessions, in every state, per value of nine runtime-context keys (` + "`" + `os` + "`" + `, ` + "`" + `arch` + "`" + `, ` + "`" + `hostname` + "`" + `, ` + "`" + `user` + "`" + `, ` + "`" + `git_branch` + "`" + `, ` + "`" + `git_repo` + "`" + `, ` + "`" + `orchestration` + "`" + `, ` + "`" + `python_version` + "`" + `, ` + "`" + `process_name` + "`" + `): the 50 highest counts of each key, highest first, then by value. A key no session has is absent.",
                 "produces": [
                     "application/json"
                 ],

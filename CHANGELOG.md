@@ -217,6 +217,18 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
+  `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
+  `orchestration`, `python_version` and `process_name`, the most common
+  values first. The keys that differ for every run (`pid`, `git_commit`,
+  `claude_code_session_id`) made the answer grow with every run ever
+  recorded; they, `frameworks` and every other context key are gone from
+  it. The dashboard showed none of them there, `GET /v1/sessions` still
+  returns each run's whole `context`, and Analytics counts sessions by
+  framework.
+- The Fleet page and the Events page's filter counts load faster on a
+  long history: the counts of a filtered window come from one read of its
+  events instead of twenty.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
   (the Directives page's "All … runs") reaches the flavor's live sessions

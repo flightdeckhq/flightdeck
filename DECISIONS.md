@@ -1904,3 +1904,22 @@ a kept session (its totals would no longer add up); an index condition
 that lists the JSON fields (each new field needs a migration, and rows of
 runs with capture off never leave the index); a few minutes of notice
 after each start (nobody reads a service's log).
+
+## D-T6 -- A reported cost is rounded to eight decimal places by the worker, on both databases
+
+**Date:** 2026-12-25
+**Decision:** the worker rounds `cost_reported` to the eight places
+Postgres' `NUMERIC(14, 8)` keeps before it inserts the event, half away
+from zero on the number's shortest decimal form. A cost the column cannot
+hold is dropped with its source and the event is stored without it.
+**Why:** SQLite has no scale and stored the number whole, so the API
+returned a different cost for one event on each database. Ingestion
+refuses a cost that large; should one arrive, the call's tokens are worth
+more than a figure nobody can use.
+**Rejected alternative:** an unscaled Postgres column (a schema change to
+keep digits below a millionth of a cent, and the costs stored so far are
+already rounded); rounding when the API reads (every query that sums
+costs would have to do the same); `math.Round(v * 1e8) / 1e8` (the
+product is not exact, so some halves go the other way than in Postgres);
+refusing the event (Postgres did, and the call was lost after its
+redeliveries).

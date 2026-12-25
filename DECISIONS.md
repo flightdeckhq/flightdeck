@@ -1536,6 +1536,7 @@ to ingestion and late to the worker); delaying the end in a detached
 process (killed with the agent on Windows); re-opening the session (a
 re-attach mark on every run); the rule for every client (old plugins send
 calls again under new ids, which would count twice).
+
 ## D-M19a -- A plugin gate is one command for two shells, and lets the call through when it fails
 
 **Date:** 2026-12-25

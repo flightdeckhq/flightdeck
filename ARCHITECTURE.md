@@ -1376,8 +1376,7 @@ different levels:
   `genai.Client` hands out (`client.models`, `client.aio.models`, the
   chats, Vertex AI mode), and `create`, `get` and `cancel` of the
   generated `Interactions` and `AsyncInteractions` classes behind
-  `client.interactions`: see
-  google-genai (Gemini) below.
+  `client.interactions`: see google-genai (Gemini) below.
 
 Three descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
 `_OpenAIResponsesDescriptor`, `_OpenAIEmbeddingsDescriptor`), driven by an
@@ -2102,19 +2101,19 @@ and its adapter (`InteractionsProvider` in
 *The seam.* The public method is written over a generated class in
 `google.genai._gaos.interactions`, whose `create` is one HTTP request.
 The patch replaces `create` (and `get` and `cancel`, for background runs)
-on the generated `Interactions` and `AsyncInteractions`, which the SDK's raw and streaming views and the
-frameworks that build their own client reach too. An answer that stops at
-the per-request decode limit (`status` `requires_continuation`) makes the
-public method send another request, and Google bills each, so each is its
-own `pre_call`, policy check and `post_call`; the caller still gets the
-SDK's merge of them. The SDK's own retries happen inside one `create`:
-one event pair, with the attempt that answered. When a policy block or a
-Stop refuses a later request, the SDK raises its
-`ContinuationInterruptedError`, which holds what was already answered and
-the sensor's exception as its `__cause__`. An older google-genai has the
-API in another module: `patch()` says once, at INFO, that its calls are
-not metered. A release whose module lacks the expected names is warned of
-once and left unpatched.
+on the generated `Interactions` and `AsyncInteractions`, which the SDK's
+raw and streaming views and the frameworks that build their own client
+reach too. An answer that stops at the per-request decode limit (`status`
+`requires_continuation`) makes the public method send another request, and
+Google bills each, so each is its own `pre_call`, policy check and
+`post_call`; the caller still gets the SDK's merge of them. The SDK's own
+retries happen inside one `create`: one event pair, with the attempt that
+answered. When a policy block or a Stop refuses a later request, the SDK
+raises its `ContinuationInterruptedError`, which holds what was already
+answered and the sensor's exception as its `__cause__`. An older
+google-genai has the API in another module: `patch()` says once, at INFO,
+that its calls are not metered. A release whose module lacks the expected
+names is warned of once and left unpatched.
 
 *Streams.* The caller gets the SDK's own `Stream` or `AsyncStream`. The
 SDK wraps a stream by replacing its `generator` (for its errors, and to go
@@ -2151,7 +2150,10 @@ method is a call: no policy check, no `pre_call`. The session keeps the
 unfinished runs it started by interaction id
 (`Session.pending_interactions`, at most 256), and a `get` or `cancel` of
 any other id reports nothing, so reading an old interaction counts
-nothing.
+nothing. A pending run holds its last answer and, with content capture on
+only, the request as sent. It does not hold the caller's own `input`,
+which can carry images: an application that never reads a result would
+keep it in memory until the session ends.
 
 - The first `get` that returns the run finished (any status but those two;
   `requires_action` is finished, because the next turn is a new `create`)
@@ -2162,9 +2164,9 @@ nothing.
 - A `cancel` reports the same way when its answer is finished and carries
   usage. Google says that the state after a cancel can lag, so a finished
   answer without usage only updates the run's last status. The Gemini API
-  gives a cancelled run no usage, on `cancel` or on a later `get`: the
-  next `get`, or the session's end, reports it on the pre-call estimate
-  with `stop_reason` `cancelled`.
+  gives a cancelled run no usage, or one of zeros, on `cancel` and on a
+  later `get`: the next `get`, or the session's end, reports it on the
+  pre-call estimate with `stop_reason` `cancelled`.
 - A run still pending when the session ends, or pushed out by a 257th, is
   reported on the pre-call estimate, with its last status as
   `stop_reason`. The session's end takes the pending runs with the open
@@ -3055,11 +3057,11 @@ the same plugin callbacks.
 - **Model, tool and MCP calls** go through the patched google-genai
   (ADK's default `Gemini` model, one `aio.models` request per model
   turn, or one `aio.interactions.create` with
-  `Gemini(use_interactions_api=True)`), litellm (`LiteLlm`) and Anthropic SDK (`AnthropicLlm`,
-  `Claude`) and the MCP patch (ADK's `McpToolset` uses the official
-  `mcp` SDK), and stay on the sensor's own session. Each model call is
-  reported once: ADK's model classes call one provider SDK each. The
-  plugin adds no `tool_call`: the model response's function
+  `Gemini(use_interactions_api=True)`), litellm (`LiteLlm`) and Anthropic
+  SDK (`AnthropicLlm`, `Claude`) and the MCP patch (ADK's `McpToolset`
+  uses the official `mcp` SDK), and stay on the sensor's own session. Each
+  model call is reported once: ADK's model classes call one provider SDK
+  each. The plugin adds no `tool_call`: the model response's function
   calls (an `AgentTool`'s and `transfer_to_agent` included) are already
   the `tool_call` events. The plugin reads no token counts. `AnthropicLlm`
   passes `NOT_GIVEN` for the `tools` of an agent with none, which the
@@ -3537,10 +3539,10 @@ untouched.
 `Session.start` registers `Session.end` with `atexit` and, when `init` runs
 on the main thread, a SIGTERM handler and (except on Windows) a SIGINT
 handler. `end` settles the streams still open and the Gemini background
-runs still pending, flushes the event queue,
-posts `session_end` (`close_reason=normal_exit`, or `directive_shutdown`
-after a shutdown directive), flushes again and closes the queue; a second
-call does nothing. `teardown()` calls it too.
+runs still pending, flushes the event queue, posts `session_end`
+(`close_reason=normal_exit`, or `directive_shutdown` after a shutdown
+directive), flushes again and closes the queue; a second call does
+nothing. `teardown()` calls it too.
 
 `teardown()` then takes back what the session registered with the
 process (`Session.release_process_hooks`), so a process that starts and
@@ -3631,19 +3633,19 @@ may hold lasts half a second at most (`SHUTDOWN_LOCK_WAIT_SECS`), and none
 is made past the deadline: on Python 3.13 an exception a signal handler
 raises while the interrupted code is at a loop's back-edge can skip that
 code's `with` and `finally` exits, leaving the lock held for good. The
-open streams and pending background runs are settled, and the events that
-queues posted, only when
-the session's, the open-stream registry's, the policy cache's and the
-event queue's locks are all free within that wait; otherwise they are
-left as they are. `session_end`'s token total, framework, model and close
-reason are read under the session's lock when it comes free in time, and
-as plain attribute reads without it otherwise; once found held, it is not
-waited for again. Nothing on this path imports a module: the modules
-it uses are loaded with the sensor, because a first import can wait for
-one the interrupted code is in the middle of, and module code that calls
-`exec` (a dataclass definition does) clears the flag CPython uses to give
-a process ended by an unhandled `KeyboardInterrupt` its SIGINT exit
-status.
+open streams and the pending background runs are settled, and the events
+that queues posted, only when the session's, the open-stream registry's,
+the policy cache's and the event queue's locks are all free within that
+wait; otherwise they are left as they are, and of a pending run only its
+`pre_call` is stored. `session_end`'s token total, framework, model and
+close reason are read under the session's lock when it comes free in
+time, and as plain attribute reads without it otherwise; once found held,
+it is not waited for again. Nothing on this path imports a module: the
+modules it uses are loaded with the sensor, because a first import can
+wait for one the interrupted code is in the middle of, and module code
+that calls `exec` (a dataclass definition does) clears the flag CPython
+uses to give a process ended by an unhandled `KeyboardInterrupt` its
+SIGINT exit status.
 
 `end`, called after a signal started the shutdown (by `atexit`, or
 `teardown()`), waits for the drain thread to finish it, up to that

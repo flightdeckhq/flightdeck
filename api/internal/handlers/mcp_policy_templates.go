@@ -162,9 +162,9 @@ func ApplyMCPPolicyTemplateHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, err := resolveMutationEntries(mut)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "canonicalize url: "+err.Error())
+		resolved, msg := resolveMutationEntries(mut)
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
 		actor := actorTokenIDFromContext(r)

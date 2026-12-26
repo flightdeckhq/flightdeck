@@ -5485,20 +5485,23 @@ is sent without any of this text.
 
 **Events that could not be sent** are kept, without their content, at most
 200 per agent and 47 hours (ingestion refuses an event older than 48), and
-the next hook sends them, oldest first. A hook that can only report sends
-them before its own event and has its whole time for it, less the quarter
-of a second above. A hook whose answer the agent waits for decides and
-sends its own event first, then spends at most 100 ms on kept ones in all
-and stops at the first that does not finish in that time; the rest stay
-for a later hook. Two of its events stay behind kept ones: a `session_end`
-behind any, because a call the server gets after the end is not counted,
-and a `session_start` behind the kept end of the same session's last run,
-which would close the new one. A kept event that cannot be read holds up
-the ones after it for a minute, is then passed over, and is deleted after
-47 hours. Past 200 the oldest goes. Kept is what a later attempt can
-deliver: after no answer, a refused token, a 404, a 429 or a 5xx. An event
-ingestion itself refuses (a 400 with its error, a 413) is dropped, and so
-is one kept for another server than the saved one.
+the next hook sends them, oldest first. An event is kept behind all that
+are there already, whatever the clock says: two hooks can keep theirs
+within one tick of it, up to 16 ms on Windows, and it can be set back. A
+hook that can only report sends them before its own event and has its
+whole time for it, less the quarter of a second above. A hook whose answer
+the agent waits for decides and sends its own event first, then spends at
+most 100 ms on kept ones in all and stops at the first that does not
+finish in that time; the rest stay for a later hook. Two of its events
+stay behind kept ones: a `session_end` behind any, because a call the
+server gets after the end is not counted, and a `session_start` behind the
+kept end of the same session's last run, which would close the new one. A
+kept event that cannot be read holds up the ones after it for a minute, is
+then passed over, and is deleted after 47 hours. Past 200 the oldest goes.
+Kept is what a later attempt can deliver: after no answer, a refused
+token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a 400
+with its error, a 413) is dropped, and so is one kept for another server
+than the saved one.
 
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:

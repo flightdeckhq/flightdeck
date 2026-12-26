@@ -137,17 +137,24 @@ class Gemini:
         self.sent: list[dict[str, Any]] = []
         self.answers: list[dict[str, Any]] = []
 
+    def _asked(self) -> dict[str, Any]:
+        """The input of the last run, which the Gemini API repeats in its
+        answers about it."""
+        text = self.sent[-1]["input"]
+        return {"type": "user_input", "content": [{"type": "text", "text": text}]}
+
     def finished(self, _request: httpx.Request) -> httpx.Response:
         """The last run accepted, read once it has finished."""
         times = {"created": FINISHED, "updated": FINISHED}
-        answer = self.answers[-1] | {"status": "completed", "steps": _steps({}), "usage": USAGE}
+        steps = [self._asked(), *_steps({})]
+        answer = self.answers[-1] | {"status": "completed", "steps": steps, "usage": USAGE}
         self.answers.append(answer | times)
         return httpx.Response(200, json=self.answers[-1])
 
     def cancelled(self, _request: httpx.Request) -> httpx.Response:
         """As the Gemini API answers a cancel: no usage, times or tier."""
         kept = {name: self.answers[-1][name] for name in ("id", "object", "model")}
-        return httpx.Response(200, json=kept | {"status": "cancelled"})
+        return httpx.Response(200, json=kept | {"status": "cancelled", "steps": [self._asked()]})
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)

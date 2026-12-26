@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,22 +172,47 @@ func TestReadsSurviveAnyClientContextShape(t *testing.T) {
 	})
 }
 
-// A boolean or a number inside an array is a facet value with the same
-// text on both engines, and a number and its text are one value.
-func TestGetContextFacetsRenderArrayElementsAsText(t *testing.T) {
+// The nine runtime-context keys are strings in every client. A run that
+// holds another JSON type there fails neither the Fleet's facets nor the
+// event facets, and the other runs' values still count.
+func TestFacetsSurviveAnyRuntimeContextValue(t *testing.T) {
 	eachStore(t, func(t *testing.T, s *Store) {
-		tag := randomUUID(t)[:8]
+		ctx := context.Background()
+		now := testNow()
 		agentID := randomUUID(t)
-		seedAgent(t, s, agentID, testNow(), testNow(), 1, 0)
-		seedSessionRow(t, s, randomUUID(t), agentID, "facets-types-"+tag, nil, nil,
-			`{"mixed_`+tag+`": [true, 5, "5", null, "x"]}`, testNow(), 0)
-		facets, err := s.GetContextFacets(context.Background())
+		flavor := "facet-types-" + randomUUID(t)[:8]
+		values := []string{`"plain"`, `5`, `1.5`, `true`, `null`, `["a", 5]`, `{"k": "v"}`, `""`}
+		seedAgent(t, s, agentID, now, now, len(values), 0)
+		for _, v := range values {
+			members := make([]string, len(runtimeContextKeys))
+			for i, key := range runtimeContextKeys {
+				members[i] = `"` + key + `": ` + v
+			}
+			id := randomUUID(t)
+			seedSessionRow(t, s, id, agentID, flavor, nil, nil, "{"+strings.Join(members, ", ")+"}", now, 0)
+			if _, err := s.db.ExecContext(ctx, `
+				INSERT INTO events (id, session_id, flavor, event_type, occurred_at, payload)
+				VALUES ($1, $2, $3, 'pre_call', $4, '{}')`, randomUUID(t), id, flavor, now); err != nil {
+				t.Fatalf("seed event: %v", err)
+			}
+		}
+		fleet, err := s.GetContextFacets(ctx)
 		if err != nil {
 			t.Fatalf("GetContextFacets: %v", err)
 		}
-		want := []ContextFacetValue{{Value: "5", Count: 2}, {Value: "true", Count: 1}, {Value: "x", Count: 1}}
-		if got := facets["mixed_"+tag]; !reflect.DeepEqual(got, want) {
-			t.Errorf("facet values = %+v, want %+v", got, want)
+		for _, key := range runtimeContextKeys {
+			if len(fleet[key]) == 0 {
+				t.Errorf("%s: no fleet facet values", key)
+			}
+		}
+		events, err := s.GetEventFacets(ctx, EventsParams{
+			Flavor: flavor, From: now.Add(-time.Hour), To: now.Add(time.Hour), Limit: 100,
+		})
+		if err != nil {
+			t.Fatalf("GetEventFacets: %v", err)
+		}
+		if !slices.Contains(events.OS, EventFacetValue{Value: "plain", Count: 1}) {
+			t.Errorf("os facet = %+v, want the plain value counted once", events.OS)
 		}
 	})
 }

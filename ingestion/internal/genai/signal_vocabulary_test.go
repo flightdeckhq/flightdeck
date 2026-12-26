@@ -40,18 +40,28 @@ func sharedSignals(t *testing.T, source string) map[string][]string {
 	return out
 }
 
-// The recordings of every framework send exactly the signals and the
-// signal_data keys the shared list has for this dialect, capture on or
-// off.
+// The recordings of every framework, in every version recorded, send
+// exactly the signals and the signal_data keys the shared list has for
+// this dialect, capture on or off. Every directory of recordings is read,
+// so a new one needs no entry here; a program that is no framework of this
+// dialect has no trace in it to map. A signal or a key that no recording
+// produces is not seen.
 func TestSignalsMatchTheSharedVocabulary(t *testing.T) {
+	programs, err := os.ReadDir(fixtureRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sent := map[string]map[string]bool{}
-	for _, fw := range []string{fxPydantic, fxStrands, fxOpenAI, fxADK} {
-		ents, err := os.ReadDir(filepath.Join(fixtureRoot, fw))
+	for _, program := range programs {
+		if !program.IsDir() {
+			continue
+		}
+		ents, err := os.ReadDir(filepath.Join(fixtureRoot, program.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range ents {
-			for _, ft := range loadScenario(t, fw, e.Name()) {
+			for _, ft := range loadScenario(t, program.Name(), e.Name()) {
 				for _, capture := range []bool{true, false} {
 					for _, p := range ofType(Resolve(inputOf(ft, capture)), "session_signal") {
 						signal := p["signal"].(string)

@@ -41,7 +41,8 @@ func sharedSignals(t *testing.T, source string) map[string][]string {
 
 // checkSharedSignal fails when a session_signal the Claude Code dialect
 // mapped, or one of its signal_data keys, is not in the shared list.
-// mapAll calls it, so it covers every signal any test of the dialect maps.
+// mapAll calls it, so it covers every signal a test maps through mapAll,
+// and none that a test maps by calling MapLogs itself.
 func checkSharedSignal(t *testing.T, p map[string]any) {
 	t.Helper()
 	signal, _ := p["signal"].(string)

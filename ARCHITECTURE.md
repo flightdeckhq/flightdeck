@@ -13654,12 +13654,14 @@ the file at run time: the worker's own list is `ToolInputSignals` and
 The tests differ in what they can see. The plugin's runs every signal
 hook. The sensor's reads the signal's name out of every call in the package
 that posts one, and fails on a name it cannot read; the keys it takes from
-a run. The two OTLP dialects' tests see only what a recording or a test
-produces: every signal of the framework recordings for the GenAI dialect,
-and every signal any of its tests maps for the Claude Code dialect. A
-signal or a key that a dialect sends in a case none of them holds passes
-unseen, so a change that adds one to a dialect adds the recording or the
-test that produces it.
+a run, so a key the sensor sends only in a case that run does not have
+passes unseen. The GenAI dialect's maps every recording under
+`tests/fixtures/otlp` that holds a framework's spans, and no other input,
+so a change that adds a signal or a key to that dialect adds a recording
+that produces it. The Claude Code dialect's checks every signal that the
+dialect's tests map through their shared helper, `mapAll`, so a change that
+adds one there adds a test that maps the new case through it. A signal or a
+key that a dialect sends only in a case these do not hold passes unseen.
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
 settings register a `CwdChanged` hook too, so the plugin also detects a

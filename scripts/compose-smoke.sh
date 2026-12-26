@@ -10,6 +10,8 @@
 #   to; the development token is refused; one event is posted with that
 #   token and its session read back; `down` (volumes kept) and `up`
 #   again; the same token and the same session are still served.
+#   FLIGHTDECK_OTLP_CONTENT is unset on the first start and off on the
+#   second, and the server's log shows each.
 #
 # The base file alone runs on SQLite; with the Postgres overlay it runs
 # on the bundled Postgres, which compose must refuse to start without
@@ -93,6 +95,14 @@ runtime_token() {
   curl -sf "$BASE/runtime-config.json" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'
 }
 
+# otlp_content_lines <setting>: how many services of the container
+# logged that they run with this FLIGHTDECK_OTLP_CONTENT.
+otlp_content_lines() {
+  local out
+  out="$("${compose[@]}" logs flightdeck 2>&1)" || return 1
+  grep -Ec "otlp content capture.*setting\"?[=:]\"?$1" <<<"$out" || true
+}
+
 # smoke <name> <database label> <compose file>...
 smoke() {
   local name="$1" database="$2" f token again sid aid now code deadline
@@ -135,10 +145,15 @@ smoke() {
     sleep 1
   done
 
-  echo "== $name: down, volumes kept; up again"
+  # Both services say what they took the content setting to be. Unset,
+  # compose passes it empty, which is the default.
+  [ "$(otlp_content_lines declared)" = 2 ] || fail "ingestion and the workers do not both log setting=declared"
+
+  echo "== $name: down, volumes kept; up again, with OpenTelemetry content off"
   "${compose[@]}" down
-  "${compose[@]}" up -d
+  FLIGHTDECK_OTLP_CONTENT=off "${compose[@]}" up -d
   wait_ready
+  [ "$(otlp_content_lines off)" = 2 ] || fail "FLIGHTDECK_OTLP_CONTENT=off did not reach ingestion and the workers"
   again="$(runtime_token)"
   [ "$again" = "$token" ] || fail "the token changed across down and up"
   has "\"session_id\":\"$sid\"" curl -sf -H "Authorization: Bearer $token" "$BASE/api/v1/sessions/$sid" ||

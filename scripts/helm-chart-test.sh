@@ -14,7 +14,8 @@
 # connections, a NATS cluster without a usable token, stream settings
 # the pods would refuse at start, a secret given twice or where nothing
 # reads it, a Secret reference that is not one, a secret in the
-# plain-text ConfigMap, a host name the pods could not answer for, a
+# plain-text ConfigMap, a host name the pods could not answer for, an
+# OpenTelemetry content setting that is neither of its two values, a
 # bad image digest, a negative replica count, and an upgrade that would
 # move the release to another database. Long release names render
 # names Kubernetes accepts.
@@ -456,6 +457,26 @@ has extra-env '^  "FLIGHTDECK_LOG_LEVEL": "debug"$'
 has extra-env '^  "FLIGHTDECK_PRICING_PATH": "/etc/pricing.yaml"$'
 has extra-env '^  "MONKEY_CURLY": "1"$'
 has extra-env '^                name: flightdeck-extra$'
+
+# --- flightdeck.otlpContent -----------------------------------------------------
+# Two values and no third: a typo must not leave content on. A change
+# rolls the pods, which read the ConfigMap at start.
+has default '^  FLIGHTDECK_OTLP_CONTENT: "declared"$'
+render otlp-off --set flightdeck.otlpContent=off
+count otlp-off 'FLIGHTDECK_OTLP_CONTENT' 1
+has otlp-off '^  FLIGHTDECK_OTLP_CONTENT: "off"$'
+differs default otlp-off config
+# In a values file an unquoted off is YAML's false.
+printf 'flightdeck:\n  otlpContent: off\n' >"$OUT/otlp-off-values.yaml"
+render otlp-off-file -f "$OUT/otlp-off-values.yaml"
+has otlp-off-file '^  FLIGHTDECK_OTLP_CONTENT: "off"$'
+# Null: what --reuse-values gives for a release of an earlier chart.
+render otlp-null --set flightdeck.otlpContent=null
+has otlp-null '^  FLIGHTDECK_OTLP_CONTENT: "declared"$'
+for value in of Off on true '' 0; do
+  refuse 'flightdeck.otlpContent must be "declared"' --set "flightdeck.otlpContent=$value"
+done
+refuse "is set by the chart from its own value" --set flightdeck.extraEnv.FLIGHTDECK_OTLP_CONTENT=off
 
 # --- FLIGHTDECK_ALLOWED_HOSTS ---------------------------------------------------
 # The Service (short and qualified), every pod through the headless

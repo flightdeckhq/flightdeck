@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import sys
 
+import provider_tap
 from agents import Agent, ModelSettings, Runner, function_tool, set_trace_processors
 from opentelemetry import trace
 from opentelemetry.instrumentation.openai_agents import OpenAIAgentsInstrumentor
-import provider_tap
 from otel_setup import cacheable_instructions, finish, install
 
 MODEL = "gpt-4o-mini"

@@ -468,6 +468,26 @@ run is a mistake worth naming. Checked once, from flightdeck.validate.
 {{- end -}}
 
 {{/*
+flightdeck.otlpContent, the binary's --otlp-content: "declared" or
+"off", anything else fails the render, so a typo never leaves content
+on. YAML reads an unquoted off as false, so false is off. Null is the
+default: `helm upgrade --reuse-values` has no value here when the
+release's earlier chart had none.
+*/}}
+{{- define "flightdeck.otlpContent" -}}
+{{- $v := .Values.flightdeck.otlpContent -}}
+{{- if kindIs "invalid" $v -}}
+declared
+{{- else if and (kindIs "bool" $v) (not $v) -}}
+off
+{{- else if has (toString $v) (list "declared" "off") -}}
+{{- $v -}}
+{{- else -}}
+{{- fail (printf "flightdeck.otlpContent must be \"declared\" (content from OpenTelemetry sources is stored when the exporter declares it) or \"off\" (it is never stored), got %q" (toString $v)) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 flightdeck.extraEnv lands in the ConfigMap, in plain text, so a name
 that reads like a secret is refused, in any case: one containing
 PASSWORD, PASSWD, SECRET, TOKEN, CREDENTIAL or APIKEY, or with KEY,
@@ -487,7 +507,7 @@ and so are a name a ConfigMap cannot have and a value that is a map
 or a list.
 */}}
 {{- define "flightdeck.validateExtraEnv" -}}
-{{- $own := list "FLIGHTDECK_WORKER_POOL_SIZE" "FLIGHTDECK_RATE_LIMIT_PER_MINUTE" "SHUTDOWN_TIMEOUT_SECS" "FLIGHTDECK_CORS_ORIGIN" "FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS" "FLIGHTDECK_NATS_STREAM_MAX_SIZE_MIB" "FLIGHTDECK_NATS_STREAM_REPLICAS" "FLIGHTDECK_ALLOWED_HOSTS" "AGENT_FLAVOR" "AGENT_TYPE" "FLIGHTDECK_UNAVAILABLE_POLICY" "FLIGHTDECK_CAPTURE_PROMPTS" -}}
+{{- $own := list "FLIGHTDECK_WORKER_POOL_SIZE" "FLIGHTDECK_RATE_LIMIT_PER_MINUTE" "SHUTDOWN_TIMEOUT_SECS" "FLIGHTDECK_CORS_ORIGIN" "FLIGHTDECK_OTLP_CONTENT" "FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS" "FLIGHTDECK_NATS_STREAM_MAX_SIZE_MIB" "FLIGHTDECK_NATS_STREAM_REPLICAS" "FLIGHTDECK_ALLOWED_HOSTS" "AGENT_FLAVOR" "AGENT_TYPE" "FLIGHTDECK_UNAVAILABLE_POLICY" "FLIGHTDECK_CAPTURE_PROMPTS" -}}
 {{- $dashboardToken := include "flightdeck.secretRef" (dict "root" . "path" "flightdeck.dashboardTokenSecret") | fromJson -}}
 {{- if $dashboardToken.name -}}
 {{- $own = append $own "FLIGHTDECK_DASHBOARD_TOKEN_FILE" -}}

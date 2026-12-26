@@ -27,15 +27,16 @@ const (
 // RemoveInlineContent both read it.
 var ToolInputSignalMetadata = []string{"tool_name", "tool_use_id", "reason", "mcp_server", "command_name", "command_source", "invoked_by"}
 
-// IsToolInputSignal reports whether a session_signal's signal is one
-// whose signal_data can hold a tool's input: a permission prompt, a
-// refused call, and a shell command a skill or command file runs.
+// ToolInputSignals are the session_signal signals whose signal_data can
+// hold a tool's input: a permission prompt, a refused call, and a shell
+// command a skill or command file runs. A test keeps this list and
+// ToolInputSignalMetadata equal to tests/fixtures/session_signals.json,
+// where a new signal is added first.
+var ToolInputSignals = []string{"permission_requested", "permission_denied", "skill_command_requested"}
+
+// IsToolInputSignal reports whether signal is one of ToolInputSignals.
 func IsToolInputSignal(signal string) bool {
-	switch signal {
-	case "permission_requested", "permission_denied", "skill_command_requested":
-		return true
-	}
-	return false
+	return slices.Contains(ToolInputSignals, signal)
 }
 
 // IsMCPEventType reports whether eventType is one of the six MCP event

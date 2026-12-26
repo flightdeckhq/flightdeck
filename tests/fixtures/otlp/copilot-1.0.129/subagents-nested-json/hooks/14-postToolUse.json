@@ -1,0 +1,19 @@
+{
+ "sessionId": "17c351ab-2f81-43fb-a950-d6549a845795",
+ "timestamp": 1798209973858,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_3_0",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "cat note.txt",
+  "description": "Read"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "alpha line\nbravo line\ncharlie line\n<shellId: 0 completed with exit code 0>"
+ },
+ "traceparent": "00-a87a85d08b246d19d63c74eb67a079a7-49350043d694e67f-01",
+ "agentId": "17c351ab-2f81-43fb-a950-d6549a845795",
+ "agentType": "explore",
+ "parentAgentId": "27ac1f08-ed26-412f-aa9d-1cd09bec6493"
+}

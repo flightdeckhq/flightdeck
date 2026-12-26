@@ -2220,6 +2220,7 @@ claim, its creator alone owing the end (a hook killed between the two
 steps left a marker that kept every later hook away, and no end); letting
 both hooks send and relying on the id alone (the end would no longer follow
 the calls the other hook is still sending).
+
 ## D-RX1 -- One rule says what the texts of every coding agent's recording may be
 
 **Date:** 2026-12-26

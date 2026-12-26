@@ -24,6 +24,7 @@ import pytest
 from ..agents import copilot_contract
 from ..otlp import content_rule as rule
 from ..otlp import recorded_words as words
+from ..otlp.fixture_checks import WRITTEN
 
 pytest.importorskip("opentelemetry.proto")
 
@@ -45,7 +46,7 @@ VERSIONS = sorted(
     if p.is_dir() and p != BEFORE_THE_RULE
 )
 # Nobody's program said what is in a scenario of these; its author wrote it.
-NOT_RECORDED = {"written from source"}
+NOT_RECORDED = {WRITTEN}
 TIMEOUT_SECS = 90.0
 
 
@@ -550,10 +551,13 @@ def test_a_text_that_comes_back_is_found(tmp_path: Path, kind: str) -> None:
 def test_an_agent_without_a_list_is_found(tmp_path: Path) -> None:
     scenario = tmp_path / "cursor-1" / "a"
     scenario.mkdir(parents=True)
-    for source, found in (("recorded", True), ("written from source", False)):
-        manifest = {"agent": "cursor", "source": source, "commands": []}
+    for stated, found in (
+        ({"source": "recorded", "commands": []}, True),
+        ({"source": WRITTEN}, False),
+    ):
+        manifest = {"agent": "cursor", **stated}
         (scenario / "manifest.json").write_text(json.dumps(manifest))
-        assert bool(_outside(scenario)) == found, source
+        assert bool(_outside(scenario)) == found, stated
 
 
 # -- the reducer ---------------------------------------------------------------

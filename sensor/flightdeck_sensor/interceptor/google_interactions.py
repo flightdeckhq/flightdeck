@@ -308,8 +308,9 @@ class _Pending:
             _argument(kwargs, "service_tier"),
             _field(interaction, "service_tier"),
         )
-        # The child that made the ``create``, whichever code reads the result.
-        self._scope = session.active_subagent_scope()
+        # The sub-agent scope the ``create`` was made in; the report runs in
+        # it, whichever code reads the result.
+        self._scope = session.context_scope()
         self._saw(interaction, provider._interaction)
 
     def _saw(self, interaction: Any, sent: SentInteraction) -> None:
@@ -365,16 +366,14 @@ class _Pending:
         of the pending ones."""
         self._settle(*self._last, None)
 
+    @base.in_own_scope
     def _settle(self, interaction: Any, sent: SentInteraction, latency_ms: int | None) -> None:
         recorded = self._provider._interaction
         recorded.headers, recorded.body = sent.headers, sent.body
-        token = self._session.enter_subagent_scope(self._scope)
         try:
             self._report(self._kwargs, interaction, latency_ms)
         except Exception as exc:
             _log.warning("Failed to post a background run's post_call (%s)", type(exc).__name__)
-        finally:
-            self._session.exit_subagent_scope(token)
 
 
 def _hold(
@@ -707,9 +706,11 @@ class _ViewCall(raw_views.DeferredCall):
             return
         super().settle(parsed, headers, body_consumed=body_consumed)
 
+    @base.in_own_scope
     def _held(self, parsed: Any, headers: Any) -> bool:
         """Whether what the caller parsed is a background run that has not
-        finished, whose report now waits for its result."""
+        finished, whose report now waits for its result. In the request's
+        scope, which the pending run keeps: another agent may parse it."""
         provider = self._provider
         if not isinstance(provider, InteractionsProvider):
             return False

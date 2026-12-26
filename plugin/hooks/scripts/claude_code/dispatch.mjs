@@ -6,7 +6,7 @@ import { hostname as osHostname } from "node:os";
 
 import { deriveAgentId } from "../agent_id.mjs";
 import { boundedToken, MAX_SIGNAL_BYTES } from "../core/config.mjs";
-import { describeStartFailure, postEvent, setDirectiveSink, TIMEOUT_MS } from "../core/poster.mjs";
+import { describeStartFailure, postEvent, setDirectiveSink, TIMEOUT_MS, turnIdOf } from "../core/poster.mjs";
 import {
   cacheSessionModel,
   claimStartFailureNotice,
@@ -120,10 +120,12 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // reports the run and its hook callbacks apply the run's directives
   // and the MCP policy, so the plugin does nothing for it.
   if (process.env[SDK_OBSERVED_ENV] === "1") return;
+  // The prompt this hook runs in: the turn of its events.
+  const turnId = turnIdOf(hookEvent.prompt_id);
   // With enforcement on, a directive any response carries lands in the
   // session's control state; with it off the poster leaves response
   // bodies unread.
-  setDirectiveSink(cfg.enforcement ? (sid, directive) => recordDirective(true, sid, directive) : null);
+  setDirectiveSink(cfg.enforcement ? (sid, directive) => recordDirective(true, sid, directive, turnId) : null);
 
   // The enforcement gates (PreToolUse for non-MCP tools, the second
   // UserPromptSubmit): only a decision, no event.
@@ -317,6 +319,10 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     hostname: identityHostname,
     host: osHostname(),
     framework: "claude-code",
+    // Every event starts from it; the poster takes it off the ones that
+    // belong to no turn. What is sent later than it happened, or read from
+    // a transcript, sets its own over it (ARCHITECTURE.md, Plugin > Turns).
+    turn_id: turnId,
     // ``hookEvent.model`` may carry Claude Code's synthetic-turn
     // sentinel for orchestration hooks; gate via ``isRealModel`` so
     // it never leaks into the basePayload that downstream branches

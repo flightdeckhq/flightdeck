@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { Session } from "@/lib/types";
 import {
+  directivePageTarget,
   flavorHasDirectiveCapableSession,
   hasLiveCustomDirectiveSession,
   runCountLabel,
@@ -262,4 +263,31 @@ describe("runCountLabel", () => {
     expect(runCountLabel(3)).toBe("3 runs");
     expect(runCountLabel(0)).toBe("0 runs");
   });
+});
+
+describe("directivePageTarget", () => {
+  const RUN = "9fca7356-4320-4c0c-a8c6-99e6373762a4";
+
+  it("names the flavor alone when the flavor is the target, whatever the Run ID field holds", () => {
+    expect(directivePageTarget("flavor", RUN, "research")).toEqual({
+      fields: { flavor: "research" },
+      problem: null,
+    });
+  });
+
+  it("names the run, trimmed, when one run is the target", () => {
+    expect(directivePageTarget("session", ` ${RUN}\n`, "research")).toEqual({
+      fields: { session_id: RUN, flavor: "research" },
+      problem: null,
+    });
+  });
+
+  it.each(["", "  ", "9fca7356", `${RUN}0`, `${RUN} ${RUN}`, "research"])(
+    "gives a problem and no target, never the flavor, for the run id %j",
+    (field) => {
+      const target = directivePageTarget("session", field, "research");
+      expect(target.fields).toBeNull();
+      expect(target.problem).toBeTruthy();
+    },
+  );
 });

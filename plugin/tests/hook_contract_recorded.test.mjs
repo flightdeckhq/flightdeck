@@ -12,6 +12,12 @@
 // too. A recording holds structure and usage: but for the texts
 // tools/hook-recorder/contract.mjs lists, a placeholder that states its
 // length stands where each text was.
+//
+// Every replay also checks the turn of every event (ARCHITECTURE.md, Plugin
+// > Turns): a model call's is the prompt its transcript gives it, any
+// other's the prompt of the hook that sent it. The transcripts are complete
+// from the start, so the first hook of a scenario that flushes sends the
+// calls of later prompts too.
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -20,6 +26,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSy
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { postCallEventId } from "../hooks/scripts/claude_code/post_call.mjs";
 import { subagentOutgoingMessage, subagentResumeMessage } from "../hooks/scripts/claude_code/subagent.mjs";
 import {
   assertIngestionContract,
@@ -117,18 +124,24 @@ function loadRecording(version) {
   };
 }
 
-/** Each real model call in a transcript, in order: the model that answered
- * and the one asked for, and the input (cache reads and writes included)
- * and output tokens of its last streamed record. */
+/** Each real model call in a transcript, in order: its event's id, the
+ * prompt of the user record before it, the model that answered and the one
+ * asked for, and the input (cache reads and writes included) and output
+ * tokens of its last streamed record. */
 function transcriptCalls(path) {
   const calls = new Map();
+  let prompt;
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line) continue;
     const rec = JSON.parse(line);
+    // In the recordings every user record names its prompt.
+    if (rec.type === "user") prompt = rec.promptId;
     const message = rec.type === "assistant" ? rec.message : null;
     if (!message?.id || message.model === "<synthetic>") continue;
     const u = message.usage ?? {};
     calls.set(message.id, {
+      id: postCallEventId(message.id),
+      turn: calls.get(message.id)?.turn ?? prompt,
       model: message.model,
       requested: rec.requestedModel,
       input: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
@@ -150,6 +163,12 @@ const promptIds = (recs, hookName) =>
 
 const signals = (posted, name) => posted.filter((b) => b.event_type === "session_signal" && b.signal === name);
 
+/** Whether ``body`` belongs to a turn (ARCHITECTURE.md, Turn and call links). */
+function inTurn(body) {
+  if (body.event_type === "session_start") return Boolean(body.parent_session_id);
+  return !["session_end", "directive_result"].includes(body.event_type);
+}
+
 let capture;
 before(async () => {
   capture = await startCaptureServer();
@@ -165,6 +184,7 @@ async function replay(recs) {
   const data = mkdtempSync(join(privateTmp, "data-"));
   for (const rec of recs) {
     if (!REGISTERED.has(rec.input.hook_event_name)) continue;
+    const sentBefore = capture.bodies().length;
     const result = await runScript(
       JSON.stringify(rec.input),
       hookEnv(rec.env, {
@@ -176,6 +196,10 @@ async function replay(recs) {
     );
     assert.equal(result.code, 0, `${rec.input.hook_event_name}: ${result.stderr}`);
     assert.equal(result.stderr, "", `${rec.input.hook_event_name} wrote to stderr`);
+    for (const body of capture.bodies().slice(sentBefore).filter((b) => b.event_type !== "post_call")) {
+      const prompt = inTurn(body) ? rec.input.prompt_id : undefined;
+      assert.equal(body.turn_id, prompt, `the turn of ${rec.input.hook_event_name}'s ${body.event_type}`);
+    }
   }
   await pollUntil(
     () => capture.bodies().slice(from).some((b) => b.event_type === "session_end" && b.session_id === sessionId),
@@ -195,9 +219,16 @@ function checkCalls(posted, sessionId, transcriptPath) {
   const expected = transcriptCalls(transcriptPath);
   assert.ok(expected.length > 0, `the transcript records model calls (${transcriptPath})`);
   assert.deepEqual(
-    calls.map((c) => ({ model: c.model_served, requested: c.model_requested, input: c.tokens_input, output: c.tokens_output })),
+    calls.map((c) => ({
+      id: c.id,
+      turn: c.turn_id,
+      model: c.model_served,
+      requested: c.model_requested,
+      input: c.tokens_input,
+      output: c.tokens_output,
+    })),
     expected,
-    "one post_call per model call, with the transcript's models and tokens",
+    "one post_call per model call, with the transcript's prompt, models and tokens",
   );
 }
 
@@ -568,6 +599,9 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     assert.equal(call.model, "claude-haiku-5-5");
     assert.equal(call.timestamp, outcome.timestamp);
     assert.equal(call.provider_metadata.request_id, outcome.attachment.came.requestId);
+    // /compact is a prompt of its own, between the two around it.
+    const [first, next] = promptIds(recs, "UserPromptSubmit");
+    assert.deepEqual(calls.map((c) => c.turn_id), [first, first, only(recs, "PreCompact").prompt_id, next, next]);
     assert.equal(calls.at(-1).tokens_used_session, calls.reduce((sum, c) => sum + c.tokens_total, 0));
     // It was on disk before the hooks that end a compaction ran.
     for (const hook of ["SubagentStop", "PostCompact"]) {
@@ -587,6 +621,10 @@ describe("what Claude Code 2.1.358 sends beyond the four scenarios", () => {
     assert.deepEqual(agents.map(Boolean), [true, true, false]);
     assert.deepEqual(compactions(child.session_id), requests.slice(0, 2));
     assert.deepEqual(compactions(sessionId), requests.slice(2));
+    // An automatic one is of the prompt it interrupts; the sub-agent's is its parent's.
+    const [first, woken] = promptIds(recs, "UserPromptSubmit");
+    const turnsOf = (id) => callsOf(posted, id).filter(isCompaction).map((c) => c.turn_id);
+    assert.deepEqual([turnsOf(child.session_id), turnsOf(sessionId)], [[first, first], [woken]]);
     assert.deepEqual([...new Set(posted.map((b) => b.session_id))].sort(), [sessionId, child.session_id].sort());
   });
 

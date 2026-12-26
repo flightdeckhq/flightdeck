@@ -270,7 +270,7 @@
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"description\":\"Background sleep echo sub-agent\",\"prompt\":\"Start the command `sleep 8 && echo bg-done` with the Bash tool, with run_in_background set to true. Do not wait for it and do not check on it: end your turn right away by replying only the word started. Later, when you are notified that the background command finished, reply with its output.\",\"subagent_type\":\"general-purpose\",\"run_in_background\":true}"
+          "stringValue": "{\"description\":\"[model text: 31 characters]\",\"prompt\":\"[model text: 292 characters]\",\"subagent_type\":\"general-purpose\",\"run_in_background\":true}"
          }
         },
         {
@@ -741,7 +741,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "The sub-agent is running in the background. I'll run `sleep 12` and reply with one word once it reports that it has stopped."
+          "stringValue": "[model text: 124 characters]"
          }
         },
         {

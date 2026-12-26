@@ -138,7 +138,7 @@
        "severityNumber": 9,
        "severityText": "INFO",
        "body": {
-        "stringValue": "Guardian probe comparison"
+        "stringValue": "[Codex text: 25 characters]"
        },
        "attributes": [
         {
@@ -388,13 +388,13 @@
         {
          "key": "arguments",
          "value": {
-          "stringValue": "const matches = ALL_TOOLS.filter(x => x.name.includes(\"reference\") || x.name.includes(\"echo\"));\ntext(matches);\n"
+          "stringValue": "[model text: 110 characters]\n"
          }
         },
         {
          "key": "output",
          "value": {
-          "stringValue": "Script completed\nWall time 0.0 seconds\nOutput:\n\n[{\"name\":\"mcp__reference__add\",\"description\":\"Add two integers. Used by smoke tests to assert that structured argument capture (capture_prompts=True) round-trips non-string types correctly.\\n\\nFlightdeck reference MCP server. Three demo tools (echo, add, slow_echo), one demo resource (mem://demo), one demo prompt (greet). Stateless. Safe to share across tests.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__reference__add(args: { a: number; b: number; }): Promise<CallToolResult<{ result: number; }>>; };\\n```\"},{\"name\":\"mcp__reference__echo\",\"description\":\"Return the input text verbatim. Smallest possible tool \u2014 smoke tests use it to assert call_tool round-trips and dashboard fixture-freeze captures the canonical payload shape.\\n\\nFlightdeck reference MCP server. Three demo tools (echo, add, slow_echo), one demo resource (mem://demo), one demo prompt (greet). Stateless. Safe to share across tests.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__reference__echo(args: { text: string; }): Promise<CallToolResult<{ result: string; }>>; };\\n```\"},{\"name\":\"mcp__reference__slow_echo\",\"description\":\"Echo with an artificial delay. Used by smoke tests to assert that ``duration_ms`` on MCP_TOOL_CALL events tracks the real call latency, not just zero.\\n\\nFlightdeck reference MCP server. Three demo tools (echo, add, slow_echo), one demo resource (mem://demo), one demo prompt (greet). Stateless. Safe to share across tests.\\n\\nexec tool declaration:\\n```ts\\ndeclare const tools: { mcp__reference__slow_echo(args: { delay_ms?: number; text: string; }): Promise<CallToolResult<{ result: string; }>>; };\\n```\"}]"
+          "stringValue": "Script completed\nWall time 0.0 seconds\nOutput:\n\n[tool output: 1643 characters]"
          }
         },
         {

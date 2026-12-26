@@ -1,7 +1,7 @@
 // The MCP servers of a folder's OpenCode, and which one a tool belongs to
 // (ARCHITECTURE.md, Plugin (OpenCode) > MCP servers).
 
-import { canonicalizeUrl } from "../hooks/scripts/mcp_identity.mjs";
+import { shownForm } from "../hooks/scripts/mcp_identity.mjs";
 
 // OpenCode's kinds of server, as Flightdeck names their transport.
 const TRANSPORTS = { local: "stdio", remote: "http" };
@@ -20,42 +20,125 @@ const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|_PWD|AUTH|CREDENTIAL/i;
 // below four it protects nothing, and "1" or "yes" stand anywhere.
 const MIN_SECRET_CHARS = 4;
 
+// A reference to a variable that somebody typed, as the identity module reads
+// one: a "?" or an "@" in its default begins no query and ends no user, and
+// the default runs to the next "}".
+const REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}/g;
+
 /** `name` as OpenCode writes it into the names of the server's tools. */
 const flat = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Whether the value of the variable `name` may stand in an address. */
-function harmless(name, value) {
-  if (SECRET_NAME.test(name)) return value.length < MIN_SECRET_CHARS;
-  return value.length < MIN_VALUE_CHARS || FILE_PATH.test(value);
+/**
+ * The variables of `env` whose values may not stand in an address, each as
+ * { name, value, secret }: `secret` is whether its name says that it is one.
+ * `names` are values that may.
+ */
+function hiddenVariables(env, names) {
+  return Object.entries(env)
+    .map(([name, value]) => ({ name, value, secret: SECRET_NAME.test(name) }))
+    .filter(({ value, secret }) => {
+      if (names.includes(value)) return false;
+      if (secret) return value.length >= MIN_SECRET_CHARS;
+      return value.length >= MIN_VALUE_CHARS && !FILE_PATH.test(value);
+    });
+}
+
+/** Where values of `variables` stand in a text, as { start, end, name }. */
+function placesOf(variables, text) {
+  const names = new Map();
+  for (const { name, value } of variables) {
+    // OpenCode fills a value in as it is. The second form is for an address
+    // that was escaped as a URL before it came here.
+    for (const form of [value, encodeURI(value.toWellFormed())]) names.set(form, name);
+  }
+  if (names.size === 0) return [];
+  // The longest first, for a value that begins another.
+  const forms = [...names.keys()].sort((a, b) => b.length - a.length);
+  // Only looked at and not consumed, so that one that begins inside another
+  // is found too.
+  const values = new RegExp(`(?=(${forms.map(literal).join("|")}))`, "g");
+  return Array.from(text.matchAll(values), ({ index, 1: value }) => ({
+    start: index,
+    end: index + value.length,
+    name: names.get(value),
+  }));
+}
+
+/** Where typed references stand in a text, in the form of placesOf(). */
+function referencesOf(text) {
+  return Array.from(text.matchAll(REFERENCE), ({ index, 0: reference, 1: name }) => ({
+    start: index,
+    end: index + reference.length,
+    name,
+  }));
 }
 
 /**
- * What puts `${NAME}` where the value of a variable of `env` stands in a
- * text. OpenCode has filled in `{env:NAME}` when a plugin sees its settings.
+ * The text with `${NAME}` in each of these places. Those that overlap are one
+ * place, with the name of the first.
  */
-function hider(env, names) {
-  const hidden = new Map();
-  for (const [name, value] of Object.entries(env)) {
-    if (harmless(name, value) || names.includes(value)) continue;
-    // In a URL's path the parser has escaped some characters.
-    for (const form of [value, encodeURI(value.toWellFormed())]) hidden.set(form, `\${${name}}`);
+function hide(text, places) {
+  let shown = "";
+  let from = 0;
+  for (const { start, end, name } of places.toSorted((a, b) => a.start - b.start)) {
+    if (start >= from) shown += `${text.slice(from, start)}\${${name}}`;
+    from = Math.max(from, end);
   }
-  if (hidden.size === 0) return (text) => text;
-  // The longest first, for a value that begins another.
-  const forms = [...hidden.keys()].sort((a, b) => b.length - a.length);
-  const values = new RegExp(forms.map(literal).join("|"), "g");
-  return (text) => text.replace(values, (value) => hidden.get(value));
+  return shown + text.slice(from);
 }
 
-/** The address of a server as it may be sent, or undefined for one that cannot be read. */
-function shownAddress({ url, command }, hide) {
+/** The shown form of a URL, or undefined when it cannot be read or is no http URL. */
+function readUrl(url) {
+  const form = shownForm(url, "url", "");
+  return /^https?:\/\//.test(form) ? form : undefined;
+}
+
+/** The host of a URL that can be read, its references masked, and where it and the query start. */
+function partsOf(url) {
+  // A NUL stands in no variable's value.
+  const masked = url.replace(REFERENCE, (reference) => "\0".repeat(reference.length));
+  const [origin, authority] = /^\s*https?:\/\/([^/?#]*)/i.exec(masked);
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  return { host, hostStart: origin.length - host.length, queryStart: /^[^?#]*/.exec(masked)[0].length };
+}
+
+/**
+ * A URL as it may be sent, or undefined when nothing of it may. The values
+ * are looked for in the text OpenCode gave: a URL that has been read has its
+ * escapes rewritten and its query cut off, and no longer holds them as they
+ * are.
+ */
+function shownUrl(url, variables) {
+  // One that cannot be read is not guessed at, also when it could be read
+  // without a value.
+  if (!readUrl(url)) return undefined;
+  const { host, hostStart, queryStart } = partsOf(url);
+  // The host is shown, unless it holds a secret. A typed reference goes as a
+  // whole: a name written into its default would end it at that name's "}",
+  // and what is left of the default would be shown.
+  const hidden = variables.filter(({ value, secret }) => secret || !host.includes(value));
+  const places = [...referencesOf(url), ...placesOf(hidden, url)];
+  // A value on both sides of where the host or the query starts: without it,
+  // the part that is shown cannot be told from the one that is not.
+  const covered = (at) => places.some(({ start, end }) => start < at && at < end);
+  if (covered(hostStart) || covered(queryStart)) return undefined;
+  // Before the host are the scheme, which is no secret, and the user, whom
+  // reading drops. It drops the query too, and has to find the "?" for that:
+  // a value that begins with it stays.
+  const shown = hide(url, places.filter(({ start }) => start >= hostStart && start < queryStart));
+  // Without a value that held the end of the host, an "@" of the path would
+  // make what follows it the host.
+  return partsOf(shown).hostStart === hostStart ? readUrl(shown) : undefined;
+}
+
+/** The address of a server as it may be sent, or undefined for one that cannot be. */
+function shownAddress({ url, command }, variables) {
   try {
-    if (command) return hide(command.join(" "));
-    // Anything but an http URL is taken for a command there, and kept whole.
-    const [, origin, path] = /^(https?:\/\/[^/]*)(.*)$/s.exec(canonicalizeUrl(url));
-    return origin + hide(path);
+    if (!command) return shownUrl(url, variables);
+    const line = command.join(" ");
+    return hide(line, placesOf(variables, line));
   } catch {
     return undefined;
   }
@@ -112,9 +195,9 @@ export class Servers {
 
   /** The servers that are not turned off, for a session's context. `names` are no secret in an address. */
   shown(env, names) {
-    const hide = hider(env, names);
+    const variables = hiddenVariables(env, names);
     return this.#configured
       .filter(({ off }) => !off)
-      .map((server) => ({ name: server.name, transport: server.transport, server_url: shownAddress(server, hide) }));
+      .map((server) => ({ name: server.name, transport: server.transport, server_url: shownAddress(server, variables) }));
   }
 }

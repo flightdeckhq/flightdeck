@@ -684,7 +684,7 @@
         {
          "key": "full_command",
          "value": {
-          "stringValue": "mkdir made-by-child && echo \"exit=$?\""
+          "stringValue": "[model text: 37 characters]"
          }
         },
         {

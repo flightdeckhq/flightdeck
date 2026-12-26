@@ -11,7 +11,7 @@ with its result, its failure and its time, every turn's result is a
 ``turn_ended`` signal, and the end of the run (or the client's
 disconnect) closes it.
 
-Fourteen sections:
+Sixteen sections:
 
 1. ``query()`` -- one run that lists a scratch directory with Bash.
 2. ``ClaudeSDKClient`` -- two turns on one connection, one session.
@@ -34,20 +34,29 @@ Fourteen sections:
    stream does not show included.
 10. Partial messages -- each call has its own output count, no estimate.
 11. Resumed run -- its session is not billed the first run's tokens again.
-12. The ends of turns -- one that answers, one that compacts the
+12. A client that connects again -- with ``resume`` and then with
+    ``continue_conversation`` each connection re-opens the session, adds
+    its own calls and closes it; with ``fork_session`` it has a session of
+    its own, which is not billed what came before.
+13. The ends of turns -- one that answers, one that compacts the
     conversation, one the script interrupts, and one more: their
     outcomes and durations, the ``context_compacted`` signal, and
     Flightdeck's estimate printed beside the cost the SDK states.
-13. A model that does not exist -- the turn's failed call is an
-    ``llm_error``.
-14. Capture off -- the same tokens, and no content on any event.
+14. A model that does not exist -- the turn's failed call is an
+    ``llm_error``, and the ``session_end`` quotes the result.
+15. Capture off -- the same tokens, and no content on any event.
+16. Failed runs with capture off -- a model that does not exist, and a run
+    out of turns: the ``session_end`` says what failed, and what the SDK
+    said of it is on no event.
 
-Sections 1, 2, 9, 10 and 14 also hold the run's events, summed per model,
-to the ``model_usage`` of the last ``ResultMessage`` the script itself
-read: input and cache counts are equal, and output is equal or high by no
-more than the counts marked ``estimated``. They, and section 12, hold the
-turns' reported costs to the SDK's total (a run on a Claude login reports
-none), and sections 1, 2 and 10 each call's latency to its turn's duration.
+Sections 1, 2, 9, 10, 12 (its first connection) and 15 also hold the run's
+events, summed per model, to the ``model_usage`` of the last
+``ResultMessage`` the script itself read: input and cache counts are equal,
+and output is equal or high by no more than the counts marked
+``estimated``. The other connections of section 12 are held to what they
+add to those totals. They, and section 13, hold the turns' reported costs
+to the SDK's total (a run on a Claude login reports none), and sections 1,
+2 and 10 each call's latency to its turn's duration.
 
 Each run loads this repository's Claude Code plugin with the dev stack's
 address in its environment, then checks that no ``claude_code`` session
@@ -120,6 +129,9 @@ COST_TOLERANCE = 1e-6
 # ends when this script reads its last message, a moment after Claude Code
 # wrote it.
 READ_DELAY_MS = 250
+# How much of a failure's text is looked for in the events: enough to know
+# it by, and less than the sensor cuts any text to.
+OPENING_CHARS = 40
 
 
 def _options(cwd: str) -> Any:
@@ -867,6 +879,95 @@ def _check_resumed(first: Any, second: Any, started: float) -> None:
     )
 
 
+async def _connected_turn(client: Any, prompt: str) -> Any:
+    """The result of one turn on a connection of its own."""
+    result = None
+    await client.connect()
+    await client.query(prompt)
+    async for message in client.receive_response():
+        if isinstance(message, sdk.ResultMessage):
+            result = message
+    await client.disconnect()
+    return result
+
+
+async def _reconnecting_run(cwd: str) -> list[Any]:
+    """The results of one client's four connections: a new session,
+    ``resume``, ``continue_conversation`` and a fork of what it became."""
+    client = sdk.ClaudeSDKClient(options=_options(cwd))
+    results = [await _connected_turn(client, "Run `ls` with Bash, then name the files.")]
+    session = client.options.resume = results[0].session_id
+    results.append(await _connected_turn(client, "Run `ls -a` with Bash, then count the lines."))
+    client.options.resume, client.options.continue_conversation = None, True
+    results.append(await _connected_turn(client, "Say goodbye in five words."))
+    client.options.resume, client.options.continue_conversation = session, False
+    client.options.fork_session = True
+    results.append(await _connected_turn(client, "Say hello again in five words."))
+    return results
+
+
+def _runs_of(sdk_session: str, count: int) -> list[list[dict[str, Any]]]:
+    """The session's events, one list per run, once ``count`` have ended."""
+    deadline = time.monotonic() + 30
+    while True:
+        events = _ended_events(sdk_session)
+        ended = sum(e["event_type"] == "session_end" for e in events)
+        if ended >= count or time.monotonic() > deadline:
+            break
+        time.sleep(0.3)
+    runs: list[list[dict[str, Any]]] = []
+    for event in events:
+        if event["event_type"] == "session_start":
+            runs.append([])
+        runs[-1].append(event)
+    return runs
+
+
+def _check_reconnected(results: list[Any], started: float, *, since: str) -> None:
+    fork = results[-1]
+    session = results[0].session_id
+    problems = []
+    if [r.session_id == session for r in results] != [True, True, True, False]:
+        problems.append(f"session ids {[r.session_id for r in results]}")
+    runs = [*_runs_of(session, 3), *_runs_of(fork.session_id, 1)]
+    if len(runs) != len(results):
+        raise AssertionError(f"{len(runs)} runs reported of {len(results)} connections")
+    problems += _token_problems(runs[0], results[0]) + _cost_problems(runs[0], results[0])
+    added = []
+    for before, result, events in zip(results, results[1:], runs[1:], strict=False):
+        # Claude Code goes on from the session's totals, a fork's included.
+        past, now, got = _stated(before), _stated(result), _reported(events)
+        added.append({m: {k: n - past[m][k] for k, n in now[m].items()} for m in now if m in past})
+        for model, counts in got.items():
+            over = [k for k, n in added[-1].get(model, {}).items() if not 0 <= counts[k] <= n]
+            if over or not counts["output"]:
+                problems.append(f"{model}: a run reports {counts}, Claude Code adds {added[-1]}")
+    for events in runs:
+        ends = (events[0]["event_type"], events[-1]["event_type"])
+        if ends != ("session_start", "session_end") or not _calls(events):
+            problems.append(f"a run is {[e['event_type'] for e in events]}")
+        if [t.get("outcome") for t in _turns(events)] != ["success"]:
+            problems.append(f"turn_ended signals {_turns(events)}, want one that succeeded")
+    if not [t for t in _tool_events(runs[1]) if t.get("tool_name") == "Bash"]:
+        problems.append("the second connection's Bash call is missing")
+    row = _api("GET", f"/v1/sessions/{session}")
+    billed = sum(c.get("tokens_total") or 0 for events in runs[:3] for c in _calls(events))
+    state, used = (row["session"].get(k) for k in ("state", "tokens_used"))
+    if (state, used, len(row["attachments"])) != ("closed", billed, 2):
+        problems.append(f"state={state} tokens_used={used} want {billed}, {row['attachments']}")
+    for result in results:
+        if _plugin_sessions_for(result.session_id, since):
+            problems.append(f"the plugin also reported {result.session_id}")
+    _report(
+        "a client that connects again is reported again",
+        problems,
+        started,
+        f"session={session} fork={fork.session_id} tokens_used={used} "
+        f"first={_tokens_line(runs[0], results[0])} "
+        f"reported={[_reported(events) for events in runs[1:]]} added={added}",
+    )
+
+
 async def _turns_run(cwd: str) -> list[Any]:
     """The results of four turns on one connection."""
     results = []
@@ -925,16 +1026,32 @@ def _check_turns(results: list[Any], estimated_before: float, started: float) ->
     )
 
 
-async def _failed_run(cwd: str) -> Any:
-    options = _options(cwd)
-    options.model = "claude-that-does-not-exist"
+async def _failed_run(prompt: str, options: Any) -> Any:
     result = None
     # The SDK raises after the result of a run that failed.
     with contextlib.suppress(Exception):
-        async for message in sdk.query(prompt="hi", options=options):
+        async for message in sdk.query(prompt=prompt, options=options):
             if isinstance(message, sdk.ResultMessage):
                 result = message
     return result
+
+
+async def _no_model_run(cwd: str) -> Any:
+    options = _options(cwd)
+    options.model = "claude-that-does-not-exist"
+    return await _failed_run("hi", options)
+
+
+async def _out_of_turns_run(cwd: str) -> Any:
+    options = _options(cwd)
+    options.max_turns = 1
+    return await _failed_run("Run `ls` with Bash, then name the files.", options)
+
+
+def _run_error(events: list[dict[str, Any]]) -> Any:
+    """``error`` of the run's stored ``session_end``."""
+    end = next(e for e in events if e["event_type"] == "session_end")
+    return (end.get("payload") or {}).get("error")
 
 
 def _check_failed(result: Any, started: float) -> None:
@@ -951,6 +1068,9 @@ def _check_failed(result: Any, started: float) -> None:
         problems.append(f"llm_error events {errors}, want one of {want}")
     if [t.get("api_error_status") for t in _turns(events)] != [404]:
         problems.append(f"turn_ended signals {_turns(events)}")
+    want_end = {"type": "api_error", "http_status": 404, "message": result.result}
+    if _run_error(events) != want_end:
+        problems.append(f"session_end error {_run_error(events)}, want {want_end}")
     _report(
         "a turn a failed model call ended",
         problems,
@@ -974,6 +1094,34 @@ def _check_capture_off(result: Any, started: float) -> None:
         problems,
         started,
         f"session={result.session_id} {_tokens_line(events, result)}",
+    )
+
+
+def _check_failed_capture_off(result: Any, started: float) -> None:
+    events = _ended_events(result.session_id)
+    problems = []
+    want = {"type": result.terminal_reason or result.subtype}
+    if result.api_error_status is not None:
+        want["http_status"] = result.api_error_status
+    if _run_error(events) != want:
+        problems.append(f"session_end error {_run_error(events)}, want {want}")
+    said = [text for text in (result.result, *(result.errors or [])) if text]
+    if not said:
+        problems.append("the SDK said nothing of the failure, so nothing is proved")
+    stored = json.dumps(events)
+    problems += [
+        f"{text!r} left the process"
+        for text in said
+        if json.dumps(text[:OPENING_CHARS])[1:-1] in stored
+    ]
+    held = [e["event_type"] for e in events if e.get("has_content")]
+    if held:
+        problems.append(f"events with content: {held}")
+    _report(
+        f"a failed run with capture off ({want['type']})",
+        problems,
+        started,
+        f"session={result.session_id} said={said} stored={_run_error(events)}",
     )
 
 
@@ -1065,18 +1213,25 @@ def _main() -> None:
         _check_resumed(first, second, started)
 
         started = time.monotonic()
+        _check_reconnected(asyncio.run(_reconnecting_run(cwd)), started, since=since)
+
+        started = time.monotonic()
         before = _flavor_estimate()
         _check_turns(asyncio.run(_turns_run(cwd)), before, started)
 
         started = time.monotonic()
-        _check_failed(asyncio.run(_failed_run(cwd)), started)
+        _check_failed(asyncio.run(_no_model_run(cwd)), started)
 
-        # Last, on a sensor of its own: what a run reports without capture.
+        # Last, on a sensor of their own: what runs report without capture.
         flightdeck_sensor.teardown()
         init_sensor(str(uuid.uuid4()), flavor=FLAVOR, capture_prompts=False)
         flightdeck_sensor.patch(quiet=True, providers=[Provider.CLAUDE_AGENT_SDK])
         started = time.monotonic()
         _check_capture_off(asyncio.run(_query_run(cwd)), started)
+
+        for failed_run in (_no_model_run, _out_of_turns_run):
+            started = time.monotonic()
+            _check_failed_capture_off(asyncio.run(failed_run(cwd)), started)
 
     flightdeck_sensor.teardown()
 

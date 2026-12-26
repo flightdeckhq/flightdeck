@@ -270,7 +270,7 @@
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"description\":\"Run echo first-run\",\"prompt\":\"Run `echo first-run` with the Bash tool and report the output. Do nothing else.\",\"subagent_type\":\"general-purpose\"}"
+          "stringValue": "{\"description\":\"[model text: 18 characters]\",\"prompt\":\"[model text: 79 characters]\",\"subagent_type\":\"general-purpose\"}"
          }
         },
         {

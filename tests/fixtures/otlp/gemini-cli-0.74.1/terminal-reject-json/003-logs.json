@@ -364,7 +364,7 @@
         {
          "key": "reasoning",
          "value": {
-          "stringValue": "Routing bypassed by forced model directive. Using: gemini-3.5-flash-lite"
+          "stringValue": "[Gemini CLI text: 72 characters]"
          }
         },
         {
@@ -467,7 +467,7 @@
         {
          "key": "hook_input",
          "value": {
-          "stringValue": "{\n  \"session_id\": \"7d7432f2-af93-4029-b454-89ce4adece56\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-31-7d7432f2.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeModel\",\n  \"timestamp\": \"2026-12-25T13:31:36.961Z\",\n  \"llm_request\": {\n    \"model\": \"gemini-3.5-flash-lite\",\n    \"messages\": [\n      {\n        \"role\": \"user\",\n        \"content\": \"<session_context>\\nThis is the Gemini CLI. We are setting up the context for our chat.\\nToday's date is Friday, December 25, 2026 (formatted according to the user's locale).\\nMy operating system is: linux\\nThe project's temporary directory is: /home/user/.gemini/tmp/work\\n- **Workspace Directories:**\\n  - /home/user/project\\n- **Directory Structure:**\\n\\nShowing up to 200 items (files + folders). Folders or files indicated with ... contain more items not shown, were ignored, or the display limit (200 items) was reached.\\n\\n/home/user/project/\\n\u251c\u2500\u2500\u2500note.txt\\n\u2514\u2500\u2500\u2500.git/...\\n\\n\\n</session_context>first promptsecond prompt\"\n      }\n    ],\n    \"config\": {\n      \"temperature\": 1,\n      \"topP\": 0.95,\n      \"topK\": 64\n    }\n  }\n}"
+          "stringValue": "{\"session_id\":\"7d7432f2-af93-4029-b454-89ce4adece56\",\"transcript_path\":\"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-31-7d7432f2.jsonl\",\"cwd\":\"/home/user/project\",\"hook_event_name\":\"BeforeModel\",\"timestamp\":\"2026-12-25T13:31:36.961Z\",\"llm_request\":{\"model\":\"gemini-3.5-flash-lite\",\"messages\":[{\"role\":\"user\",\"content\":\"[Gemini CLI text: 609 characters]\"}],\"config\":{\"temperature\":1,\"topP\":0.95,\"topK\":64}}}"
          }
         },
         {
@@ -550,7 +550,7 @@
         {
          "key": "request_text",
          "value": {
-          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"<session_context>\\nThis is the Gemini CLI. We are setting up the context for our chat.\\nToday's date is Friday, December 25, 2026 (formatted according to the user's locale).\\nMy operating system is: linux\\nThe project's temporary directory is: /home/user/.gemini/tmp/work\\n- **Workspace Directories:**\\n  - /home/user/project\\n- **Directory Structure:**\\n\\nShowing up to 200 items (files + folders). Folders or files indicated with ... contain more items not shown, were ignored, or the display limit (200 items) was reached.\\n\\n/home/user/project/\\n\u251c\u2500\u2500\u2500note.txt\\n\u2514\u2500\u2500\u2500.git/...\\n\\n\\n</session_context>\"},{\"text\":\"first prompt\"},{\"text\":\"second prompt\"}]}]"
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"[Gemini CLI text: 584 characters]\"},{\"text\":\"first prompt\"},{\"text\":\"second prompt\"}]}]"
          }
         },
         {
@@ -657,7 +657,7 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "[{\"type\":\"text\",\"content\":\"You are Gemini CLI, an interactive CLI agent specializing in software engineering tasks. You are currently operating in **Default** mode. Your primary goal is to help users [cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
@@ -945,7 +945,7 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "[{\"type\":\"text\",\"content\":\"You are Gemini CLI, an interactive CLI agent specializing in software engineering tasks. You are currently operating in **Default** mode. Your primary goal is to help users [cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {

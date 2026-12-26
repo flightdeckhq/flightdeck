@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +63,8 @@ except ImportError:
     _EXPORTS = {}
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "otlp"
+# Long enough to start pytest on a loaded machine.
+TIMEOUT_SECS = 90.0
 
 # Per OTLP route: the JSON names of the resource, scope and record lists.
 # The protobuf messages nest the same way, each list in field 1 (resource
@@ -116,6 +121,35 @@ def test_every_fixture_says_where_it_came_from() -> None:
     assert [p for scenario in scenarios() for p in manifest_problems(scenario)] == []
 
 
+@pytest.mark.parametrize("module", ["test_recorded_content", "test_opencode_recorder"])
+def test_a_module_that_needs_opentelemetry_proto_fails_without_it(
+    tmp_path: Path, module: str
+) -> None:
+    """A skip would leave a green run that checked no recording."""
+    # Found before the installed package, and without the part that is needed.
+    (tmp_path / "opentelemetry").mkdir()
+    (tmp_path / "opentelemetry" / "__init__.py").touch()
+    ran = subprocess.run(
+        [
+            *(sys.executable, "-m", "pytest", f"tests/integration/{module}.py"),
+            *("--noconftest", "-p", "no:cacheprovider"),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env={
+            **os.environ,
+            "PYTHONPATH": str(tmp_path),
+            "PYTEST_ADDOPTS": "",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        },
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_SECS,
+        check=False,
+    )
+    assert ran.returncode == pytest.ExitCode.INTERRUPTED, ran.stdout + ran.stderr
+    assert "uv pip install opentelemetry-proto" in ran.stdout
+
+
 def test_the_agents_a_fixture_can_be_of_are_the_registry_s() -> None:
     registry = Path(__file__).resolve().parents[2] / "contracts" / "client_types.json"
     types = json.loads(registry.read_text())["client_types"]
@@ -124,10 +158,12 @@ def test_the_agents_a_fixture_can_be_of_are_the_registry_s() -> None:
     } == AGENTS
 
 
-def _agent_scenario(root: Path, **changes: Any) -> Path:
+def _agent_scenario(
+    root: Path, folder: str = "copilot-1.0.129", **changes: Any
+) -> Path:
     """A scenario of a coding agent with a complete manifest, changed; a
     change to None takes the key out."""
-    scenario = root / "copilot-1.0.129" / "ok"
+    scenario = root / folder / "ok"
     scenario.mkdir(parents=True)
     manifest: dict[str, Any] = {
         "scenario": "ok",
@@ -158,6 +194,15 @@ def _agent_scenario(root: Path, **changes: Any) -> Path:
         ({"source": WRITTEN}, "written_from"),
         ({"source": WRITTEN, "written_from": "x", "commands": None}, "its system"),
         ({"source": WRITTEN, "written_from": "x", "system": None}, "its commands"),
+        (
+            {
+                "source": WRITTEN,
+                "written_from": "x",
+                "system": None,
+                "commands": None,
+            },
+            "only a scenario under cursor-docs-<date>/ can be",
+        ),
         ({"source": "edited recording", "edits": ["x"]}, "edited_from"),
         ({"source": "edited recording", "edited_from": ["ok"]}, "edits"),
     ],
@@ -177,9 +222,16 @@ def test_a_complete_manifest_of_each_source_passes(tmp_path: Path) -> None:
         "edited_from": ["ok"],
         "edits": ["one record's status"],
     }
+    by_hand = {
+        "folder": "cursor-docs-2026-12-26",
+        "agent": "cursor",
+        "version": "docs-2026-12-26",
+        "system": None,
+        "commands": None,
+    }
     for i, source in enumerate(SOURCES):
-        ran = {"system": None, "commands": None} if source == WRITTEN else {}
-        scenario = _agent_scenario(tmp_path / str(i), source=source, **stated, **ran)
+        of = by_hand if source == WRITTEN else {}
+        scenario = _agent_scenario(tmp_path / str(i), source=source, **stated, **of)
         assert manifest_problems(scenario) == []
 
 

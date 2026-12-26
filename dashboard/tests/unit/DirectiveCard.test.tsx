@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { DirectiveCard } from "@/components/directives/DirectiveCard";
+import { SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
 import type { CustomDirective } from "@/lib/types";
 
 // Mock the API module so tests assert on the outgoing trigger payload
@@ -121,18 +122,7 @@ describe("DirectiveCard", () => {
     expect(call.flavor).toBeUndefined();
   });
 
-  it("Run button triggers the directive with flavor when no sessionId", async () => {
-    render(<DirectiveCard directive={rotateModel} flavor="research-agent" />);
-    fireEvent.click(screen.getByTestId("directive-run-rotate-model"));
-    await waitFor(() => {
-      expect(mockTrigger).toHaveBeenCalledTimes(1);
-    });
-    const call = mockTrigger.mock.calls[0][0];
-    expect(call.session_id).toBeUndefined();
-    expect(call.flavor).toBe("research-agent");
-  });
-
-  it("Run button label switches based on sessionId vs flavor", () => {
+  it("Run button label switches based on sessionId vs agentId", () => {
     const { rerender } = render(
       <DirectiveCard directive={rotateModel} sessionId="sess-1" />,
     );
@@ -141,11 +131,11 @@ describe("DirectiveCard", () => {
     ).toContain("this run");
 
     rerender(
-      <DirectiveCard directive={rotateModel} flavor="research-agent" />,
+      <DirectiveCard directive={rotateModel} agentId="agent-1" />,
     );
     expect(
       screen.getByTestId("directive-run-rotate-model").textContent,
-    ).toContain("all active");
+    ).toContain("this agent's runs");
   });
 
   it("shows inline error when the trigger API fails", async () => {
@@ -179,8 +169,8 @@ describe("DirectiveCard", () => {
     );
   });
 
-  it("a session target wins over an agent and its confirmation names no count", async () => {
-    render(<DirectiveCard directive={rotateModel} sessionId="sess-1" agentId="agent-1" />);
+  it("a session target's confirmation names no count", async () => {
+    render(<DirectiveCard directive={rotateModel} sessionId="sess-1" />);
     fireEvent.click(screen.getByTestId("directive-run-rotate-model"));
     expect(await screen.findByTestId("directive-sent-rotate-model")).toHaveTextContent(
       /^Directive sent$/,
@@ -189,6 +179,27 @@ describe("DirectiveCard", () => {
     expect(call.session_id).toBe("sess-1");
     expect(call.agent_id).toBeUndefined();
     expect(call.flavor).toBeUndefined();
+  });
+
+  it("takes its confirmation away after a moment, and leaves no timer when it goes first", async () => {
+    vi.useFakeTimers();
+    try {
+      const { unmount } = render(<DirectiveCard directive={rotateModel} sessionId="sess-1" />);
+      const send = async () => {
+        fireEvent.click(screen.getByTestId("directive-run-rotate-model"));
+        await act(async () => {});
+      };
+      await send();
+      expect(screen.getByRole("status")).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(SUCCESS_MESSAGE_DISPLAY_MS));
+      expect(screen.queryByRole("status")).toBeNull();
+      await send();
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the API's reason when no run of the agent can take it", async () => {

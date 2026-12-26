@@ -11,7 +11,7 @@ license = "Apache-2.0"
 authors = [
     { name = "Omri Arnon", email = "omri.arnon@gmail.com" },
 ]
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11,<3.16"
 dependencies = [
     "pydantic>=2.10,<3",
 ]
@@ -24,6 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Typing :: Typed",
 ]
 
@@ -132,7 +133,15 @@ dev = [
     # openai 3, and without a higher floor here the lock would hold this
     # lane on that old release too. The published litellm extra keeps
     # the 1.83.0 floor (compromised 1.82.7 / 1.82.8 builds).
-    "litellm>=1.100",
+    #
+    # Two entries, split where crewai stops being installed (below), so
+    # that uv resolves the versions with it and the versions without it
+    # apart: crewai holds pydantic below 2.13, and on Python 3.15 litellm
+    # needs 2.14. 1.109 is the first litellm that supports 3.15; uv reads
+    # no upper Python bound of a dependency, so without the split it
+    # locks an older one there.
+    "litellm>=1.100; python_version < '3.14'",
+    "litellm>=1.109; python_version >= '3.14'",
     # Used by tests/integration/test_framework_patching.py to verify
     # that flightdeck_sensor.patch() transparently intercepts LLM calls
     # made through agent frameworks without any explicit wrap() call.
@@ -190,8 +199,8 @@ dev = [
     # ARCHITECTURE.md "Framework limitations". See
     # test_crewai_native_openai_patched_intercepts_call. crewai declares
     # requires-python <3.14, so it is installed only below 3.14; on 3.14
-    # the crewai tests skip (pytest.importorskip) and the rest of the
-    # framework lane still runs.
+    # and 3.15 the crewai tests skip (pytest.importorskip) and the rest
+    # of the framework lane still runs.
     "crewai>=1.14; python_version < '3.14'",
     # MCP unit tests construct a ClientSession against in-memory
     # anyio streams, apply the patch, and assert event-emission shape.
@@ -317,8 +326,8 @@ no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 
-# crewai is not installed on Python 3.14 (it declares <3.14), so the
-# 3.14 CI job type-checks without it. Where it is installed, it is
+# crewai is not installed on Python 3.14 and 3.15 (it declares <3.14), so
+# those CI jobs type-check without it. Where it is installed, it is
 # checked as usual; this only tolerates its absence.
 [[tool.mypy.overrides]]
 module = ["crewai", "crewai.*"]

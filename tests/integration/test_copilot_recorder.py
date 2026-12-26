@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 from collections import Counter
@@ -23,10 +22,6 @@ import pytest
 
 pytest.importorskip("opentelemetry.proto")
 
-from google.protobuf.json_format import MessageToDict  # noqa: E402
-from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # noqa: E402
-    ExportTraceServiceRequest,
-)
 
 ROOT = Path(__file__).resolve().parents[2]
 FOLDER = ROOT / "tests" / "agents"
@@ -542,91 +537,7 @@ def test_a_log_of_a_provider_s_model_has_none_of_its_words(tmp_path: Path) -> No
 
 
 # -- the exports ---------------------------------------------------------------
-
-# Every text of more than one word in the spans and the hooks' payloads, so
-# that a new recording cannot bring one in unseen. Ours: the prompts and the
-# answers of the scenarios, note.txt, and the refusal.
-OURS = {
-    "Read note.txt with the bash tool, then reply with its second line only.",
-    "alpha line\nbravo line\ncharlie line",
-    "bravo line",
-    "cat note.txt",
-    "refuse me",
-    "main prompt",
-    "main done",
-    "outer task",
-    "outer done",
-    "Run outer",
-    "inner task",
-    "Run inner",
-    "first prompt",
-    "second prompt",
-    "third prompt",
-    "answer one",
-    "answer two",
-    "answer three",
-    "## Summary\n- two prompts",
-    "stub error text",
-    DROPPED,
-}
-# What Copilot writes around them or says of a failure: a reader of an
-# export has to know these.
-_REFUSED = "Denied by preToolUse hook: Flightdeck: refused for the recording"
-_KEY_REFUSED = (
-    "Authentication failed with provider at http://127.0.0.1:8080/v1 (HTTP 401).\n"
-    "  Check your COPILOT_PROVIDER_API_KEY, COPILOT_PROVIDER_API_KEY_COMMAND, "
-    "or COPILOT_PROVIDER_BEARER_TOKEN."
-)
-COPILOT_S = {
-    "Model call failed",
-    _REFUSED,
-    _KEY_REFUSED,
-    f"Session error: {_KEY_REFUSED}",
-}
-_AROUND = re.compile(
-    r"<current_datetime>[0-9T:.+-]+</current_datetime>\n\n"
-    r"|<shellId: 0 completed with exit code 0>"
-)
-_SPAN_NAME = re.compile(r"(chat|execute_tool|invoke_agent)( [\w./-]+){1,2}")
-_STACK = re.compile(r"Error: \{.*\}(\n +\d+: <unknown>)+")
-
-
-def _texts(node: Any) -> Iterator[str]:
-    """Every string of a tree, and of the JSON inside its strings."""
-    if isinstance(node, dict):
-        for value in node.values():
-            yield from _texts(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _texts(value)
-    elif isinstance(node, str):
-        if node[:1] in ("[", "{") and node != DROPPED:
-            yield from _texts(json.loads(node))
-        else:
-            yield node
-
-
-@pytest.mark.parametrize("folder", EXPORTED, ids=lambda p: p.name)
-def test_a_recording_holds_no_text_that_is_not_listed(folder: Path) -> None:
-    unknown = set()
-    for path in [*folder.glob("*/hooks/*.json"), *folder.glob("*/*-traces.*")]:
-        if path.suffix == ".pb":
-            doc: Any = MessageToDict(
-                ExportTraceServiceRequest.FromString(path.read_bytes())
-            )
-        else:
-            doc = json.loads(path.read_text())
-        for text in _texts(doc):
-            bare = _AROUND.sub("", text).strip()
-            if (
-                re.search(r"\s", bare)
-                and bare not in OURS | COPILOT_S
-                and not _SPAN_NAME.fullmatch(bare)
-                and not _STACK.fullmatch(bare)
-            ):
-                unknown.add((str(path.relative_to(folder)), len(text)))
-    # The text itself is not to be in a log of CI.
-    assert not unknown
+# What their texts may say is asked in test_recorded_content.py.
 
 
 @pytest.mark.parametrize("folder", EXPORTED, ids=lambda p: p.name)

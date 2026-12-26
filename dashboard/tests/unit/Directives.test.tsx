@@ -99,6 +99,53 @@ async function openFlushCacheTrigger() {
   fireEvent.click(await screen.findByText("Trigger"));
 }
 
+const RUN_ID = "9FCA7356-4320-4c0c-a8c6-99e6373762a4";
+
+/** Choose the target "Specific run" by keyboard. */
+async function chooseSpecificRun() {
+  // jsdom has no scrollIntoView, which the open list calls.
+  Element.prototype.scrollIntoView ??= () => {};
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Target" }), { key: "Enter" });
+  fireEvent.keyDown(await screen.findByRole("option", { name: "Specific run" }), { key: "Enter" });
+  return screen.findByRole("textbox", { name: "Run ID" });
+}
+
+describe("Directives page, one run as the target", () => {
+  const send = () => screen.getByRole("button", { name: "Send Directive" });
+
+  it.each([
+    ["empty", "", "Enter the run's ID to send to one run."],
+    ["only spaces", "   ", "Enter the run's ID to send to one run."],
+    ["a short id", "9fca7356", "This is not a run ID. Enter the whole ID (36 characters), not its short form."],
+  ])("cannot be sent, and says why, while the Run ID is %s", async (_name, typed, reason) => {
+    await openFlushCacheTrigger();
+    fireEvent.change(await chooseSpecificRun(), { target: { value: typed } });
+    expect(send()).toBeDisabled();
+    expect(send()).toHaveAccessibleDescription(reason);
+    expect(screen.getByTestId("directive-target-problem")).toHaveTextContent(reason);
+    fireEvent.click(send());
+    expect(mockTriggerCustomDirective).not.toHaveBeenCalled();
+  });
+
+  it("marks the field invalid for a wrong id, not for one still to be typed", async () => {
+    await openFlushCacheTrigger();
+    const field = await chooseSpecificRun();
+    expect(field).toHaveAttribute("aria-invalid", "false");
+    fireEvent.change(field, { target: { value: "9fca7356" } });
+    expect(field).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("goes to that run alone once its whole id is there", async () => {
+    await openFlushCacheTrigger();
+    fireEvent.change(await chooseSpecificRun(), { target: { value: ` ${RUN_ID} ` } });
+    expect(screen.queryByTestId("directive-target-problem")).toBeNull();
+    fireEvent.click(send());
+    expect(await screen.findByRole("status")).toHaveTextContent(`Directive sent to run ${RUN_ID}.`);
+    expect(mockTriggerCustomDirective).toHaveBeenCalledTimes(1);
+    expect(mockTriggerCustomDirective.mock.calls[0]![0]).toMatchObject({ session_id: RUN_ID });
+  });
+});
+
 describe("Directives page", () => {
   it("renders directive cards from API", async () => {
     mockFetchCustomDirectives.mockResolvedValue(mockDirectives);

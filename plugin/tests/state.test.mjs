@@ -232,6 +232,18 @@ describe("the pending session_start", () => {
     assert.equal(existsSync(pendingFile(sid)), false);
   });
 
+  it("keeps the turn of the first send, and none a record was written without", () => {
+    process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
+    const [withTurn, without] = [randomUUID(), randomUUID()];
+    const first = { ...fresh(), turnId: "prompt-1" };
+    assert.deepEqual(pendingSessionStart(withTurn, first), first);
+    assert.deepEqual(pendingSessionStart(withTurn, { ...fresh(), turnId: "prompt-2" }), first);
+    // As an earlier plugin release, or a hook without a prompt, wrote it.
+    const bare = fresh();
+    pendingSessionStart(without, bare);
+    assert.deepEqual(pendingSessionStart(without, { ...fresh(), turnId: "prompt-2" }), bare);
+  });
+
   // Eight hook processes asking for the session's pending start at once.
   async function race(sid) {
     const script = `

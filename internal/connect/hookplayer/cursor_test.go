@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/internal/agentfiles"
 	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 	"github.com/flightdeckhq/flightdeck/internal/agenthook/hookcmd"
+	"github.com/flightdeckhq/flightdeck/internal/datadir"
 )
 
 const scenarios = "../../../tests/fixtures/agents/cursor-docs-2026-12-26"
@@ -29,6 +31,10 @@ const scenarios = "../../../tests/fixtures/agents/cursor-docs-2026-12-26"
 const folderEnv = "HOOKPLAYER_TEST"
 
 func TestMain(m *testing.M) {
+	if folder := os.Getenv(runnerEnv); folder != "" {
+		throughTheRunner(folder)
+		os.Exit(0)
+	}
 	folder := os.Getenv(folderEnv)
 	if folder == "" || len(os.Args) < 2 || os.Args[1] != agenthook.Subcommand {
 		os.Exit(m.Run())
@@ -54,7 +60,8 @@ func hook(folder string) int {
 		Event string `json:"hook_event_name"`
 		Turn  string `json:"generation_id"`
 	}
-	_ = json.Unmarshal(bytes.TrimPrefix(g.Input, []byte("\ufeff")), &payload)
+	text, _ := agenthook.Text(g.Input)
+	_ = json.Unmarshal(text, &payload)
 	status, out := 0, "{}"
 	names := []string{payload.Event, payload.Event + " " + payload.Turn}
 	if len(os.Args) == 3 {
@@ -219,6 +226,22 @@ func load(t *testing.T, scenario string) []Step {
 	return steps
 }
 
+// headSize is how much of what a hook got a message shows.
+const headSize = 16
+
+func head(input []byte) []byte { return input[:min(headSize, len(input))] }
+
+// explained adds to the messages of a test that failed what its transport
+// depends on.
+func explained(t *testing.T, tr Transport) {
+	t.Helper()
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(tr.About())
+		}
+	})
+}
+
 func transports(t *testing.T) []Transport {
 	t.Helper()
 	all, err := CursorTransports()
@@ -265,19 +288,21 @@ func ascii(b []byte) string {
 }
 
 // The string a connector installs gets every payload whole, in every way
-// Cursor passes one, and its answer comes back.
+// Cursor passes one, with the byte-order marks of that way before it, and its
+// answer comes back.
 func TestEveryTransportDeliversThePayload(t *testing.T) {
 	steps := load(t, "turns")
 	for _, tr := range transports(t) {
 		t.Run(tr.Name, func(t *testing.T) {
 			t.Parallel()
+			explained(t, tr)
 			r := newRig(t, tr)
 			r.installOn("sessionStart", "beforeSubmitPrompt", "afterAgentThought", "preToolUse", "postToolUse", "afterAgentResponse", "stop")
 			r.answer("beforeSubmitPrompt", 0, `{"continue":true,"user_message":"heard"}`)
 			outcomes := r.play(steps)
 			var want, arrived []string
 			clean := func(b []byte) string {
-				b = bytes.TrimRight(bytes.TrimPrefix(b, []byte("\ufeff")), "\r\n")
+				b = bytes.TrimRight(b, "\r\n")
 				if tr.LosesAccents {
 					return ascii(b)
 				}
@@ -293,7 +318,15 @@ func TestEveryTransportDeliversThePayload(t *testing.T) {
 				want = append(want, clean(steps[i].Payload))
 			}
 			for _, g := range r.received() {
-				arrived = append(arrived, clean(g.Input))
+				text, marks := g.Input, 0
+				for bytes.HasPrefix(text, []byte("\ufeff")) {
+					text = text[len("\ufeff"):]
+					marks++
+				}
+				if marks != tr.Marks {
+					t.Errorf("%d byte-order marks stand before a payload, want %d; it begins with % x", marks, tr.Marks, head(g.Input))
+				}
+				arrived = append(arrived, clean(text))
 				if g.Env["CURSOR_VERSION"] != "3.35.0" || g.Env["CURSOR_PROJECT_DIR"] != "/home/user/project" || g.Env["CURSOR_USER_EMAIL"] != "user@example.com" {
 					t.Errorf("Cursor's variables are %v", g.Env)
 				}
@@ -301,12 +334,80 @@ func TestEveryTransportDeliversThePayload(t *testing.T) {
 			slices.Sort(want)
 			slices.Sort(arrived)
 			same(t, arrived, want)
-			marked := strings.HasPrefix(string(r.received()[0].Input), "\ufeff")
-			if marked && !strings.Contains(tr.Name, "mark") {
-				t.Error("a byte-order mark stands before the payload")
+		})
+	}
+}
+
+// runnerEnv makes this test binary the hook runner of the flightdeck binary,
+// with a handler that writes what it gets into the folder named here.
+const runnerEnv = "HOOKPLAYER_TEST_RUNNER"
+
+// handled is what the handler of a hook got, and how the input began.
+type handled struct {
+	Event       string
+	Input, Head []byte
+}
+
+func throughTheRunner(folder string) {
+	input, _ := io.ReadAll(os.Stdin)
+	agent := agenthook.Agent{ID: "cursor", NoDecision: "{}", Limit: func(string) time.Duration { return time.Minute }}
+	agent.Handle = func(_ context.Context, r *agenthook.Run) []byte {
+		b, _ := json.Marshal(handled{r.Event, r.Input, head(input)})
+		_ = os.WriteFile(filepath.Join(folder, "handled"), b, 0o600)
+		return []byte(`{"continue":true,"user_message":"heard"}`)
+	}
+	agenthook.Main(os.Args[2:], agenthook.IO{Agents: []agenthook.Agent{agent}, Getenv: os.Getenv, Stdin: bytes.NewReader(input), Stdout: os.Stdout, Exit: os.Exit})
+}
+
+// marking is one way with byte-order marks before the payload, and the bytes
+// that arrive before its first character.
+type marking struct {
+	Transport
+	before []byte
+}
+
+// The runner behind the string a connector installs reads a payload with any
+// marks that the shells here can put before it, and its handler gets the
+// payload in UTF-8 without one.
+func TestTheRunnerReadsAPayloadBehindMarks(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = `{"hook_event_name":"beforeSubmitPrompt","prompt":"Say café 日本 🙂"}`
+	for _, tr := range markings(t) {
+		t.Run(tr.Name, func(t *testing.T) {
+			t.Parallel()
+			explained(t, tr.Transport)
+			folder := t.TempDir()
+			place, err := agentfiles.Of(filepath.Join(folder, datadir.AgentsDir, "cursor.json"))
+			if err == nil {
+				err = place.Save(agentfiles.File{Server: "http://127.0.0.1:9"}) // where nothing listens, and nothing is sent
 			}
-			if !marked && tr.Name == "powershell, file with a byte-order mark" {
-				t.Error("no byte-order mark stands before the payload")
+			if err != nil {
+				t.Fatal(err)
+			}
+			line, err := hookcmd.Cursor(self, place.File)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := newRig(t, tr.Transport)
+			r.Env = append(os.Environ(), runnerEnv+"="+folder)
+			r.install(hooksOf{"beforeSubmitPrompt": {{"command": line, "timeout": 60}}})
+			o := r.play([]Step{{Event: "beforeSubmitPrompt", Payload: json.RawMessage(payload)}})[0]
+			var got handled
+			b, err := os.ReadFile(filepath.Join(folder, "handled"))
+			if err == nil {
+				err = json.Unmarshal(b, &got)
+			}
+			if err != nil {
+				t.Fatalf("%v; %+v", err, o.Runs)
+			}
+			if o.Message != "heard" || got.Event != "beforeSubmitPrompt" || strings.TrimRight(string(got.Input), "\r\n") != payload {
+				t.Errorf("the handler got the event %q and %q, and the person reads %q", got.Event, got.Input, o.Message)
+			}
+			if !bytes.HasPrefix(got.Head, tr.before) || bytes.HasPrefix(got.Head[len(tr.before):], []byte("\ufeff")) {
+				t.Errorf("the input begins with % x, want % x before the payload", got.Head, tr.before)
 			}
 		})
 	}

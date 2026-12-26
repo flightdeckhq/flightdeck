@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -25,6 +26,9 @@ from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import SensorConfig
 from flightdeck_sensor.interceptor import claude_agent_sdk as sdk_mod
 from flightdeck_sensor.transport.client import ControlPlaneClient
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 SDK_SESSION = "7d6a4c1e-2b3f-4a5b-9c8d-0e1f2a3b4c5d"
 
@@ -364,6 +368,10 @@ def test_a_client_session_spans_turns_and_ends_at_disconnect(
     session, queue = _session()
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     turns = [_messages(sdk), _messages(sdk, turn=2)[1:]]
+    connected: list[Any] = []
+
+    async def fake_connect(self: Any, prompt: Any = None) -> None:
+        connected.append(self.options)
 
     async def fake_receive(self: Any) -> Any:
         for message in turns.pop(0):
@@ -380,6 +388,7 @@ def test_a_client_session_spans_turns_and_ends_at_disconnect(
     sdk_mod._originals["client.query"] = fake_send
     sdk_mod._originals["client.disconnect"] = fake_disconnect
     sdk_mod.unpatch_claude_agent_sdk()
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_messages", fake_receive)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "query", fake_send)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "disconnect", fake_disconnect)
@@ -387,7 +396,8 @@ def test_a_client_session_spans_turns_and_ends_at_disconnect(
 
     async def go() -> None:
         client = sdk.ClaudeSDKClient(options=sdk.ClaudeAgentOptions())
-        assert client.options.env["FLIGHTDECK_SDK_OBSERVED"] == "1"
+        await client.connect()
+        assert connected[0].env["FLIGHTDECK_SDK_OBSERVED"] == "1"
         await client.query("first")
         _ = [m async for m in client.receive_messages()]
         await client.query("second")
@@ -407,13 +417,13 @@ def test_unpatch_restores_the_sdk() -> None:
     sdk = _sdk_or_skip()
     internal = sdk_mod._internal_client
     original_process_query = internal.process_query
-    original_init = sdk.ClaudeSDKClient.__init__
+    original_connect = sdk.ClaudeSDKClient.connect
     sdk_mod.patch_claude_agent_sdk(quiet=True)
     sdk_mod.patch_claude_agent_sdk(quiet=True)
     assert internal.process_query is not original_process_query
     sdk_mod.unpatch_claude_agent_sdk()
     assert internal.process_query is original_process_query
-    assert sdk.ClaudeSDKClient.__init__ is original_init
+    assert sdk.ClaudeSDKClient.connect is original_connect
     assert not getattr(sdk.ClaudeSDKClient, "_flightdeck_patched", False)
 
 
@@ -430,15 +440,15 @@ def test_without_the_internal_path_the_client_is_still_reported(
 ) -> None:
     sdk = _sdk_or_skip()
     monkeypatch.setattr(sdk_mod, "_internal_client", None)
-    original_init = sdk.ClaudeSDKClient.__init__
+    original_connect = sdk.ClaudeSDKClient.connect
     with caplog.at_level("WARNING", logger="flightdeck_sensor.interceptor.claude_agent_sdk"):
         sdk_mod.patch_claude_agent_sdk(quiet=True)
     try:
         assert "query() runs are not reported" in caplog.text
-        assert sdk.ClaudeSDKClient.__init__ is not original_init
+        assert sdk.ClaudeSDKClient.connect is not original_connect
     finally:
         sdk_mod.unpatch_claude_agent_sdk()
-    assert sdk.ClaudeSDKClient.__init__ is original_init
+    assert sdk.ClaudeSDKClient.connect is original_connect
     assert "process_query" not in sdk_mod._originals
 
 
@@ -1453,10 +1463,10 @@ def test_a_long_error_is_cut_and_an_empty_one_says_so(play: Any, capture: bool) 
 @pytest.mark.parametrize(
     ("fields", "error"),
     [
-        # A refusal: the result holds the model's words.
+        # No HTTP status: the result's text is not this error's.
         (
-            {"result": "SECRET refusal", "terminal_reason": "refusal"},
-            {"type": "refusal"},
+            {"result": "SECRET text", "terminal_reason": "model_error"},
+            {"type": "model_error"},
         ),
         (
             {"result": "API Error: 529", "api_error_status": 529, "terminal_reason": "api_error"},
@@ -1468,7 +1478,7 @@ def test_a_long_error_is_cut_and_an_empty_one_says_so(play: Any, capture: bool) 
         ),
     ],
 )
-def test_a_failed_runs_error_never_holds_the_models_words(
+def test_a_failed_runs_error_quotes_errors_or_an_api_failure_under_capture(
     play: Any, capture: bool, fields: dict[str, Any], error: dict[str, Any]
 ) -> None:
     sdk, run = play
@@ -1477,6 +1487,134 @@ def test_a_failed_runs_error_never_holds_the_models_words(
     assert end["state"] == "error"
     assert end["error"] == {k: v for k, v in error.items() if capture or k != "message"}
     assert "SECRET" not in repr(queue.events)
+
+
+def _texts(value: Any, path: str = "") -> Iterator[tuple[str, str]]:
+    """Every string in an event, with where it is."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _texts(item, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texts(item, path)
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_text_of_the_sdk_is_outside_content_in_three_fields_and_only_under_capture(
+    play: Any, caplog: pytest.LogCaptureFixture, capture: bool
+) -> None:
+    """Every field of the stream and of the callbacks that can hold free
+    text has a mark of its own here, and each place it may reach is named."""
+    caplog.set_level(logging.DEBUG, logger="flightdeck_sensor")
+    sdk, run = play
+    denied = _denied_message(sdk, "t3")
+    denied.data.update(message="TEXT denial", decision_reason="TEXT denial reason")
+    delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "TEXT delta"}}
+    boundary = {"compact_metadata": {"trigger": "auto", "summary": "TEXT summary"}}
+    reply = _assistant(sdk, "m1", "TEXT reply")
+    reply.content.append(sdk.ThinkingBlock(thinking="TEXT thinking", signature="s"))
+    note = _assistant(sdk, "note", "TEXT note", model="<synthetic>")
+    note.error = "server_error"
+    queue = run(
+        _calls_hook("UserPromptSubmit", "", prompt="TEXT prompt"),
+        sdk.SystemMessage(subtype="compact_boundary", data={**boundary, "content": "TEXT more"}),
+        sdk.StreamEvent(uuid="u", session_id=SDK_SESSION, event=delta),
+        reply,
+        # A failure the callback explains, one it does not, and a refusal.
+        _ask(sdk, "t1", command="TEXT input 1"),
+        _calls_hook("PreToolUse", "t1", tool_input={"command": "TEXT hook input"}),
+        _calls_hook("PostToolUseFailure", "t1", error="TEXT callback", tool_input={"a": "TEXT b"}),
+        _answer(sdk, "t1", "TEXT output 1", is_error=True),
+        _ask(sdk, "t2", command="TEXT input 2"),
+        _answer(sdk, "t2", "TEXT output 2", is_error=True),
+        _ask(sdk, "t3", command="TEXT input 3"),
+        denied,
+        _answer(sdk, "t3", "TEXT output 3", is_error=True),
+        sdk.SystemMessage(subtype="task_notification", data={"summary": "TEXT task"}),
+        note,
+        _turn_result(
+            sdk,
+            is_error=True,
+            api_error_status=529,
+            terminal_reason="api_error",
+            result="TEXT result",
+            errors=["TEXT errors"],
+            structured_output={"answer": "TEXT structured"},
+            denials=[{"tool_name": "Bash", "tool_use_id": "t3", "tool_input": {"a": "TEXT c"}}],
+        ),
+        capture_prompts=capture,
+    )
+    inline, stored = set(), set()
+    for event in queue.events:
+        for path, text in _texts(event):
+            if "TEXT" in text and path.startswith("content."):
+                stored.add(text)
+            elif "TEXT" in text:
+                inline.add((event["event_type"], path, text))
+    if capture:
+        assert inline == {
+            ("tool_call", "error.message", "TEXT callback"),
+            ("tool_call", "error.message", "TEXT output 2"),
+            (
+                "llm_error",
+                "error.error_message",
+                "Claude Code API error: server_error: TEXT result",
+            ),
+            ("session_end", "error.message", "TEXT errors"),
+        }
+        calls = {f"TEXT {kind} {n}" for kind in ("input", "output") for n in (1, 2, 3)}
+        assert stored == {"TEXT reply", "TEXT thinking", *calls}
+        return
+    assert (inline, stored) == (set(), set())
+    errors = [e["error"] for e in queue.events if e.get("error")]
+    assert [e.get("message", e.get("error_message")) for e in errors] == [
+        "<redacted>",
+        "<redacted>",
+        "Claude Code API error: server_error",
+        None,
+    ]
+    assert errors[-1] == {"type": "api_error", "http_status": 529}
+    assert "TEXT" not in caplog.text
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_a_refusal_is_quoted_by_its_llm_error_alone_and_only_under_capture(
+    play: Any, capture: bool
+) -> None:
+    """The stream of Claude Code 2.1.341 when the model refuses: what the
+    model wrote before it stopped, then a message of Claude Code's own,
+    whose text the result repeats without an HTTP status."""
+    sdk, run = play
+    notice = _assistant(sdk, "notice", "SECRET notice", model="<synthetic>")
+    notice.error = "invalid_request"
+    notice.stop_reason = "refusal"
+    queue = run(
+        _assistant(sdk, "m1", "SECRET words"),
+        notice,
+        _turn_result(
+            sdk,
+            is_error=True,
+            terminal_reason="api_error",
+            stop_reason="refusal",
+            result="SECRET notice",
+        ),
+        capture_prompts=capture,
+    )
+    found = {
+        (event["event_type"], path, text)
+        for event in queue.events
+        for path, text in _texts(event)
+        if "SECRET" in text
+    }
+    said = "Claude Code API error: invalid_request"
+    words = ("post_call", "content.response.content.text", "SECRET words")
+    quoted = ("llm_error", "error.error_message", f"{said}: SECRET notice")
+    assert found == ({words, quoted} if capture else set())
+    (failed,) = [e for e in queue.events if e["event_type"] == "llm_error"]
+    assert failed["error"]["error_message"].startswith(said)
+    assert queue.events[-1]["error"] == {"type": "api_error"}
 
 
 def test_a_sub_agents_tools_and_a_block_after_the_result_are_each_one_event(play: Any) -> None:
@@ -1780,14 +1918,21 @@ def test_result_callbacks_come_only_with_a_line_cap_that_fits_them(
     matcher = sdk.HookMatcher(matcher="Bash", hooks=[_callers_hook])
     options = sdk.ClaudeAgentOptions(max_buffer_size=cap, hooks={"PostToolUse": [matcher]})
     if client:
-        observed = sdk.ClaudeSDKClient(options=options, transport=transport).options
+
+        async def fake_connect(self: Any, prompt: Any = None) -> None:
+            seen["options"] = self.options
+
+        sdk_mod.unpatch_claude_agent_sdk()
+        monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
+        sdk_mod.patch_claude_agent_sdk(quiet=True)
+        asyncio.run(sdk.ClaudeSDKClient(options=options, transport=transport).connect())
     else:
 
         async def go() -> None:
             _ = [m async for m in sdk.query(prompt="hi", options=options, transport=transport)]
 
         asyncio.run(go())
-        observed = seen["options"]
+    observed = seen["options"]
     assert observed.max_buffer_size == sent_cap
     assert observed.hooks["PostToolUse"][0] is matcher, "the caller's hook stays, and first"
     assert len(observed.hooks["PostToolUse"]) == (2 if registered else 1)
@@ -1858,6 +2003,9 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     turn = _messages(sdk)
 
+    async def fake_connect(self: Any, prompt: Any = None) -> None:
+        return None
+
     async def fake_receive(self: Any) -> Any:
         for message in turn:
             yield message
@@ -1872,6 +2020,7 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
         return None
 
     sdk_mod.unpatch_claude_agent_sdk()
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_messages", fake_receive)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_response", fake_response)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "disconnect", fake_disconnect)
@@ -1879,6 +2028,7 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
 
     async def go() -> int:
         client = sdk.ClaudeSDKClient()
+        await client.connect()
         read = len([m async for m in client.receive_response()])
         await client.disconnect()
         return read
@@ -2160,25 +2310,6 @@ def test_totals_that_start_again_in_one_session_are_the_runs_own(play: Any) -> N
     reset = sdk.ConversationResetMessage(new_conversation_id="n", uuid="u", session_id=SDK_SESSION)
     queue = run(*turn("m1"), reset, *turn("m2"))
     assert [(c["tokens_input"], c["tokens_output"]) for c in _unlisted(queue)] == [(5, 10)] * 2
-
-
-def test_a_client_that_connects_again_resumes_again(patched: Any) -> None:
-    """The second connection has another session id, as ``fork_session``
-    gives it; a plain resume keeps the first one's."""
-    sdk, _ = patched
-    session, queue = _session()
-    run = sdk_mod.SdkRun(session, env={}, resumed=True)
-    for session_id in (SDK_SESSION, "8e7b5d2f-3c40-4b6c-8d9e-1f2a3b4c5d6e"):
-        init = _messages(sdk)[0]
-        init.data["session_id"] = session_id
-        run.on_message(init)
-        run.on_message(_says(sdk, f"m-{session_id}"))
-        run.on_message(
-            _turn_result(sdk, session_id=session_id, model_usage={MAIN: _totals(5010, 9030)})
-        )
-        run.end()
-    assert len(_model_calls(queue)) == 2
-    assert _unlisted(queue) == []
 
 
 def test_a_ledger_that_fails_leaves_the_placeholder(

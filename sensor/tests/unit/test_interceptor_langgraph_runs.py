@@ -1215,7 +1215,7 @@ print(json.dumps({"python": sys.version.split()[0], "reports": reports}))
 # up to fourteen short streams; a healthy run takes about a second.
 _CHILD_TIMEOUT_SECS = 120.0
 # The one known way LangGraph's own stream fails under nest_asyncio (Python
-# 3.14: asyncio.wait_for in a step waiting on a running node, which
+# 3.14 and later: asyncio.wait_for in a step waiting on a running node, which
 # nest_asyncio's loop runs with no current task); the test skips on that
 # RuntimeError alone and fails on any other.
 _NEST_ASYNCIO_KNOWN_FAILURE = "Timeout should be used inside a task"
@@ -1226,7 +1226,7 @@ def test_a_stream_under_nest_asyncio_is_closed_at_once() -> None:
     close closes LangGraph's stream at once, top-level and nested, exactly
     as unpatched, and no stream is later collected with "async generator
     ignored GeneratorExit". Skips on an interpreter where LangGraph's own
-    stream fails under nest_asyncio in the one known way (Python 3.14); any
+    stream fails under nest_asyncio in the one known way (from Python 3.14); any
     other failure of the unpatched baseline fails the test."""
     pytest.importorskip("nest_asyncio")
     if not _langgraph_mod._ensure_imported():

@@ -113,6 +113,17 @@ describe("withCompactionCalls", () => {
     assert.deepEqual(ids(withCompactionCalls([], transcript)), [good[2].uuid]);
   });
 
+  it("takes the prompt from the call's instruction, none when that names none", () => {
+    const { transcript, ownCalls } = conversation();
+    const [named, unnamed] = [ownCall(), ownCall({ at: Date.now() + 10 })];
+    named[1].promptId = "prompt-1";
+    writeFileSync(ownCalls, lines([...named, ...unnamed]));
+    assert.deepEqual(
+      withCompactionCalls([], transcript).map((call) => call.userTurn.promptId ?? null),
+      ["prompt-1", null],
+    );
+  });
+
   it("changes nothing when Claude Code records no calls of its own", () => {
     const { transcript, ownCalls } = conversation();
     rmSync(ownCalls, { force: true });

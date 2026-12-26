@@ -61,6 +61,9 @@ export function isRealModel(model) {
  *
  * ``interrupted`` is true for a turn the interrupt marker follows, with no
  * prompt between the two: Claude Code never writes such a turn again.
+ * ``userTurn.promptId`` is the id of the prompt a turn answers: that of the
+ * user record before it, or, when that record names none, the last one a
+ * user record named; null while none has.
  *
  * Returns [] when the transcript is missing or has no assistant records.
  */
@@ -80,6 +83,7 @@ export function readTurns(transcriptPath) {
   // preceding user-role record, which is the tool_result reply when
   // the assistant is continuing a tool-use loop.
   let lastUser = null;
+  let promptId = null;
   // The turn the last prompt led to, null until it has one.
   let current = null;
   let lastClaudeVersion = null;
@@ -97,6 +101,7 @@ export function readTurns(transcriptPath) {
       lastClaudeVersion = rec.version;
     }
     if (rec.type === "user") {
+      if (typeof rec.promptId === "string" && rec.promptId) promptId = rec.promptId;
       const content = rec.message?.content;
       // Normalise to a string for downstream content capture -- either
       // the raw prompt or a short description of the tool_result reply.
@@ -115,7 +120,7 @@ export function readTurns(transcriptPath) {
         lastUser = {
           content: userContent,
           timestamp: rec.timestamp,
-          promptId: rec.promptId,
+          promptId,
         };
       }
     } else if (rec.type === "assistant") {

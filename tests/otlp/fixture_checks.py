@@ -100,6 +100,10 @@ TREES = (FIXTURES / "otlp", FIXTURES / "agents")
 AGENTS = {"claude-code", "codex", "opencode", "gemini-cli", "copilot", "cursor"}
 # The origin of a scenario nobody recorded.
 WRITTEN = "written from source"
+# The agents that can have such scenarios, each only under <agent>-docs-<date>/.
+# The rule for recorded texts (content_rule.py) asks nothing of one, so a
+# recording of any other agent could get past the rule by this origin.
+HAND_WRITTEN = {"cursor"}
 # Where a coding agent's payloads came from, and what each origin has to
 # state beside itself.
 SOURCES: dict[str, tuple[str, ...]] = {
@@ -318,6 +322,18 @@ def fixture_files(scenario: Path) -> list[Path]:
     return sorted(p for p in scenario.rglob("*") if p.is_file())
 
 
+def _for_hand_written(folder: str) -> bool:
+    """Whether scenarios nobody recorded can be in this version's folder."""
+    return folder.startswith(tuple(f"{agent}-docs-" for agent in HAND_WRITTEN))
+
+
+def written_by_hand(scenario: Path) -> bool:
+    """Whether a scenario says that nobody recorded it, and is where that
+    can be."""
+    manifest = json.loads((scenario / "manifest.json").read_text())
+    return manifest.get("source") == WRITTEN and _for_hand_written(scenario.parent.name)
+
+
 def manifest_problems(scenario: Path) -> list[str]:
     """What a scenario's manifest does not say about where the scenario
     came from. An agent framework's manifest names its ``framework``
@@ -344,6 +360,12 @@ def manifest_problems(scenario: Path) -> list[str]:
             for key in ("system", "commands")
             if key in manifest
         ]
+        if not _for_hand_written(folder):
+            can = " or ".join(f"{agent}-docs-<date>/" for agent in sorted(HAND_WRITTEN))
+            out.append(
+                f"{where} is {WRITTEN}, which only a scenario under {can} can be: "
+                "the rule for recorded texts asks nothing of one"
+            )
     if not isinstance(manifest.get("content"), bool):
         out.append(f"{where} does not say whether content was on")
     if manifest.get("scenario") != scenario.name:

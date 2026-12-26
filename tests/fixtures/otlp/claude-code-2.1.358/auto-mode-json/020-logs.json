@@ -143,7 +143,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"ls -d made-here made-by-child\",\"description\":\"Check both directories exist\"}"
+          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"[model text: 29 characters]\",\"description\":\"[model text: 28 characters]\"}"
          }
         },
         {
@@ -457,13 +457,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"ls -d made-here made-by-child\",\"description\":\"Check both directories exist\"}"
+          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"[model text: 29 characters]\",\"description\":\"[model text: 28 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"ls -d made-here made-by-child\",\"description\":\"Check both directories exist\"}"
+          "stringValue": "{\"command\":\"[model text: 29 characters]\",\"description\":\"[model text: 28 characters]\"}"
          }
         },
         {
@@ -747,7 +747,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "Both directories exist in `/home/user/project`: `made-here` (I created it) and `made-by-child` (the sub-agent reported creating it, and the check confirms it)."
+          "stringValue": "[model text: 159 characters]"
          }
         },
         {

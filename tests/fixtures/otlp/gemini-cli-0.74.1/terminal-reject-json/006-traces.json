@@ -139,13 +139,13 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "\"You are Gemini CLI, an interactive CLI agent specializing in software engineering tasks. You are currently operating in **Default** mode. Your primary goal is to help users safely and effectively.\\n\\[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
          "key": "gen_ai.tool.definitions",
          "value": {
-          "stringValue": "[{\"functionDeclarations\":[{\"name\":\"update_topic\",\"description\":\"Manages your narrative flow. Include `title` and `summary` only when starting a new Chapter (logical phase) or shifting strategic intent[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
@@ -169,7 +169,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -213,7 +213,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -256,7 +256,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -294,13 +294,13 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "\"You are Gemini CLI, an interactive CLI agent specializing in software engineering tasks. You are currently operating in **Default** mode. Your primary goal is to help users safely and effectively.\\n\\[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
          "key": "gen_ai.tool.definitions",
          "value": {
-          "stringValue": "[{\"functionDeclarations\":[{\"name\":\"update_topic\",\"description\":\"Manages your narrative flow. Include `title` and `summary` only when starting a new Chapter (logical phase) or shifting strategic intent[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
@@ -324,7 +324,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -367,7 +367,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -410,7 +410,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],

@@ -445,7 +445,7 @@
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"to\":\"a2151aa10cd200a09\",\"summary\":\"Ask agent to run echo second-run\",\"message\":\"Run `echo second-run` with the Bash tool and report the output. Wait until it has finished again, then reply with one word.\"}"
+          "stringValue": "{\"to\":\"a2151aa10cd200a09\",\"summary\":\"[model text: 32 characters]\",\"message\":\"[model text: 123 characters]\"}"
          }
         },
         {

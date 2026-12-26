@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - **Go** 1.27+
-- **Python** 3.11 to 3.14 (local development uses 3.12)
+- **Python** 3.11 to 3.15 (local development uses 3.12)
 - **uv** 0.12+ (installs the exact versions CI uses from `sensor/uv.lock`; the dependency vulnerability scan needs it)
 - **Node.js** 24+ (the Claude Code plugin itself runs on Node 22+)
 - **Docker** and Docker Compose

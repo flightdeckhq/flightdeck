@@ -90,7 +90,8 @@ type IO struct {
 
 // Run is one hook's run, as its agent's Handle sees it.
 type Run struct {
-	// Event is the hook's event and Input its payload.
+	// Event is the hook's event and Input its payload, in UTF-8 without a
+	// byte-order mark (Text).
 	Event string
 	Input []byte
 	// File is what connect saved, narrowed by the variables of this run.
@@ -158,9 +159,9 @@ func Main(args []string, sys IO) {
 		out.give(nil)
 		return
 	}
-	r.Input = input
+	r.Input, _ = Text(input)
 	if r.Event == "" {
-		r.Event = eventOf(input)
+		r.Event = eventOf(r.Input)
 	}
 	r.reports = agent.Reports != nil && agent.Reports(r.Event)
 	limit := GateLimit

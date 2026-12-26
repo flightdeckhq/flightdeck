@@ -5724,6 +5724,16 @@ It is not in the help. The hook's input is one JSON object on stdin; its
 the handler that reads its payloads. No agent has a handler yet, so the
 command reads its input and decides nothing.
 
+**A byte-order mark** before the payload is dropped, two as well as one, and
+UTF-16 with its mark is read too: a handler always gets UTF-8 without one. No
+agent's documentation names an encoding, and JSON allows no mark, but Cursor's
+desktop app on Windows pipes the payload into the command with PowerShell.
+That puts the mark of the encoding it writes in (`$OutputEncoding`) in front.
+Windows PowerShell 5.1 adds another one, in UTF-8, when the code page of its
+console is 65001, which it is everywhere on a Windows set to use UTF-8. The
+strings of the other agents (below) leave the shell's own stdin to the binary,
+where no shell adds anything.
+
 **A hook that fails, for any reason, decides nothing.** Each of these
 agents reads some exit status of a hook as a refusal, so the runner keeps
 these rules for all of them:
@@ -18336,7 +18346,11 @@ Cursor does:
 A payload reaches a command in each way Cursor's programs are known to use.
 On Linux and macOS: on stdin, through a base64 pipe, and as a here-document
 appended to the command. On Windows: from a file with and without a
-byte-order mark, and as a here-string, in Windows PowerShell and PowerShell 7.
+byte-order mark, and as a here-string, in Windows PowerShell and PowerShell 7,
+and in Windows PowerShell from a file with two marks. Which marks arrive
+depends on the console's code page (The hook command), so each PowerShell gets
+a console of its own and sets the page there, whatever the one of the terminal
+or the CI job is.
 One more way is Git Bash on Windows, where Cursor hands bash a text written
 for PowerShell: bash exits with 2 before any command runs, so every prompt is
 refused whatever the hook is. Two hooks that Cursor starts together, such as

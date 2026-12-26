@@ -356,6 +356,14 @@ export interface ProviderMetadata {
   /** Endpoint that served the call (`anthropic`, `bedrock`, `vertex`,
    *  `azure`, a gateway host, ...). Also on the event as `platform`. */
   platform?: string;
+  /** The Claude Code call site a call came from (`sdk`, `compact`, ...);
+   *  `unlisted` on an event that stands for the calls a Claude Agent SDK
+   *  run's message stream did not show. */
+  query_source?: string;
+  /** Set on a Claude Agent SDK call whose `tokens_output` is not Claude
+   *  Code's own count: `estimated` from its text, or `split`, the rest of
+   *  the turn's stated output. */
+  output_tokens_source?: "estimated" | "split";
 }
 
 /** Server-side tool request counters an LLM call reports. */

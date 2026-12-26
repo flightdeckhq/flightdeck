@@ -117,12 +117,21 @@ const ALWAYS_CAPTURED_SIGNALS = new Set([
   "elicitation_requested",
 ]);
 
+/** Whether an event without content means capture is off. The Claude
+ *  Agent SDK never gives a compaction's summary, so there it does not. */
+function isTextAlwaysCaptured(event: AgentEvent): boolean {
+  const signal = event.payload?.signal ?? "";
+  if (signal === "context_compacted" && event.framework === "claude_agent_sdk") return false;
+  return ALWAYS_CAPTURED_SIGNALS.has(signal);
+}
+
 /**
  * The Prompts tab of a ``session_signal`` event, for both event
  * drawers: the captured text when there is some; otherwise the
  * capture-disabled message for a signal whose text is always captured
  * (rule 21), and a plain "no text" line for one that may carry none
- * (a model switch, a ``/compact`` given no instructions).
+ * (a model switch, a ``/compact`` given no instructions, a Claude Agent
+ * SDK run's compaction).
  */
 export function SignalPromptsPanel({ event }: { event: AgentEvent }) {
   if (event.has_content) {
@@ -132,7 +141,7 @@ export function SignalPromptsPanel({ event }: { event: AgentEvent }) {
       </div>
     );
   }
-  const message = ALWAYS_CAPTURED_SIGNALS.has(event.payload?.signal ?? "")
+  const message = isTextAlwaysCaptured(event)
     ? "Prompt capture is not enabled for this deployment."
     : "This event carries no captured text.";
   return (

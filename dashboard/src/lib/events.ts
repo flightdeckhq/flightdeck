@@ -1,4 +1,4 @@
-import { formatCost } from "./agents-format";
+import { formatCost, formatDuration, formatLatencyMs } from "./agents-format";
 import type { AgentEvent, EventPayloadFields, ServerToolUse } from "./types";
 
 /* ---- Directive activity color helper ---- */
@@ -366,6 +366,10 @@ function modelParts(event: AgentEvent): string[] {
   return event.model ? [event.model] : [];
 }
 
+/** The ``provider_metadata.query_source`` of a call event that stands for
+ *  the calls a Claude Agent SDK run's message stream did not show. */
+const UNLISTED_CALLS = "unlisted";
+
 /** Joins detail segments, or a dash when there are none. */
 function joinDetail(parts: string[]): string {
   return parts.length > 0 ? parts.join(" · ") : NO_VALUE;
@@ -405,6 +409,10 @@ export function getEventDetail(event: AgentEvent): string {
       ) {
         parts.push(`rate-limit ${pm.ratelimit_remaining_tokens.toLocaleString()} left`);
       }
+      // A Claude Agent SDK run's calls: an event for the ones the SDK's
+      // stream left out, and an output count that is not Claude Code's own.
+      if (pm?.query_source === UNLISTED_CALLS) parts.push("calls not in the stream");
+      if (pm?.output_tokens_source) parts.push("output estimated");
       return joinDetail(parts);
     }
     case "pre_call": {
@@ -964,16 +972,49 @@ const INTERRUPTED_BY: Record<string, string> = {
 // the event's details list them.
 const PLAIN_INTERRUPT_REASONS: readonly string[] = ["stop", "other"];
 
+// The Claude Agent SDK's outcome of a turn that ran to its end, also when
+// a failed API call ended it (``is_error`` is true then).
+const SUCCESS = "success";
+
+/** A turn's time: `869ms`, `12.4s`, `3m 5s`, `2h 13m`. */
+function turnTime(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return formatLatencyMs(ms);
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return formatDuration(seconds);
+}
+
+/** What a turn took, as its feed line gives it: its time, its model turns
+ *  and the cost its client states, each when the signal has it. */
+function turnFigures(data: SignalData): string[] {
+  const parts: string[] = [];
+  if (typeof data?.duration_ms === "number") parts.push(turnTime(data.duration_ms));
+  const turns = data?.model_turns;
+  // None ran in a turn that only compacted the conversation.
+  if (typeof turns === "number" && turns > 0) {
+    parts.push(`${turns.toLocaleString()} model ${turns === 1 ? "turn" : "turns"}`);
+  }
+  if (typeof data?.cost_reported === "number") parts.push(`${formatCost(data.cost_reported)} reported`);
+  return parts;
+}
+
 /** The feed line of a turn_ended signal. */
 function turnEndedDetail(data: SignalData): string {
   const outcome = typeof data?.outcome === "string" ? data.outcome : null;
-  if (outcome !== INTERRUPTED) return outcome ? `turn ended · ${outcome}` : "turn ended";
-  const parts = ["turn interrupted"];
-  const by = data?.interrupted_by;
-  if (typeof by === "string") parts.push(`by ${INTERRUPTED_BY[by] ?? signalWords(by)}`);
-  const reason = data?.reason;
-  if (typeof reason === "string" && !PLAIN_INTERRUPT_REASONS.includes(reason)) parts.push(signalWords(reason));
-  return parts.join(" · ");
+  const parts: string[] = [];
+  if (outcome === INTERRUPTED) {
+    parts.push("turn interrupted");
+    const by = data?.interrupted_by;
+    if (typeof by === "string") parts.push(`by ${INTERRUPTED_BY[by] ?? signalWords(by)}`);
+    const reason = data?.reason;
+    if (typeof reason === "string" && !PLAIN_INTERRUPT_REASONS.includes(reason)) parts.push(signalWords(reason));
+  } else {
+    parts.push("turn ended");
+    if (outcome && outcome !== SUCCESS) parts.push(outcome);
+    else if (data?.is_error === true) parts.push("failed");
+  }
+  return [...parts, ...turnFigures(data)].join(" · ");
 }
 
 /** The feed line of a session_signal event. */
@@ -1104,15 +1145,35 @@ const SIGNAL_DATA_LABELS: Record<string, string> = {
   via: "Via",
   invoked_by: "Invoked by",
   directory: "Directory",
+  is_error: "Failed",
+  terminal_reason: "Terminal reason",
+  stop_reason: "Stop reason",
+  api_error_status: "HTTP status",
+  model_turns: "Model turns",
+  duration_ms: "Duration",
+  duration_api_ms: "API time",
+  permission_denials: "Permission denials",
+  cost_reported: "Reported cost",
+  cost_source: "Cost source",
+  cost_basis: "Cost basis",
+};
+
+// How the numbers that are not plain counts read.
+const SIGNAL_NUMBER_FORMATS: Record<string, (value: number) => string> = {
+  estimated_cache_write_usd: (usd) => `$${usd.toFixed(4)}`,
+  duration_ms: turnTime,
+  duration_api_ms: turnTime,
+  cost_reported: formatCost,
 };
 
 function signalValue(key: string, value: string | number | boolean | null): string {
   if (value === null) return "—";
   if (typeof value === "boolean") return value ? "yes" : "no";
-  if (key === "estimated_cache_write_usd" && typeof value === "number") return `$${value.toFixed(4)}`;
+  if (typeof value === "number") return SIGNAL_NUMBER_FORMATS[key]?.(value) ?? value.toLocaleString();
   // A guardrail's kind reads as words, as its feed line does: tool_input -> tool input.
-  if (key === "kind" && typeof value === "string") return signalWords(value);
-  if (typeof value === "number") return value.toLocaleString();
+  if (key === "kind") return signalWords(value);
+  // Who computed the cost, in the words a call's reported cost has.
+  if (key === "cost_source") return COST_SOURCE_LABEL[value] ?? value;
   return value;
 }
 

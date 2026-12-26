@@ -81,6 +81,25 @@ describe("SignalPromptsPanel", () => {
     expect(fetchEventContent).not.toHaveBeenCalled();
   });
 
+  it("does not say so for a Claude Agent SDK run, which never gives a compaction's summary", () => {
+    const compaction = signalEvent("context_compacted", false);
+    const { unmount } = render(<SignalPromptsPanel event={{ ...compaction, framework: "claude_agent_sdk" }} />);
+    expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent("This event carries no captured text.");
+    unmount();
+    // Only that signal, and only of such a run.
+    const { unmount: other } = render(<SignalPromptsPanel event={{ ...compaction, framework: "langgraph" }} />);
+    expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent(
+      "Prompt capture is not enabled for this deployment.",
+    );
+    other();
+    render(
+      <SignalPromptsPanel event={{ ...signalEvent("notification", false), framework: "claude_agent_sdk" }} />,
+    );
+    expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent(
+      "Prompt capture is not enabled for this deployment.",
+    );
+  });
+
   it("shows a notification's title before its message, and says capture is off without them", async () => {
     fetchEventContent.mockResolvedValue({
       event_id: "x",

@@ -2105,3 +2105,21 @@ claim, its creator alone owing the end (a hook killed between the two
 steps left a marker that kept every later hook away, and no end); letting
 both hooks send and relying on the id alone (the end would no longer follow
 the calls the other hook is still sending).
+## D-RX1 -- One rule says what the texts of every coding agent's recording may be
+
+**Date:** 2026-12-26
+**Decision:** a committed recording of a coding agent, transcript, log, hook
+payload or telemetry alike, holds structure, usage and our own texts. The
+agent's system prompt, what its tools and their parameters are for and a real
+model's prose are placeholders with a kind and a length. Recorders reduce
+before they write, and one test covers every tree. This replaces D-R1's
+last sentence, which left telemetry and other agents out.
+**Why:** with a rule per agent, the recordings of OpenCode, Codex, Gemini CLI
+and Claude Code's telemetry held what the transcripts and Copilot's had
+dropped. No mapping reads it: reducing 65 scenarios changed only texts in the
+events made of them, and nothing with capture off.
+**Rejected alternative:** a list of what to remove (it misses what the next
+version adds); keeping prompts that are public anyway (a rule with exceptions
+needs a judgement for each recording); recording everything again (it costs
+model calls and changes ids and counts that tests rely on); reducing the
+frameworks too (their prompts, tools and programs are ours).

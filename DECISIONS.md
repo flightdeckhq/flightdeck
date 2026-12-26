@@ -1922,6 +1922,22 @@ plugin's events from the reduced recordings differ only in the text.
 (a list of what to remove misses what the next version adds); transcripts
 written by hand (they show what we expect, not what Claude Code writes);
 rewriting published history to drop the earlier files.
+
+## D-M34.1b -- GitHub Copilot's session logs are committed under the same rule as Claude Code's
+
+**Date:** 2026-12-25
+**Decision:** D-R1 holds for `tests/fixtures/agents/copilot-*` too, logs and
+hook payloads alike. `tests/agents/copilot_contract.py` lists the record
+types, fields and texts that stay. A record no reader needs keeps only its
+place in the log, and a type nobody listed stops the recording.
+**Why:** the log is what a connected Copilot is read from, so its reader needs
+real ones to be tested with, in CI too. A raw log holds Copilot's system
+prompt, the model's prose and opaque reasoning that can name an account.
+**Rejected alternative:** logs kept outside git (no test in CI); leaving out
+the records nobody reads (a reader must pass over them, and the counts a
+manifest states would not add up); one list for both agents (their records
+share neither names nor shape).
+
 ## D-M10 -- Flightdeck's own Postgres settings are set after connecting, not at startup
 
 **Date:** 2026-12-25

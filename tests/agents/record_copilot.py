@@ -17,19 +17,18 @@ scrubbed and written:
 - to ``tests/fixtures/otlp/copilot-<version>/<scenario>/``, for a scenario
   that exports OpenTelemetry, the requests and what each hook read
   (``hooks/``)
-- to ``<folder>/copilot-<version>/<scenario>/`` with ``--session-logs
-  <folder>``, for every other scenario, the log
-  (``session-state/<session>/events.jsonl`` and its archives) and what each
-  hook read. The log is a transcript and is not committed, so the folder has
-  to be outside any git checkout. Without the option these scenarios are not
-  recorded
+- to ``tests/fixtures/agents/copilot-<version>/<scenario>/``, for every
+  other scenario, the log (``session-state/<session>/events.jsonl`` and its
+  archives) and what each hook read, both reduced to what
+  copilot_contract.py lists: structure, usage and the scripted texts. The
+  raw log is a transcript. It is only ever in the sandbox, which is deleted
 
 The manifest has the number of log records on the disk when each hook
 started (``watched``) and the token counts of the log and of Copilot itself
 (``tokens``), against which a mapping of either kind can be checked.
 
-Without names it records every scenario of that version (``SCENARIOS``) that
-it has a place for. An old recording stays until the new one is written.
+Without names it records every scenario of that version (``SCENARIOS``). An
+old recording stays until the new one is written.
 
 The scenarios with a ``provider`` make a few short model calls with
 ``OPENAI_API_KEY`` or ``ANTHROPIC_API_KEY``, which only the Copilot process
@@ -72,6 +71,23 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
     str(Path(__file__).resolve().parents[1] / "otlp"),
 ]
+from agents.copilot_contract import (  # noqa: E402
+    ANSWER,
+    INNER,
+    MAIN,
+    NOTE,
+    OUTER,
+    PATCH,
+    PLANTED,
+    PLANTED_CHANGED,
+    READ,
+    REFUSED,
+    ROTATION_PROMPTS,
+    STOPPED,
+    STUB,
+    Reducer,
+    UnknownRecordError,
+)
 from agents.probe_hook import BEATS, REACH  # noqa: E402
 from agents.record_hook import ANSWERS, read_hooks  # noqa: E402
 from agents.sandbox import Sandbox  # noqa: E402
@@ -166,23 +182,20 @@ CONNECTED = (
 )
 
 # Keys whose value only the provider can read. It can hold an account's id.
-_OPAQUE = {"reasoningOpaque", "encryptedContent", "encrypted_content", "signature"}
+_OPAQUE = ("encryptedContent", "encrypted_content", "reasoningOpaque", "signature")
 OPAQUE = "[opaque]"
-# The same inside a JSON text, where the quotes are escaped.
-_OPAQUE_IN_TEXT = re.compile(
-    rf'((?:{"|".join(sorted(_OPAQUE))})[\\]*"\s*:\s*[\\]*")[^"\\]+'
-)
+# One of them inside a JSON text, where the quotes are escaped.
+_OPAQUE_IN_TEXT = re.compile(rf'((?:{"|".join(_OPAQUE)})[\\]*"\s*:\s*[\\]*")[^"\\]+')
 # What Copilot exports for the name of an MCP server's tool without content:
 # the hashes of the two names.
 _HASHES = re.compile(r"[0-9a-f]{64}/[0-9a-f]{64}")
 # Anthropic's ids of a request and an answer. OpenAI's are recorder.py's.
 _ANTHROPIC_ID = re.compile(r"\b(req|msg)_01[A-Za-z0-9]{20,}\b")
-# Texts of GitHub's that Copilot puts in a session, and a provider's model's
-# own words: no part of what is tested, so a log is kept without them.
-_INJECTED = {"system.message", "instruction.update", "system.notification"}
+# What an export is kept without: texts of GitHub's (the system prompt, and
+# what a tool is for, which for the tool that starts sub-agents describes
+# those too) and a real model's own words. A log has rules of its own, in
+# copilot_contract.py.
 DROPPED = "[dropped by the recorder]"
-# The same in an exported span: the system prompt, and what a tool is for,
-# which for the tool that starts sub-agents describes those too.
 _SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"
 _TOOL_DESCRIPTION = "gen_ai.tool.description"
 NO_INSTRUCTIONS = json.dumps(
@@ -198,14 +211,6 @@ _ARGUMENTS = {
 }
 # And in what a hook reads.
 _HOOK_ARGUMENTS = {"toolArgs", "toolInput", "arguments"}
-
-NOTE = "alpha line\nbravo line\ncharlie line\n"
-# In the arguments of the file tools, so that a test can show what must
-# never be sent on.
-PLANTED = "planted-file-body"
-# What a model is asked for, and so the only words of one that are kept.
-ANSWER = "bravo line"
-READ = "Read note.txt with the bash tool, then reply with its second line only."
 
 Record = dict[str, Any]
 
@@ -480,21 +485,17 @@ def _answer_questions(live: Live) -> None:
     live.terminal.wait("second answer", lambda: live.logged("permission.completed") > 1)
 
 
-# More prompts than the second rotation has ever needed here.
-_ROTATION_PROMPTS = 30
-
-
 def _rotate_twice(live: Live) -> None:
     """Copilot rotates its log when it finds the time, and the second time
     only once the new log has grown well past the copies it began with."""
-    for n in range(1, _ROTATION_PROMPTS + 1):
+    for n in range(1, ROTATION_PROMPTS + 1):
         live.ask(f"prompt {n}")
         if n % 3 == 0:
             live.command("/compact", "session.compaction_complete")
         if len(list(live.logs.glob("*/events.*.jsonl"))) > 1:
             live.ask("last prompt")
             return
-    raise SystemExit(f"the log was not rotated twice in {_ROTATION_PROMPTS} prompts")
+    raise SystemExit(f"the log was not rotated twice in {ROTATION_PROMPTS} prompts")
 
 
 # -- scenarios -----------------------------------------------------------------
@@ -550,8 +551,6 @@ def _rule(event: str, answer: Record | None, contains: str = "", **more: Any) ->
     return {"event": event, "contains": contains, "answer": answer, **more}
 
 
-REFUSED = "Flightdeck: refused for the recording"
-STOPPED = "Flightdeck: this session was stopped. Do not call more tools; end your turn."
 DENY = {"permissionDecision": "deny", "permissionDecisionReason": REFUSED}
 ASK = {"permissionDecision": "ask", "permissionDecisionReason": REFUSED}
 DENY_STOPPED = {**DENY, "permissionDecisionReason": STOPPED}
@@ -777,7 +776,9 @@ def _missing_binary(seen: Seen) -> str:
     ok = [r["success"] for r in seen.results()]
     if ok != [True, False]:
         return f"the tools' success was {ok}, not with the guard and not without"
-    return _refused("denied", "hook errored")(seen)
+    # No hook that ran answered anything, so only the missing one denies.
+    error = seen.results()[1].get("error") or {}
+    return "" if error.get("code") == "denied" else f"it failed with {error}"
 
 
 def _reaches(everything: bool) -> Callable[[Seen], str]:
@@ -927,7 +928,6 @@ def _rotating(n: int) -> Answer:
     return chat_calls(("bash", {"command": command, "description": "Print"}))(n)
 
 
-MAIN, OUTER, INNER = "main prompt", "outer task", "inner task"
 NESTED = {
     INNER: (cat_note, second_line),
     OUTER: (_task(INNER, "explore", "inner"), chat_message("outer done")),
@@ -996,7 +996,7 @@ SCENARIOS = [
                     {
                         "path": "{work}/made.txt",
                         "old_str": PLANTED,
-                        "new_str": f"{PLANTED}-2",
+                        "new_str": PLANTED_CHANGED,
                     },
                 )
             ),
@@ -1014,14 +1014,7 @@ SCENARIOS = [
         "the patch tool OpenAI's models get: its argument is one text, no object",
         (Run("go"),),
         stub=(
-            chat_calls(
-                (
-                    "apply_patch",
-                    {
-                        "input": f"*** Begin Patch\n*** Add File: made.txt\n+{PLANTED}\n*** End Patch\n"
-                    },
-                )
-            ),
+            chat_calls(("apply_patch", {"input": PATCH})),
             chat_message("done"),
         ),
         env={
@@ -1379,40 +1372,6 @@ def hook_file(scenario: Scenario, run: Run, where: Path, box: Sandbox, url: str)
     return json.dumps({"version": 1, "hooks": full}, indent=1)
 
 
-def reduced(record: Record, scripted: bool) -> Record:
-    """A log record without what no test needs or nobody may see: opaque
-    values by their key, however short, Copilot's own texts and the hashes
-    of them and, when no script wrote them (``scripted``), the words of the
-    model but the one answer the prompts ask for."""
-    out: Record = _without_opaque(record)
-    data = out["data"]
-    if out["type"] in _INJECTED:
-        data["content"] = DROPPED
-    if "promptCacheBreakState" in data:
-        data["promptCacheBreakState"] = []
-    if out["type"] == "assistant.message" and not scripted:
-        if data["content"] not in ("", ANSWER):
-            data["content"] = DROPPED
-        if data.get("reasoningText"):
-            data["reasoningText"] = DROPPED
-        for block in (data.get("reasoningBlocks") or {}).get("blocks", []):
-            block |= {
-                k: DROPPED for k in ("thinking", "summary", "content") if block.get(k)
-            }
-    return out
-
-
-def _without_opaque(node: Any) -> Any:
-    if isinstance(node, list):
-        return [_without_opaque(v) for v in node]
-    if not isinstance(node, dict):
-        return node
-    return {
-        k: OPAQUE if k in _OPAQUE and isinstance(v, str) else _without_opaque(v)
-        for k, v in node.items()
-    }
-
-
 def _blank(node: Any) -> Any:
     """A tree with its keys and without its texts."""
     if isinstance(node, dict):
@@ -1448,7 +1407,9 @@ def _said(message: Record) -> Record:
 
 
 def reduced_text(key: str, text: str, scripted: bool) -> str:
-    """The text of a span's attribute, by the rules of ``reduced``."""
+    """The text of a span's attribute without Copilot's own texts and, when no
+    script wrote them (``scripted``), the words of the model but the one
+    answer the prompts ask for."""
     if key == _SYSTEM_INSTRUCTIONS:
         return NO_INSTRUCTIONS
     if key == _TOOL_DESCRIPTION:
@@ -1493,7 +1454,7 @@ def reduced_request(request: Record, scripted: bool) -> Record:
 
 
 def reduced_hook(hook: Record, scripted: bool) -> Record:
-    """What a hook read, without a real model's words."""
+    """What a hook read in a run that exports, without a real model's words."""
     if scripted:
         return hook
     payload = {
@@ -1771,7 +1732,7 @@ def record(
             "version": version,
             "system": f"{platform.system()} {platform.machine()}",
             "source": "recorded",
-            "provider": scenario.provider or "stub model",
+            "provider": scenario.provider or STUB,
             "offline": scenario.offline,
             "content": scenario.content,
             "commands": commands,
@@ -1784,21 +1745,49 @@ def record(
         if seen.detached:
             manifest["detached"] = seen.detached
         scripted = stub is not None
-        write_scenario(
-            [reduced_request(r, scripted) for r in seen.requests],
-            out_dir,
-            _cleaned(manifest, clean),
-            clean,
-            hooks=[reduced_hook(h, scripted) for h in read],
-            files={
-                f"session-state/{session}/{name}": [
-                    reduced(r, scripted) for r in records
-                ]
-                for session, files in ({} if scenario.otlp else seen.logs).items()
-                for name, records in files.items()
-            },
-        )
+        if scenario.otlp:
+            write_scenario(
+                [reduced_request(r, scripted) for r in seen.requests],
+                out_dir,
+                _cleaned(manifest, clean),
+                clean,
+                hooks=[reduced_hook(h, scripted) for h in read],
+            )
+        else:
+            write_log(seen, out_dir, _cleaned(manifest, clean), clean, scripted)
         return Counter(r["type"] for r in everything)
+
+
+def write_log(
+    seen: Seen,
+    out_dir: Path,
+    manifest: Record,
+    clean: Callable[[str], str],
+    scripted: bool,
+) -> None:
+    """Write a run that shows the log, reduced. The machine's paths go
+    first: the listed texts have the stand-ins, and a placeholder counts
+    what everyone sees."""
+    reducer = Reducer(scripted)
+    for run in manifest["runs"]:
+        if "question" in run:
+            run["question"] = reducer.screen(run["question"])
+    try:
+        files = {
+            f"session-state/{session}/{name}": [
+                reducer.record(_cleaned(r, clean)) for r in records
+            ]
+            for session, logs in seen.logs.items()
+            for name, records in logs.items()
+        }
+    except UnknownRecordError as error:
+        raise SystemExit(f"{out_dir.name} not written: {error}") from None
+    hooks = [
+        {**h, "body": json.dumps(reducer.hook(_cleaned(json.loads(h["body"]), clean)))}
+        for h in seen.hooks
+    ]
+    # Cleaned already, and a second time would number the ids again.
+    write_scenario([], out_dir, manifest, str, hooks=hooks, files=files)
 
 
 def _cleaned(node: Any, clean: Callable[[str], str]) -> Any:
@@ -1821,24 +1810,11 @@ def _version(copilot: Path) -> str:
     return match.group(1)
 
 
-def outside_a_checkout(name: str) -> Path:
-    """The folder for session logs: a commit cannot pick one up there."""
-    folder = Path(name).expanduser().resolve()
-    for above in (folder, *folder.parents):
-        if (above / ".git").exists():
-            raise argparse.ArgumentTypeError(
-                f"{folder} is inside the git checkout {above}; "
-                "a session log is not to be committed"
-            )
-    return folder
-
-
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--copilot", type=Path, required=True)
     parser.add_argument("--stub-only", action="store_true")
     parser.add_argument("--bwrap", type=Path)
-    parser.add_argument("--session-logs", type=outside_a_checkout, metavar="FOLDER")
     parser.add_argument("scenarios", nargs="*")
     args = parser.parse_args(argv)
     version = _version(args.copilot)
@@ -1848,11 +1824,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     unknown = sorted(set(args.scenarios) - known.keys())
     if unknown:
         parser.error(f"no scenarios {unknown} for {version}; known: {sorted(known)}")
-    chosen = [known[n] for n in args.scenarios] or [
-        s for s in known.values() if s.otlp or args.session_logs
-    ]
-    if not args.session_logs and (logs := [s.name for s in chosen if not s.otlp]):
-        parser.error(f"{logs} record the session log; name a --session-logs folder")
+    chosen = [known[n] for n in args.scenarios] or list(known.values())
     if args.stub_only:
         chosen = [s for s in chosen if not s.provider]
     needed = {KEYS[s.provider] for s in chosen if s.provider}
@@ -1865,8 +1837,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     ):
         parser.error("hook-detached-sandboxed needs bubblewrap; see --bwrap")
     for scenario in chosen:
-        place = FIXTURES / "otlp" if scenario.otlp else args.session_logs
-        root = place / f"copilot-{version}"
+        tree = "otlp" if scenario.otlp else "agents"
+        root = FIXTURES / tree / f"copilot-{version}"
         with tempfile.TemporaryDirectory() as tmp:
             # Beside the old recording, which stays when this one fails.
             new = Path(tmp) / root.name / scenario.name

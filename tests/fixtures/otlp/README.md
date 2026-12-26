@@ -305,9 +305,8 @@ No GitHub sign-in and no Copilot plan: the model is one's own provider's.
 The scenarios marked P make two short calls with `ANTHROPIC_API_KEY`
 (`claude-haiku-4-5`) or `OPENAI_API_KEY` (`gpt-5.4-mini`); the others run
 against `tests/agents/stub_model.py`, and `--stub-only` records just those.
-Without names the command records the scenarios below. The others record the
-log Copilot writes of a session, a transcript that is not committed: they
-need `--session-logs <folder>`, a folder outside any checkout.
+Without names the command also records the scenarios that show the log
+Copilot writes of a session (`tests/fixtures/agents/README.md`).
 
 | Scenario | Versions | What it exercises |
 |---|---|---|

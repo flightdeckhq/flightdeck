@@ -17690,30 +17690,39 @@ move the times of a recording, because ingestion refuses old events.
 `tests/agents/record_copilot.py` records GitHub Copilot CLI, which exports
 OpenTelemetry, runs hooks and writes a log of each session
 (`session-state/<session>/events.jsonl` and the archives it is rotated
-into). A run that exports is in `tests/fixtures/otlp/`, with the requests and
-what each hook read. The log is a transcript and no fixture: the scenarios
-that show it are recorded only with `--session-logs <folder>`, which refuses
-a folder inside a git checkout. Either kind states the token counts of the
-log and of Copilot's own totals, for a mapping to be checked against, and
-with each hook the number of log records that were on the disk when it
-started, because Copilot writes the log about 100 ms late and a reader has
-to know what it can find there. Copilot runs on a
-provider's key or the stub model, offline and without a GitHub account.
-Each record is checked against the fields that the schema shipped inside
-the recorded Copilot requires. Replaced beside what every recorder
-replaces: a provider's opaque reasoning and signatures, by key and whatever
-their length, and its ids of requests and answers. In an export and what its
-hooks read, `[dropped by the recorder]` stands for Copilot's system prompt
-and its descriptions of tools and sub-agents, and for a real model's own
-words (reasoning, tool arguments), except the one answer a prompt asks for.
-Three short texts that Copilot puts around a prompt or a tool result, and
-that a model reads too, are kept, because a reader of the export has to
-recognise them: the `<current_datetime>` line before each prompt,
-`<shellId: 0 completed with exit code 0>` in a shell result, and
-`Denied by preToolUse hook: ` before a hook's reason. Copilot reads agent
-definitions (`.claude/agents`) in every folder above the one it works in, so
-this recorder keeps its sandboxes outside the home folder and refuses a place
-that has such a folder above it.
+into). A run that exports is in `tests/fixtures/otlp/`, with the requests
+and what each hook read. The other scenarios are in
+`tests/fixtures/agents/`, with the log and what each hook read. Either kind
+of scenario states the token counts of the log and of Copilot's own totals,
+for a mapping to be checked against, and with each hook the number of log
+records that were on the disk when it started, because Copilot writes the
+log about 100 ms late and a reader has to know what it can find there.
+Copilot runs on a provider's key or the stub model, offline and without a
+GitHub account. Each record is checked against the fields that the schema
+shipped inside the recorded Copilot requires. Replaced beside what every
+recorder replaces: a provider's opaque reasoning and signatures, by key and
+whatever their length, and its ids of requests and answers. In an export and
+what the hooks of that run read, `[dropped by the recorder]` stands for
+Copilot's system prompt and its descriptions of tools and sub-agents, and
+for a real model's own words (reasoning, tool arguments), except the one
+answer a prompt asks for. Three short texts that Copilot puts around a
+prompt or a tool result, and that a model reads too, are kept, because a
+reader of the export has to recognise them: the `<current_datetime>` line
+before each prompt, `<shellId: 0 completed with exit code 0>` in a shell
+result, and `Denied by preToolUse hook: ` before a hook's reason. Copilot
+reads agent definitions (`.claude/agents`) in every folder above the one it
+works in, so this recorder keeps its sandboxes outside the home folder and
+refuses a place that has such a folder above it.
+
+A log is a transcript, so only a reduced one is written:
+`tests/agents/copilot_contract.py` lists the record types and fields that
+stay (structure, ids, times, models, usage) and the texts (the scripted
+prompts, the stub model's words, the planted strings and our own refusals).
+Any other text becomes a placeholder with its kind and length, a record that
+no reader needs is cut down to its place in the log, opaque reasoning is
+emptied, and a record type nobody listed stops the recording. The whole log
+is only ever in the sandbox, which is deleted. A test holds the committed
+logs and hook payloads to the same list.
 
 ### The agent sandbox
 

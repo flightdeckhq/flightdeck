@@ -1850,3 +1850,20 @@ a kept session (its totals would no longer add up); an index condition
 that lists the JSON fields (each new field needs a migration, and rows of
 runs with capture off never leave the index); a few minutes of notice
 after each start (nobody reads a service's log).
+
+## D-M15b -- The default price overrides are in the binary, and an operator's file replaces them whole
+
+**Date:** 2026-12-25
+**Decision:** the default `pricing.yaml` is embedded beside the litellm
+catalogue (`api/internal/store/pricing.yaml`). An operator's file, found
+where it always was, replaces it as a whole. One that cannot be used is
+ignored, and the default file applies as if there were none.
+**Why:** only the Docker image packed the file, so every other install left
+six retired Claude models unpriced, and each new way of installing could
+forget it again. Whole replacement is what a file at
+`/etc/flightdeck/pricing.yaml` in the image already meant.
+**Rejected alternative:** packing the file into the archives, the formula
+and the wheels (four places to keep right, and `go build` has none); laying
+the operator's file over the default one (an entry could then not be removed,
+and an alias could clash with an entry the operator never wrote); a copy at
+the repository root (two files that must agree).

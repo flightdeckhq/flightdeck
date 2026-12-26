@@ -11510,7 +11510,10 @@ Prompts tab shows its captured text instead, and without it the
 capture-disabled message for a signal whose text the plugin always
 sends while capture is on (`context_compacted`, `notification`,
 `task_created`, `task_completed`, `elicitation_requested`), otherwise
-"This event carries no captured text." An embeddings event's Prompts
+"This event carries no captured text." A `context_compacted` signal of a
+Claude Agent SDK run (`framework` is `claude_agent_sdk`) reads the
+latter: the SDK does not give the summary, whatever the capture setting.
+An embeddings event's Prompts
 tab (the drawer passes `PromptViewer` the event's type and its
 `output_dimensions`) shows, under the provider header, the input its
 request sent, under the provider's name for it: Input for an OpenAI or
@@ -11839,7 +11842,11 @@ a call from a client that reports none keeps its base rows. An event
 that names no model (Claude Code's prompt record over OpenTelemetry
 carries none) shows `—` in its Model row and leaves the model out of
 its feed line, a line with nothing else reading `—`; no surface shows
-a model it was not told. A streaming block that holds only `ttft_ms`
+a model it was not told. A `post_call`'s feed line ends `calls not in
+the stream` when its `provider_metadata.query_source` is `unlisted`, and
+`output estimated` when it has an `output_tokens_source`, whichever its
+value; `<EnrichmentSummary>`'s provider metadata lists both keys as
+sent. A streaming block that holds only `ttft_ms`
 and `final_outcome` lists TTFT and Stream outcome and no chunk rows.
 
 The same `<EnrichmentSummary>` and `<SurroundingEventsList>`
@@ -13640,8 +13647,14 @@ interrupted`, then who stopped it when `interrupted_by` says so (`by
 user`, `by another session`, `by a hook or service`) and the reason
 unless it is `stop` or `other` (`turn interrupted · by user · permission
 denied`); for any other outcome it reads `turn ended · <outcome>`. The
-other two read `skill command · /<command_name> · <tool_name>` and
-`directory added · <directory>`.
+SDK's `success` is left out, being what a turn is expected to do, and
+reads `failed` when `is_error` is true, since the SDK also says `success`
+of a turn that ended on an API failure. Either line then gives the turn's
+time, its model turns and its reported cost, each when the signal has it:
+`turn ended · 12.4s · 3 model turns · $0.012 reported`, `turn ended ·
+error_max_turns · 1m 5s · 20 model turns`. The other two read
+`skill command · /<command_name> · <tool_name>` and `directory added ·
+<directory>`.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the

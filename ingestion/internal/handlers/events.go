@@ -176,9 +176,11 @@ type EventPublisher interface {
 
 // DirectiveLookup takes the oldest directive pending for the sessions an
 // event asks for: its own, sessionIDs[0], and those it lists in
-// directive_session_ids.
+// directive_session_ids. LookupPendingForRun takes the oldest one pending
+// for a session or any of its sub-agents that is not closed.
 type DirectiveLookup interface {
 	LookupPending(ctx context.Context, sessionIDs []string) (*DirectiveResponse, error)
+	LookupPendingForRun(ctx context.Context, sessionID string) (*DirectiveResponse, error)
 }
 
 // SessionAttacher reports whether a session_start event is attaching
@@ -805,18 +807,25 @@ func buildResponse(ctx context.Context, dirStore DirectiveLookup, sessionID stri
 		return resp
 	}
 	if d != nil {
-		if !strings.EqualFold(d.SessionID, sessionID) {
-			// The one trace of a Stop that another session's event took,
-			// so at the level the server prints by default.
-			slog.Info("directive of another session delivered",
-				"event_session_id", sessionID,
-				"directive_session_id", d.SessionID,
-				"directive_id", d.ID,
-			)
-		}
+		logOtherSessionsDirective(sessionID, d)
 		resp["directive"] = d
 	}
 	return resp
+}
+
+// logOtherSessionsDirective logs a directive that was handed to an event
+// or heartbeat of sessionID and is addressed to another session. It is the
+// one trace of a Stop that another session took, so it is at the level the
+// server prints by default.
+func logOtherSessionsDirective(sessionID string, d *DirectiveResponse) {
+	if strings.EqualFold(d.SessionID, sessionID) {
+		return
+	}
+	slog.Info("directive of another session delivered",
+		"event_session_id", sessionID,
+		"directive_session_id", d.SessionID,
+		"directive_id", d.ID,
+	)
 }
 
 func extractBearerToken(r *http.Request) string {

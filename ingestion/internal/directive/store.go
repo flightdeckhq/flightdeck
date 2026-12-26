@@ -1,7 +1,7 @@
 // Package directive provides fast lookup for pending control-plane
 // directives. It reads and marks directives through the storage
-// boundary, so it runs on SQLite and Postgres alike: its one statement
-// is the common subset of both dialects.
+// boundary, so it runs on SQLite and Postgres alike: its statements are
+// the common subset of both dialects.
 package directive
 
 import (
@@ -42,11 +42,13 @@ type Store struct {
 	// takePending[n-1] is queryTakePending for db's backend and a lookup
 	// over n sessions.
 	takePending [MaxLookupSessions]string
+	// takePendingForRun is queryTakePendingForRun for db's backend.
+	takePendingForRun string
 }
 
 // NewStore creates a directive Store.
 func NewStore(db *storage.DB) *Store {
-	s := &Store{db: db}
+	s := &Store{db: db, takePendingForRun: queryTakePendingForRun(db.Dialect)}
 	for i := range s.takePending {
 		s.takePending[i] = queryTakePending(db.Dialect, i+1)
 	}
@@ -88,7 +90,51 @@ func queryTakePending(d storage.Dialect, n int) string {
 		LIMIT 1
 	)
 	AND delivered_at IS NULL
-	RETURNING CAST(id AS TEXT), COALESCE(CAST(session_id AS TEXT), ''), action, COALESCE(reason, ''), degrade_to, grace_period_ms, payload`
+	RETURNING ` + directiveColumns
+}
+
+// directiveColumns is what both statements return, in the order take
+// scans it.
+const directiveColumns = `CAST(id AS TEXT), COALESCE(CAST(session_id AS TEXT), ''), action, COALESCE(reason, ''), degrade_to, grace_period_ms, payload`
+
+// queryTakePendingForRun is queryTakePending for the session $2 and every
+// session below it in the parent_session_id tree that is not closed. The
+// walk goes through closed sessions, which may have open ones under them,
+// and UNION, unlike UNION ALL, ends it should the parents form a cycle.
+//
+// The sub-agents' directives are a branch of their own, not one more OR
+// term: Postgres does not use the index on session_id for an OR with a
+// subquery in it and reads at least every pending directive instead.
+func queryTakePendingForRun(d storage.Dialect) string {
+	columns := `id, issued_at, ` + d.InsertionOrder("", "id") + ` AS position`
+	return `
+	UPDATE directives
+	SET delivered_at = $1
+	WHERE id = (
+		SELECT id FROM (
+			SELECT ` + columns + ` FROM directives
+			WHERE (session_id = $2 OR (session_id IS NULL AND flavor = (
+				SELECT flavor FROM sessions WHERE session_id = $2
+			)))
+			AND delivered_at IS NULL
+			UNION ALL
+			SELECT ` + columns + ` FROM directives
+			WHERE session_id IN (
+				WITH RECURSIVE below(session_id, state) AS (
+					SELECT session_id, state FROM sessions WHERE parent_session_id = $2
+					UNION
+					SELECT s.session_id, s.state FROM sessions s
+					JOIN below ON s.parent_session_id = below.session_id
+				)
+				SELECT session_id FROM below WHERE state <> 'closed'
+			)
+			AND delivered_at IS NULL
+		) AS pending
+		ORDER BY issued_at ASC, position ASC
+		LIMIT 1
+	)
+	AND delivered_at IS NULL
+	RETURNING ` + directiveColumns
 }
 
 // LookupPending returns the oldest undelivered directive for the sessions
@@ -102,10 +148,6 @@ func (s *Store) LookupPending(ctx context.Context, sessionIDs []string) (*Direct
 	if len(sessionIDs) == 0 || len(sessionIDs) > MaxLookupSessions {
 		return nil, fmt.Errorf("lookup pending directive: %d sessions, want 1 to %d", len(sessionIDs), MaxLookupSessions)
 	}
-	var (
-		d       Directive
-		payload []byte
-	)
 	args := make([]any, 0, len(sessionIDs)+1)
 	args = append(args, time.Now().UTC())
 	for _, id := range sessionIDs {
@@ -114,7 +156,27 @@ func (s *Store) LookupPending(ctx context.Context, sessionIDs []string) (*Direct
 		// hex digits of either case.
 		args = append(args, strings.ToLower(id))
 	}
-	err := s.db.QueryRowContext(ctx, s.takePending[len(sessionIDs)-1], args...).
+	return s.take(ctx, s.takePending[len(sessionIDs)-1], args, sessionIDs)
+}
+
+// LookupPendingForRun is LookupPending for a session and its sub-agents,
+// at any depth, that are not closed: the oldest undelivered directive
+// addressed to one of them, or to the session's flavor with no session.
+// The directive names the session it was addressed to.
+func (s *Store) LookupPendingForRun(ctx context.Context, sessionID string) (*Directive, error) {
+	args := []any{time.Now().UTC(), strings.ToLower(sessionID)}
+	return s.take(ctx, s.takePendingForRun, args, []string{sessionID})
+}
+
+// take runs one of the store's statements and returns the directive it
+// marked delivered, or nil when it marked none. asked is the sessions the
+// caller named, its own first.
+func (s *Store) take(ctx context.Context, query string, args []any, asked []string) (*Directive, error) {
+	var (
+		d       Directive
+		payload []byte
+	)
+	err := s.db.QueryRowContext(ctx, query, args...).
 		Scan(&d.ID, &d.SessionID, &d.Action, &d.Reason, &d.DegradeTo, &d.GracePeriodMs, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -122,7 +184,7 @@ func (s *Store) LookupPending(ctx context.Context, sessionIDs []string) (*Direct
 	if err != nil {
 		return nil, fmt.Errorf("lookup pending directive: %w", err)
 	}
-	d.SessionID = asAsked(d.SessionID, sessionIDs)
+	d.SessionID = asAsked(d.SessionID, asked)
 	if payload != nil {
 		raw := json.RawMessage(payload)
 		d.Payload = &raw
@@ -131,13 +193,17 @@ func (s *Store) LookupPending(ctx context.Context, sessionIDs []string) (*Direct
 }
 
 // asAsked is the taken row's session in the spelling the caller used for
-// it, so a client can compare it with the ids it sent. A row addressed to
-// a flavor names no session and belongs to the first one.
+// it, so a client can compare it with the ids it sent, or as stored when
+// the caller did not name it. A row addressed to a flavor names no session
+// and belongs to the first one.
 func asAsked(rowSession string, sessionIDs []string) string {
 	for _, id := range sessionIDs {
 		if strings.EqualFold(id, rowSession) {
 			return id
 		}
+	}
+	if rowSession != "" {
+		return rowSession
 	}
 	return sessionIDs[0]
 }

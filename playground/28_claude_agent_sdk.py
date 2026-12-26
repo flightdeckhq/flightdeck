@@ -11,7 +11,7 @@ with its result, its failure and its time, every turn's result is a
 ``turn_ended`` signal, and the end of the run (or the client's
 disconnect) closes it.
 
-Fourteen sections:
+Fifteen sections:
 
 1. ``query()`` -- one run that lists a scratch directory with Bash.
 2. ``ClaudeSDKClient`` -- two turns on one connection, one session.
@@ -39,8 +39,11 @@ Fourteen sections:
     outcomes and durations, the ``context_compacted`` signal, and
     Flightdeck's estimate printed beside the cost the SDK states.
 13. A model that does not exist -- the turn's failed call is an
-    ``llm_error``.
+    ``llm_error``, and the ``session_end`` quotes the result.
 14. Capture off -- the same tokens, and no content on any event.
+15. Failed runs with capture off -- a model that does not exist, and a run
+    out of turns: the ``session_end`` says what failed, and what the SDK
+    said of it is on no event.
 
 Sections 1, 2, 9, 10 and 14 also hold the run's events, summed per model,
 to the ``model_usage`` of the last ``ResultMessage`` the script itself
@@ -120,6 +123,9 @@ COST_TOLERANCE = 1e-6
 # ends when this script reads its last message, a moment after Claude Code
 # wrote it.
 READ_DELAY_MS = 250
+# How much of a failure's text is looked for in the events: enough to know
+# it by, and less than the sensor cuts any text to.
+OPENING_CHARS = 40
 
 
 def _options(cwd: str) -> Any:
@@ -925,16 +931,32 @@ def _check_turns(results: list[Any], estimated_before: float, started: float) ->
     )
 
 
-async def _failed_run(cwd: str) -> Any:
-    options = _options(cwd)
-    options.model = "claude-that-does-not-exist"
+async def _failed_run(prompt: str, options: Any) -> Any:
     result = None
     # The SDK raises after the result of a run that failed.
     with contextlib.suppress(Exception):
-        async for message in sdk.query(prompt="hi", options=options):
+        async for message in sdk.query(prompt=prompt, options=options):
             if isinstance(message, sdk.ResultMessage):
                 result = message
     return result
+
+
+async def _no_model_run(cwd: str) -> Any:
+    options = _options(cwd)
+    options.model = "claude-that-does-not-exist"
+    return await _failed_run("hi", options)
+
+
+async def _out_of_turns_run(cwd: str) -> Any:
+    options = _options(cwd)
+    options.max_turns = 1
+    return await _failed_run("Run `ls` with Bash, then name the files.", options)
+
+
+def _run_error(events: list[dict[str, Any]]) -> Any:
+    """``error`` of the run's stored ``session_end``."""
+    end = next(e for e in events if e["event_type"] == "session_end")
+    return (end.get("payload") or {}).get("error")
 
 
 def _check_failed(result: Any, started: float) -> None:
@@ -951,6 +973,9 @@ def _check_failed(result: Any, started: float) -> None:
         problems.append(f"llm_error events {errors}, want one of {want}")
     if [t.get("api_error_status") for t in _turns(events)] != [404]:
         problems.append(f"turn_ended signals {_turns(events)}")
+    want_end = {"type": "api_error", "http_status": 404, "message": result.result}
+    if _run_error(events) != want_end:
+        problems.append(f"session_end error {_run_error(events)}, want {want_end}")
     _report(
         "a turn a failed model call ended",
         problems,
@@ -974,6 +999,34 @@ def _check_capture_off(result: Any, started: float) -> None:
         problems,
         started,
         f"session={result.session_id} {_tokens_line(events, result)}",
+    )
+
+
+def _check_failed_capture_off(result: Any, started: float) -> None:
+    events = _ended_events(result.session_id)
+    problems = []
+    want = {"type": result.terminal_reason or result.subtype}
+    if result.api_error_status is not None:
+        want["http_status"] = result.api_error_status
+    if _run_error(events) != want:
+        problems.append(f"session_end error {_run_error(events)}, want {want}")
+    said = [text for text in (result.result, *(result.errors or [])) if text]
+    if not said:
+        problems.append("the SDK said nothing of the failure, so nothing is proved")
+    stored = json.dumps(events)
+    problems += [
+        f"{text!r} left the process"
+        for text in said
+        if json.dumps(text[:OPENING_CHARS])[1:-1] in stored
+    ]
+    held = [e["event_type"] for e in events if e.get("has_content")]
+    if held:
+        problems.append(f"events with content: {held}")
+    _report(
+        f"a failed run with capture off ({want['type']})",
+        problems,
+        started,
+        f"session={result.session_id} said={said} stored={_run_error(events)}",
     )
 
 
@@ -1069,14 +1122,18 @@ def _main() -> None:
         _check_turns(asyncio.run(_turns_run(cwd)), before, started)
 
         started = time.monotonic()
-        _check_failed(asyncio.run(_failed_run(cwd)), started)
+        _check_failed(asyncio.run(_no_model_run(cwd)), started)
 
-        # Last, on a sensor of its own: what a run reports without capture.
+        # Last, on a sensor of their own: what runs report without capture.
         flightdeck_sensor.teardown()
         init_sensor(str(uuid.uuid4()), flavor=FLAVOR, capture_prompts=False)
         flightdeck_sensor.patch(quiet=True, providers=[Provider.CLAUDE_AGENT_SDK])
         started = time.monotonic()
         _check_capture_off(asyncio.run(_query_run(cwd)), started)
+
+        for failed_run in (_no_model_run, _out_of_turns_run):
+            started = time.monotonic()
+            _check_failed_capture_off(asyncio.run(failed_run(cwd)), started)
 
     flightdeck_sensor.teardown()
 

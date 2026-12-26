@@ -41,6 +41,7 @@ from .conftest import (
 )
 from .test_sensor_e2e import (
     _force_reset_sensor,
+    _query_event_content_for_session,
     _query_events_for_flavor,
 )
 
@@ -806,3 +807,87 @@ def test_how_each_turn_ended_is_stored(
     assert _estimated_cost(unique_flavor) == pytest.approx(
         (200 * MAIN_INPUT + 6 * MAIN_OUTPUT) / 1_000_000
     )
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        # A refusal: the result repeats the model's words, which are the
+        # call's content and no error's text.
+        (
+            {"terminal_reason": "refusal", "result": "SECRET reply"},
+            {"type": "refusal"},
+        ),
+        (
+            {
+                "terminal_reason": "api_error",
+                "api_error_status": 500,
+                "result": "API Error: 500 SECRET",
+            },
+            {
+                "type": "api_error",
+                "http_status": 500,
+                "message": "API Error: 500 SECRET",
+            },
+        ),
+        (
+            {"subtype": "error_max_turns", "errors": ["SECRET: out of turns"]},
+            {"type": "error_max_turns", "message": "SECRET: out of turns"},
+        ),
+    ],
+    ids=["refusal", "api_error", "max_turns"],
+)
+def test_a_failed_runs_text_is_stored_only_under_capture(
+    fake_cli: dict[str, Any],
+    unique_flavor: str,
+    failure: dict[str, Any],
+    error: dict[str, Any],
+    capture_prompts: bool,
+) -> None:
+    sdk = claude_agent_sdk
+    sdk_session = fake_cli["session"]
+    result = {
+        "subtype": "success",
+        "duration_ms": 900,
+        "duration_api_ms": 800,
+        "is_error": True,
+        "num_turns": 1,
+        "session_id": sdk_session,
+    }
+    fake_cli["script"] = [
+        _messages(sdk_session)[0],
+        sdk.AssistantMessage(
+            content=[sdk.TextBlock(text="SECRET reply")],
+            model=MAIN_MODEL,
+            message_id="msg_it_failed",
+            usage={"input_tokens": 100, "output_tokens": 3},
+        ),
+        sdk.ResultMessage(**{**result, **failure}),
+    ]
+    _run(capture_prompts=capture_prompts, messages=3)
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    events = _sdk_events(unique_flavor, sdk_session)
+    end = next(e for e in events if e["event_type"] == "session_end")
+    assert end["payload"]["state"] == "error"
+    contents = _query_event_content_for_session(sdk_session)
+    if capture_prompts:
+        assert end["payload"]["error"] == error
+        assert len(contents) == 1
+        assert "SECRET reply" in repr(contents)
+        assert "SECRET reply" not in repr(events)
+    else:
+        assert end["payload"]["error"] == {
+            k: v for k, v in error.items() if k != "message"
+        }
+        assert contents == []
+        assert "SECRET" not in repr(events)

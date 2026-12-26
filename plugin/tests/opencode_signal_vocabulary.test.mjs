@@ -67,8 +67,28 @@ describe("the OpenCode plugin's signals and the shared list", () => {
 });
 
 // Under these names the records of a recording hold what a person, a model or
-// a tool wrote.
-const TEXTS = new Set(["input", "text", "message", "resources"]);
+// a tool wrote. `resources` and `save` are what a permission is asked for,
+// taken from the tool's input. Names, ids, folders and the settings of MCP
+// servers are under others and stay.
+const TEXTS = new Set([
+  "body",
+  "delta",
+  "description",
+  "feedback",
+  "input",
+  "message",
+  "messages",
+  "output",
+  "reasoningEncryptedContent",
+  "resources",
+  "save",
+  "text",
+  "title",
+]);
+
+// What the recorder leaves in place of a text (tests/otlp/content_rule.py). A
+// text it keeps whole, such as a line of our own files, does not look like it.
+const PLACEHOLDER = /\[[^\]:]+: \d+ characters\]|\[(?:dropped|cut) by the recorder\]|\[opaque\]/;
 
 /** `value` with every string in one of TEXTS replaced by MARK. */
 function marked(value, inText = false) {
@@ -82,8 +102,9 @@ function marked(value, inText = false) {
 const written = (name, change = () => {}) =>
   changed(name, (record) => {
     change(record);
-    // An answer keeps the question it is found by.
     if (record.kind === "event" || record.kind === "hook") record.data = marked(record.data);
+    // An answer keeps the question it is found by.
+    if (record.kind === "answer") record.data.result = marked(record.data.result);
   });
 
 const PLAYED = [
@@ -98,6 +119,15 @@ const PLAYED = [
 ];
 
 describe("the signals of every recording of OpenCode 2", () => {
+  it("are looked for in recordings where no text the recorder replaced is left unmarked", () => {
+    for (const [name, recording] of PLAYED) {
+      for (const { kind, name: type, data } of recording().records) {
+        const [left] = JSON.stringify(data).match(PLACEHOLDER) ?? [];
+        assert.equal(left, undefined, `${name}: a text of ${kind} ${type} is under a name TEXTS lacks`);
+      }
+    }
+  });
+
   it("have every listed key and no text, but for a tool's input where the list says so", async (t) => {
     const sent = {};
     for (const [name, recording] of PLAYED) {

@@ -884,6 +884,11 @@ export function takeOwedSubagentEnd(outerSessionId, childSessionId) {
   return takeOwed(OWED_SUBAGENT_ENDS, outerSessionId, childSessionId);
 }
 
+/** Whether another live process holds the owed end of ``childSessionId``. Reads only; takes nothing. */
+export function owedSubagentEndHeld(outerSessionId, childSessionId) {
+  return heldByAnother(readOwedSubagentEnds(outerSessionId)[childSessionId]);
+}
+
 /** Let go of this process's hold on an owed end, after a failed POST. */
 export function releaseOwedSubagentEnd(outerSessionId, childSessionId) {
   releaseOwed(OWED_SUBAGENT_ENDS, outerSessionId, childSessionId);

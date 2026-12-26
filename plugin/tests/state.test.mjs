@@ -42,6 +42,7 @@ import {
   oweSubagentEnd,
   oweSubagentEndOnce,
   oweToolCall,
+  owedSubagentEndHeld,
   readOwedSubagentEnds,
   readOwedToolCalls,
   readSessionMintTime,
@@ -516,10 +517,12 @@ describe("the end of a subagent no SubagentStop ends", () => {
     oweSubagentEndOnce(outer, child, entry);
     assert.deepEqual(readOwedSubagentEnds(outer), { [child]: { agent: "a1", pid: process.ppid } });
     assert.equal(isSubagentEnded(child), false);
+    assert.equal(owedSubagentEndHeld(outer, child), true);
   });
 
   it("is owed again when the process that held it died before it left the marker", () => {
     const { outer, child } = owing(2147483646);
+    assert.equal(owedSubagentEndHeld(outer, child), false);
     oweSubagentEndOnce(outer, child, entry);
     assert.deepEqual(readOwedSubagentEnds(outer), { [child]: owed });
     assert.equal(isSubagentEnded(child), true);

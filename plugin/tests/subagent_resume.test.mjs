@@ -1268,6 +1268,46 @@ describe("a subagent that was interrupted", () => {
     });
   }
 
+  /**
+   * Run SessionEnd while the hook ``event``, which holds the end of the
+   * subagent of ``session`` (working()), stands still at ``call``, and kill
+   * that hook once the worker has passed the end over.
+   */
+  async function killedUnderSessionEnd({ conv, box, sid, child, hook }, event, call) {
+    const other = interruptedSubagent({ agent: "b1", agentType: conv.agentType, parent: conv.parent, sid, stateDir: box.stateDir });
+    const standing = runScript(JSON.stringify(event), signalledAt(box.env, { ...call, signal: "SIGSTOP" }));
+    await pollUntil(() => existsSync(signalledFile(box.env)), "the hook holding the end");
+    let ending;
+    try {
+      ending = hook("SessionEnd", { reason: "other" });
+      // The worker sends the other subagent's end in the same pass.
+      await pollUntil(() => endCounts([child, other]).includes(1), "the worker's first end");
+      assert.deepEqual(endCounts([child, other]).sort(), [0, 1]);
+    } finally {
+      process.kill(Number(readFileSync(signalledFile(box.env), "utf8")), "SIGKILL");
+    }
+    await Promise.all([standing, ending]);
+    assert.deepEqual(endCounts([child, other]), [1, 1]);
+  }
+  const TAKEN = ["has taken the end to send it", { fn: "openSync", part: "emitted-" }];
+
+  for (const [moment, call] of [["has owed the end and not left the marker", { fn: "mkdirSync", part: "subagent-ends-", nth: 2 }], TAKEN]) {
+    it(`is ended by the SessionEnd worker when the hook that found it is killed under it, once it ${moment}`, async () => {
+      const session = await working();
+      append(session.conv.sub, [...cutOff(msgId()), markerRecord()]);
+      await killedUnderSessionEnd(session, rootHook(session.conv, "Stop"), call);
+    });
+  }
+
+  it("beside one that stopped by itself, whose SubagentStop is killed under the SessionEnd worker, leaves neither open", async () => {
+    const session = await working();
+    const id = msgId();
+    append(session.conv.sub, [assistantRecord(id)]);
+    const stop = { agent_transcript_path: session.conv.sub, last_assistant_message: `turn ${id}` };
+    await killedUnderSessionEnd(session, agentHook(session.conv, "SubagentStop", stop), TAKEN[1]);
+    assert.deepEqual(session.events(), ["session_start", postCallEventId(id), "session_end"]);
+  });
+
   it("keeps its reason when the end's POST fails, and can be resumed", async () => {
     const { conv, box, child, bodies, events, hook } = await working();
     const [first, second] = [msgId(), msgId()];

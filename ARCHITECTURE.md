@@ -4417,7 +4417,11 @@ the process working on it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
 `Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
 the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
-turn's claim, an entry whose process is alive is left to it. The end's event `id` is derived from the child's session id and the
+turn's claim, an entry whose process is alive is left to it. No hook comes
+after the worker, and a hook still running can be killed when Claude Code
+exits, so the worker waits up to three seconds for a live process that
+holds an end, and sends the end itself when that process dies or lets go
+of it. The end's event `id` is derived from the child's session id and the
 end's time (`uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://claude-code/subagent_end/<child session id>/<time>")`), so
 every send of one end is the same event, which the worker stores once: the

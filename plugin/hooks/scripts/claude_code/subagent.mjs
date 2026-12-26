@@ -21,6 +21,7 @@ import {
   isSubagentEnded,
   markSessionStarted,
   markSubagentEnded,
+  owedSubagentEndHeld,
   owedToolCallHeld,
   oweSubagentEnd,
   oweSubagentEndOnce,
@@ -774,8 +775,9 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
 // finish with the end that execution owes, so that the resume's
 // session_start follows that end: the end's POST (TIMEOUT_MS, 2 s in
 // core/poster.mjs) and a margin for the hook's own start-up. The
-// SessionEnd worker waits as long for a live hook still sending a
-// subagent's tool event before its last try at that subagent's end.
+// SessionEnd worker waits as long for a live hook that holds a subagent's
+// end, or is still sending one of its tool events, before its last try at
+// that end.
 export const SUBAGENT_OWED_END_WAIT_MS = 3000;
 
 /**
@@ -1268,9 +1270,9 @@ export async function oweInterruptedSubagentEnds({ outerSessionId, parentTranscr
  * turns and tool events its execution had not sent. ``basePayload`` is
  * the outer session's. An entry a live process holds is left to it.
  * Returns ``{failed, pending}``: ``failed`` is true once a POST failed,
- * which stops the pass; ``pending`` lists the children whose end waits
- * for a tool event a live hook is still sending, released for a later
- * flush while the pass goes on with the other ends.
+ * which stops the pass; ``pending`` lists the children whose end a live
+ * hook holds, or waits for a tool event a live hook is still sending (then
+ * released for a later flush), while the pass goes on with the other ends.
  */
 export async function sendOwedSubagentEnds({
   cfg,
@@ -1286,7 +1288,10 @@ export async function sendOwedSubagentEnds({
   const pending = [];
   for (const childSessionId of Object.keys(readOwedSubagentEnds(outerSessionId))) {
     const entry = takeOwedSubagentEnd(outerSessionId, childSessionId);
-    if (!entry) continue;
+    if (!entry) {
+      pending.push(childSessionId);
+      continue;
+    }
     const role = typeof entry.role === "string" ? entry.role : "";
     const valid =
       typeof entry.agent === "string" &&
@@ -1336,8 +1341,8 @@ export async function sendOwedSubagentEnds({
  * still owed, an interrupted subagent's included, then the unsent turns
  * of every subagent transcript written since the session was minted (one
  * killed with the session has no SubagentStop to send them), then once
- * more any end left waiting for a tool event a live hook was still
- * sending. Only for a session with a mint time: without that bound the
+ * more any end left to a live hook, or waiting for a tool event one was
+ * still sending. Only for a session with a mint time: without that bound the
  * pass could send an earlier session's turns under this session's
  * children. ``laterMint`` looks for a later session a resume has minted
  * meanwhile, whose turns the pass leaves to it.
@@ -1412,15 +1417,20 @@ export async function finishSubagentsAtSessionEnd({
     });
     if (tools.failed) return;
   }
-  // An end left waiting for a tool event a live hook was still sending
-  // gets its last try once those hooks are done, waiting for them at most
-  // SUBAGENT_OWED_END_WAIT_MS so that the end still follows the event. A
-  // hook still sending after that leaves the end unsent.
+  // An end a live hook holds, or that waits for a tool event one is still
+  // sending, gets its last try once those hooks are done or dead (a hook
+  // still running can be killed when Claude Code exits), waiting for them at
+  // most SUBAGENT_OWED_END_WAIT_MS so that the end still follows the event.
+  // A hook still at work after that leaves the end to itself.
   if (ends.pending.length > 0) {
     const waitUntil = Math.min(Date.now() + SUBAGENT_OWED_END_WAIT_MS, deadline ?? Infinity);
-    while (ends.pending.some((child) => owedToolCallHeld(child)) && Date.now() < waitUntil) {
+    const held = (child) => owedToolCallHeld(child) || owedSubagentEndHeld(outerSessionId, child);
+    while (ends.pending.some(held) && Date.now() < waitUntil) {
       await new Promise((resolve) => setTimeout(resolve, SUBAGENT_RESUME_POLL_MS));
     }
+    // One killed while it recorded an interrupted subagent's end may have
+    // left no ended marker, without which the end is not sent.
+    await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript });
     await sendOwedSubagentEnds(owedEnds);
   }
 }

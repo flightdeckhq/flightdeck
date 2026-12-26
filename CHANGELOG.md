@@ -6,6 +6,20 @@ All notable changes to Flightdeck are documented here.
 
 ### Security
 
+- **A secret in an MCP server's address stays on the machine.** An address
+  can refer to an environment variable (`npx srv --key ${API_KEY}`), or
+  hold a password or a token (`https://user:pass@host/mcp?key=...`). Until
+  now the variable's value was in the sensor's `mcp_server_attached` and in
+  the Claude Code plugin's `mcp_policy_user_remembered` event and its file
+  of remembered approvals, and a URL's password and query were in
+  `policy_mcp_warn`, `policy_mcp_block`, the run's list of MCP servers and
+  the sensor's error message. All of them now show the reference as it is
+  written and a URL without its user name, password, query and fragment. A
+  token that an agent's own code puts into a URL's path or a command's
+  arguments cannot be told from the rest and is still shown: hand it over
+  in a header or an environment variable. Events already stored keep what
+  they have; an approval in the plugin's file is rewritten when its server
+  is next called.
 - **gorilla/websocket is on the upstream commit that fixes GO-2026-6278**
   (GHSA-w67g-5rqw-f597): v1.5.3 draws a WebSocket client's frame mask
   keys from `math/rand`, which is predictable. Flightdeck uses the
@@ -326,6 +340,16 @@ All notable changes to Flightdeck are documented here.
   for an IPv6 address (stored without its brackets, `https://::1:8080/mcp`)
   or for an international host in Unicode matches nothing any more, and
   its policy cannot be saved until it is typed again.
+- **The sensor and the Claude Code plugin read addresses by the same
+  algorithm.** An entry with a `${VAR}` reference applies on each host to
+  the server the reference stands for there, and an entry for a `ws://` or
+  `wss://` server applies. A server whose URL cannot be read for certain
+  gets the strictest decision the policy holds: an allow entry no longer
+  lets it through and any deny entry for a URL applies to it. In allowlist
+  mode the plugin asks about it at every call, also when it was approved
+  before, and says how to write the URL. With no entries in blocklist mode,
+  the default, nothing changes. Every other approval given before the
+  upgrade still counts.
 - **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
   `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
   `orchestration`, `python_version` and `process_name`, the most common
@@ -437,6 +461,15 @@ All notable changes to Flightdeck are documented here.
   Claude Models on Google Cloud (Anthropic managed) were estimated at
   the standard rate; they are now estimated at the fast-mode price,
   twice that.
+- **A block of an MCP server that reports no name, or has no URL or
+  command, reaches the dashboard.** Ingestion refused the sensor's
+  `policy_mcp_block` for a server in the agent's own process and for an
+  mcp 2.x server that does not identify itself, because the name or the
+  address was empty. The first is now `named://unidentified/<name>`, which
+  a policy entry can name too, and the second is called `unnamed`; both are
+  in the run's list of MCP servers.
+- Two MCP servers that report one name over the same transport are both in
+  the run's list of MCP servers. The sensor listed the first only.
 - An MCP policy entry for a URL with an escaped character in its path,
   such as `https://example.com/a%20b/mcp`, was stored decoded and matched
   no agent. It is stored as agents send it, and an entry with a `${VAR}`

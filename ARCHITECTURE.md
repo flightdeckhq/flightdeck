@@ -17789,15 +17789,19 @@ makes a folder to open there, whose `.cursor/hooks.json` runs the recorder
 through the very command string a connector would install, prints the prompts
 to send, and answers every hook with "no decision". It touches no settings of
 the user's. The list in `internal/connect/cursorpayload` says what stays of a
-payload: ids, names, numbers, states, and paths inside that folder. The
-prompts it printed stay as well. Every other text becomes a placeholder with
-its kind and length before anything is written, and the account's email
-address a fixed one. Of a person's own MCP servers nothing stays, neither
-their names nor what goes into a call and comes out. A field nobody listed
-keeps its name and the kind of its value, so that a recording shows what is
-new without its content. A test holds every
-committed Cursor payload to the list, and the hand-written ones to the pages
-they name.
+payload: ids, names, numbers, flags and states. Of the paths two stay, the
+folder opened in Cursor and the `notes.txt` a prompt asks for in it, with a
+stand-in for the folder. The prompts it printed stay as well. Every other
+text, any other path included, becomes a placeholder with its kind and length
+before anything is written, and the account's email address a fixed one. A
+person's own MCP servers and their tools are not named, and of what goes into
+a call and comes out only its size stays: whether it was an object or a text,
+with the number of its members or characters. A field nobody listed keeps its
+name, and of its value the kind and the size, so that a recording shows what
+is new without its content. On Windows the recorder starts only when its own
+name ends in `.exe`, since no hook could run it otherwise. A test holds every
+file of a committed Cursor scenario and every member of its lines to the list,
+and the hand-written payloads to the pages they name.
 
 ### The agent sandbox
 

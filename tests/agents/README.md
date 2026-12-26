@@ -103,20 +103,34 @@ The recorded payloads are described in `tests/fixtures/otlp/README.md` and
 For a person who has Cursor. It works in a folder of its own and leaves
 `~/.cursor` alone; other hooks you have installed keep running beside it.
 
-1. Build the recorder on the system Cursor runs on, or for it
-   (`GOOS=windows`), and keep it where it is until you are done, since the
-   hooks run it:
+1. Build the recorder from this repository, and keep it where it is until
+   you are done, since the hooks run it. On Linux and macOS:
 
    ```
    go build -o cursor-recorder ./internal/connect/cursorpayload/recorder
    ```
 
-2. Run it with the path of a new folder. It makes `workspace/`, whose
-   `.cursor/hooks.json` runs the recorder for every hook on the list, and
-   `recording/`, and prints the prompts:
+   On Windows, where the name has to end in `.exe`, or no hook can run it:
+
+   ```
+   go build -o cursor-recorder.exe ./internal/connect/cursorpayload/recorder
+   ```
+
+   To build that one on Linux or macOS, put `GOOS=windows` before the command,
+   and copy the file over.
+2. Run it on the system Cursor runs on, with the path of a new folder. It
+   makes `workspace/`, whose `.cursor/hooks.json` runs the recorder for every
+   hook on the list, and `recording/`, and prints the prompts. On Linux and
+   macOS:
 
    ```
    ./cursor-recorder ~/cursor-recording
+   ```
+
+   On Windows, in PowerShell:
+
+   ```
+   .\cursor-recorder.exe $HOME\cursor-recording
    ```
 
 3. Open `workspace/` in Cursor, trust it, and send the prompts it printed.

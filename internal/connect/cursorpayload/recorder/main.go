@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -59,20 +60,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "usage: cursor-recorder <new folder>")
 		return 2
 	}
-	if err := start(args[0], stdout); err != nil {
+	self, err := os.Executable()
+	if err == nil {
+		err = start(runtime.GOOS, self, args[0], stdout)
+	}
+	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "cursor-recorder:", err)
 		return 1
 	}
 	return 0
 }
 
-// start makes the folder and says what to do in it.
-func start(folder string, out io.Writer) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
+// start makes the folder and says what to do in it. self is this program,
+// which the hooks run.
+func start(system, self, folder string, out io.Writer) error {
+	// PowerShell does not run a file without the extension. It hands it to
+	// Windows, which asks the person what to open it with, and the hook
+	// counts as one that worked.
+	if system == "windows" && !strings.EqualFold(filepath.Ext(self), ".exe") {
+		return fmt.Errorf("no hook can run %s: its name has to end in .exe", self)
 	}
-	if folder, err = filepath.Abs(folder); err != nil {
+	folder, err := filepath.Abs(folder)
+	if err != nil {
 		return err
 	}
 	if left, err := os.ReadDir(folder); err == nil && len(left) > 0 {
@@ -155,13 +164,12 @@ func record(args []string, stdin io.Reader, now time.Time) error {
 	h.Mark = marked
 	switch {
 	case len(bytes.TrimSpace(payload)) == 0:
-		h.Problem = "the hook got no input"
+		h.Problem = cursorpayload.NoInput
 	case len(input) > maxInput:
-		h.Problem = "the input is larger than the recorder reads"
+		h.Problem = cursorpayload.TooLarge
 	default:
 		if h.Payload, err = (cursorpayload.Reducer{Workspace: s.Workspace}).Payload(payload); err != nil {
-			// The error of a JSON parser can quote the input.
-			h.Problem = fmt.Sprintf("the input is no JSON object; it has %d bytes", len(payload))
+			h.Problem = cursorpayload.NoObject(len(payload))
 		}
 	}
 	var line bytes.Buffer

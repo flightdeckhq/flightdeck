@@ -227,6 +227,25 @@ func TestWhatTheRecorderSetsUp(t *testing.T) {
 	}
 }
 
+// On Windows a hook cannot run a program whose name has no .exe, and nothing
+// would say so: the recording would only stay empty.
+func TestTheRecorderNeedsANameItsHooksCanRun(t *testing.T) {
+	for _, c := range []struct {
+		system, name string
+		ok           bool
+	}{{"windows", "cursor-recorder", false}, {"windows", "cursor-recorder.exe", true}, {"windows", "RECORDER.EXE", true}, {"windows", "recorder.v1", false}, {"linux", "cursor-recorder", true}} {
+		folder := filepath.Join(t.TempDir(), "recording")
+		var out strings.Builder
+		err := start(c.system, filepath.Join(t.TempDir(), c.name), folder, &out)
+		if (err == nil) != c.ok || err != nil && !strings.Contains(err.Error(), ".exe") {
+			t.Errorf("%s on %s: %v", c.name, c.system, err)
+		}
+		if _, err := os.Stat(folder); (err == nil) != c.ok || (out.Len() > 0) != c.ok {
+			t.Errorf("%s on %s: the folder is %v, and it printed %q", c.name, c.system, err, out.String())
+		}
+	}
+}
+
 // Whatever a hook gets, Cursor gets {} with exit 0, and the recording says
 // what was wrong without a word of the input.
 func TestAHookThatCannotBeRecorded(t *testing.T) {

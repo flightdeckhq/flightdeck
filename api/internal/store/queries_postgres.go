@@ -17,8 +17,16 @@ type queries interface {
 	// the writer's IMMEDIATE transaction already holds the lock.
 	forUpdate() string
 	// priceJoin joins each LLM event aliased e to its model_pricing row
-	// as mp (see CostPriceJoinSQL), or no row.
+	// as mp, or to no row: the exact id's before the undated id's, then
+	// the platform family's before the direct one. A query that uses it
+	// starts with priceCTE (withCTEs), and counts the cost of LLM events
+	// only (costEventFilter): another event may find a row too.
 	priceJoin() string
+	// priceCTE is the common table expression priceJoin reads, or "".
+	priceCTE() string
+	// noPriceRow is a boolean expression over priceJoin's result: the
+	// event found no price.
+	noPriceRow() string
 	// frameworkLabels is the FROM fragment that yields, for the
 	// sessions row aliased s, one row per distinct framework label of
 	// s.context.frameworks (the part before the "/"), with the label in
@@ -27,10 +35,6 @@ type queries interface {
 	frameworkLabels() string
 	// frameworkLabelExpr is the label column frameworkLabels defines.
 	frameworkLabelExpr() string
-	// contextFacets is the query behind GetContextFacets: (key, value,
-	// count) over every session's context, arrays unnested element by
-	// element.
-	contextFacets() string
 }
 
 func queriesFor(b storage.Backend) queries {
@@ -48,18 +52,23 @@ func (postgresQueries) jsonArrayAgg(expr string) string {
 
 func (postgresQueries) forUpdate() string { return " FOR UPDATE" }
 
-// priceJoin: the exact id before the undated id, the platform family's
-// row before the direct one. The LATERAL evaluates per event.
+// priceJoin: Postgres caches the LATERAL (a Memoize node) by the columns
+// of e it reads, so it must read e.model and e.platform and no other:
+// the window has a few dozen pairs of those and as many token counts as
+// calls. The event filter therefore sits on the join.
 func (postgresQueries) priceJoin() string {
 	return `LEFT JOIN LATERAL (
 		SELECT p.* FROM model_pricing p
-		WHERE ` + costEventFilter + `
-		  AND p.model_id IN (e.model, ` + undatedModelSQL + `)
+		WHERE p.model_id IN (e.model, ` + undatedModelSQL("e.model") + `)
 		  AND p.platform IN (` + platformFamilySQL + `, 'direct')
 		ORDER BY (p.model_id = e.model) DESC, (p.platform = 'direct') ASC
 		LIMIT 1
-	) mp ON TRUE`
+	) mp ON ` + costEventFilter
 }
+
+func (postgresQueries) priceCTE() string { return "" }
+
+func (postgresQueries) noPriceRow() string { return "mp.model_id IS NULL" }
 
 // frameworkLabels unnests the array in a LATERAL subquery that
 // de-duplicates labels per session, so a session tagged with two
@@ -75,27 +84,3 @@ func (postgresQueries) frameworkLabels() string {
 }
 
 func (postgresQueries) frameworkLabelExpr() string { return "framework_labels.fw" }
-
-// contextFacets: scalar values take the #>> '{}' branch (text of the
-// scalar), array values the jsonb_array_elements_text branch (one row
-// per element). The jsonb_typeof guards make the branches exclusive.
-func (postgresQueries) contextFacets() string {
-	return `
-		WITH context_pairs AS (
-			SELECT key, value
-			FROM sessions, jsonb_each(context)
-			WHERE context IS NOT NULL
-		)
-		SELECT key, val AS value, COUNT(*) AS count
-		FROM context_pairs,
-		     LATERAL (
-		         SELECT jsonb_array_elements_text(value) AS val
-		         WHERE jsonb_typeof(value) = 'array'
-		         UNION ALL
-		         SELECT value #>> '{}' AS val
-		         WHERE jsonb_typeof(value) <> 'array'
-		     ) expanded
-		WHERE val IS NOT NULL
-		GROUP BY key, val
-		ORDER BY key ASC, count DESC, val ASC`
-}

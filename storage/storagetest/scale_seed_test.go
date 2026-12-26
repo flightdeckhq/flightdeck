@@ -16,7 +16,7 @@ var seedEnd = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 // seedEvents keeps a seed to a few seconds under the race detector
 // while the landmark runs give every tree shape and state a test looks
 // for; the breadth of models and flavors is the scale check's.
-const seedEvents = 800
+const seedEvents = 1200
 
 // maxTreeEvents bounds how far a seed passes its target: one more tree.
 const maxTreeEvents = 800
@@ -129,6 +129,27 @@ func TestSeedScaleRows(t *testing.T) {
 				}
 			}
 
+			// Every run whose client is a sensor or the plugin says which
+			// process and commit it ran on; a process id is all but unique
+			// to its run, a commit is shared by the runs of a day. Claude
+			// Code's own session id is on the plugin's runs only.
+			d := db.Dialect
+			key := func(k string) string { return "CAST(" + d.JSONText("context", k) + " AS TEXT)" }
+			clients := count(t, db, "SELECT COUNT(*) FROM sessions WHERE client_type <> 'otlp'")
+			for _, k := range []string{"pid", "git_commit"} {
+				if got := count(t, db, "SELECT COUNT("+key(k)+") FROM sessions"); got != clients {
+					t.Errorf("%d runs carry %s, want the %d of the sensor and the plugin", got, k, clients)
+				}
+			}
+			if got := count(t, db, "SELECT COUNT(DISTINCT "+key("pid")+") FROM sessions"); got < clients*95/100 {
+				t.Errorf("%d distinct process ids in %d runs, want nearly one per run", got, clients)
+			}
+			if got := count(t, db, "SELECT COUNT(*) FROM sessions WHERE "+key("claude_code_session_id")+
+				" <> CAST(COALESCE(parent_session_id, session_id) AS TEXT) OR ("+key("claude_code_session_id")+
+				" IS NOT NULL) <> (client_type = 'claude_code')"); got != 0 {
+				t.Errorf("%d runs with a wrong claude_code_session_id", got)
+			}
+
 			// Capture is on for roughly half the runs.
 			on := count(t, db, "SELECT COUNT(*) FROM sessions WHERE capture_prompts")
 			if frac := float64(on) / float64(st.Sessions); frac < 0.3 || frac > 0.7 {
@@ -163,6 +184,13 @@ func TestSeedScaleRows(t *testing.T) {
 			) SELECT MAX(depth) FROM tree`, st.DeepRoot)
 			if depth != 3 {
 				t.Errorf("deep tree depth = %d, want 3", depth)
+			}
+			if got := count(t, db, "SELECT COUNT(*) FROM sessions WHERE parent_session_id = $1", st.WideRoot); got != st.WideRootChildren || got < 3 {
+				t.Errorf("wide root has %d children, stats say %d", got, st.WideRootChildren)
+			}
+			if got := count(t, db, `SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM sessions
+				WHERE parent_session_id IS NOT NULL GROUP BY parent_session_id) c`); got != st.WideRootChildren {
+				t.Errorf("a run has %d children, more than the wide root's %d", got, st.WideRootChildren)
 			}
 			if got := count(t, db, `SELECT COUNT(*) FROM sessions WHERE session_id = $1 AND agent_id IS NULL
 				AND context IS NULL AND flavor = 'unknown'`, st.ParentStub); got != 1 {

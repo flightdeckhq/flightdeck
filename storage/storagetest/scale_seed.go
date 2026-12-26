@@ -93,6 +93,10 @@ type ScaleStats struct {
 	ParentStub, StubChild string
 	// DeepRoot is the root of a tree three levels deep.
 	DeepRoot string
+	// WideRoot is the root with the most sub-agents, WideRootChildren of
+	// them (an orchestrator that hands out all its work).
+	WideRoot         string
+	WideRootChildren int
 	// LostSession, StaleSession and ClosedSession are runs in those
 	// states.
 	LostSession, StaleSession, ClosedSession string
@@ -416,6 +420,12 @@ func (f *scaleFamily) treeEvents() float64 {
 func (g *scaleGen) daemonEvents() int { return clampInt(g.spec.Events/100, 20, 2400) }
 func (g *scaleGen) largestCalls() int { return clampInt(g.spec.Events/400, 20, 2500) }
 
+// wideChildren is how many sub-agents the wide root has: 500 at the scale
+// check's sizes. wideChildCalls is how many calls each makes, so that the
+// tree stays a few percent of the history whatever its size.
+func (g *scaleGen) wideChildren() int   { return clampInt(g.spec.Events/200, 3, 500) }
+func (g *scaleGen) wideChildCalls() int { return clampInt(g.spec.Events/50_000, 2, 20) }
+
 // sampleStart picks a run's start: density growing linearly from 0.3 to
 // 1 over the span (inverse CDF), Claude Code runs on weekdays.
 func (g *scaleGen) sampleStart(fam *scaleFamily) time.Time {
@@ -496,7 +506,7 @@ func (g *scaleGen) session(fam *scaleFamily, host int, role, parent string, t ti
 	if fam.framework != "" && fam.client != "claude_code" {
 		s.framework = fam.framework[:strings.IndexByte(fam.framework, '/')]
 	}
-	s.context = g.contextJSON(fam, h)
+	s.context = g.contextJSON(fam, h, s)
 	g.pendingSessions = append(g.pendingSessions, s)
 	g.stats.Sessions++
 	if parent != "" {
@@ -643,8 +653,12 @@ func (g *scaleGen) directive(s *scaleSession, at time.Time, delivered bool) {
 	g.stats.DirectiveSession = s.id
 }
 
-// contextJSON is the run's sessions.context as its client writes it.
-func (g *scaleGen) contextJSON(fam *scaleFamily, h scaleHost) any {
+// contextJSON is the run's sessions.context as its client writes it,
+// the keys that differ from run to run included: a process id, the
+// commit the working tree was on, Claude Code's own session id. A read
+// that lists every value of every key returns one row per run for those,
+// so a history without them hides what such a read costs.
+func (g *scaleGen) contextJSON(fam *scaleFamily, h scaleHost, s *scaleSession) any {
 	c := map[string]any{
 		"hostname": h.name, "os": h.os, "arch": h.arch, "user": h.user,
 		"supports_directives": true,
@@ -675,8 +689,32 @@ func (g *scaleGen) contextJSON(fam *scaleFamily, h scaleHost) any {
 			c["mcp_servers"] = []map[string]any{{"name": "kb-search", "transport": "streamable-http"}}
 		}
 	}
+	// Derived from the run, not drawn from the generator: every other row
+	// of a seed is the same with or without them. An OTLP exporter sends
+	// none of them.
+	if fam.client != "otlp" {
+		c["pid"] = 1 + hash64(s.id)%scaleMaxPID
+		c["git_commit"] = fmt.Sprintf("%07x", hash64(fmt.Sprint(c["git_repo"], s.started.Format(time.DateOnly)))&0xfffffff)
+	}
+	if fam.client == "claude_code" {
+		// A sub-agent's hooks carry the id of the session it runs in.
+		c["claude_code_session_id"] = s.id
+		if s.parent != "" {
+			c["claude_code_session_id"] = s.parent
+		}
+	}
 	b, _ := json.Marshal(c)
 	return string(b)
+}
+
+// scaleMaxPID is the largest process id a 64-bit Linux allows (systemd
+// sets kernel.pid_max to it), so that two runs rarely share one.
+const scaleMaxPID = 1 << 22
+
+func hash64(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum64()
 }
 
 // scaleRun writes the events of one run in order.
@@ -1094,7 +1132,7 @@ func (r *scaleRun) addContent(eventID string, m scaleModel, system any, messages
 // landmarks writes the runs a test can name: a production daemon
 // active for most of the span, an old parent with a child from
 // yesterday, a parent stub, a deep tree, the largest run, a lost and a
-// stale run.
+// stale run, a root with hundreds of sub-agents.
 func (g *scaleGen) landmarks() {
 	cc := &scaleFamilies[0]
 	daemon := &scaleFamilies[3]
@@ -1152,6 +1190,21 @@ func (g *scaleGen) landmarks() {
 	g.directive(stale, stale.lastSeen, false)
 	g.directives = append(g.directives, []any{g.uuid(), nil, daemon.flavor, "shutdown", "flavor stop", g.end.Add(-30 * 24 * time.Hour), g.end.Add(-30 * 24 * time.Hour), nil})
 	g.stats.Directives++
+
+	// A root with hundreds of sub-agents, started one after another over its
+	// whole length. 150 days back is before every window the dashboard asks
+	// for, so its events weigh on no other request.
+	wide := &scaleFamily{}
+	*wide = *cc
+	wide.roles = nil
+	n = g.wideChildren()
+	wideRoot, _ := g.session(wide, 4, "", "", g.end.Add(-150*24*time.Hour), max(5, n/5), 0, "normal")
+	gap = wideRoot.lastSeen.Sub(wideRoot.started) / time.Duration(n)
+	for i := range n {
+		at := wideRoot.started.Add(time.Duration(i) * gap).Truncate(time.Millisecond)
+		g.session(wide, 4, cc.roles[i%len(cc.roles)], wideRoot.id, at, g.wideChildCalls(), 1, "normal")
+	}
+	g.stats.WideRoot, g.stats.WideRootChildren = wideRoot.id, n
 }
 
 // flush writes everything buffered in one transaction: agents, runs,

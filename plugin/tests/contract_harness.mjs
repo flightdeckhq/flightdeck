@@ -82,8 +82,8 @@ export function assertIngestionContract(p) {
     `agent_type must be coding|production (got ${p.agent_type})`,
   );
   assert.ok(
-    ["claude_code", "flightdeck_sensor"].includes(p.client_type),
-    `client_type must be claude_code|flightdeck_sensor (got ${p.client_type})`,
+    ["claude_code", "flightdeck_sensor", "opencode"].includes(p.client_type),
+    `client_type must be claude_code|flightdeck_sensor|opencode (got ${p.client_type})`,
   );
   if (p.parent_session_id != null) {
     assert.equal(typeof p.parent_session_id, "string", "parent_session_id must be a string");
@@ -301,7 +301,7 @@ export function assertTokenCostContract(p) {
 
 export function runScript(stdinData, env, extraArgs = []) {
   return new Promise((resolve) => {
-    const started = Date.now();
+    const started = performance.now();
     const child = execFile(
       process.execPath,
       [SCRIPT, ...extraArgs],
@@ -311,7 +311,7 @@ export function runScript(stdinData, env, extraArgs = []) {
           code: error ? error.code ?? 1 : 0,
           stdout,
           stderr,
-          wallMs: Date.now() - started,
+          wallMs: performance.now() - started,
         });
       },
     );
@@ -517,11 +517,11 @@ export function startGatedServer() {
 // value. The deadline is a safety bound against a hung worker, not a
 // wait -- the loop returns the moment the condition holds.
 export async function pollUntil(predicate, label, deadlineMs = 15000) {
-  const start = Date.now();
+  const start = performance.now();
   for (;;) {
     const value = predicate();
     if (value) return value;
-    if (Date.now() - start > deadlineMs) {
+    if (performance.now() - start > deadlineMs) {
       throw new Error(`pollUntil(${label}): condition not met within ${deadlineMs} ms`);
     }
     await new Promise((r) => setTimeout(r, 20));

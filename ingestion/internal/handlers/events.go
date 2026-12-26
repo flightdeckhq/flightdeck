@@ -120,9 +120,10 @@ const (
 )
 
 // session_signal bounds. The signal name is an open vocabulary checked
-// for form only; signal_data is metadata (never content), so a few
-// dozen short scalar fields are plenty: Claude Code's richest hook
-// input today (PostModelSwitch) has nine.
+// for form only; signal_data is metadata, plus the sanitised tool input
+// on the two permission signals and on skill_command_requested, so a few
+// dozen short scalar fields are plenty: Claude Code's richest hook input
+// today (PostModelSwitch) has nine.
 var signalNameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 const (
@@ -136,8 +137,7 @@ const (
 const maxTurnIDLen = 128
 
 // turnIDRegex is a turn_id's form: printable ASCII with no space. An
-// opaque id needs nothing else, and running text does not pass, so the
-// field cannot carry a prompt whatever the capture setting.
+// opaque id needs nothing else, and running text does not pass.
 var turnIDRegex = regexp.MustCompile(fmt.Sprintf(`^[!-~]{1,%d}$`, maxTurnIDLen))
 
 // uuidRegex matches the canonical 8-4-4-4-12 hex form. Any version
@@ -312,7 +312,7 @@ func EventsHandler(
 			return
 		}
 
-		if msg := validateEventPayload(payload, time.Now().UTC()); msg != "" {
+		if msg := validateEventPayload(body, payload, time.Now().UTC()); msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
@@ -428,12 +428,13 @@ func EventsHandler(
 }
 
 // validateEventPayload applies the POST /v1/events contract to one decoded
-// event (Rule 36): required identity fields, the timestamp's clock-skew
-// window measured from now, token and cost fields, and each event type's
-// own fields. The OTLP receiver validates every event it maps with it,
+// event (Rule 36), payload, and to the body it was decoded from: required
+// identity fields, the timestamp's clock-skew window measured from now,
+// token and cost fields, each event type's own fields, and every field's
+// JSON type. The OTLP receiver validates every event it maps with it,
 // so an OTLP event and a posted one meet the same contract. It returns
 // the client-facing message, or "" when the event is valid.
-func validateEventPayload(payload map[string]any, now time.Time) string {
+func validateEventPayload(body []byte, payload map[string]any, now time.Time) string {
 	sessionID, _ := payload["session_id"].(string)
 	eventType, _ := payload["event_type"].(string)
 
@@ -462,7 +463,7 @@ func validateEventPayload(payload map[string]any, now time.Time) string {
 	// Reject events whose ``timestamp`` falls outside the
 	// [NOW()-maxClockSkewPast, NOW()+maxClockSkewFuture] window.
 	// See the constants' comment above for motivation. Timestamp
-	// is RFC 3339; if the field is missing or not a string we do
+	// is RFC 3339; if the field is missing, null or empty we do
 	// NOT reject -- the worker's Processor.Process substitutes
 	// NOW() and proceeds, so older sensors that pre-date timestamp
 	// injection keep working.
@@ -658,7 +659,10 @@ func validateEventPayload(payload map[string]any, now time.Time) string {
 			return msg
 		}
 	}
-	return ""
+
+	// Last, so that a field with a rule of its own above answers with
+	// that rule's message.
+	return checkFieldTypes(body)
 }
 
 // rawEdit sets the value at a path in an event's JSON body: a top-level
@@ -1226,7 +1230,8 @@ func validateEmbeddingsPayload(payload map[string]any) string {
 
 // validateLLMErrorPayload enforces llm_error enrichment when the new
 // fields are present. retry_attempt is sensor-emitted; terminal comes
-// from the sensor and from the Claude Code plugin's StopFailure path.
+// from the sensor, from the Claude Code plugin's StopFailure path and
+// from the OTLP receiver's Claude Code dialect.
 func validateLLMErrorPayload(payload map[string]any) string {
 	if raw, present := payload["retry_attempt"]; present {
 		if num, ok := raw.(float64); !ok || num < 1 {

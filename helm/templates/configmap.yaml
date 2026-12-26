@@ -13,6 +13,9 @@ data:
   {{- if .Values.flightdeck.corsOrigin }}
   FLIGHTDECK_CORS_ORIGIN: {{ .Values.flightdeck.corsOrigin | quote }}
   {{- end }}
+  # Whether content from OpenTelemetry sources may be stored
+  # (flightdeck.otlpContent).
+  FLIGHTDECK_OTLP_CONTENT: {{ include "flightdeck.otlpContent" . | quote }}
   # The host names the pods are reached by (flightdeck.allowedHosts).
   # A binary that checks the Host header refuses any other name with
   # 421; IP addresses and localhost are always answered.

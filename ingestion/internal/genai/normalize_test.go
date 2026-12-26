@@ -411,6 +411,10 @@ func TestE23IdentityFromResource(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, p[k], v)
 		}
 	}
+	// flightdeck.user is the user before any the framework names.
+	if p := mk(map[string]string{attrFlightdeckUser: "ana", attrUserID: "u-1", attrUserName: "ann"}); p["user"] != "ana" {
+		t.Errorf("user %v, want flightdeck.user's", p["user"])
+	}
 	// service.name names the app when it is meaningful; an invalid agent
 	// type falls back to production; user.name stands in for user.id.
 	p = mk(map[string]string{attrServiceName: "weather-svc", attrAgentType: "autonomous", attrUserName: "ann"})

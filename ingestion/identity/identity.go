@@ -65,6 +65,31 @@ func AgentID(agentType, user, hostname, clientType, agentName, agentRole string)
 	return UUID5(NamespaceFlightdeck, path)
 }
 
+// The names the session and event ids of the coding agents beside Claude
+// Code are made from: the id is UUID5(NamespaceFlightdeck, name). agent is
+// the client_type with "-" for "_" ("gemini-cli") and session the agent's
+// own id of the session. An agent's hooks, its telemetry and a plugin
+// inside it all use these, so one session has one id whichever way it
+// reports. Frozen: changing one orphans every id already stored.
+
+// SessionName names a session, or a sub-agent that has a session id of
+// its own.
+func SessionName(agent, session string) string {
+	return "flightdeck://" + agent + "/session/" + session
+}
+
+// SubAgentName names a sub-agent the agent gives no session id of its
+// own; subAgent is the agent's id of it.
+func SubAgentName(agent, session, subAgent string) string {
+	return SessionName(agent, session) + "/" + subAgent
+}
+
+// EventName names an event of a session; unique is what makes it unique
+// there.
+func EventName(agent, session, unique string) string {
+	return "flightdeck://" + agent + "/event/" + session + "/" + unique
+}
+
 // TrimRole trims a role the way the sensor's str.strip() does, which is
 // the definition all three implementations follow: every character
 // Python counts as whitespace, which is Go's unicode.IsSpace set plus

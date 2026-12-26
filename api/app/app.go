@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -78,7 +77,9 @@ func LoadEnv() (cfg Config, err error) {
 // ReadTimeout is the per-request read deadline the service's own
 // listener applies; a caller that mounts Handler() on a server of its
 // own applies it itself, except on the WebSocket route (see
-// server.ReadTimeout).
+// server.ReadTimeout). A deadline set from inside a handler belongs only
+// on a request that has a body: on one without, net/http cancels the
+// request when the deadline passes, however long the handler may take.
 const ReadTimeout = server.ReadTimeout
 
 // databaseConnectBudget is how long New keeps trying to reach the
@@ -106,11 +107,11 @@ type Deps struct {
 }
 
 // DatabaseURL returns the URL the query API opens its database with: a
-// Postgres URL gains jit=off as a connection runtime parameter (pgx
-// passes a URL query key it does not know to the server as one, so
-// every connection of the pool carries it); a SQLite URL, or a URL
-// that does not parse, is returned unchanged. A jit setting the
-// operator put in the URL is kept.
+// Postgres URL gains jit=off, which the storage module sets on every
+// connection it opens with the URL; a SQLite URL, or a URL that does not
+// parse (Open refuses it), is returned unchanged. A jit setting the
+// operator put in the URL, as a parameter or inside options, is kept,
+// and so is the rest of the URL (storage.WithPostgresSetting).
 //
 // The JIT is off because the API's queries are interactive aggregations
 // over an analytics window, and Postgres's JIT compiles the long
@@ -125,7 +126,11 @@ func DatabaseURL(rawURL string) string {
 	if b, err := storage.BackendOf(rawURL); err != nil || b != storage.Postgres {
 		return rawURL
 	}
-	return withJITOff(rawURL)
+	withJITOff, err := storage.WithPostgresSetting(rawURL, "jit", "off")
+	if err != nil {
+		return rawURL
+	}
+	return withJITOff
 }
 
 // OpenDB opens the database the query API runs on, through the storage
@@ -139,22 +144,6 @@ func OpenDB(ctx context.Context, rawURL string) (*storage.DB, error) {
 		return nil, fmt.Errorf("database connection: %w", err)
 	}
 	return db, nil
-}
-
-// withJITOff adds jit=off to a Postgres URL's query (pgx passes a query
-// parameter it does not know as a session runtime parameter). A URL
-// that does not parse is returned as is, for Open to refuse.
-func withJITOff(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	q := u.Query()
-	if q.Get("jit") == "" {
-		q.Set("jit", "off")
-	}
-	u.RawQuery = q.Encode()
-	return u.String()
 }
 
 // App is a built query API.
@@ -175,9 +164,10 @@ type App struct {
 // nil), loads the price list and builds the handlers. It starts no
 // goroutine; Run does.
 func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
-	// Build the price list from the embedded catalogue and the
-	// pricing.yaml overrides. A bad pricing.yaml is logged and ignored:
-	// the service must not crash on a bad pricing file.
+	// Build the price list from the embedded catalogue and the price
+	// overrides: the operator's pricing.yaml, or the embedded one. A bad
+	// pricing.yaml is logged and ignored: the service must not crash on
+	// a bad pricing file.
 	store.LoadPricing()
 
 	a := &App{cfg: cfg, db: deps.DB, bus: deps.Bus}

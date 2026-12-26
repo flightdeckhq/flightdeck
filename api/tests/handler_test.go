@@ -204,6 +204,10 @@ func (m *mockStore) GetSessionEvents(_ context.Context, _ string, limit int) ([]
 	return events, nil
 }
 
+func (m *mockStore) GetSessionTurns(_ context.Context, params store.TurnsParams) (*store.SessionTurns, error) {
+	return &store.SessionTurns{SessionID: params.SessionID}, nil
+}
+
 func (m *mockStore) GetEvent(_ context.Context, eventID string) (*store.Event, error) {
 	// Synthesize a minimal event keyed on the requested id so hub
 	// tests can assert that GetEvent-by-PK is actually called. Mirror
@@ -737,6 +741,14 @@ func (m *mockStore) AgentSummary(
 		Bucket:  params.Bucket,
 		Series:  []store.AgentSummarySeriesPoint{},
 	}, nil
+}
+
+// AgentSummaries returns no summaries; agent_summary_test.go tests the
+// endpoint.
+func (m *mockStore) AgentSummaries(
+	_ context.Context, _ []string, period, bucket string,
+) (*store.AgentSummariesResponse, error) {
+	return &store.AgentSummariesResponse{Period: period, Bucket: bucket, Summaries: []store.AgentSummaryResponse{}}, nil
 }
 
 // ReconcileAgents is a no-op mock: the admin-reconcile handler tests

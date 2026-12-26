@@ -415,6 +415,65 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/agents/summaries": {
+            "get": {
+                "description": "Returns the summary of ` + "`" + `GET /v1/agents/{agent_id}/summary` + "`" + ` for 1 to 100 agents at once, in the order asked for, so a page of agents asks once. ` + "`" + `agent_id` + "`" + ` accepts comma-separated values and repeated query params; an id given twice counts once. An agent with no activity in the window has zero totals and an empty series; an id that names no agent is left out. ` + "`" + `period` + "`" + ` and ` + "`" + `bucket` + "`" + ` are as on the single route.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agents"
+                ],
+                "summary": "Get the activity summaries of several agents",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent UUIDs (repeatable/comma), 1 to 100",
+                        "name": "agent_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Time window: 1h, 24h, 7d (default), 30d",
+                        "name": "period",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Series bucket granularity: hour, day, week. Defaults derived from period.",
+                        "name": "bucket",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/store.AgentSummariesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "No agent_id, a malformed one or more than 100, or an invalid period or bucket",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Database error",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/agents/{agent_id}/summary": {
             "get": {
                 "description": "Returns totals (tokens, errors, sessions, cost_usd, latency_p50_ms, latency_p95_ms) and a per-bucket time series for one agent over the requested period. Powers the per-agent landing page. ` + "`" + `period` + "`" + ` is one of ` + "`" + `1h` + "`" + `, ` + "`" + `24h` + "`" + `, ` + "`" + `7d` + "`" + `, ` + "`" + `30d` + "`" + ` (default ` + "`" + `7d` + "`" + `). ` + "`" + `bucket` + "`" + ` is one of ` + "`" + `hour` + "`" + `, ` + "`" + `day` + "`" + `, ` + "`" + `week` + "`" + `; when omitted it is derived from period (1h/24h → hour, 7d/30d → day). Tokens sum ` + "`" + `tokens_total` + "`" + ` over ` + "`" + `post_call` + "`" + ` and ` + "`" + `embeddings` + "`" + ` events and over the ` + "`" + `llm_error` + "`" + ` events of streams that failed after the provider billed tokens, the events the session totals and cost count. Errors count ` + "`" + `llm_error` + "`" + ` events and failed ` + "`" + `tool_call` + "`" + ` events (a payload error object) — policy events are enforcement decisions, not failures, and MCP failures have their own mcp_error_types indicator. Sessions is ` + "`" + `COUNT(DISTINCT session_id)` + "`" + ` across events in the window. Latency percentiles use ` + "`" + `event_type = 'post_call'` + "`" + ` rows only, matching the analytics endpoint convention.",
@@ -1231,7 +1290,7 @@ const docTemplate = `{
         },
         "/v1/fleet": {
             "get": {
-                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). Includes runtime context facets aggregated across all non-terminal sessions for the dashboard CONTEXT sidebar.",
+                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (` + "`" + `agent_role` + "`" + ` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; ` + "`" + `topology` + "`" + ` — one of ` + "`" + `lone` + "`" + ` / ` + "`" + `parent` + "`" + ` / ` + "`" + `child` + "`" + `). ` + "`" + `context_facets` + "`" + ` counts the sessions, in every state, per value of nine runtime-context keys (` + "`" + `os` + "`" + `, ` + "`" + `arch` + "`" + `, ` + "`" + `hostname` + "`" + `, ` + "`" + `user` + "`" + `, ` + "`" + `git_branch` + "`" + `, ` + "`" + `git_repo` + "`" + `, ` + "`" + `orchestration` + "`" + `, ` + "`" + `python_version` + "`" + `, ` + "`" + `process_name` + "`" + `): the 50 highest counts of each key, highest first, then by value. A key no session has is absent. Each agent's ` + "`" + `recent_sessions` + "`" + ` holds its five newest runs, in every state, with ` + "`" + `attachments` + "`" + `: the times the run was re-attached, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -1313,7 +1372,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction.",
+                "description": "Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1444,7 +1503,7 @@ const docTemplate = `{
         },
         "/v1/mcp-policies/resolve": {
             "get": {
-                "description": "Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the canonical server URL alone (the server name is display metadata); when a scope holds several entries for one URL the most restrictive wins. The server canonicalizes the URL using the same algorithm as the Python and JS identity primitives.",
+                "description": "Sensor / plugin preflight. Returns the decision (allow / warn / block) for a server in a flavor -- a flavor entry wins, then a global entry, then the global-mode default -- plus the decision_path that produced it (flavor_entry / global_entry / mode_default). Entries match on the server's address alone (the server name is display metadata); when a scope holds several entries for one address the most restrictive wins. The address is read by the identity algorithm the sensor and the plugin use; ${VAR} references are never expanded, and an entry with a reference matches a query with the same one, whether or not either gives the reference a default (${BASE}/mcp also matches the entry ${BASE:-https://h.example}/mcp). A URL that cannot be read for certain matches no entry: it gets the strictest of the mode default and what the policies' URL entries decide, allow entries counting for nothing.",
                 "produces": [
                     "application/json"
                 ],
@@ -1461,7 +1520,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Raw MCP server URL or stdio command",
+                        "description": "MCP server URL or stdio command, ${VAR} references unexpanded",
                         "name": "server_url",
                         "in": "query",
                         "required": true
@@ -1583,7 +1642,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT.",
+                "description": "Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1646,7 +1705,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it.",
+                "description": "Creates a new flavor policy. Returns 409 if a flavor policy already exists. The global policy cannot be POST'd; use PUT /global to modify it. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2280,7 +2339,7 @@ const docTemplate = `{
         },
         "/v1/sessions": {
             "get": {
-                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. ` + "`" + `q` + "`" + ` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array.",
+                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. ` + "`" + `q` + "`" + ` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array. Each row carries ` + "`" + `attachment_count` + "`" + `, the number of times the run was re-attached, and ` + "`" + `attachments` + "`" + `, those times, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -2587,9 +2646,87 @@ const docTemplate = `{
                 }
             }
         },
+        "/v1/sessions/{id}/turns": {
+            "get": {
+                "description": "Returns a run's turns, newest first. A turn is everything one user prompt, or one top-level run of an agent framework, caused: its prompt, model calls, tools, sub-agent runs, policy events, errors and signals, as ` + "`" + `nodes` + "`" + ` linked by ` + "`" + `parent_id` + "`" + `, with latency, typed tokens and cost. ` + "`" + `source` + "`" + ` says how the turn was found: ` + "`" + `reported` + "`" + ` (its events carry a ` + "`" + `turn_id` + "`" + `), ` + "`" + `inferred` + "`" + ` (it began at a stored prompt) or ` + "`" + `none` + "`" + ` (events without a turn). A sub-agent has one row in each turn it worked in, with what it and every run below it spent there; those rows add up to the turn's ` + "`" + `sub_agent_totals` + "`" + `, which ` + "`" + `totals` + "`" + ` leaves out. ` + "`" + `cost_usd` + "`" + ` of a row is null when the call is not metered or has no price. The newest 20,000 events of the run are read: when it has more, ` + "`" + `events_cut_before` + "`" + ` is the time of the oldest one read. A turn returns at most its newest 2,000 rows and counts the rest in ` + "`" + `nodes_omitted` + "`" + `; a page that would hold more ends before ` + "`" + `limit` + "`" + `. No captured text is returned: read it from ` + "`" + `GET /v1/events/{id}/content` + "`" + ` where ` + "`" + `has_content` + "`" + ` is true.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sessions"
+                ],
+                "summary": "Get a run arranged into turns",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "maximum": 50,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "How many turns: 1 to 50, default 20",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Key of the oldest turn already held, URL-encoded: returns the turns before it",
+                        "name": "before",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Key of one turn, URL-encoded: returns only that turn. Not together with before",
+                        "name": "turn",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/store.SessionTurns"
+                        }
+                    },
+                    "400": {
+                        "description": "id is not a UUID, limit is out of range, a key is malformed or names no turn of the run, or before and turn are both given",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Session not found",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Database error",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/stream": {
             "get": {
                 "description": "WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR ` + "`" + `?token=` + "`" + ` query parameter (browsers cannot set headers on the WS upgrade).",
+                "produces": [
+                    "application/json",
+                    "text/plain"
+                ],
                 "tags": [
                     "stream"
                 ],
@@ -2604,15 +2741,27 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "101": {
-                        "description": "Switching Protocols",
+                        "description": "Switching Protocols: the connection is a WebSocket",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Not a WebSocket handshake: no Connection: Upgrade header, a Sec-WebSocket-Version other than 13, or no valid Sec-WebSocket-Key (text)",
                         "schema": {
                             "type": "string"
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "No token, or not a valid one",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "426": {
+                        "description": "Connection: Upgrade without Upgrade: websocket (text)",
+                        "schema": {
+                            "type": "string"
                         }
                     },
                     "500": {
@@ -2901,6 +3050,23 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "store.AgentSummariesResponse": {
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "type": "string"
+                },
+                "period": {
+                    "type": "string"
+                },
+                "summaries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.AgentSummaryResponse"
+                    }
                 }
             }
         },
@@ -3660,6 +3826,13 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them.\nA page can mark each one's session_start without asking for the\nrun.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "capture_enabled": {
                     "type": "boolean"
                 },
@@ -4001,6 +4174,13 @@ const docTemplate = `{
                     "description": "AttachmentCount is the number of recorded re-attachments to\nthis session (rows in ` + "`" + `` + "`" + `session_attachments` + "`" + `` + "`" + ` — the initial\nsession creation is not an attachment, so a run that has only\never run once reports 0). Surfaced via a correlated subquery\non the listing query — same pattern as ChildCount — so the\nagent drawer Runs tab can render its \"attached\" pill from the\nlisting without a per-row detail fetch.",
                     "type": "integer"
                 },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them,\nwhile AttachmentCount counts all. One query fills it for the\nwhole page (attachmentsBySession).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "capture_enabled": {
                     "type": "boolean"
                 },
@@ -4118,6 +4298,56 @@ const docTemplate = `{
                 }
             }
         },
+        "store.SessionTurns": {
+            "type": "object",
+            "properties": {
+                "billing_modes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "events_cut_before": {
+                    "description": "EventsCutBefore is the time of the oldest event read, when the run\nhas more events than are read; null otherwise.",
+                    "type": "string"
+                },
+                "has_more": {
+                    "description": "HasMore is true when the run has turns older than this page's.",
+                    "type": "boolean"
+                },
+                "models_unpriced": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "partial_estimate": {
+                    "description": "PartialEstimate, ModelsUnpriced and BillingModes say what the costs\nleave out, over the run's own calls and the sub-agent rows returned.",
+                    "type": "boolean"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "totals": {
+                    "description": "Totals is the run's own calls, over the events read.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/store.TurnTotals"
+                        }
+                    ]
+                },
+                "turn_count": {
+                    "description": "TurnCount is how many turns the events read make, the group of\nevents without a turn included.",
+                    "type": "integer"
+                },
+                "turns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.Turn"
+                    }
+                }
+            }
+        },
         "store.SessionsResponse": {
             "type": "object",
             "properties": {
@@ -4140,15 +4370,256 @@ const docTemplate = `{
                     "type": "integer"
                 }
             }
+        },
+        "store.Turn": {
+            "type": "object",
+            "properties": {
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "ended_at": {
+                    "type": "string"
+                },
+                "errors": {
+                    "type": "integer"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "model_calls": {
+                    "type": "integer"
+                },
+                "nodes": {
+                    "description": "Nodes is the turn's rows, oldest first, linked by ParentID.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.TurnNode"
+                    }
+                },
+                "nodes_omitted": {
+                    "description": "NodesOmitted is how many older rows of the turn Nodes leaves out.",
+                    "type": "integer"
+                },
+                "number": {
+                    "description": "Number counts from 1, the oldest turn; null when the run's oldest\nevents were not read.",
+                    "type": "integer"
+                },
+                "partial": {
+                    "description": "Partial is true when older events of the turn were not read.",
+                    "type": "boolean"
+                },
+                "policy_events": {
+                    "type": "integer"
+                },
+                "source": {
+                    "description": "Source is \"reported\" (the events carry the turn's id), \"inferred\"\n(it began at a stored prompt) or \"none\" (events without a turn).",
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "sub_agent_totals": {
+                    "$ref": "#/definitions/store.TurnTotals"
+                },
+                "tool_calls": {
+                    "description": "ToolCalls counts a tool_call and the mcp_tool_call that ran it once.",
+                    "type": "integer"
+                },
+                "totals": {
+                    "description": "Totals is this run's calls in the turn, SubAgentTotals what its\nsub-agents, and everything below them, spent in it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/store.TurnTotals"
+                        }
+                    ]
+                }
+            }
+        },
+        "store.TurnNode": {
+            "type": "object",
+            "properties": {
+                "billing_mode": {
+                    "type": "string"
+                },
+                "cost_usd": {
+                    "type": "number"
+                },
+                "directive_action": {
+                    "type": "string"
+                },
+                "directive_status": {
+                    "type": "string"
+                },
+                "error_class": {
+                    "type": "string"
+                },
+                "error_type": {
+                    "type": "string"
+                },
+                "event_type": {
+                    "type": "string"
+                },
+                "has_content": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "description": "ID is the event's id, or run:\u003csession id\u003e:\u003cturn key\u003e on a run row.",
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "latency_ms": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "occurred_at": {
+                    "type": "string"
+                },
+                "parent_id": {
+                    "description": "ParentID is the ID of another row of the turn; null on the turn.",
+                    "type": "string"
+                },
+                "run": {
+                    "$ref": "#/definitions/store.TurnRun"
+                },
+                "server_name": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "signal": {
+                    "type": "string"
+                },
+                "signal_data": {
+                    "description": "SignalData holds a fixed few keys per signal (turnSignalKeys), never\nwhat a user typed or a tool was given.",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "stop_reason": {
+                    "type": "string"
+                },
+                "threshold_pct": {
+                    "description": "ThresholdPct is the budget share a token policy event fired at.",
+                    "type": "integer"
+                },
+                "tokens_cache_creation": {
+                    "type": "integer"
+                },
+                "tokens_cache_read": {
+                    "type": "integer"
+                },
+                "tokens_input": {
+                    "description": "Tokens, BillingMode and CostUSD are null on a row that is not a\nmodel call; CostUSD also when the call is not metered or unpriced.",
+                    "type": "integer"
+                },
+                "tokens_output": {
+                    "type": "integer"
+                },
+                "tokens_reasoning": {
+                    "type": "integer"
+                },
+                "tool_name": {
+                    "type": "string"
+                },
+                "ttft_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "store.TurnRun": {
+            "type": "object",
+            "properties": {
+                "agent_name": {
+                    "type": "string"
+                },
+                "agent_role": {
+                    "type": "string"
+                },
+                "child_count": {
+                    "description": "ChildCount is how many sub-agent runs it started itself.",
+                    "type": "integer"
+                },
+                "continued": {
+                    "description": "Continued is true when the run first worked in an earlier turn.",
+                    "type": "boolean"
+                },
+                "ended_at": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "totals": {
+                    "description": "Totals is what the run and every run below it spent in the turn.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/store.TurnTotals"
+                        }
+                    ]
+                },
+                "turn_key": {
+                    "description": "TurnKey is this turn's key in the sub-agent's own turns; null when\nnone of its own events carry the turn's id.",
+                    "type": "string"
+                }
+            }
+        },
+        "store.TurnTotals": {
+            "type": "object",
+            "properties": {
+                "cost_usd": {
+                    "type": "number"
+                },
+                "tokens_cache_creation": {
+                    "type": "integer"
+                },
+                "tokens_cache_read": {
+                    "type": "integer"
+                },
+                "tokens_input": {
+                    "type": "integer"
+                },
+                "tokens_output": {
+                    "type": "integer"
+                },
+                "tokens_reasoning": {
+                    "type": "integer"
+                },
+                "tokens_total": {
+                    "type": "integer"
+                }
+            }
         }
-    }
+    },
+    "securityDefinitions": {
+        "BearerAuth": {
+            "description": "An access token, sent as \"Bearer \u003ctoken\u003e\": type the word Bearer, a space and the token.",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
+        }
+    },
+    "security": [
+        {
+            "BearerAuth": []
+        }
+    ]
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
 	Version:          "0.11.0",
-	Host:             "localhost:8081",
-	BasePath:         "/",
+	Host:             "",
+	BasePath:         "/api",
 	Schemes:          []string{},
 	Title:            "Flightdeck Query API",
 	Description:      "Fleet visibility, session history, and control plane for AI agent fleets",

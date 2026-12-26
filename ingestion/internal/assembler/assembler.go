@@ -181,8 +181,8 @@ func WithPublishSlice(n int) Option {
 
 // WithContentOff publishes no content of any trace, whatever posture it
 // was staged with, and sweeps staged content when Run starts. The store
-// decides the age the sweep deletes at: give it
-// otlpstage.WithContentBackstop(0), so that no staged content is kept.
+// decides what the sweep deletes: give it otlpstage.WithContentOff, so
+// that no staged content is kept.
 func WithContentOff() Option { return func(a *Assembler) { a.contentOff = true } }
 
 // New returns an assembler over store and publisher.

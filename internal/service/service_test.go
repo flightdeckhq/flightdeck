@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
+	"github.com/flightdeckhq/flightdeck/storage"
 )
 
 // unitArgv reads back what the installed service file runs.
@@ -145,6 +146,33 @@ func TestInstall_CarriesOTLPContentOff(t *testing.T) {
 				t.Errorf("status exited %d and should show the setting: %v\n%s", code, tc.off, te.output())
 			}
 		})
+	}
+}
+
+// Installing again rewrites the file with the flags given now. When that
+// drops --otlp-content off, install says so, in a dry run too.
+func TestInstall_SaysWhenItTurnsOTLPContentOnAgain(t *testing.T) {
+	const line = "content that OpenTelemetry exporters declare is stored again"
+	te := newTestEnv(t, "linux")
+	base := []string{"install", "--port", freePort(t), "--data-dir", te.dataDir("d")}
+	off := []string{"--otlp-content", "off"}
+	for i, step := range []struct {
+		args []string
+		says bool
+	}{
+		{nil, false}, // no earlier file
+		{off, false},
+		{off, false},
+		{[]string{"--dry-run"}, true},
+		{nil, true},
+		{nil, false}, // the earlier file has it no longer
+	} {
+		if code := te.main(append(append([]string{}, base...), step.args...)...); code != ExitOK {
+			t.Fatalf("step %d exited %d:\n%s", i, code, te.output())
+		}
+		if got := strings.Contains(te.stderr.String(), line); got != step.says {
+			t.Errorf("step %d, install %q: says it %v, want %v\n%s", i, step.args, got, step.says, te.output())
+		}
 	}
 }
 
@@ -914,6 +942,13 @@ func TestReadyAllowance_FollowsTheDatabase(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(withWAL, datadir.DatabaseFile+"-wal"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	urlFile := func(url string) string {
+		path := filepath.Join(t.TempDir(), "url")
+		if err := os.WriteFile(path, []byte(url+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 	for _, tc := range []struct {
 		name string
 		c    Config
@@ -923,8 +958,12 @@ func TestReadyAllowance_FollowsTheDatabase(t *testing.T) {
 		{"a small one", Config{DataDir: small}, 90 * time.Second},
 		{"a large one", Config{DataDir: large}, 139 * time.Second},
 		{"its write-ahead log counts", Config{DataDir: withWAL}, 91 * time.Second},
-		{"a database URL file", Config{DataDir: none, DatabaseURLFile: "/etc/fd-url"}, 300 * time.Second},
-		{"a database URL file beside an old SQLite file", Config{DataDir: large, DatabaseURLFile: "/etc/fd-url"}, 300 * time.Second},
+		{"a database URL file that names a Postgres", Config{DataDir: none, DatabaseURLFile: urlFile("postgres://u:p@db.example.com/fd")}, 300 * time.Second},
+		{"one beside an old SQLite file", Config{DataDir: large, DatabaseURLFile: urlFile("postgres://u:p@db.example.com/fd")}, 300 * time.Second},
+		{"one that cannot be read", Config{DataDir: large, DatabaseURLFile: filepath.Join(none, "missing")}, 300 * time.Second},
+		{"one that names a large SQLite file", Config{DataDir: none, DatabaseURLFile: urlFile(storage.SQLiteURL(filepath.Join(large, datadir.DatabaseFile)))}, 139 * time.Second},
+		{"one that names a small SQLite file", Config{DataDir: large, DatabaseURLFile: urlFile(storage.SQLiteURL(filepath.Join(small, datadir.DatabaseFile)))}, 90 * time.Second},
+		{"one that names a relative SQLite path", Config{DataDir: large, DatabaseURLFile: urlFile("sqlite://fd.db")}, 300 * time.Second},
 	} {
 		if got, _ := readyAllowance(readyTimeout, tc.c); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)

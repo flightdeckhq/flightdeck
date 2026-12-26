@@ -1,0 +1,29 @@
+{
+ "session_id": "42dc6994-7ecd-49d3-93e5-08bf1df4507f",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-42dc6994.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeModel",
+ "timestamp": "2026-12-25T13:27:44.274Z",
+ "llm_request": {
+  "model": "gemini-3.5-flash-lite",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Read note.txt"
+   },
+   {
+    "role": "model",
+    "content": "[The previous response was interrupted before it completed.]"
+   },
+   {
+    "role": "user",
+    "content": "You have stopped calling tools without finishing. You have one final chance to complete the task with a short grace period. You MUST call `complete_task` immediately with your best answer and explain that your investigation was interrupted. Do not call any other tools."
+   }
+  ],
+  "config": {
+   "temperature": 1,
+   "topP": 0.95,
+   "topK": 64
+  }
+ }
+}

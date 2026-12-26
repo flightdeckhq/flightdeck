@@ -160,6 +160,11 @@ is unprocessed.
   has its rules, and the steps for a new Claude Code version: compare the
   hook types, record the contract fixtures, run the live suite.
 
+  A committed recording holds the fields the plugin reads and no text of a
+  session: a placeholder stands where each text was. The recorder writes
+  that form, and a test refuses anything else, so never commit a transcript
+  by hand.
+
 ### Playground
 
 Working examples for every supported framework live in
@@ -218,9 +223,12 @@ The sensor, plugin and integration suites ignore the `FLIGHTDECK_*` variables
 in your shell (only the integration suite's own `FLIGHTDECK_TEST_*` and the
 plugin's `FLIGHTDECK_LIVE_CLAUDE` count). A run of the sensor or plugin suite
 therefore never reports to the Flightdeck you use. The integration suite does
-write to a Flightdeck: the stack under test, by default the dev stack on
-`localhost:4000`. If that stack is the one you use, the run adds its fixtures and
-test sessions to your data.
+write to a Flightdeck: the stack under test, by default this checkout's dev stack
+on `localhost:4000` (or on `FLIGHTDECK_DEV_PORT`). When this checkout did not
+start the stack on that address, the suite, the seed scripts and the browser suite
+stop before their first request and say whose stack it is and how to start or name
+another; a stack you name with `FLIGHTDECK_TEST_BASE_URL` is used as it is. If the
+stack is the one you use, the run adds its fixtures and test sessions to your data.
 
 `make test-integration` runs against the dev stack on whichever database it was
 started with (CI runs it on Postgres 16, Postgres 18 and SQLite). It seeds the
@@ -804,10 +812,11 @@ Model prices come from two layers (ARCHITECTURE.md, "Cost estimation"):
   cache-read, five-minute and one-hour cache-write, reasoning, priority
   and long-context rates, for the providers' own APIs and for Bedrock,
   Vertex AI, Azure OpenAI and Foundry.
-- **`pricing.yaml`** at the repo root: overrides on top of the
-  catalogue (negotiated prices, models the catalogue does not list),
-  deployment-name aliases, and the flat multipliers and server-tool
-  fees.
+- **`pricing.yaml`**: overrides on top of the catalogue (negotiated
+  prices, models the catalogue does not list), deployment-name aliases,
+  and the flat multipliers and server-tool fees. The default one,
+  `api/internal/store/pricing.yaml`, is embedded in the API binary too;
+  an operator's own file replaces it ("Path resolution", below).
 
 ### Refreshing the catalogue
 
@@ -835,19 +844,20 @@ Commit the regenerated `pricing_catalogue.json` in a PR titled
 `pricing: refresh catalogue`. The diff shows every price that moved;
 skim it for surprises (a model priced at zero, a large jump, a long
 list of retired models, which can mean a partial download) before
-opening the PR. `TestRepoPricingYaml_NoOverrideIsStale` fails when the
-catalogue has gained a model `pricing.yaml` adds by hand; delete that
-override. `scripts/pricing_refresh.py --source <file>` prunes a
-local copy instead of downloading.
+opening the PR. `TestDefaultPricingYaml_NoOverrideIsStale` fails when
+the catalogue has gained a model or a fast-mode price the default
+`pricing.yaml` adds by hand; delete that override.
+`scripts/pricing_refresh.py --source <file>` prunes a local copy instead
+of downloading.
 
 ### Overriding or adding a price
 
-1. Edit `pricing.yaml`. An entry under `overrides:` replaces the
-   catalogue's rates for one model and platform (`direct`, `bedrock`,
-   `vertex`, `azure`, `foundry`) field by field, so state only the
-   rates that differ. A model the catalogue does not list needs
-   `provider`, `input` and `output`. Rates are USD per 1M tokens. A
-   retired model kept for historical cost also gets `deprecated_on:
+1. Edit `api/internal/store/pricing.yaml`. An entry under `overrides:`
+   replaces the catalogue's rates for one model and platform (`direct`,
+   `bedrock`, `vertex`, `azure`, `foundry`) field by field, so state
+   only the rates that differ. A model the catalogue does not list
+   needs `provider`, `input` and `output`. Rates are USD per 1M tokens.
+   A retired model kept for historical cost also gets `deprecated_on:
    YYYY-MM-DD`, its retirement date, so token policies stop offering
    it as a degrade target.
 2. Use the canonical model id the dashboard shows (the dated snapshot
@@ -866,7 +876,8 @@ unknown keys (a misspelt rate is an error, not ignored), finite rates
 `>= 0`, known platforms and providers, no duplicate override, an alias
 may not reuse a priced model id and must point at a priced model,
 multipliers `> 0`. A file that fails is ignored as a whole and logged at
-WARN, and the catalogue alone prices calls; fix the file before merging.
+WARN with the line and the entry, and the embedded default file applies
+instead. The store tests fail when the default file itself is invalid.
 
 Overriding any base rate of a model with a long-context tier drops the
 catalogue's tier for it, so calls above the threshold are priced at your
@@ -877,15 +888,17 @@ rates rather than a mix of yours and the catalogue's.
 Service startup tries these in order, first match wins:
 
 1. `FLIGHTDECK_PRICING_PATH` env var
-2. `/etc/flightdeck/pricing.yaml` (production container default)
-3. `./pricing.yaml` (dev default, relative to the process working dir)
+2. `/etc/flightdeck/pricing.yaml`
+3. `./pricing.yaml` (relative to the process working dir)
+4. the default file embedded in the binary
 
-The image carries `pricing.yaml` at `/etc/flightdeck/` (the root
-`Dockerfile` copies it at build time). The dev stack runs the binary
-from the repository root, where `./pricing.yaml` is found, so a local
-edit takes effect on `make dev-restart`. The API writes the merged
-list into the `model_pricing` table at startup, skipping the write
-when nothing changed.
+The first three are an operator's own file, which replaces the default
+one as a whole; no install ships one there. An edit of the default file
+takes effect on `make dev-restart`, which rebuilds the binary. The dev
+stack runs the binary from the repository root, so a `pricing.yaml` you
+put there applies to it. The API writes the merged list into the
+`model_pricing` table at startup, skipping the write when nothing
+changed.
 
 ## Reporting Bugs
 

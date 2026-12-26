@@ -1,0 +1,19 @@
+{
+ "session_id": "bbcdfe0b-89a5-4833-9c3d-975c479bec09",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-32-bbcdfe0b.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeTool",
+ "timestamp": "2026-12-25T13:32:26.214Z",
+ "tool_name": "mcp_reference_echo",
+ "tool_input": {
+  "text": "hello"
+ },
+ "mcp_context": {
+  "server_name": "reference",
+  "tool_name": "echo",
+  "command": "/usr/bin/python3",
+  "args": [
+   "/home/user/flightdeck/playground/_mcp_reference_server.py"
+  ]
+ }
+}

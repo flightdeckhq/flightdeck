@@ -615,9 +615,9 @@ func TestWhatIsKeptIsBounded(t *testing.T) {
 		names = append(names, fmt.Sprint(i))
 		events = append(events, tool("s", names[i]))
 	}
-	h.post(events[:maxOwed]...)
+	h.post(events[0])
 	h.setClockBack()
-	h.post(events[maxOwed:]...)
+	h.post(events[1:]...)
 	if n := len(h.names(owedDir)); n != maxOwed {
 		t.Fatalf("%d kept, want %d", n, maxOwed)
 	}
@@ -668,7 +668,12 @@ func (h *hookTest) setClockBack() {
 	for _, name := range h.names(owedDir) {
 		place, kept := placeOf(name)
 		as := fmt.Sprintf("%020d-%020d-9999999-%06d.json", place+int64(time.Hour), kept.Add(time.Hour).UnixNano(), owedSeq.Add(1))
-		if err := os.Rename(h.path(owedDir, name), h.path(owedDir, as)); err != nil {
+		err := os.Rename(h.path(owedDir, name), h.path(owedDir, as))
+		for i := 0; err != nil && i < renameTries; i++ { // as state.write does
+			time.Sleep(lockPoll)
+			err = os.Rename(h.path(owedDir, name), h.path(owedDir, as))
+		}
+		if err != nil {
 			h.Fatal(err)
 		}
 	}

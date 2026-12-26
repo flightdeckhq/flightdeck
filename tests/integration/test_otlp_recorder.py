@@ -2,10 +2,11 @@
 cannot clean.
 
 tests/otlp/recorder.py writes every recorded fixture (record_claude_code.py,
-record_codex.py, record_gemini_cli.py, record_genai.py). These tests run its
-cleaning and its refusals on requests built here: no exporter, model or network is involved. The
-recorder needs opentelemetry-proto, which the sensor's dev dependencies
-bring; where it is missing this module is skipped.
+record_codex.py, record_gemini_cli.py, record_genai.py). These tests run
+its cleaning and its refusals on requests built here: no exporter, model
+or network is involved. The recorder needs opentelemetry-proto, which the
+sensor's dev dependencies bring; where it is missing this module is
+skipped.
 """
 
 from __future__ import annotations

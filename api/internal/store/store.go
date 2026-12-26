@@ -129,6 +129,10 @@ type Querier interface {
 	// returns zero-valued totals / empty series for an unknown
 	// agent rather than a sentinel.
 	AgentSummary(ctx context.Context, params AgentSummaryParams) (*AgentSummaryResponse, error)
+	// AgentSummaries powers GET /v1/agents/summaries: AgentSummary for
+	// several agents at once, in the order of agentIDs. An id that
+	// names no agent is left out.
+	AgentSummaries(ctx context.Context, agentIDs []string, period, bucket string) (*AgentSummariesResponse, error)
 
 	// MCP Protection Policy methods. Implemented in
 	// mcp_policy_store.go; the SQL all lives in that file per
@@ -187,6 +191,15 @@ func uuidArg(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
 }
 
+// uuidArgs is uuidArg for each of ids.
+func uuidArgs(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = uuidArg(id)
+	}
+	return out
+}
+
 // jsonArg binds JSON for a JSON column: the document as text (SQLite
 // stores a []byte as a BLOB, which its json functions would read as
 // binary JSON), or NULL for no document.
@@ -241,9 +254,12 @@ func (j jsonStrings) strings() []string {
 // distinctJSONArray is a scalar subquery that collects the distinct
 // values of expr over fromWhere ("FROM ... WHERE ...") as a JSON array
 // of strings, '[]' when there are none. It replaces Postgres'
-// ARRAY(SELECT DISTINCT ...) with a shape both engines produce.
+// ARRAY(SELECT DISTINCT ...) with a shape both engines produce. The CAST
+// keeps the elements strings when a client sent a number where a string
+// belongs: SQLite would otherwise collect a JSON number, which
+// jsonStrings refuses, failing the whole list.
 func (s *Store) distinctJSONArray(expr, fromWhere string) string {
-	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT " + expr + " AS v " + fromWhere + ") dv)"
+	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT CAST(" + expr + " AS TEXT) AS v " + fromWhere + ") dv)"
 }
 
 // Session represents a session row for API responses.

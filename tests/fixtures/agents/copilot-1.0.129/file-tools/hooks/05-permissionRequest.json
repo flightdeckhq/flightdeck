@@ -1,0 +1,11 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "de614606-c690-4864-a5c2-ddda4a919cac",
+ "timestamp": 1798209364665,
+ "cwd": "/home/user/project",
+ "toolName": "edit",
+ "toolInput": {
+  "file_path": "/home/user/project/made.txt",
+  "diff": "\n[model text: 181 characters]planted-file-body\n"
+ }
+}

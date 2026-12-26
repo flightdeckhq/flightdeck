@@ -743,6 +743,14 @@ func (m *mockStore) AgentSummary(
 	}, nil
 }
 
+// AgentSummaries returns no summaries; agent_summary_test.go tests the
+// endpoint.
+func (m *mockStore) AgentSummaries(
+	_ context.Context, _ []string, period, bucket string,
+) (*store.AgentSummariesResponse, error) {
+	return &store.AgentSummariesResponse{Period: period, Bucket: bucket, Summaries: []store.AgentSummaryResponse{}}, nil
+}
+
 // ReconcileAgents is a no-op mock: the admin-reconcile handler tests
 // set “m.reconcileResult“ / “m.reconcileErr“ per-test (see the
 // reconcile handler tests below) and ignore the context. Tests that

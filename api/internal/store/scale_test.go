@@ -209,7 +209,7 @@ func runScale(t *testing.T, dir string, b storage.Backend, size scaleSize) []res
 
 	var out []result
 	measured := map[string]bool{}
-	for _, c := range dashboardRequests(man) {
+	for _, c := range dashboardRequests(man, fixtureAgents(t, handler)) {
 		r := result{Backend: string(b), Size: size.name, Name: c.name, Page: c.page, Path: c.path,
 			BudgetMS: ms(size.budget)}
 		var warm []time.Duration
@@ -573,14 +573,34 @@ type scaleCase struct {
 	page, name, path string
 }
 
+// fixtureAgents returns the ids of the fixture's agents, which fit in one
+// page of the listing.
+func fixtureAgents(t *testing.T, h http.Handler) []string {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agents?limit=100", nil))
+	var page store.AgentListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("agents: %v", err)
+	}
+	if page.Total == 0 || page.Total != len(page.Agents) {
+		t.Fatalf("the listing has %d of the fixture's %d agents", len(page.Agents), page.Total)
+	}
+	ids := make([]string, len(page.Agents))
+	for i, a := range page.Agents {
+		ids[i] = a.AgentID
+	}
+	return ids
+}
+
 // iso renders a time as the dashboard sends it.
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // dashboardRequests lists the requests the dashboard's pages send, as
 // the browser sends them (captured from each page of a binary on a
-// seeded fixture), with the fixture's ids and "now" filled in, and the
+// seeded fixture), with the fixture's ids and "now" filled in (agents are
+// all of its agents), and the
 // variations a user reaches with the pages' filters, facets and paging.
-func dashboardRequests(man manifest) []scaleCase {
+func dashboardRequests(man manifest, agents []string) []scaleCase {
 	st := man.Stats
 	now := man.Spec.End
 	day := 24 * time.Hour
@@ -601,7 +621,9 @@ func dashboardRequests(man manifest) []scaleCase {
 	add("fleet", "run detail, daemon", "/v1/sessions/"+st.LongRunningActive)
 	add("fleet", "run detail, largest run", "/v1/sessions/"+st.LargestSession)
 
-	// Agents: the fleet roster, then one summary per agent row.
+	// Agents: the fleet roster, then the summaries of its rows, together
+	// and, for the per-agent modal, one agent's.
+	add("agents", "agent summaries 7d, every agent", "/v1/agents/summaries?agent_id="+strings.Join(agents, ",")+"&period=7d&bucket=day")
 	add("agents", "agent summary 7d", "/v1/agents/"+st.Agent+"/summary?period=7d&bucket=day")
 	add("agents", "agent summary 30d", "/v1/agents/"+st.Agent+"/summary?period=30d&bucket=day")
 	add("agents", "agents listing", "/v1/agents?sort=last_seen_at&order=desc&limit=25&offset=0")

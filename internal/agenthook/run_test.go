@@ -29,6 +29,7 @@ const (
 	childAnswers = "answers"
 	childCounts  = "counts" // adds one to a session's count, countTimes times
 	childPosts   = "posts"
+	childGates   = "gates"
 )
 
 const countTimes = 40
@@ -58,11 +59,14 @@ func TestMain(m *testing.M) {
 			}
 		case childPosts:
 			_, _ = r.Post(ctx, Event{Type: "tool_call", Session: "s", Unique: fmt.Sprint(os.Getpid())})
+		case childGates:
+			return childGate(ctx, r)
 		}
 		log.Print("a library's log line")
 		return []byte(`{"decision":"none"}`)
 	}
-	if mode == childCounts {
+	agent.Words = childWords
+	if mode == childCounts || mode == childGates {
 		agent.Limit = func(string) time.Duration { return time.Minute }
 	}
 	Main(os.Args[1:], IO{Agents: []Agent{agent}, Getenv: os.Getenv, Stdin: os.Stdin, Stdout: os.Stdout, Exit: os.Exit})
@@ -102,7 +106,28 @@ func (h *hookTest) hook(handle func(ctx context.Context, r *Run) []byte) string 
 	h.Helper()
 	// A limit no slow runner reaches: the tests of the limits set their own.
 	limit := func(string) time.Duration { return time.Minute }
-	return h.main(Agent{ID: "codex", Limit: limit, Handle: handle}, `{}`, "codex", ConfigFlag, h.place.File)
+	reports := func(string) bool { return true }
+	return h.main(Agent{ID: "codex", Limit: limit, Reports: reports, Handle: handle}, `{}`, "codex", ConfigFlag, h.place.File)
+}
+
+// gate runs one hook that somebody waits for, which posts the events, and
+// returns how long it took.
+func (h *hookTest) gate(events ...Event) time.Duration {
+	h.Helper()
+	start := time.Now()
+	h.main(Agent{
+		ID:    "codex",
+		Limit: func(string) time.Duration { return time.Minute },
+		Handle: func(ctx context.Context, r *Run) []byte {
+			for _, e := range events {
+				if _, err := r.Post(ctx, e); err != nil {
+					h.Error(err)
+				}
+			}
+			return nil
+		},
+	}, `{}`, "codex", ConfigFlag, h.place.File)
+	return time.Since(start)
 }
 
 func (h *hookTest) main(agent Agent, stdin string, args ...string) string {
@@ -356,7 +381,8 @@ func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 	if err := os.Rename(path, path+".away"); err != nil {
 		t.Fatal(err)
 	}
-	owedFile := h.path(owedDir, "1.json")
+	owedName := fmt.Sprintf("%020d-1-000001.json", time.Now().UnixNano())
+	owedFile := h.path(owedDir, owedName)
 	for _, dir := range []string{path, owedFile} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -367,7 +393,7 @@ func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 		if err := r.Update(ctx, "s", &n, func() { t.Error("changed what could not be read") }); err == nil {
 			t.Error("want an error")
 		}
-		if r.sendOne(ctx, "1.json") {
+		if r.sendOne(ctx, owedName) {
 			t.Error("a kept event that could not be read counts as done")
 		}
 		return nil
@@ -387,7 +413,7 @@ func TestStateIsPrivate(t *testing.T) {
 		if _, err := r.Post(ctx, Event{Type: "tool_call", Session: "s", Unique: "1"}); err != nil {
 			t.Error(err)
 		}
-		if _, err := r.Stop("s"); err != nil {
+		if _, err := r.state.create(stopPath(sessionKey("s")), nil); err != nil {
 			t.Error(err)
 		}
 		return nil
@@ -413,26 +439,27 @@ func TestStateIsPrivate(t *testing.T) {
 	}
 }
 
-// A stop is reported once, stays until it is lifted, and Forget leaves it.
+// A stop is created once, stays until it is lifted, and Forget leaves it.
 func TestAStop(t *testing.T) {
 	h := newHookTest(t, "http://127.0.0.1:9")
+	stopped := func(id string) bool { return state{dir: h.place.State}.exists(stopPath(sessionKey(id))) }
 	h.hook(func(ctx context.Context, r *Run) []byte {
 		n := 1
 		if err := r.Update(ctx, "s", &n, func() {}); err != nil {
 			t.Error(err)
 		}
 		for i := range 2 {
-			if first, err := r.Stop("s"); err != nil || first != (i == 0) {
+			if first, err := r.state.create(stopPath(sessionKey("s")), nil); err != nil || first != (i == 0) {
 				t.Errorf("stop %d: first = %v, %v", i, first, err)
 			}
 		}
 		if err := errors.Join(r.Forget("s"), r.Forget("s")); err != nil {
 			t.Error(err)
 		}
-		if r.Load("s", &n) || !r.Stopped("s") || r.Stopped("other") {
+		if r.Load("s", &n) || !stopped("s") || stopped("other") {
 			t.Error("want the state gone and the stop kept")
 		}
-		if err := errors.Join(r.LiftStop("s"), r.LiftStop("s")); err != nil || r.Stopped("s") {
+		if err := errors.Join(r.LiftStop(ctx, "s"), r.LiftStop(ctx, "s")); err != nil || stopped("s") {
 			t.Errorf("the stop stayed: %v", err)
 		}
 		return nil

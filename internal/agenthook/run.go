@@ -64,6 +64,14 @@ type Agent struct {
 	// Limit is how long the hook of an event may take. Nil or 0 is
 	// GateLimit.
 	Limit func(event string) time.Duration
+	// Reports says whether an event's hook can only report, so that nobody
+	// waits for its answer. Any other is a gate, which sends its own event
+	// before the kept ones (Run.Post). Nil is none.
+	Reports func(event string) bool
+	// Words is what the events of a directive say about this agent. It gets
+	// the directive because a degrade can end in two ways. Nil is an agent
+	// no directive acts on.
+	Words func(Directive) Words
 	// Handle does the hook's work and returns what to print, nil for no
 	// decision. It must return when ctx ends.
 	Handle func(ctx context.Context, r *Run) []byte
@@ -87,9 +95,6 @@ type Run struct {
 	Input []byte
 	// File is what connect saved, narrowed by the variables of this run.
 	File agentfiles.File
-	// Directives holds the directives that answers of the server carried,
-	// as it sent them. The server hands each out once.
-	Directives []json.RawMessage
 
 	agent   Agent
 	version string
@@ -101,6 +106,12 @@ type Run struct {
 	// fresh is true in the first hook of a new session, which tries to send
 	// during a pause; down is true once a request of this run got no answer.
 	fresh, down bool
+	// reports is Agent.Reports of the event. gateSpent is what a gate spent
+	// on kept events, of gateOwed.
+	reports   bool
+	gateSpent time.Duration
+	// passed holds the names of kept events that cannot be read.
+	passed map[string]bool
 }
 
 // Main runs one hook. args is the command line after the subcommand. The
@@ -151,6 +162,7 @@ func Main(args []string, sys IO) {
 	if r.Event == "" {
 		r.Event = eventOf(input)
 	}
+	r.reports = agent.Reports != nil && agent.Reports(r.Event)
 	limit := GateLimit
 	if agent.Limit != nil {
 		if l := agent.Limit(r.Event); l > 0 {

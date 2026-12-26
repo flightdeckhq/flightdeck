@@ -220,7 +220,8 @@ flightdeck/
 ├── internal/                   # The binary's packages: cli (flags + env), datadir (dir, lock file, secrets), bootstrap (token mode),
 │                               # natsembed (in-process nats-server), router (dashboard, /api, /ingest, runtime-config),
 │                               # connect (`flightdeck connect`: the coding-agent connectors, Claude Code first;
-│                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows),
+│                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows;
+│                               # connect/fakeagent, the Go stand-ins for the other agents, on every system),
 │                               # channel (where this binary was installed from: the path that survives an upgrade, or why it has none),
 │                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
 │                               # agentfiles (what connect saved for an agent whose integration has no options of its own),
@@ -310,7 +311,9 @@ flightdeck/
 │   │   │   ├── _double_count.py # Whether a framework's OpenTelemetry exporter reports to this sensor's server too (OpenAI Agents, ADK)
 │   │   │   ├── google_adk.py   # Google ADK runner plugin → one child session per sub-agent run, hand-offs
 │   │   │   ├── _child_posts.py # Child-session events posted off the event loop, in order (LangGraph and Google ADK wraps)
-│   │   │   └── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
+│   │   │   ├── claude_agent_sdk.py # Claude Agent SDK query() / ClaudeSDKClient patch → one session per run
+│   │   │   ├── claude_agent_sdk_usage.py # Settles an Agent SDK run's token counts against its results; a turn's share of the running cost and API time
+│   │   │   └── claude_agent_sdk_turn.py # What an Agent SDK turn's result says: turn_ended data, a failed API call's error
 │   │   ├── providers/
 │   │   │   ├── protocol.py     # Provider Protocol: token estimation, usage extraction (incl. in-stream usage), call details, endpoint vendor / locality, content extraction
 │   │   │   ├── anthropic.py    # AnthropicProvider: handles system, messages, tools, response
@@ -331,6 +334,8 @@ flightdeck/
 │           ├── test_anthropic_resource_patch.py
 │           ├── test_body_limit.py
 │           ├── test_compat_crewai_mcp.py
+│           ├── test_claude_agent_sdk_turn.py
+│           ├── test_claude_agent_sdk_usage.py
 │           ├── test_context.py
 │           ├── test_cross_agent_messages.py
 │           ├── test_custom_directives.py
@@ -390,6 +395,7 @@ flightdeck/
 │   │   ├── handlers/
 │   │   │   ├── events.go       # POST /v1/events: validate, publish NATS, return directive
 │   │   │   ├── event_fields.go # Exact-case field-name check on every event key (the worker's decoder ignores case)
+│   │   │   ├── event_types.go  # The event with the worker's Go types; a body that does not decode into it is a 400
 │   │   │   ├── streaming_fields.go # Streaming and llm_error sub-object validation; out-of-vocabulary diagnostic values kept as a catch-all
 │   │   │   ├── token_cost.go   # Validation of the token, model and cost fields
 │   │   │   ├── heartbeat.go    # POST /v1/heartbeat
@@ -445,6 +451,7 @@ flightdeck/
 │   │       ├── writer.go       # Upsert agents, sessions, events, event_content on storage.DB (shared SQL)
 │   │       ├── queries_postgres.go # The statements that differ per backend: jsonb operators, FOR UPDATE CTEs, xmax
 │   │       ├── queries_sqlite.go   # Their SQLite forms: json_* functions, IMMEDIATE transactions
+│   │       ├── reported_cost.go    # Rounds a reported cost to the eight decimal places both databases return
 │   │       ├── two_sources.go      # Codex and Gemini CLI sessions: late calls by date, the context merged key by key
 │   │       ├── db.go           # Database URL: Postgres lock timeout under the processing deadline
 │   │       ├── uuid.go         # Canonical lower-case ids on both backends
@@ -475,7 +482,7 @@ flightdeck/
 │   │   │   ├── sessions.go         # GET /v1/sessions/:id
 │   │   │   ├── sessions_list.go    # GET /v1/sessions (filters, sort, pagination)
 │   │   │   ├── turns.go            # GET /v1/sessions/:id/turns
-│   │   │   ├── agents.go           # GET /v1/agents, /v1/agents/:id/summary
+│   │   │   ├── agents.go           # GET /v1/agents, /v1/agents/:id/summary, /v1/agents/summaries
 │   │   │   ├── content.go          # GET /v1/events/:id/content
 │   │   │   ├── search.go           # GET /v1/search
 │   │   │   ├── directives.go       # POST /v1/directives
@@ -502,7 +509,7 @@ flightdeck/
 │   │   │   ├── sessions.go         # Listing + filters (framework, error_type)
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
-│   │   │   ├── agent_summary.go    # Per-agent windowed activity summary
+│   │   │   ├── agent_summary.go    # Windowed activity summary of one agent, or of several at once
 │   │   │   ├── turns.go            # A run's events, sub-agents and their spend, read for its turns
 │   │   │   ├── turns_build.go      # Arranges those rows into turns (pure, no database)
 │   │   │   ├── agents_reconcile.go # Recompute agents.total_sessions / total_tokens rollups
@@ -668,9 +675,11 @@ flightdeck/
 │   ├── integration/            # Full-pipeline pytest suite against the dev stack, on Postgres and on SQLite
 │   ├── e2e-fixtures/           # Canonical seed dataset for Playwright dev-stack runs
 │   ├── fixtures/               # directives_clients_0_11.json: directives as 0.11 clients know them;
+│   │                           # session_signals.json: every session signal, who sends it, and which carry tool input
+│   │                           # (workers, plugin, ingestion, sensor);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
 │   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
-│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder
+│   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder, a pseudo-terminal, the drivers for OpenCode and GitHub Copilot CLI
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
 ```
@@ -2254,7 +2263,7 @@ the run going to both (see Sub-agent framework coverage).
 | LangChain | yes | yes, for an agent run inside another graph run | no | Native: the `ChatAnthropic`, `ChatOpenAI`, `ChatGoogleGenerativeAI` and `OpenAIEmbeddings` calls (see LLM call paths below). An agent built with `create_agent` runs on LangGraph; its model, tool and middleware nodes are the agent's own steps, which the LangGraph wrap leaves alone, so a top-level agent run is the sensor's session alone. An agent run started inside another graph run or a child (an agent used as a tool, an agent used as a node) is one child session, named after the agent (see LangGraph graphs) |
 | LangGraph | yes | yes, for the nodes of a graph built by hand and for graph runs inside another | no | Native: a child session per run of each node of a graph the application builds (a function or a Runnable, its own `ToolNode` included), role from the node name, and per graph run started inside another graph run or a child (a compiled graph used as a node, a graph invoked from a node or a tool), role from the run's name; each nested under the child it runs in. `create_agent`'s steps and generator nodes open none, and a top-level graph run opens none (see LangGraph graphs) |
 | CrewAI 1.14+ | yes on its OpenAI, Anthropic and Gemini (`google.genai`; verified live on 1.15) providers and the litellm fallback; no on its Azure (`azure-ai-inference`) and Bedrock (boto3) providers | yes | no | Native: a child session per `Agent.execute_task`, role from `Agent.role` |
-| Claude Agent SDK (Python) | yes | its own session per run | no | Native: a `claude_agent_sdk` session per run, read from the SDK's message stream, with directives and the MCP policy applied through its hooks (see Claude Agent SDK). The TypeScript SDK reports through Claude Code's own OpenTelemetry (OTLP ingest > Dialects) |
+| Claude Agent SDK (Python) | yes | its own session per run | no | Native: a `claude_agent_sdk` session per run, read from the SDK's message stream and its tool callbacks, with directives and the MCP policy applied through its hooks (see Claude Agent SDK). The TypeScript SDK reports through Claude Code's own OpenTelemetry (OTLP ingest > Dialects) |
 | Google ADK 2.13+ | yes on its default `Gemini` model (google-genai), on `LiteLlm` and on its `Claude` / `AnthropicLlm` models (Anthropic SDK) | yes | yes | Native: a child session per sub-agent run (an agent reached by transfer, a workflow agent's sub-agent, an `AgentTool`'s agent), with its hand-offs, enforced per session; the root agent is the sensor's session (see Google ADK). OTLP: agents, model calls and tool calls, observe only |
 | OpenAI Agents SDK 0.6+ | yes (Responses tool items become `tool_call` events); not over the Responses WebSocket transport | yes | yes, through `opentelemetry-instrumentation-openai-agents-v2` | Native: a child session per agent and per agent used as a tool, hand-offs and guardrail tripwires, enforced per session (see Sub-agent framework coverage). OTLP: agents, hand-offs, model and tool calls, observe only |
 | Microsoft Agent Framework | yes through its OpenAI and Azure OpenAI chat clients (`agent-framework-openai`), its Foundry chat clients (`FoundryChatClient`, `FoundryAgentChatClient`, `AzureAIClient`, on the OpenAI client `azure-ai-projects` returns) and its Anthropic client (`agent-framework-anthropic`); not on `AzureAIAgentClient`, whose model calls the Azure AI Agent Service makes server-side, or on the `azure-ai-inference` embedding clients | planned | no: its GenAI spans are not mapped | Native (planned): a child session per agent run and workflow hand-off |
@@ -3046,9 +3055,13 @@ From the stream:
 
 | SDK message | Event |
 |---|---|
-| `SystemMessage` with subtype `init` | `session_start`: `context` carries the Claude Code version, the model, the permission mode, the working directory, the API key source and the configured MCP servers' names |
-| `AssistantMessage` | one `post_call` per message id: the model, token counts from its `usage` (the cache split included), `stop_reason`, the billing mode, `provider_metadata.platform`, and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response); plus one `tool_call` per `tool_use` block, its input under `capture_prompts`. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
-| end of the run | `session_end` (`close_reason=normal_exit`, or `state=error` with the error of the run's last `ResultMessage` when it failed) |
+| `SystemMessage` with subtype `init` | `session_start`: `context` carries the Claude Code version, the entrypoint, the model, the permission mode, the working directory, the API key source and the configured MCP servers, each in the object shape of `context.mcp_servers` (see MCP event types) with its name; the message states none of the other fields, so they are null or empty |
+| `AssistantMessage` | one `post_call` per message id: the model, the input and cache token counts, `service_tier`, `speed` and `inference_geo` of its `usage`, its output (see Token counts), `stop_reason`, the billing mode, `provider_metadata.platform`, `latency_ms` (see Times), and its content under `capture_prompts` (the turn's prompt as the first call's messages, the message's blocks as the response), dated when the message's last block arrived. Claude Code's own `<synthetic>` messages (an API error, an interrupt) are not model calls and are skipped |
+| `ToolResultBlock` in a `UserMessage` | one `tool_call` per tool the model asked for, or an `mcp_tool_call` for an `mcp__<server>__<tool>` name, sent after its `post_call` once the outcome is known, or at the end of the run without one, dated when the result arrived |
+| `SystemMessage` with subtype `permission_denied`, and a `ResultMessage`'s `permission_denials` | `session_signal` `permission_denied`, once per call |
+| `SystemMessage` with subtype `compact_boundary` | `session_signal` `context_compacted`, with the message's `trigger` and, as `context_tokens`, its `pre_tokens`; the summary is not in the message, so the signal has no content |
+| `ResultMessage` | the turn's last `post_call`, held until now, then a `post_call` per model for the calls the stream did not show, an `llm_error` when the turn ended on a failed model call, and `session_signal` `turn_ended` (see The end of a turn) |
+| end of the run | `session_end` (`close_reason=normal_exit`, or `state=error` when the run's last `ResultMessage` failed) |
 
 Every event of the run carries the bare `framework=claude_agent_sdk`;
 the `session_start`'s `context.frameworks[]` lists `claude_agent_sdk/<version>`
@@ -3057,7 +3070,18 @@ first, then the process's other frameworks.
 A `ResultMessage` ends one turn; a run can have several (a prompt
 stream, or a background task waking the run). The session ends when
 the run does: the `query()` stream is exhausted or closed, or the
-`ClaudeSDKClient` disconnects.
+`ClaudeSDKClient` disconnects. The `session_end` of a failed run carries
+an `error` with `type` (the result's `terminal_reason`, else its
+`subtype`), `http_status` when an API call failed with one, and, only
+under `capture_prompts`, `message`: the result's `errors`, or its text
+when an API error is what it holds. The result's text is otherwise the
+model's own words (a refusal, for one), which the run's last `post_call`
+already carries under capture.
+
+A client's messages are read from `receive_messages()` and from
+`receive_response()`, both wrapped: with the SDK's
+`wait_for_background_agents` option the second does not go through the
+first. A message that passes both is reported once.
 
 The CLI streams an assistant message as one `AssistantMessage` per
 content block under one message id. A subagent's messages (those with a
@@ -3066,7 +3090,177 @@ with the run's own, so blocks are collected per chain (the run's own,
 and each `parent_tool_use_id`): a message is reported when its chain
 moves to another message id, at a result, or at the end of the run, and
 each message id once. A tool result does not complete a message, since
-the CLI runs tools while the message is still streaming.
+the CLI runs tools while the message is still streaming. A `tool_use`
+block that arrives after its message was reported (a background
+sub-agent still streaming when a turn's result closes every chain) is
+reported against that `post_call`, whose tokens are not counted again.
+
+**Token counts.** An assistant message states its input and cache tokens
+exactly, and its output only as a placeholder taken when the reply began;
+the result states the real totals. So the interceptor reports a call with
+its output estimated from its text, thinking and tool input at four
+characters a token, never below the placeholder
+(`provider_metadata.output_tokens_source=estimated`). It holds the turn's
+last main-loop call until the result and gives it the turn's output (the
+result's `usage`, which covers the main loop) less what the turn's earlier
+calls were given, but never more than `model_usage` leaves for its model,
+because a turn can change model part way. A turn with one call is
+therefore exact and carries no mark, and its `tokens_reasoning` is the
+result's; in a turn with several the sum is right and the last call's
+share is marked `split`. The last call is estimated like the others when
+the result's `usage` states no output or leaves out the last response (an
+interrupted turn, `error_max_budget_usd`), and when the run ends without a
+result. Its `stop_reason` falls back to the result's.
+
+When the application turns on `include_partial_messages`, the stream
+carries each main-loop call's own count, which is used instead, unmarked.
+The interceptor never turns that option on itself: the SDK stops reading
+the CLI after 100 unread messages, and a stream of deltas would fill that
+while the application is busy, holding up its hooks and permission
+answers.
+
+Some calls never reach the stream: a sub-agent's text-only replies (its
+final report among them), compaction, a session title. At each result the
+interceptor compares `model_usage`, the run's totals per model, with what
+it has reported, and sends the difference as one `post_call` per model
+with `provider_metadata.query_source=unlisted`, dated at the result,
+without content, latency or `stop_reason`, its one-hour cache writes in
+`tokens_cache_creation_1h` when Claude Code states them. The difference
+also corrects sub-agent calls that were estimated too low. The run's
+tokens then equal Claude Code's own count. Output alone can read high,
+when the estimates for a model exceeded all it wrote, until the model is
+used again: the comparison is with running totals, so a later result
+absorbs the excess, and nothing is ever sent negative.
+
+- `model_usage` names a model as it was requested and a message as it was
+  served, so names are compared without a gateway path, a Bedrock region
+  or vendor prefix, a version suffix, a date or a context-window tag, and
+  by the entry's `canonicalModel` too. When a reported model has no entry,
+  nothing is added for that result: a wrong match would count a run twice.
+- A resumed run (`resume` or `continue_conversation`, or their flags in
+  `extra_args`; a run on a custom transport is taken for one, since the
+  options that started it are not known) starts from the session's
+  earlier totals, which the SDK does not separate from the run's own. Its
+  first result with totals only sets the starting point, so its first turn
+  reports the calls the stream showed and no unlisted ones. Totals are not
+  remembered between runs, since another process may have worked on the
+  session.
+- A result without totals (a crash) adds nothing and leaves the comparison
+  as it was. A conversation reset (`/clear`) and a new session id start it
+  afresh, and a result that names another session than the run's is not
+  the run's.
+
+**Times.** A call is dated when its message's last block arrived and a
+tool when its result did, never before its `post_call`, not when the
+event is sent: a message is reported only when its chain moves on, which
+is after the tools it asked for have run. Events that follow from each
+other at once (a turn's last call, its `turn_ended`, the `session_end`)
+are dated a millisecond apart, which is what SQLite keeps, so that they
+list in order.
+
+A call's `latency_ms` runs from the moment the model had what it needed
+to that same end, both on the application's clock. For the main loop that
+is the prompt (the `UserPromptSubmit` callback, else the turn's `init`
+message), the end of a compaction, or the end of the last tool the
+previous message asked for (when the tool's callback ran, else when its
+result arrived), and never before that message had ended. For a
+sub-agent's first call it is the start of the tool call that started the
+sub-agent. It is null when none of these is known, and on an `unlisted`
+call. An application that is slow to read the stream lengthens it, since a
+message is seen only when it is read.
+
+**The end of a turn.** Each `ResultMessage` sends one `session_signal`
+`turn_ended` after the turn's calls, with the main loop's model as
+`model`, so the session shows that model again after a sub-agent's or an
+unlisted call. It is metadata, sent whatever the capture setting, and
+never holds the result's text. A result that ran no model turn, did not
+fail and has nothing to report (a blocked prompt, a local command, a
+background notice answered with another) sends none. `signal_data`:
+
+| Key | Value |
+|---|---|
+| `outcome` | `interrupted` when someone stopped the turn: the application interrupted it (`terminal_reason` is `aborted_streaming` or `aborted_tools`), or Flightdeck stopped the run and its denied tool call ended the turn (`hook_stopped`). Otherwise the result's `subtype` (`success`, `error_max_turns`, `error_max_budget_usd`, ...), which is also `success` for a turn that ended on an API failure |
+| `is_error` | whether the result is an error |
+| `terminal_reason`, `stop_reason`, `api_error_status` | the result's own, when present |
+| `model_turns` | the result's `num_turns` |
+| `duration_ms` | the turn's wall time as Claude Code measured it |
+| `duration_api_ms` | the turn's share of Claude Code's running total of API time, which counts its helper calls and calls that ran at once, so it can exceed `duration_ms`. Left out when the result states no total (0, as after a `/compact`) and on the result after such a one, whose share would hold two turns'. A result that ran no model turn and added no cost (a `/clear`) took no time, so the next share is still one turn's |
+| `permission_denials` | how many refused calls the result lists that no earlier result of the run listed |
+| `trigger` | the kind of message that started the turn, when it was not a person's prompt (`task-notification`, `peer`, ...) |
+| `cost_reported`, `cost_source`, `cost_basis` | on a `metered` run only: the turn's share of `total_cost_usd` in USD, `agent`, and Claude Code's `costBasis` for the run's models (`list`, `managed`, `unknown`, or `mixed` when they differ). Left out when the result states no cost; the next share then includes it, so a run's shares add up to its total |
+
+Both shares are left out on the first result of a resumed run, or of one
+on a custom transport, whose totals include the session's past.
+
+A turn that ended on a failed model call sends one `llm_error` before its
+`turn_ended`: the result is an error and either has an
+`api_error_status`, or its `terminal_reason` is `api_error`, or the main
+loop's last message is Claude Code's own report of an API error (a prompt
+over the context window has only that). It has the shape of the plugin's
+for `StopFailure`: `provider=anthropic`, `terminal=true`, the model the
+turn asked for, `error.http_status` (the `api_error_status`), and
+`error.provider_error_code` (that message's `error` value).
+`error.error_type` is `overloaded` for HTTP 529, for which Claude Code
+says `server_error`; else what the fixed opening of Claude Code's message
+or its `error` value maps to in the plugin's table (see Claude Code >
+Per-turn flush); else, with no value, it follows the status.
+`error.error_message` is `Claude Code API error: <error value, else HTTP
+status>`, with the result's text, on one line and cut to 200 characters,
+appended only under `capture_prompts`.
+
+**Tools.** The result, as the model received it, and whether it is an
+error come from the stream, which has one for every tool the model asked
+for, a refused one included. `PostToolUse` and `PostToolUseFailure`
+callbacks, added after the caller's own, give Claude Code's measured time
+(`duration_ms` and, on a `tool_call`, `latency_ms`; permission prompts
+and hooks are not in it) and confirm that a tool ran and failed. They
+store a few values and answer `{}`. They fire inside sub-agents too, and
+there as in the run's own chain Claude Code waits for them before it
+passes the tool's result on, so both are known when the result is read.
+
+A call counts as refused only on positive evidence: a
+`permission_denied` message or a result's `permission_denials` names it,
+or Flightdeck itself denied it (the MCP policy, or a stopped run). A
+result lists the refusals of its own turn, those by the application's
+`PreToolUse` hooks included, which no `permission_denied` message covers. A
+refusal is a decision, not a fault, so the event has no `error`, and the
+`permission_denied` signal reports it, except for a call Flightdeck
+denied, which `policy_mcp_block` or `directive_result` already reports. A
+call that came back as an error with neither that evidence nor the
+failure callback waits for the turn's result, or a late callback, and is
+then reported as failed, so a mistake shows a refusal as a failure and
+never hides one. The tool's text is not used to recognise a refusal,
+because a tool's own output could imitate it.
+
+A failure carries `error`: `error_type=other`, `error_class`
+(`AgentSdkToolError`, or `AgentSdkToolRejected` for a call Claude Code
+rejected before it ran, such as an unknown tool or invalid input, which
+fires no `PreToolUse`), `message` (the callback's error text, else the
+result's, cut at 1000 characters plus an ellipsis; `<redacted>` with
+capture off) and `interrupted` when it is known: from the failure
+callback, or true when the turn was interrupted while its tools ran or
+the model was replying (its result's `terminal_reason`), which fires no
+callback, unless the model wrote on after the call's result: that call
+was over before the interrupt.
+
+A `PostToolUse` request repeats the tool's input and its structured
+output on one line of the CLI's output. The SDK ends the run when a line
+passes `max_buffer_size`, 1 MiB by default, so the interceptor raises it
+to 256 MiB when the application did not set it: nothing documents an
+upper bound on a tool's output, and a finite cap still stops a CLI that
+writes one endless line. It registers neither callback when the
+application set its own limit, or passed a custom transport, whose limit
+the options cannot change; tool times are then absent and a failure is
+known only at the turn's result.
+
+An `mcp_tool_call` names its server from the callbacks' `mcp_server`, else
+the longest name in the `init` message's server list whose tool-name form
+prefixes the call, else the text before the first `__`. Its `transport`
+comes from the server's definition when the sensor can read one (see
+Control), else it is null.
+
+A tool's result and error text are held in memory only until its event is
+sent.
 
 The billing mode follows the plugin's precedence, over the CLI's
 environment (the process's, overlaid by the options' `env`): an explicit
@@ -3090,10 +3284,11 @@ up the observation leaves the run to the SDK unobserved.
 **Control.** An SDK run takes directives and the MCP Protection Policy:
 its `session_start` sets `context.supports_directives=true`, so the
 dashboard offers Stop for it and fleet-wide stops and token-budget
-policies reach it. The interceptor adds two hook callbacks to the
-options' `hooks`, after the caller's own: `PreToolUse` and
+policies reach it. Two of the callbacks the interceptor adds to the
+options' `hooks`, after the caller's own, apply them: `PreToolUse` and
 `UserPromptSubmit`. The CLI waits for them, and a deny from either the
-caller's hooks or these wins.
+caller's hooks or these wins. The other two, `PostToolUse` and
+`PostToolUseFailure`, only observe results (see Tools).
 
 A directive for the run arrives in the response to any of its events,
 or to `POST /v1/heartbeat`, which the `PreToolUse` callback sends for
@@ -3109,7 +3304,7 @@ Claude Code > Enforcement), applied by the callbacks:
 |---|---|
 | `shutdown`, `shutdown_flavor` | The run is stopped: every later tool call is denied with `continue: false`, which ends the turn, and every prompt is blocked. The sensor sends `directive_result` (`acknowledged`), plus `policy_block` when the reason is `token_budget_exceeded`; the run's `session_end` has `close_reason=directive_shutdown`. |
 | `warn` | The next callback tells the run it crossed the token policy's warn threshold, as a `systemMessage` for whoever watches the run and as `additionalContext` for the model; `policy_warn` is sent. |
-| `degrade` | Advisory, as for Claude Code: a hook cannot change the run's model, so the notice (delivered as for `warn`) names the degrade target; `policy_degrade` and an `acknowledged` `directive_result` are sent. |
+| `degrade` | Advisory, as for Claude Code: a hook cannot change the run's model, so the notice (delivered as for `warn`) names the degrade target; `policy_degrade` (`from_model` is the main loop's model, never a sub-agent's) and an `acknowledged` `directive_result` are sent. |
 | any other | `directive_result` with `directive_status=error`. |
 
 For an `mcp__<server>__<tool>` call the `PreToolUse` callback evaluates
@@ -3740,10 +3935,10 @@ else differs between agents is passed in:
   from the agent's words: its name, the name of its integration, what a
   stop does to the session, what a budget warning told the user, and what
   became of a `degrade`. `contracts/directive_events.json` holds words, a
-  directive and the exact events for each case, for this builder and any
-  other implementation of it to assert. The sentence a stop refuses with
-  opens with `Flightdeck: `; Claude Code's opens with `Stopped by
-  Flightdeck: ` (see Enforcement).
+  directive and the exact events for each case, for this builder and the
+  hook runner's (`internal/agenthook/directive.go`) to assert. The sentence
+  a stop refuses with opens with `Flightdeck: `; Claude Code's opens with
+  `Stopped by Flightdeck: ` (see Enforcement).
 - **Tool content.** `core/tool_content.mjs` holds the input whitelist, the
   output bound and the error block, with their limits (see Tool input
   sanitisation, Tool output, Tool calls and failures).
@@ -4188,7 +4383,8 @@ and an MCP call that errored thus land as the same row shape as a
 success with one extra field.
 
 A failed `tool_call` (one whose `payload.error` is an object, from the
-plugin's hook or from Claude Code's OTLP `tool_result`) counts as an
+plugin's hook, from the Claude Agent SDK interceptor or from Claude
+Code's OTLP `tool_result`) counts as an
 error on every per-session and per-agent error count: in the session
 listing's `error_types[]` aggregate and its `error_type` filter, in the
 agent summary's `errors` count, and in the dashboard's live patch of
@@ -4420,7 +4616,15 @@ the process working on it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
 `Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
 the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
-turn's claim, an entry whose process is alive is left to it. An end still owed
+turn's claim, an entry whose process is alive is left to it. No hook comes
+after the worker, and a hook still running can be killed when Claude Code
+exits, so the worker waits up to three seconds for a live process that
+holds an end, and sends the end itself when that process dies or lets go
+of it. The end's event `id` is derived from the child's session id and the
+end's time (`uuid5(NAMESPACE_FLIGHTDECK,
+"flightdeck://claude-code/subagent_end/<child session id>/<time>")`), so
+every send of one end is the same event, which the worker stores once: the
+end of a hook killed after the server accepted it is sent again. An end still owed
 when its subagent is resumed is sent before the resume's
 `session_start`, and dropped if that fails, so that it cannot close the
 resumed child.
@@ -4465,8 +4669,7 @@ started and not ended, and one whose transcript ends in that marker is ended as 
 have ended it: its unsent turns, the tool events it owes, then a child
 `session_end`, dated when the marker was written, with `end_reason`
 `interrupted` and no `outgoing_message`, since it reported nothing.
-When two of them find the same subagent at once, the one that creates the
-ended marker owes the end. `Interrupt` waits up to a second for the marker
+`Interrupt` waits up to a second for the marker
 while a subagent is still running. A background subagent the interrupt left alone gets no marker
 and stays open for its own `SubagentStop`. An interrupted subagent that
 is resumed later is a resume like any other. The end is owed like any
@@ -4474,6 +4677,16 @@ other too, so a failed POST is sent by a later hook. A subagent stopped
 with `TaskStop` and sent a message in the same turn, before any `Stop`, has
 no ended marker yet: its two executions stay one, with neither an
 `interrupted` end nor an `incoming_message` between them.
+
+Two of these hooks can find the same subagent at once, and either can be
+killed at any point; the subagent still gets one end. A hook records the
+end as owed first, held by its process, and leaves the ended marker
+second. Each step runs under the lock of the session's owed ends, and the
+first is skipped when the marker is there or a live process holds the
+subagent's end. So the marker is never there before the end is owed. A hook
+that dies before the marker leaves a subagent that is not ended, which the
+next of these hooks finds and ends; one that dies after it leaves an owed
+end, which the next flush takes over.
 
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child
@@ -4991,7 +5204,8 @@ out where the contract gives none (the `session_start` of a root session,
 the contract's form. It is also the one place that decides about content:
 a handler gives what a person, a model or a tool wrote apart from the
 event's other fields, and it is sent only while content is on. In an
-event's `error`, `message`, `error_message` and `data` count as such text.
+event's `error`, `message`, `error_message` and `data` count as such text;
+the `error` of a `directive_result` is the runner's own sentence.
 `tool_input`, `arguments` and the error text of a tool or MCP event, which
 can quote the input, also need tool inputs on. The runner does not look
 inside other fields: a handler that puts a tool's input into `content` or
@@ -5000,11 +5214,20 @@ is sent without any of this text.
 
 **Events that could not be sent** are kept, without their content, at most
 200 per agent and 47 hours (ingestion refuses an event older than 48), and
-the next hook sends them, oldest first, before its own. Past 200 the
-oldest goes. Kept is what a later attempt can deliver: after no answer, a
-refused token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a
-400 with its error, a 413) is dropped, and so is one kept for another
-server than the saved one.
+the next hook sends them, oldest first. A hook that can only report sends
+them before its own event and has its whole time for it, less the quarter
+of a second above. A hook whose answer the agent waits for decides and
+sends its own event first, then spends at most 100 ms on kept ones in all
+and stops at the first that does not finish in that time; the rest stay
+for a later hook. Two of its events stay behind kept ones: a `session_end`
+behind any, because a call the server gets after the end is not counted,
+and a `session_start` behind the kept end of the same session's last run,
+which would close the new one. A kept event that cannot be read holds up
+the ones after it for a minute, is then passed over, and is deleted after
+47 hours. Past 200 the oldest goes. Kept is what a later attempt can
+deliver: after no answer, a refused token, a 404, a 429 or a 5xx. An event
+ingestion itself refuses (a 400 with its error, a 413) is dropped, and so
+is one kept for another server than the saved one.
 
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:
@@ -5012,9 +5235,10 @@ and 0600 for its files:
 | Path | Holds |
 |---|---|
 | `agent.json` | until when requests pause, when the server last refused the token, when the folder was last cleaned |
-| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, and what the agent's handler keeps |
+| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, directives whose events were not sent or whose notice was not shown yet, and what the agent's handler keeps |
 | `owed/` | one file per event that could not be sent |
-| `stops/<the same SHA-256>` | the session was stopped; created once and never rewritten |
+| `stops/<the same SHA-256>` | the session was stopped: the directive's id, action and reason; created once and never rewritten |
+| `stops/<the same SHA-256>.ended` | the stopped session's end was sent |
 | `state.lock`, `owed.lock` | locks: a change to a JSON file is made under the first and by a rename, and one hook at a time sends the kept events |
 
 Files nobody touched for 30 days are deleted, at most once a day, and a
@@ -5028,6 +5252,60 @@ again.
 
 A hook costs the start of one process per event. The CI jobs that run on
 Windows and macOS print that time for each shell.
+
+### Stops
+
+Stops and token budgets are on for an agent once connect saved
+`enforcement` for it (`--enforce`). With them off, a directive in an
+answer is ignored and nothing is asked. For the agents that run a hook
+command, `internal/agenthook/directive.go` holds what is the same:
+
+1. **A stop is learned** from the answer to any event, or to a heartbeat
+   the gate sends when the server last answered for the session more than
+   5 seconds ago (never before it accepted the session's start). It is
+   stored first, in a file created exclusively, so of two hooks that learn
+   of a stop at once, or of two stops of one session, one is kept and
+   reported.
+2. **It is acknowledged at once:** `directive_result`, and `policy_block`
+   when a token budget caused it. A hook that is handed the stop of another
+   session, in the answer to a kept event, stores it, and that session's
+   next hook reports it.
+3. **The agent is held.** The gate refuses with one sentence, which opens
+   with `Flightdeck: ` and says who stopped the session and how to go on. A
+   sub-agent obeys the stop of every session above it that its handler
+   names. This needs no server: a stop already stored survives an outage.
+4. **The end follows the last call that can still be reported.** The
+   agent's handler says when: `session_end` with
+   `close_reason=directive_shutdown` goes out once, in place of any other
+   end of that session. When the stop comes with the answer to the
+   session's own end, that end stands and no second one is sent. The worker
+   leaves a call published after the end out of the totals, and those calls
+   are paid for.
+5. **After the end nothing more is sent** for the session, nor for its
+   sub-agents but their own ends, until the stop is lifted. A refused prompt
+   or tool causes one more event, which must not reopen the session.
+
+| Agent | How it is held | The end is sent | What lifts the stop |
+|---|---|---|---|
+| Codex CLI | every tool denied, the next prompt blocked | by its `Stop` hook; at once when no turn is open | starting the session again (`codex resume`) |
+| Gemini CLI | the run ends, sub-agents too | at once; calls dated before it still count (Session state machine) | `/clear`, or a new `gemini`, `--resume` included |
+| GitHub Copilot | every tool denied | when the turn or the session ends, after its log's last records | a new or resumed session |
+| Cursor | every tool denied, the next prompt refused | by the turn's `stop` hook, after its tokens | a new chat, or `--no-enforce` |
+| OpenCode | the run is interrupted; prompts, titles and compactions refused | after the interrupted run's last call | a new session, or `--no-enforce` |
+
+A stop holds for the run. Where starting again by hand is a new run, the
+agent's handler lifts it there; a Cursor chat and an OpenCode session have
+no end, so there it holds until stops are turned off. The session's next
+hook with stops off deletes the stored stop, so turning them on again does
+not bring it back. When a stop is lifted either way, a session whose end
+was sent counts as not started, and an acknowledgement that is still owed
+is dropped.
+
+A budget's `warn` and `degrade` send their events at once (`policy_warn`;
+`policy_degrade` with a `directive_result`); the notice for the user waits
+for the first hook that can show one. `custom` is answered with an error.
+The events are those of `core/directives.mjs`, built from the agent's own
+words; `contracts/directive_events.json` holds them for both languages.
 
 ---
 
@@ -5239,8 +5517,11 @@ open string, not a vocabulary: the client drops a value longer than 64
 bytes or containing control characters rather than truncating it, and
 ingestion stores it as sent like any context field. The plugin passes
 `CLAUDE_CODE_ENTRYPOINT` through (`cli` for an interactive terminal,
-`sdk-cli` for `claude -p`), the Claude Agent SDK interceptor sends
-`sdk-py`, and the sensor omits it.
+`sdk-cli` for `claude -p`), and the sensor omits it. The Claude Agent SDK
+interceptor sends the value the SDK gives the CLI: `sdk-py`, unless the
+application's options set another in `env`. The process's own variable is
+not read, because the SDK overrides it. It is left out for a run on a
+custom transport, whose environment the sensor does not know.
 
 `agent_id` is stable across process restarts: same identity tuple →
 same UUID. When `agent_role` is null or empty (after `.strip`), the
@@ -5564,6 +5845,20 @@ context of each of their events into the stored one key by key, and a
 later `session_start` from their hooks replaces the keys it carries (see
 Session state machine > A context from two sources).
 
+`context.mcp_servers` is an array with one element per MCP server of the
+run. An element is an object whose `name` is the server's name (the
+server fingerprint MCP event types describes, or fewer of its keys), or a
+string, which is the server's name alone: the Claude Agent SDK
+interceptor sends the names only. A `name` that is a number or a boolean
+counts as its text. Ingestion does not check the context's
+values, so a reader takes any JSON there. An element of another type, or
+an object without a `name`, names no server; a value that is not an array
+lists none. The stored document keeps what the client sent, except that a
+value that is not an array is replaced by one when the worker adds a
+server from an `mcp_server_attached` event. SQL that walks a
+client-supplied array, this one or `context.frameworks`, never fails on
+an element of an unexpected type.
+
 #### Token, model and cost fields
 
 LLM events (`post_call`, `embeddings`) carry these fields; every one is
@@ -5581,7 +5876,7 @@ feeds is described under Cost estimation.
 | `provider_metadata.platform` | `events.platform` (and `payload`) | The endpoint that served the call |
 | `tokens_reasoning` | `events.tokens_reasoning` | Reasoning or thinking tokens, a subset of `tokens_output` |
 | `tokens_cache_creation_1h` | `payload` | One-hour cache writes, a subset of `tokens_cache_creation` |
-| `cost_reported` | `events.cost_reported` | USD cost the gateway or client reported for this call |
+| `cost_reported` | `events.cost_reported` | USD cost the gateway or client reported for this call, up to 999,999.99999999; kept to eight decimal places, a half rounded away from zero |
 | `cost_source` | `events.cost_source` | `provider` (returned by the API or gateway) or `agent` (computed by the client); set exactly when `cost_reported` is |
 | `service_tier` | `payload` | The tier that served the call as the response reports it (`standard`, `batch`, `flex`, `priority`, ...) |
 | `speed` | `payload` | Anthropic's inference speed (`standard`, `fast`) |
@@ -5636,6 +5931,7 @@ may send it on:
 The ingestion handler rejects events with 400 when:
 
 - A key differs from a field name only in case (see below).
+- A field holds a JSON type the worker cannot decode into it (see below).
 - `agent_id` is missing or not a UUID.
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
@@ -5655,6 +5951,7 @@ The ingestion handler rejects events with 400 when:
 - `billing_mode` is outside `{metered, subscription, local}`, `provider`
   is outside `{anthropic, openai, google, xai, mistral, meta, deepseek,
   other}`, or `cost_source` is outside `{provider, agent}`.
+- `cost_reported` is above 999,999.99999999, the most its column holds.
 - `cost_reported` and `cost_source` are not both set or both absent.
 - `tokens_reasoning` exceeds `tokens_output`, or
   `tokens_cache_creation_1h` exceeds `tokens_cache_creation`, when both
@@ -5745,6 +6042,47 @@ in `streaming` and its `inter_chunk_ms`, and in an `llm_error`'s
 `error`. A key that folds to no field name is published as sent. Tests
 read the field names from the worker's event structure and from the
 sensor's stream and error builders.
+
+Every field has a JSON type, on every event type. The worker drops an
+event it cannot decode, for good, so a value of the wrong type is refused
+with a 400 that names the field and the type it takes
+(`originating_event_id must be a string`). Ingestion runs the worker's own
+decode: its handlers package declares the event with the Go types of the
+worker's `EventPayload` and `SubagentMessage`, and decodes each body into
+it. What that means for a client:
+
+- An integer field (`tokens_input`, `latency_ms`, `count`, ...) takes a
+  whole number written without a fraction or an exponent, that fits 64
+  bits: `5`, not `5.0`, `5e0` or `"5"`.
+- `server_tool_use`, `policy_actions_summary` and `output_dimensions` hold
+  integers, `interceptor_versions` strings, `item_names` a list of
+  strings, and `context`, `provider_metadata`, `policy_snapshot` and
+  `policy_entries_orphaned` are objects whose values are not checked, so
+  `context.mcp_servers` may hold objects, names or anything else.
+- In `incoming_message` and `outgoing_message`, `captured_at` is a string,
+  `has_content` a boolean and `content_bytes` an integer; `body` is any
+  JSON.
+- The fields the worker keeps as raw JSON (`content`, `error`, `result`,
+  `arguments`, `rendered`, `streaming`, `mcp_server`, `signal_data`,
+  `protocol_version`, `capabilities` and the `policy_decision` blocks)
+  take any type here; the other rules in this section narrow some of them.
+- Null is accepted in every field the event may leave out. In a field with
+  a type it counts as absent; a field kept as raw JSON may be stored as
+  null. Eight optional fields are exceptions and answer null with a 400 on
+  the event types that check them: `close_reason` on `session_end`;
+  `estimated_via` on `pre_call`, `post_call` and `embeddings`;
+  `policy_decision_pre` on `pre_call`; `policy_decision_post` and
+  `provider_metadata` on `post_call` and `embeddings`; `output_dimensions`
+  on `embeddings`; `retry_attempt` and `terminal` on `llm_error`.
+
+The same check runs on the events the OTLP receiver builds and on the body
+of `POST /v1/heartbeat`, which reaches the worker the same way. A
+heartbeat is checked as ingestion publishes it, with `event_type` set and
+the body encoded again, so a whole number written `5.0` or `5e0` passes
+there and is published as `5`. A test builds the worker's types from its
+source, sends every field values of every JSON type, and fails when
+ingestion accepts one the worker cannot decode, so a field added to the
+worker's structure is covered or the test fails.
 
 A `session_end` for a `session_id` Flightdeck has never seen (an orphan
 `session_end`) is **not** rejected at ingestion — the event is accepted and
@@ -5981,7 +6319,9 @@ the `session_id` it was addressed to. It takes no
 `directive_session_ids` and returns no `features`. The
 Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
-signal at the cadence it produces them).
+signal at the cadence it produces them). The body needs a `session_id`;
+any event field beside it must have its JSON type (see Validation rules),
+or the answer is 400.
 
 `GET /health` returns `{"status":"ok","service":"ingestion"}`.
 `GET /docs/index.html` serves the Swagger UI. Request latency is served
@@ -6418,7 +6758,10 @@ a terminal; in a sub-agent's session it starts with `agent:`. Claude Code
 sends one `api_error` per request, after its last attempt (`attempt`
 counts them), so the `api_error` of a conversation request ended a turn
 and is `terminal`. That of any other request leaves the field out: the
-conversation went on.
+conversation went on. Nor does any other request, answered or failed,
+replace the session's model (Worker / Event Processing >
+Handlers, `HandlePostCall`): it often runs on a smaller one, and can be the
+session's last call.
 
 **Sessions.** The Flightdeck session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>")`, never the Claude
@@ -7514,12 +7857,24 @@ every other client's is written once and kept whole:
   inserted the row or claimed a parent stub (see `agents` rollup).
 - `HandlePostCall`: add the event's `tokens_total`, when positive, to
   `tokens_used` (an `llm_error`'s is the tokens of its failed stream; see
-  Database, `events`); update the session's model; advance last_seen_at. The
-  policy evaluator then runs for `post_call` only. The same handler
-  serves `pre_call`, `tool_call`, `embeddings`, `llm_error`,
+  Database, `events`); update the session's model (below); advance
+  last_seen_at. The policy evaluator then runs for `post_call` only. The
+  same handler serves `pre_call`, `tool_call`, `embeddings`, `llm_error`,
   `directive_result`, the policy events and the MCP events; one without a
   positive token total (the policy and MCP events) only advances
   freshness.
+
+  The session's model is that of its last event that names one, whatever
+  the client, with one exception: an event whose
+  `provider_metadata.query_source` names a request outside the session's
+  conversation fills an empty model and never replaces one. A request is
+  of the conversation when its `query_source` is `sdk` or starts with
+  `repl_main_thread` in a root session, or starts with `agent:` in a
+  sub-agent's (an event with a `parent_session_id`). Claude Code's
+  background requests over OTLP are outside it, and so is the plugin's
+  compaction call (`compact`). An event without a `query_source` counts
+  as the conversation's. Filling an empty model means a session still has
+  one should Claude Code rename its conversation's requests.
 - `HandleSessionEnd`: apply the end in one UPDATE guarded by the run's
   start, which matches only when the row's current run began before the
   end was published (or a sequence is unknown). An open row is closed
@@ -7772,6 +8127,12 @@ writer stores is canonical lower-case UUID text (upper-case ids are
 lowered, an unhyphenated 32-digit id hyphenated), and an event without
 a client-minted id gets one from the writer rather than the database,
 so both backends store the one shape the SQLite schema's CHECK accepts.
+The event insert rounds `cost_reported` to the eight decimal places the
+Postgres column keeps, on the number's shortest decimal form and with a
+half away from zero, as Postgres does, so an event has one reported cost
+on both. A cost the column cannot hold (one million dollars or more,
+which ingestion refuses) is dropped with its `cost_source` and a warning,
+and the event is stored without it.
 A content row the database refuses (invalid data, a broken constraint,
 a size limit; `storage.IsDataError`) is dropped and the event stored
 without it; any other failure is retried. The two backends are held to
@@ -7882,7 +8243,9 @@ the same result:
 | `JSONNumber(col, keys…)` | `CAST(col->>'k' AS NUMERIC)` | `CAST(json_extract(…) AS NUMERIC)` |
 | `JSONArray(col, keys…)` | the array at the path, `'[]'::jsonb` when absent or not an array | same with `json_type` / `json_extract` |
 | `JSONArrayElements(arr, alias)` | `jsonb_array_elements(arr) AS alias(value)` (a FROM item; may reference a preceding table) | `json_each(arr) AS alias` |
-| `JSONElementText(alias)` | `alias.value #>> '{}'` | `alias.value` |
+| `JSONElementText(alias)` (an element as text, whatever its type; NULL for a JSON null) | `alias.value #>> '{}'` | a `CASE` on `alias.type`: a boolean as `'true'` / `'false'`, else `CAST(alias.value AS TEXT)` |
+| `JSONElementType(alias)` | `jsonb_typeof(alias.value)` | `alias.type`, mapped onto Postgres' names |
+| `JSONElementField(alias, keys…)` (a key of an object element as text; NULL for an element of another type) | `alias.value->>'k'` | `JSONBoolText` of `alias.value` when `alias.type` is `'object'` |
 | `Least(a, b)` / `Greatest(a, b)` | `LEAST` / `GREATEST` | the scalar `MIN` / `MAX` |
 
 Case-insensitive matching uses `lower()` on both sides on both engines
@@ -7900,6 +8263,10 @@ and text of another shape is cut wrongly without an error. A bare
 placeholder has no type on Postgres either (`CAST($n AS TIMESTAMPTZ)`).
 `JSONText` is for string-valued keys: Postgres `->>` yields text for
 every scalar, SQLite `json_extract` yields the JSON value's own type.
+An array element is never read with it: `json_each` yields a string
+element as plain text, which `json_extract` refuses as malformed JSON and
+so fails the whole query. `JSONElementField` looks at the element's type
+first.
 
 **SQL functions the SQLite connections carry** so the common SQL can
 name them as Postgres does: `regexp_like(text, pattern)` and
@@ -8116,7 +8483,9 @@ by the next connection without a restart.
   them; stores compare JSON by extracted keys, never as text.
 - **Booleans** are `BOOLEAN` columns holding 0 / 1; `integer`, `bigint`
   and `smallint` are `INTEGER`; `numeric` is `NUMERIC`; `bytea` is
-  `BLOB`; `date` is `DATE`.
+  `BLOB`; `date` is `DATE`. SQLite has no scale: where Postgres rounds a
+  value to its `numeric(p, s)` column, SQLite stores it whole, so a
+  store that needs one value on both rounds it before the write.
 - **No stored procedures.** The Postgres trigger that announces a
   deleted access token on `flightdeck_access_token_revoked` has no
   SQLite counterpart; on SQLite the store that deletes the row publishes
@@ -8509,7 +8878,7 @@ CREATE TABLE events (
     provider              TEXT,                        -- model vendor; NULL until the worker or the backfill fills it
     billing_mode          TEXT,                        -- metered / subscription / local; NULL until filled, as provider
     platform              TEXT,                        -- endpoint that served the call (provider_metadata.platform)
-    cost_reported         NUMERIC(14, 8),              -- USD reported by a gateway or client
+    cost_reported         NUMERIC(14, 8),              -- USD reported by a gateway or client, rounded by the worker
     cost_source           TEXT,                        -- provider / agent; set exactly when cost_reported is
     model_requested       TEXT,                        -- verbatim request model id
     model_served          TEXT,                        -- verbatim response model id
@@ -9018,6 +9387,10 @@ Each endpoint carries full swaggo annotations on the handler; the Swagger
 UI at `/api/docs/index.html` (and `/ingest/docs/index.html`) is the
 authoritative parameter-level reference.
 
+A query API request that fails on the server's side is answered 500 with
+a generic message, and the cause goes to the log first (`slog.Error`), so
+no 500 leaves the operator without a reason.
+
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
@@ -9026,6 +9399,7 @@ authoritative parameter-level reference.
 | `GET` | `/v1/sessions/:id/turns` | A run arranged into turns, newest first: each with its prompt, model calls, tools, sub-agents, errors, policy events and signals, their latency, tokens and cost, and no captured text; params `limit` (1 to 50, default 20), `before`, `turn` (see Turns of a run) |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
+| `GET` | `/v1/agents/summaries` | The same summary for 1 to 100 agents at once; `agent_id` (required, multi-value), `period`, `bucket`. Returns `{period, bucket, summaries[]}` in the order asked for. |
 | `GET` | `/v1/events` | Bulk events query: `from` (required), `to` (omitted, no upper bound on `occurred_at`, the client's timestamp, which ingestion accepts up to five minutes ahead of its clock), `flavor`, `event_type`, `session_id`, `agent_id`, `model`, payload-JSONB facet filters (`error_type`, `close_reason`, `estimated_via`, `matched_entry_id`, `originating_call_context`, `mcp_server`, `terminal`), `framework` (`agent_id` + `framework` resolve via a `sessions` subquery), session-context facet filters (`os`, `arch`, `host`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — resolved via the sessions JOIN against partial expression indexes on `sessions((context->>'<key>'))` from migration 000024), `q` (free-text ILIKE search across event_type / model / session_id / agent_name / framework), `before` + optional `before_id` (keyset cursor on `occurred_at`, then `id`) + `order` (`asc`/`desc`) for newest-first drawer pagination, `facets=true` to return per-dimension chip counts over the filtered set instead of the event list, `limit` (default 500, max 2000), `offset` (max 100000) |
 | `GET` | `/v1/events/:id/content` | Event prompt content; 404 when capture was off for the session |
 | `GET` | `/v1/policy` | Sensor preflight: returns the policy applicable to a flavor + session_id |
@@ -9339,7 +9713,10 @@ failed stream was billed for tokens (see `llm_error`): the provider-billed
 tokens the session and agent totals and `estimated_cost` count, so every
 server-side total of tokens agrees. The latency metrics (`latency_avg`, `latency_p50`,
 `latency_p95`) aggregate `post_call` events only; the `latency_ms` a
-plugin `tool_call` carries (the tool's own duration) is not included.
+plugin `tool_call` carries (the tool's own duration) is not included. An
+Agent SDK run's calls are timed from its message stream (see Sensor >
+Claude Agent SDK); its `unlisted` calls have no latency and are not
+included.
 
 Dimensions that live on `sessions` (`framework`, `host`, `agent_type`,
 `agent_role`) are accessed via a JOIN against `sessions` when the
@@ -9441,6 +9818,17 @@ or an unknown `bucket`; 404 when no agent matches the id; 200
 with zero totals + empty series for an agent whose window
 contained no events.
 
+`GET /v1/agents/summaries?agent_id=<id>,<id>` returns the same summary
+for up to 100 agents at once, as `{period, bucket, summaries[]}` in the
+order asked for, so a page of agents asks once and not once per row.
+`agent_id` is repeated or comma-separated and an id given twice counts
+once; `period` and `bucket` are as above. An agent with no activity has
+zero totals and an empty series; an id that names no agent is left out.
+A malformed id, none at all, more than 100, an unknown `period` or an
+unknown `bucket` is a 400. Both routes run the same statements, grouped
+by agent, one after another: the totals, the cost's coverage and the
+series. `models_unpriced` and its limit are each agent's own.
+
 ### Cost estimation
 
 Cost answers one question: what did this LLM call cost the operator?
@@ -9537,6 +9925,13 @@ For a `metered` call, Flightdeck uses the first of these that exists:
 3. **Unpriced**: the model has no price and no cost was reported. The
    call contributes $0, and the response names the model (see
    `models_unpriced` below) instead of presenting $0 as a price.
+
+An Agent SDK run's calls carry no reported cost. Claude Code states a
+running total per turn, worked out from its own price table, and splitting
+it over calls would invent figures. On a metered run the turn's share is
+kept on the `turn_ended` signal (`cost_reported`, `cost_source=agent`) for
+comparison and is no part of `estimated_cost`; a subscription or local run
+sends none, since nothing is billed at it.
 
 #### Model ids
 
@@ -9711,7 +10106,11 @@ reasoning tokens are priced apart from output), a context tier
 (`tier_threshold_tokens` with the five rates that apply above it),
 `priority_multiplier` (the ratio of the catalogue's priority-tier rate
 to the standard rate) and `fast_multiplier` (Anthropic's fast-mode price
-for the model). A
+for the model). Postgres keeps the rates to six decimal places and the
+two multipliers to four, and SQLite keeps them whole. The API returns
+none of them, but an estimate can differ between the two databases in
+its last digits: by up to 0.003% for a priority-tier call whose catalogue
+ratio does not end within four places (`gpt-4o-mini`, 5/3). A
 call on a platform with no row of its own is priced from the `direct`
 row. Platform labels map to a family: `bedrock` and `bedrock-mantle` to
 `bedrock`, `vertex` to `vertex`, `foundry` to `foundry`, `azure` to
@@ -9796,7 +10195,7 @@ before it groups the rows, so the payload is not carried through the
 sort. `models_unpriced` and `billing_modes` come from the same rows when
 the chart has no filter, and from one more read of the whole window when
 it has one; the per-agent summary always takes that second form,
-narrowed to the agent. The multipliers and server-tool fees from
+narrowed to its agents and grouped by them. The multipliers and server-tool fees from
 `pricing.yaml` are written into the query as constants (numbers and
 quoted literals from the API's own configuration, never request input).
 The API's database connections
@@ -10241,8 +10640,9 @@ and `/v1/agents` carry an identical agent-row shape on the
 new columns. The agents arm of `GET /v1/search` joins the same
 lateral for `telemetry` alone, so a search hit names its source too. `/v1/agents/:id/summary` returns
 `AgentSummaryResponse` (totals + per-bucket series) rather
-than `AgentSummary`, so it does NOT surface the projection;
-`GetAgentByID` is called by the summary handler only as a 404
+than `AgentSummary`, and `/v1/agents/summaries` a list of them, so
+neither surfaces the projection;
+`GetAgentByID` is called by the single-agent summary handler only as a 404
 existence guard and its `AgentSummary` return value is
 discarded.
 
@@ -12602,7 +13002,8 @@ Operator-actionable enrichment additionally carries:
   scanner sees the attribution without fetching the sibling pre_call.
 - `provider_metadata`: `{platform, ratelimit_remaining_tokens,
   ratelimit_remaining_requests, ratelimit_limit_tokens,
-  processing_ms, request_id, model_info, query_source}`. Best-effort per provider
+  processing_ms, request_id, model_info, query_source,
+  output_tokens_source}`. Best-effort per provider
   (raw-response paths surface more headers; parsed-response paths
   may surface none). Field names are normalised across providers.
   `request_id` is read from the response headers when the call returns
@@ -12613,8 +13014,16 @@ Operator-actionable enrichment additionally carries:
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
   a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
-  ingest), where a Claude Code `llm_error` carries it too. The plugin sets it only on the call that compacted a
-  conversation, to `compact` (see Plugin > Per-turn flush).
+  ingest), where a Claude Code `llm_error` carries it too. The plugin sets
+  it only on the call that compacted a conversation, to `compact` (see
+  Plugin > Per-turn flush), and the Claude Agent SDK interceptor only on
+  the calls the SDK's stream did not show, to `unlisted`: one event per
+  model for a turn, so it can stand for several calls.
+  `output_tokens_source` marks an Agent SDK call whose `tokens_output` is
+  not Claude Code's own count: `estimated` from its text, or `split`, the
+  rest of the turn's stated output after estimated calls (see Sensor >
+  Claude Agent SDK). Such a call has no `estimated_via`, which describes
+  the input estimate before a call.
   `platform` is set on every Anthropic and OpenAI `post_call` and names
   the endpoint the client talked to. An OpenAI call reports `openai`, or
   `azure` for Azure OpenAI hosts; an Anthropic call reports `anthropic`, `bedrock`, `bedrock-mantle`, `aws`,
@@ -12971,6 +13380,12 @@ The Claude Code plugin emits one `tool_call` per `PostToolUse` and per
   reached it as an abort). Stored in `payload.error`, where `llm_error`
   and MCP failures keep theirs.
 
+The Claude Agent SDK interceptor sends the same three fields on its
+`tool_call`, and the tool's output under capture. It cuts `tool_use_id`
+at 256 bytes, its `error_class` is `AgentSdkToolError` or
+`AgentSdkToolRejected`, and `error.message` is `<redacted>` with
+`capture_prompts` off (see Sensor > Claude Agent SDK).
+
 ### `embeddings`
 
 Emitted by `client.embeddings.create` (OpenAI), `litellm.embedding` /
@@ -13324,13 +13739,15 @@ call-window-independent types (`session_start`, `session_end`,
 `mcp_server_attached`, `mcp_server_name_changed`,
 `directive_result`) skip the chain stamp.
 
-The Claude Code plugin sets an id only where Claude Code names the
+The Claude Code plugin derives an id where Claude Code names the
 thing reported: `post_call` (from the model call's message id),
 `llm_error` (from the failed turn's message id, when the transcript
-holds that turn), and `tool_call` and `mcp_tool_call` (from the
-`tool_use_id`, when the hook carries one). Its other events carry no
-id, so the worker generates one, and it stamps no
-`originating_event_id`.
+holds that turn), `tool_call` and `mcp_tool_call` (from the
+`tool_use_id`, when the hook carries one), and a subagent's `session_end`
+(from the child's session id and the end's time). A `session_start`
+carries an id the plugin mints and keeps until the server acknowledges
+it. Its other events carry no id, so the worker generates one, and it
+stamps no `originating_event_id`.
 
 The field may name an event of another run: a sub-agent's `session_start`
 can name the event of its parent's run that started it (see `POST
@@ -13415,7 +13832,8 @@ slash command, a task, a directory or settings change, an interrupted
 turn, an MCP server's request for input. One event type carries
 all of them, named by `signal`, so a client that reports a new kind of
 change adds a signal name rather than an event type. The Claude Code
-plugin emits it from its hooks.
+plugin emits it from its hooks, and the Claude Agent SDK interceptor
+emits `permission_denied`, `context_compacted` and `turn_ended`.
 
 - `signal` (required): a lowercase identifier, `^[a-z][a-z0-9_]{0,63}$`.
   The vocabulary is open; ingestion checks the form only, and the
@@ -13432,14 +13850,14 @@ plugin emits it from its hooks.
   and the text under `content.response` keyed by its name, and lands in
   `event_content` like any captured content.
 
-| `signal` | Claude Code hook | `signal_data` | Content (capture on) |
+| `signal` | Source (a Claude Code hook unless named otherwise) | `signal_data` | Content (capture on) |
 |---|---|---|---|
 | `context_compaction_started` | `PreCompact` | `trigger` (`manual`, `auto`) | `custom_instructions` |
-| `context_compacted` | `PostCompact` | `trigger` | `compact_summary` |
+| `context_compacted` | `PostCompact`; the Claude Agent SDK's `compact_boundary` message | `trigger`, and, from the SDK, `context_tokens` (the context's size before) | `compact_summary`; none from the SDK |
 | `model_switched` | `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source` (`command`, `picker`, `sdk`, `auto`, `resume`), `context_tokens`, `prompt_cache_warm`, `cache_ttl`, `estimated_cache_write_usd`, `pricing` | none |
 | `notification` | `Notification` | `notification_type` (`permission_prompt`, `idle_prompt`, `auth_success`, `elicitation_dialog`, `agent_needs_input`, `quota_auto_resume_fired`, and the rest Claude Code sends) | `title`, `message` |
 | `permission_requested` | `PermissionRequest` | `tool_name`, `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
-| `permission_denied` | `PermissionDenied` (auto mode) | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`), `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
+| `permission_denied` | `PermissionDenied` (auto mode); the Claude Agent SDK's `permission_denied` message and a result's `permission_denials` | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`; from the SDK, the message's `decision_reason_type`), `mcp_server` for an MCP tool, and, from the plugin only, the tool's sanitised input fields | none |
 | `command_expanded` | `UserPromptExpansion` | `expansion_type` (`slash_command`, `mcp_prompt`), `command_name`, `command_source` | `command_args` |
 | `skill_command_requested` | `PreSkillShellCommand` (a shell command embedded in a skill or command file is about to run; it fires no other tool hook) | `tool_name`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`, `other`), and the command as a sanitised input field | none |
 | `task_created` | `TaskCreated` | `task_id`, `teammate_name` | `task_subject`, `task_description` |
@@ -13450,18 +13868,19 @@ plugin emits it from its hooks.
 | `config_changed` | `ConfigChange` | `source` (`user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills`), `file_path` | none |
 | `elicitation_requested` | `Elicitation` (an MCP server asks the user for input) | `mcp_server`, `mode` (`form`, `url`), `elicitation_id` (URL mode) | `message`, `url`, `requested_schema` (as JSON text) |
 | `elicitation_responded` | `ElicitationResult` | `mcp_server`, `mode`, `elicitation_id`, `action` (`accept`, `decline`, `cancel`) | `content`, the user's answer (as JSON text) |
-| `turn_ended` | `Interrupt` | `outcome` (`interrupted`), `interrupted_by` (the hook's `source`: `user`, `session`, `system`), `reason` (`stop`, `permission_denied`, `rewind`, `other`), `via` (`terminal`, `client`) | none |
+| `turn_ended` | `Interrupt`; the Claude Agent SDK's result message | `outcome`; from the plugin, `outcome` is `interrupted`, with `interrupted_by` (the hook's `source`: `user`, `session`, `system`), `reason` (`stop`, `permission_denied`, `rewind`, `other`) and `via` (`terminal`, `client`); from the SDK, the keys listed under Sensor > Claude Agent SDK, The end of a turn | none |
 
 A source sends `turn_ended` when it can say more about a turn's end than
 the turn's calls do, and `outcome` is `interrupted` for a turn someone
 stopped, whatever the source; other values are the source's own words. The
-Claude Code plugin sends it only for an interrupt. The dashboard's feed
-line reads `turn interrupted`, then who stopped it when `interrupted_by`
-says so (`by user`, `by another session`, `by a hook or service`) and the
-reason unless it is `stop` or `other` (`turn interrupted · by user ·
-permission denied`); for any other outcome it reads `turn ended ·
-<outcome>`. The other two read `skill command · /<command_name> ·
-<tool_name>` and `directory added · <directory>`.
+Claude Code plugin sends it only for an interrupt, and the Claude Agent
+SDK interceptor for every turn. The dashboard's feed line reads `turn
+interrupted`, then who stopped it when `interrupted_by` says so (`by
+user`, `by another session`, `by a hook or service`) and the reason
+unless it is `stop` or `other` (`turn interrupted · by user · permission
+denied`); for any other outcome it reads `turn ended · <outcome>`. The
+other two read `skill command · /<command_name> · <tool_name>` and
+`directory added · <directory>`.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the
@@ -13500,6 +13919,19 @@ rather than dropped. The expansion hook's `prompt` is not repeated in the
 signal: the turn's own events carry it (its `pre_call`, and the user message in
 its `post_call` content).
 
+**A new signal.** `tests/fixtures/session_signals.json` lists every signal
+the product sends: for each, whether its `signal_data` can hold a tool's
+input, and, per source that sends it (`claude_code_plugin`,
+`otlp_claude_code`, `otlp_genai`, `sensor`), the keys that are metadata and
+stay whatever the capture setting. A new signal, a new source of one, or a
+new `signal_data` key is added there first. The worker's gate, the plugin's
+hook table, the two OTLP dialects and the sensor each have a test that
+compares their code with the file, so a signal that carries a tool's input
+fails a test until the worker drops that input from a run whose capture is
+off. No service reads the file at run time: the worker's own list is
+`ToolInputSignals` and `ToolInputSignalMetadata`
+(`workers/internal/writer/inline_content.go`).
+
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
 settings register a `CwdChanged` hook too, so the plugin also detects a
 change itself. It keeps the directory each session's hooks last ran in,
@@ -13525,10 +13957,11 @@ request for input. An elicitation's URL is content, not metadata: a
 URL-mode request can carry a token in it.
 
 The worker stores the event and advances the session's `last_seen_at`.
-A `model_switched` signal carries the new model as `model`, which the
-worker makes the session's model, and the plugin labels later
-`pre_call` events with it; the other signals carry no `model`. No
-signal changes a token count.
+A `model_switched` signal carries the new model as `model`, and the
+plugin labels later `pre_call` events with it; an Agent SDK run's
+`turn_ended` carries the main loop's model. The worker makes either the
+session's model. The other signals carry no `model`. No signal changes a
+token count.
 
 ### MCP event types (`mcp_tool_list`, `mcp_tool_call`, `mcp_resource_list`, `mcp_resource_read`, `mcp_prompt_list`, `mcp_prompt_get`)
 
@@ -13548,16 +13981,21 @@ for tool calls so the dashboard renders identically across origin.
 The plugin's `server_name` is the resolved server key (the hook's
 `mcp_server.name` when Claude Code sent it, else the tool-name segment
 rebuilt to `plugin:<plugin>:<server>`; see Tool calls and failures), and
-it adds two fields the sensor never sends: `tool_use_id`, and
+it adds two fields the sensor's MCP interceptor never sends: `tool_use_id`, and
 `mcp_server` (`{name, source}` exactly as Claude Code sent it, present
-only when the hook carried it, stored in `payload.mcp_server`).
+only when the hook carried it, stored in `payload.mcp_server`). The
+Claude Agent SDK interceptor reports a run's MCP calls the same way, with
+both fields: the server's process belongs to the CLI, so the
+`ClientSession` patch sees none of them.
 
 **Lean payload**. Sensor MCP events drop the LLM-baseline fields
 (`tokens_input`, `tokens_output`, `tokens_total`, `tokens_cache_*`,
 `model`, `latency_ms`, `tool_input`, `tool_result`, `has_content`)
 and carry only MCP-specific fields; the plugin's `mcp_tool_call` still
 carries its base identity block with `model` and zeroed `tokens_*`
-fields, which the workers service does not read for MCP rows:
+fields, and the Claude Agent SDK interceptor's carries the same block
+with a null `model` and null or zero `tokens_*` fields. The workers
+service does not read these for MCP rows:
 
 | Field | List events | tool_call | resource_read | prompt_get |
 |---|---|---|---|---|
@@ -13566,8 +14004,8 @@ fields, which the workers service does not read for MCP rows:
 | `duration_ms` | ✓ | ✓ | ✓ | ✓ |
 | `count` | ✓ | — | — | — |
 | `tool_name` (top-level) | — | ✓ | — | — |
-| `tool_use_id` (plugin only) | — | ✓ | — | — |
-| `mcp_server` (plugin only) | — | ✓ | — | — |
+| `tool_use_id` (plugin and Agent SDK runs) | — | ✓ | — | — |
+| `mcp_server` (plugin and Agent SDK runs) | — | ✓ | — | — |
 | `arguments` | — | gated | — | gated |
 | `result` | — | gated | — | — |
 | `resource_uri` | — | — | ✓ | — |
@@ -14590,9 +15028,11 @@ entries.
   `protocol_version`, `version`, `capabilities`, `instructions`,
   `attached_at`. The worker projects it into
   `sessions.context.mcp_servers` via an idempotent UPSERT-with-dedup
-  on `(name, server_url)`; the dashboard's SessionDrawer re-fetches
-  the session detail when one arrives so the MCP SERVERS panel
-  populates live for in-flight sessions.
+  on `(name, server_url)`, compared with the object elements only: an
+  element that is a name alone does not keep the fingerprint out. The
+  dashboard's SessionDrawer re-fetches the session detail when one
+  arrives so the MCP SERVERS panel populates live for in-flight
+  sessions.
 - **`mcp_policy_user_remembered`** — emitted by the Claude Code
   plugin when it records a remembered approval (see Plugin
   remembered decisions). Payload: `fingerprint`,
@@ -15434,7 +15874,10 @@ logs flightdeck` carries it on that start only, and
 start. `FLIGHTDECK_DATABASE_URL`, `FLIGHTDECK_DOMAIN` and the stream's
 two limits (`FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS`,
 `FLIGHTDECK_NATS_STREAM_MAX_SIZE_MIB`) pass through from the shell or
-`docker/.env`, and `FLIGHTDECK_IMAGE` names another image. `docker/docker-compose.postgres.yml`, layered on it, adds a
+`docker/.env`, as does `FLIGHTDECK_OTLP_CONTENT` (OTLP ingest >
+Content), empty when unset, which the binary reads as `declared`.
+`FLIGHTDECK_IMAGE` names another image.
+`docker/docker-compose.postgres.yml`, layered on it, adds a
 `postgres:16-alpine` service on the compose network only (nothing
 published), sets the database URL to it and makes `flightdeck` wait for
 its health check; it requires `POSTGRES_PASSWORD`, limited to
@@ -15557,6 +16000,14 @@ so a change to either rolls them: the new stream settings then apply
 to the stream in place, and a release that moves from SQLite to
 Postgres, or onto a shared NATS, never leaves a running pod on the old
 database beside new pods on the new one.
+
+`flightdeck.otlpContent` is the setting of `--otlp-content` (OTLP ingest
+> Content) for every pod, passed in the ConfigMap as
+`FLIGHTDECK_OTLP_CONTENT`: `declared`, the default, or `off`. The render
+fails for any other value, an empty string included. YAML reads an
+unquoted `off` as the boolean false, so false is `off` too, while true
+is refused. Null is the default: it is what `helm upgrade
+--reuse-values` renders for a release of a chart without the value.
 
 Every secret the chart needs can come from a value or from a Secret
 the operator created (`postgres.externalUrlSecret`,
@@ -16156,8 +16607,10 @@ restore` command that puts it back. So at every moment a start finds
 the database as it was before the restore, or the restored one, or
 refuses, and never serves an empty one in their place.
 `restore` prints the database it restored (schema version, sessions,
-events), the path of the one it replaced, and that the replaced files
-are removed by hand once the restored database is what was expected.
+events), the path of the one it replaced, that the replaced files
+are removed by hand once the restored database is what was expected, and
+that Flightdeck, or its service, is to be started again with the flags
+it had: `service install` drops each flag it is not given again.
 The data dir's other files stay: the bus store, `secrets.json` (a
 dashboard token the restored database does not know is minted again at
 start, as after any database change) and the lock files. Exit status: 0
@@ -16818,7 +17271,8 @@ see what is left and take it out:
 An agent whose only command belongs to another system on this machine (a
 program on a Windows drive, seen from WSL) is not found; its block has
 the line `elsewhere`, in place of `not found`, that says where it is and
-what to run there. When Flightdeck's files remain on this side,
+what to run there. `flightdeck connect <agent>` says the same, not to
+install the agent, and exits 3. When Flightdeck's files remain on this side,
 `left behind` follows it, and `status unknown` when they cannot be read,
 as for any agent that is gone.
 
@@ -16843,6 +17297,17 @@ one behaves as the first does:
   is already connected, exit 0). A check that cannot answer (the help
   command fails or prints no help) is an error naming that command, never
   a guess either way. Detect changes nothing and starts nothing else.
+- **An agent on a Windows drive is not this machine's.** Under WSL `PATH`
+  holds the Windows folders too, and an agent installed there runs in
+  Windows and reads the Windows home, while connect would write the one of
+  Linux. Every connector but Claude Code's finds its command with one
+  shared function. Under WSL (`microsoft` in
+  `/proc/sys/kernel/osrelease`) it passes over a file whose mount in
+  `/proc/mounts`, links followed, is of type `9p`, `drvfs` or `virtiofs`,
+  and goes on along `PATH`. When only such a file is there, also as
+  `<command>.exe` or `<command>.cmd`, which Linux does not find by the
+  agent's name, the agent is `elsewhere` (The listing, above). Claude Code
+  keeps the plain lookup, because its own command writes its own home.
 - **Status** reads the agent's configuration and never writes it. An
   agent is connected only when Flightdeck's integration is installed
   for the user and enabled; a saved token is reported as present, and
@@ -16910,6 +17375,33 @@ one behaves as the first does:
   run later (for an outdated agent, to update it first); the install
   still succeeds.
 
+**The conversation with Codex.** Codex changes its own `config.toml` on
+request: `codex app-server` speaks JSON-RPC on stdin and stdout, one
+message per line. `internal/connect/appserver.go` holds the conversation.
+It is one process for all questions, because closing stdin before the
+answers arrive loses them.
+
+- It asks `initialize`, whose answer names the Codex home, and then what
+  its caller asks. Several questions go out together and their answers may
+  come in any order. Notifications, requests of Codex's own and lines that
+  are no JSON are passed over.
+- The whole conversation has 30 seconds and an answer of at most 1 MiB in
+  all, in a process group of its own. After the last answer Codex gets
+  five seconds to end by itself. The group is killed at either limit, and
+  what a Codex that ended leaves of its group is killed as well (on
+  Windows a child left like that ends when its stdin closes).
+- A method Codex does not know makes it an outdated agent (exit status 5).
+  Codex names the method in that refusal. Its message for a wrong setting
+  is worded the same way with the setting's value in it, so only the
+  refusal of the method that was asked counts.
+- **Nothing Codex says is printed or logged**: not an answer, an error's
+  message or its stderr. Older versions answer with the headers of the
+  exporters in clear, and an error's message quotes the setting it
+  refuses; either can be a token. An error names the method, the JSON-RPC
+  code, and Codex's own word for a refused write
+  (`configVersionConflict`), and says that starting `codex` shows the
+  reason.
+
 **Editing an agent's JSON settings.** A settings file belongs to the user
 and to every other tool that writes there, so a connector changes one
 only through `internal/jsonfile`:
@@ -16965,7 +17457,22 @@ it is given to every command the connector runs (the steps are in
 as npm installs Claude Code, from a directory with and without a space
 in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
-`cmd.exe`, the CLI and the CLI's child together. CI runs them on
+`cmd.exe`, the CLI and the CLI's child together.
+
+The other agents have a stand-in in Go only, on every system:
+`internal/connect/fakeagent`, one table from an executable's name to what
+that agent answers. A test puts a hard link of its own test binary on
+`PATH` under the name (a copy on Windows, which cannot delete a link to a
+running program), and the binary's `TestMain` runs the stand-in. All of
+them can be too old, hang with a child, fail, print nonsense or be another
+program of the same name. The one for `codex` holds the app-server
+conversation over the `config.toml` of its `CODEX_HOME`, with answers
+copied from Codex 0.180.0. With `FLIGHTDECK_CODEX_BINARY` naming a real
+Codex, `TestAppServer_ARealCodex` holds the same conversation with that
+one, in a Codex home of the test's own; run it inside the agent sandbox
+(`tests/agents/sandbox.py`).
+
+CI runs the connect tests on
 Windows in the `connect-windows` job: `internal/connect`,
 `internal/agenthook`, `internal/channel`, `internal/jsonfile` and
 `internal/agentfiles` under the race detector, the command-line tests of
@@ -17581,6 +18088,43 @@ of OpenCode: in the recorded order, on the recorded instances, reloads
 included, with OpenCode's recorded answers to what the plugin asks. It can
 move the times of a recording, because ingestion refuses old events.
 
+`tests/agents/record_copilot.py` records GitHub Copilot CLI, which exports
+OpenTelemetry, runs hooks and writes a log of each session
+(`session-state/<session>/events.jsonl` and the archives it is rotated
+into). A run that exports is in `tests/fixtures/otlp/`, with the requests
+and what each hook read. The other scenarios are in
+`tests/fixtures/agents/`, with the log and what each hook read. Either kind
+of scenario states the token counts of the log and of Copilot's own totals,
+for a mapping to be checked against, and with each hook the number of log
+records that were on the disk when it started, because Copilot writes the
+log about 100 ms late and a reader has to know what it can find there.
+Copilot runs on a provider's key or the stub model, offline and without a
+GitHub account. Each record is checked against the fields that the schema
+shipped inside the recorded Copilot requires. Replaced beside what every
+recorder replaces: a provider's opaque reasoning and signatures, by key and
+whatever their length, and its ids of requests and answers. In an export and
+what the hooks of that run read, `[dropped by the recorder]` stands for
+Copilot's system prompt and its descriptions of tools and sub-agents, and
+for a real model's own words (reasoning, tool arguments), except the one
+answer a prompt asks for. Three short texts that Copilot puts around a
+prompt or a tool result, and that a model reads too, are kept, because a
+reader of the export has to recognise them: the `<current_datetime>` line
+before each prompt, `<shellId: 0 completed with exit code 0>` in a shell
+result, and `Denied by preToolUse hook: ` before a hook's reason. Copilot
+reads agent definitions (`.claude/agents`) in every folder above the one it
+works in, so this recorder keeps its sandboxes outside the home folder and
+refuses a place that has such a folder above it.
+
+A log is a transcript, so only a reduced one is written:
+`tests/agents/copilot_contract.py` lists the record types and fields that
+stay (structure, ids, times, models, usage) and the texts (the scripted
+prompts, the stub model's words, the planted strings and our own refusals).
+Any other text becomes a placeholder with its kind and length, a record that
+no reader needs is cut down to its place in the log, opaque reasoning is
+emptied, and a record type nobody listed stops the recording. The whole log
+is only ever in the sandbox, which is deleted. A test holds the committed
+logs and hook payloads to the same list.
+
 ### The agent sandbox
 
 `tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
@@ -17625,7 +18169,13 @@ runs on Linux and macOS.
 of replies (OpenAI's Responses and Chat Completions APIs, and the Gemini
 API), so an agent can run a whole turn without a key. A reply can be held in
 the middle, and requests that offer the model no tool, such as the one for a
-session's title, are answered outside the script.
+session's title, are answered outside the script. An agent and its
+sub-agents, whose requests come in no fixed order, can each have a script,
+told apart by their first prompt.
+
+`tests/agents/terminal.py` runs an agent of the sandbox in a
+pseudo-terminal, types and waits for what it draws, for what an agent does
+only for a person.
 
 ### Image and compose smoke
 

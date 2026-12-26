@@ -6,10 +6,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 )
+
+// unreadableFor is how long a kept event that cannot be read holds up the
+// ones after it. A virus scanner is done with a file within seconds; a file
+// still unreadable after a minute is one this user may not read, left by a
+// run under sudo for example.
+const unreadableFor = time.Minute
+
+// gateOwed is how much of a gate's time goes to kept events, over all its
+// calls of Post: what the design allows for a hook's start. A person waits
+// for a gate before each tool call, and with 60 kept events and a server
+// that answers in 60 ms one that sent them all took over two seconds.
+const gateOwed = 100 * time.Millisecond
 
 // owed is an event that could not be sent, in a file of its own under
 // owed/. The file's name begins with the time it was kept, so the names in
@@ -43,6 +57,29 @@ func (r *Run) owedNames() []string {
 	return names
 }
 
+// pending is owedNames without the ones this run passed over.
+func (r *Run) pending() []string {
+	return slices.DeleteFunc(r.owedNames(), func(name string) bool { return r.passed[name] })
+}
+
+// endKept reports whether the end of an earlier run of the session with that
+// key is still kept.
+func (r *Run) endKept(key string) bool {
+	return slices.ContainsFunc(r.pending(), func(name string) bool {
+		var o owed
+		found, _ := r.state.read(filepath.Join(owedDir, name), &o)
+		return found && o.Type == sessionEnd && o.Session == key
+	})
+}
+
+// keptAt is when the event in a file of that name was kept, 1970 for a name
+// that does not say.
+func keptAt(name string) time.Time {
+	digits, _, _ := strings.Cut(name, "-")
+	n, _ := strconv.ParseInt(digits, 10, 64)
+	return time.Unix(0, n)
+}
+
 // keep stores an event for a later hook and drops the oldest past maxOwed.
 // It does not wait for the lock: the hook's time may be over.
 func (r *Run) keep(o owed) error {
@@ -60,12 +97,13 @@ func (r *Run) keep(o owed) error {
 
 // sendOwed sends the kept events in order and reports whether none is
 // left, so that the caller's own event may follow. One hook at a time does
-// it; the others wait.
+// it; the others wait. One that cannot be read is left out once it has been
+// kept for unreadableFor.
 func (r *Run) sendOwed(ctx context.Context) bool {
 	if !r.maySend(ctx) {
 		return false
 	}
-	if len(r.owedNames()) == 0 {
+	if len(r.pending()) == 0 {
 		return true
 	}
 	lock, err := r.state.lock(ctx, owedLock)
@@ -75,7 +113,7 @@ func (r *Run) sendOwed(ctx context.Context) bool {
 	defer lock.Release()
 	// Again until none is left: another hook may keep one meanwhile.
 	for {
-		names := r.owedNames()
+		names := r.pending()
 		if len(names) == 0 {
 			return true
 		}
@@ -87,19 +125,40 @@ func (r *Run) sendOwed(ctx context.Context) bool {
 	}
 }
 
+// sendOwedBriefly sends kept events within what is left of gateOwed. The
+// first that does not finish in it, and those after it, stay kept.
+func (r *Run) sendOwedBriefly(ctx context.Context) {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, gateOwed-r.gateSpent)
+	defer cancel()
+	r.sendOwed(ctx)
+	r.gateSpent += time.Since(start)
+}
+
 // sendOne sends one kept event and deletes it, or only deletes one that can
 // no longer be sent. False ends the sending for now.
 func (r *Run) sendOne(ctx context.Context, name string) bool {
 	var o owed
 	found, err := r.state.read(filepath.Join(owedDir, name), &o)
 	if err != nil {
-		return false
+		// The clock may have been set back since.
+		age := time.Since(keptAt(name)).Abs()
+		if age < unreadableFor {
+			return false
+		}
+		if age < owedFor || gone(os.Remove(r.owedPath(name))) != nil {
+			if r.passed == nil {
+				r.passed = map[string]bool{}
+			}
+			r.passed[name] = true
+		}
+		return true
 	}
 	if found && o.Server == r.base && time.Since(o.At) < owedFor {
 		if !r.maySend(ctx) {
 			return false
 		}
-		switch r.send(ctx, eventsPath, o.Event) {
+		switch r.send(ctx, o.Session, eventsPath, o.Event) {
 		case failed:
 			return false
 		case accepted:

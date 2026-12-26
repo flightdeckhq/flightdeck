@@ -167,7 +167,8 @@ func (r *Run) payload(e Event) (bare, full map[string]any, err error) {
 			delete(bare, name)
 		}
 	}
-	if failure, ok := bare["error"]; ok {
+	// A directive_result's error is a sentence of the runner's own.
+	if failure, ok := bare["error"]; ok && e.Type != directiveResult {
 		text["error"] = failure
 		delete(bare, "error")
 		rest, err := withoutText(failure)
@@ -242,13 +243,42 @@ func (r *Run) payload(e Event) (bare, full map[string]any, err error) {
 	return bare, full, nil
 }
 
-// Post reports one event, after the ones kept from before. sent is true
-// when the server took it. An event that could not be sent is kept, without
-// its Text, for a later hook. The error is an event no server would take.
+// Post reports one event. sent is true when the server took it. An event
+// that could not be sent is kept, without its Text, for a later hook. The
+// error is an event no server would take.
 //
-// The kept events can take all the time ctx has. A handler whose answer
-// somebody waits for gives Post a ctx that ends sooner.
+// In a hook that can only report (Agent.Reports) the events kept from before
+// go first and can take all the time ctx has. A gate sends its own event
+// first, and kept ones after it for at most gateOwed in all; only a
+// session_end, and the start of a session whose last end is kept, stay
+// behind them.
+//
+// A session_end of a session that a directive stopped is the stop's
+// (EndStopped), and after it nothing is sent: sent is then false. What a
+// directive in an answer owes is sent before Post returns.
 func (r *Run) Post(ctx context.Context, e Event) (sent bool, err error) {
+	if _, stopped := r.stopOf(ctx, e); stopped && e.Type == sessionEnd {
+		_, sent, err = r.endStopped(ctx, e)
+		return sent, err
+	}
+	if r.over(e) {
+		return false, nil
+	}
+	if sent, err = r.post(ctx, e); err != nil {
+		return sent, err
+	}
+	r.settle(ctx, e)
+	if e.Type == sessionEnd {
+		// The stop came with the answer: this end is the stopped session's.
+		if _, stopped := r.stopOf(ctx, e); stopped {
+			r.end(e.key())
+		}
+	}
+	return sent, nil
+}
+
+// post is Post of one event, whatever its session's state.
+func (r *Run) post(ctx context.Context, e Event) (sent bool, err error) {
 	if e.At.IsZero() {
 		e.At = time.Now()
 	}
@@ -276,21 +306,35 @@ func (r *Run) Post(ctx context.Context, e Event) (sent bool, err error) {
 		}
 	}
 	kept := owed{Server: r.base, Session: key, Type: e.Type, At: e.At, Event: stored}
-	if !r.sendOwed(ctx) {
+	if !r.reports && (e.Type == sessionEnd && len(r.pending()) > 0 || e.Type == sessionStart && r.endKept(key)) {
+		// The server does not count a call it gets after the end, and an end
+		// it gets after the next run's start closes that run.
+		err := r.keep(kept)
+		r.sendOwedBriefly(ctx)
+		return err == nil && len(r.pending()) == 0, err
+	}
+	ready := r.sendOwed
+	if !r.reports {
+		ready = r.maySend
+	}
+	if !ready(ctx) {
 		return false, r.keep(kept)
 	}
-	switch r.send(ctx, eventsPath, body) {
+	switch r.send(ctx, key, eventsPath, body) {
+	case failed:
+		return false, r.keep(kept)
 	case accepted:
 		r.answered(ctx, key, e.Type)
-		return true, nil
-	case refused:
-		return false, nil
+		sent = true
 	}
-	return false, r.keep(kept)
+	if !r.reports {
+		r.sendOwedBriefly(ctx)
+	}
+	return sent, nil
 }
 
-// Heartbeat asks for a session's directive, which goes to Directives, and
-// reports whether the server answered. It does not ask before the server
+// Heartbeat asks for a session's directive and reports whether the server
+// answered. Gate does it when it is due. It does not ask before the server
 // accepted the session's start: the server makes a row for an unknown id.
 func (r *Run) Heartbeat(ctx context.Context, id, subAgent string) bool {
 	e := Event{Session: id, SubAgent: subAgent}
@@ -298,17 +342,23 @@ func (r *Run) Heartbeat(ctx context.Context, id, subAgent string) bool {
 	if subAgent != "" {
 		name = identity.SubAgentName(r.agent.ID, id, subAgent)
 	}
-	var f session
-	_, _ = r.state.read(sessionPath(e.key()), &f)
-	if !f.Started || !r.maySend(ctx) {
+	if !r.Started(id, subAgent) || !r.maySend(ctx) {
 		return false
 	}
 	body, err := json.Marshal(map[string]string{"session_id": identity.UUID5(identity.NamespaceFlightdeck, name)})
-	if err != nil || r.send(ctx, heartbeatPath, body) != accepted {
+	if err != nil || r.send(ctx, e.key(), heartbeatPath, body) != accepted {
 		return false
 	}
 	r.answered(ctx, e.key(), "")
 	return true
+}
+
+// Started reports whether the server accepted a session's start. After the
+// end of a stopped session that may go on again, it is false.
+func (r *Run) Started(id, subAgent string) bool {
+	var f session
+	_, _ = r.state.read(sessionPath(Event{Session: id, SubAgent: subAgent}.key()), &f)
+	return f.Started
 }
 
 // LastContact is when the server last answered for a session, zero when it
@@ -374,9 +424,10 @@ func newClient() client {
 	}}
 }
 
-// send makes one request, keeps the directive its answer carries and notes
-// what the answer says of the server and the token.
-func (r *Run) send(ctx context.Context, path string, body []byte) outcome {
+// send makes one request for the session with that key, stores the directive
+// its answer carries and notes what the answer says of the server and the
+// token.
+func (r *Run) send(ctx context.Context, key, path string, body []byte) outcome {
 	attempt, cancel := context.WithTimeout(ctx, requestLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(attempt, http.MethodPost, r.base+path, bytes.NewReader(body))
@@ -419,7 +470,7 @@ func (r *Run) send(ctx context.Context, path string, body []byte) outcome {
 			Directive json.RawMessage `json:"directive"`
 		}
 		if json.Unmarshal(answer, &envelope) == nil && len(envelope.Directive) > 0 && string(envelope.Directive) != "null" {
-			r.Directives = append(r.Directives, envelope.Directive)
+			r.receive(ctx, key, envelope.Directive)
 		}
 		return accepted
 	}

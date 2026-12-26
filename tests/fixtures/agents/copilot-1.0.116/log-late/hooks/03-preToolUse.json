@@ -1,0 +1,11 @@
+{
+ "sessionId": "ee8b231b-a26d-4699-b10c-3642d7e99d33",
+ "timestamp": 1798209620993,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "sleep 1; cat note.txt",
+  "description": "Read"
+ }
+}

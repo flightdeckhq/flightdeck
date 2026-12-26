@@ -656,6 +656,126 @@ func TestWhatIsNoLongerSent(t *testing.T) {
 	}
 }
 
+// A kept event that can never be read, one that another user owns for
+// example, holds up the others for unreadableFor and is deleted when it
+// would be too old to send.
+func TestAKeptEventThatIsNeverReadable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		sent string
+		left int // files in owed/
+	}{
+		{"just kept", 0, "kept", 2},
+		{"for some time", unreadableFor, "kept new", 1},
+		{"kept before the clock was set back", -2 * unreadableFor, "kept new", 1},
+		{"too old to send", owedFor, "kept new", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newServer(t)
+			h := newHookTest(t, s.URL)
+			s.answers(status(503, ""))
+			h.post(tool("s", "kept"))
+			s.got()
+			s.answers(nil)
+			// A folder in its place fails to be read on every system.
+			name := fmt.Sprintf("%020d-1-000001.json", time.Now().Add(-tc.age).UnixNano())
+			if err := os.Mkdir(h.path(owedDir, name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			h.post(tool("s", "new"))
+			if got := uniques(s.got(), h.ids("s", "kept", "new")); got != tc.sent {
+				t.Errorf("sent %q, want %q", got, tc.sent)
+			}
+			if left := h.names(owedDir); len(left) != tc.left {
+				t.Errorf("kept %q, want %d", left, tc.left)
+			}
+		})
+	}
+}
+
+// A gate sends its own events first and gives the kept ones gateOwed in
+// all, however many there are and however slow the server is. A hook that
+// only reports then sends the rest.
+func TestAGateDoesNotWaitForKeptEvents(t *testing.T) {
+	const kept, slow = 60, 30 * time.Millisecond
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	names := []string{"first", "second"}
+	var events []Event
+	for i := range kept {
+		names = append(names, fmt.Sprint(i))
+		events = append(events, tool("s", fmt.Sprint(i)))
+	}
+	h.post(events...)
+	s.got()
+	s.answers(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(slow)
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	})
+	took := h.gate(tool("s", "first"), tool("s", "second"))
+	// About a sixth of a second. Sending them all takes 1.8, and half of that
+	// leaves room for a slow runner.
+	if limit := kept * slow / 2; took > limit {
+		t.Errorf("took %s, want at most %s", took, limit)
+	}
+	sent := strings.Fields(uniques(s.got(), h.ids("s", names...)))
+	if len(sent) < 3 || sent[0] != "first" || sent[1] != "0" {
+		t.Errorf("sent %q, want its own first and then the oldest kept", sent)
+	}
+	// One that did not finish in time is still there, and no pause began.
+	left := len(h.names(owedDir))
+	if left < kept-int(gateOwed/slow) || left >= kept {
+		t.Errorf("%d still kept of %d", left, kept)
+	}
+	s.answers(nil)
+	h.post(tool("s", "x"))
+	if n := len(h.names(owedDir)); n != 0 || len(s.got()) != left+1 {
+		t.Errorf("%d still kept after a hook that only reports", n)
+	}
+
+	// With the server gone it keeps its own and tries nothing else.
+	s.answers(hangUp)
+	h.gate(tool("s", "y"))
+	h.gate(tool("s", "z"))
+	if n, kept := len(s.got()), len(h.names(owedDir)); n != 1 || kept != 2 {
+		t.Errorf("%d requests and %d kept, want 1 and 2", n, kept)
+	}
+}
+
+// Agent.Reports is asked about the hook's own event, whether the command or
+// the payload names it.
+func TestWhichEventsOnlyReport(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	ids := h.ids("s", "kept", "own")
+	for _, tc := range []struct{ args, input, want string }{
+		{"Stop", `{"hook_event_name":"PreToolUse"}`, "kept own"},
+		{"", `{"hook_event_name":"Stop"}`, "kept own"},
+		{"", `{"hook_event_name":"PreToolUse"}`, "own kept"},
+	} {
+		s.answers(status(503, ""))
+		h.post(tool("s", "kept"))
+		s.got()
+		s.answers(nil)
+		h.main(Agent{
+			ID:      "codex",
+			Limit:   func(string) time.Duration { return time.Minute },
+			Reports: func(event string) bool { return event == "Stop" },
+			Handle: func(ctx context.Context, r *Run) []byte {
+				if _, err := r.Post(ctx, tool("s", "own")); err != nil {
+					t.Error(err)
+				}
+				return nil
+			},
+		}, tc.input, append([]string{"codex", ConfigFlag, h.place.File}, strings.Fields(tc.args)...)...)
+		if got := uniques(s.got(), ids); got != tc.want {
+			t.Errorf("%q with %s sent %q, want %q", tc.args, tc.input, got, tc.want)
+		}
+	}
+}
+
 // Hooks that run together send each kept event once.
 func TestHooksThatRunTogetherSendEachEventOnce(t *testing.T) {
 	s := newServer(t)
@@ -786,28 +906,4 @@ func sessionIDOf(t *testing.T, h *hookTest, session string) (id string) {
 		return nil
 	})
 	return id
-}
-
-// The server hands a directive out once, on any answer, so the handler
-// gets those of kept events too.
-func TestDirectivesReachTheHandler(t *testing.T) {
-	s := newServer(t)
-	h := newHookTest(t, s.URL)
-	s.answers(status(503, ""))
-	h.post(tool("s", "1"))
-	n := 0
-	s.answers(func(w http.ResponseWriter, _ *http.Request) {
-		n++
-		_, _ = fmt.Fprintf(w, `{"status":"ok","directive":{"id":"%d","action":"shutdown"}}`, n)
-	})
-	h.hook(func(ctx context.Context, r *Run) []byte {
-		if sent, err := r.Post(ctx, Event{Type: sessionStart, Session: "s", Unique: "2"}); !sent || err != nil {
-			t.Errorf("sent = %v, %v", sent, err)
-		}
-		r.Heartbeat(ctx, "s", "")
-		if got := fmt.Sprintf("%s", r.Directives); got != `[{"id":"1","action":"shutdown"} {"id":"2","action":"shutdown"} {"id":"3","action":"shutdown"}]` {
-			t.Errorf("directives = %s", got)
-		}
-		return nil
-	})
 }

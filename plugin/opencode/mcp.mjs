@@ -12,10 +12,24 @@ const TRANSPORTS = { local: "stdio", remote: "http" };
 const MIN_VALUE_CHARS = 8;
 const FILE_PATH = /^([A-Za-z]:)?[\\/]/;
 
+// A variable named like this holds a secret, whatever its value looks like:
+// one base64 key in 64 begins with a slash, as a path does. PWD and OLDPWD
+// are folders.
+const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|_PWD|AUTH|CREDENTIAL/i;
+// The same limit for these. A password can be shorter than eight characters;
+// below four it protects nothing, and "1" or "yes" stand anywhere.
+const MIN_SECRET_CHARS = 4;
+
 /** `name` as OpenCode writes it into the names of the server's tools. */
 const flat = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether the value of the variable `name` may stand in an address. */
+function harmless(name, value) {
+  if (SECRET_NAME.test(name)) return value.length < MIN_SECRET_CHARS;
+  return value.length < MIN_VALUE_CHARS || FILE_PATH.test(value);
+}
 
 /**
  * What puts `${NAME}` where the value of a variable of `env` stands in a
@@ -24,7 +38,7 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function hider(env, names) {
   const hidden = new Map();
   for (const [name, value] of Object.entries(env)) {
-    if (value.length < MIN_VALUE_CHARS || FILE_PATH.test(value) || names.includes(value)) continue;
+    if (harmless(name, value) || names.includes(value)) continue;
     // In a URL's path the parser has escaped some characters.
     for (const form of [value, encodeURI(value.toWellFormed())]) hidden.set(form, `\${${name}}`);
   }
@@ -37,8 +51,8 @@ function hider(env, names) {
 
 /** The address of a server as it may be sent, or undefined for one that cannot be read. */
 function shownAddress({ url, command }, hide) {
-  if (command) return hide(command.join(" "));
   try {
+    if (command) return hide(command.join(" "));
     // Anything but an http URL is taken for a command there, and kept whole.
     const [, origin, path] = /^(https?:\/\/[^/]*)(.*)$/s.exec(canonicalizeUrl(url));
     return origin + hide(path);

@@ -274,6 +274,7 @@ describe("the servers of a session's context", () => {
     for (const url of ["htps://example.com/mcp?key=k1", " https://example.com/mcp?key=k1", "https://?key=k1", undefined]) {
       assert.equal(shown(remote(url)), undefined, "one that cannot be read is not shown");
     }
+    assert.equal(shown({ type: "local", command: "srv --key=k1" }), undefined, "nor a command that is no list");
   });
 
   it("show a variable OpenCode has filled in by its name", () => {
@@ -290,6 +291,54 @@ describe("the servers of a session's context", () => {
     const command = ["node", "/home/jonathan/srv.js", "--port", "8080"];
     assert.equal(shown({ type: "local", command }, env, ["jonathan"]), command.join(" "));
     assert.equal(shown(remote("http://localhost:3000/mcp"), env), "http://localhost:3000/mcp");
+    const folders = { PWD: "/srv/project", OLDPWD: "/srv/project/old" };
+    assert.equal(shown({ type: "local", command: ["/srv/project/old/run"] }, folders), "/srv/project/old/run");
+  });
+
+  it("hide what a variable named like a secret holds, also when it begins like a path or is short", () => {
+    // One base64 key in 64 begins with a slash.
+    const key = "/bPxRfiCYEXAMPLEKEYnotarealone+Q==";
+    for (const name of ["AWS_SECRET", "AZURE_STORAGE_KEY", "gh_token", "DB_PASSWORD", "MYSQL_PWD", "BASIC_AUTH", "MY_CREDENTIAL"]) {
+      const env = { HOME: "/home/jonathan", [name]: key };
+      const command = ["/home/jonathan/srv", `--with=${key}`];
+      assert.equal(shown({ type: "local", command }, env), `/home/jonathan/srv --with=\${${name}}`);
+      assert.equal(shown(remote(`https://example.com/v1${key}/mcp`), env), `https://example.com/v1\${${name}}/mcp`);
+      for (const value of ["C:\\7x8y9z0aQ", "\\7x8y9z0aQ", "abc4"]) {
+        assert.equal(shown({ type: "local", command: ["srv", value] }, { [name]: value }), `srv \${${name}}`);
+      }
+      for (const value of ["", "1", "srv"]) {
+        assert.equal(shown({ type: "local", command: ["srv", "--v1"] }, { [name]: value }), "srv --v1", "too short to be one");
+      }
+      assert.equal(shown({ type: "local", command: ["srv", "jonathan"] }, { [name]: "jonathan" }, ["jonathan"]), "srv jonathan");
+    }
+  });
+
+  /** Set variables of the process OpenCode runs in, until the test ends. */
+  const setEnv = (t, variables) => {
+    Object.assign(process.env, variables);
+    t.after(() => {
+      for (const name of Object.keys(variables)) delete process.env[name];
+    });
+  };
+
+  it("are cleaned of the variables of OpenCode's own environment before they are sent", async (t) => {
+    const value = "playground._mcp_reference_server";
+    setEnv(t, { PROBE_VALUE: value });
+    const { events } = await report(t, server, "2.6.7/mcp-direct");
+    const [{ server_url: address }] = events[0].context.mcp_servers;
+    assert.equal(address, "/usr/bin/python3 -m ${PROBE_VALUE}");
+    assert.equal(JSON.stringify(events).includes(value), false);
+  });
+
+  it("keep the names of the settings' user and machine, which the event has anyway", async (t) => {
+    const [user, hostname] = ["jonathan", "workstation"];
+    setEnv(t, { PROBE_USER: user, PROBE_HOST: hostname });
+    const command = ["ssh", `${user}@${hostname}`, "srv"];
+    const recording = changed("2.6.7/mcp-direct", (r) => {
+      if (r.name === "mcp.transform") r.data.result = [["demo.srv", { type: "local", command }]];
+    });
+    const [start] = (await report(t, server, recording, { saved: { user, hostname } })).events;
+    assert.equal(start.context.mcp_servers[0].server_url, "ssh jonathan@workstation srv");
   });
 
   it("are the new folder's after a move", async (t) => {

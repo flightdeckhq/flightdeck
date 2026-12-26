@@ -327,20 +327,44 @@ export function mcpCallFields(server, { id, input, duration, parts, error }, cap
   return { fields, content: output && over(null), toolInput: anyOf({ ...failureFields(error, true), ...(input && over(input)) }) };
 }
 
-/** The fields of a session_signal. */
-export const signalFields = (signal, data, model) => ({
-  signal,
-  signal_data: Object.fromEntries(
-    Object.entries(data)
-      .map(([key, value]) => [key, cutValue(value)])
-      .filter(([, value]) => value !== undefined),
-  ),
-  model,
-});
+// ---------------------------------------------------------------------
+// Signals.
+// ---------------------------------------------------------------------
 
-/** The signal of a permission question or its refusal, and with it a built-in tool's `input`. */
-export function permissionFields(signal, data, input) {
-  const fields = signalFields(signal, data);
-  const asked = anyOf(toolInputData(sharedNames(input)));
-  return { fields, toolInput: asked && { signal_data: { ...fields.signal_data, ...asked } } };
+/**
+ * Every signal this plugin sends: the keys of its signal_data, and whether a
+ * built-in tool's input can stand beside them. A new signal or key is added
+ * to tests/fixtures/session_signals.json first (ARCHITECTURE.md,
+ * session_signal): the worker drops a tool's input from the signals marked
+ * there when a run's capture is off.
+ */
+export const SIGNALS = {
+  context_compaction_started: { keys: ["trigger"], toolInput: false },
+  context_compacted: { keys: ["trigger"], toolInput: false },
+  model_switched: { keys: ["from_model", "to_model"], toolInput: false },
+  permission_requested: { keys: ["tool_name", "mcp_server"], toolInput: true },
+  permission_denied: { keys: ["tool_name", "mcp_server", "tool_use_id"], toolInput: true },
+  cwd_changed: { keys: ["old_cwd", "new_cwd"], toolInput: false },
+  mcp_server_unresolved: { keys: ["server_name", "tool_name", "source"], toolInput: false },
+};
+
+/**
+ * The report of a session_signal. Every one is made here, so that none holds
+ * a key SIGNALS does not list: what else is in `data` is left out. `input` is
+ * a built-in tool's, for a signal that can hold one.
+ */
+export function signalOf(signal, { unique, at, turn }, data, { model, content, input } = {}) {
+  const { keys, toolInput } = SIGNALS[signal];
+  const values = keys.map((key) => [key, cutValue(data[key])]).filter(([, value]) => value !== undefined);
+  const signalData = Object.fromEntries(values);
+  const asked = toolInput ? anyOf(toolInputData(sharedNames(input))) : null;
+  return {
+    type: "session_signal",
+    unique,
+    at,
+    turn,
+    fields: { signal, signal_data: signalData, model },
+    content,
+    toolInput: asked && { signal_data: { ...signalData, ...asked } },
+  };
 }

@@ -26,8 +26,9 @@ type MCPPolicy struct {
 }
 
 // MCPPolicyEntry is one allow / deny entry on a policy. server_url
-// is stored canonical; fingerprint is the first 16 hex
-// chars of sha256(canonical_url + 0x00 + name).
+// is the stored form (package mcpidentity): canonical, or as typed when it
+// holds ${VAR} references. fingerprint is the first 16 hex chars of
+// sha256(shown form + 0x00 + name).
 type MCPPolicyEntry struct {
 	ID                 string    `json:"id"`
 	PolicyID           string    `json:"policy_id"`
@@ -110,8 +111,8 @@ type MCPPolicyMutation struct {
 
 // MCPPolicyEntryMutation is the input shape for one entry inside a
 // Create / Update payload. ServerURLCanonical is computed server-
-// side from ServerURL + ServerName via the Go identity helper; the
-// caller passes the raw URL.
+// side from ServerURL by package mcpidentity; the caller passes the raw
+// URL.
 type MCPPolicyEntryMutation struct {
 	ServerURL   string  `json:"server_url"`
 	ServerName  string  `json:"server_name"`

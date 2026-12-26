@@ -94,5 +94,54 @@ The module's docstring lists what it guarantees.
 - `probe_hook.py`: a hook that writes down what it can reach and whether a
   process it starts outlives it.
 
+Cursor is not here: it needs an account, so no script and no test runs it.
+
 The recorded payloads are described in `tests/fixtures/otlp/README.md` and
 `tests/fixtures/agents/README.md`.
+
+## Recording Cursor by hand
+
+For a person who has Cursor. It works in a folder of its own and leaves
+`~/.cursor` alone; other hooks you have installed keep running beside it.
+
+1. Build the recorder from this repository, and keep it where it is until
+   you are done, since the hooks run it. On Linux and macOS:
+
+   ```
+   go build -o cursor-recorder ./internal/connect/cursorpayload/recorder
+   ```
+
+   On Windows, where the name has to end in `.exe`, or no hook can run it:
+
+   ```
+   go build -o cursor-recorder.exe ./internal/connect/cursorpayload/recorder
+   ```
+
+   To build that one on Linux or macOS, put `GOOS=windows` before the command,
+   and copy the file over.
+2. Run it on the system Cursor runs on, with the path of a new folder. It
+   makes `workspace/`, whose `.cursor/hooks.json` runs the recorder for every
+   hook on the list, and `recording/`, and prints the prompts. On Linux and
+   macOS:
+
+   ```
+   ./cursor-recorder ~/cursor-recording
+   ```
+
+   On Windows, in PowerShell:
+
+   ```
+   .\cursor-recorder.exe $HOME\cursor-recording
+   ```
+
+3. Open `workspace/` in Cursor, trust it, and send the prompts it printed.
+4. Read `recording/hooks.jsonl` before you give it to anybody, and give
+   nothing else of the folder: the other files name your own paths. It holds
+   the [reduced form](../fixtures/agents/README.md#what-a-committed-cursor-payload-holds)
+   and nothing else of a payload ever reached the disk. An id, a model's name
+   and a number stay as they were. If the file is not there, no hook ran:
+   Cursor's output panel "Hooks" says why.
+
+A recording that is committed becomes scenarios under
+`tests/fixtures/agents/cursor-<version>/`, each with a manifest whose
+`source` is `recorded`.

@@ -98,6 +98,8 @@ TREES = (FIXTURES / "otlp", FIXTURES / "agents")
 # The coding agents a fixture can be of, by connector id: the coding types
 # of contracts/client_types.json (a test compares the two).
 AGENTS = {"claude-code", "codex", "opencode", "gemini-cli", "copilot", "cursor"}
+# The origin of a scenario nobody recorded.
+WRITTEN = "written from source"
 # Where a coding agent's payloads came from, and what each origin has to
 # state beside itself.
 SOURCES: dict[str, tuple[str, ...]] = {
@@ -107,7 +109,7 @@ SOURCES: dict[str, tuple[str, ...]] = {
     # shows.
     "edited recording": ("edited_from", "edits"),
     "third-party capture": ("project", "licence"),
-    "written from source": ("written_from",),
+    WRITTEN: ("written_from",),
 }
 # Recorded before a manifest said where it came from.
 _BEFORE_SOURCES = {"claude-code-2.1.316"}
@@ -328,11 +330,20 @@ def manifest_problems(scenario: Path) -> list[str]:
         return []
     where = f"{folder}/{scenario.name}: manifest"
     out = []
-    for key in ("scenario", "agent", "version", "system"):
+    # A scenario somebody wrote ran nowhere, and must not look as if it had.
+    ran = manifest.get("source") != WRITTEN
+    for key in ("scenario", "agent", "version", *(("system",) if ran else ())):
         if not (isinstance(manifest.get(key), str) and manifest[key]):
             out.append(f"{where} has no {key}")
-    if not (isinstance(manifest.get("commands"), list) and manifest["commands"]):
+    commands = manifest.get("commands")
+    if ran and not (isinstance(commands, list) and commands):
         out.append(f"{where} has no commands")
+    if not ran:
+        out += [
+            f"{where} is {WRITTEN} and states its {key}"
+            for key in ("system", "commands")
+            if key in manifest
+        ]
     if not isinstance(manifest.get("content"), bool):
         out.append(f"{where} does not say whether content was on")
     if manifest.get("scenario") != scenario.name:

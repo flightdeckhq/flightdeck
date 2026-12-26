@@ -1261,10 +1261,11 @@ func listedAttachments(bySession map[string][]time.Time, sessionID string) []tim
 //
 // It ranks the ends of all the sessions in one read. A subquery per
 // session that stops at its first end (ORDER BY occurred_at DESC LIMIT 1)
-// is a few milliseconds faster on a page of very long runs, but a planner
-// without statistics answers it from the event_type index, through every
-// session_end of the fleet once per session: seconds at 1,000,000 events,
-// where this read stays under 0.3 s.
+// saves about 20 ms on a page of the 100 longest runs of 1,000,000 events
+// and next to nothing on other pages, but SQLite without planner
+// statistics answers it from the event_type index, through every
+// session_end of the fleet once per session: seconds, where this read
+// stays under 0.3 s.
 func (s *Store) endReasonsBySession(ctx context.Context, q queryer, sessionIDs []string) (map[string]string, error) {
 	out := make(map[string]string)
 	if len(sessionIDs) == 0 {

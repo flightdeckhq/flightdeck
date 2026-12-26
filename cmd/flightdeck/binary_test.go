@@ -1036,7 +1036,10 @@ func TestBinary_PricesARetiredModelWithNoPricingFile(t *testing.T) {
 	const flavor = "binary-pricing"
 	c.postEvent(t, token, session, agent, flavor, "session_start")
 	c.postEventWith(t, token, session, agent, flavor, "post_call", map[string]any{
-		"model": "claude-opus-4-1-20250805", "billing_mode": "metered",
+		// Not now: the range below ends before the moment it is asked for,
+		// which is this one when the clock has not moved since.
+		"timestamp": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano),
+		"model":     "claude-opus-4-1-20250805", "billing_mode": "metered",
 		"tokens_input": 1_000_000, "tokens_output": 0, "tokens_total": 1_000_000,
 	})
 	waitFor(t, "both events stored", storeTimeout, func() bool {

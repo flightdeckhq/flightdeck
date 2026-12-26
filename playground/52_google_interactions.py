@@ -15,9 +15,9 @@ tokens of a tool Google runs, the page the URL context tool reads, are
 input); a ``tool_call`` per call step; the stored content as the request
 sent; the failed call as an ``llm_error`` of type ``not_found``; the
 background run read to its end with its tokens, the other two on the
-estimate, as Google counts nothing for them. A key with no quota for Google
-Search has that call refused (429), which is then checked as an
-``llm_error`` of its own.
+estimate: Google counts nothing for the cancelled one, and nobody reads
+what it counts for the last. A key with no quota for Google Search has that
+call refused (429), which is then checked as an ``llm_error`` of its own.
 
 A Deep Research agent is not run: it costs dollars and takes minutes. The
 ``agent=`` path is covered by the sensor's unit tests and the integration

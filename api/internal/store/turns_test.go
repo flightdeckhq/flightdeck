@@ -224,6 +224,15 @@ func TestGetSessionTurns_CostsAreThoseOfAnalytics(t *testing.T) {
 			ctx := context.Background()
 			s := newIsolatedStore(t, b)
 			seedCostShapes(t, s, end)
+			// The runs' calls are of the same times, hours apart. A second
+			// between the runs lets a window hold one event of all three.
+			flavors := scanStrings(t, s, `SELECT flavor FROM sessions ORDER BY flavor`)
+			for i, flavor := range flavors {
+				if _, err := s.db.ExecContext(ctx, `UPDATE events SET occurred_at = `+
+					s.d.AddInterval("occurred_at", strconv.Itoa(i))+` WHERE flavor = $1`, flavor); err != nil {
+					t.Fatal(err)
+				}
+			}
 			tx, err := s.readTx(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -236,8 +245,7 @@ func TestGetSessionTurns_CostsAreThoseOfAnalytics(t *testing.T) {
 			}
 			group := func(model, billing *string) string { return jsonObject(t, []*string{model, billing}) }
 			priced, unpriced, notMetered := 0, 0, 0
-			// Each of the three runs has a flavor of its own.
-			for _, flavor := range scanStrings(t, s, `SELECT flavor FROM sessions ORDER BY flavor`) {
+			for _, flavor := range flavors {
 				run := scanStrings(t, s, `SELECT CAST(session_id AS TEXT) FROM sessions WHERE flavor = $1`, flavor)[0]
 				got, err := s.GetSessionTurns(ctx, TurnsParams{SessionID: run})
 				if err != nil {
@@ -258,18 +266,12 @@ func TestGetSessionTurns_CostsAreThoseOfAnalytics(t *testing.T) {
 				groups := map[string]figure{}
 				for _, e := range events {
 					name := fmt.Sprintf("%s: %s %s at %v", flavor, e.eventType, group(e.model, e.billing), e.occurredAt)
-					// No two events of a run are of one millisecond.
-					window := AnalyticsParams{Metric: "estimated_cost", GroupBy: "model", FilterFlavor: flavor,
-						Range: "custom", Granularity: "day", From: e.occurredAt, To: e.occurredAt.Add(time.Millisecond)}
-					chart, err := s.QueryAnalytics(ctx, window)
+					chart, err := s.QueryAnalytics(ctx, AnalyticsParams{Metric: "estimated_cost", GroupBy: "model",
+						Range: "custom", Granularity: "day", From: e.occurredAt, To: e.occurredAt.Add(time.Millisecond)})
 					if err != nil {
 						t.Fatal(err)
 					}
-					left, err := s.costCoverage(ctx, window.From, window.To, "", "AND e.id = $3", e.id)
-					if err != nil {
-						t.Fatal(err)
-					}
-					want := figure{chart.Totals.GrandTotal, len(left.ModelsUnpriced) > 0}
+					want := figure{chart.Totals.GrandTotal, chart.PartialEstimate}
 					// A sum counts 0 for a call without a cost, a row shows none.
 					cost := rows[e.id]
 					if (cost == nil) != (want.cost == 0) || cost != nil && !sameNumber(*cost, want.cost) {
@@ -282,8 +284,8 @@ func TestGetSessionTurns_CostsAreThoseOfAnalytics(t *testing.T) {
 					if e.billing != nil {
 						modes = []string{*e.billing}
 					}
-					if !slices.Equal(modes, left.BillingModes) {
-						t.Errorf("%s: Analytics says %q", name, left.BillingModes)
+					if !slices.Equal(modes, chart.BillingModes) {
+						t.Errorf("%s: Analytics says %q", name, chart.BillingModes)
 					}
 					switch {
 					case cost != nil:
@@ -297,7 +299,7 @@ func TestGetSessionTurns_CostsAreThoseOfAnalytics(t *testing.T) {
 					groups[group(e.model, e.billing)] = figure{sum.cost + want.cost, sum.unpriced || want.unpriced}
 				}
 
-				all, err := s.costCoverage(ctx, end.Add(-90*24*time.Hour), end, "", "AND e.session_id = $3", run)
+				all, err := s.costCoverage(ctx, end.Add(-90*24*time.Hour), end.Add(time.Hour), "", "AND e.session_id = $3", run)
 				if err != nil {
 					t.Fatal(err)
 				}

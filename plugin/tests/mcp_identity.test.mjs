@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 
 import {
   canonicalizeUrl,
+  entryMayBeUrl,
   fingerprint,
   fingerprintShort,
   matchForm,
@@ -59,6 +60,31 @@ describe("canonicalizeUrl", () => {
   it("does not throw on an unreadable URL", () => {
     assert.equal(canonicalizeUrl("https://example.com:99999/mcp"), "named://unreadable/unnamed");
   });
+});
+
+describe("entryMayBeUrl", () => {
+  // The sensor's suite (test_mcp_identity.py) has the same rows.
+  const rows = [
+    ["https://h.example/mcp", {}, true],
+    ["stdio://wss://h.example/mcp", {}, true],
+    // Unreadable, and a URL all the same.
+    ["https:/h.example", {}, true],
+    ["npx srv ${X}", {}, false],
+    ["named://claude.ai/Gmail", {}, false],
+    ["${X}/mcp", { X: "https://h.example" }, true],
+    ["${X}/mcp", { X: "/opt/srv" }, false],
+    ["${X:-https://h.example}/mcp", {}, true],
+    ["${X:-npx} srv", {}, false],
+    // Not set here: it may be a URL where it is.
+    ["${X}/mcp", {}, true],
+    ["htt${X}/mcp", {}, true],
+    ["npx-${X}/mcp", {}, false],
+  ];
+  for (const [text, env, expected] of rows) {
+    it(`${text} with ${JSON.stringify(env)}: ${expected}`, () => {
+      assert.equal(entryMayBeUrl(text, env), expected);
+    });
+  }
 });
 
 it("an unreadable URL is shown under the server's name", () => {

@@ -359,6 +359,7 @@ flightdeck/
 │           ├── test_mcp_policy_emission_enriched.py
 │           ├── test_mcp_policy_enforcement.py
 │           ├── test_mcp_policy_enforcement_all_paths.py
+│           ├── test_mcp_server_address.py
 │           ├── test_openai_beta_chat.py
 │           ├── test_openai_parse_responses.py
 │           ├── test_originating_event_id.py
@@ -619,6 +620,7 @@ flightdeck/
 │   │       │   ├── tool_events.mjs       # Tool event delivery: owed record kept until the POST is answered, rebuild of a failed POST
 │   │       │   ├── mcp.mjs               # MCP tool-name parsing, server fingerprints, mcp_tool_call emission
 │   │       │   ├── mcp_policy_dispatch.mjs  # MCP policy at SessionStart, PreToolUse decision, PostToolUse approval
+│   │       │   ├── mcp_approvals.mjs     # Which record of the approvals file stands for a server
 │   │       │   ├── control.mjs           # Enforcement: directive control state, PreToolUse / UserPromptSubmit gates, budget notices
 │   │       │   ├── subagent.mjs          # SubagentStart/Stop child sessions, interior-hook routing
 │   │       │   └── session_end.mjs       # SessionEnd hand-off to the detached worker, worker log
@@ -643,7 +645,8 @@ flightdeck/
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
-│       │                       # mcp_identity, mcp_policy, remembered_decisions, opencode_* (the OpenCode plugin)
+│       │                       # mcp_identity, mcp_policy, mcp_server_address, remembered_decisions,
+│       │                       # opencode_* (the OpenCode plugin)
 │       ├── opencode_home.mjs   # installs the OpenCode plugin in a throwaway data dir for a test
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── opencode_report.mjs # the same to the installed plugin, and what it sent
@@ -14952,9 +14955,10 @@ The sensor and the plugin compare match forms: the server's, read as the
 `url` or the `command` it is, with each entry's, read as an `entry`. So an
 entry an older API stored (`stdio://wss://...`) matches, and an entry with a
 reference matches on each host the server the reference stands for there.
-A preview can differ from enforcement in two cases, because `/resolve`
-knows no environment: an entry with a reference and a server whose address
-has the value, or another reference to it, match in the client only; and a
+`/resolve` knows no environment, so a preview can differ from enforcement
+in three cases: an entry with a reference and a server whose address has
+the value, or another reference to it, match in the client only; a URL that
+the value of a reference makes unreadable is so in the client only; and a
 command `${API_BASE_URL}/mcp` meets the URL entry above in `/resolve` only.
 
 **Hash recipe.** `sha256(address + 0x00 + name)`, hex-encoded, over the

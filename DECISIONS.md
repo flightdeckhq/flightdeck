@@ -1774,11 +1774,14 @@ its OpenTelemetry logs (Codex, Gemini CLI), its session log (Copilot), its
 hooks' payloads (Cursor), or a plugin in its process (OpenCode). Each fact
 has one source. Hooks of agents other than Claude Code are a subcommand of
 the binary, `flightdeck agent-hook`, which always exits 0 behind a command
-string that turns any failure into "no decision". Supersedes D179: the
+string that turns any failure into "no decision". A hook the agent waits
+for sends its own event first and gives events kept from an outage at most
+100 ms; one that can only report sends the kept ones first. Supersedes D179: the
 order is Codex, OpenCode, Gemini CLI, Copilot, Cursor, and Cursor needs no
 Admin API for tokens.
 **Why:** telemetry needs no approval and no code in the agent. The binary
-is on every machine that ran connect; Node is not.
+is on every machine that ran connect; Node is not. With 60 kept events and
+a server that answered in 60 ms, a tool call waited over two seconds.
 **Rejected alternative:** hook packages on the JavaScript core for every
 agent (needs Node; a second copy of what telemetry says); one event from
 two sources, merged on the server (counted twice whenever the merge

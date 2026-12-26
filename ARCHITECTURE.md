@@ -220,7 +220,8 @@ flightdeck/
 ├── internal/                   # The binary's packages: cli (flags + env), datadir (dir, lock file, secrets), bootstrap (token mode),
 │                               # natsembed (in-process nats-server), router (dashboard, /api, /ingest, runtime-config),
 │                               # connect (`flightdeck connect`: the coding-agent connectors, Claude Code first;
-│                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows),
+│                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows;
+│                               # connect/fakeagent, the Go stand-ins for the other agents, on every system),
 │                               # channel (where this binary was installed from: the path that survives an upgrade, or why it has none),
 │                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
 │                               # agentfiles (what connect saved for an agent whose integration has no options of its own),
@@ -5190,8 +5191,14 @@ is sent without any of this text.
 
 **Events that could not be sent** are kept, without their content, at most
 200 per agent and 47 hours (ingestion refuses an event older than 48), and
-the next hook sends them, oldest first, before its own. Past 200 the
-oldest goes. Kept is what a later attempt can deliver: after no answer, a
+the next hook sends them, oldest first. A hook that can only report sends
+them before its own event and has its whole time for it, less the quarter
+of a second above. A hook whose answer the agent waits for decides and
+sends its own event first, then spends at most 100 ms on kept ones in all
+and stops at the first that does not finish in that time; the rest stay
+for a later hook. A kept event that cannot be read holds up the ones after
+it for a minute, is then passed over, and is deleted after 47 hours. Past
+200 the oldest goes. Kept is what a later attempt can deliver: after no answer, a
 refused token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a
 400 with its error, a 413) is dropped, and so is one kept for another
 server than the saved one.
@@ -16850,7 +16857,8 @@ see what is left and take it out:
 An agent whose only command belongs to another system on this machine (a
 program on a Windows drive, seen from WSL) is not found; its block has
 the line `elsewhere`, in place of `not found`, that says where it is and
-what to run there. When Flightdeck's files remain on this side,
+what to run there. `flightdeck connect <agent>` says the same, not to
+install the agent, and exits 3. When Flightdeck's files remain on this side,
 `left behind` follows it, and `status unknown` when they cannot be read,
 as for any agent that is gone.
 
@@ -16875,6 +16883,17 @@ one behaves as the first does:
   is already connected, exit 0). A check that cannot answer (the help
   command fails or prints no help) is an error naming that command, never
   a guess either way. Detect changes nothing and starts nothing else.
+- **An agent on a Windows drive is not this machine's.** Under WSL `PATH`
+  holds the Windows folders too, and an agent installed there runs in
+  Windows and reads the Windows home, while connect would write the one of
+  Linux. Every connector but Claude Code's finds its command with one
+  shared function. Under WSL (`microsoft` in
+  `/proc/sys/kernel/osrelease`) it passes over a file whose mount in
+  `/proc/mounts`, links followed, is of type `9p`, `drvfs` or `virtiofs`,
+  and goes on along `PATH`. When only such a file is there, also as
+  `<command>.exe` or `<command>.cmd`, which Linux does not find by the
+  agent's name, the agent is `elsewhere` (The listing, above). Claude Code
+  keeps the plain lookup, because its own command writes its own home.
 - **Status** reads the agent's configuration and never writes it. An
   agent is connected only when Flightdeck's integration is installed
   for the user and enabled; a saved token is reported as present, and
@@ -16942,6 +16961,33 @@ one behaves as the first does:
   run later (for an outdated agent, to update it first); the install
   still succeeds.
 
+**The conversation with Codex.** Codex changes its own `config.toml` on
+request: `codex app-server` speaks JSON-RPC on stdin and stdout, one
+message per line. `internal/connect/appserver.go` holds the conversation.
+It is one process for all questions, because closing stdin before the
+answers arrive loses them.
+
+- It asks `initialize`, whose answer names the Codex home, and then what
+  its caller asks. Several questions go out together and their answers may
+  come in any order. Notifications, requests of Codex's own and lines that
+  are no JSON are passed over.
+- The whole conversation has 30 seconds and an answer of at most 1 MiB in
+  all, in a process group of its own. After the last answer Codex gets
+  five seconds to end by itself. The group is killed at either limit, and
+  what a Codex that ended leaves of its group is killed as well (on
+  Windows a child left like that ends when its stdin closes).
+- A method Codex does not know makes it an outdated agent (exit status 5).
+  Codex names the method in that refusal. Its message for a wrong setting
+  is worded the same way with the setting's value in it, so only the
+  refusal of the method that was asked counts.
+- **Nothing Codex says is printed or logged**: not an answer, an error's
+  message or its stderr. Older versions answer with the headers of the
+  exporters in clear, and an error's message quotes the setting it
+  refuses; either can be a token. An error names the method, the JSON-RPC
+  code, and Codex's own word for a refused write
+  (`configVersionConflict`), and says that starting `codex` shows the
+  reason.
+
 **Editing an agent's JSON settings.** A settings file belongs to the user
 and to every other tool that writes there, so a connector changes one
 only through `internal/jsonfile`:
@@ -16997,7 +17043,22 @@ it is given to every command the connector runs (the steps are in
 as npm installs Claude Code, from a directory with and without a space
 in its path (a user profile's often has one): found through `PATHEXT`,
 the token given on stdin through `cmd.exe`, and a timeout that ends
-`cmd.exe`, the CLI and the CLI's child together. CI runs them on
+`cmd.exe`, the CLI and the CLI's child together.
+
+The other agents have a stand-in in Go only, on every system:
+`internal/connect/fakeagent`, one table from an executable's name to what
+that agent answers. A test puts a hard link of its own test binary on
+`PATH` under the name (a copy on Windows, which cannot delete a link to a
+running program), and the binary's `TestMain` runs the stand-in. All of
+them can be too old, hang with a child, fail, print nonsense or be another
+program of the same name. The one for `codex` holds the app-server
+conversation over the `config.toml` of its `CODEX_HOME`, with answers
+copied from Codex 0.180.0. With `FLIGHTDECK_CODEX_BINARY` naming a real
+Codex, `TestAppServer_ARealCodex` holds the same conversation with that
+one, in a Codex home of the test's own; run it inside the agent sandbox
+(`tests/agents/sandbox.py`).
+
+CI runs the connect tests on
 Windows in the `connect-windows` job: `internal/connect`,
 `internal/agenthook`, `internal/channel`, `internal/jsonfile` and
 `internal/agentfiles` under the race detector, the command-line tests of

@@ -18,6 +18,7 @@ import logging
 import threading
 import time
 import warnings
+import weakref
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -624,12 +625,16 @@ def test_a_cancel_with_usage_reports_the_run(
     assert {name: sensor.events[1].get(name) for name in COUNTS} == COUNTS
 
 
-# What the Gemini API answers to a cancel: no usage, and no times.
+# What the Gemini API answers to a cancel: no usage, and no times. A later
+# ``get`` has no usage either, or one of zeros.
 CANCELLED = {"id": RUN, "object": "interaction", "status": "cancelled", "model": MODEL}
+NOTHING_COUNTED = dict.fromkeys(USAGE, 0)
 
 
 @each_client
-@pytest.mark.parametrize("then", ["finished get", "cancelled get", "lagging get", "nothing"])
+@pytest.mark.parametrize(
+    "then", ["finished get", "cancelled get", "cancelled get, zeros", "lagging get", "nothing"]
+)
 def test_a_cancel_without_usage_leaves_the_run_pending(
     sensor: Sensor, gemini: Gemini, is_async: bool, then: str
 ) -> None:
@@ -641,10 +646,14 @@ def test_a_cancel_without_usage_leaves_the_run_pending(
     assert sensor.types() == ["pre_call"]
     if then == "finished get":
         gemini.later = [_finished()]
+    elif then == "cancelled get, zeros":
+        gemini.later = [CANCELLED | {"usage": NOTHING_COUNTED}]
     elif then == "lagging get":
         gemini.later = [_run_state("in_progress")]
     if then != "nothing":
         _read(client, is_async, "get", RUN)
+    # A finished answer of ``get`` is the outcome, with usage or without.
+    assert len(sensor.of("post_call")) == then.startswith(("finished", "cancelled"))
     base.settle_open_guards(session)
     assert sensor.types() == ["pre_call", "post_call"]
     pre_call, post_call = sensor.events
@@ -707,6 +716,31 @@ def test_a_run_read_as_a_stream_is_reported_when_it_completes(
     assert sensor.types() == ["pre_call", "post_call"]
     assert {name: post_call.get(name) for name in COUNTS} == COUNTS
     assert post_call["content"]["response"]["steps"] == done["steps"]
+
+
+@each_client
+def test_a_run_read_as_a_stream_reports_its_calls_with_capture_off(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    """The steps are rebuilt because the ``create`` offered tools."""
+    sensor.start(capture=False)
+    client = _client(gemini)
+    tool = {"type": "function", "name": "get_weather", "parameters": {"type": "object"}}
+    _start_run(client, gemini, is_async, tools=[tool])
+    call = {"type": "function_call", "id": "c1", "name": "get_weather", "arguments": {}}
+    gemini.later = [_finished("requires_action", steps=[call])]
+    if is_async:
+
+        async def _run() -> None:
+            async for _event in await client.aio.interactions.get(RUN, stream=True):
+                pass
+
+        asyncio.run(_run())
+    else:
+        list(client.interactions.get(RUN, stream=True))
+    assert sensor.types() == ["pre_call", "post_call", "tool_call"]
+    assert sensor.events[2]["tool_name"] == "get_weather"
+    assert TOOL_ARG not in json.dumps(sensor.events)
 
 
 def test_a_run_s_stream_left_early_leaves_it_pending(sensor: Sensor, gemini: Gemini) -> None:
@@ -788,6 +822,116 @@ def test_a_run_created_through_a_view_waits_for_its_result(
     assert sensor.types() == ["pre_call", "post_call"]
     assert {name: sensor.events[1].get(name) for name in COUNTS} == COUNTS
     assert sensor.events[1]["content"]["input"] == PROMPT
+
+
+@each_client
+@pytest.mark.parametrize("form", [_plain_form, _request_form], ids=["keywords", "request"])
+def test_a_degraded_run_is_reported_under_the_model_that_ran(
+    sensor: Sensor, gemini: Gemini, is_async: bool, form: Callable[..., Any]
+) -> None:
+    session = sensor.start()
+    session.policy.set_degrade_model(CHEAPER)
+    client = _client(gemini)
+    gemini.fields = {"status": "in_progress", "steps": [], "usage": None}
+    _create(client, is_async, **form(background=True))
+    assert gemini.sent()[0]["model"] == CHEAPER
+    gemini.later = [_finished(model=CHEAPER)]
+    _read(client, is_async, "get", RUN)
+    post_call = sensor.of("post_call")[0]
+    assert (post_call["model"], post_call["model_requested"]) == (CHEAPER, CHEAPER)
+    assert post_call["content"]["model"] == CHEAPER
+
+
+class _Content(dict):  # type: ignore[type-arg]
+    """An input that can be referenced weakly."""
+
+
+@each_client
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
+@pytest.mark.parametrize("view", [False, True], ids=["plain", "view"])
+def test_a_pending_run_does_not_keep_the_caller_s_input(
+    sensor: Sensor, gemini: Gemini, is_async: bool, capture: bool, view: bool
+) -> None:
+    """It can carry images, and a result may never be read."""
+    session = sensor.start(capture=capture)
+    client = _client(gemini)
+    gemini.fields = {"status": "in_progress", "steps": [], "usage": None}
+
+    def _start() -> weakref.ref[Any]:
+        given = _Content(type="text", text=PROMPT)
+        body = _plain_form(input=given, background=True)
+        if not view:
+            _create(client, is_async, **body)
+        elif is_async:
+
+            async def _run() -> None:
+                api = client.aio.interactions.with_streaming_response
+                async with api.create(**body) as response:
+                    await response.parse()
+
+            asyncio.run(_run())
+        else:
+            with client.interactions.with_streaming_response.create(**body) as response:
+                response.parse()
+        return weakref.ref(given)
+
+    given = _start()
+    gc.collect()
+    assert list(session.pending_interactions) == [RUN]
+    assert given() is None
+    base.settle_open_guards(session)
+    post_call = sensor.of("post_call")[0]
+    assert post_call["tokens_input"] == sensor.events[0]["tokens_input"] > 0
+    if capture:
+        assert post_call["content"]["input"] == {"type": "text", "text": PROMPT}
+
+
+@each_client
+def test_a_background_stream_that_is_resumed_is_reported_once(
+    sensor: Sensor, gemini: Gemini, is_async: bool
+) -> None:
+    """As the stream its ``create`` returned, which the caller left."""
+    session = sensor.start()
+    client = _client(gemini)
+    body = _plain_form(background=True, stream=True)
+    gemini.later = [_finished()]
+    if is_async:
+
+        async def _run() -> list[Any]:
+            left = await client.aio.interactions.create(**body)
+            async for _event in left:
+                break
+            await left.close()
+            return [event async for event in await client.aio.interactions.get(RUN, stream=True)]
+
+        resumed = asyncio.run(_run())
+    else:
+        with client.interactions.create(**body) as left:
+            next(left)
+        resumed = list(client.interactions.get(RUN, stream=True))
+    assert resumed[-1].event_type == "interaction.completed"
+    base.settle_open_guards(session)
+    assert sensor.types() == ["pre_call", "post_call"]
+    assert sensor.events[1]["streaming"]["final_outcome"] == "aborted"
+
+
+@each_client
+def test_a_run_read_after_its_session_ended_reports_nothing_more(
+    sensor: Sensor, gemini: Gemini, is_async: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = sensor.start(session_id="s1")
+    client = _client(gemini)
+    _start_run(client, gemini, is_async)
+    base.settle_open_guards(first)
+    gemini.later = [_finished()]
+    sensor.start(session_id="s2")
+    assert _read(client, is_async, "get", RUN).status == "completed"
+    monkeypatch.setattr(flightdeck_sensor, "_session", None)
+    assert _read(client, is_async, "get", RUN).status == "completed"
+    assert [(e["event_type"], e["session_id"]) for e in sensor.events] == [
+        ("pre_call", "s1"),
+        ("post_call", "s1"),
+    ]
 
 
 def test_the_duration_is_from_the_create_to_the_run_s_end(
@@ -880,6 +1024,10 @@ def test_the_session_s_end_reports_a_run_nobody_read(sensor: Sensor, gemini: Gem
     assert post_call["tokens_input"] > 0
     assert post_call["latency_ms"] is None
     assert post_call["content"]["response"] == _run_state("queued")
+    # Another thread's ``get`` as the session ends finds nothing pending.
+    gemini.later = [_finished()]
+    client.interactions.get(RUN)
+    assert sensor.types() == ["pre_call", "post_call"]
 
 
 @pytest.mark.parametrize("held", [False, True], ids=["lock free", "lock held"])

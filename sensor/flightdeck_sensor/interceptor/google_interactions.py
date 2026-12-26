@@ -100,6 +100,11 @@ _METHODS = (_CREATE, _GET, _CANCEL)
 # more than one application has running at once.
 MAX_PENDING_RUNS = 256
 
+# What the report of a pending run reads of its arguments. The rest is not
+# kept: the ``input`` can carry images, and content capture stores the
+# request as it was sent (see SentInteraction).
+_KEPT_ARGUMENTS = ("model", "agent", "tools")
+
 # The state of a run the ``deferred`` tier keeps for off-peak capacity, and
 # that tier: such a run waits before it starts, for up to a day.
 _QUEUED = "queued"
@@ -294,7 +299,7 @@ class _Pending:
         self.run_id = run_id
         self._session = session
         self._provider = provider
-        self._kwargs = kwargs
+        self._kwargs = {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS}
         self._report = settle
         self._sent_at = sent_at
         self._created = _moment(_field(interaction, "created"))
@@ -352,9 +357,9 @@ class _Pending:
             _log.debug("reading a background interaction failed (%s)", type(exc).__name__)
 
     def _settle_now(self) -> None:
-        """Report a run whose result was never read, by its last answer:
-        without usage, so on the estimate. The caller has taken it out of
-        the pending ones."""
+        """Report a run whose result was never read by its last answer,
+        which has no usage, so on the estimate. The caller has taken it out
+        of the pending ones."""
         self._settle(*self._last, None)
 
     def _settle(self, interaction: Any, sent: SentInteraction, latency_ms: int | None) -> None:
@@ -362,7 +367,7 @@ class _Pending:
         recorded.headers, recorded.body = sent.headers, sent.body
         token = self._session.enter_subagent_scope(self._scope)
         try:
-            self._report(interaction, latency_ms)
+            self._report(self._kwargs, interaction, latency_ms)
         except Exception as exc:
             _log.warning("Failed to post a background run's post_call (%s)", type(exc).__name__)
         finally:
@@ -714,7 +719,6 @@ class _ViewCall(raw_views.DeferredCall):
                 provider,
                 answer,
                 self._estimated,
-                self._call_kwargs,
                 event_type=self._event_type,
                 estimated_via=self._estimated_via,
             )
@@ -785,9 +789,9 @@ class _Call:
         self._sent_at = time.monotonic()
         return self._real(**_to_send(kwargs, self._ignored))
 
-    def defer(self, answer: Any, settle: base.Settle) -> bool:
+    def defer(self, kwargs: dict[str, Any], answer: Any, settle: base.Settle) -> bool:
         """Keep a background run pending (see :func:`_hold`)."""
-        return _hold(self._session, self.provider, self.kwargs, self._sent_at, answer, settle)
+        return _hold(self._session, self.provider, kwargs, self._sent_at, answer, settle)
 
 
 def _patched_sync(original: Callable[..., Any]) -> Callable[..., Any]:

@@ -672,9 +672,9 @@ class Session:
     def _settle_open_streams(self, lock_wait: float | None = None) -> None:
         """Settle the streams still open on this session, and the calls
         whose result was never read, queuing their post_call events. Never
-        raises. With ``lock_wait`` (a signal's
-        shutdown) the stream guards' lock is waited for only that long;
-        while it stays held the streams are left unsettled."""
+        raises. With ``lock_wait`` (a signal's shutdown) the stream guards'
+        lock is waited for only that long; while it stays held both are
+        left unsettled."""
         try:
             _interceptor_base.drain_deferred_settles(self)
             _interceptor_base.settle_open_guards(self, lock_wait=lock_wait)

@@ -1464,12 +1464,14 @@ def _sent_at_once(
 # Calls whose answer is not their outcome yet
 # ------------------------------------------------------------------
 
-# Reports a deferred call, given its outcome and its latency in
-# milliseconds, or None when that is not known.
-Settle = collections.abc.Callable[[Any, int | None], None]
-# Given the answer to a call and its Settle: True when it took over the
-# report, which it then makes once, whenever the outcome is known.
-Defer = collections.abc.Callable[[Any, Settle], bool]
+# Reports a deferred call, given the arguments its report reads, its
+# outcome, and its latency in milliseconds or None when that is not known.
+Settle = collections.abc.Callable[[dict[str, Any], Any, int | None], None]
+# Given the arguments a call was sent with, the answer to it and its Settle:
+# True when it took over the report, which it then makes once, whenever the
+# outcome is known. The arguments are not in the Settle, because they can be
+# large: whoever defers a call keeps what its report needs of them.
+Defer = collections.abc.Callable[[dict[str, Any], Any, Settle], bool]
 
 
 def settle_later(
@@ -1477,7 +1479,6 @@ def settle_later(
     provider: Provider,
     answer: Any,
     estimated: int,
-    call_kwargs: dict[str, Any],
     *,
     event_type: EventType,
     estimated_via: str,
@@ -1490,7 +1491,7 @@ def settle_later(
     except Exception:
         details = None
 
-    def settle(outcome: Any, latency_ms: int | None) -> None:
+    def settle(call_kwargs: dict[str, Any], outcome: Any, latency_ms: int | None) -> None:
         _post_call(
             session,
             provider,
@@ -1526,11 +1527,10 @@ def _report(
                 provider,
                 response,
                 estimated,
-                call_kwargs,
                 event_type=event_type,
                 estimated_via=estimated_via,
             )
-            if defer(response, settle):
+            if defer(call_kwargs, response, settle):
                 return
         except Exception:
             _log.debug("Deferring a call's report failed; reporting it now", exc_info=True)

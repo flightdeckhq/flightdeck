@@ -4215,7 +4215,7 @@ only while a whole attempt fits before the hook's 25-second deadline; a
 refused connection or a status is reported after the first attempt.
 Every send of a session's `session_start` is the same event, since a
 server can store one and answer after the poster gave up: its `id` (a
-UUID) and `timestamp` are recorded before the first POST in
+UUID), `timestamp` and turn (see Turns) are recorded before the first POST in
 `start-pending-${sessionId}.json` (recorded under the file's lock
 directory, which re-reads it first, so concurrent hooks converge on one
 record on any file system, a stale record's replacement included) and
@@ -4223,7 +4223,7 @@ reused by `SessionStart`'s second
 attempt and by a later hook's backstop, and the worker's
 `(id, occurred_at)` dedup keeps one. A sub-agent's child session has a
 record of its own: `SubagentStart`'s child `session_start` and the
-backstop a hook inside the sub-agent sends carry the same id and time,
+backstop a hook inside the sub-agent sends carry the same id, time and turn,
 and a resume (`SubagentStart` for a child its `SubagentStop` closed)
 starts with a new one. The record goes once a
 `session_start` is acknowledged, at `SessionEnd`, when ingestion refuses
@@ -4425,8 +4425,8 @@ and `mcp_tool_call` alike), so a copy sent again is stored once. Before
 its POST the hook records the event as owed in
 `tool-calls-<session id>.json`, keyed by `tool_use_id`, with what only
 the hook knows and no content: the tool name, whether it failed and was
-interrupted, its duration, the `mcp_server` hint, the event's time and
-the transcript it came from; the entry is dropped once the server
+interrupted, its duration, the `mcp_server` hint, the event's time and turn,
+and the transcript it came from; the entry is dropped once the server
 accepts the event or refuses it for good, as for a turn (see Hook
 configuration). When the POST fails, the entry is
 released, as a turn's claim is, and the next hook of the same session
@@ -4868,6 +4868,40 @@ Sessions carry `flavor=claude-code`, `agent_type=coding`, and
 cloud signals that tell plugin sessions apart live in `context` (see
 `session_start` with context above).
 
+### Turns
+
+Claude Code gives every prompt an id: `prompt_id` on a hook, `promptId` on
+the user records of a transcript. A subagent's hooks and transcript carry
+the id of the parent's prompt. The plugin sends it as `turn_id` (see Turn
+and call links):
+
+| Event | Its turn |
+|---|---|
+| the `post_call` of a transcript turn | the `promptId` of the user record before the call. When that record has none, the last one a user record before it had, so a record without an id does not cut a turn in two |
+| the `post_call` of a compaction | the `promptId` of its instruction record (see Per-turn flush). `/compact` is a prompt with an id of its own; an automatic compaction has the id of the prompt it interrupts |
+| any other | the hook's `prompt_id` |
+
+A `post_call` never takes the hook's id, because a flush can send the calls
+of an earlier prompt: when the transcript names none, it goes without.
+
+An event sent later than it happened keeps its turn. Whatever the plugin
+records until the server has it holds the id, and the id of the hook that
+sends it in the end is never used instead:
+
+| Record | The turn it holds |
+|---|---|
+| an owed tool event (see Tool calls and failures) | its own hook's. An entry without one, as an earlier plugin release wrote it, takes the `promptId` of the tool's result in the transcript, else none |
+| the events a directive owes (see Enforcement) | that of the hook whose request brought the directive |
+| a child's pending `session_start` (see `session_start` with context) | that of the first hook that tried to send it |
+
+The dispatcher puts the hook's id on the fields every event starts from, and
+`sendEvent` (`core/poster.mjs`), which the events of both plugins pass, keeps
+the contract: it takes `turn_id` off the types that belong to no turn, and
+off any event where the value does not have the form ingestion accepts, which
+would refuse the whole event for it. The first `SessionStart` of a session
+has no prompt yet, and hooks of an older Claude Code may have none, so their
+events carry no turn.
+
 ### `SessionEnd`
 
 Claude Code allows `SessionEnd` hooks 1.5 seconds in total before it
@@ -5111,8 +5145,8 @@ tells it the result as a new message. The events are the same.
 **Turn.** Every event that may carry one has as `turn_id` the id of the
 message that started the run: a prompt, or a request to compact. A
 sub-agent's events carry the turn its parent was in when the sub-agent's run
-began, which is the turn of the outermost session. The queue takes the field
-off the three types that never carry it (see Turn and call links).
+began, which is the turn of the outermost session. The shared poster takes the
+field off the types that never carry it (see Turn and call links).
 
 ### Events
 
@@ -5637,7 +5671,9 @@ enforcement on, the plugin applies it to the session's control state
 | `custom` | Not supported: `directive_result` with `directive_status=error`. |
 
 The events are built by the shared `core/directives.mjs` from Claude
-Code's words, which `claude_code/control.mjs` holds (see Shared modules).
+Code's words, which `claude_code/control.mjs` holds (see Shared modules). The
+policy event has the turn the directive arrived in, also when the next
+prompt's hook sends it (see Turns).
 
 A subagent's hooks also apply the control state of the session that
 spawned it, so stopping a session stops its subagents.
@@ -6181,8 +6217,8 @@ carries the turn it happened in, not the one it was sent in.
 
 The client keeps this table. Ingestion checks the form of the value alone,
 on every event type; running text, which has spaces, does not pass. The
-OpenCode plugin sends it; the sensor, the Claude Code plugin and the OTLP
-receiver do not. An event sent without one is stored without the key, and no
+Claude Code and OpenCode plugins send it; the sensor and the OTLP receiver
+do not. An event sent without one is stored without the key, and no
 migration fills it in on stored rows. There is no column or index for it:
 a run's events are read whole through `events_session_idx` and grouped in
 memory by `GET /v1/sessions/:id/turns` (see API > Turns of a run).

@@ -395,15 +395,18 @@ def test_background_runs_nobody_read_land_at_the_session_s_end(gemini: Gemini, f
     assert client.interactions.cancel(stopped.id).status == "cancelled"
     client.interactions.create(model=MODEL, input=PROMPT_MARKER, background=True)
     flightdeck_sensor.teardown()
+    # Reported in the same moment, so their times do not order them.
     post_calls = _events(flavor, "post_call", least=2)
-    assert [p["payload"]["stop_reason"] for p in post_calls] == ["cancelled", "in_progress"]
+    assert {p["payload"]["stop_reason"] for p in post_calls} == {"cancelled", "in_progress"}
     estimate = len(PROMPT_MARKER) // 4
     assert [(p["tokens_input"], p["tokens_output"]) for p in post_calls] == [(estimate, 0)] * 2
     assert [p["latency_ms"] for p in post_calls] == [None, None]
     assert [p["payload"]["service_tier"] for p in post_calls] == ["standard"] * 2
     assert _content(post_calls[0]["id"]) is None
-    (session,) = query_rows(
-        "SELECT tokens_used, state FROM sessions WHERE flavor = :'flavor'", flavor=flavor
-    )
+    # The end is stored after them, and their tokens count for the session.
     _events(flavor, "session_end")
+    assert _landed_now(flavor, "post_call") == 2
+    (session,) = query_rows(
+        "SELECT tokens_used FROM sessions WHERE flavor = :'flavor'", flavor=flavor
+    )
     assert session["tokens_used"] == 2 * estimate

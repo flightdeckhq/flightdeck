@@ -14692,12 +14692,14 @@ the file at run time: the worker's own list is `ToolInputSignals` and
 The tests differ in what they can see. The Claude Code plugin's runs every
 signal hook. The OpenCode plugin makes every signal in one function,
 `signalOf`, from one table, `SIGNALS` (`plugin/opencode/payloads.mjs`): a
-key the table lacks is not sent, and neither is a signal it lacks. Its test
-compares the table with the file and fails on code that makes a signal
-elsewhere, so it sees every signal and every key. Whether the value under a
-listed key is metadata it can tell only from a run: it plays every
-recording of OpenCode 2 with a mark in each text and each tool input, and a
-text sent under a listed key in a case no recording has passes unseen. The
+metadata key the table lacks is not sent, and neither is a signal it lacks.
+Its test compares the table with the file and fails on code that makes a
+signal elsewhere, so it sees every signal and every key. Whether the value
+under a listed key is metadata it can tell only from a run: it plays every
+recording of OpenCode 2 with a mark in place of each text a person, a model
+or a tool wrote, a session's title and a tool's input and output among them,
+and a text sent under a listed key in a case no recording has passes unseen.
+Names, ids, folders and the settings of MCP servers stay as recorded. The
 sensor's reads the signal's name out of every call in the package
 that posts one, and fails on a name it cannot read; the keys it takes from
 a run, so a key the sensor sends only in a case that run does not have

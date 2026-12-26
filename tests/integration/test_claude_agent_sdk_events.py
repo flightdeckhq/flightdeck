@@ -22,6 +22,7 @@ import urllib.request
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -806,3 +807,65 @@ def test_how_each_turn_ended_is_stored(
     assert _estimated_cost(unique_flavor) == pytest.approx(
         (200 * MAIN_INPUT + 6 * MAIN_OUTPUT) / 1_000_000
     )
+
+
+def _policy_request(method: str, flavor: str, body: dict[str, Any] | None = None) -> None:
+    request = urllib.request.Request(
+        f"{API_URL}/v1/mcp-policies/{flavor}",
+        data=json.dumps(body).encode() if body else None,
+        headers=auth_headers(),
+        method=method,
+    )
+    urllib.request.urlopen(request, timeout=5).close()
+
+
+@pytest.mark.usefixtures("sensor_reset")
+def test_a_policy_block_names_a_servers_reference_and_not_its_value(
+    fake_cli: dict[str, Any],
+    unique_flavor: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The definition is in the project's ``.mcp.json``, which the CLI
+    expands from its environment; the policy entry has the same reference."""
+    planted = f"planted-{uuid.uuid4().hex}"
+    monkeypatch.setenv("FLIGHTDECK_TEST_MCP_KEY", planted)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    address = "https://mcp.example.com/${FLIGHTDECK_TEST_MCP_KEY}/mcp"
+    servers = {"docs": {"type": "http", "url": f"{address}?key=1"}}
+    (tmp_path / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
+    answers: list[dict[str, Any]] = []
+
+    async def call_a_tool(options: Any) -> None:
+        callback = options.hooks["PreToolUse"][-1].hooks[0]
+        call = {"tool_name": "mcp__docs__search", "cwd": str(tmp_path)}
+        answers.append(await callback(call, "toolu_docs", None))
+
+    fake_cli["step"] = call_a_tool
+    entry = {
+        "server_url": address,
+        "server_name": "docs",
+        "entry_kind": "deny",
+        "enforcement": "block",
+    }
+    _policy_request("POST", unique_flavor, {"entries": [entry]})
+    try:
+        _run(capture_prompts=True)
+    finally:
+        _policy_request("DELETE", unique_flavor)
+
+    sdk_session = fake_cli["session"]
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    events = _sdk_events(unique_flavor, sdk_session)
+    (block,) = [e for e in events if e["event_type"] == "policy_mcp_block"]
+    assert block["payload"]["server_url"] == address
+    assert block["payload"]["decision_path"] == "flavor_entry"
+    assert answers[0]["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert planted not in repr(events) + repr(answers)

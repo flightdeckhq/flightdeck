@@ -80,6 +80,7 @@ from flightdeck_sensor.providers.google_interactions import (
     SentInteraction,
     _argument,
     _status,
+    _without_content,
 )
 
 if TYPE_CHECKING:
@@ -95,9 +96,9 @@ _CANCEL = "cancel"
 _METHODS = (_CREATE, _GET, _CANCEL)
 
 # The background runs a session keeps waiting for their result. A run is
-# kept until its result is read, with its request when content is captured,
-# and an application may never read one, so the number is bounded: at far
-# more than one application has running at once.
+# kept until its result is read, with its request and its last answer when
+# content is captured, and an application may never read one, so the number
+# is bounded: at far more than one application has running at once.
 MAX_PENDING_RUNS = 256
 
 # What the report of a pending run reads of its arguments. The rest is not
@@ -312,10 +313,12 @@ class _Pending:
         self._saw(interaction, provider._interaction)
 
     def _saw(self, interaction: Any, sent: SentInteraction) -> None:
-        # One assignment: two threads may poll the same run.
-        self._last = (interaction, sent)
         if _status(interaction) == _QUEUED:
             self._waits_its_turn = True
+        if not self._session.config.capture_prompts:
+            interaction = _without_content(interaction)
+        # One assignment: two threads may poll the same run.
+        self._last = (interaction, sent)
 
     def _latency_ms(self, interaction: Any) -> int | None:
         """How long the run took, or ``None`` when Google's times do not

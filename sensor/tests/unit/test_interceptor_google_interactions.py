@@ -47,7 +47,7 @@ from flightdeck_sensor.interceptor import google_interactions as interceptor
 from flightdeck_sensor.transport.client import ControlPlaneClient
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
 MODEL = "gemini-3.1-flash-lite"
 CHEAPER = "gemini-3.5-flash-lite"
@@ -175,7 +175,9 @@ class Gemini:
         events: list[dict[str, Any]] = [
             {"event_type": "interaction.created", "interaction": started}
         ]
-        for index, step in enumerate(answer["steps"]):
+        # The input is repeated in a whole answer only.
+        steps = [step for step in answer["steps"] if step["type"] != "user_input"]
+        for index, step in enumerate(steps):
             if step["type"] == "function_call":
                 start = {**step, "arguments": {}}
                 deltas = [
@@ -440,9 +442,11 @@ def test_a_stream_answered_whole_is_a_plain_call(
 RUN = "int_1"
 CREATED = "2026-12-25T10:00:00Z"
 LATER_TIER = {"service_tier": "standard"}
+# The Gemini API repeats the input in every answer about a run.
+ASKED = {"type": "user_input", "content": [{"type": "text", "text": PROMPT}]}
 
 
-def _run_state(status: str, **fields: Any) -> dict[str, Any]:
+def _run_state(status: str, steps: Sequence[dict[str, Any]] = (), **fields: Any) -> dict[str, Any]:
     """An answer about the background run, as the Gemini API gives it."""
     return {
         "id": RUN,
@@ -451,7 +455,7 @@ def _run_state(status: str, **fields: Any) -> dict[str, Any]:
         "model": MODEL,
         "created": CREATED,
         "updated": CREATED,
-        "steps": [],
+        "steps": [ASKED, *steps],
         **fields,
     }
 
@@ -588,6 +592,7 @@ def test_capture_off_keeps_nothing_of_a_background_run(sensor: Sensor, gemini: G
     gemini.later = [_run_state("in_progress"), _finished()]
     client.interactions.get(RUN)
     assert run._last[1].body is None and run._last[1].request is None
+    assert PROMPT not in repr(vars(run))
     client.interactions.get(RUN)
     assert sensor.types() == ["pre_call", "post_call"]
     assert sensor.events[1]["has_content"] is False
@@ -627,7 +632,13 @@ def test_a_cancel_with_usage_reports_the_run(
 
 # What the Gemini API answers to a cancel: no usage, and no times. A later
 # ``get`` has no usage either, or one of zeros.
-CANCELLED = {"id": RUN, "object": "interaction", "status": "cancelled", "model": MODEL}
+CANCELLED = {
+    "id": RUN,
+    "object": "interaction",
+    "status": "cancelled",
+    "model": MODEL,
+    "steps": [ASKED],
+}
 NOTHING_COUNTED = dict.fromkeys(USAGE, 0)
 
 
@@ -715,7 +726,7 @@ def test_a_run_read_as_a_stream_is_reported_when_it_completes(
     post_call = sensor.of("post_call")[0]
     assert sensor.types() == ["pre_call", "post_call"]
     assert {name: post_call.get(name) for name in COUNTS} == COUNTS
-    assert post_call["content"]["response"]["steps"] == done["steps"]
+    assert [ASKED, *post_call["content"]["response"]["steps"]] == done["steps"]
 
 
 @each_client
@@ -791,16 +802,15 @@ def test_a_view_of_a_finished_run_reports_it(
     assert {n: sensor.events[1].get(n) for n in COUNTS} == COUNTS
 
 
-@each_client
-@pytest.mark.parametrize("view", ["with_raw_response", "with_streaming_response"])
-def test_a_run_created_through_a_view_waits_for_its_result(
-    sensor: Sensor, gemini: Gemini, is_async: bool, view: str
+def _create_background(
+    client: genai.Client, gemini: Gemini, is_async: bool, view: str | None
 ) -> None:
-    sensor.start()
-    client = _client(gemini)
+    """Start a background run through ``view``, or without one."""
     gemini.fields = {"status": "in_progress", "steps": [], "usage": None}
     body = _plain_form(background=True)
-    if is_async:
+    if view is None:
+        _create(client, is_async, **body)
+    elif is_async:
 
         async def _run() -> None:
             made = getattr(client.aio.interactions, view).create(**body)
@@ -816,12 +826,42 @@ def test_a_run_created_through_a_view_waits_for_its_result(
             response.parse()
     else:
         client.interactions.with_raw_response.create(**body)
+
+
+@each_client
+@pytest.mark.parametrize("view", ["with_raw_response", "with_streaming_response"])
+def test_a_run_created_through_a_view_waits_for_its_result(
+    sensor: Sensor, gemini: Gemini, is_async: bool, view: str
+) -> None:
+    sensor.start()
+    client = _client(gemini)
+    _create_background(client, gemini, is_async, view)
     assert sensor.types() == ["pre_call"]
     gemini.later = [_finished()]
     _read(client, is_async, "get", RUN)
     assert sensor.types() == ["pre_call", "post_call"]
     assert {name: sensor.events[1].get(name) for name in COUNTS} == COUNTS
     assert sensor.events[1]["content"]["input"] == PROMPT
+
+
+@each_client
+@pytest.mark.parametrize("view", [None, "with_raw_response", "with_streaming_response"])
+def test_a_run_that_cannot_be_kept_pending_is_reported_at_once(
+    sensor: Sensor,
+    gemini: Gemini,
+    monkeypatch: pytest.MonkeyPatch,
+    is_async: bool,
+    view: str | None,
+) -> None:
+    session = sensor.start()
+    client = _client(gemini)
+    monkeypatch.setattr(interceptor, "_Pending", MagicMock(side_effect=ValueError))
+    _create_background(client, gemini, is_async, view)
+    assert session.pending_interactions == {}
+    assert sensor.types() == ["pre_call", "post_call"]
+    pre_call, post_call = sensor.events
+    assert post_call["stop_reason"] == "in_progress"
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (pre_call["tokens_input"], 0)
 
 
 @each_client
@@ -849,10 +889,13 @@ class _Content(dict):  # type: ignore[type-arg]
 @each_client
 @pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
 @pytest.mark.parametrize("view", [False, True], ids=["plain", "view"])
+@pytest.mark.parametrize("then", ["nothing", "get", "cancel", "cancel, get"])
 def test_a_pending_run_does_not_keep_the_caller_s_input(
-    sensor: Sensor, gemini: Gemini, is_async: bool, capture: bool, view: bool
+    sensor: Sensor, gemini: Gemini, is_async: bool, capture: bool, view: bool, then: str
 ) -> None:
-    """It can carry images, and a result may never be read."""
+    """It can carry images, and a result may never be read. The API repeats
+    it in its answers about the run, which are kept with content capture on
+    only, to be stored."""
     session = sensor.start(capture=capture)
     client = _client(gemini)
     gemini.fields = {"status": "in_progress", "steps": [], "usage": None}
@@ -876,14 +919,72 @@ def test_a_pending_run_does_not_keep_the_caller_s_input(
         return weakref.ref(given)
 
     given = _start()
+    reads = {"get": _run_state("in_progress"), "cancel": CANCELLED}
+    # A ``get`` that lags behind the cancel leaves the run pending.
+    last = next((reads[name] for name in ("cancel", "get") if name in then), None)
+    for name in then.split(", ") if last else ():
+        gemini.later = [reads[name]]
+        _read(client, is_async, name, RUN)
     gc.collect()
-    assert list(session.pending_interactions) == [RUN]
+    (run,) = session.pending_interactions.values()
+    assert run.run_id == RUN
     assert given() is None
+    assert (PROMPT in repr(vars(run))) is (capture and last is not None)
     base.settle_open_guards(session)
     post_call = sensor.of("post_call")[0]
     assert post_call["tokens_input"] == sensor.events[0]["tokens_input"] > 0
+    assert (post_call["model"], post_call["service_tier"]) == (MODEL, "flex")
+    assert post_call["stop_reason"] == (last["status"] if last else "in_progress")
     if capture:
         assert post_call["content"]["input"] == {"type": "text", "text": PROMPT}
+        if last is not None:
+            assert post_call["content"]["response"] == last
+    else:
+        assert PROMPT not in json.dumps(sensor.events)
+
+
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
+def test_a_cancelled_run_reports_its_calls_and_its_error_at_the_session_s_end(
+    sensor: Sensor, gemini: Gemini, capture: bool
+) -> None:
+    """From what is kept of its answer, which with content capture off has
+    no argument and no message."""
+    session = sensor.start(capture=capture)
+    client = _client(gemini)
+    scope = session.new_subagent_scope(
+        child_session_id="child", child_agent_id="a", child_agent_name="n", agent_role="r"
+    )
+    token = session.enter_subagent_scope(scope)
+    try:
+        _start_run(client, gemini)
+    finally:
+        session.exit_subagent_scope(token)
+    steps = [
+        {"type": "function_call", "id": "c1", "name": "get_weather", "arguments": {"a": TOOL_ARG}},
+        {
+            "type": "mcp_server_tool_call",
+            "id": "c2",
+            "name": "search",
+            "server_name": "docs",
+            "arguments": {"a": TOOL_ARG},
+        },
+        {"type": "google_search_call", "id": "c3", "arguments": {"queries": [TOOL_ARG]}},
+        {"type": "model_output", "content": [{"type": "text", "text": ANSWER}]},
+    ]
+    problem = {"code": "RESOURCE_EXHAUSTED", "message": PROMPT}
+    gemini.later = [_run_state("failed", steps, errors=[problem])]
+    client.interactions.cancel(RUN)
+    assert sensor.types() == ["pre_call"]
+    (run,) = session.pending_interactions.values()
+    held = repr(vars(run))
+    assert [secret in held for secret in (PROMPT, ANSWER, TOOL_ARG)] == [capture] * 3
+    base.settle_open_guards(session)
+    assert sensor.types() == ["pre_call", "post_call", "llm_error", *["tool_call"] * 3]
+    assert sensor.events[1]["stop_reason"] == "failed"
+    assert sensor.events[2]["error"]["error_type"] == "rate_limit"
+    calls = [(call["tool_name"], call.get("server_name")) for call in sensor.of("tool_call")]
+    assert calls == [("get_weather", None), ("search", "docs"), ("google_search_call", None)]
+    assert all(session.tool_call_reported(scope, call_id) for call_id in ("c1", "c2", "c3"))
 
 
 @each_client

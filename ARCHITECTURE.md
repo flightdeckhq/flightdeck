@@ -11952,9 +11952,10 @@ tints. The run drawer's state badge (the state's hue as a 15% tint and a
 30% border) takes `--success-badge-text` for active,
 `--warning-badge-text` for idle, `--event-degrade-badge-text` for stale,
 `--danger-badge-text` for lost and `--event-lifecycle-badge-text` for
-closed, whose own hue is too close to the drawer's surface to read. Each is the nearest
-shade of its hue that reads at 4.6:1 over the label's tint on every row
-the badge sits in: `--surface`, `--bg-elevated`, `--bg`, a hovered row
+closed, whose own hue is too close to the drawer's surface to read. Each
+badge text token is the nearest shade of its hue that reads at 4.6:1
+over the label's tint on every row an event badge sits in: `--surface`,
+`--bg-elevated`, `--bg`, a hovered row
 (`--surface-hover`), a focused row (`--accent-glow` over the surface),
 the Neighbors list's anchor (8% `--accent` over `--bg`), the Live feed's
 linked row (12%) and the Events page's active facet (15% `--primary`

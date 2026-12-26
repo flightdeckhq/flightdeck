@@ -2039,10 +2039,11 @@ Analytics page on SQLite, 3.3-3.9 s against 2.3-3.4 s).
 **Date:** 2026-12-25
 **Decision:** the run rows of `/v1/fleet` and `/v1/sessions` carry
 `attachments` (the newest 100), and the swimlane draws from them, the
-window's events and the live stream. `GET /v1/agents/summaries` answers
-for up to 100 named agents. The Fleet loads its window's events, and
-nothing else, once more when the live stream first opens, for the events
-stored between the load and the open.
+window's events and the live stream. They carry `end_reason`, that of the
+run's newest `session_end`, the same way: one statement per listing.
+`GET /v1/agents/summaries` answers for up to 100 named agents. The Fleet
+loads its window's events, and nothing else, once more when the live
+stream first opens, for the events stored between the load and the open.
 **Why:** the Fleet sent about 320 requests per load and the Agents page
 61. The Fleet's went to runs with nothing in view, and the runs in view
 got no attachment times, so a re-attached start was not marked.

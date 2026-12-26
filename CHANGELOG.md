@@ -126,6 +126,10 @@ All notable changes to Flightdeck are documented here.
   re-attached, oldest first: always an array, the newest 100.
   `attachment_count` still counts all of them, and
   `GET /v1/sessions/{id}` still returns all of them.
+- The same run rows carry `end_reason`, the reason the run's newest end
+  gives: Claude Code's own (`clear`, `logout`, …), or `interrupted` for a
+  sub-agent that was cut off. It is absent when the run has no end or that
+  end names no reason.
 - The agent drawer's **Open in swimlane** reads `Open in swimlane ·
   3 runs`, in the accent of the Fleet row's runs chip, when the agent
   has two or more runs at once in the window the swimlane opens on, so

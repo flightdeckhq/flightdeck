@@ -10068,8 +10068,8 @@ no 500 leaves the operator without a reason.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
-| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), and `attachments` (their times, oldest first, the newest 100, always an array) |
+| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100, and `end_reason`, the reason its newest `session_end` names, absent without one), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
+| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), `attachments` (their times, oldest first, the newest 100, always an array), and `end_reason` (the `end_reason` of the run's newest `session_end` event, absent when the run has no end or that end names none) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/sessions/:id/turns` | A run arranged into turns, newest first: each with its prompt, model calls, tools, sub-agents, errors, policy events and signals, their latency, tokens and cost, and no captured text; params `limit` (1 to 50, default 20), `before`, `turn` (see Turns of a run) |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
@@ -11270,8 +11270,20 @@ and `GET /v1/sessions` fills the same field of its rows, the parents
 `store.MaxListedAttachments` (100) of them: a scheduled job re-attaches
 one session id for months, and both listings are read on every page
 load. `attachment_count` counts all of them, and
-`GET /v1/sessions/:id` returns all of them. `close_reasons`,
-`capture_enabled` and the parent's agent id are
+`GET /v1/sessions/:id` returns all of them.
+
+Both listings' rows also carry `end_reason`, why the run ended as its
+client put it: the `end_reason` of the run's newest `session_end` event
+(newest by `occurred_at`, then `id`, the order `GET /v1/events` lists
+them in). It is absent when the run has no end or that end names no
+reason. After an end, a resume and a later end it is the later end's; a
+resumed run that is still open keeps the earlier end's, so a client reads
+it together with `state`. As with `attachments`, one further query answers
+for all the rows of a page, the parents `include_parents` adds included
+(`store.endReasonsBySession`, on `events_session_idx`), so a page never
+asks once per row.
+
+`close_reasons`, `capture_enabled` and the parent's agent id are
 computed in the outer query, for the kept rows only: the inner query
 ranks every run of the page's agents and carries only the columns
 the rank and the row need. The other heavy correlated-subquery columns of
@@ -12409,9 +12421,9 @@ and on the parent's card when the parent is such a run. Its end row reads
 `close_reason` other than `normal_exit` is there to show instead. No other
 `end_reason` changes these: they are ways a user leaves Claude Code, and any
 of them is listed as "End reason" in the end event's details. Only the latest
-end counts, since a subagent can be interrupted, resumed and then finish. The
-sessions listing the tab reads does not carry the reason, so each closed
-Claude Code row asks `GET /v1/events` for its run's newest `session_end`;
+end counts, since a subagent can be interrupted, resumed and then finish. In
+the tab each closed Claude Code row asks `GET /v1/events` for its run's
+newest `session_end`, the event the listing's `end_reason` is read from;
 until the answer arrives, or when it fails, the row reads `closed`.
 
 Operator-facing prose calls a session a **run**; the drawer is the
@@ -13643,7 +13655,9 @@ Operator-actionable enrichment:
   interrupted it is `interrupted`, the plugin's own word, and there is no
   `close_reason`, as on every child end the plugin sends. The dashboard
   shows such a run as `closed · interrupted` (see Session drawer).
-  Ingestion rejects a non-string. Stored in `payload.end_reason`.
+  Ingestion rejects a non-string. Stored in `payload.end_reason`. The run
+  rows of `GET /v1/sessions` and `GET /v1/fleet` carry the newest end's
+  (see `AgentSummary.recent_sessions`).
 
 ### `pre_call`
 
@@ -14644,16 +14658,29 @@ its `post_call` content).
 
 **A new signal.** `tests/fixtures/session_signals.json` lists every signal
 the product sends: for each, whether its `signal_data` can hold a tool's
-input, and, per source that sends it (`claude_code_plugin`,
-`otlp_claude_code`, `otlp_genai`, `sensor`), the keys that are metadata and
-stay whatever the capture setting. A new signal, a new source of one, or a
-new `signal_data` key is added there first. The worker's gate, the plugin's
-hook table, the two OTLP dialects and the sensor each have a test that
-compares their code with the file, so a signal that carries a tool's input
-fails a test until the worker drops that input from a run whose capture is
-off. No service reads the file at run time: the worker's own list is
-`ToolInputSignals` and `ToolInputSignalMetadata`
-(`workers/internal/writer/inline_content.go`).
+input, and, per source that sends it, the keys that are metadata and stay
+whatever the capture setting. The sources are `claude_code_plugin`,
+`otlp_claude_code`, `otlp_genai`, `sensor` (the methods of the sensor's
+`Session`) and `sensor_claude_agent_sdk` (its Claude Agent SDK
+interceptor). A new signal, a new source of one, or a new `signal_data` key
+is added there first. The worker's gate, the plugin's hook table, the two
+OTLP dialects and the sensor each have a test that compares their code with
+the file, so a signal that carries a tool's input fails a test until the
+worker drops that input from a run whose capture is off. No service reads
+the file at run time: the worker's own list is `ToolInputSignals` and
+`ToolInputSignalMetadata` (`workers/internal/writer/inline_content.go`).
+
+The tests differ in what they can see. The plugin's runs every signal
+hook. The sensor's reads the signal's name out of every call in the package
+that posts one, and fails on a name it cannot read; the keys it takes from
+a run, so a key the sensor sends only in a case that run does not have
+passes unseen. The GenAI dialect's maps every recording under
+`tests/fixtures/otlp` that holds a framework's spans, and no other input,
+so a change that adds a signal or a key to that dialect adds a recording
+that produces it. The Claude Code dialect's checks every signal that the
+dialect's tests map through their shared helper, `mapAll`, so a change that
+adds one there adds a test that maps the new case through it. A signal or a
+key that a dialect sends only in a case these do not hold passes unseen.
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
 settings register a `CwdChanged` hook too, so the plugin also detects a

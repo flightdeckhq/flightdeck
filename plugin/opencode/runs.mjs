@@ -14,10 +14,9 @@ import {
   messageContent,
   messageOf,
   minus,
-  permissionFields,
   plus,
   promptContent,
-  signalFields,
+  signalOf,
   stepContent,
   summaryContent,
   tokensIn,
@@ -206,7 +205,7 @@ function callEnded(run, model, call, { unique, at, turn, settings, servers }) {
   if (server.known || run.unresolved[server.name]) return [report];
   run.unresolved[server.name] = true;
   const data = { server_name: server.name, tool_name: server.tool, source: "unknown" };
-  return [{ type: "session_signal", unique, at, turn, fields: signalFields("mcp_server_unresolved", data) }, report];
+  return [signalOf("mcp_server_unresolved", { unique, at, turn }, data), report];
 }
 
 const modelOf = (run, messageID) => run.steps[messageID]?.model ?? run.model;
@@ -409,14 +408,13 @@ const TAKE = {
   },
   "session.compaction.started": (run, { data, unique, at }) => {
     run.compacting = { at };
-    const fields = signalFields("context_compaction_started", { trigger: data.reason });
-    return [{ type: "session_signal", unique, at, turn: run.turn, fields }];
+    return [signalOf("context_compaction_started", { unique, at, turn: run.turn }, { trigger: data.reason })];
   },
   "session.compaction.ended": (run, event) => {
     const { data, unique, at, settings } = event;
-    const fields = signalFields("context_compacted", { trigger: data.reason });
     const content = settings.capturePrompts ? summaryContent(data.text) : null;
-    return [...compacted(run, event), { type: "session_signal", unique, at, turn: run.turn, fields, content }];
+    const over = signalOf("context_compacted", { unique, at, turn: run.turn }, { trigger: data.reason }, { content });
+    return [...compacted(run, event), over];
   },
   "session.compaction.failed": compacted,
   "session.tool.input.started": (run, { data }) => {
@@ -451,9 +449,8 @@ const TAKE = {
     const about = { tool_name: server?.tool ?? name, mcp_server: server?.name };
     const builtIn = !server && !inside;
     run.asked[data.id] = { tool: toolId, call: call && callId, id: call?.id ?? id, about, builtIn };
-    return [
-      { type: "session_signal", unique, at, turn: tool?.turn ?? run.turn, ...permissionFields("permission_requested", about, builtIn && tool?.input) },
-    ];
+    const cause = { unique, at, turn: tool?.turn ?? run.turn };
+    return [signalOf("permission_requested", cause, about, { input: builtIn && tool?.input })];
   },
   "permission.replied": (run, { data, unique, at, settings, servers }) => {
     const asked = run.asked[data.requestID];
@@ -464,8 +461,8 @@ const TAKE = {
     const reports = [];
     if (data.reply === "reject") {
       const about = { ...asked.about, tool_use_id: asked.id };
-      const fields = permissionFields("permission_denied", about, asked.builtIn && tool?.input);
-      reports.push({ type: "session_signal", unique, at, turn: tool?.turn ?? run.turn, ...fields });
+      const cause = { unique, at, turn: tool?.turn ?? run.turn };
+      reports.push(signalOf("permission_denied", cause, about, { input: asked.builtIn && tool?.input }));
     }
     const call = run.calls[asked.call];
     if (call) {
@@ -479,15 +476,14 @@ const TAKE = {
   "session.model.selected": (run, { data: { model, previous }, unique, at }) => {
     run.model = model;
     if (model.id === previous?.id && model.providerID === previous?.providerID) return [];
-    const fields = signalFields("model_switched", { from_model: previous?.id, to_model: model.id }, model.id);
-    return [{ type: "session_signal", unique, at, turn: run.turn, fields }];
+    const switched = { from_model: previous?.id, to_model: model.id };
+    return [signalOf("model_switched", { unique, at, turn: run.turn }, switched, { model: model.id })];
   },
   "session.moved": (run, { data, unique, at }) => {
     const from = run.folder;
     run.folder = data.location.directory;
     run.git = null;
-    const fields = signalFields("cwd_changed", { old_cwd: from, new_cwd: run.folder });
-    return [{ type: "session_signal", unique, at, turn: run.turn, fields }];
+    return [signalOf("cwd_changed", { unique, at, turn: run.turn }, { old_cwd: from, new_cwd: run.folder })];
   },
   "session.deleted": (run, { unique, at }) => [endOf("deleted", unique, at)],
   "session.archived": (run, { unique, at }) => [endOf("archived", unique, at)],

@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -25,6 +26,9 @@ from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import SensorConfig
 from flightdeck_sensor.interceptor import claude_agent_sdk as sdk_mod
 from flightdeck_sensor.transport.client import ControlPlaneClient
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 SDK_SESSION = "7d6a4c1e-2b3f-4a5b-9c8d-0e1f2a3b4c5d"
 
@@ -1477,6 +1481,96 @@ def test_a_failed_runs_error_never_holds_the_models_words(
     assert end["state"] == "error"
     assert end["error"] == {k: v for k, v in error.items() if capture or k != "message"}
     assert "SECRET" not in repr(queue.events)
+
+
+def _texts(value: Any, path: str = "") -> Iterator[tuple[str, str]]:
+    """Every string in an event, with where it is."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _texts(item, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texts(item, path)
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_text_of_the_sdk_is_outside_content_in_three_fields_and_only_under_capture(
+    play: Any, caplog: pytest.LogCaptureFixture, capture: bool
+) -> None:
+    """Every field of the stream and of the callbacks that can hold free
+    text has a mark of its own here, and each place it may reach is named."""
+    caplog.set_level(logging.DEBUG, logger="flightdeck_sensor")
+    sdk, run = play
+    denied = _denied_message(sdk, "t3")
+    denied.data.update(message="TEXT denial", decision_reason="TEXT denial reason")
+    delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "TEXT delta"}}
+    boundary = {"compact_metadata": {"trigger": "auto", "summary": "TEXT summary"}}
+    reply = _assistant(sdk, "m1", "TEXT reply")
+    reply.content.append(sdk.ThinkingBlock(thinking="TEXT thinking", signature="s"))
+    note = _assistant(sdk, "note", "TEXT note", model="<synthetic>")
+    note.error = "server_error"
+    queue = run(
+        _calls_hook("UserPromptSubmit", "", prompt="TEXT prompt"),
+        sdk.SystemMessage(subtype="compact_boundary", data={**boundary, "content": "TEXT more"}),
+        sdk.StreamEvent(uuid="u", session_id=SDK_SESSION, event=delta),
+        reply,
+        # A failure the callback explains, one it does not, and a refusal.
+        _ask(sdk, "t1", command="TEXT input 1"),
+        _calls_hook("PreToolUse", "t1", tool_input={"command": "TEXT hook input"}),
+        _calls_hook("PostToolUseFailure", "t1", error="TEXT callback", tool_input={"a": "TEXT b"}),
+        _answer(sdk, "t1", "TEXT output 1", is_error=True),
+        _ask(sdk, "t2", command="TEXT input 2"),
+        _answer(sdk, "t2", "TEXT output 2", is_error=True),
+        _ask(sdk, "t3", command="TEXT input 3"),
+        denied,
+        _answer(sdk, "t3", "TEXT output 3", is_error=True),
+        sdk.SystemMessage(subtype="task_notification", data={"summary": "TEXT task"}),
+        note,
+        _turn_result(
+            sdk,
+            is_error=True,
+            api_error_status=529,
+            terminal_reason="api_error",
+            result="TEXT result",
+            errors=["TEXT errors"],
+            structured_output={"answer": "TEXT structured"},
+            denials=[{"tool_name": "Bash", "tool_use_id": "t3", "tool_input": {"a": "TEXT c"}}],
+        ),
+        capture_prompts=capture,
+    )
+    inline, stored = set(), set()
+    for event in queue.events:
+        for path, text in _texts(event):
+            if "TEXT" in text and path.startswith("content."):
+                stored.add(text)
+            elif "TEXT" in text:
+                inline.add((event["event_type"], path, text))
+    if capture:
+        assert inline == {
+            ("tool_call", "error.message", "TEXT callback"),
+            ("tool_call", "error.message", "TEXT output 2"),
+            (
+                "llm_error",
+                "error.error_message",
+                "Claude Code API error: server_error: TEXT result",
+            ),
+            ("session_end", "error.message", "TEXT errors"),
+        }
+        calls = {f"TEXT {kind} {n}" for kind in ("input", "output") for n in (1, 2, 3)}
+        assert stored == {"TEXT reply", "TEXT thinking", *calls}
+        return
+    assert (inline, stored) == (set(), set())
+    errors = [e["error"] for e in queue.events if e.get("error")]
+    assert [e.get("message", e.get("error_message")) for e in errors] == [
+        "<redacted>",
+        "<redacted>",
+        "Claude Code API error: server_error",
+        None,
+    ]
+    assert errors[-1] == {"type": "api_error", "http_status": 529}
+    assert "TEXT" not in caplog.text
 
 
 def test_a_sub_agents_tools_and_a_block_after_the_result_are_each_one_event(play: Any) -> None:

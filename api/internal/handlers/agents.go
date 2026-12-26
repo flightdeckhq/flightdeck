@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +15,28 @@ import (
 const (
 	agentsDefaultLimit = 25
 	agentsMaxLimit     = 100
+
+	// maxSummaryAgents bounds the agents one GET /v1/agents/summaries
+	// answers for. A hundred ids are 3.7 KB of URL, inside the 8 KB
+	// request line proxies commonly allow, and as many agents as one page
+	// of the listing holds.
+	maxSummaryAgents = 100
 )
+
+// multiValue reads a multi-value query parameter, given as key=a,b, as
+// key=a&key=b or both. Empty values are dropped.
+func multiValue(q url.Values, key string) []string {
+	var out []string
+	for _, raw := range q[key] {
+		for _, v := range strings.Split(raw, ",") {
+			v = strings.TrimSpace(v)
+			if v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
 
 // validAgentTypes is the locked agent_type vocabulary for the
 // “agent_type“ filter. Matches the CHECK constraint on the agents
@@ -107,23 +129,7 @@ func AgentsListHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 
-		// Multi-value parse helper. Accepts both ``key=a,b`` and
-		// ``key=a&key=b``; empty values are dropped. Matches the
-		// pattern the existing /v1/sessions handler uses.
-		parseMulti := func(key string) []string {
-			var out []string
-			for _, raw := range q[key] {
-				for _, v := range strings.Split(raw, ",") {
-					v = strings.TrimSpace(v)
-					if v != "" {
-						out = append(out, v)
-					}
-				}
-			}
-			return out
-		}
-
-		agentTypes := parseMulti("agent_type")
+		agentTypes := multiValue(q, "agent_type")
 		for _, v := range agentTypes {
 			if !validAgentTypes[v] {
 				writeError(w, http.StatusBadRequest,
@@ -132,7 +138,7 @@ func AgentsListHandler(s store.Querier) http.HandlerFunc {
 			}
 		}
 
-		clientTypes := parseMulti("client_type")
+		clientTypes := multiValue(q, "client_type")
 		for _, v := range clientTypes {
 			if !validClientTypes[v] {
 				writeError(w, http.StatusBadRequest,
@@ -141,7 +147,7 @@ func AgentsListHandler(s store.Querier) http.HandlerFunc {
 			}
 		}
 
-		states := parseMulti("state")
+		states := multiValue(q, "state")
 		for _, v := range states {
 			if !validAgentStates[v] {
 				writeError(w, http.StatusBadRequest,
@@ -150,10 +156,10 @@ func AgentsListHandler(s store.Querier) http.HandlerFunc {
 			}
 		}
 
-		hostnames := parseMulti("hostname")
-		users := parseMulti("user")
-		oses := parseMulti("os")
-		orchestrations := parseMulti("orchestration")
+		hostnames := multiValue(q, "hostname")
+		users := multiValue(q, "user")
+		oses := multiValue(q, "os")
+		orchestrations := multiValue(q, "orchestration")
 		search := strings.TrimSpace(q.Get("search"))
 
 		var updatedSince *time.Time
@@ -261,6 +267,27 @@ var validAgentSummaryBuckets = map[string]bool{
 	"hour": true, "day": true, "week": true,
 }
 
+// summaryWindow reads the period and bucket parameters of the summary
+// endpoints and fills in their defaults. problem is the message of a 400,
+// or "".
+func summaryWindow(q url.Values) (period, bucket, problem string) {
+	period = q.Get("period")
+	if period == "" {
+		period = "7d"
+	}
+	if !validAgentSummaryPeriods[period] {
+		return "", "", "invalid period: must be one of 1h, 24h, 7d, 30d"
+	}
+	bucket = q.Get("bucket")
+	if bucket == "" {
+		bucket = agentSummaryDefaultBucket[period]
+	}
+	if !validAgentSummaryBuckets[bucket] {
+		return "", "", "invalid bucket: must be one of hour, day, week"
+	}
+	return period, bucket, ""
+}
+
 // AgentSummaryHandler handles GET /v1/agents/{agent_id}/summary.
 //
 // @Summary      Get per-agent activity summary
@@ -294,24 +321,9 @@ func AgentSummaryHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 
-		q := r.URL.Query()
-		period := q.Get("period")
-		if period == "" {
-			period = "7d"
-		}
-		if !validAgentSummaryPeriods[period] {
-			writeError(w, http.StatusBadRequest,
-				"invalid period: must be one of 1h, 24h, 7d, 30d")
-			return
-		}
-
-		bucket := q.Get("bucket")
-		if bucket == "" {
-			bucket = agentSummaryDefaultBucket[period]
-		}
-		if !validAgentSummaryBuckets[bucket] {
-			writeError(w, http.StatusBadRequest,
-				"invalid bucket: must be one of hour, day, week")
+		period, bucket, problem := summaryWindow(r.URL.Query())
+		if problem != "" {
+			writeError(w, http.StatusBadRequest, problem)
 			return
 		}
 
@@ -336,6 +348,62 @@ func AgentSummaryHandler(s store.Querier) http.HandlerFunc {
 		})
 		if err != nil {
 			slog.Error("agent summary query error", "id", path, "err", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}
+}
+
+// AgentSummariesHandler handles GET /v1/agents/summaries.
+//
+// @Summary      Get the activity summaries of several agents
+// @Description  Returns the summary of `GET /v1/agents/{agent_id}/summary` for 1 to 100 agents at once, in the order asked for, so a page of agents asks once. `agent_id` accepts comma-separated values and repeated query params; an id given twice counts once. An agent with no activity in the window has zero totals and an empty series; an id that names no agent is left out. `period` and `bucket` are as on the single route.
+// @Tags         agents
+// @Produce      json
+// @Param        agent_id  query     string  true   "Agent UUIDs (repeatable/comma), 1 to 100"
+// @Param        period    query     string  false  "Time window: 1h, 24h, 7d (default), 30d"
+// @Param        bucket    query     string  false  "Series bucket granularity: hour, day, week. Defaults derived from period."
+// @Success      200  {object}  store.AgentSummariesResponse
+// @Failure      400  {object}  ErrorResponse  "No agent_id, a malformed one or more than 100, or an invalid period or bucket"
+// @Failure      401  {object}  ErrorResponse  "Missing or invalid bearer token"
+// @Failure      500  {object}  ErrorResponse  "Database error"
+// @Router       /v1/agents/summaries [get]
+func AgentSummariesHandler(s store.Querier) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var ids []string
+		seen := map[string]bool{}
+		for _, id := range multiValue(q, "agent_id") {
+			if !uuidRE.MatchString(id) {
+				writeError(w, http.StatusBadRequest, "agent_id must be a UUID")
+				return
+			}
+			if key := strings.ToLower(id); !seen[key] {
+				seen[key] = true
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			writeError(w, http.StatusBadRequest, "agent_id is required")
+			return
+		}
+		if len(ids) > maxSummaryAgents {
+			writeError(w, http.StatusBadRequest,
+				"too many agent_id values: at most "+strconv.Itoa(maxSummaryAgents))
+			return
+		}
+		period, bucket, problem := summaryWindow(q)
+		if problem != "" {
+			writeError(w, http.StatusBadRequest, problem)
+			return
+		}
+
+		resp, err := s.AgentSummaries(r.Context(), ids, period, bucket)
+		if err != nil {
+			slog.Error("agent summaries query error", "agents", len(ids), "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}

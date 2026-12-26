@@ -4,7 +4,8 @@ One directory per agent, version and scenario:
 `<agent>-<version>/<scenario>/`, where `<agent>` is the name
 `flightdeck connect` uses. An agent whose own OpenTelemetry export is
 mapped is in `tests/fixtures/otlp/` instead, with its hooks' payloads
-beside the requests of the same run.
+beside the requests of the same run. GitHub Copilot is in both: here the
+log it writes, there its export.
 
 ## The manifest
 
@@ -111,3 +112,156 @@ kept. The recordings `mcp-asked`, `mcp-asked-rejected`, `mcp-cut-short`,
 
 Not recorded: a login with a plan, OpenCode Desktop, `session.generate`, a
 session that is forked.
+
+## GitHub Copilot CLI
+
+`copilot-<version>/` is recorded by `tests/agents/record_copilot.py`; the
+command is in `tests/fixtures/otlp/README.md`. A scenario holds
+
+- `session-state/<session>/events.jsonl`, Copilot's log of the session, and
+  the archives it was rotated into (`events.1.jsonl`, `events.2.jsonl`), one
+  JSON record on a line;
+- `hooks/`, what each hook read. The payload does not name its event; the
+  file and the manifest do.
+
+Both are [reduced](#what-a-committed-copilot-log-holds). Beside the usual
+keys a manifest has `provider`, `offline`, `config` (the hook file), `runs`,
+`tokens` (per session, the sum of the usage records and what Copilot's last
+`session.shutdown` says), `detached` (what the probe hook found) and, per
+hook, `watched`: how many records each log had on the disk when the hook
+started.
+
+The scenarios marked P run against a provider (`gpt-5.4-mini`,
+`claude-haiku-4-5`), the others against `tests/agents/stub_model.py`. Those
+marked with 116 are recorded with 1.0.116 too, the oldest version with the
+hooks and the usage records.
+
+| Scenario | | What it exercises |
+|---|---|---|
+| `shell-tool` | 116 | two model calls with a shell command between them |
+| `shell-tool-openai`, `shell-tool-anthropic` | P | the same with a provider; the second call reads the cache |
+| `log-late` | 116 | the connector's five hooks only, and how much of the log is there at each |
+| `saved-provider` | | the model from `providers.json` |
+| `file-tools`, `apply-patch` | | the arguments of `create`, `edit`, `view`, `grep`, `glob` and of the patch tool, with `planted-file-body` in them |
+| `subagents-nested` | 116 | a sub-agent that starts another |
+| `subagent-in-background` | | a sub-agent that works on after the answer |
+| `mcp-sources` | 116 | servers of the user, the workspace, a plugin and the command line, two names in two places |
+| `mcp-refused`, `mcp-asked` | 116 the first | a `preToolUse` hook that denies, and one that asks where nobody can answer |
+| `terminal-mcp-asked` | | the question on the screen (`runs.question`), answered with yes and with Escape |
+| `mcp-hook-fails` | | a `preMcpToolCall` hook that exits 3 |
+| `prompt-blocked` | 116 | a `userPromptSubmitted` hook that answers `block` |
+| `every-tool-refused` | P | what a model does when its tools are refused with the words of a stop |
+| `stop-at-permission`, `stop-in-subagent` | 116 the first | a `permissionRequest` hook that answers `interrupt` |
+| `hook-missing-binary` | 116 | a hook whose program is gone, with `\|\| exit 0` and without |
+| `hook-detached`, `hook-detached-sandboxed` | 116 | what a hook reaches and whether its process lives on, without and with Copilot's command sandbox |
+| `resume`, `terminal-clear`, `terminal-fork`, `terminal-rewind`, `terminal-compact` | 116 the first | the commands that change a session |
+| `terminal-interrupted` | | Escape in the middle of an answer |
+| `auth-error`, `unknown-model`, `retry` | 116 the first | HTTP 401, 404, and 500 once |
+| `terminal-rotation` | | a log rotated twice |
+
+What a reader of the log has to know, each shown by the scenario named:
+
+- **The log is late.** Copilot writes about 0.1 s after the last record, so
+  a run without pauses reaches the disk in one piece at its end. At
+  `sessionStart`, `userPromptSubmitted` and the first `preToolUse` there is
+  no file (`log-late`). A `preToolUse` hook that waits finds its call, with
+  the server's name, after less than 0.1 s (`mcp-sources`, `waited_secs`).
+- **A usage record's identity** is `usage.accounting` (`sourceSessionId`,
+  `sequence`). A fork copies the records with it; a sub-agent counts under
+  an id of its own that is neither the log's session nor its `agentId`.
+- **A compaction's call has no usage record**, and `session.shutdown` leaves
+  it out too. Its tokens are in `session.compaction_complete`, for one or
+  more requests together and without reasoning tokens (`terminal-compact`).
+- **A rewind takes records out**, usage included; `session.shutdown` still
+  counts them (`terminal-rewind`). Everywhere else the usage records of a
+  log add up to its `session.shutdown`.
+- **A rotated log begins with copies** marked `checkpoint`. They hold no
+  usage record. Some have an id of their own and less in them than the
+  original, and one is a `session.shutdown` in the middle of a session
+  (`terminal-rotation`).
+- **`sessionEnd` can run before the work is over** and then once more:
+  `copilot -p` runs it after the answer and again when its sub-agents are
+  done (`subagent-in-background`).
+- **`hook.start` records repeat** the prompt and the arguments of every tool.
+- On a provider of one's own no usage record says so: there is no `isByok`
+  and no `providerType`, only `apiEndpoint`.
+- A server given with `--additional-mcp-config` has `mcpConfigSource: user`,
+  as one of the user's file has (`mcp-sources`).
+
+### What a committed Copilot log holds
+
+Structure and usage, not the text of a session. `tests/agents/copilot_contract.py`
+is the list, and the recorder writes nothing else.
+`tests/integration/test_copilot_recordings.py` fails when a committed log or
+hook payload holds a record type or a field that is not on it, or a text that
+is neither a placeholder nor listed; the message names the file, the line and
+the field, never the text. In a field for an id, a name, a time or a path, one
+word of up to 119 characters without a space counts as such a value and is
+accepted as it is, so read those fields yourself before you commit a new
+recording.
+
+| Record | Fields of `data` |
+|---|---|
+| Every record, outside `data` | `id`, `timestamp`, `parentId`, `type`, `agentId`, `occurredAt`, `checkpoint` |
+| `session.start`, `session.resume` | `sessionId`, `version`, `copilotVersion`, `startTime`, `resumeTime`, `eventCount`, `selectedModel`, `reasoningEffort`, `context` (`cwd`, `gitRoot`, `branch`) |
+| `session.model_change` | `previousModel`, `newModel`, `reasoningEffort`, `source` |
+| `user.message` | `content`, `messageId`, `interactionId`, `turnId`, `source`, `agentAuthored` |
+| `assistant.message` | `messageId`, `interactionId`, `turnId`, `model`, `apiCallId`, `requestId`, `phase`, `chunkIndex`, `chunkCount`, `outputTokens`, `content`, `reasoningText`, `reasoningBlocks` (`provider`, `blocks`), `toolRequests` (`toolCallId`, `name`, `type`, `arguments`, `mcpServerName`, `mcpToolName`); `reasoningOpaque`, `encryptedContent` and a block's `signature` and `encrypted_content` are emptied: they can hold an account's id |
+| `session.usage_record` | `apiCallIdFromUsageId`, `usage`: `accounting`, `apiCallId`, `providerCallId`, `model`, `responseModel`, the five token counts, `duration`, `timeToFirstTokenMs`, `reasoningEffort`, `finishReason`, `initiator`, `apiEndpoint`, `isByok`, `byokKind`, `modelProvider`, `providerType`, `aiCreditsStatus`, `copilotUsage` (`totalNanoAiu`) |
+| `tool.execution_start` | `toolCallId`, `toolName`, `arguments`, `mcpServerName`, `mcpToolName`, `mcpConfigServerName`, `mcpConfigSource`, `mcpTransport`, `model`, `turnId` |
+| `tool.execution_complete` | `toolCallId`, `success`, `result` (`content`, `detailedContent`), `error` (`code`, `message`), `shellExecution` (`exitCode`), `interactionId`, `model`, `turnId` |
+| `subagent.started`, `.completed`, `.failed` | `toolCallId`, `agentName`, `agentDisplayName`, `interactionId`, `model`; at the start `parentId`, `agentType`, `agentDescription`, `executionMode`; at the end `durationMs`, `totalTokens`, `totalToolCalls`, `cancelled`, `error` |
+| `session.compaction_start`, `_complete` | `compactionAttemptId`, `trigger`, `model`, `currentTokens`, `success`, `outcome`, `failureReason`, `error`, `customInstructions`, `summaryContent`, `preCompactionTokens`, `postCompactionTokens`, `compactionTokensUsed` (`model`, `requestCount`, `duration`, the token counts, the credits) |
+| `session.error` | `errorType`, `errorCode`, `providerErrorType`, `providerErrorCode`, `statusCode`, `message`, `turnId` |
+| `session.shutdown` | `shutdownType`, `errorReason`, `modelMetrics` (per model `requests.count`, the token counts, `totalNanoAiu`), `totalNanoAiu` |
+| `session.journal_link` | `previousFile`, `sessionId`, `version` |
+| `session.info`, `abort` | `infoType`; `reason` |
+| `permission.completed` | `requestId`, `toolCallId`, `result` (`kind`, `interrupt`) |
+| `hook.start`, `hook.end` | `hookInvocationId`, `hookType`; `input`, by the list for a hook's payload; `success` |
+| `assistant.turn_start`, `assistant.turn_end`, `instruction.update`, `permission.requested`, `session.context_changed`, `session.fusion_change_checkpoint`, `session.tool_baseline`, `session.usage_checkpoint`, `subagent.configured`, `subagent.selected`, `system.message`, `system.notification` | nothing: the record is there with its place in the log and says `omitted` |
+
+A field on the list need not be in a recording: a plan's credits, for one, are
+in none. The recorder refuses a log with a record type that is in no row.
+
+Of a hook's payload:
+
+- which event, session, sub-agent and call: `hook_event_name`, `hookName`,
+  `sessionId`, `timestamp`, `cwd`, `transcriptPath`, `agentId`, `agentName`,
+  `agentType`, `parentAgentId`, `toolCallId`;
+- a session and a turn: `source`, `reason`, `stopReason`,
+  `stop_hook_active`, `initialPrompt`, `prompt`, `response`;
+- tools: `toolName`, `serverName`, `toolArgs`, `toolInput`, `arguments`,
+  `toolCalls` (`id`, `name`, `args`), `toolResult` (`resultType`,
+  `textResultForLlm`);
+- the rest: `error` (a text, or `name` and `message`), `errorContext`,
+  `recoverable`, `trigger`, `customInstructions`, `notificationType`,
+  `notification_type`, `title`, `message`.
+
+The payloads beside an OpenTelemetry export follow the rule of that tree
+(`tests/fixtures/otlp/README.md`).
+
+A text that is not listed is a placeholder with what was there and its
+length in characters, without the white space around it:
+`[tool output: 61 characters]`. The kinds are `prompt`, `model text`,
+`tool output`, `Copilot text` and `error`. Of a tool's arguments the names,
+numbers and flags stay. The texts that stay:
+
+| Text | Why |
+|---|---|
+| The prompts of the scenarios (`PROMPTS`) | the first thing a reader reports, and what tells the runs of a session apart |
+| The stub model's answers and tool arguments (`SCRIPTED`) | the mapping of a reply and the cutting of each tool's arguments are tested with them |
+| `planted-file-body`, `planted-file-body-2` and the lines of `note.txt` | a test searches for them in what a reader sends. They stay in the middle of a text too, such as a diff |
+| `Flightdeck: refused for the recording` and `Flightdeck: this session was stopped. ...` | a reader has to know its own refusal when it comes back |
+| Three beginnings of Copilot's in front of them (`WRAPPERS`) | it can know it only by the whole beginning |
+
+Of a real model's words only `bravo line` stays, the answer its prompt asks
+for, also when it calls a tool with the stub's words. In a manifest,
+`runs.question`, which Copilot drew on the screen, follows the same rule.
+
+When a reader starts to take another field, or a test needs another text, add
+it to `copilot_contract.py` with its reason and to this section, and record
+the scenarios that show it again: a field that was left out does not come back.
+
+Not recorded: a signed-in Copilot (AI credits, `initiator` and model names
+of GitHub's own models, the built-in GitHub MCP server), VS Code and the
+Copilot app, macOS and Windows.

@@ -1727,7 +1727,8 @@ jobs:
   # whole process tree (taskkill /T) so a child it started does not
   # outlive the step. The Linux jobs run the same tests against the shell
   # stand-in, scripts/fake-claude.sh; here they drive the Go stand-in
-  # (internal/connect/fakeclaude) and a real claude.cmd. internal/connect
+  # (internal/connect/fakeclaude) and a real claude.cmd. The other agents
+  # have a Go stand-in on every system (fakeagent). internal/connect
   # runs under the race detector (cgo, with the runner's MinGW gcc); the
   # command-line tests of cmd/flightdeck run without it, since a race
   # build of the whole binary with its pure-Go SQLite takes minutes on a

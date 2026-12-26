@@ -242,12 +242,13 @@ func (r *Run) payload(e Event) (bare, full map[string]any, err error) {
 	return bare, full, nil
 }
 
-// Post reports one event, after the ones kept from before. sent is true
-// when the server took it. An event that could not be sent is kept, without
-// its Text, for a later hook. The error is an event no server would take.
+// Post reports one event. sent is true when the server took it. An event
+// that could not be sent is kept, without its Text, for a later hook. The
+// error is an event no server would take.
 //
-// The kept events can take all the time ctx has. A handler whose answer
-// somebody waits for gives Post a ctx that ends sooner.
+// In a hook that can only report (Agent.Reports) the events kept from before
+// go first and can take all the time ctx has. A gate sends its own event
+// first, and kept ones after it for at most gateOwed in all.
 func (r *Run) Post(ctx context.Context, e Event) (sent bool, err error) {
 	if e.At.IsZero() {
 		e.At = time.Now()
@@ -276,17 +277,24 @@ func (r *Run) Post(ctx context.Context, e Event) (sent bool, err error) {
 		}
 	}
 	kept := owed{Server: r.base, Session: key, Type: e.Type, At: e.At, Event: stored}
-	if !r.sendOwed(ctx) {
+	ready := r.sendOwed
+	if !r.reports {
+		ready = r.maySend
+	}
+	if !ready(ctx) {
 		return false, r.keep(kept)
 	}
 	switch r.send(ctx, eventsPath, body) {
+	case failed:
+		return false, r.keep(kept)
 	case accepted:
 		r.answered(ctx, key, e.Type)
-		return true, nil
-	case refused:
-		return false, nil
+		sent = true
 	}
-	return false, r.keep(kept)
+	if !r.reports {
+		r.sendOwedBriefly(ctx)
+	}
+	return sent, nil
 }
 
 // Heartbeat asks for a session's directive, which goes to Directives, and

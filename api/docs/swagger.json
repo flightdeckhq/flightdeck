@@ -408,6 +408,65 @@
                 }
             }
         },
+        "/v1/agents/summaries": {
+            "get": {
+                "description": "Returns the summary of `GET /v1/agents/{agent_id}/summary` for 1 to 100 agents at once, in the order asked for, so a page of agents asks once. `agent_id` accepts comma-separated values and repeated query params; an id given twice counts once. An agent with no activity in the window has zero totals and an empty series; an id that names no agent is left out. `period` and `bucket` are as on the single route.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agents"
+                ],
+                "summary": "Get the activity summaries of several agents",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent UUIDs (repeatable/comma), 1 to 100",
+                        "name": "agent_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Time window: 1h, 24h, 7d (default), 30d",
+                        "name": "period",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Series bucket granularity: hour, day, week. Defaults derived from period.",
+                        "name": "bucket",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/store.AgentSummariesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "No agent_id, a malformed one or more than 100, or an invalid period or bucket",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Database error",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/agents/{agent_id}/summary": {
             "get": {
                 "description": "Returns totals (tokens, errors, sessions, cost_usd, latency_p50_ms, latency_p95_ms) and a per-bucket time series for one agent over the requested period. Powers the per-agent landing page. `period` is one of `1h`, `24h`, `7d`, `30d` (default `7d`). `bucket` is one of `hour`, `day`, `week`; when omitted it is derived from period (1h/24h → hour, 7d/30d → day). Tokens sum `tokens_total` over `post_call` and `embeddings` events and over the `llm_error` events of streams that failed after the provider billed tokens, the events the session totals and cost count. Errors count `llm_error` events and failed `tool_call` events (a payload error object) — policy events are enforcement decisions, not failures, and MCP failures have their own mcp_error_types indicator. Sessions is `COUNT(DISTINCT session_id)` across events in the window. Latency percentiles use `event_type = 'post_call'` rows only, matching the analytics endpoint convention.",
@@ -2910,6 +2969,23 @@
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "store.AgentSummariesResponse": {
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "type": "string"
+                },
+                "period": {
+                    "type": "string"
+                },
+                "summaries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.AgentSummaryResponse"
+                    }
                 }
             }
         },

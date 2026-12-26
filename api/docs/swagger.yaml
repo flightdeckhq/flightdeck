@@ -188,6 +188,17 @@ definitions:
       total:
         type: integer
     type: object
+  store.AgentSummariesResponse:
+    properties:
+      bucket:
+        type: string
+      period:
+        type: string
+      summaries:
+        items:
+          $ref: '#/definitions/store.AgentSummaryResponse'
+        type: array
+    type: object
   store.AgentSummary:
     properties:
       agent_id:
@@ -1628,6 +1639,52 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
       summary: Get per-agent activity summary
+      tags:
+      - agents
+  /v1/agents/summaries:
+    get:
+      description: Returns the summary of `GET /v1/agents/{agent_id}/summary` for
+        1 to 100 agents at once, in the order asked for, so a page of agents asks
+        once. `agent_id` accepts comma-separated values and repeated query params;
+        an id given twice counts once. An agent with no activity in the window has
+        zero totals and an empty series; an id that names no agent is left out. `period`
+        and `bucket` are as on the single route.
+      parameters:
+      - description: Agent UUIDs (repeatable/comma), 1 to 100
+        in: query
+        name: agent_id
+        required: true
+        type: string
+      - description: 'Time window: 1h, 24h, 7d (default), 30d'
+        in: query
+        name: period
+        type: string
+      - description: 'Series bucket granularity: hour, day, week. Defaults derived
+          from period.'
+        in: query
+        name: bucket
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/store.AgentSummariesResponse'
+        "400":
+          description: No agent_id, a malformed one or more than 100, or an invalid
+            period or bucket
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+        "401":
+          description: Missing or invalid bearer token
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+        "500":
+          description: Database error
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
+      summary: Get the activity summaries of several agents
       tags:
       - agents
   /v1/analytics:

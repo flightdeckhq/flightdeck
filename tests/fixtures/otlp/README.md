@@ -49,6 +49,7 @@ row says.
 | `tool-names-json` | an MCP call with `OTEL_LOG_TOOL_NAMES=1` in place of `OTEL_LOG_TOOL_DETAILS=1` (the server and tool names arrive in `tool_parameters`, the input does not), and `OTEL_RESOURCE_INCLUDE_HOST=1` (`host.name` and `host.id` in the resource) |
 | `auto-mode-json` | `--permission-mode auto`: a judged tool call has a `classifier_verdict` on its `tool_decision` |
 | `startup-checks-json` | **not recorded**: edited copies of recorded records, the `api_request` and `api_error` of each kind of start-up check (`query_source` `model_validation`, `quota_check`, `verify_api_key`), before an unchanged prompt and reply. Its manifest has `source` `edited recording` and lists the edits |
+| `background-calls-json` | **not recorded**, edited like the one above: an `api_request` with `query_source` `compact`, on another model, before the prompt; the unchanged exchange of `effort-json`; then such an `api_request` and an `api_error` after it |
 
 2.1.316 has the first seven. The four `call-` and `stream-` scenarios run
 behind `tests/otlp/anthropic_fault_proxy.py`, which makes the failure
@@ -85,7 +86,8 @@ two versions, by key and without values. In short:
 - The only `query_source` values are `sdk` (the conversation) and
   `agent:builtin:general-purpose` (a sub-agent). No start-up check (hence
   the edited `startup-checks-json`) and no
-  background request of its own is in any recording, and auto mode's
+  background request of its own is in any recording (hence
+  `background-calls-json`), and auto mode's
   verdicts came with the conversation's own requests.
 
 Old versions stay: clients in the field still send what they show.
@@ -213,24 +215,27 @@ metrics exported to the recorder. Each framework's own instrumentation
 is used, set up the way it documents; the OpenAI Agents SDK has none of
 its own, so OpenTelemetry's `opentelemetry-instrumentation-openai-agents-v2`
 traces it. Pydantic AI calls Anthropic's `claude-haiku-4-5`, the others
-OpenAI's `gpt-4o-mini` (Google ADK through LiteLLM). Each
-`manifest.json` adds the framework, instrumentation, model, the
+OpenAI's `gpt-4o-mini` (Google ADK through LiteLLM), and in the
+`gemini-protobuf` scenarios all but the OpenAI Agents SDK call Google's
+`gemini-3.1-flash-lite`. Each `manifest.json` adds the framework, instrumentation, model, the
 environment switches the run set, how the run ended, and the package
-versions it ran with. The manifests of the cache and model-error
-scenarios also hold `provider_calls`: what the provider itself answered
-each call (route, HTTP status, its `usage` object, or the error's type
-and code). `tests/otlp/genai/provider_tap.py` reads them off the HTTP
+versions it ran with. The current versions' manifests, and those of the
+older cache and model-error scenarios, also hold `provider_calls`: what
+the provider itself answered each call (route, HTTP status, its `usage`
+object, or the error's type and code). `tests/otlp/genai/provider_tap.py` reads them off the HTTP
 responses in the runner, keeping nothing else of a response. It reads a
 streamed response to its end before handing it on, so in a run with
 the tap installed a stream's time to first token (Strands'
-`gen_ai.server.time_to_first_token`) is close to its whole duration. The
+`gen_ai.server.time_to_first_token`, Pydantic AI's
+`gen_ai.response.time_to_first_chunk`) is close to its whole duration. The
 manifests are checked like the request files.
 
 The harness needs two venvs of its own, since Google ADK needs an older
 OpenTelemetry SDK than the rest. Each has a list of the packages it uses
 (`requirements-genai*.txt`) and a constraints file pinning every package
-the recordings were made with (`constraints-genai*.txt`). Keep the venvs
-on a Linux filesystem; imports from `/mnt/c` are slow:
+the current recordings were made with (`constraints-genai*.txt`); an older
+recording's versions are in its manifests. Keep the venvs on a Linux
+filesystem; imports from `/mnt/c` are slow:
 
 ```
 uv venv --python 3.12 ~/.cache/fd-genai-capture-venv
@@ -242,13 +247,21 @@ uv pip install --python ~/.cache/fd-genai-capture-adk-venv/bin/python \
 ~/.cache/fd-genai-capture-venv/bin/python tests/otlp/record_genai.py
 ```
 
-The runners read `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` from the
-environment.
+The runners read `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and
+`GEMINI_API_KEY` from the environment.
+
+To record newer versions, set the pins of the two requirements files,
+build the venvs without the constraints and with
+`--exclude-newer <the day two weeks ago>`, because the packages run with
+your provider keys, and write `uv pip freeze` of each into its constraints
+file. `FD_GENAI_PYTHON` and `FD_GENAI_ADK_PYTHON` name venvs elsewhere.
 
 | Scenario | What it exercises |
 |---|---|
 | `tool-protobuf` | one agent run: a model call that asks for `get_weather`, the tool call, a final model call; content capture on |
 | `tool-json` | the same over `http/json` (Pydantic AI, OpenAI Agents) |
+| `stream-protobuf` | the tool run with its answers streamed: Pydantic AI `run_stream`, Google ADK `StreamingMode.SSE` |
+| `gemini-protobuf` | the tool run on a Gemini model told to think, so that its answers have thinking tokens: Pydantic AI's `GoogleModel`, Strands' `GeminiModel`, Google ADK's own Gemini support |
 | `tool-latest-json` | Strands under `OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental`, over `http/json` |
 | `tool-no-content-protobuf` | the tool run with content capture off by the framework's switch (Pydantic AI `include_content=False`; `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false` for OpenAI Agents; for Google ADK that and ADK's own `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false` together, so its recording does not isolate the OTel switch) |
 | `tool-redacted-protobuf` | Strands, which has no off switch, with every content attribute redacted (`gen_ai_unredacted_attributes=`) |
@@ -258,10 +271,22 @@ environment.
 | `cache-protobuf`, `cache-no-content-protobuf` | two calls with the same long instructions, the second reading their prefix from the provider's prompt cache: Pydantic AI with `anthropic_cache_instructions`, the OpenAI-backed frameworks by OpenAI's automatic caching (the OpenAI Agents SDK with a `prompt_cache_key`); content off except in Strands, which has no off switch |
 | `model-error-protobuf`, `model-error-json` | a run on a model the provider does not have: the provider refuses the call with a 404 (Google ADK over protobuf only) |
 
-Google ADK is recorded over `http/protobuf` only: OpenTelemetry's Python
-OTLP/HTTP JSON exporter needs an SDK newer than the one ADK allows.
-`GENAI_COMPARISON.md` compares what the four frameworks send, span kind
-by span kind, and whether one normalizer can map them.
+Google ADK is recorded over `http/protobuf` only: its own OpenTelemetry
+setup builds no other exporter. `GENAI_COMPARISON.md` compares what the
+four frameworks send, span kind by span kind, and whether one normalizer
+can map them.
+
+### What changed in the frameworks' current versions
+
+From `tests/otlp/compare_recordings.py`; `GENAI_COMPARISON.md` has the
+details. No scenario lost an attribute, a span or a metric.
+
+| Framework | Versions | New |
+|---|---|---|
+| Pydantic AI | 2.64.0 to 2.81.0 | on `chat`: `pydantic_ai.provider.request_id` when the call failed, and the prompt cache's requested and applied breakpoints when caching; `pydantic_ai.root_conversation_id` on a sub-agent's spans |
+| Strands Agents | 1.63.0 to 1.69.0 | nothing |
+| OpenAI Agents SDK | 0.24.0 to 0.27.0, with the same instrumentation | nothing |
+| Google ADK | 2.13.0 to 2.16.1 | `gen_ai.response.model` on model calls, `error.type` on every span that ends in an error, `gcp.vertex.agent.invocation_id` on `invoke_workflow`, eight metrics |
 
 ## GitHub Copilot CLI
 
@@ -280,9 +305,8 @@ No GitHub sign-in and no Copilot plan: the model is one's own provider's.
 The scenarios marked P make two short calls with `ANTHROPIC_API_KEY`
 (`claude-haiku-4-5`) or `OPENAI_API_KEY` (`gpt-5.4-mini`); the others run
 against `tests/agents/stub_model.py`, and `--stub-only` records just those.
-Without names the command records the scenarios below. The others record the
-log Copilot writes of a session, a transcript that is not committed: they
-need `--session-logs <folder>`, a folder outside any checkout.
+Without names the command also records the scenarios that show the log
+Copilot writes of a session (`tests/fixtures/agents/README.md`).
 
 | Scenario | Versions | What it exercises |
 |---|---|---|
@@ -341,7 +365,9 @@ stay equal), and Cloudflare's ray ids, which name the nearest data
 centre, by zeros. In a Gemini CLI recording, `process.owner`,
 `installation.id` and `os_release` hold placeholders, and Google's ids of its
 answers are replaced by numbers in the same way. In a Copilot recording,
-Anthropic's ids of requests and answers are too. `[dropped by the recorder]`
+Anthropic's ids of requests and answers are too. In the frameworks' current
+recordings every provider's are, and `[opaque]` stands for a thought's
+signature. `[dropped by the recorder]`
 stands there for Copilot's system prompt and its descriptions of tools and
 sub-agents, and for a real model's words: its reasoning and its tool arguments,
 in the spans and in the hooks' payloads, but not the answer the prompt asks for.
@@ -381,4 +407,6 @@ included:
 It also checks that each file decodes as the export of the signal its
 manifest names, down to the field types of its records.
 `tests/integration/test_otlp_recorder.py` tests the recorder's cleaning
-and refusals.
+and refusals. `tests/integration/test_genai_recorder.py` checks that the
+pinned version of each framework is recorded in every scenario, and that
+its model calls count the tokens the provider counted.

@@ -24,7 +24,10 @@ export { MAX_SIGNAL_DATA_VALUE_BYTES, SIGNAL_CONTENT_PROVIDER };
 // are cut to the signal_data bound rather than dropped. ``toolInput``
 // marks a hook about a tool call: its tool's sanitised arguments join
 // signal_data while tool-input capture is on, and an MCP tool's server
-// name joins it always.
+// name joins it always. A new signal, or a new signal_data key, is added
+// to tests/fixtures/session_signals.json first (ARCHITECTURE.md,
+// session_signal): the worker drops the tool input of the signals listed
+// there when a run's capture is off.
 const SIGNALS = {
   PreCompact: {
     signal: "context_compaction_started",
@@ -142,6 +145,11 @@ const SIGNALS = {
 
 /** The hook names reported as session_signal events. */
 export const SIGNAL_HOOKS = Object.freeze(Object.keys(SIGNALS));
+
+/** The signals whose signal_data can hold a tool's input. */
+export const TOOL_INPUT_SIGNALS = Object.freeze(
+  Object.values(SIGNALS).filter((spec) => spec.toolInput).map((spec) => spec.signal),
+);
 
 /**
  * The session_signal payload for one of the SIGNAL_HOOKS. ``model`` is

@@ -12397,19 +12397,22 @@ it shows what it last read of the run, without the state badge, the
 Stop Agent control and the duration of a run last read as open: the run
 may have ended since. If that read fails, they stay hidden. Two drawers
 open on the same run share their reads: one read answers every opening
-and every live change asked for before it started. While a drawer is
-open, the
-fleet store's live stream tells it when to refetch: on an
-`mcp_server_attached` event of the run (the MCP SERVERS panel), when
-the store's `lastSessionChange` reports the run in a `state` or with
-an `ended_at` other than the drawer last asked for (the worker marking
-it stale or lost, a close, a revival; recorded even for a run the page
-does not hold), and when `resyncSeq` moves after the stream
-reconnected. "Last asked for" is the change the drawer last refetched
-for, or, before any since it opened the run, what it shows: a refetch
-reads the run after the change it was started for, so a quick revival
-that arrives while a stale refetch is in flight refetches again even
-though the screen still shows the run active. The state badge carries
+and every live change asked for before it started. While a drawer
+refetches, for a new page size too, it keeps showing the newest read of
+the run, its own or the other drawer's, and a read that arrives after
+one started later than it is not shown, so a run one of them has shown
+as closed does not go back to active. While a drawer is open, the fleet
+store's live stream tells it when to refetch: on an
+`mcp_server_attached` event of the run (the MCP SERVERS panel), when the
+store's `lastSessionChange` reports the run in a `state` or with an
+`ended_at` other than the drawer last asked for (the worker marking it
+stale or lost, a close, a revival; recorded even for a run the page does
+not hold), and when `resyncSeq` moves after the stream reconnected.
+"Last asked for" is the change the drawer last refetched for, or, before
+any since it opened the run, what it shows: a
+refetch reads the run after the change it was started for, so a quick
+revival that arrives while a stale refetch is in flight refetches again
+even though the screen still shows the run active. The state badge carries
 `data-testid="session-drawer-state"` and the state in `data-state`.
 
 A closed run whose latest `session_end` has `end_reason=interrupted` (a
@@ -13350,10 +13353,13 @@ failures are swallowed.
 details and a trigger that targets every live run of the directive's
 flavor that is not a sub-agent, or one run picked by id. The target and
 the note under it say that sub-agent runs are not included and how to
-reach one (its run id, or its agent's row in Fleet); after a send to the
-flavor the confirmation names how many runs it reached. When the API
-refuses the send, its message is shown, so a flavor with only sub-agents
-live reads as such.
+reach one (its run id, or its agent's row in Fleet). A send to one run
+needs its whole id: while the Run ID field is empty or holds something
+other than a run id, Send Directive is disabled and the reason stands
+beside it, and the page never turns such a send into one to the flavor.
+After a send to the flavor the confirmation names how many runs it
+reached. When the API refuses the send, its message is shown, so a
+flavor with only sub-agents live reads as such.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -13362,8 +13368,14 @@ tab. It renders the directive name, description, parameter inputs
 button. The button targets a single session (`sessionId`, the run
 drawer) or the live runs of an agent (`agentId`, the Fleet row; the
 request carries the directive's own flavor, so only the agent's runs of
-the flavor that registered it are reached). After an agent-wide send it
+the flavor that registered it are reached). It takes exactly one of the
+two and has no wider target to fall back to. After an agent-wide send it
 names how many runs the directive reached.
+
+`lib/api.ts` refuses, before any request, a directive whose body holds a
+`session_id` or `agent_id` with no value: the API reads an empty id as an
+absent one, and with a `flavor` beside it would send a custom directive
+to every live run of that flavor that is not a sub-agent.
 
 ### Settings page
 
@@ -13412,9 +13424,14 @@ badges, the attach badge and the four pills share (those hues are the
 warning, danger and success hues in both themes). A streamed call's
 `STREAM` badge takes `--event-llm-badge-text` and an aborted one's
 `ABORTED` takes `--danger-badge-text`, over the LLM and error hues'
-tints. Each is the nearest
-shade of its hue that reads at 4.6:1 over the label's tint on every row
-the badge sits in: `--surface`, `--bg-elevated`, `--bg`, a hovered row
+tints. The run drawer's state badge (the state's hue as a 15% tint and a
+30% border) takes `--success-badge-text` for active,
+`--warning-badge-text` for idle, `--event-degrade-badge-text` for stale,
+`--danger-badge-text` for lost and `--event-lifecycle-badge-text` for
+closed, whose own hue is too close to the drawer's surface to read. Each
+badge text token is the nearest shade of its hue that reads at 4.6:1
+over the label's tint on every row an event badge sits in: `--surface`,
+`--bg-elevated`, `--bg`, a hovered row
 (`--surface-hover`), a focused row (`--accent-glow` over the surface),
 the Neighbors list's anchor (8% `--accent` over `--bg`), the Live feed's
 linked row (12%) and the Events page's active facet (15% `--primary`
@@ -13432,7 +13449,8 @@ detail header and Prompts list, the Neighbors list and the Fleet
 sidebar's policy events. A unit test
 (`dashboard/tests/unit/badge-label-contrast.test.tsx`) checks every
 event type's label and the streaming badge's on every one of those rows
-in both themes.
+in both themes; `SessionDrawer.test.tsx` checks the state badge's over
+the drawer's surface.
 
 The Prompts tab of both drawers (with its no-content, capture-off and
 `session_signal` states and the run drawer's list of the run's calls)

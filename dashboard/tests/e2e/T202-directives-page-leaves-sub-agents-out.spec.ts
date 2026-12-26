@@ -12,29 +12,18 @@
  * Theme-agnostic: roles, test ids and text only, so it runs under both
  * the neon-dark and clean-light theme projects.
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import {
   createPrivateAgent,
   createPrivateSubAgent,
   endPrivateAgent,
   PRIVATE_SENSOR_RUN,
+  registerPrivateDirective,
   startPrivateAgent,
+  takeDirective,
   type PrivateAgent,
 } from "./_fixtures";
-import { API_URL, INGEST_URL } from "./_stack";
-
-/** The fingerprint of the custom directive waiting for the run, or null;
- *  asking takes it. */
-async function takeDirective(page: Page, sessionId: string): Promise<string | null> {
-  const resp = await page.request.post(`${INGEST_URL}/v1/heartbeat`, {
-    data: { session_id: sessionId },
-  });
-  expect(resp.ok(), `heartbeat ${sessionId}: ${resp.status()}`).toBe(true);
-  const { directive } = (await resp.json()) as {
-    directive?: { payload?: { fingerprint?: string } | null } | null;
-  };
-  return directive?.payload?.fingerprint ?? null;
-}
+import { API_URL } from "./_stack";
 
 test.describe("T202 — the Directives page leaves sub-agent runs out", () => {
   let agents: PrivateAgent[] = [];
@@ -54,23 +43,8 @@ test.describe("T202 — the Directives page leaves sub-agent runs out", () => {
     await startPrivateAgent(page, parent, { fields: PRIVATE_SENSOR_RUN });
     await startPrivateAgent(page, child, { fields: PRIVATE_SENSOR_RUN });
 
-    // Registering again updates the same row.
     const directive = `e2e_t202_flush_${testInfo.project.name}`;
-    const registered = await page.request.post(`${API_URL}/v1/directives/register`, {
-      data: {
-        flavor: parent.flavor,
-        directives: [
-          {
-            fingerprint: directive,
-            name: directive,
-            description: "E2E fixture directive",
-            flavor: parent.flavor,
-            parameters: [],
-          },
-        ],
-      },
-    });
-    expect(registered.ok(), `register directive: ${registered.status()}`).toBe(true);
+    await registerPrivateDirective(page, parent, directive);
 
     await page.goto("/directives");
     await page.getByLabel("Search directives").fill(directive);

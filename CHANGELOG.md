@@ -424,6 +424,11 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A directive for one run is no longer sent to every run of the flavor
+  when the run's id is missing.** On the Directives page, "Specific run"
+  with an empty Run ID sent the directive to every live run of the flavor
+  except sub-agents. Send Directive now stays disabled, with the reason
+  beside it, until the field holds a whole run id.
 - **A Claude Code call with very long content is no longer lost on a busy
   machine.** The plugin cuts captured content that is over the event size
   limit, and did so inside the two seconds a POST has. When the cutting
@@ -603,6 +608,16 @@ All notable changes to Flightdeck are documented here.
   active with a Stop Agent button.** The drawer showed the run as it had
   last read it. It now reads the run again each time it opens it, and
   shows the state and the button only once that answer is in.
+- **A run open in two drawers no longer goes back to an older state.**
+  With a run open in Fleet's drawer and in the per-agent swimlane's, a
+  drawer that read the run again showed its own earlier read meanwhile,
+  so a run already shown as closed was active, with its Stop Agent
+  button, until the answer came. It now keeps showing the newest read of
+  the run, whichever drawer made it.
+- **The run drawer's state badge reads in both themes.** In the dark
+  theme `closed` was almost the colour of the drawer behind it, and in
+  the light theme every state's label was faint. Each label now has the
+  readable shade of its colour that the event badges use.
 - **More of the run drawer keeps keyboard focus.** "Open full detail →",
   its "← Back to run" and switching runs from inside the drawer dropped
   focus to the page behind it. Focus now goes to "← Back to run", back to

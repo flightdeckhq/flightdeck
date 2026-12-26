@@ -801,7 +801,7 @@ function FlavorItem({
   // Both controls address the agent by its id. A row a live update
   // built for a session with no agent_id (keyed by its flavor string)
   // has none, so it offers neither.
-  const agentId = flavor.agent_id ?? null;
+  const agentId = flavor.agent_id || null;
   // The name dialogs and labels use; ``flavor`` carries the agent_id.
   const agentLabel = flavor.agent_name ?? flavor.flavor;
   // Custom directives are offered only when a live session of the

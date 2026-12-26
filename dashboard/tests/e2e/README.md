@@ -119,6 +119,9 @@ the swimlane↔table parity assertion). The current journeys:
 | `T201-a-run-that-ended-while-its-drawer-was-closed-opens-as-closed.spec.ts` | On an agent of its own, a sensor run opened while active, its drawer closed, the run ended: opened again with the new read of the run held, the drawer shows its events but no state and no Stop Agent button, then `closed` |
 | `T202-directives-page-leaves-sub-agents-out.spec.ts` | On an agent of its own, a live sensor run with two live sub-agent runs and a custom directive of their flavor: the Directives page's flavor target says sub-agents are left out, the send names one run, and only that run's next heartbeat takes the directive; once the run has ended and only the sub-agents are live, a second send shows the API's reason |
 | `T203-an-interrupted-sub-agent-run-says-so.spec.ts` | On an agent of its own, a Claude Code run with two sub-agent runs, one ended with `end_reason=interrupted` and one that finished: the Sub-agents tab reads `closed · interrupted` on the first row and `closed` on the second; the interrupted run's own drawer says it in the state badge and in its Timeline's end row, whose details list the end reason |
+| `T204-a-directive-for-one-run-needs-its-run-id.spec.ts` | On an agent of its own, two live sensor runs and a custom directive of their flavor: with Specific run chosen on the Directives page, Send Directive is disabled and says why while the Run ID is empty or a short id, and no request goes out; with the whole id it sends once, and only that run's next heartbeat takes the directive |
+| `T205-the-run-drawer-s-state-badge-is-readable.spec.ts` | On an agent of its own, one run whose read is answered with each state in turn: the state badge's label has a contrast of 4.5:1 or more with what is painted behind it for active, idle, stale, closed and lost |
+| `T206-two-drawers-on-one-run-show-its-newest-read.spec.ts` | On an agent of its own, a sensor run open in Fleet's drawer that ends while the page's stream is silent and is then opened in the per-agent modal's drawer: both show `closed`, and go on showing it, without a Stop Agent button, while both read the run again after the stream reconnects, and after the page size changes in either |
 
 The `_fixtures.ts` helper exports shared fixture metadata (agent
 names, flavors, role timeline offsets) and locator helpers:
@@ -137,7 +140,7 @@ Responses and refusal `post_call`s, posted with `postPrivatePostCall`,
 and T188's and T193's `embeddings` calls, posted with `postPrivateEmbeddings`,
 which returns the id of the call it stored, so a run can take several).
 `startPrivateAgent` with the fields `PRIVATE_SENSOR_RUN` starts sensor
-runs, which have the Stop Agent button (T199, T201, T202); `runDrawerOf` is the
+runs, which have the Stop Agent button (T199, T201, T202, T204, T206); `runDrawerOf` is the
 run drawer's panel of one run.
 `createPrivateSubAgent` makes a sub-agent of one, `<parent>/<role>`,
 each of its runs started under a run of the parent (T176). The spec keeps

@@ -1332,8 +1332,8 @@ different levels:
   on a sync client's, `async with` on an async client's) and carries its
   class name, so an `async with` on a sync client's manager raises the
   `TypeError` the SDK's manager raises, at the same moment (its module
-  stays the sensor's, so Python 3.14, which prints a class with its
-  module, names that module in the message). The helper keeps the SDK's
+  stays the sensor's, so Python 3.14 and 3.15, which print a class with
+  its module, name that module in the message). The helper keeps the SDK's
   stream state for the events it reads, so the guard takes the helper's
   assembly (a chat helper's `current_completion_snapshot`, a Responses
   helper's terminal `Response` or the snapshot its state folded) rather
@@ -2831,8 +2831,8 @@ inside another graph run:
   set as taken over; a stream the wrapper closes leaves the set first,
   as the loop's own close takes it out, so a shutdown sweep that starts
   meanwhile leaves it to the wrapper. A stream no loop tracked (run
-  under `nest_asyncio`, though on Python 3.14, LangGraph's async streams
-  fail under nest_asyncio once a step waits on a running node; or while
+  under `nest_asyncio`, though on Python 3.14 and 3.15, LangGraph's async
+  streams fail under nest_asyncio once a step waits on a running node; or while
   another library's async-generator hooks replace the loop's) and one
   closed under another loop than the one that tracked it are closed at
   once. A loop that keeps that set out of
@@ -13782,8 +13782,8 @@ no other protocol, its public attributes are the SDK manager's, read
 without sending anything, and it carries the SDK class's name, so a
 misuse (iterating it before entering it, the other client kind's
 `with`) raises the exception type the SDK's manager raises, at the same
-moment; the message is the SDK's word for word except on Python 3.14,
-which prints a class with its module, the sensor's here. On the
+moment; the message is the SDK's word for word except on Python 3.14 and
+3.15, which print a class with its module, the sensor's here. On the
 Anthropic, OpenAI, litellm and google-genai SDKs every other object the
 sensor hands back for a stream helper, a streamed call or a raw or
 streaming view (a stream guard, a view's response proxy, a litellm
@@ -18508,11 +18508,21 @@ Each suite has a test that guards this:
   calls. Mock control plane and provider clients. Covers session
   lifecycle, policy enforcement, transport unavailability, provider
   token estimation, content extraction, framework attribution, runtime
-  context, agent_id derivation. mypy `--strict` clean. CI runs the
-  suite twice: once with the framework packages installed (they pin the
-  provider SDKs below their current majors) and once with the newest
-  anthropic and openai releases and no frameworks, where the framework
-  tests skip. Those SDKs are built on `httpx2`, so `tests/conftest.py`
+  context, agent_id derivation. mypy `--strict` clean. The sensor
+  supports Python 3.11 to 3.15 (`requires-python` in
+  `sensor/pyproject.toml`), and CI runs the suite on every one of them
+  with the framework packages installed (they pin the provider SDKs
+  below their current majors). CrewAI declares Python `<3.14`, so on
+  3.14 and 3.15 it is not installed and its tests skip. On 3.11, 3.14 and
+  3.15 the suite runs twice more: with the newest anthropic, openai and
+  google-genai releases and no frameworks, where the framework tests
+  skip, and with Google ADK. Three lanes install the oldest releases
+  the sensor supports: openai's on 3.11, 3.14 and 3.15, LlamaIndex's on
+  3.11 and 3.15 (both run their own tests only), and all provider SDKs'
+  together on 3.11 only. That last one cannot be installed on 3.15:
+  litellm 1.83.0 needs `fastuuid`, whose newest release (0.14.0) has no
+  wheel for 3.15 and does not build there.
+  The newest SDK majors are built on `httpx2`, so `tests/conftest.py`
   aliases `httpx` to `httpx2` when the installed SDK needs it, and the
   pytest config disables respx's plugin, which would import `httpx`
   first. An autouse fixture refuses every non-loopback connection, so a

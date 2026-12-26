@@ -245,7 +245,7 @@ class DeferredCall:
         if body_consumed is None:
             body_consumed = self._body_consumed()
         streaming: dict[str, Any] | None = None
-        if self._call_kwargs.get("stream"):
+        if self.streams:
             parsed = None if self.is_stream(parsed) else parsed
             if not body_consumed:
                 streaming = base._build_streaming_summary(self._t0, None, 0, [], False)
@@ -472,6 +472,8 @@ def send_deferred(
     is_stream: Callable[[Any], bool],
     hide_chunk: Callable[[Any], bool] | None = None,
     event_type: EventType = EventType.POST_CALL,
+    make_call: Callable[..., DeferredCall] = DeferredCall,
+    hand_over: Callable[[Any, DeferredCall], Any] = deferred_proxy,
 ) -> Any:
     """Send a view request whose body is unread now, and meter when the
     caller parses the response (see :class:`DeferredResponse`). Pre-call
@@ -483,7 +485,9 @@ def send_deferred(
     a coroutine resolving to the proxy, as the SDK's own call is.
     ``event_type`` is the event the settle emits (``embeddings`` for an
     embeddings call). An iterator among the arguments is read as in
-    :func:`base.materialise_iterators`."""
+    :func:`base.materialise_iterators`. ``make_call`` builds the
+    :class:`DeferredCall`, and ``hand_over`` gives what the caller gets
+    for the SDK's response, for an SDK whose own objects must reach it."""
     arguments = base.materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
     estimated, estimated_via = provider.estimate_tokens(kwargs)
@@ -491,7 +495,7 @@ def send_deferred(
     t0 = time.monotonic()
 
     def _call_for() -> DeferredCall:
-        return DeferredCall(
+        return make_call(
             session,
             provider,
             call_kwargs,
@@ -516,7 +520,7 @@ def send_deferred(
                 latency_ms = int((time.monotonic() - t0) * 1000)
                 base._emit_error(session, provider, exc, latency_ms, call_kwargs)
                 raise
-            return deferred_proxy(response, _call_for())
+            return hand_over(response, _call_for())
 
         return _async_deferred()
     call_kwargs = base._sending(session, call_kwargs)
@@ -528,4 +532,4 @@ def send_deferred(
         latency_ms = int((time.monotonic() - t0) * 1000)
         base._emit_error(session, provider, exc, latency_ms, call_kwargs)
         raise
-    return deferred_proxy(response, _call_for())
+    return hand_over(response, _call_for())

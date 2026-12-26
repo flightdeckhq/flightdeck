@@ -61,6 +61,11 @@ All notable changes to Flightdeck are documented here.
   except that `flightdeck.capture_prompts=false` on either side keeps
   content out. `flightdeck.user`, new as a resource attribute too, names
   the user of the agent instead of the one the telemetry carries.
+- `POST /v1/heartbeat` takes `include_sub_agents`: the answer is then the
+  oldest directive pending for the session or for one of its sub-agents
+  that is still open, and its `session_id` names the one it is for. With
+  it, a client that cannot tell which of its sub-agents is running can
+  stop the run when one of them reaches its token budget.
 - The OpenTelemetry receiver accepts an uncompressed request body of up
   to 16 MiB instead of 4, for exporters that can neither compress nor
   split an export. A gzip body stays at 4 MiB as sent and 16 MiB
@@ -291,7 +296,10 @@ All notable changes to Flightdeck are documented here.
   tool inputs and prompts are both captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
-  2.1.332.
+  2.1.332. In the dashboard they are lines of the run's Timeline, of the
+  Live feed and of the Events page, such as `turn interrupted · by user`,
+  `skill command · /pr-summary · Bash` and `directory added ·
+  /work/other-repo`.
 - **Claude Code over OpenTelemetry says more about each call.** A reply
   that was interrupted or whose stream broke is marked `ABORTED` instead
   of completed, with its tokens and cost (Claude Code reports these since
@@ -300,17 +308,9 @@ All notable changes to Flightdeck are documented here.
   requests it makes to check a key, a quota or a model when it starts are
   not counted as calls. Totals can step up when you update Claude Code to
   2.1.349 or later: it then also reports stopped and retried replies and
-  background requests, which were billed before and never reported.
-  2.1.332. In the dashboard they are lines of the run's Timeline, of the
-  Live feed and of the Events page, such as `turn interrupted · by user`,
-  `skill command · /pr-summary · Bash` and `directory added ·
-  /work/other-repo`.
   background requests, which were billed before and never reported. Such a
   background request, often on a smaller model, is not taken for the
   session's model, and neither is the plugin's compaction call.
-
-### Changed
-
 - **The addresses in an MCP policy are read by one written algorithm**,
   not by each language's URL parser, so spellings of one address are one
   server: escaped characters, `..` segments, a trailing dot on the host,
@@ -420,6 +420,12 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A Claude Code call with very long content is no longer lost on a busy
+  machine.** The plugin cuts captured content that is over the event size
+  limit, and did so inside the two seconds a POST has. When the cutting
+  alone took that long, every attempt failed as `cannot reach <server>:
+  timeout`, and the session's later calls waited behind that one. The two
+  seconds now start once the event is ready to send.
 - **Every install prices the retired Claude models.** The price
   overrides that ship with Flightdeck, among them six Claude models
   Anthropic has retired, were only in the Docker image, so an instance

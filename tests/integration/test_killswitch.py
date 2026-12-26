@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+import urllib.error
 import uuid
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,11 @@ from typing import Any
 import pytest
 
 from .conftest import (
+    create_policy,
+    delete_policy,
     directive_has_delivered_at,
     exec_sql,
+    get_session_detail,
     make_event,
     post_directive,
     post_event,
@@ -252,6 +256,85 @@ def test_a_roots_stop_arrives_on_a_sub_agents_event_that_asks_for_it() -> None:
     assert envelope["directive"]["session_id"] == root
     assert envelope["directive"]["reason"] == "stop_root_2"
     assert post_event(make_event(root, flavor, "post_call"))["directive"] is None
+
+
+def test_a_sub_agents_budget_stop_arrives_on_the_runs_heartbeat() -> None:
+    """The worker writes the stop of a budget a sub-agent used up to the
+    sub-agent's session. The root's plain heartbeat does not carry it; one
+    with include_sub_agents does, once and naming the sub-agent."""
+    flavor = f"killswitch-run-{uuid.uuid4().hex[:6]}"
+    root, _, grandchild = _tree(flavor)
+    policy = create_policy("session", grandchild, 100, block_at_pct=100)
+    try:
+        post_event(
+            make_event(
+                grandchild,
+                flavor,
+                "post_call",
+                tokens_total=250,
+                agent_role="reader",
+            )
+        )
+        wait_until(
+            lambda: _has_pending_stop(grandchild),
+            timeout=10,
+            msg=f"no budget stop was written for {grandchild}",
+        )
+    finally:
+        delete_policy(policy["id"])
+
+    assert post_heartbeat(root)["directive"] is None
+    assert post_heartbeat(root, include_sub_agents=False)["directive"] is None
+    delivered = post_heartbeat(root, include_sub_agents=True)["directive"]
+    assert (delivered["session_id"], delivered["action"], delivered["reason"]) == (
+        grandchild,
+        "shutdown",
+        "token_budget_exceeded",
+    )
+    assert post_heartbeat(root, include_sub_agents=True)["directive"] is None
+
+
+def test_an_ended_sub_agents_stop_does_not_reach_the_run() -> None:
+    """A stop still pending for a sub-agent when it ends is not handed to
+    the run, while its open sub-agent's is."""
+    flavor = f"killswitch-ended-{uuid.uuid4().hex[:6]}"
+    root, child, grandchild = _tree(flavor)
+    # Written after the end, as the worker writes one it was still
+    # working out: an event of the child would take an earlier one.
+    post_event(make_event(child, flavor, "session_end", agent_role="researcher"))
+    wait_until(
+        lambda: get_session_detail(child)["session"]["state"] == "closed",
+        timeout=10,
+        msg=f"{child} did not close",
+    )
+    exec_sql(
+        "INSERT INTO directives (session_id, flavor, action, reason, issued_by) "
+        "VALUES (:'sid'::uuid, :'flavor', 'shutdown', 'too_late', 'policy_evaluator')",
+        sid=child,
+        flavor=flavor,
+    )
+    assert _has_pending_stop(child)
+    assert post_heartbeat(root, include_sub_agents=True)["directive"] is None
+
+    post_directive(action="shutdown", session_id=grandchild, reason="still_open")
+    delivered = post_heartbeat(root, include_sub_agents=True)["directive"]
+    assert (delivered["session_id"], delivered["reason"]) == (grandchild, "still_open")
+    assert _has_pending_stop(child)
+
+
+@pytest.mark.parametrize("value", ["true", 1, [True], {}])
+def test_a_heartbeat_with_a_bad_include_sub_agents_is_refused(value: Any) -> None:
+    """Not a boolean: 400, and the answer names the field."""
+    sid = str(uuid.uuid4())
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        post_heartbeat(sid, include_sub_agents=value)
+    assert refused.value.code == 400
+    assert "include_sub_agents" in refused.value.read().decode()
+
+
+def _has_pending_stop(session_id: str) -> bool:
+    detail = get_session_detail(session_id)
+    return bool(detail["session"]["has_pending_directive"])
 
 
 _RECORDED = json.loads(

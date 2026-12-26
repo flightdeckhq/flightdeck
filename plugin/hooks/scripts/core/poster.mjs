@@ -310,17 +310,21 @@ export async function postEvent(server, token, sessionId, payload) {
  */
 export async function sendEvent(server, token, sessionId, payload, report = logUnreachable) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let timeout;
   try {
     let response = null;
     try {
+      // Before the clock starts: cutting a long content is slow on a busy
+      // machine, and that time is not the server's.
+      const body = serializeEvent(withLegalTurn(payload));
+      timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
       response = await fetch(`${server}/ingest/v1/events`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: serializeEvent(withLegalTurn(payload)),
+        body,
         signal: controller.signal,
       });
     } catch (err) {

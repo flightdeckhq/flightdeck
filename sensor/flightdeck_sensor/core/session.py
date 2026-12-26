@@ -1713,8 +1713,9 @@ class Session:
         """Post a framework wrap's ``session_signal`` (a hand-off, a
         guardrail) whose ``signal_data`` is the given names, on this
         Session or on the child session ``child`` names (its session id,
-        agent id, agent name and role), synchronously, in one attempt
-        bounded by :data:`HANDOFF_POST_TIMEOUT_SECS`. Each name is
+        agent id, agent name and role): synchronously, in one attempt
+        bounded by :data:`HANDOFF_POST_TIMEOUT_SECS`, or, on a child that
+        carries its calls, queued behind them. Each name is
         labelled by :func:`_handoff_agent_label` and left out when that
         leaves nothing. See :meth:`emit_agent_handoff` for when nothing
         is sent and what a failure does."""

@@ -14,6 +14,7 @@ import ast
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import gc
 import inspect
 import json
@@ -57,7 +58,11 @@ from flightdeck_sensor.interceptor.litellm import (
 from flightdeck_sensor.interceptor.openai import patch_openai_classes, unpatch_openai_classes
 from flightdeck_sensor.providers.anthropic import AnthropicProvider
 from flightdeck_sensor.providers.openai import OpenAIProvider
-from flightdeck_sensor.transport.client import CHILD_DIRECTIVES_FEATURE, ControlPlaneClient
+from flightdeck_sensor.transport.client import (
+    _MAX_QUEUE_SIZE,
+    CHILD_DIRECTIVES_FEATURE,
+    ControlPlaneClient,
+)
 
 from ._stream_parity_fakes import OPENAI_USAGE, AnthropicServer, OpenAIServer
 
@@ -95,10 +100,17 @@ class _Queue:
 
 
 class _Run:
-    """A session, its queue, and what the tests do with them."""
+    """A session, its queue, and what the tests do with them. With
+    ``own_queue`` the session builds its own, as in an application, and
+    ``queue`` holds what that one posted."""
 
     def __init__(
-        self, *, capture: bool = False, features: bool = True, limit: int | None = None
+        self,
+        *,
+        capture: bool = False,
+        features: bool = True,
+        limit: int | None = None,
+        own_queue: bool = False,
     ) -> None:
         client = MagicMock(spec=ControlPlaneClient)
         client.post_event.return_value = (None, False)
@@ -119,7 +131,7 @@ class _Run:
                 warn_at=0.5,
             ),
             client=client,
-            event_queue=self.queue,  # type: ignore[arg-type]
+            event_queue=None if own_queue else self.queue,  # type: ignore[arg-type]
         )
 
     def child(self, role: str, parent: SubagentScope | None = None) -> SubagentScope:
@@ -151,9 +163,11 @@ class _Run:
 @pytest.fixture
 def installed(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., _Run]]:
     """Make a :class:`_Run` the active one, with both SDKs patched."""
+    runs: list[_Run] = []
 
     def _install(**options: Any) -> _Run:
         run = _Run(**options)
+        runs.append(run)
         monkeypatch.setattr(flightdeck_sensor, "_session", run.session)
         patch_openai_classes(quiet=True)
         patch_anthropic_classes(quiet=True)
@@ -162,6 +176,8 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., _Run]]:
     yield _install
     unpatch_openai_classes()
     unpatch_anthropic_classes()
+    for run in runs:
+        run.session.event_queue.close()
 
 
 def _completion(content: str | None = "ok", tool_id: str | None = "call_1") -> dict[str, Any]:
@@ -880,6 +896,33 @@ def test_a_dropped_event_is_logged_after_the_lock_is_released() -> None:
     assert logged == [("other", True), ("sender", False)]
 
 
+def test_the_sessions_own_queue_leaves_its_drops_to_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = _Run(own_queue=True)
+    session = run.session
+    answer = threading.Event()
+
+    def held(_payload: dict[str, Any], **_options: Any) -> tuple[None, bool]:
+        answer.wait(timeout=30)
+        return None, False
+
+    run.client.post_event.side_effect = held
+    locked: list[bool] = []
+    monkeypatch.setattr(
+        session.event_queue, "warn_dropped", lambda: locked.append(session._lock.locked())
+    )
+    try:
+        # One event is being posted, at most; the queue is full, and one more.
+        for _ in range(_MAX_QUEUE_SIZE + 2):
+            session.send(session._build_payload(EventType.PRE_CALL))
+    finally:
+        answer.set()
+        session.event_queue.close()
+    assert locked
+    assert not any(locked)
+
+
 def test_the_childs_signals_and_end_follow_its_calls_in_the_queue() -> None:
     run = _Run()
     child = run.child("child")
@@ -1013,6 +1056,36 @@ def test_a_stop_on_a_child_refuses_it_and_what_runs_inside_it(
     assert "close_reason" not in run.on(sibling, "session_end")[0]
 
 
+def test_a_stop_fetched_by_a_childs_event_refuses_that_child_alone(
+    installed: Callable[..., _Run],
+) -> None:
+    """The whole way: the session's own queue posts the child's event, the
+    response names the child, and the directive thread acts on it."""
+    run = installed(own_queue=True)
+    child = run.child("child")
+    stop = dataclasses.replace(_stop(), session_id=child.child_session_id)
+    acknowledged = threading.Event()
+
+    def post_event(payload: dict[str, Any], **_options: Any) -> tuple[Directive | None, bool]:
+        run.queue.enqueue(payload)
+        if payload["event_type"] == "directive_result":
+            acknowledged.set()
+        asks = (payload["session_id"], payload["event_type"])
+        return (stop if asks == (child.child_session_id, "pre_call") else None), False
+
+    run.client.post_event.side_effect = post_event
+    client = _openai()
+    _in(child, lambda: client.chat.completions.create(**ASK))
+    assert acknowledged.wait(timeout=30), "no acknowledgement of the Stop was posted"
+
+    (ack,) = run.on(child, "directive_result")
+    assert ack["directive_name"] == "shutdown"
+    assert run.on(None) == []
+    with pytest.raises(DirectiveError, match="enough"):
+        _in(child, lambda: client.chat.completions.create(**ASK))
+    client.chat.completions.create(**ASK)
+
+
 def test_a_stop_on_the_sensors_session_refuses_every_child(
     installed: Callable[..., _Run],
 ) -> None:
@@ -1039,6 +1112,26 @@ def test_a_stop_on_the_sensors_session_is_acknowledged_there_inside_a_child(
     assert ack["directive_name"] == action.value
     with pytest.raises(DirectiveError, match="all"):
         run.session.raise_if_shutdown()
+
+
+@pytest.mark.parametrize(
+    ("named", "stopped"),
+    [("child", "child"), (None, "child"), ("root", "root"), ("another", None)],
+)
+def test_a_stop_in_the_answer_to_a_childs_posted_call_acts_on_the_session_it_names(
+    named: str | None, stopped: str | None
+) -> None:
+    """A synchronous post reads its own answer. One that names no session
+    is for the event's."""
+    run = _Run()
+    child = run.child("child")
+    ids = {"child": child.child_session_id, "root": ROOT, "another": str(uuid.uuid4())}
+    stop = dataclasses.replace(_stop(), session_id=ids[named] if named else None)
+    run.client.post_event.return_value = (stop, False)
+    usage = TokenUsage(input_tokens=1, output_tokens=1)
+    _in(child, lambda: run.session.post_call_event(EventType.POST_CALL, usage, MODEL, 1))
+    assert (child.stop_reason == "enough") is (stopped == "child")
+    assert run.session._shutdown_requested is (stopped == "root")
 
 
 def test_a_stop_for_an_ended_child_is_not_reported_on_its_parent() -> None:

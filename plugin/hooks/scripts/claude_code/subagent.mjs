@@ -13,7 +13,6 @@ import { PLUGIN_VERSION } from "../core/config.mjs";
 import { sendEvent } from "../core/poster.mjs";
 import {
   claimSessionStart,
-  claimSubagentEnded,
   clearPendingSessionStart,
   clearSessionStarted,
   clearSubagentEnded,
@@ -24,6 +23,7 @@ import {
   markSubagentEnded,
   owedToolCallHeld,
   oweSubagentEnd,
+  oweSubagentEndOnce,
   pendingSessionStart,
   readOwedSubagentEnds,
   releaseOwedSubagentEnd,
@@ -1162,10 +1162,21 @@ export async function finishSubagentExecution({ cfg, childBase, entry, bounds = 
 // The end_reason of a subagent that was interrupted.
 const INTERRUPTED_END_REASON = "interrupted";
 
+/**
+ * The event id of the session_end of one subagent execution, derived from
+ * its child session and its time, so every send of it is the same event: a
+ * hook killed after the server accepted the end leaves it owed, a later
+ * one sends it again, and the workers store an event id once.
+ */
+export function subagentEndEventId(childSessionId, at) {
+  return uuid5(NAMESPACE_FLIGHTDECK, `flightdeck://claude-code/subagent_end/${childSessionId}/${at}`);
+}
+
 /** The session_end of one subagent execution, dated when its SubagentStop ran or when it was interrupted. */
 function subagentEndPayload({ cfg, childBase, entry, hookEvent }) {
   const payload = {
     ...childBase,
+    id: subagentEndEventId(childBase.session_id, entry.at),
     event_type: "session_end",
     tool_name: null,
     tool_input: null,
@@ -1240,14 +1251,11 @@ export async function oweInterruptedSubagentEnds({ outerSessionId, parentTranscr
       // The child's agent id joins the subagent's type, which only the meta
       // file gives outside its hooks; without it the child cannot be named.
       const meta = readSubagentMeta(transcript);
-      // Another hook of the session can find the same child at the same
-      // moment: only the one that leaves the marker owes the end. Without
-      // the marker the next Stop would end the child again.
-      if (!meta || !claimSubagentEnded(child, at)) return false;
+      if (!meta) return false;
       const role = typeof meta.agentType === "string" ? meta.agentType : "";
-      oweSubagentEnd(outerSessionId, child, { agent, role, transcript, parentTranscript, at, ended: true, interrupted: true });
-      // Not held: the flush that follows, or any later one, sends it.
-      releaseOwedSubagentEnd(outerSessionId, child);
+      // Another hook of the session can find the same child at the same
+      // moment. The flush that follows, or any later one, sends the end.
+      oweSubagentEndOnce(outerSessionId, child, { agent, role, transcript, parentTranscript, at, interrupted: true });
       return false;
     });
     if (running.length === 0 || Date.now() >= deadline) return;

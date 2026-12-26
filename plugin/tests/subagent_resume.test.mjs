@@ -20,7 +20,8 @@
 //     stays open when it was resumed meanwhile, and a stop for a subagent
 //     that never existed sends nothing;
 //   * a subagent that was interrupted, which gets no SubagentStop, is ended
-//     by the parent's Interrupt, Stop or SessionEnd.
+//     by the parent's Interrupt, Stop or SessionEnd: once, when two of them
+//     find it at the same moment and when one is killed at any step.
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -32,6 +33,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -45,6 +47,7 @@ import {
   RESUME_PROMPT_WAIT_MS,
   SUBAGENT_FINAL_TURN_WAIT_MS,
   _subagentChildSessionId,
+  subagentEndEventId,
   subagentResumedAfterFinalTurn,
   subagentResumeMessage,
   waitForFinalTurn,
@@ -307,7 +310,8 @@ describe("a subagent across two coordinator sessions, a failed POST and two resu
       }
       // The failed turn and the failed end were each sent again once.
       assert.equal(callsOf(tried(), m2).length, 2);
-      assert.equal(ofSession(tried(), c1, "session_end").length, 2);
+      const ends = ofSession(tried(), c1, "session_end");
+      assert.deepEqual(ends.map((b) => b.id), Array(2).fill(subagentEndEventId(c1, ends[0].timestamp)), "the same event again");
       // S1's child: one execution, its end after its calls.
       assert.equal(ofSession(bodies, c1, "session_start").length, 1);
       assert.equal(ofSession(bodies, c1, "session_end").length, 1);
@@ -1164,39 +1168,105 @@ describe("a subagent that was interrupted", () => {
     assert.deepEqual(events(), ["session_start"]);
   });
 
-  it("is owed one end when two hooks find it at the same moment", async () => {
+  /**
+   * Another interrupted subagent that has started: ``agent``, with its files
+   * beside those of ``parent``'s conversation. Returns its child session id.
+   */
+  function interruptedSubagent({ agent, agentType, parent, sid, stateDir }) {
+    const subagents = join(parent.replace(/\.jsonl$/, ""), "subagents");
+    mkdirSync(subagents, { recursive: true });
+    append(join(subagents, `agent-${agent}.jsonl`), [...cutOff(msgId()), markerRecord()]);
+    writeFileSync(join(subagents, `agent-${agent}.meta.json`), JSON.stringify({ agentType }));
+    const child = _subagentChildSessionId(sid, agent);
+    writeFileSync(join(stateDir, `started-${child}.txt`), now());
+    return child;
+  }
+  /** How many ends the server accepted for each of ``children``. */
+  const endCounts = (children) => children.map((child) => ofSession(capture.accepted(), child, "session_end").length);
+
+  it("is ended once when two hooks find it at the same moment", async () => {
     const { conv, box, sid } = await working();
-    // Ten more of them, each found by both processes at one agreed time.
-    const agents = Array.from({ length: 10 }, (_, i) => `a${i}`);
-    const folders = agents.map((agent) => {
-      const parent = join(conv.dir, `${agent}.jsonl`);
-      const subagents = join(conv.dir, agent, "subagents");
-      mkdirSync(subagents, { recursive: true });
-      append(join(subagents, `agent-${agent}.jsonl`), [...cutOff(msgId()), markerRecord()]);
-      writeFileSync(join(subagents, `agent-${agent}.meta.json`), JSON.stringify({ agentType: conv.agentType }));
-      const child = _subagentChildSessionId(sid, agent);
-      writeFileSync(join(box.stateDir, `started-${child}.txt`), now());
-      return { parent, child };
+    // Ten of them, each found by both processes at one agreed time.
+    const found = Array.from({ length: 10 }, (_, i) => {
+      const parent = join(conv.dir, `a${i}.jsonl`);
+      return { parent, child: interruptedSubagent({ agent: `a${i}`, agentType: conv.agentType, parent, sid, stateDir: box.stateDir }) };
     });
-    const scripts = new URL("../hooks/scripts/", import.meta.url);
+    const subagentModule = new URL("../hooks/scripts/claude_code/subagent.mjs", import.meta.url).href;
     const hookScript = `
-      import { oweInterruptedSubagentEnds } from ${JSON.stringify(new URL("claude_code/subagent.mjs", scripts).href)};
-      import { dropOwedSubagentEnd, takeOwedSubagentEnd } from ${JSON.stringify(new URL("core/state.mjs", scripts).href)};
-      const [sid, folders, start] = JSON.parse(process.argv[1]);
-      const taken = [];
-      for (const [i, { parent, child }] of folders.entries()) {
+      import { oweInterruptedSubagentEnds, sendOwedSubagentEnds } from ${JSON.stringify(subagentModule)};
+      const [sid, parents, start, server] = JSON.parse(process.argv[1]);
+      const session = { outerSessionId: sid, basePayload: { session_id: sid }, agentName: "a", identityUser: "u", identityHostname: "h" };
+      for (const [i, parentTranscript] of parents.entries()) {
         while (Date.now() < start + i * 100);
-        await oweInterruptedSubagentEnds({ outerSessionId: sid, parentTranscript: parent });
-        if (takeOwedSubagentEnd(sid, child)) taken.push(child);
-        dropOwedSubagentEnd(sid, child);
-      }
-      process.stdout.write(JSON.stringify(taken));`;
+        await oweInterruptedSubagentEnds({ outerSessionId: sid, parentTranscript });
+        await sendOwedSubagentEnds({ cfg: { server, token: "tok_test" }, ...session });
+      }`;
     // Late enough that both processes have loaded.
-    const args = ["--input-type=module", "-e", hookScript, JSON.stringify([sid, folders, Date.now() + 1500])];
-    const hook = () => promisify(execFile)(process.execPath, args, { env: box.env, timeout: 20_000 });
-    const ends = (await Promise.all([hook(), hook()])).flatMap(({ stdout }) => JSON.parse(stdout));
-    assert.deepEqual(ends.sort(), folders.map(({ child }) => child).sort());
+    const args = [sid, found.map(({ parent }) => parent), Date.now() + 1500, box.env.FLIGHTDECK_SERVER];
+    const hook = () =>
+      promisify(execFile)(process.execPath, ["--input-type=module", "-e", hookScript, JSON.stringify(args)], {
+        env: box.env,
+        timeout: 20_000,
+      });
+    await Promise.all([hook(), hook()]);
+    assert.deepEqual(endCounts(found.map(({ child }) => child)), found.map(() => 1));
   });
+
+  /** Where a hook started with signalledAt leaves its pid before it sends itself the signal. */
+  const signalledFile = (env) => join(env.TMPDIR, "signalled.txt");
+  /**
+   * The hook environment ``env`` in which the hook sends itself ``signal``
+   * at its ``nth`` call of node:fs's ``fn`` on a path that holds ``part``,
+   * before the call or, with ``done``, after it.
+   */
+  function signalledAt(env, { fn, part, nth = 1, done = false, signal = "SIGKILL" }) {
+    const preload = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const { ${fn}: real, writeFileSync, renameSync } = fs;
+      const file = ${JSON.stringify(signalledFile(env))};
+      const stop = () => {
+        writeFileSync(file + ".tmp", String(process.pid));
+        renameSync(file + ".tmp", file);
+        process.kill(process.pid, ${JSON.stringify(signal)});
+      };
+      let calls = 0;
+      fs.${fn} = (...args) => {
+        const hit = args.some((arg) => typeof arg === "string" && arg.includes(${JSON.stringify(part)})) && ++calls === ${nth};
+        if (hit && !${done}) stop();
+        const result = real(...args);
+        if (hit && ${done}) stop();
+        return result;
+      };
+      syncBuiltinESMExports();`;
+    return { ...env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
+  }
+
+  for (const [moment, call, sent, next, extra] of [
+    ["has owed the end and not left the marker", { fn: "renameSync", part: "subagent-ends-", done: true }, 0, "Stop", {}],
+    ["has left the marker", { fn: "writeFileSync", part: "subagent-ended-", done: true }, 0, "SessionEnd", { reason: "other" }],
+    ["has sent the end and not noted it", { fn: "unlinkSync", part: "subagent-ends-" }, 1, "Stop", {}],
+  ]) {
+    it(`is ended by the next ${next} when the hook that found it is killed once it ${moment}`, async () => {
+      const { conv, box, child, bodies, hook } = await working();
+      const marker = markerRecord();
+      append(conv.sub, [...cutOff(msgId()), marker]);
+      const killed = await runScript(JSON.stringify(rootHook(conv, "Stop")), signalledAt(box.env, call));
+      assert.notEqual(killed.code, 0, "the hook was killed");
+      assert.deepEqual(endCounts([child]), [sent]);
+      await hook(next, extra);
+      await hook("Stop");
+      const ends = ofSession(bodies(), child, "session_end");
+      assert.equal(ends.length, sent + 1);
+      // A copy is the same event, which the workers store once.
+      for (const end of ends) {
+        assertIngestionContract(end);
+        assert.equal(end.id, subagentEndEventId(child, marker.timestamp));
+        assert.equal(end.timestamp, marker.timestamp);
+        assert.equal(end.end_reason, "interrupted");
+      }
+    });
+  }
 
   it("keeps its reason when the end's POST fails, and can be resumed", async () => {
     const { conv, box, child, bodies, events, hook } = await working();

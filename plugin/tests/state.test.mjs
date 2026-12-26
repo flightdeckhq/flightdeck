@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   utimesSync,
@@ -39,6 +40,7 @@ import {
   markTurnSent,
   markerKeyFor,
   oweSubagentEnd,
+  oweSubagentEndOnce,
   oweToolCall,
   readOwedSubagentEnds,
   readOwedToolCalls,
@@ -60,6 +62,7 @@ import {
   PENDING_START_REUSE_MAX_MS,
   releaseSessionStart,
   stateDir,
+  subagentEndedAt,
   swapSessionCwd,
   takeOwedSubagentEnd,
   takeOwedToolCall,
@@ -476,6 +479,62 @@ describe("ended subagent marker and owed subagent ends", () => {
     assert.deepEqual(readOwedToolCalls(sid), {});
     assert.equal(existsSync(join(stateDir(), `tool-calls-${sid}.json`)), false);
     assert.equal(Object.keys(readOwedSubagentEnds(sid)).length, 1, "the owed ends are untouched");
+  });
+});
+
+describe("the end of a subagent no SubagentStop ends", () => {
+  const at = "2026-12-25T10:00:00.000Z";
+  const entry = { agent: "a1", role: "Explore", transcript: null, parentTranscript: null, at, interrupted: true };
+  const owed = { ...entry, ended: true, pid: null };
+
+  /** A session that owes ``child``'s end, held by the process ``holder``, or owes none. */
+  function owing(holder = null) {
+    process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
+    mkdirSync(stateDir(), { recursive: true });
+    const [outer, child] = [randomUUID(), randomUUID()];
+    const path = join(stateDir(), `subagent-ends-${outer}.json`);
+    if (holder !== null) writeFileSync(path, JSON.stringify({ [child]: { agent: "a1", pid: holder } }));
+    return { outer, child, path };
+  }
+
+  it("is owed, held by nobody, and the marker has its time", () => {
+    const { outer, child } = owing();
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: owed });
+    assert.equal(subagentEndedAt(child), Date.parse(at));
+  });
+
+  it("is not owed when the marker is there", () => {
+    const { outer, child } = owing();
+    markSubagentEnded(child, at);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), {});
+  });
+
+  it("is left to the live process that holds it, the marker too", () => {
+    const { outer, child } = owing(process.ppid);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: { agent: "a1", pid: process.ppid } });
+    assert.equal(isSubagentEnded(child), false);
+  });
+
+  it("is owed again when the process that held it died before it left the marker", () => {
+    const { outer, child } = owing(2147483646);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: owed });
+    assert.equal(isSubagentEnded(child), true);
+  });
+
+  it("leaves no marker when it cannot be recorded, so that a later hook tries again", () => {
+    const { outer, child, path } = owing();
+    // A directory in the file's place, which the rename cannot replace.
+    mkdirSync(path);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.equal(isSubagentEnded(child), false);
+    rmdirSync(path);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: owed });
+    assert.equal(isSubagentEnded(child), true);
   });
 });
 

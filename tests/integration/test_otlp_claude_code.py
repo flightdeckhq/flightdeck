@@ -257,7 +257,9 @@ def test_bash_export_lands_as_a_claude_code_session(flavor: str) -> None:
     assert call["tokens_cache_read"] == 12026
     assert call["tokens_cache_creation"] == 6425
     assert call["cost_source"] == "agent"
-    assert call["cost_reported"] == pytest.approx(0.000962585)
+    # The client reports 0.000962585; a cost is stored to eight places,
+    # a half rounded away from zero, on both databases.
+    assert call["cost_reported"] == 0.00096259
     assert call["billing_mode"] == "subscription"
     assert call["provider"] == "anthropic"
     assert call["payload"]["speed"] == "standard"
@@ -367,6 +369,47 @@ def test_startup_checks_open_no_session(flavor: str) -> None:
         "pre_call",
         "session_start",
     ]
+
+
+def test_a_background_request_does_not_name_the_session_s_model(flavor: str) -> None:
+    """The scenario's background requests (edited records) run on another
+    model than its conversation. The first gives the session a model until
+    the conversation names its own; the last two, which come after it,
+    leave that one."""
+    small, main = "claude-haiku-4-5-20251001", "claude-haiku-5-5"
+    replay = Replay("background-calls-json", flavor)
+
+    def model_once(ready: Any) -> tuple[list[dict[str, Any]], Any]:
+        events = _events_when(replay.session_id, ready)
+        return events, get_session_detail(replay.session_id)["session"]["model"]
+
+    # The worker writes the session row before the event's own row, so a
+    # stored event has already had its say on the model.
+    replay.send(last=1)
+    assert model_once(lambda ev: len(_of(ev, "post_call")) == 1)[1] == small
+    replay.send(first=1, last=2)
+    assert model_once(lambda ev: len(_of(ev, "post_call")) == 3)[1] == main
+    replay.send(first=2)
+    events, model = model_once(
+        lambda ev: len(_of(ev, "post_call")) == 4 and len(_of(ev, "llm_error")) == 1
+    )
+    assert model == main
+    assert replay.rejected == replay.unmapped, replay.messages
+
+    # Each is still an event of its own, on its own model, and counted.
+    calls = _of(events, "post_call")
+    assert (
+        sorted(
+            (c["payload"]["provider_metadata"]["query_source"], c["model"])
+            for c in calls
+        )
+        == [("compact", small)] * 2 + [("sdk", main)] * 2
+    )
+    error = _of(events, "llm_error")[0]
+    assert error["model"] == small
+    assert "terminal" not in error["payload"]
+    session = get_session_detail(replay.session_id)["session"]
+    assert session["tokens_used"] == sum(c["tokens_total"] for c in calls)
 
 
 def test_subagent_is_a_child_session_ended_by_subagent_completed(flavor: str) -> None:

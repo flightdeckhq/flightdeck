@@ -1,0 +1,101 @@
+{
+ "resourceMetrics": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.1"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "a15f5cd1-c787-424b-9555-26f766654ca1"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "strands-agents"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "1.69.0"
+      }
+     }
+    ]
+   },
+   "scopeMetrics": [
+    {
+     "scope": {
+      "name": "strands.telemetry.metrics"
+     },
+     "metrics": [
+      {
+       "name": "strands.event_loop.cycle_count",
+       "unit": "Count",
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "55ad0e90-75bb-42ea-b0d1-a9b60bc71646"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215322399390202",
+          "timeUnixNano": "1798215322886725316",
+          "asInt": "1"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "strands.event_loop.start_cycle",
+       "unit": "Count",
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "event_loop_cycle_id",
+            "value": {
+             "stringValue": "55ad0e90-75bb-42ea-b0d1-a9b60bc71646"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798215322399478874",
+          "timeUnixNano": "1798215322886725316",
+          "asInt": "1"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

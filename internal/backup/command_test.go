@@ -262,6 +262,10 @@ func TestRestoreCommand_ThroughALinkedDataDir(t *testing.T) {
 	if !strings.Contains(c.stdout.String(), "The database it replaced is "+realDB+".replaced-20261119T093000Z") {
 		t.Errorf("the output does not name the replaced database:\n%s", c.output())
 	}
+	// service install drops every flag it is not given again.
+	if !strings.Contains(c.stdout.String(), "flightdeck service install with those flags") {
+		t.Errorf("the output does not say to repeat the service's flags:\n%s", c.output())
+	}
 }
 
 // An interrupted restore found by the next restore is undone first, and

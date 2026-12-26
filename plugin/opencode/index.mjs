@@ -2,6 +2,7 @@
 // Plugin (OpenCode) > Loading).
 
 import { guarded, openInstance } from "./instance.mjs";
+import { Reporter } from "./v2.mjs";
 
 /** OpenCode 2. Returns what OpenCode calls, and waits for, when it closes the folder. */
 async function setup(ctx) {
@@ -9,7 +10,11 @@ async function setup(ctx) {
   // neither events nor sessions.
   if (!ctx?.session) return undefined;
   const instance = await openInstance(ctx.location.directory);
-  return instance ? guarded("closing", () => instance.close()) : undefined;
+  if (!instance) return undefined;
+  const reporter = new Reporter(ctx, instance);
+  instance.reportWith(reporter);
+  await reporter.start();
+  return guarded("closing", () => instance.close());
 }
 
 /** OpenCode 1. Returns its hooks. */

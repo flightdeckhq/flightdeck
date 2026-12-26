@@ -1,0 +1,11 @@
+{
+ "sessionId": "bc52777d-ffb7-4b9d-95cc-1928d76ad57b",
+ "timestamp": 1798211099716,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_1",
+ "serverName": "shared",
+ "toolName": "echo",
+ "arguments": {
+  "text": "shared"
+ }
+}

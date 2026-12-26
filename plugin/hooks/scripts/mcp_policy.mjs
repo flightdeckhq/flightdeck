@@ -210,7 +210,8 @@ export function classifyServer(policies, serverUrl, serverName) {
 }
 
 // Restrictiveness rank of an entry's decision; higher is stricter. The
-// API's resolve query and the sensor rank the same way.
+// sensor ranks the same way. The API's resolve endpoint puts an
+// interactive deny just below a block; here it counts as a block.
 const DECISION_RANK = { allow: 0, warn: 1, block: 2 };
 
 function entryDecision(entry) {

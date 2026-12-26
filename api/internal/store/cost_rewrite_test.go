@@ -597,6 +597,16 @@ func TestCostCoverage_ListsTheFirstFiftyUnpricedModels(t *testing.T) {
 			if !slices.Equal(second.Totals.ModelsUnpriced, []string{"only-the-second-agents"}) {
 				t.Errorf("the second agent lists %q", second.Totals.ModelsUnpriced)
 			}
+			// Asked for together, each agent has its own fifty.
+			both, err := s.AgentSummaries(ctx, agents, "24h", "hour")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(both.Summaries) != 2 ||
+				!slices.Equal(both.Summaries[0].Totals.ModelsUnpriced, first.Totals.ModelsUnpriced) ||
+				!slices.Equal(both.Summaries[1].Totals.ModelsUnpriced, second.Totals.ModelsUnpriced) {
+				t.Errorf("together the agents list %+v", both.Summaries)
+			}
 		})
 	}
 }

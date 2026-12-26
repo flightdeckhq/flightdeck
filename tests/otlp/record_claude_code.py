@@ -17,10 +17,10 @@ record, in a folder of its own:
 
 Your own Claude Code is never run: every ``claude`` on PATH, and anything
 in ``~/.local/share/claude``, ``~/.local/bin`` or ``~/.claude``, is
-refused. An npm install that is not on PATH is not recognised. Each scenario gets a
-home, a configuration folder and an environment of its own, made for it
-and deleted afterwards, so no login, setting, plugin or memory file of
-yours is in a recording.
+refused. An npm install that is not on PATH is not recognised. Each
+scenario gets a home, a configuration folder and an environment of its
+own, made for it and deleted afterwards, so no login, setting, plugin or
+memory file of yours is in a recording.
 
 Each scenario makes real model calls with ``ANTHROPIC_API_KEY`` (a
 throwaway home has no login), so run it by hand when Claude Code changes,

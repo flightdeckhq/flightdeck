@@ -1,0 +1,141 @@
+{
+ "scenario": "subagent-protobuf",
+ "about": "an agent whose tool is a second agent (Agent.as_tool), which calls get_weather",
+ "framework": "openai-agents",
+ "instrumentation": "opentelemetry-instrumentation-openai-agents-v2 (OpenTelemetry contrib)",
+ "model": "openai gpt-4o-mini",
+ "protocol": "http/protobuf",
+ "env": {
+  "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "true"
+ },
+ "runner_args": [
+  "subagent"
+ ],
+ "outcome": "completed",
+ "provider_calls": [
+  {
+   "path": "/v1/responses",
+   "status": 200,
+   "usage": {
+    "input_tokens": 93,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 23,
+    "output_tokens_details": {
+     "reasoning_tokens": 0
+    },
+    "total_tokens": 116
+   }
+  },
+  {
+   "path": "/v1/responses",
+   "status": 200,
+   "usage": {
+    "input_tokens": 67,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 15,
+    "output_tokens_details": {
+     "reasoning_tokens": 0
+    },
+    "total_tokens": 82
+   }
+  },
+  {
+   "path": "/v1/responses",
+   "status": 200,
+   "usage": {
+    "input_tokens": 97,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 17,
+    "output_tokens_details": {
+     "reasoning_tokens": 0
+    },
+    "total_tokens": 114
+   }
+  },
+  {
+   "path": "/v1/responses",
+   "status": 200,
+   "usage": {
+    "input_tokens": 140,
+    "input_tokens_details": {
+     "cache_write_tokens": 0,
+     "cache_write_tokens_details": {
+      "ttl_12h_tokens": 0,
+      "ttl_30m_tokens": 0
+     },
+     "cached_tokens": 0
+    },
+    "output_tokens": 17,
+    "output_tokens_details": {
+     "reasoning_tokens": 0
+    },
+    "total_tokens": 157
+   }
+  }
+ ],
+ "versions": {
+  "pydantic-ai-slim": "2.81.0",
+  "strands-agents": "1.69.0",
+  "openai-agents": "0.27.0",
+  "opentelemetry-instrumentation-openai-agents-v2": "0.1.0",
+  "openai": "3.67.0",
+  "anthropic": "2.20.0",
+  "google-genai": "2.34.0",
+  "opentelemetry-sdk": "1.46.1",
+  "opentelemetry-semantic-conventions": "0.67b1",
+  "opentelemetry-util-genai": "1.3b0",
+  "opentelemetry-exporter-otlp-proto-http": "1.46.1",
+  "opentelemetry-exporter-otlp-json-http": "0.67b1"
+ },
+ "requests": [
+  {
+   "file": "001-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215202643479469"
+  },
+  {
+   "file": "002-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215204033940582"
+  },
+  {
+   "file": "003-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215204036418258"
+  },
+  {
+   "file": "004-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215204039131645"
+  }
+ ]
+}

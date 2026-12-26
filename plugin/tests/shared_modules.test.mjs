@@ -11,6 +11,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { resolveConfig } from "../hooks/scripts/core/config.mjs";
 import { log, setLog } from "../hooks/scripts/core/log.mjs";
 import { MAX_EVENT_BODY_BYTES, postEvent, serializeEvent } from "../hooks/scripts/core/poster.mjs";
+import { subagentMessageFields } from "../hooks/scripts/core/subagent_message.mjs";
 import { PLUGIN_ROOT } from "./hook_shells.mjs";
 
 const SCRIPTS = join(PLUGIN_ROOT, "hooks", "scripts");
@@ -55,7 +56,14 @@ describe("the import boundary", () => {
 
   it("covers the shared modules", () => {
     const names = shared.map((file) => relative(SCRIPTS, file).replaceAll("\\", "/"));
-    for (const name of ["core/directives.mjs", "core/log.mjs", "core/tool_content.mjs", "remembered_decisions.mjs"]) {
+    for (const name of [
+      "core/directives.mjs",
+      "core/log.mjs",
+      "core/signal_data.mjs",
+      "core/subagent_message.mjs",
+      "core/tool_content.mjs",
+      "remembered_decisions.mjs",
+    ]) {
       assert.ok(names.includes(name), name);
     }
   });
@@ -71,6 +79,33 @@ describe("the import boundary", () => {
       for (const target of relativeImports(file)) assert.ok([...shared, ...integrations].includes(target), target);
     });
   }
+});
+
+describe("a sub-agent's message", () => {
+  const at = "2026-12-26T00:00:00.000Z";
+  // As JSON the body has two bytes more.
+  const bodyOf = (bytes) => "x".repeat(bytes - 2);
+
+  it("is inline up to 8 KiB, in the event's content above that, and dropped over 2 MiB", (t) => {
+    const lines = [];
+    setLog((line) => lines.push(line));
+    t.after(() => setLog(null));
+    const inline = bodyOf(8 * 1024);
+    assert.deepEqual(subagentMessageFields(inline, "incoming", at), { incoming_message: { body: inline, captured_at: at } });
+    const large = bodyOf(8 * 1024 + 1);
+    const { outgoing_message: stub, has_content: has, content } = subagentMessageFields(large, "outgoing", at);
+    assert.deepEqual([stub, has], [{ has_content: true, content_bytes: 8 * 1024 + 1, captured_at: at }, true]);
+    assert.deepEqual([content.provider, content.response], ["flightdeck-subagent", { direction: "outgoing", body: large, captured_at: at }]);
+    assert.equal(subagentMessageFields(bodyOf(2 * 1024 * 1024), "incoming", at).has_content, true);
+    assert.deepEqual(lines, []);
+    assert.deepEqual(subagentMessageFields(bodyOf(2 * 1024 * 1024 + 1), "incoming", at), {});
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /incoming_message body exceeds 2097152-byte hard cap \(size=2097153 bytes\); dropped/);
+  });
+
+  it("that is not there leaves no field", () => {
+    assert.deepEqual(subagentMessageFields(null, "incoming", at), {});
+  });
 });
 
 describe("the log", () => {

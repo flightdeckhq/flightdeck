@@ -93,20 +93,26 @@ func (l outputLog) moveAside() (int64, error) {
 	if err != nil || !out.Mode().IsRegular() || out.Size() <= maxLogBytes {
 		return 0, nil
 	}
-	log, err := os.Open(l.path)
+	// Compared before the log is opened: one this process may not read is
+	// no error while its output goes elsewhere.
+	info, err := os.Stat(l.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = log.Close() }()
-	if info, err := log.Stat(); err != nil || !os.SameFile(info, out) || !appends(l.stdout) {
+	if !os.SameFile(info, out) || !appends(l.stdout) {
 		return 0, nil
 	}
 	if info, err := l.stderr.Stat(); err == nil && os.SameFile(info, out) && !appends(l.stderr) {
 		return 0, nil
 	}
+	log, err := os.Open(l.path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = log.Close() }()
 	if err := copyLogEnd(log, out.Size(), previousLog(l.path)); err != nil {
 		return 0, err
 	}

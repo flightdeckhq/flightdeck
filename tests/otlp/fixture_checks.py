@@ -6,9 +6,9 @@ Two trees: ``tests/fixtures/otlp`` (what exports OpenTelemetry) and
 ``<agent>-<version>/<scenario>/manifest.json`` with its files beside it.
 
 Shared by the recorders (tests/otlp/recorder.py, used by
-record_claude_code.py, record_codex.py, record_gemini_cli.py and
-record_genai.py), which refuse to write a scenario that fails them, and by
-tests/integration/test_otlp_fixtures.py.
+record_claude_code.py, record_codex.py, record_gemini_cli.py,
+record_genai.py and tests/agents/record_copilot.py), which refuse to write a
+scenario that fails them, and by tests/integration/test_otlp_fixtures.py.
 Dependency-free: protobuf files are read with a minimal wire-format
 walker, so the checks run where opentelemetry-proto is not installed.
 """
@@ -68,8 +68,8 @@ DROPPED_EVENTS = {"claude_code.managed_settings_resolved", "claude_code.plugin_l
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # Credentials and account ids, by their published shapes: an Anthropic or
 # OpenAI API key (sk-...), a Google API key of either form, an OpenAI
-# organization or project id, an AWS access key id, a Google OAuth access token, a GitHub
-# token, a Flightdeck token.
+# organization or project id, an AWS access key id, a Google OAuth access
+# token, a GitHub token, a Flightdeck token.
 CREDENTIAL = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{20,}"
     r"|AIza[0-9A-Za-z_-]{30,}"
@@ -98,6 +98,8 @@ TREES = (FIXTURES / "otlp", FIXTURES / "agents")
 # The coding agents a fixture can be of, by connector id: the coding types
 # of contracts/client_types.json (a test compares the two).
 AGENTS = {"claude-code", "codex", "opencode", "gemini-cli", "copilot", "cursor"}
+# The origin of a scenario nobody recorded.
+WRITTEN = "written from source"
 # Where a coding agent's payloads came from, and what each origin has to
 # state beside itself.
 SOURCES: dict[str, tuple[str, ...]] = {
@@ -107,7 +109,7 @@ SOURCES: dict[str, tuple[str, ...]] = {
     # shows.
     "edited recording": ("edited_from", "edits"),
     "third-party capture": ("project", "licence"),
-    "written from source": ("written_from",),
+    WRITTEN: ("written_from",),
 }
 # Recorded before a manifest said where it came from.
 _BEFORE_SOURCES = {"claude-code-2.1.316"}
@@ -328,11 +330,20 @@ def manifest_problems(scenario: Path) -> list[str]:
         return []
     where = f"{folder}/{scenario.name}: manifest"
     out = []
-    for key in ("scenario", "agent", "version", "system"):
+    # A scenario somebody wrote ran nowhere, and must not look as if it had.
+    ran = manifest.get("source") != WRITTEN
+    for key in ("scenario", "agent", "version", *(("system",) if ran else ())):
         if not (isinstance(manifest.get(key), str) and manifest[key]):
             out.append(f"{where} has no {key}")
-    if not (isinstance(manifest.get("commands"), list) and manifest["commands"]):
+    commands = manifest.get("commands")
+    if ran and not (isinstance(commands, list) and commands):
         out.append(f"{where} has no commands")
+    if not ran:
+        out += [
+            f"{where} is {WRITTEN} and states its {key}"
+            for key in ("system", "commands")
+            if key in manifest
+        ]
     if not isinstance(manifest.get("content"), bool):
         out.append(f"{where} does not say whether content was on")
     if manifest.get("scenario") != scenario.name:
@@ -370,7 +381,10 @@ def command_line_problems(scenario: Path) -> list[str]:
     """Every ``process.command_args`` that is not one of the manifest's
     commands. An agent that sends its command line sends whatever was typed
     there, a prompt included, whether it logs prompts or not. The manifest
-    states what a recording typed, so anything else is somebody's own."""
+    states what a recording typed, so anything else is somebody's own.
+
+    Only JSON requests are read. A protobuf request is passed over, not
+    found clean: no recording has a command line in one so far."""
     manifest = json.loads((scenario / "manifest.json").read_text())
     typed = [c[1:] for c in manifest.get("commands") or [] if isinstance(c, list)]
     out = []

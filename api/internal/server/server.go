@@ -124,8 +124,10 @@ func newServer(addr string, s store.Querier, hub *ws.Hub, validator *auth.Valida
 	// Per-agent activity summary.
 	mux.Handle("GET /v1/agents/{agent_id}/summary",
 		gate(handlers.AgentSummaryHandler(s)))
+	mux.Handle("GET /v1/agents/summaries", gate(handlers.AgentSummariesHandler(s)))
 	mux.Handle("GET /v1/sessions", gate(handlers.SessionsListHandler(s)))
 	mux.Handle("GET /v1/sessions/", gate(handlers.SessionsHandler(s)))
+	mux.Handle("GET /v1/sessions/{id}/turns", gate(handlers.SessionTurnsHandler(s)))
 	mux.Handle("GET /v1/events/", gate(handlers.ContentHandler(s)))
 	mux.Handle("GET /v1/policy", gate(handlers.EffectivePolicyHandler(s)))
 	mux.Handle("GET /v1/policies", gate(handlers.PoliciesListHandler(s)))

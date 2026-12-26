@@ -57,6 +57,10 @@ type Querier interface {
 	// LIMIT N`` and the result is re-sorted ASC before returning so the
 	// response shape stays chronological).
 	GetSessionEvents(ctx context.Context, sessionID string, limit int) ([]Event, error)
+	// GetSessionTurns returns a page of a run arranged into turns; nil
+	// when the run does not exist, ErrTurnNotFound when a key in params
+	// names no turn of it. See turns.go.
+	GetSessionTurns(ctx context.Context, params TurnsParams) (*SessionTurns, error)
 	GetEvent(ctx context.Context, eventID string) (*Event, error)
 	GetSessionAttachments(ctx context.Context, sessionID string) ([]time.Time, error)
 	GetEventContent(ctx context.Context, eventID string) (*EventContent, error)
@@ -125,6 +129,10 @@ type Querier interface {
 	// returns zero-valued totals / empty series for an unknown
 	// agent rather than a sentinel.
 	AgentSummary(ctx context.Context, params AgentSummaryParams) (*AgentSummaryResponse, error)
+	// AgentSummaries powers GET /v1/agents/summaries: AgentSummary for
+	// several agents at once, in the order of agentIDs. An id that
+	// names no agent is left out.
+	AgentSummaries(ctx context.Context, agentIDs []string, period, bucket string) (*AgentSummariesResponse, error)
 
 	// MCP Protection Policy methods. Implemented in
 	// mcp_policy_store.go; the SQL all lives in that file per
@@ -135,7 +143,7 @@ type Querier interface {
 	CreateMCPPolicy(ctx context.Context, flavor string, mut MCPPolicyMutation, resolvedEntries []MCPPolicyEntry, actorTokenID *string) (*MCPPolicy, error)
 	UpdateMCPPolicy(ctx context.Context, scope, scopeValue string, mut MCPPolicyMutation, resolvedEntries []MCPPolicyEntry, actorTokenID *string, auditPayloadExtras map[string]any) (*MCPPolicy, error)
 	DeleteMCPPolicy(ctx context.Context, flavor string, actorTokenID *string) error
-	ResolveMCPPolicy(ctx context.Context, flavor, canonicalURL, fingerprint string) (*MCPPolicyResolveResult, error)
+	ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerprint string) (*MCPPolicyResolveResult, error)
 	ListMCPPolicyAuditLog(ctx context.Context, scope, scopeValue, eventType string, from, to *time.Time, limit, offset int) ([]MCPPolicyAuditLog, error)
 	GetMCPPolicyMetrics(ctx context.Context, scope, scopeValue, period string) (*MCPPolicyMetrics, error)
 }
@@ -181,6 +189,15 @@ func (s *Store) readTx(ctx context.Context) (*sql.Tx, error) {
 // the canonical lower-case form.
 func uuidArg(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
+}
+
+// uuidArgs is uuidArg for each of ids.
+func uuidArgs(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = uuidArg(id)
+	}
+	return out
 }
 
 // jsonArg binds JSON for a JSON column: the document as text (SQLite
@@ -237,9 +254,12 @@ func (j jsonStrings) strings() []string {
 // distinctJSONArray is a scalar subquery that collects the distinct
 // values of expr over fromWhere ("FROM ... WHERE ...") as a JSON array
 // of strings, '[]' when there are none. It replaces Postgres'
-// ARRAY(SELECT DISTINCT ...) with a shape both engines produce.
+// ARRAY(SELECT DISTINCT ...) with a shape both engines produce. The CAST
+// keeps the elements strings when a client sent a number where a string
+// belongs: SQLite would otherwise collect a JSON number, which
+// jsonStrings refuses, failing the whole list.
 func (s *Store) distinctJSONArray(expr, fromWhere string) string {
-	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT " + expr + " AS v " + fromWhere + ") dv)"
+	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT CAST(" + expr + " AS TEXT) AS v " + fromWhere + ") dv)"
 }
 
 // Session represents a session row for API responses.

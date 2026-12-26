@@ -1,7 +1,9 @@
 """One Strands Agents run with its OpenTelemetry tracing on.
 
-    run_strands.py tool|tool-error|subagent|cache|model-error
+    run_strands.py tool|gemini|tool-error|subagent|cache|model-error
 
+``gemini`` is the ``tool`` run on Google's model (``GeminiModel``, over
+google-genai), told to think.
 ``cache`` runs two agents with the same long system prompt, whose prefix
 OpenAI caches by itself; ``model-error`` asks for a model that does not
 exist.
@@ -19,15 +21,24 @@ which the driver sets.
 
 from __future__ import annotations
 
+import os
 import sys
 
 import provider_tap
 from otel_setup import cacheable_instructions, finish, install
 from strands import Agent, tool
+from strands.models.gemini import GeminiModel
 from strands.models.openai import OpenAIModel
 from strands.telemetry import StrandsTelemetry
 
 MODEL = {"model_id": "gpt-4o-mini", "params": {"max_tokens": 200}}
+GEMINI_MODEL = {
+    "model_id": "gemini-3.1-flash-lite",
+    "params": {
+        "max_output_tokens": 2000,
+        "thinking_config": {"thinking_level": "HIGH"},
+    },
+}
 # Over the 1024-token prefix OpenAI caches automatically.
 CACHE_LINES = 100
 MISSING_MODEL = "gpt-fd-does-not-exist"
@@ -59,7 +70,13 @@ def main(kind: str) -> None:
     flush = install(
         resource=telemetry.resource, tracer_provider=telemetry.tracer_provider
     )
-    model = OpenAIModel(**MODEL)
+    model = (
+        GeminiModel(
+            client_args={"api_key": os.environ["GEMINI_API_KEY"]}, **GEMINI_MODEL
+        )
+        if kind == "gemini"
+        else OpenAIModel(**MODEL)
+    )
     weather = Agent(
         model=model,
         name="weather_agent",
@@ -91,7 +108,7 @@ def main(kind: str) -> None:
             callback_handler=None,
         )
         prompt = "Reply with one word."
-    elif kind == "tool":
+    elif kind in ("tool", "gemini"):
         agent, prompt = (
             weather,
             "What is the weather in Paris? Use the tool, then answer in one short sentence.",

@@ -17,10 +17,38 @@ X-Flightdeck-Attributes: flightdeck.capture_prompts=true,flightdeck.user=ana,hos
 ```
 
 - The keys are `flightdeck.capture_prompts`, `flightdeck.flavor`, `flightdeck.billing_mode`, `flightdeck.user` (the user of the agent, instead of the one the telemetry names) and `host.name`; others are ignored. The syntax is that of `OTEL_RESOURCE_ATTRIBUTES`: commas between items, values percent-encoded, at most 2 KiB. All five also work as resource attributes.
-- A key in the header replaces the resource's. Capture is the exception: `flightdeck.capture_prompts=false` on either side keeps content out.
+- A key in the header replaces the resource's. Capture is the exception: `flightdeck.capture_prompts=false` on either side keeps content out, and so does a server that stores none ([below](#storing-no-content-from-opentelemetry)).
 - A header Flightdeck cannot read is ignored whole and capture is then off; the export response (`partial_success`) says why.
 - The header speaks for everything in the request. Do not set it on a collector that forwards for several machines or users: they would all show as one agent.
 - In `OTEL_EXPORTER_OTLP_HEADERS`, percent-encode the value, commas and equals signs included: `Authorization=Bearer%20ftd_...,X-Flightdeck-Attributes=flightdeck.capture_prompts%3Dtrue%2Cflightdeck.user%3Dana`.
+
+## Storing no content from OpenTelemetry
+
+Needs a Flightdeck release after v0.11.0. By default content (prompts, responses, tool input and output, error text) is stored when the exporter declares `flightdeck.capture_prompts=true`. Whoever runs the server can turn that off for every OpenTelemetry source at once:
+
+```bash
+flightdeck --otlp-content off
+```
+
+No exporter, header, repository setting or token overrides it. Sessions, tokens, costs and tool names are stored as before, and an exporter that declares capture is told in its export response that the content was not stored. The sensor and the Claude Code plugin do not report over OpenTelemetry, so their own capture settings still apply.
+
+How to set it:
+
+- **As a service:** `flightdeck service install --otlp-content off`, with your other flags. Repeat it every time you run `service install`: the command keeps only the flags you give it, so without this one content is stored again. It prints a warning when the service it replaces had the flag.
+- **Homebrew:** `brew services` cannot pass the setting. Stop that service (`brew services stop flightdeck`) and run `flightdeck service install --no-brew --otlp-content off`.
+- **Docker and Compose:** `FLIGHTDECK_OTLP_CONTENT=off`, with `docker run -e` or in `docker/.env`.
+- **Helm:** `flightdeck.otlpContent: "off"`.
+
+An older binary refuses to start on the flag but ignores the variable. To check that the setting is in force, look for `otlp content capture` with `setting=off` in the server's log; ingestion and the workers log it once each at start.
+
+What changes when you turn it off, and what does not:
+
+- Content that had arrived but was not stored yet is dropped too.
+- Content stored before stays in the database.
+- Events already accepted, with their content, stay in the message bus's file until its age limit (72 hours by default). The API does not serve them.
+- With several pods, it holds for all traffic once every pod has restarted.
+- A session that began with capture on still says so, but its later events carry no content.
+- After you go back to `declared`, sessions that began while it was off stay without content; new ones capture again.
 
 ## Claude Code over OpenTelemetry
 
@@ -53,7 +81,7 @@ What the dashboard shows for such a session:
 
 - A `claude_code` session (`agent_type=coding`) with an `OTEL` pill beside its Claude Code pill, and "via OpenTelemetry" in its run drawer. Its agent is `<user>@<host>`, the user being `flightdeck.user` when you set it, else the signed-in `user.email` (personal data, stored on the agent), else the account id, else `unknown`.
 - It observes only: no Stop, no Stop All and no custom directive reaches it.
-- Content stays off unless the exporter asks for it twice: `flightdeck.capture_prompts=true` (not `1`) in `OTEL_RESOURCE_ATTRIBUTES` turns capture on for the session, and Claude Code then sends the prompt text only with `OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a failed tool's error text only with `OTEL_LOG_TOOL_DETAILS=1`. An API error's message, up to 200 characters, needs only the capture flag, which a repository can set (above). With capture off, Flightdeck stores names, ids, counts, durations and whether each call succeeded. No server setting overrides this; the settings Claude Code runs with decide (see What a repository can change, above). `OTEL_LOG_USER_PROMPTS=1` also makes Claude Code send response text, which Flightdeck does not store; `OTEL_LOG_ASSISTANT_RESPONSES=0` keeps it off the wire.
+- Content stays off unless the exporter asks for it twice: `flightdeck.capture_prompts=true` (not `1`) in `OTEL_RESOURCE_ATTRIBUTES` turns capture on for the session, and Claude Code then sends the prompt text only with `OTEL_LOG_USER_PROMPTS=1`, and tool inputs and a failed tool's error text only with `OTEL_LOG_TOOL_DETAILS=1`. An API error's message, up to 200 characters, needs only the capture flag, which a repository can set (above). With capture off, Flightdeck stores names, ids, counts, durations and whether each call succeeded. The settings Claude Code runs with decide this (see What a repository can change, above), unless the server runs with `--otlp-content off`, which stores no content whatever they say ([above](#storing-no-content-from-opentelemetry)). `OTEL_LOG_USER_PROMPTS=1` also makes Claude Code send response text, which Flightdeck does not store; `OTEL_LOG_ASSISTANT_RESPONSES=0` keeps it off the wire.
 - Running the plugin as well is safe. When the plugin, or the sensor's Agent SDK interceptor, already reports the Claude Code session, its OpenTelemetry records are dropped (counted as rejected in the export response), so nothing is counted twice. The check runs on the session's first export, so a session whose telemetry arrives before the plugin's first event is reported by both.
 - Claude Code sends no event when a session ends. The session goes `stale` after 2 minutes without a record and `lost` after 30, and the workers close it 24 hours after its last record by default (`FLIGHTDECK_ORPHAN_TIMEOUT_HOURS`, `close_reason=orphan_timeout`). A record that arrives later reopens it.
 - Each sub-agent is a child session, labeled with its type as `agent_role`, that closes when Claude Code reports the sub-agent completed; one resumed with `SendMessage` reopens its child session. Claude Code 2.1.310 and later tags a sub-agent's log events, so `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` is not needed: it adds traces, which Flightdeck does not store.
@@ -102,7 +130,7 @@ Then turn on the framework's tracing:
 
 - **Pydantic AI:** a global `TracerProvider` with an OTLP span exporter, and `Agent.instrument_all()`.
 - **Strands Agents:** `StrandsTelemetry().setup_otlp_exporter()`.
-- **OpenAI Agents SDK:** a global `TracerProvider` with an OTLP span exporter, and `OpenAIAgentsInstrumentor().instrument()` from `opentelemetry-instrumentation-openai-agents-v2`. The SDK also exports its traces to OpenAI by default; call `set_trace_processors([])` before `instrument()` to turn that off, as playground script 34 does (the instrumentor adds its processor to the existing ones, so calling it afterwards drops the Flightdeck export too).
+- **OpenAI Agents SDK:** a global `TracerProvider` with an OTLP span exporter, and `OpenAIAgentsInstrumentor().instrument()` from `opentelemetry-instrumentation-openai-agents-v2`. The SDK also exports its traces to OpenAI by default; call `set_trace_processors([])` before `instrument()` to turn that off, as playground script 34 does (the instrumentor adds its processor to the existing ones, so calling it afterwards drops the Flightdeck export too). Its successor, `opentelemetry-instrumentation-genai-openai-agents`, is not mapped yet.
 - **Google ADK:** `adk web` and `adk api_server` set it up, or call `maybe_set_otel_providers()` from `google.adk.telemetry.setup`. ADK sends each model call's content as a log record on `/v1/logs`, so a setup of your own needs a logs exporter as well as a span exporter.
 
-`flightdeck.capture_prompts=true` keeps message content, and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true` makes the OpenAI Agents instrumentation and ADK send it (Pydantic AI and Strands send it by default). `flightdeck.agent_type` (`coding` or `production`, default `production`) and `flightdeck.billing_mode` are read as for Claude Code, but the billing default here is `metered`, not Claude Code's `subscription`. Playground scripts 32 to 35 show the setup per framework. When the sensor already reports the same run, leave the exporter off: both paths count it ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)).
+`flightdeck.capture_prompts=true` keeps message content (unless the server [stores none](#storing-no-content-from-opentelemetry)), and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true` makes the OpenAI Agents instrumentation and ADK send it (Pydantic AI and Strands send it by default). `flightdeck.agent_type` (`coding` or `production`, default `production`) and `flightdeck.billing_mode` are read as for Claude Code, but the billing default here is `metered`, not Claude Code's `subscription`. Playground scripts 32 to 35 show the setup per framework. When the sensor already reports the same run, leave the exporter off: both paths count it ([#279](https://github.com/flightdeckhq/flightdeck/issues/279)).

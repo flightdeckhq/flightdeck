@@ -1,0 +1,21 @@
+{
+ "sessionId": "42fd40b9-32be-44ca-955f-012c2203c33f",
+ "timestamp": 1798209625533,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_2_0",
+ "toolName": "task",
+ "toolArgs": {
+  "description": "Run inner",
+  "prompt": "inner task",
+  "agent_type": "explore",
+  "name": "inner",
+  "mode": "sync"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "bravo line"
+ },
+ "agentId": "42fd40b9-32be-44ca-955f-012c2203c33f",
+ "agentType": "general-purpose",
+ "parentAgentId": "462487f8-37f7-49e8-87b8-49ada86afa49"
+}

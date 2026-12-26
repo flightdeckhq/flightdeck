@@ -155,6 +155,8 @@ def _agent_scenario(root: Path, **changes: Any) -> Path:
         ({"agent": "aider"}, "no known agent"),
         ({"source": "third-party capture", "project": "someone/x"}, "licence"),
         ({"source": "written from source"}, "written_from"),
+        ({"source": "edited recording", "edits": ["x"]}, "edited_from"),
+        ({"source": "edited recording", "edited_from": ["ok"]}, "edits"),
     ],
 )
 def test_an_incomplete_manifest_is_caught(
@@ -165,7 +167,13 @@ def test_an_incomplete_manifest_is_caught(
 
 
 def test_a_complete_manifest_of_each_source_passes(tmp_path: Path) -> None:
-    stated = {"project": "someone/x", "licence": "MIT", "written_from": "x.ts at v1"}
+    stated = {
+        "project": "someone/x",
+        "licence": "MIT",
+        "written_from": "x.ts at v1",
+        "edited_from": ["ok"],
+        "edits": ["one record's status"],
+    }
     for i, source in enumerate(SOURCES):
         scenario = _agent_scenario(tmp_path / str(i), source=source, **stated)
         assert manifest_problems(scenario) == []
@@ -373,6 +381,7 @@ _CREDENTIALS = [
     "sk-ant-api03-" + "Zz9" * 12,
     "sk-proj-" + "Ab3" * 10,
     "AIza" + "Sy" * 17,
+    "AQ." + "Ab1_" * 10,
     "org-" + "Ab1" * 8,
     "proj" + "_" + "Ab1" * 8,
     "AKIA" + "Q7" * 8,
@@ -522,6 +531,64 @@ def test_the_recorder_s_machine_names_are_caught_as_whole_words(
     assert any("user name" in p for p in found), found
     path.write_bytes(_protobuf_log([("note", 1, b"malice aforethought")]))
     assert problems(path, machine) == []
+
+
+_GEMINI = FIXTURES / "gemini-cli-0.74.1" / "tool-no-content-json"
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "alice",
+        "/home/user/a-folder-of-mine",
+        "a prompt nobody recorded",
+        "--api-key=AQ." + "Ab1" * 12,
+    ],
+)
+@pytest.mark.parametrize("position", ["first", "middle", "last", "instead"])
+def test_a_command_line_the_manifest_does_not_state_is_caught(
+    tmp_path: Path, planted: str, position: str
+) -> None:
+    """An agent that sends its command line sends what was typed there: a
+    user name, a path, a key and a prompt are refused wherever they are, in
+    every signal."""
+    scenario = tmp_path / "gemini-cli-0.74.1" / _GEMINI.name
+    shutil.copytree(_GEMINI, scenario)
+    assert directory_problems(scenario) == []
+    for signal in ("logs", "traces", "metrics"):
+        path = next(scenario.glob(f"*-{signal}.json"))
+        whole = path.read_text()
+        doc = json.loads(whole)
+        [resource] = next(iter(doc.values()))
+        [words] = [
+            a["value"]["arrayValue"]["values"]
+            for a in resource["resource"]["attributes"]
+            if a["key"] == "process.command_args"
+        ]
+        at = {"first": 0, "middle": 4, "last": len(words)}.get(position)
+        if at is None:
+            words[-1] = {"stringValue": planted}
+        else:
+            words.insert(at, {"stringValue": planted})
+        path.write_text(json.dumps(doc))
+        found = directory_problems(scenario)
+        said = f"{path.name}: a command line the manifest does not state"
+        assert said in found, (signal, found)
+        path.write_text(whole)
+
+
+def test_an_id_google_gave_is_caught(tmp_path: Path) -> None:
+    """In the text of an answer, and in the same text inside another; and
+    the number of a project, as an error names it."""
+    path = tmp_path / "001-logs.json"
+    answer = json.dumps({"responseId": "vQsua7rdB_WnkdUPud-VgA4"})
+    for text in (answer, answer.replace(" ", ""), json.dumps({"text": answer})):
+        path.write_text(json.dumps({"text": text}))
+        assert problems(path) == ["001-logs.json: a provider's request id"]
+    path.write_text(json.dumps({"text": json.dumps({"responseId": "response_0001"})}))
+    assert problems(path) == []
+    path.write_text(json.dumps({"text": "consumer projects/123456789012"}))
+    assert problems(path) == ["001-logs.json: a Google Cloud project"]
 
 
 def test_a_planted_value_in_a_manifest_is_caught(tmp_path: Path) -> None:

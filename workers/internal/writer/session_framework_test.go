@@ -59,7 +59,7 @@ func readFrameworkRow(t *testing.T, w *Writer, sessionID string) frameworkRow {
 
 func updateFromCall(t *testing.T, w *Writer, sessionID, model, framework string) {
 	t.Helper()
-	if err := w.UpdateSessionFromCall(context.Background(), sessionID, model, framework); err != nil {
+	if err := w.UpdateSessionFromCall(context.Background(), sessionID, model, framework, true); err != nil {
 		t.Fatalf("update session from call: %v", err)
 	}
 }
@@ -306,6 +306,35 @@ func TestUpdateSessionFromCall_ModelOnlyKeepsANullFramework(t *testing.T) {
 		}
 		if _, ok := r.context["frameworks"]; ok {
 			t.Errorf("context gained frameworks: %v", r.context)
+		}
+	})
+}
+
+// A call that may not replace the model fills a session that has none and
+// leaves a stored one; its framework lands either way.
+func TestUpdateSessionFromCall_FillsButDoesNotReplaceTheModel(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		w, sessionID := frameworkSession(t, db, "", []byte(`{"os":"Linux"}`))
+		for i, step := range []struct {
+			model, framework string
+			replace          bool
+			want             string
+		}{
+			{"claude-haiku-4-5", "", false, "claude-haiku-4-5"},
+			{"claude-opus-5-5", "", true, "claude-opus-5-5"},
+			{"claude-haiku-4-5", "claude-code", false, "claude-opus-5-5"},
+			{"", "claude-code", false, "claude-opus-5-5"},
+			{"", "claude-code", true, "claude-opus-5-5"},
+		} {
+			if err := w.UpdateSessionFromCall(context.Background(), sessionID, step.model, step.framework, step.replace); err != nil {
+				t.Fatalf("step %d: %v", i, err)
+			}
+			if r := readFrameworkRow(t, w, sessionID); r.model == nil || *r.model != step.want {
+				t.Errorf("step %d: model = %v, want %s", i, r.model, step.want)
+			}
+		}
+		if r := readFrameworkRow(t, w, sessionID); r.framework == nil || *r.framework != "claude-code" {
+			t.Errorf("framework = %v, want claude-code", r.framework)
 		}
 	})
 }

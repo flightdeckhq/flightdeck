@@ -54,7 +54,9 @@ type Dialect interface {
 	// timestamptz. Both group and compare identically and scan through
 	// Time. ts is a timestamp expression: a column or a function; a
 	// bare placeholder has no type on Postgres and needs
-	// CAST($n AS TIMESTAMPTZ).
+	// CAST($n AS TIMESTAMPTZ). It must be a stored timestamp or an
+	// expression of this interface: on SQLite the text is cut at a
+	// fixed position, which holds for TimeLayout only.
 	DateTrunc(unit TruncUnit, ts string) string
 
 	// ILike matches expr against a LIKE pattern without regard to ASCII
@@ -128,7 +130,9 @@ type Dialect interface {
 
 	// DateOf is the calendar date in UTC of the timestamp expression
 	// ts, whatever the session time zone; on Postgres a date, on
-	// SQLite 'YYYY-MM-DD' text. Both scan through Time.
+	// SQLite 'YYYY-MM-DD' text. Both scan through Time. As for
+	// DateTrunc, ts must be a stored timestamp or an expression of this
+	// interface.
 	DateOf(ts string) string
 
 	// JSONTypeOf is the JSON type name of the value at path of col (or
@@ -380,12 +384,17 @@ func (sqliteDialect) AddInterval(ts, seconds string) string {
 	return fmt.Sprintf("strftime('%s', %s, (%s) || ' seconds')", sqliteTimeFormat, ts, seconds)
 }
 
+// DateTrunc cuts the hour and the day out of the text: every stored
+// timestamp has the one shape of TimeLayout (a CHECK on each column), so
+// the first 10 and 13 characters are the date and the hour, in UTC. A
+// chart truncates every event of its window, and strftime parses and
+// formats a date each time.
 func (sqliteDialect) DateTrunc(unit TruncUnit, ts string) string {
 	switch unit {
 	case TruncHour:
-		return fmt.Sprintf("strftime('%%Y-%%m-%%dT%%H:00:00.000Z', %s)", ts)
+		return fmt.Sprintf("(substr(%s, 1, 13) || ':00:00.000Z')", ts)
 	case TruncDay:
-		return fmt.Sprintf("strftime('%%Y-%%m-%%dT00:00:00.000Z', %s)", ts)
+		return fmt.Sprintf("(substr(%s, 1, 10) || 'T00:00:00.000Z')", ts)
 	case TruncWeek:
 		// Back six days, then forward to the next Monday (weekday 1):
 		// the Monday on or before ts.
@@ -456,8 +465,9 @@ func (sqliteDialect) SecondsBetween(a, b string) string {
 	return fmt.Sprintf("ROUND((julianday(%s) - julianday(%s)) * 86400.0, 3)", a, b)
 }
 
+// DateOf is the date part of the text, as in DateTrunc.
 func (sqliteDialect) DateOf(ts string) string {
-	return fmt.Sprintf("date(%s)", ts)
+	return fmt.Sprintf("substr(%s, 1, 10)", ts)
 }
 
 func (sqliteDialect) JSONTypeOf(col string, path ...string) string {

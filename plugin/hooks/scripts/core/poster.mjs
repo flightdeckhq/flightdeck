@@ -224,11 +224,29 @@ export function serializeEvent(payload) {
 // failure like a 502. Ingestion's clock-skew refusal is flagged
 // ``clockSkew``: the event's time is outside the window ingestion accepts
 // by its own clock, which can be the clocks disagreeing rather than the
-// event being too old (refusedForGood in claude_code/post_call.mjs
-// decides). Every other failure can pass on a later attempt: no answer or
-// a timeout, 401 or 403 until the token is fixed, 429, a 5xx while the
-// stack restarts.
+// event being too old (refusedForGood decides). Every other failure can
+// pass on a later attempt: no answer or a timeout, 401 or 403 until the
+// token is fixed, 429, a 5xx while the stack restarts.
 const CLOCK_SKEW_ERROR_RE = /clock-skew/;
+
+// How far in the past ingestion accepts an event's timestamp (its
+// maxClockSkewPast). Ingestion answers an event outside its clock-skew
+// window with one error, too old or too far in the future alike: an event
+// younger than this was refused because the clocks disagree, and is
+// accepted once they agree, so it is retried; an older one never will be.
+export const INGESTION_MAX_PAST_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Whether the server refused an event (``sent``, from sendEvent) dated
+ * ``timestamp`` for good: ingestion refused it as invalid, and not for a
+ * clock-skew window the event is still inside of on this clock.
+ */
+export function refusedForGood(sent, timestamp, now = Date.now()) {
+  if (sent.accepted || sent.retryable) return false;
+  if (!sent.clockSkew) return true;
+  const at = Date.parse(timestamp);
+  return Number.isFinite(at) && now - at > INGESTION_MAX_PAST_MS;
+}
 
 /** Ingestion's own error message in a 400's JSON body (``{"error": "..."}``), or null. */
 async function ingestionErrorMessage(response) {
@@ -260,8 +278,11 @@ export async function postEvent(server, token, sessionId, payload) {
  * ``status`` the HTTP status, null when no answer came, and ``reason``
  * the short text the failed-POST log line carries (``ECONNREFUSED``,
  * ``timeout``, ``HTTP 404``), null when accepted. Never throws.
+ * ``report(server, reason)`` says so in the log: a caller that keeps the
+ * event for a later attempt passes its own, since the default says the
+ * events are dropped.
  */
-export async function sendEvent(server, token, sessionId, payload) {
+export async function sendEvent(server, token, sessionId, payload, report = logUnreachable) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -281,7 +302,7 @@ export async function sendEvent(server, token, sessionId, payload) {
       // timeout, fetch rejection. Log and return -- the next hook
       // invocation is a fresh process and will try again.
       const reason = shortErrorFrom(err);
-      logUnreachable(server, reason);
+      report(server, reason);
       return { accepted: false, retryable: true, status: null, clockSkew: false, reason };
     }
 
@@ -292,7 +313,7 @@ export async function sendEvent(server, token, sessionId, payload) {
     // Claude Code invokes a fresh plugin process.
     if (!response.ok) {
       const reason = `HTTP ${response.status}`;
-      logUnreachable(server, reason);
+      report(server, reason);
       if (response.status === 413) return { accepted: false, retryable: false, status: 413, clockSkew: false, reason };
       // Read under the same timeout as the request.
       const message = response.status === 400 ? await ingestionErrorMessage(response) : null;

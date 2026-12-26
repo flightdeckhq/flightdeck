@@ -35,8 +35,8 @@ import (
 // open connection does not see an ANALYZE another one ran (measured: a
 // read connection kept its plan, a new one took the session index). So
 // a process gathers them once at start with GatherStatistics, after
-// its migrations and before it shares the handle, taking as long as it
-// takes (nothing writes yet); the writer then refreshes them every
+// its migrations and before it shares the handle (nothing writes yet),
+// for up to sqliteStatisticsTimeout; the writer then refreshes them every
 // sqliteOptimizeInterval in attempts that never hold it longer than
 // sqliteOptimizeBound; and a read connection is replaced after
 // sqliteReaderMaxLifetime, so one opened before an ANALYZE uses the new

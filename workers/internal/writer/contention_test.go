@@ -126,7 +126,7 @@ func TestContention_TenLanesOnOneSessionAgreeOnBothBackends(t *testing.T) {
 						"host", "", "", "active", agent.AgentID, agent.ClientType, agent.AgentName,
 						[]byte(`{"os":"Linux"}`), "", "", parentID, "worker", true, uint64(lane*perLane+i+1), time.Time{})
 					step("upsert session", err)
-					step("update from call", w.UpdateSessionFromCall(ctx, sessionID, "gpt-4o-mini", "langchain"))
+					step("update from call", w.UpdateSessionFromCall(ctx, sessionID, "gpt-4o-mini", "langchain", true))
 					step("tokens", w.UpdateTokensUsed(ctx, sessionID, 3))
 					step("agent tokens", w.IncrementAgentTokens(ctx, agent.AgentID, 3))
 					_, err = w.InsertEventWithContent(ctx, EventRow{

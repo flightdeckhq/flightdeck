@@ -1,11 +1,12 @@
 """A model provider that answers from a script, for running a real agent
 without a key.
 
-It speaks the parts of two APIs of OpenAI that coding agents use, streamed:
-Responses (``POST .../responses``) and Chat Completions (``POST
-.../chat/completions``), which most providers copy. It also answers with an
-empty model list. Each model request takes the next reply; the last one
-repeats:
+It speaks the parts of three APIs that coding agents use, streamed:
+OpenAI's Responses (``POST .../responses``) and Chat Completions (``POST
+.../chat/completions``), which most providers copy, and Gemini's (``POST
+.../models/<model>:streamGenerateContent``, and ``:generateContent``, which
+is not streamed). It also answers with an empty model list. Each model
+request takes the next reply; the last one repeats:
 
     with StubModel(function_call("exec_command", {"cmd": "ls"}), message("ok")) as model:
         ...  # point the agent at model.base_url
@@ -13,9 +14,16 @@ repeats:
 
 ``message``, ``function_call`` and ``failed`` answer over Responses;
 ``chat_message`` and ``chat_calls`` over Chat Completions; ``http_error``
-over both. ``aside`` answers the requests that offer the model no tool, such
-as the one for a session's title, which an agent sends beside its first
-real one: they come in no fixed order, so they use none of the script up.
+over both. ``gemini_message``, ``gemini_calls`` and ``gemini_error`` answer
+over Gemini's API, whose client takes ``root_url``. ``aside`` answers the
+requests that offer the model no tool, such as the one for a session's
+title, which an agent sends beside its first real one: they come in no
+fixed order, so they use none of the script up.
+
+``agents`` gives an agent and its sub-agents, whose requests come in no
+fixed order either, a script each: a text of its first prompt -> its
+replies, over Chat Completions. A request that belongs to none of them
+takes the next reply of the common script.
 
 A WebSocket upgrade is answered with 426, the status on which a client of
 the Responses API goes on over plain HTTP. Loopback only. Standard library
@@ -28,7 +36,7 @@ import contextlib
 import http.server
 import json
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any
@@ -50,6 +58,15 @@ CHAT_USAGE = {
     "completion_tokens_details": {"reasoning_tokens": 2},
     "total_tokens": 107,
 }
+# And in Gemini's, where the total is the sum of all but the cached ones.
+GEMINI_USAGE = {
+    "promptTokenCount": 100,
+    "cachedContentTokenCount": 40,
+    "toolUsePromptTokenCount": 3,
+    "candidatesTokenCount": 7,
+    "thoughtsTokenCount": 5,
+    "totalTokenCount": 115,
+}
 
 # The longest a held reply waits. Whoever holds it lets go long before; this
 # only ends a thread whose holder failed.
@@ -67,6 +84,13 @@ class Answer:
     rest: bytes = b""
     until: threading.Event | None = None
 
+
+_MODEL_ROUTES = (
+    "/responses",
+    "/chat/completions",
+    ":streamGenerateContent",
+    ":generateContent",
+)
 
 # Makes the answer to the n-th model request, counted from 1.
 Reply = Callable[[int], Answer]
@@ -238,17 +262,82 @@ def chat_calls(
     return reply
 
 
+def _gemini(n: int, parts: list[dict[str, Any]]) -> Answer:
+    body = {
+        "candidates": [
+            {
+                "content": {"role": "model", "parts": parts},
+                "finishReason": "STOP",
+                "index": 0,
+            }
+        ],
+        "usageMetadata": GEMINI_USAGE,
+        "modelVersion": "stub-model",
+        "responseId": f"stub-{n}",
+    }
+    # Each chunk of a stream is a whole answer; this one has one.
+    return Answer(
+        200, "text/event-stream", f"data: {json.dumps(body)}\r\n\r\n".encode()
+    )
+
+
+def _unstreamed(answer: Answer) -> Answer:
+    """The same answer for a request that did not ask for a stream."""
+    if answer.status != 200:
+        return answer
+    return Answer(200, "application/json", answer.body.removeprefix(b"data: ").strip())
+
+
+def gemini_message(text: str) -> Reply:
+    """A final answer over Gemini's API."""
+    return lambda n: _gemini(n, [{"text": text}])
+
+
+def gemini_calls(*calls: tuple[str, dict[str, Any]]) -> Reply:
+    """A request over Gemini's API to run function tools, each a name and
+    its arguments, side by side."""
+    return lambda n: _gemini(
+        n, [{"functionCall": {"name": name, "args": args}} for name, args in calls]
+    )
+
+
+def gemini_error(code: int, status: str, text: str) -> Reply:
+    """A request Gemini's API refuses, with its name for the status."""
+    body = {"error": {"code": code, "message": text, "status": status}}
+    return lambda n: Answer(code, "application/json", json.dumps(body).encode())
+
+
+def _first_prompt(body: Any) -> str:
+    """What the user said in a Chat Completions request before the model
+    first answered: an agent may put a text of its own before the prompt."""
+    said = []
+    for message in body.get("messages") or [] if isinstance(body, dict) else []:
+        if message.get("role") == "assistant":
+            break
+        if message.get("role") == "user":
+            said.append(json.dumps(message.get("content")))
+    return "\n".join(said)
+
+
 class StubModel(http.server.ThreadingHTTPServer):
     """A scripted model provider on a free loopback port."""
 
     daemon_threads = True
 
-    def __init__(self, *replies: Reply, aside: Reply | None = None) -> None:
-        if not replies:
+    def __init__(
+        self,
+        *replies: Reply,
+        aside: Reply | None = None,
+        agents: Mapping[str, Sequence[Reply]] | None = None,
+    ) -> None:
+        if not replies and not agents:
             raise ValueError("a stub model needs at least one reply")
         super().__init__(("127.0.0.1", 0), _Handler)
         self.replies = replies
         self.aside = aside
+        self.agents = dict(agents or {})
+        # How many requests each script has answered; None is the common one.
+        self._answered: dict[str | None, int] = {}
         self.lock = threading.Lock()
         # The body of each model request: the JSON it held, or None.
         self.model_requests: list[Any] = []
@@ -261,16 +350,29 @@ class StubModel(http.server.ThreadingHTTPServer):
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.server_address[1]}/v1"
 
+    @property
+    def root_url(self) -> str:
+        """Without a version, which Gemini's client adds itself."""
+        return self.base_url.removesuffix("/v1")
+
     def answer(self, body: Any) -> Answer:
         if self.aside and not (isinstance(body, dict) and body.get("tools")):
             with self.lock:
                 self.aside_requests.append(body)
                 n = len(self.aside_requests)
             return self.aside(n)
+        whose = next(
+            (text for text in self.agents if text in _first_prompt(body)), None
+        )
+        script = self.replies if whose is None else self.agents[whose]
         with self.lock:
             self.model_requests.append(body)
             n = len(self.model_requests)
-        return self.replies[min(n, len(self.replies)) - 1](n)
+            turn = self._answered.get(whose, 0)
+            self._answered[whose] = turn + 1
+        if not script:
+            return http_error(400, "no script for this request")(n)
+        return script[min(turn, len(script) - 1)](n)
 
     def __enter__(self) -> StubModel:
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -305,14 +407,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("content-length") or 0))
-        if not self.path.split("?")[0].endswith(("/responses", "/chat/completions")):
+        route = self.path.split("?")[0]
+        if not route.endswith(_MODEL_ROUTES):
             self._send(Answer(404, "application/json", b"{}"))
             return
         try:
             body = json.loads(raw)
         except ValueError:
             body = None
-        self._send(self.server.answer(body))
+        answer = self.server.answer(body)
+        self._send(
+            _unstreamed(answer) if route.endswith(":generateContent") else answer
+        )
 
     def _send(self, answer: Answer) -> None:
         self.send_response(answer.status)

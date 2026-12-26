@@ -324,7 +324,8 @@ func restoreMain(ctx context.Context, args []string, rt IO) int {
 	} else {
 		_, _ = fmt.Fprintln(w, "There was no database there before.")
 	}
-	_, _ = fmt.Fprintln(w, "Start Flightdeck on this data dir (flightdeck service install, if it ran as a service).")
+	_, _ = fmt.Fprintln(w, "Start Flightdeck on this data dir with the flags it had. If it ran as a service, that is flightdeck service install "+
+		"with those flags: one you leave out goes back to its default.")
 	return ExitOK
 }
 

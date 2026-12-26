@@ -1,0 +1,9 @@
+{
+ "sessionId": "46db176d-f2ec-4516-ab04-a1cf2b663bd5",
+ "timestamp": 1798209374829,
+ "cwd": "/home/user/project",
+ "prompt": "outer task",
+ "agentId": "46db176d-f2ec-4516-ab04-a1cf2b663bd5",
+ "agentType": "general-purpose",
+ "parentAgentId": "7868572c-3899-486c-ad06-d1ca58c6dc0a"
+}

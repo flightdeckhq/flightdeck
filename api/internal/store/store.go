@@ -125,6 +125,10 @@ type Querier interface {
 	// returns zero-valued totals / empty series for an unknown
 	// agent rather than a sentinel.
 	AgentSummary(ctx context.Context, params AgentSummaryParams) (*AgentSummaryResponse, error)
+	// AgentSummaries powers GET /v1/agents/summaries: AgentSummary for
+	// several agents at once, in the order of agentIDs. An id that
+	// names no agent is left out.
+	AgentSummaries(ctx context.Context, agentIDs []string, period, bucket string) (*AgentSummariesResponse, error)
 
 	// MCP Protection Policy methods. Implemented in
 	// mcp_policy_store.go; the SQL all lives in that file per
@@ -181,6 +185,15 @@ func (s *Store) readTx(ctx context.Context) (*sql.Tx, error) {
 // the canonical lower-case form.
 func uuidArg(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
+}
+
+// uuidArgs is uuidArg for each of ids.
+func uuidArgs(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = uuidArg(id)
+	}
+	return out
 }
 
 // jsonArg binds JSON for a JSON column: the document as text (SQLite
@@ -506,7 +519,20 @@ type RecentSession struct {
 	// A run the reaper closed is older than the Fleet's 24 h sessions
 	// page, so this rollup is where the dashboard learns it was reaped.
 	CloseReasons []string `json:"close_reasons"`
+	// Attachments holds the times the run was re-attached, oldest
+	// first, always an array: the newest MaxListedAttachments of them.
+	// A page can mark each one's session_start without asking for the
+	// run.
+	Attachments []time.Time `json:"attachments"`
 }
+
+// MaxListedAttachments caps the attachment times of one run row on
+// GET /v1/fleet and GET /v1/sessions, newest kept. A scheduled job that
+// re-attaches one session id every few minutes for months has thousands,
+// and both listings are read on every page load. A page can only draw the
+// starts of the events it loaded, and 100 re-attachments of one run are
+// more than a readable window holds. GET /v1/sessions/{id} returns all.
+const MaxListedAttachments = 100
 
 // closeReasonsSQL is the distinct close_reason values of a session's
 // session_end events, sorted, as a JSON array that is never NULL.
@@ -826,6 +852,7 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 		return nil, fmt.Errorf("recent sessions by agent ids: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var sessionIDs []string
 	for rows.Next() {
 		var r RecentSession
 		var closeReasons jsonStrings
@@ -843,10 +870,20 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 		r.CloseReasons = closeReasons.strings()
 		if r.AgentID != nil {
 			out[*r.AgentID] = append(out[*r.AgentID], r)
+			sessionIDs = append(sessionIDs, r.SessionID)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("recent sessions rows: %w", err)
+	}
+	attachments, err := s.attachmentsBySession(ctx, s.reader(), sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, runs := range out {
+		for i := range runs {
+			runs[i].Attachments = listedAttachments(attachments, runs[i].SessionID)
+		}
 	}
 	return out, nil
 }
@@ -1154,6 +1191,59 @@ func (s *Store) GetSessionAttachments(ctx context.Context, sessionID string) ([]
 		return nil, fmt.Errorf("attachments scan: %w", err)
 	}
 	return out, nil
+}
+
+// queryer is what attachmentsBySession reads through: the reader pool,
+// or the transaction whose snapshot the rows came from.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// attachmentsBySession returns the attachment times of the named
+// sessions, oldest first, the newest MaxListedAttachments of each: one
+// query for a whole listing, on session_attachments_session_idx. A
+// session that was never re-attached has no entry.
+func (s *Store) attachmentsBySession(ctx context.Context, q queryer, sessionIDs []string) (map[string][]time.Time, error) {
+	out := make(map[string][]time.Time)
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT CAST(sa.session_id AS TEXT), sa.attached_at
+		FROM session_attachments sa
+		WHERE `+s.d.InUUIDArray("sa.session_id", "$1")+`
+		ORDER BY sa.session_id, sa.attached_at
+	`, s.d.ArrayArg(sessionIDs))
+	if err != nil {
+		return nil, fmt.Errorf("attachments by session: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan attachment by session: %w", err)
+		}
+		out[id] = append(out[id], at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("attachments by session rows: %w", err)
+	}
+	for id, times := range out {
+		if len(times) > MaxListedAttachments {
+			out[id] = times[len(times)-MaxListedAttachments:]
+		}
+	}
+	return out, nil
+}
+
+// listedAttachments is one row's attachments field: never nil, so a run
+// that was never re-attached encodes as an empty array.
+func listedAttachments(bySession map[string][]time.Time, sessionID string) []time.Time {
+	if times := bySession[sessionID]; times != nil {
+		return times
+	}
+	return []time.Time{}
 }
 
 // GetPolicies returns all policies ordered by creation date (newest
@@ -1622,31 +1712,17 @@ func (s *Store) GetCustomDirectives(ctx context.Context, flavor string) ([]Custo
 	return directives, nil
 }
 
-// GetContextFacets aggregates the runtime context dicts from every
-// session the fleet view surfaces into a (key -> [(value, count)])
-// map. The result powers the dashboard CONTEXT sidebar facet panel.
+// GetContextFacets counts the sessions per value of each runtime-context
+// key (runtimeContextKeys), the facetTopN highest counts of a key, by
+// count descending and then by value. The result powers the dashboard's
+// CONTEXT sidebar. A key no session has is absent.
 //
-// State filter: the only excluded rows are those with an empty
-// context (no runtime data to contribute). Closed and lost sessions
-// are INCLUDED -- the CONTEXT panel describes the composition of
-// the fleet (what frameworks/OSes/git branches this deployment has
-// ever run) rather than a snapshot of live agents. An earlier
-// version of the query restricted to
-// “state IN ('active', 'idle', 'stale')“ which caused the whole
-// panel to vanish the moment every session closed -- a surprising
-// UX that hid useful composition data from operators running
-// post-hoc investigations.
-//
-// Array-typed JSON values (e.g. “frameworks: ["langchain/0.1.12",
-// "crewai/0.42.0"]“) are unnested element-by-element so each
-// framework becomes its own facet entry; a stringified array as one
-// value would show as one bogus facet instead of two distinct
-// framework versions.
-//
-// Within each key, values are ordered by count descending so the
-// most common value sits at the top of its facet group.
+// Closed and lost sessions count: the panel describes the composition of
+// the fleet (the machines, users and repositories this deployment has
+// run on), not a snapshot of its live agents, and must not vanish when
+// the last session closes.
 func (s *Store) GetContextFacets(ctx context.Context) (map[string][]ContextFacetValue, error) {
-	rows, err := s.reader().QueryContext(ctx, s.q.contextFacets())
+	rows, err := s.reader().QueryContext(ctx, s.contextFacetsSQL())
 	if err != nil {
 		return nil, fmt.Errorf("get context facets: %w", err)
 	}
@@ -1665,4 +1741,20 @@ func (s *Store) GetContextFacets(ctx context.Context) (map[string][]ContextFacet
 		return nil, fmt.Errorf("context facets scan: %w", err)
 	}
 	return facets, nil
+}
+
+// contextFacetsSQL is the statement behind GetContextFacets: (key,
+// value, count), one grouped count per key. On SQLite each one walks the
+// key's partial index and reads almost no context.
+func (s *Store) contextFacetsSQL() string {
+	members := make([]string, len(runtimeContextKeys))
+	for i, key := range runtimeContextKeys {
+		members[i] = fmt.Sprintf(`SELECT * FROM (
+			SELECT '%[1]s' AS key, %[2]s AS value, COUNT(*) AS count
+			FROM sessions s WHERE %[2]s IS NOT NULL
+			GROUP BY %[2]s ORDER BY count DESC, value ASC LIMIT %[3]d
+		) x_%[1]s`, key, s.contextKeyExpr(key), facetTopN)
+	}
+	return strings.Join(members, "\n\t\tUNION ALL\n\t\t") + `
+		ORDER BY key, count DESC, value ASC`
 }

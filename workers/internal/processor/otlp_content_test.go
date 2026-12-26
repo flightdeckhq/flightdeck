@@ -40,8 +40,19 @@ var otlpCases = []otlpCase{
 		`{"error_type":"overloaded","http_status":529,"error_message":"Claude Code API error (HTTP 529)"}`},
 	{"a tool error that is a string", `{"event_type":"tool_call","tool_name":"Bash","error":"s3cret"}`, `"<redacted>"`},
 	{"a tool message that is an object", `{"event_type":"tool_call","tool_name":"Bash","error":{"message":{"stderr":"s3cret"}}}`, `{"message":"<redacted>"}`},
+	{"a permission prompt", `{"event_type":"session_signal","signal":"permission_requested","signal_data":{"tool_name":"Bash","command":"s3cret"}}`, ""},
+	{"a refused call", `{"event_type":"session_signal","signal":"permission_denied","signal_data":{"tool_name":"Bash","tool_use_id":"toolu_1","reason":"[r]","file_path":"s3cret"}}`, ""},
+	{"a skill's command", `{"event_type":"session_signal","signal":"skill_command_requested","signal_data":{"tool_name":"Bash","command_name":"pr","command_source":"projectSettings","invoked_by":"user","command":"s3cret","truncated":"command"}}`, ""},
 	{"a failed run", `{"event_type":"session_end","state":"error","close_reason":"normal_exit","error":{"error_type":"other","error_class":"ValueError","message":"s3cret"}}`,
 		`{"error_type":"other","error_class":"ValueError"}`},
+}
+
+// leftSignalData is the stored signal_data of the otlpCases that are
+// signals, by case name: what the call was about stays, its input goes.
+var leftSignalData = map[string]string{
+	"a permission prompt": `{"tool_name":"Bash"}`,
+	"a refused call":      `{"tool_name":"Bash","tool_use_id":"toolu_1","reason":"[r]"}`,
+	"a skill's command":   `{"tool_name":"Bash","command_name":"pr","command_source":"projectSettings","invoked_by":"user"}`,
 }
 
 // wireEvent decodes an event as the consumer does and gives it an id and
@@ -146,6 +157,9 @@ func TestProcess_OTLPContentOffStoresNoContentOfAnOTLPSession(t *testing.T) {
 					}
 					if got := string(payload["error"]); c.leftError == "" && got != "" || c.leftError != "" && !sameJSON(t, got, c.leftError) {
 						t.Errorf("error = %s, want %s", got, c.leftError)
+					}
+					if got, want := string(payload["signal_data"]), leftSignalData[c.name]; got != want && !sameJSON(t, got, want) {
+						t.Errorf("signal_data = %s, want %s", got, want)
 					}
 				})
 			}

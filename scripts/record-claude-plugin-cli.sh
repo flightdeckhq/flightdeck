@@ -94,6 +94,13 @@ record "" plugin configure "$plugin" --json
 record '{"server":""}' plugin configure "$plugin" --values-stdin --json
 record "" plugin configure "$plugin" --json
 
+heading "The enforcement option"
+record '{"enforcement":"true"}' plugin configure "$plugin" --values-stdin --json
+record "" plugin configure "$plugin" --json
+record '{"enforcement":"false"}' plugin configure "$plugin" --values-stdin --json
+record "" plugin configure "$plugin" --json
+record '{"no-such-option":"true"}' plugin configure "$plugin" --values-stdin --json
+
 heading "Turned off, then on"
 record "" plugin enable "$plugin"
 record "" plugin disable "$plugin"

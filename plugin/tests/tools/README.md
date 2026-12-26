@@ -58,7 +58,9 @@ binary=~/.local/share/claude/versions/<version>
    configuration directory, which `claude-sandbox.sh` deletes when the whole
    run ends. If a process of the sandbox is still running 30 seconds later,
    the script leaves its scratch directory in place and prints the path:
-   delete it yourself.
+   delete it yourself. The recorder's own directory, `fd-record-` and six
+   characters, also stays when the recorder is stopped with Ctrl-C or
+   killed; `rm -rf "${TMPDIR:-/tmp}"/fd-record-*` removes it.
 
    Machine paths are replaced. When a
    user name, host name, email address, home path or API key is still in the

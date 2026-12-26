@@ -186,6 +186,17 @@ describe("the recordings show", () => {
     assert.equal(deleted.data.data.sessionID, compacted.data.data.sessionID);
   });
 
+  test("a compaction made in the background: its tokens are in the total before it begins, and named again at its end", () => {
+    const name = "2.6.7/background-compaction";
+    const [began] = of(name, "session.compaction.started");
+    const [ended] = of(name, "session.compaction.ended");
+    const [before, last] = of(name, "session.usage.updated").filter((r) => r.n < began.n).slice(-2);
+    const { input } = ended.data.data.tokens;
+    assert.equal(began.data.data.reason, "auto");
+    assert.equal(last.data.data.tokens.input - before.data.data.tokens.input, input);
+    assert.equal(of(name, "session.usage.updated").some((r) => r.n > began.n && r.n < ended.n), false);
+  });
+
   test("OpenCode 1 says one failure in the session and in its message", () => {
     const name = "1.19.6/auth-error";
     const failed = of(name, "message.updated").filter((r) => r.data.properties.info.error);

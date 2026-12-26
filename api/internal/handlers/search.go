@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
@@ -33,6 +34,7 @@ func SearchHandler(s store.Querier) http.HandlerFunc {
 
 		results, err := s.Search(r.Context(), q)
 		if err != nil {
+			slog.Error("search error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}

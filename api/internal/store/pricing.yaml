@@ -2,21 +2,24 @@
 #
 # Model prices come from a vendored copy of litellm's price list
 # (api/internal/store/pricing_catalogue.json, refreshed with
-# `make pricing-refresh`). This file is the layer an operator edits on
-# top of it; see ARCHITECTURE.md, "Cost estimation", and CONTRIBUTING.md,
-# "Updating pricing data".
+# `make pricing-refresh`). This file is the layer on top of it, and the
+# binary carries both. To set prices of your own, copy this file to
+# /etc/flightdeck/pricing.yaml (or name it in FLIGHTDECK_PRICING_PATH)
+# and edit the copy: your file replaces this one as a whole, so what you
+# delete from it no longer applies. See ARCHITECTURE.md, "Cost
+# estimation", and CONTRIBUTING.md, "Updating pricing data".
 #
 # Rates are USD per 1,000,000 tokens. Model ids are canonicalised the way
 # event model ids are (dated snapshots kept; gateway, Bedrock and Vertex
 # spellings reduced to the provider's API id), so write the id the
 # dashboard shows.
 #
-# The API reads this file at startup. An entry that fails validation
-# makes the API ignore the whole file (and log why) and price from the
-# catalogue alone.
+# The API reads your file at startup. An entry that fails validation
+# makes the API ignore the whole file, log the line and the reason, and
+# use the overrides it carries.
 
 version: 2
-updated: 2026-10-25
+updated: 2026-12-26
 
 # ---------------------------------------------------------------------
 # overrides: replace a catalogue row's rates field by field, or add a
@@ -95,6 +98,15 @@ overrides:
     cache_write_1h: 1.60
     deprecated_on: 2026-02-19
     notes: Retired 2026-02-19
+
+  # Fast mode of Claude Opus 5.6 on Claude Models on Google Cloud
+  # (Anthropic managed): USD 8 in / 40 out against 4 / 20, which litellm
+  # does not list. Read on 2026-12-26 from
+  # https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing
+  # which says Google sets the price on the Google managed offering
+  # (platform vertex), so none is set for it here.
+  - model_id: claude-opus-5-6
+    fast_multiplier: 2
 
 # ---------------------------------------------------------------------
 # aliases: price a deployment or route name (an Azure deployment, a

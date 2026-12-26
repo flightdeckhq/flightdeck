@@ -381,6 +381,10 @@ func workingCopy(t *testing.T, dir string, b storage.Backend, size scaleSize) (m
 			t.Fatalf("the %s %s fixture ends %v ago, past the %v its analytics windows allow: SCALE_RESEED=1 writes it again",
 				b, size.name, age.Round(time.Hour), maxFixtureAge)
 		}
+		if man.Stats.WideRoot == "" {
+			t.Fatalf("the %s %s fixture was written by an older seeder, without a root of many sub-agents: SCALE_RESEED=1 writes it again",
+				b, size.name)
+		}
 	} else {
 		man = seedFixture(t, dir, b, size, manPath)
 	}
@@ -708,6 +712,17 @@ func dashboardRequests(man manifest, agents []string) []scaleCase {
 	add("drawer", "older events", "/v1/events?from=1970-01-01T00%3A00%3A00Z&session_id="+st.LargestSession+
 		"&before="+q(iso(now.Add(-19*day)))+"&order=desc&limit=200")
 	add("drawer", "content", "/v1/events/"+st.ContentEvent+"/content")
+
+	// A run's turns, over the runs that are costly in different ways: many
+	// events of its own, a year of them, a deep tree, hundreds of sub-agents.
+	// The seeded events name no turn, so each run is one, the most rows an
+	// answer can hold.
+	for _, c := range []struct{ name, id string }{
+		{"largest run", st.LargestSession}, {"daemon", st.LongRunningActive},
+		{"deep root", st.DeepRoot}, {"wide root", st.WideRoot},
+	} {
+		add("drawer", "turns, "+c.name, "/v1/sessions/"+c.id+"/turns")
+	}
 
 	// MCP protection: the policy page's metrics, read from events.
 	add("mcp", "mcp metrics 30d", "/v1/mcp-policies/global/metrics?period=30d")

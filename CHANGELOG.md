@@ -311,6 +311,21 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **The addresses in an MCP policy are read by one written algorithm**,
+  not by each language's URL parser, so spellings of one address are one
+  server: escaped characters, `..` segments, a trailing dot on the host,
+  IPv6 forms, `ws://` and `wss://`. The API keeps `${VAR}` references
+  in an entry as typed instead of expanding them from its own
+  environment, and drops the query and user-info beside them. It refuses
+  with 400, naming the entry, a URL that common parsers read differently
+  (write it as `https://host/path`, an international host in its `xn--`
+  form) and an entry that repeats another's server and name, which was a
+  500; `/v1/mcp-policies/resolve` gives such a URL the strictest decision
+  the policy holds. An entry can name a server that has no address, as
+  `named://claude.ai/Gmail`. Existing entries stay as they are, but an entry
+  for an IPv6 address (stored without its brackets, `https://::1:8080/mcp`)
+  or for an international host in Unicode matches nothing any more, and
+  its policy cannot be saved until it is typed again.
 - **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
   `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
   `orchestration`, `python_version` and `process_name`, the most common
@@ -411,6 +426,32 @@ All notable changes to Flightdeck are documented here.
   alone took that long, every attempt failed as `cannot reach <server>:
   timeout`, and the session's later calls waited behind that one. The two
   seconds now start once the event is ready to send.
+- **Every install prices the retired Claude models.** The price
+  overrides that ship with Flightdeck, among them six Claude models
+  Anthropic has retired, were only in the Docker image, so an instance
+  installed with `install.sh`, Homebrew, pip or a downloaded archive
+  showed no estimated cost for calls on those models. The binary now
+  carries them. A `pricing.yaml` of your own (`FLIGHTDECK_PRICING_PATH`,
+  `/etc/flightdeck/pricing.yaml` or `./pricing.yaml`) replaces them, as
+  before; one with a mistake is still ignored as a whole, but the
+  shipped overrides then apply, and the log names the line. The image no
+  longer has a file at `/etc/flightdeck/pricing.yaml`, and in the
+  repository the file moved from `pricing.yaml` to
+  `api/internal/store/pricing.yaml`: start a file of your own from
+  there.
+- **Fast mode on Claude Opus 5.6 is priced.** Its fast-mode calls on
+  Claude Models on Google Cloud (Anthropic managed) were estimated at
+  the standard rate; they are now estimated at the fast-mode price,
+  twice that.
+- An MCP policy entry for a URL with an escaped character in its path,
+  such as `https://example.com/a%20b/mcp`, was stored decoded and matched
+  no agent. It is stored as agents send it, and an entry with a `${VAR}`
+  in its host is no longer refused.
+- **A reported cost is the same on both databases.** The API returned
+  `cost_reported` rounded to eight decimal places on Postgres and with
+  every decimal the client sent on SQLite. Flightdeck now rounds it to
+  eight places before it stores it, on both. Events already in a SQLite
+  database keep the value they have.
 - **A Claude Agent SDK run's tokens and cost are complete.** The SDK's
   messages state a call's output only as a placeholder, a handful of
   tokens, and leave some calls out (a sub-agent's final report, a
@@ -483,6 +524,24 @@ All notable changes to Flightdeck are documented here.
   event that arrived meanwhile waited for it. The write took about 0.4 s
   on a fast machine and could outlast the Claude Code plugin's two
   seconds on a slow or busy one; it now takes about a tenth of that.
+- **The session list no longer fails because of one session's MCP
+  servers.** A Claude Agent SDK run that uses MCP servers reports them by
+  name. On SQLite, once one such run was stored, `GET /v1/sessions`
+  answered 500 and the dashboard listed no sessions at all; on Postgres
+  the run showed no MCP servers. The names now count, in the list, its
+  `mcp_server` filter and the agent drawer, for the runs stored before
+  too. No other value a client puts in its context fails the list, or
+  keeps a server attached later out of the session.
+- **An event the server cannot read is refused, not lost.** A field of
+  the wrong JSON type, for example a number in `originating_event_id`, was
+  answered 200 and the event was then dropped. `POST /v1/events` and
+  `POST /v1/heartbeat` now answer 400 and name the field and the type it
+  takes; `POST /v1/events` also refuses `5.0` in an integer field such as
+  `latency_ms`. What the released sensor and Claude Code plugin send is
+  accepted as before.
+- **A request the query API fails is in the log.** The sessions list, the
+  events list and its facets, and search answered 500 without a word
+  about why.
 - **A compaction's tokens count in a Claude Code session.** The model call
   that writes a compaction's summary is in no transcript, so the plugin
   missed it: about 20,000 tokens for a short session, more for a long

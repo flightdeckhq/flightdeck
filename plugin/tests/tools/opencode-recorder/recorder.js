@@ -26,12 +26,15 @@
 //   { do: "throw", message }            in a hook
 //   { do: "decide", effect, message }   in the permission.evaluate hook
 //   { do: "interrupt" | "compact" | "remove" }  the session of the record
+//   { do: "archive" }                   the same, put away
+//   { do: "move", folder }              the same, to a folder beside its own
 //   { do: "switchModel", model }
 //
 // `tool` limits an act to a tool, by the end of its name. It writes
 // no header and no environment of a model call, and never throws unless an
 // act says so.
 import { appendFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 // How long a cleanup takes. Long enough that a caller which does not wait
 // for it is seen not to: OpenCode publishes its last events meanwhile.
@@ -122,6 +125,8 @@ async function setup(ctx) {
       interrupt: ["interrupt", { sessionID, resume: false }],
       compact: ["compact", { sessionID }],
       remove: ["remove", { sessionID }],
+      archive: ["update", { sessionID, archived: true }],
+      move: ["move", { sessionID, directory: join(dirname(ctx.location.directory), act.folder ?? "") }],
       switchModel: ["switchModel", { sessionID, model: act.model }],
     }[act.do];
     void ask("act", `session.${name}`, input, (i) => ctx.session[name](i));

@@ -456,6 +456,9 @@ func (w *Writer) UpgradeSessionContext(ctx context.Context, sessionID string, co
 
 // AppendMCPServerToContext UPSERTs a single MCP server fingerprint
 // dict into “sessions.context.mcp_servers“.
+// The list is client-supplied: an element that is not an object (a
+// server given by name alone) stays and matches nothing, and a value
+// that is not an array is replaced by one.
 // Idempotent dedup by (name, server_url) tuple — re-emitted
 // “mcp_server_attached“ events from a framework reconnecting to
 // the same server become no-ops at the row level. Drives live
@@ -641,6 +644,13 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inser
 	if id == "" {
 		id = NewUUID()
 	}
+	cost, costSource := storedCost(row.CostReported), row.CostSource
+	if cost == nil && row.CostReported != nil {
+		// The columns are set together or not at all.
+		costSource = ""
+		slog.Warn("reported cost does not fit its column; storing the event without it",
+			"event_type", logcap.EventType(row.EventType), "session_id", logcap.ID(row.SessionID))
+	}
 	var eventID string
 	err = q.QueryRowContext(ctx, `
 		INSERT INTO events (
@@ -666,7 +676,7 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inser
 		row.TokensInput, row.TokensOutput, row.TokensTotal,
 		cacheRead, cacheCreation, row.TokensReasoning,
 		row.ModelRequested, row.ModelServed, row.Provider, row.BillingMode, row.Platform,
-		row.CostReported, row.CostSource,
+		cost, costSource,
 		row.LatencyMs, row.ToolName, row.HasContent, row.OccurredAt, jsonArg(row.Payload),
 		row.holdsContent(),
 	).Scan(&eventID)

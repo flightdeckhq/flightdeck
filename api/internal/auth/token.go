@@ -355,6 +355,7 @@ func Middleware(v *Validator, next http.Handler) http.Handler {
 		}
 		result, err := v.Validate(r.Context(), raw)
 		if err != nil {
+			slog.Error("token lookup error", "err", err)
 			writeJSONError(w, http.StatusInternalServerError, "auth lookup error")
 			return
 		}

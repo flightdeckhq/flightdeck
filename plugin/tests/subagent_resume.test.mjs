@@ -780,11 +780,11 @@ describe("the message a subagent is resumed with", () => {
       [wakeRecord(), null],
     ]) {
       const run = { ...transcriptOf(ran()), since: Date.now() + 1 };
-      const started = Date.now();
+      const started = performance.now();
       const waiting = waitForResumePrompt(run); // looks once before it returns
       append(run.subagentTranscript, [record]);
       await waiting;
-      assert.ok(Date.now() - started < RESUME_PROMPT_WAIT_MS, "no longer than it takes");
+      assert.ok(performance.now() - started < RESUME_PROMPT_WAIT_MS, "no longer than it takes");
       assert.equal(subagentResumeMessage(run), message);
     }
   });
@@ -794,10 +794,10 @@ describe("the message a subagent is resumed with", () => {
     const run = { ...transcriptOf([...before, resumeRecord("again"), assistantRecord(msgId())]), since: Date.parse(at(-40)) };
     assert.equal(subagentResumeMessage(run), `${RESUME_PREFIX}again`);
     const spawned = { ...transcriptOf(ran()), since: Date.parse(at(-40)) };
-    const started = Date.now();
+    const started = performance.now();
     await waitForResumePrompt(run);
     await waitForResumePrompt(spawned);
-    assert.ok(Date.now() - started < RESUME_PROMPT_WAIT_MS);
+    assert.ok(performance.now() - started < RESUME_PROMPT_WAIT_MS);
     assert.equal(subagentResumeMessage(spawned), null);
   });
 
@@ -807,12 +807,12 @@ describe("the message a subagent is resumed with", () => {
     const before = [userRecord("count the files", at(-60)), assistantRecord(msgId(), at(-50)), closing];
     const waiting = { ...transcriptOf([...before, resumeRecord("again")]), since };
     const answered = { ...transcriptOf([...before, resumeRecord("again"), assistantRecord(msgId()), resumeRecord("later")]), since };
-    const started = Date.now();
+    const started = performance.now();
     for (const run of [waiting, answered]) {
       await waitForResumePrompt(run);
       assert.equal(subagentResumeMessage(run), `${RESUME_PREFIX}again`);
     }
-    assert.ok(Date.now() - started < RESUME_PROMPT_WAIT_MS);
+    assert.ok(performance.now() - started < RESUME_PROMPT_WAIT_MS);
   });
 
   describe("in SubagentStart", () => {

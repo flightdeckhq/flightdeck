@@ -332,6 +332,23 @@ describe("a session", () => {
   });
 });
 
+describe("a turn", () => {
+  it("is on the events that belong to one, when its id can be one", async (t) => {
+    const { queue } = await queueTo(t);
+    const push = (type, fields) => queue.push({ event: eventOf("turns", type, { turn_id: "msg_1", ...fields }) });
+    push("session_start");
+    push("session_start", { parent_session_id: "above" });
+    push("post_call");
+    push("post_call", { turn_id: "two words" });
+    push("post_call", { turn_id: "x".repeat(129) });
+    push("directive_result");
+    push("session_end");
+    await until(() => queue.size === 0, "an empty queue");
+    const turns = capture.accepted().filter((b) => b.session_id === "turns").map((b) => b.turn_id);
+    assert.deepEqual(turns, [undefined, "msg_1", "msg_1", undefined, undefined, undefined, undefined]);
+  });
+});
+
 describe("a server that never answers", () => {
   it("is a failure after the poster's two seconds", async (t) => {
     const deaf = createServer(() => {});

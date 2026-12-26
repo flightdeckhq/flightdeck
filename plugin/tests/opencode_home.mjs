@@ -35,7 +35,6 @@ export function opencodeHome(t) {
   const root = mkdtempSync(join(tmpdir(), "fd opencode "));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agent = join(root, "agents", "opencode");
-  const code = join(agent, "code", "0123456789ab");
   const files = { settings: `${agent}.json`, state: join(agent, "state") };
   mkdirSync(agent, { recursive: true });
   /** Replace the settings file by rename, as connect does. */
@@ -51,8 +50,13 @@ export function opencodeHome(t) {
     save: (settings = {}) => write(JSON.stringify({ ...SAVED, ...settings })),
     forget: () => rmSync(files.settings),
     log: () => (existsSync(join(files.state, "flightdeck.log")) ? readFileSync(join(files.state, "flightdeck.log"), "utf8") : ""),
-    /** Copy the plugin's files into place and load it from there. */
-    async load() {
+    /**
+     * Copy the plugin's files into place and load it from there. Another
+     * `hash` is another copy, with modules of its own: what OpenCode makes
+     * of the one installed copy for every folder.
+     */
+    async load(hash = "0123456789ab") {
+      const code = join(agent, "code", hash);
       for (const name of INSTALLED) {
         const target = join(code, name);
         mkdirSync(dirname(target), { recursive: true });

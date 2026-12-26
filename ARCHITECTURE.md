@@ -6443,11 +6443,12 @@ clean for non-custom directives.
 
 ### Session attachment flow
 
-Orchestrators (Temporal, Airflow, cron-driven batch) spawn a fresh sensor
-process every time the same logical workflow runs. Without a stable
+Orchestrators (Temporal, Airflow, cron-driven batch) start the sensor
+afresh every time the same logical workflow runs. Without a stable
 identifier, each run shows up as a brand new session in the fleet view.
 The session-attachment flow gives the caller an optional hint that the
-control plane honours end-to-end:
+control plane honours end-to-end (Durable execution, below, says which
+identifier to pass from a workflow engine):
 
 1. **Sensor — `init` accepts `session_id`.** The caller passes a stable
    ID via the kwarg OR exports `FLIGHTDECK_SESSION_ID`. The env var wins
@@ -6581,6 +6582,102 @@ sequence (written by an earlier release, created lazily by an event other
 than `session_start`, a parent stub, closed by the reaper, or seeded)
 follows the plain state rules: a `session_start` revives a closed row and
 a `session_end` closes an open one.
+
+#### Durable execution
+
+A workflow engine such as Temporal or Prefect records each step's result
+and runs again only the steps that have none. One run can therefore cross
+several processes: an activity that failed is tried again, perhaps on
+another worker. To keep the run one session, derive `session_id` from the
+identifier that names the whole run and does not change when a part of it
+is tried again:
+
+| Engine | Identifier | Not |
+|---|---|---|
+| Temporal | the namespace and the Workflow ID, hashed: `uuid5(NS, f"{namespace}/{workflow_id}")`, both read in the activity from `activity.info()` | the Run ID (a retry of the workflow, a continue-as-new and a reset change it), the activity id, the attempt |
+| Prefect | the flow run's id, already a UUID (`prefect.runtime.flow_run.id`); a retry keeps it | the task run's id, the run count |
+| Airflow | the DAG id and the run id, hashed together (a run id is unique only within its DAG) | the try number |
+
+A Workflow ID that is used again, on purpose or by a Cron Job, continues
+the same session. A Schedule appends the time to the Workflow ID unless
+told not to, so each of its runs is a session of its own. For one session
+per execution, hash the Run ID instead, and accept a new session when the
+workflow itself is retried, continued as new or reset. An activity that no
+workflow started has no Workflow ID (`workflow_id` is `None`): hash its
+activity id in its place.
+
+**Where `init` goes.** Where the model calls are made:
+
+- *Temporal:* in the activity. Workflow code is replayed and must be
+  deterministic. Temporal's sandbox refuses `init` there: it raises
+  `RestrictedWorkflowAccessError`, because `init` reads the environment.
+  Passing the sensor through the sandbox is no way out, since each replay
+  would then call `init` again.
+- *Prefect:* at the start of the flow function, which is ordinary code
+  that runs again on a retry. By default its tasks run in the same
+  process, and so in its session. For tasks a task runner sends to other
+  processes (a process pool, Dask, Ray), `init` and `teardown` go in the
+  task: they are the parallel case below.
+- *Airflow:* in the task.
+
+**One session per process.** A worker that runs several activities at once
+shares the first one's session between them: the second `init` is ignored
+with a warning, and one `teardown` ends the session for all. One session
+per workflow needs a process that runs one activity at a time
+(`max_concurrent_activities=1` on a Temporal `Worker`). Otherwise call
+`init` once at worker start and let the session be the worker's.
+
+**One process at a time per session.** `teardown`, and the normal end of
+the process, send a `session_end`, which closes the session for every
+process that shares the id. Activities that run one after another are
+safe: each `init` opens the session again. When two run at the same time
+in different processes, the first to finish closes the session under the
+other. The other's later calls are still stored and listed, but the
+session shows as ended, and its token total, which the server's token
+policy reads, leaves them out. The next `init` with the id opens the
+session again and counts what follows, not what was left out. Two cases
+need care:
+
+- *Activities of one workflow that run in parallel in different
+  processes.* Give each its own session by hashing the activity id as
+  well, `f"{namespace}/{workflow_id}/{activity_id}"`; the activity id
+  stays the same when the activity is tried again. In Airflow, add the
+  task id, and a mapped task's map index. In Prefect, hash the flow run's
+  id with the task run's (`prefect.runtime.task_run.id`): a retry of the
+  task keeps it, while a retry of the flow run gives the tasks it runs
+  again new ids, and so new sessions.
+- *A retry that overlaps the attempt it replaces.* Temporal does not kill
+  an attempt that timed out, so it may still be running, and end, after
+  the retry has begun. An end published before the retry's start leaves
+  the session open; one published after it closes the retry's session.
+  Set a heartbeat timeout, heartbeat, and stop the activity's work when
+  it is cancelled, so that an attempt that was given up ends soon. Where
+  an overlap still cannot be ruled out, add the attempt number to the
+  hash and accept a session per attempt.
+
+**What a retry counts.** A step the engine replays from its history makes
+no model call and reports nothing. A step it runs again makes its calls
+again: the provider bills both attempts, and both are recorded. The
+session's token total, and so the server's token policy, covers every
+attempt; the sensor's own check before a call counts from zero in each
+process. The host name is part of the agent's identity (see Identity
+model), so an attempt on another host adds its tokens to a second agent,
+while the session stays with the agent that started it. Set
+`FLIGHTDECK_HOSTNAME` to one value on every worker to keep one agent.
+
+**A Stop ends one attempt.** A Stop raises `DirectiveError` in the
+activity, and a spent token budget raises `BudgetExceededError` or
+`DirectiveError`. An engine that retries the failed activity opens the
+session again, and after a Stop the new attempt runs on. A spent budget
+does not reliably stop it either: the server issues its stop after a call
+that is over the limit, and the sensor learns of it from the response to a
+later event. The new attempt may be refused its first call, when a stop
+from the attempt before it is still pending; it may make more calls before
+it is stopped; and an attempt of only a call or two can finish without
+being stopped. Tell the engine not to retry these two types; in Temporal
+they go in the `non_retryable_error_types` of the activity's
+`RetryPolicy`, by name. When a framework raises an exception of its own
+around one of them, the engine sees that type instead.
 
 ### Heartbeat and health
 

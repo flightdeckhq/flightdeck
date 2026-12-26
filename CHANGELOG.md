@@ -1116,6 +1116,17 @@ All notable changes to Flightdeck are documented here.
   had stored it but answered too late, was listed twice; it is now stored
   once.
 
+- **The Temporal example in the sensor README works.** It called `init()`
+  in the workflow, where Temporal's sandbox refuses it
+  (`RestrictedWorkflowAccessError`). It now calls it in the activity,
+  hashes the namespace with the Workflow ID, ends the session when the
+  activity ends, and shows the worker setting and the id to use when
+  activities run in parallel. ARCHITECTURE.md has a new part, "Durable
+  execution": the identifier that keeps one session in Temporal, Prefect
+  and Airflow, where `init()` goes, why a session needs one process at a
+  time, what a retry does to the token counts, and how to keep an engine
+  from retrying a run that was stopped.
+
 ## v0.11.0 — 2026-11-15
 
 Choosing a port is one flag: `flightdeck --port 4100` serves on port

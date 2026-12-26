@@ -125,6 +125,10 @@ type Querier interface {
 	// returns zero-valued totals / empty series for an unknown
 	// agent rather than a sentinel.
 	AgentSummary(ctx context.Context, params AgentSummaryParams) (*AgentSummaryResponse, error)
+	// AgentSummaries powers GET /v1/agents/summaries: AgentSummary for
+	// several agents at once, in the order of agentIDs. An id that
+	// names no agent is left out.
+	AgentSummaries(ctx context.Context, agentIDs []string, period, bucket string) (*AgentSummariesResponse, error)
 
 	// MCP Protection Policy methods. Implemented in
 	// mcp_policy_store.go; the SQL all lives in that file per
@@ -181,6 +185,15 @@ func (s *Store) readTx(ctx context.Context) (*sql.Tx, error) {
 // the canonical lower-case form.
 func uuidArg(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
+}
+
+// uuidArgs is uuidArg for each of ids.
+func uuidArgs(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = uuidArg(id)
+	}
+	return out
 }
 
 // jsonArg binds JSON for a JSON column: the document as text (SQLite

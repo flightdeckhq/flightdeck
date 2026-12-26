@@ -479,7 +479,7 @@ flightdeck/
 │   │   │   ├── fleet.go            # GET /v1/fleet
 │   │   │   ├── sessions.go         # GET /v1/sessions/:id
 │   │   │   ├── sessions_list.go    # GET /v1/sessions (filters, sort, pagination)
-│   │   │   ├── agents.go           # GET /v1/agents, /v1/agents/:id/summary
+│   │   │   ├── agents.go           # GET /v1/agents, /v1/agents/:id/summary, /v1/agents/summaries
 │   │   │   ├── content.go          # GET /v1/events/:id/content
 │   │   │   ├── search.go           # GET /v1/search
 │   │   │   ├── directives.go       # POST /v1/directives
@@ -506,7 +506,7 @@ flightdeck/
 │   │   │   ├── sessions.go         # Listing + filters (framework, error_type)
 │   │   │   ├── events.go           # Bulk events query + event facets
 │   │   │   ├── agents.go           # Agents listing: filters, sort, search, pagination; agent by id
-│   │   │   ├── agent_summary.go    # Per-agent windowed activity summary
+│   │   │   ├── agent_summary.go    # Windowed activity summary of one agent, or of several at once
 │   │   │   ├── agents_reconcile.go # Recompute agents.total_sessions / total_tokens rollups
 │   │   │   ├── analytics.go        # GROUP BY queries across all dimensions
 │   │   │   ├── pricing.go          # Cost SQL: joins events to model_pricing, applies the billing-mode rules and multipliers
@@ -9239,6 +9239,7 @@ authoritative parameter-level reference.
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
 | `GET` | `/v1/agents/:id/summary` | Per-agent activity summary (totals + per-bucket series) over a 1h/24h/7d/30d window. Powers the per-agent landing page. |
+| `GET` | `/v1/agents/summaries` | The same summary for 1 to 100 agents at once; `agent_id` (required, multi-value), `period`, `bucket`. Returns `{period, bucket, summaries[]}` in the order asked for. |
 | `GET` | `/v1/events` | Bulk events query: `from` (required), `to` (omitted, no upper bound on `occurred_at`, the client's timestamp, which ingestion accepts up to five minutes ahead of its clock), `flavor`, `event_type`, `session_id`, `agent_id`, `model`, payload-JSONB facet filters (`error_type`, `close_reason`, `estimated_via`, `matched_entry_id`, `originating_call_context`, `mcp_server`, `terminal`), `framework` (`agent_id` + `framework` resolve via a `sessions` subquery), session-context facet filters (`os`, `arch`, `host`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — resolved via the sessions JOIN against partial expression indexes on `sessions((context->>'<key>'))` from migration 000024), `q` (free-text ILIKE search across event_type / model / session_id / agent_name / framework), `before` + optional `before_id` (keyset cursor on `occurred_at`, then `id`) + `order` (`asc`/`desc`) for newest-first drawer pagination, `facets=true` to return per-dimension chip counts over the filtered set instead of the event list, `limit` (default 500, max 2000), `offset` (max 100000) |
 | `GET` | `/v1/events/:id/content` | Event prompt content; 404 when capture was off for the session |
 | `GET` | `/v1/policy` | Sensor preflight: returns the policy applicable to a flavor + session_id |
@@ -9657,6 +9658,17 @@ or an unknown `bucket`; 404 when no agent matches the id; 200
 with zero totals + empty series for an agent whose window
 contained no events.
 
+`GET /v1/agents/summaries?agent_id=<id>,<id>` returns the same summary
+for up to 100 agents at once, as `{period, bucket, summaries[]}` in the
+order asked for, so a page of agents asks once and not once per row.
+`agent_id` is repeated or comma-separated and an id given twice counts
+once; `period` and `bucket` are as above. An agent with no activity has
+zero totals and an empty series; an id that names no agent is left out.
+A malformed id, none at all, more than 100, an unknown `period` or an
+unknown `bucket` is a 400. Both routes run the same statements, grouped
+by agent, one after another: the totals, the cost's coverage and the
+series. `models_unpriced` and its limit are each agent's own.
+
 ### Cost estimation
 
 Cost answers one question: what did this LLM call cost the operator?
@@ -10019,7 +10031,7 @@ before it groups the rows, so the payload is not carried through the
 sort. `models_unpriced` and `billing_modes` come from the same rows when
 the chart has no filter, and from one more read of the whole window when
 it has one; the per-agent summary always takes that second form,
-narrowed to the agent. The multipliers and server-tool fees from
+narrowed to its agents and grouped by them. The multipliers and server-tool fees from
 `pricing.yaml` are written into the query as constants (numbers and
 quoted literals from the API's own configuration, never request input).
 The API's database connections
@@ -10348,8 +10360,9 @@ and `/v1/agents` carry an identical agent-row shape on the
 new columns. The agents arm of `GET /v1/search` joins the same
 lateral for `telemetry` alone, so a search hit names its source too. `/v1/agents/:id/summary` returns
 `AgentSummaryResponse` (totals + per-bucket series) rather
-than `AgentSummary`, so it does NOT surface the projection;
-`GetAgentByID` is called by the summary handler only as a 404
+than `AgentSummary`, and `/v1/agents/summaries` a list of them, so
+neither surfaces the projection;
+`GetAgentByID` is called by the single-agent summary handler only as a 404
 existence guard and its `AgentSummary` return value is
 discarded.
 

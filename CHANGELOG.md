@@ -49,6 +49,10 @@ All notable changes to Flightdeck are documented here.
   restarts with it is dropped too; content already stored stays. The
   default, `declared`, is the behaviour until now. `flightdeck service
   install` takes the flag and must be given it again each time.
+- `GET /v1/agents/summaries?agent_id=<id>,<id>` returns the activity
+  summary of up to 100 agents in one answer, in the order asked for, with
+  the `period` and `bucket` of `GET /v1/agents/{agent_id}/summary` and the
+  same numbers.
 - An OpenTelemetry exporter that can set request headers but no resource
   attributes can declare them in `X-Flightdeck-Attributes`:
   `flightdeck.capture_prompts`, `flightdeck.flavor`,

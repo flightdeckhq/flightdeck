@@ -354,39 +354,48 @@ func (f *coverageFold) result() CostCoverage {
 }
 
 // costCoverage reads what the cost of a window's LLM calls leaves out,
-// narrowed by the fixed extraJoin / extraWhere fragments (whose
-// placeholders, if any, start at $3) with extraArgs. A cost chart
-// without a filter needs no such read (costSeriesSQL).
+// for each value of the text expression scope (a constant asks for the
+// window as a whole), narrowed by the fixed extraJoin / extraWhere
+// fragments (whose placeholders, if any, start at $3) with extraArgs. A
+// scope without LLM calls has no entry. A cost chart without a filter
+// needs no such read (costSeriesSQL).
 func (s *Store) costCoverage(
-	ctx context.Context, start, end time.Time, extraJoin, extraWhere string, extraArgs ...any,
-) (CostCoverage, error) {
+	ctx context.Context, start, end time.Time, scope, extraJoin, extraWhere string, extraArgs ...any,
+) (map[string]CostCoverage, error) {
 	query := withCTEs(`
-		SELECT DISTINCT e.model, `+effectiveBillingSQL+` AS mode,
+		SELECT DISTINCT `+scope+` AS scope, e.model, `+effectiveBillingSQL+` AS mode,
 			CASE WHEN `+s.unpricedSQL()+` THEN 1 ELSE 0 END AS unpriced
 		FROM events e `+extraJoin+`
 		`+s.q.priceJoin()+`
 		WHERE `+costEventFilter+`
 		  AND e.occurred_at >= $1 AND e.occurred_at < $2 `+extraWhere+`
-		ORDER BY e.model`, s.q.priceCTE())
+		ORDER BY scope, e.model`, s.q.priceCTE())
 	rows, err := s.reader().QueryContext(ctx, query, append([]any{start, end}, extraArgs...)...)
 	if err != nil {
-		return CostCoverage{}, fmt.Errorf("cost coverage: %w", err)
+		return nil, fmt.Errorf("cost coverage: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var fold coverageFold
+	folds := map[string]*coverageFold{}
 	for rows.Next() {
+		var key, mode string
 		var model sql.NullString
-		var mode string
 		var unpriced int
-		if err := rows.Scan(&model, &mode, &unpriced); err != nil {
-			return CostCoverage{}, fmt.Errorf("cost coverage: %w", err)
+		if err := rows.Scan(&key, &model, &mode, &unpriced); err != nil {
+			return nil, fmt.Errorf("cost coverage: %w", err)
 		}
-		fold.add(model, mode, unpriced == 1)
+		if folds[key] == nil {
+			folds[key] = &coverageFold{}
+		}
+		folds[key].add(model, mode, unpriced == 1)
 	}
 	if err := rows.Err(); err != nil {
-		return CostCoverage{}, fmt.Errorf("cost coverage: %w", err)
+		return nil, fmt.Errorf("cost coverage: %w", err)
 	}
-	return fold.result(), nil
+	out := make(map[string]CostCoverage, len(folds))
+	for key, fold := range folds {
+		out[key] = fold.result()
+	}
+	return out, nil
 }
 
 // PricedModel is a model a token policy may degrade to.

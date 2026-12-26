@@ -421,14 +421,21 @@ All notable changes to Flightdeck are documented here.
   turn of a resumed run, or of a run on a custom transport, reports only
   the calls the SDK showed. Runs already stored keep their low output
   counts: there is nothing to correct them from.
-- **Claude Agent SDK runs: four corrections.** A `ClaudeSDKClient` run
+- **A failed Claude Agent SDK run with `capture_prompts` off stores no
+  text.** The sensor sent the failed run's result as `error.message` of
+  its `session_end` whatever the setting, up to 1,000 characters: the
+  model's own words when it refused, else Claude Code's error message.
+  With capture off the event now says what failed and quotes nothing:
+  `error.type`, such as `max_turns`, and `error.http_status` when an API
+  call failed. With capture on, a refusal's words are in the content of
+  the run's last model call only. Runs stored before the upgrade keep the
+  text they hold.
+- **Claude Agent SDK runs: three corrections.** A `ClaudeSDKClient` run
   with the SDK's `wait_for_background_agents` option is reported; it was
   missing. A model call is dated when it ended, not when the next message
-  arrived, which was after its tools had run. With `capture_prompts` off,
-  a failed run's error no longer carries the model's own words (a
-  refusal's text). The run's MCP servers are listed as objects, like every
-  other client's, so the run drawer's MCP servers panel shows them and the
-  session list works on SQLite.
+  arrived, which was after its tools had run. The run's MCP servers are
+  listed as objects, like every other client's, so the run drawer's MCP
+  servers panel shows them and the session list works on SQLite.
 - **Claude Desktop's Code tab, and Claude Code under a service name of
   your own, are accepted over OpenTelemetry.** Flightdeck knew Claude Code
   by `service.name=claude-code` and rejected every session with another

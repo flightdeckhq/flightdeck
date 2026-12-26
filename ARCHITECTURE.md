@@ -3257,6 +3257,26 @@ Control), else it is null.
 A tool's result and error text are held in memory only until its event is
 sent.
 
+**Text outside content.** Captured text goes in an event's `content`.
+Three fields outside it can hold text the SDK supplies too, and hold it
+only under `capture_prompts`:
+
+| Field | Capture on | Capture off |
+|---|---|---|
+| `error.message` of a `tool_call` or `mcp_tool_call` | the failed tool's error text | `<redacted>` |
+| `error.error_message` of an `llm_error` | `Claude Code API error: <error value, else HTTP status>`, then the result's text | the same without the text |
+| `error.message` of a `session_end` | the result's `errors`, or its text when an API error is what it holds, cut at 1000 characters | absent |
+
+An event's other strings are names, ids, the run's context and Claude
+Code's own fixed values: a result's `subtype`, `terminal_reason` and
+`stop_reason`, the `error` value of a failed call, a refusal's
+`decision_reason_type`, and what started a turn or a compaction. Some
+of the SDK's text is read in neither mode: the wording of a
+`permission_denied` message (`message`, `decision_reason`), the inputs in
+a result's `permission_denials`, its `structured_output`, a background
+task's summary, and what the CLI writes to stderr, which the SDK hands to
+the application.
+
 The billing mode follows the plugin's precedence, over the CLI's
 environment (the process's, overlaid by the options' `env`): an explicit
 `FLIGHTDECK_BILLING_MODE`; `metered` on a cloud provider

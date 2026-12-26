@@ -143,7 +143,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo first-run\",\"description\":\"Print first-run string\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo first-run\",\"description\":\"[model text: 22 characters]\"}"
          }
         },
         {
@@ -457,13 +457,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo first-run\",\"description\":\"Print first-run string\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo first-run\",\"description\":\"[model text: 22 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"echo first-run\",\"description\":\"Print first-run string\"}"
+          "stringValue": "{\"command\":\"echo first-run\",\"description\":\"[model text: 22 characters]\"}"
          }
         },
         {
@@ -1176,7 +1176,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "The command `echo first-run` printed:\n\n```\nfirst-run\n```"
+          "stringValue": "[model text: 56 characters]"
          }
         },
         {

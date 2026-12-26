@@ -306,7 +306,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "The first sub-agent finished `echo first-run` and printed `first-run`. I've sent it the second message asking it to run `echo second-run` and then reply with one word. It's running now, and I'll report its reply when the completion notification arrives."
+          "stringValue": "[model text: 253 characters]"
          }
         },
         {
@@ -439,7 +439,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo second-run\",\"description\":\"Print second-run string\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo second-run\",\"description\":\"[model text: 23 characters]\"}"
          }
         },
         {
@@ -753,13 +753,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo second-run\",\"description\":\"Print second-run string\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo second-run\",\"description\":\"[model text: 23 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"echo second-run\",\"description\":\"Print second-run string\"}"
+          "stringValue": "{\"command\":\"echo second-run\",\"description\":\"[model text: 23 characters]\"}"
          }
         },
         {

@@ -143,7 +143,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 8 && echo bg-done\",\"description\":\"Run sleep 8 then echo bg-done in background\"}"
+          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 8 && echo bg-done\",\"description\":\"[model text: 43 characters]\"}"
          }
         },
         {
@@ -457,13 +457,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 8 && echo bg-done\",\"description\":\"Run sleep 8 then echo bg-done in background\"}"
+          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 8 && echo bg-done\",\"description\":\"[model text: 43 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"sleep 8 && echo bg-done\",\"description\":\"Run sleep 8 then echo bg-done in background\",\"run_in_background\":true}"
+          "stringValue": "{\"command\":\"sleep 8 && echo bg-done\",\"description\":\"[model text: 43 characters]\",\"run_in_background\":true}"
          }
         },
         {
@@ -868,13 +868,13 @@
         {
          "key": "prompt",
          "value": {
-          "stringValue": "<task-notification>\n<task-id>a6dbf44db2e962923</task-id>\n<tool-use-id>toolu_016AMpEWQsMN4CcjoantYUTk</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user-project/0f2948fc-01b5-4ace-bff9-4753772cf2bd/tasks/a6dbf44db2e962923.output</output-file>\n<status>completed</status>\n<summary>Agent \"Background sleep echo sub-agent\" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>\n<result>started</result>\n<usage><subagent_tokens>11126</subagent_tokens><tool_uses>1</tool_uses><duration_ms>2894</duration_ms></usage>\n</task-notification>"
+          "stringValue": "<task-notification>\n<task-id>a6dbf44db2e962923</task-id>\n[prompt: 691 characters]"
          }
         },
         {
          "key": "prompt_text",
          "value": {
-          "stringValue": "<task-notification>\n<task-id>a6dbf44db2e962923</task-id>\n<tool-use-id>toolu_016AMpEWQsMN4CcjoantYUTk</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user-project/0f2948fc-01b5-4ace-bff9-4753772cf2bd/tasks/a6dbf44db2e962923.output</output-file>\n<status>completed</status>\n<summary>Agent \"Background sleep echo sub-agent\" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>\n<result>started</result>\n<usage><subagent_tokens>11126</subagent_tokens><tool_uses>1</tool_uses><duration_ms>2894</duration_ms></usage>\n</task-notification>"
+          "stringValue": "<task-notification>\n<task-id>a6dbf44db2e962923</task-id>\n[prompt: 691 characters]"
          }
         },
         {

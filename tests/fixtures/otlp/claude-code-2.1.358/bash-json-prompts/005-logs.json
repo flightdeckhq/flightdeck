@@ -143,7 +143,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo recorded\",\"description\":\"Print the word recorded\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo recorded\",\"description\":\"[model text: 23 characters]\"}"
          }
         },
         {
@@ -451,13 +451,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo recorded\",\"description\":\"Print the word recorded\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo recorded\",\"description\":\"[model text: 23 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"echo recorded\",\"description\":\"Print the word recorded\"}"
+          "stringValue": "{\"command\":\"echo recorded\",\"description\":\"[model text: 23 characters]\"}"
          }
         },
         {
@@ -578,7 +578,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"ls fd-otlp-missing\",\"description\":\"List a missing relative path\"}"
+          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"ls fd-otlp-missing\",\"description\":\"[model text: 28 characters]\"}"
          }
         },
         {
@@ -892,19 +892,19 @@
         {
          "key": "error",
          "value": {
-          "stringValue": "Shell command failed"
+          "stringValue": "[error: 20 characters]"
          }
         },
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"ls fd-otlp-missing\",\"description\":\"List a missing relative path\"}"
+          "stringValue": "{\"bash_command\":\"ls\",\"full_command\":\"ls fd-otlp-missing\",\"description\":\"[model text: 28 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"ls fd-otlp-missing\",\"description\":\"List a missing relative path\"}"
+          "stringValue": "{\"command\":\"ls fd-otlp-missing\",\"description\":\"[model text: 28 characters]\"}"
          }
         },
         {

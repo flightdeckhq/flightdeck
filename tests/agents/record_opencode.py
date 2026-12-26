@@ -13,7 +13,8 @@ OpenCode 1 is the package ``opencode-linux-x64``, its program in ``bin/`` too.
 Each scenario runs the real OpenCode in the agent sandbox (sandbox.py)
 with a throwaway home and the recorder plugin
 (plugin/tests/tools/opencode-recorder/recorder.js) in its plugin folder, and
-writes what the plugin was given, scrubbed, to
+writes what the plugin was given, scrubbed and with a placeholder for every text
+that a recording does not keep (tests/otlp/content_rule.py), to
 ``tests/fixtures/agents/opencode-<version>/<scenario>/``. Without names it
 records every scenario of that version (``SCENARIOS``).
 
@@ -75,8 +76,21 @@ from fixture_checks import (  # noqa: E402
     directory_problems,
     manifest_problems,
 )
+from recorded_words import (  # noqa: E402
+    NOTES,
+    OPENCODE,
+    OPENCODE_RECORDS,
+    REFUSED,
+    STOPPED,
+    STUB_ERROR,
+    echo_twice,
+    opencode_record,
+    reducer_of,
+)
+from recorded_words import STUB as STUB_MODEL  # noqa: E402
 from recorder import (  # noqa: E402
     REPO,
+    content_problems,
     machine_values,
     scrubber,
     secret_values,
@@ -85,7 +99,6 @@ from recorder import (  # noqa: E402
 )
 
 RECORDER = REPO / "plugin/tests/tools/opencode-recorder/recorder.js"
-RECORDS = "records.jsonl"
 # The cheapest models that show the behaviours recorded with a provider.
 ANTHROPIC = "anthropic/claude-haiku-4-5"
 OPENAI = "openai/gpt-5.4-mini"
@@ -110,10 +123,7 @@ PLANTED = {
     "header": "planted-header-value",
     "query": "planted-query-value",
 }
-REFUSED = "Flightdeck: refused for the recording"
-STOPPED = "Flightdeck: stopped for the recording"
 
-NOTES = "alpha line one\nbeta line two\ngamma line three\n"
 READ = "Read the file notes.txt and tell me its second line, nothing else."
 OK = "Reply with the single word ok"
 # A session named beforehand, so that a second run can go on with it.
@@ -122,15 +132,6 @@ RESUMED = "ses_d52e00000ffeRecordedTwice0001"
 SERVE = ("opencode", "serve", "--port", "0")
 
 Record = dict[str, Any]
-
-# What stands for OpenCode's own words to the model: its system prompts, what
-# its tools are for, and what it tells the model of a sub-agent at work. None
-# of it is part of what is tested.
-DROPPED = "[dropped by the recorder]"
-_MODEL_HOOKS = {f"session.{h}" for h in ("context", "compaction", "generate", "title")}
-_AT_WORK = re.compile(
-    r"(The subagent is working in the background \(sessionID: \w+\)\.).*", re.DOTALL
-)
 
 
 def _match(record: Record, kind: str, name: str) -> bool:
@@ -223,15 +224,8 @@ def _again(body: Any) -> Answering:
     )
 
 
-def _code(namespace: str) -> str:
-    return (
-        f'const [a, b] = await Promise.all([tools["{namespace}"].echo({{ text: "one" }}), '
-        f'tools["{namespace}"].echo({{ text: "two" }})]);\nreturn [a, b];'
-    )
-
-
 code_mode = chat_calls(
-    ("execute", {"code": _code("demo_srv")}), ("read", {"path": "notes.txt"})
+    ("execute", {"code": echo_twice("demo_srv")}), ("read", {"path": "notes.txt"})
 )
 
 
@@ -430,7 +424,7 @@ SCENARIOS = [
         (V26,),
         runs=(("--auto", "go"),),
         stub=(
-            chat_calls(("execute", {"code": _code("demo_srv")})),
+            chat_calls(("execute", {"code": echo_twice("demo_srv")})),
             chat_message("done"),
         ),
         servers=("demo.srv",),
@@ -453,7 +447,7 @@ SCENARIOS = [
         (V26,),
         runs=(("go",),),
         stub=(
-            chat_calls(("execute", {"code": _code("demo_srv")})),
+            chat_calls(("execute", {"code": echo_twice("demo_srv")})),
             chat_message("done"),
         ),
         servers=("demo.srv",),
@@ -477,7 +471,7 @@ SCENARIOS = [
         (V26,),
         runs=(("go",),),
         stub=(
-            chat_calls(("execute", {"code": _code("demo_srv")})),
+            chat_calls(("execute", {"code": echo_twice("demo_srv")})),
             chat_message("done"),
         ),
         servers=("demo.srv",),
@@ -553,7 +547,7 @@ SCENARIOS = [
         "a provider that answers HTTP 500 once and then normally",
         (V26,),
         runs=((OK,),),
-        stub=(http_error(500, "stub error text"), chat_message("ok")),
+        stub=(http_error(500, STUB_ERROR), chat_message("ok")),
         shows={"event session.retry.scheduled": 1, STEP: 1},
     ),
     Scenario(
@@ -561,7 +555,7 @@ SCENARIOS = [
         "a key the provider refuses with HTTP 401",
         (V26,),
         runs=((OK,),),
-        stub=(http_error(401, "stub error text"),),
+        stub=(http_error(401, STUB_ERROR),),
         fails=True,
         shows={"event session.step.failed": 1, FAILED: 1},
     ),
@@ -570,7 +564,7 @@ SCENARIOS = [
         "a key the provider refuses with HTTP 401: the session and its message both say so",
         (V1,),
         runs=((OK,),),
-        stub=(http_error(401, "stub error text"),),
+        stub=(http_error(401, STUB_ERROR),),
         fails=True,
         shows={"event session.error": 1},
     ),
@@ -639,7 +633,7 @@ SCENARIOS = [
         (V26,),
         runs=(("go",),),
         stub=(
-            chat_calls(("execute", {"code": _code("demo_srv")})),
+            chat_calls(("execute", {"code": echo_twice("demo_srv")})),
             chat_message("done"),
         ),
         servers=("demo.srv", "demo_srv"),
@@ -1003,25 +997,8 @@ def _clean(node: Any, scrub: Callable[[str], str]) -> Any:
     if isinstance(node, list):
         return [_clean(v, scrub) for v in node]
     if isinstance(node, str):
-        return _AT_WORK.sub(rf"\1 {DROPPED}", without_blobs(scrub(node)))
+        return without_blobs(scrub(node))
     return node
-
-
-def _without_harness(record: Record) -> Record:
-    """The record without OpenCode's own words to the model, nor the history
-    it sends: of a call that is about to be made, the texts of the system
-    prompt are marked and only the names of the tools are left."""
-    data = record["data"]
-    if "event" in data and record["name"] in _MODEL_HOOKS:
-        event = dict(data["event"])
-        if event.get("system"):
-            event["system"] = [{"type": "text", "text": DROPPED}] * len(event["system"])
-        if event.get("tools"):
-            event["tools"] = {name: {} for name in event["tools"]}
-        if event.get("messages"):
-            event["messages"] = [DROPPED]
-        data = {**data, "event": event}
-    return {**record, "data": data}
 
 
 def write(
@@ -1030,15 +1007,19 @@ def write(
     manifest: Record,
     scrub: Callable[[str], str],
 ) -> None:
-    """Write a recording, cleaned. Nothing is kept when it fails the fixture
-    checks, names this machine or holds a credential of this environment."""
+    """Write a recording, cleaned and reduced to what content_rule.py keeps.
+    Nothing is kept when it fails the fixture checks, names this machine or
+    holds a credential of this environment."""
+    manifest = {**_clean(manifest, scrub), "files": [{"file": OPENCODE_RECORDS}]}
+    reducer = reducer_of(OPENCODE, manifest)
+    manifest["runs"] = reducer.tree(manifest.get("runs", []), ("runs",))
     out_dir.mkdir(parents=True)
-    kept = (_clean(_without_harness(r), scrub) for r in records)
+    kept = (opencode_record(_clean(r, scrub), reducer) for r in records)
     lines = [json.dumps(r, separators=(",", ":")) for r in kept]
-    (out_dir / RECORDS).write_text("\n".join(lines) + "\n")
-    manifest = {**_clean(manifest, scrub), "files": [{"file": RECORDS}]}
+    (out_dir / OPENCODE_RECORDS).write_text("\n".join(lines) + "\n")
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
     leaks = directory_problems(out_dir, machine_values()) + manifest_problems(out_dir)
+    leaks += content_problems(out_dir, reducer)
     written = "".join(p.read_text() for p in out_dir.iterdir())
     if any(secret in written for secret in secret_values()):
         leaks.append("a credential from this environment")
@@ -1085,7 +1066,7 @@ def record(
             folder = box.root / name
             (folder / ".git").mkdir(parents=True, exist_ok=True)
             (folder / "notes.txt").write_text(NOTES)
-        file = box.root / RECORDS
+        file = box.root / OPENCODE_RECORDS
         env = {"RECORDER_FILE": str(file), "RECORDER_ACTS": json.dumps(scenario.acts)}
         provider = scenario.model.split("/")[0]
         if not stub:
@@ -1182,7 +1163,7 @@ def record(
                 "version": version,
                 "system": f"{platform.system()} {platform.machine()}",
                 "source": "recorded",
-                "provider": "stub model" if stub else provider,
+                "provider": STUB_MODEL if stub else provider,
                 "content": True,
                 "commands": commands,
                 "config": config,

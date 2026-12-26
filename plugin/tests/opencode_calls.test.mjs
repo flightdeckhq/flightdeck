@@ -2,7 +2,10 @@
 // model calls, tools and errors (ARCHITECTURE.md, Plugin (OpenCode) >
 // Events). The whole of it is in fixtures/opencode/expected/, which
 // ingestion's handler takes in a Go test and the pipeline in an integration
-// test. After a wanted change:
+// test. Where they hold `[system prompt: 1067 characters]` the recording does:
+// OpenCode's own words to the model and a real model's are not in it
+// (tests/otlp/content_rule.py), and the plugin sends on what it was given.
+// After a wanted change:
 //
 //   UPDATE_EXPECTED=1 node --test plugin/tests/opencode_calls.test.mjs
 import "./clean_env.mjs";
@@ -30,16 +33,13 @@ const recorded = (name, type) => [
 ];
 const totalOf = ({ input, output, reasoning, cache }) => input + output + reasoning + cache.read + cache.write;
 
-/** What an event says whatever machine and version sent it, a system prompt by its length. */
+/** What an event says whatever machine and version sent it. */
 function settled(event) {
-  const { context, content } = event;
+  const { context } = event;
   return {
     ...event,
     ...(event.sensor_version && { sensor_version: "flightdeck-plugin/0.0.0" }),
     ...(context && { context: { ...context, os: "Linux", arch: "x64", pid: 1 } }),
-    ...(content?.system && {
-      content: { ...content, system: content.system.map((part) => ({ ...part, text: `(${part.text.length} characters)` })) },
-    }),
   };
 }
 

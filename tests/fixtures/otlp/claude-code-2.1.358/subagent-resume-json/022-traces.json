@@ -457,7 +457,7 @@
         {
          "key": "user_prompt",
          "value": {
-          "stringValue": "<task-notification>\n<task-id>a2151aa10cd200a09</task-id>\n<tool-use-id>toolu_01Q9xC6QofUeacF3JdRjwcsk</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user-project/3ef12016-ef4b-401f-830d-c4be5e87492f/tasks/a2151aa10cd200a09.output</output-file>\n<status>completed</status>\n<summary>Agent \"Run echo first-run\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>second-run</result>\n<usage><subagent_tokens>11076</subagent_tokens><tool_uses>2</tool_uses><duration_ms>5895</duration_ms></usage>\n</task-notification>"
+          "stringValue": "<task-notification>\n<task-id>a2151aa10cd200a09</task-id>\n[prompt: 640 characters]"
          }
         },
         {

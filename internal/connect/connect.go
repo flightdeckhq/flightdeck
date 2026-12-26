@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf16"
 
 	"github.com/flightdeckhq/flightdeck/internal/agentfiles"
+	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 )
 
 // Connector is one coding agent Flightdeck can connect. Every
@@ -524,23 +524,8 @@ func ReadTokenFile(path string) (string, error) {
 // a byte-order mark, or UTF-16 with its mark, which Windows PowerShell
 // 5.1 writes for `"ftd_..." > token.txt`.
 func decodeText(data []byte) string {
-	switch {
-	case bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}):
-		return string(data[3:])
-	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}), bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
-		little := data[0] == 0xFF
-		body := data[2:]
-		units := make([]uint16, 0, len(body)/2)
-		for i := 0; i+1 < len(body); i += 2 {
-			if little {
-				units = append(units, uint16(body[i])|uint16(body[i+1])<<8)
-			} else {
-				units = append(units, uint16(body[i])<<8|uint16(body[i+1]))
-			}
-		}
-		return string(utf16.Decode(units))
-	}
-	return string(data)
+	text, _ := agenthook.Text(data)
+	return string(text)
 }
 
 // TokenFileWarning returns a warning when other users of the machine

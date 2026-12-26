@@ -306,7 +306,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "The sub-agent finished the second run. Its final reply was one word, `second-run`, and it made two tool calls in total (one per message). That completes the sequence: the first run printed `first-run`, and the second run printed `second-run`."
+          "stringValue": "[model text: 242 characters]"
          }
         },
         {

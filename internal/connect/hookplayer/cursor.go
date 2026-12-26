@@ -519,7 +519,8 @@ func variables(s Step) []string {
 // so the transport is there on every system.
 func GitBash() (Transport, error) {
 	bash, err := gitBash()
-	return Transport{Name: "Git Bash", command: func(ctx context.Context, line string, payload []byte, scratch string) (*exec.Cmd, error) {
+	about := func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, bash, "--version") }
+	return Transport{Name: "Git Bash", about: about, command: func(ctx context.Context, line string, payload []byte, scratch string) (*exec.Cmd, error) {
 		file, err := payloadFile(scratch, payload)
 		if err != nil {
 			return nil, err
@@ -528,8 +529,8 @@ func GitBash() (Transport, error) {
 	}}, err
 }
 
-// The two encodings a payload was seen to be passed on with. In Windows
-// PowerShell the second one puts a byte-order mark before it.
+// The two encodings a payload was seen to be passed on with. PowerShell puts
+// a byte-order mark before what it writes in the second one.
 const (
 	withoutMark = "[System.Text.UTF8Encoding]::new($false)"
 	withMark    = "[System.Text.Encoding]::UTF8"

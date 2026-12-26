@@ -12,6 +12,9 @@ Flightdeck stack, and write a scenario only when it passes
 `tests/otlp/fixture_checks.py`. They make real model calls, so they are
 run by hand, never in CI.
 
+What the texts of a coding agent's recording may say is one rule for both
+trees: [What the texts may say](../agents/README.md#what-the-texts-may-say).
+
 ## Claude Code
 
 `claude-code-<version>/` is recorded by `tests/otlp/record_claude_code.py`
@@ -90,7 +93,9 @@ two versions, by key and without values. In short:
   `background-calls-json`), and auto mode's
   verdicts came with the conversation's own requests.
 
-Old versions stay: clients in the field still send what they show.
+Old versions stay: clients in the field still send what they show. The texts of
+2.1.316 are as they were recorded, on a login and before the
+[rule](../agents/README.md#what-the-texts-may-say) was made.
 Re-record when a new Claude Code version changes its telemetry.
 
 ## Codex CLI
@@ -187,9 +192,9 @@ the number of the stub's model requests, and what the hooks answered. In
 every scenario the counts of the `gemini_cli.token.usage` metric equal the
 sums over the `api_response` records.
 
-Gemini CLI's own system prompt and list of tools are cut after 200
-characters (`[cut by the recorder]`), and `[opaque]` stands for a thought's
-signature.
+`[opaque]` stands for a thought's signature. The recordings of 0.74.1 hold
+`[dropped by the recorder]`, without a length, for Gemini CLI's own system
+prompt and list of tools: they were cut before the rule for texts was made.
 
 Measured with 0.74.1 on Linux, against the stub:
 
@@ -367,21 +372,25 @@ centre, by zeros. In a Gemini CLI recording, `process.owner`,
 answers are replaced by numbers in the same way. In a Copilot recording,
 Anthropic's ids of requests and answers are too. In the frameworks' current
 recordings every provider's are, and `[opaque]` stands for a thought's
-signature. `[dropped by the recorder]`
-stands there for Copilot's system prompt and its descriptions of tools and
-sub-agents, and for a real model's words: its reasoning and its tool arguments,
-in the spans and in the hooks' payloads, but not the answer the prompt asks for.
+signature.
+
+A coding agent's texts follow the
+[rule](../agents/README.md#what-the-texts-may-say) of both trees. The
+frameworks' recordings are not reduced: the program is ours, and
+`recorded_words.py` lists what else they hold. In Copilot's,
+`[dropped by the recorder]` stands for its system prompt and its descriptions
+of tools and sub-agents, and for a real model's words: its reasoning and its
+tool arguments, in the spans and in the hooks' payloads, but not the answer the
+prompt asks for.
 Three texts of Copilot's own that a model reads are kept, because a reader of
 the export has to recognise them around a prompt or a tool result:
 `<current_datetime>...</current_datetime>` before each prompt
 (`gen_ai.input.messages`, and `transformedPrompt` in the hooks' payloads),
 `<shellId: 0 completed with exit code 0>` in the result of a shell command, and
 `Denied by preToolUse hook: ` before the reason of a hook that refused a tool.
-`test_a_recording_holds_no_text_that_is_not_listed` in
-`tests/integration/test_copilot_recorder.py` lists every text of more than one
-word that a trace or a hook's payload may hold, and fails on any other. Codex's
-own session, turn and call ids are kept: they join the files. Machine paths are
-replaced by `/home/user` stand-ins: the scenario's working directory, the
+
+Codex's own session, turn and call ids are kept: they join the files. Machine
+paths are replaced by `/home/user` stand-ins: the scenario's working directory, the
 repository's checkouts and the home directory, each also in the dashed form
 Claude Code names a project directory by.
 

@@ -1385,7 +1385,7 @@
            {
             "key": "routing.reasoning",
             "value": {
-             "stringValue": "Routing bypassed by forced model directive. Using: gemini-3.5-flash-lite"
+             "stringValue": "[Gemini CLI text: 72 characters]"
             }
            },
            {

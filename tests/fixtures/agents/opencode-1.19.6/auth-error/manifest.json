@@ -70,8 +70,8 @@
       "responseHeaders": {
        "content-length": "88",
        "content-type": "application/json",
-       "date": "Fri, 25 Dec 2026 12:09:59 GMT",
-       "server": "BaseHTTP/0.6 Python/3.12.15"
+       "date": "[error: 29 characters]",
+       "server": "[error: 27 characters]"
       },
       "responseBody": "{\"error\": {\"message\": \"stub error text\", \"type\": \"invalid_request_error\", \"code\": null}}",
       "metadata": {

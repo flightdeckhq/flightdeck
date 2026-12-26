@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { X } from "lucide-react";
 import { PromptViewer } from "@/components/session/PromptViewer";
 import { NoEventContentForEvent } from "@/components/session/NoEventContent";
-import { SignalPromptsPanel } from "@/components/session/SignalContentViewer";
+import { SignalPromptsPanelForEvent } from "@/components/session/SignalContentViewer";
 import { MCPEventDetails, isMCPEvent } from "@/components/session/MCPEventDetails";
 import { SyntaxJson } from "@/components/ui/syntax-json";
 import { EnrichmentSummary } from "@/components/events/EnrichmentSummary";
@@ -251,7 +251,7 @@ export function EventDetailDrawer({ event, onClose, onSwapEvent, onViewRun }: Ev
           {activeTab === "prompts" && (
             <>
               {displayed.event_type === "session_signal" ? (
-                <SignalPromptsPanel event={displayed} />
+                <SignalPromptsPanelForEvent event={displayed} />
               ) : displayed.has_content ? (
                 <PromptViewer
                   eventId={displayed.id}

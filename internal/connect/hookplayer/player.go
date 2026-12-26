@@ -12,6 +12,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -92,9 +94,29 @@ type Transport struct {
 	// LosesAccents is true when a character outside ASCII does not arrive as
 	// it was sent.
 	LosesAccents bool
+	// Marks is how many byte-order marks in UTF-8 arrive before the payload.
+	Marks int
 	// command builds the process. scratch is an empty folder that is there
 	// until it ends.
 	command func(ctx context.Context, line string, payload []byte, scratch string) (*exec.Cmd, error)
+	// about builds a process that prints what the shell is, on one line.
+	about func(ctx context.Context) *exec.Cmd
+}
+
+// aboutLimit is for the start of one shell, on a machine that is busy with
+// the tests that failed.
+const aboutLimit = 30 * time.Second
+
+// About says what a payload's way depends on beside the payload, for the
+// message of a test that failed on a machine nobody can look at.
+func (t Transport) About() string {
+	ctx, cancel := context.WithTimeout(context.Background(), aboutLimit)
+	defer cancel()
+	out, err := t.about(ctx).CombinedOutput()
+	if err != nil {
+		out = fmt.Append(out, " ", err)
+	}
+	return fmt.Sprintf("%s: %s; %s; the temporary folder is %s", t.Name, strings.TrimSpace(string(out)), ownConsole(), os.TempDir())
 }
 
 // waitForOutput is how long the output of a command that was stopped is

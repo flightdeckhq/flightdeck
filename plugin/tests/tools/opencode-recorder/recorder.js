@@ -2,6 +2,12 @@
 // plugin. tests/agents/record_opencode.py installs it in a throwaway home;
 // plugin/tests/opencode_replay.mjs plays the result back.
 //
+// What it writes is whole, OpenCode's own prompts and a model's words among
+// it, so it is a transcript and stays in that home. record_opencode.py reduces
+// it (tests/otlp/content_rule.py) before it writes a recording. It is not done
+// here, because a placeholder counts the characters of a text whose paths are
+// replaced already.
+//
 // One JSON line per record, appended to RECORDER_FILE:
 //
 //   { n, t, inst, kind, name, data }

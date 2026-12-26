@@ -750,7 +750,7 @@
         {
          "key": "reasoning",
          "value": {
-          "stringValue": "Routing bypassed by forced model directive. Using: gemini-no-such-model"
+          "stringValue": "[Gemini CLI text: 71 characters]"
          }
         },
         {
@@ -850,7 +850,7 @@
         {
          "key": "hook_input",
          "value": {
-          "stringValue": "{\n  \"session_id\": \"bce4d4d2-2291-4c1f-bc9b-7ca790097cd4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-32-bce4d4d2.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeModel\",\n  \"timestamp\": \"2026-12-25T13:32:33.963Z\",\n  \"llm_request\": {\n    \"model\": \"gemini-no-such-model\",\n    \"messages\": [\n      {\n        \"role\": \"user\",\n        \"content\": \"<session_context>\\nThis is the Gemini CLI. We are setting up the context for our chat.\\nToday's date is Friday, December 25, 2026 (formatted according to the user's locale).\\nMy operating system is: linux\\nThe project's temporary directory is: /home/user/.gemini/tmp/work\\n- **Workspace Directories:**\\n  - /home/user/project\\n- **Directory Structure:**\\n\\nShowing up to 200 items (files + folders). Folders or files indicated with ... contain more items not shown, were ignored, or the display limit (200 items) was reached.\\n\\n/home/user/project/\\n\u251c\u2500\u2500\u2500note.txt\\n\u2514\u2500\u2500\u2500.git/...\\n\\n\\n</session_context>Reply with ok\"\n      }\n    ],\n    \"config\": {\n      \"temperature\": 1,\n      \"topP\": 0.95,\n      \"topK\": 64\n    }\n  }\n}"
+          "stringValue": "{\"session_id\":\"bce4d4d2-2291-4c1f-bc9b-7ca790097cd4\",\"transcript_path\":\"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-32-bce4d4d2.jsonl\",\"cwd\":\"/home/user/project\",\"hook_event_name\":\"BeforeModel\",\"timestamp\":\"2026-12-25T13:32:33.963Z\",\"llm_request\":{\"model\":\"gemini-no-such-model\",\"messages\":[{\"role\":\"user\",\"content\":\"[Gemini CLI text: 597 characters]\"}],\"config\":{\"temperature\":1,\"topP\":0.95,\"topK\":64}}}"
          }
         },
         {
@@ -930,7 +930,7 @@
         {
          "key": "request_text",
          "value": {
-          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"<session_context>\\nThis is the Gemini CLI. We are setting up the context for our chat.\\nToday's date is Friday, December 25, 2026 (formatted according to the user's locale).\\nMy operating system is: linux\\nThe project's temporary directory is: /home/user/.gemini/tmp/work\\n- **Workspace Directories:**\\n  - /home/user/project\\n- **Directory Structure:**\\n\\nShowing up to 200 items (files + folders). Folders or files indicated with ... contain more items not shown, were ignored, or the display limit (200 items) was reached.\\n\\n/home/user/project/\\n\u251c\u2500\u2500\u2500note.txt\\n\u2514\u2500\u2500\u2500.git/...\\n\\n\\n</session_context>\"},{\"text\":\"Reply with ok\"}]}]"
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"[Gemini CLI text: 584 characters]\"},{\"text\":\"Reply with ok\"}]}]"
          }
         },
         {
@@ -1037,7 +1037,7 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "[{\"type\":\"text\",\"content\":\"You are a non-interactive CLI agent specializing in software engineering tasks. Your primary goal is to help users safely and efficiently, adhering strictly to the following[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
@@ -1080,7 +1080,7 @@
        "timeUnixNano": "1798205554273000000",
        "observedTimeUnixNano": "1798205554273000000",
        "body": {
-        "stringValue": "API error for gemini-no-such-model. Error: {\"error\":{\"message\":\"{\\n  \\\"error\\\": {\\n    \\\"code\\\": 404,\\n    \\\"message\\\": \\\"models/gemini-no-such-model is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.\\\",\\n    \\\"status\\\": \\\"NOT_FOUND\\\"\\n  }\\n}\\n\",\"code\":404,\"status\":\"Not Found\"}}. Duration: 265ms."
+        "stringValue": "[Gemini CLI text: 418 characters]"
        },
        "attributes": [
         {
@@ -1122,7 +1122,7 @@
         {
          "key": "error.message",
          "value": {
-          "stringValue": "{\"error\":{\"message\":\"{\\n  \\\"error\\\": {\\n    \\\"code\\\": 404,\\n    \\\"message\\\": \\\"models/gemini-no-such-model is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.\\\",\\n    \\\"status\\\": \\\"NOT_FOUND\\\"\\n  }\\n}\\n\",\"code\":404,\"status\":\"Not Found\"}}"
+          "stringValue": "{\"error\":{\"message\":\"{\\\"error\\\":{\\\"code\\\":404,\\\"message\\\":\\\"[error: 199 characters]\\\",\\\"status\\\":\\\"NOT_FOUND\\\"}}\",\"code\":404,\"status\":\"[error: 9 characters]\"}}"
          }
         },
         {
@@ -1146,7 +1146,7 @@
         {
          "key": "error",
          "value": {
-          "stringValue": "{\"error\":{\"message\":\"{\\n  \\\"error\\\": {\\n    \\\"code\\\": 404,\\n    \\\"message\\\": \\\"models/gemini-no-such-model is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.\\\",\\n    \\\"status\\\": \\\"NOT_FOUND\\\"\\n  }\\n}\\n\",\"code\":404,\"status\":\"Not Found\"}}"
+          "stringValue": "{\"error\":{\"message\":\"{\\\"error\\\":{\\\"code\\\":404,\\\"message\\\":\\\"[error: 199 characters]\\\",\\\"status\\\":\\\"NOT_FOUND\\\"}}\",\"code\":404,\"status\":\"[error: 9 characters]\"}}"
          }
         },
         {
@@ -1195,7 +1195,7 @@
        "timeUnixNano": "1798205554273000000",
        "observedTimeUnixNano": "1798205554273000000",
        "body": {
-        "stringValue": "GenAI operation error details from gemini-no-such-model. Error: {\"error\":{\"message\":\"{\\n  \\\"error\\\": {\\n    \\\"code\\\": 404,\\n    \\\"message\\\": \\\"models/gemini-no-such-model is not found for API version v1beta, or is not supported for generateContent. Call ModelService.ListModels to see the list of available models and their supported methods.\\\",\\n    \\\"status\\\": \\\"NOT_FOUND\\\"\\n  }\\n}\\n\",\"code\":404,\"status\":\"Not Found\"}}. Duration: 265ms."
+        "stringValue": "[Gemini CLI text: 439 characters]"
        },
        "attributes": [
         {
@@ -1283,7 +1283,7 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "[{\"type\":\"text\",\"content\":\"You are a non-interactive CLI agent specializing in software engineering tasks. Your primary goal is to help users safely and efficiently, adhering strictly to the following[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {

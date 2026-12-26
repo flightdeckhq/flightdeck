@@ -67,7 +67,8 @@ function another(record, name, data) {
 
 describe("a sub-agent", () => {
   for (const [name, prompt] of [
-    ["2.6.7/subagent", "Reply with the single word ok. Do nothing else."],
+    // A real model wrote this one, so the recording has its length only.
+    ["2.6.7/subagent", "[prompt: 47 characters]"],
     ["2.0.32/subagent", "Reply with ok"],
   ]) {
     it(`${name}: starts with its prompt and ends with its answer`, async (t) => {

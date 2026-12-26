@@ -519,9 +519,13 @@ async def _start_slow_run(llama: Any, router: Any) -> tuple[Any, asyncio.Event]:
 
 
 async def _settled(handler: Any) -> None:
-    """Wait for a cancelled run to finish unwinding."""
+    """Wait for a cancelled run to finish unwinding. LlamaIndex drops the
+    run's span in a done callback, and from Python 3.12 on ``wait_for``
+    returns for a cancelled future without a turn of the loop, so before
+    that callback ran: the turn is given here."""
     with contextlib.suppress(BaseException):
         await asyncio.wait_for(handler, timeout=5)
+    await asyncio.sleep(0)
 
 
 async def test_a_cancelled_task_leaves_no_step_behind(llama: Any, sensor: Any) -> None:

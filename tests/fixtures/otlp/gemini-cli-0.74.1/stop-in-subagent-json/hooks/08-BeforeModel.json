@@ -13,11 +13,11 @@
    },
    {
     "role": "model",
-    "content": "[The previous response was interrupted before it completed.]"
+    "content": "[model text: 60 characters]"
    },
    {
     "role": "user",
-    "content": "You have stopped calling tools without finishing. You have one final chance to complete the task with a short grace period. You MUST call `complete_task` immediately with your best answer and explain that your investigation was interrupted. Do not call any other tools."
+    "content": "[Gemini CLI text: 269 characters]"
    }
   ],
   "config": {

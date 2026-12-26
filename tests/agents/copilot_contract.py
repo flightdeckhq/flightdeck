@@ -10,6 +10,11 @@ nobody listed is left out, a text nobody listed becomes a placeholder, and a
 record of a type nobody listed is refused. tests/fixtures/agents/README.md
 says the same in words.
 
+It is the rule of tests/otlp/content_rule.py for a log, which has more
+fields than a reader takes: the texts are reduced there. The exports of
+Copilot (tests/fixtures/otlp/copilot-<version>) follow the rule with
+``EXPORT``.
+
 Standard library only.
 """
 
@@ -17,10 +22,15 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+
+try:
+    from ..otlp import content_rule as rule
+except ImportError:
+    # record_copilot.py runs as a script, with tests/otlp on the path.
+    import content_rule as rule  # type: ignore[no-redef]
 
 Record = dict[str, Any]
 
@@ -127,6 +137,51 @@ _ARGUMENTS = {
 }
 SCRIPTED = _ANSWERS | _ARGUMENTS
 
+LOG = rule.Words(
+    "Copilot",
+    ours=frozenset(
+        PROMPTS | {PLANTED, PLANTED_CHANGED, NOTE.strip(), REFUSED, STOPPED}
+    ),
+    inside=frozenset({PLANTED, PLANTED_CHANGED, NOTE.strip(), REFUSED, STOPPED}),
+    stub=frozenset(SCRIPTED),
+    asked=frozenset({ANSWER}),
+    kept=tuple(
+        rule.Kept(
+            rf"\A\s*{re.escape(w)}(?=\s*Flightdeck: )",
+            "a reader can know a refusal as ours only by the whole beginning",
+        )
+        for w in sorted(WRAPPERS)
+    ),
+)
+
+_KEY_REFUSED = (
+    r"Authentication failed with provider at http://127\.0\.0\.1:8080/v1 "
+    r"\(HTTP 401\)\.\n  Check your COPILOT_PROVIDER_API_KEY, "
+    r"COPILOT_PROVIDER_API_KEY_COMMAND, or COPILOT_PROVIDER_BEARER_TOKEN\."
+)
+# What an export holds beside it. A reader of one has to know these words of
+# Copilot's around a prompt or a result, or when a call failed.
+EXPORT = replace(
+    LOG,
+    ours=LOG.ours | {"refuse me", "stub error text"},
+    kept=(
+        *LOG.kept,
+        rule.Kept(
+            r"\A<current_datetime>[0-9T:.+-]+</current_datetime>(?=\n\n)",
+            "stands before each prompt that is sent to a model",
+        ),
+        rule.Kept(
+            r"<shellId: 0 completed with exit code 0>",
+            "stands behind what a shell command printed",
+        ),
+        rule.Kept(
+            rf"\A(?:Session error: )?{_KEY_REFUSED}\Z|\AModel call failed\Z"
+            r"|\AError: \{[^\n]*\}(?:\n +\d+: <unknown>)+\s*\Z",
+            "how a call that failed is named in a span and its events",
+        ),
+    ),
+)
+
 # ----------------------------------------------------------------------------
 # The fields. A shape is VALUE, EMPTIED, a Text, a list of one shape, a dict
 # of the fields that stay with the shape of each, Named (a dict whose keys are
@@ -161,12 +216,11 @@ class Either:
     fields: Record
 
 
-PROMPT = Text("prompt")
-MODEL = Text("model text")
-OUTPUT = Text("tool output")
-COPILOT = Text("Copilot text")
-ERROR = Text("error")
-KINDS = tuple(t.kind for t in (PROMPT, MODEL, OUTPUT, COPILOT, ERROR))
+PROMPT = Text(rule.PROMPT)
+MODEL = Text(rule.MODEL)
+OUTPUT = Text(rule.OUTPUT)
+COPILOT = Text(LOG.own)
+ERROR = Text(rule.ERROR)
 
 # What a hook reads. ``hook.start`` repeats it in the log.
 HOOK_PAYLOAD: Record = {
@@ -478,19 +532,7 @@ STUB = "stub model"
 _VALUE_TEXT = re.compile(r"[\w.:/<>+-]{1,119}")
 # An argument's name, not a text used as a key.
 _FIELD_NAME = re.compile(r"[A-Za-z_][\w-]{0,63}")
-PLACEHOLDER = re.compile(rf"\[(?:{'|'.join(KINDS)}): \d+ characters\]")
-_ALWAYS = PROMPTS | {PLANTED, PLANTED_CHANGED, NOTE.strip(), REFUSED, STOPPED}
-# The ones that stay in the middle of a text, the longest first.
-_INSIDE = re.compile(
-    "|".join(
-        re.escape(t)
-        for t in sorted(
-            (PLANTED, PLANTED_CHANGED, NOTE.strip(), REFUSED, STOPPED),
-            key=len,
-            reverse=True,
-        )
-    )
-)
+PLACEHOLDER = LOG.placeholder()
 _NOTHING = object()
 
 
@@ -498,13 +540,15 @@ class UnknownRecordError(ValueError):
     """A record of a type that is in neither list above."""
 
 
-@dataclass(frozen=True)
 class Reducer:
     """Leaves of a recording what the lists above keep. ``scripted`` says
     that the stub model spoke in it. Of a real model only ``ANSWER`` stays,
     also when it happens to use the stub's words."""
 
-    scripted: bool
+    def __init__(self, scripted: bool) -> None:
+        # The lists say field by field where a value stands, so a text of
+        # one word is a text.
+        self._text = rule.Reducer(LOG, scripted=scripted, one_word_stays=False).text
 
     def record(self, record: Record) -> Record:
         """A record of the log."""
@@ -569,52 +613,10 @@ class Reducer:
             }
         return node
 
-    def _text(self, text: str, kind: str) -> str:
-        """``text`` without what is not listed: a placeholder says what was
-        there and how long it was. The white space around it stays."""
-        bare = text.strip()
-        real = kind == MODEL.kind and not self.scripted
-        listed = {ANSWER} if real else _ALWAYS | (SCRIPTED if self.scripted else set())
-        if bare in listed:
-            return text
-        if real:
-            return _replaced(text, kind)
-        out, end = "", 0
-        for match in _INSIDE.finditer(text):
-            out += _replaced(text[end : match.start()], kind) + match[0]
-            end = match.end()
-        return out + _replaced(text[end:], kind)
-
-
-def _replaced(text: str, kind: str) -> str:
-    bare = text.strip()
-    if not bare or bare in WRAPPERS or PLACEHOLDER.fullmatch(bare):
-        return text
-    before, after = text.split(bare, 1)
-    return f"{before}[{kind}: {len(bare)} characters]{after}"
-
 
 # ----------------------------------------------------------------------------
 # Checking
 # ----------------------------------------------------------------------------
-
-
-def _differences(value: Any, reduced: Any, path: str) -> Iterator[str]:
-    """Where ``value`` holds what ``reduced`` does not."""
-    if isinstance(value, dict) and isinstance(reduced, dict):
-        for key, item in value.items():
-            if key in reduced:
-                yield from _differences(item, reduced[key], f"{path}.{key}")
-            else:
-                yield f"{path}.{key}"
-        yield from (f"{path} has no {k}" for k in reduced if k not in value)
-    elif isinstance(value, list) and isinstance(reduced, list):
-        if len(value) != len(reduced):
-            yield path
-        for n, (item, other) in enumerate(zip(value, reduced, strict=False)):
-            yield from _differences(item, other, f"{path}[{n}]")
-    elif type(value) is not type(reduced) or value != reduced:
-        yield path
 
 
 def outside_contract(scenario: Path) -> list[str]:
@@ -629,16 +631,16 @@ def outside_contract(scenario: Path) -> list[str]:
             for n, run in enumerate(manifest["runs"]):
                 lines = run.get("question", [])
                 where = f"{name}: runs[{n}].question"
-                out += _differences(lines, reducer.screen(lines), where)
+                out += rule.differences(lines, reducer.screen(lines), where)
         elif re.fullmatch(r"hooks/[\w-]+\.json", name):
             payload = json.loads(path.read_text())
-            out += _differences(payload, reducer.hook(payload), f"{name}: ")
+            out += rule.differences(payload, reducer.hook(payload), f"{name}: ")
         elif re.fullmatch(r"session-state/[\w-]+/events(\.\d+)?\.jsonl", name):
             for n, line in enumerate(path.read_text().splitlines(), 1):
                 record = json.loads(line)
                 where = f"{name}:{n}: "
                 try:
-                    out += _differences(record, reducer.record(record), where)
+                    out += rule.differences(record, reducer.record(record), where)
                 except UnknownRecordError:
                     out.append(f"{where}a record type that is not listed")
         else:

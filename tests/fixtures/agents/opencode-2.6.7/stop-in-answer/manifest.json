@@ -103,7 +103,7 @@
    "errors": [
     {
      "type": "aborted",
-     "message": "Session interrupted: user"
+     "message": "[error: 25 characters]"
     }
    ]
   }

@@ -160,7 +160,7 @@ func record(args []string, stdin io.Reader, now time.Time) error {
 		return err
 	}
 	h := cursorpayload.Hook{T: now.UnixMilli()}
-	payload, marked := bytes.CutPrefix(input, []byte("\ufeff"))
+	payload, marked := agenthook.Text(input)
 	h.Mark = marked
 	switch {
 	case len(bytes.TrimSpace(payload)) == 0:

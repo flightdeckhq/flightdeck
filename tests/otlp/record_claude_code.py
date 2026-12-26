@@ -44,6 +44,8 @@ What reaches a fixture (recorder.py does the cleaning):
   ``user.account_id``, ``user.id``, ``organization.id``, ``host.name``,
   ``host.id``) are replaced by fixed placeholders, and machine paths by
   ``/home/user`` stand-ins.
+- What the model said and what Claude Code told it are placeholders with
+  their length; prompts and the commands they ask for stay.
 - JSON requests stay JSON; protobuf requests are stored uncompressed,
   with the encoding they were sent in recorded in the manifest.
 """
@@ -74,6 +76,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from anthropic_fault_proxy import CUT, HOLD, Fault, FaultProxy, overload  # noqa: E402
 from fixture_checks import DROPPED_EVENTS  # noqa: E402
+from recorded_words import CLAUDE_CODE, reducer_of  # noqa: E402
 from recorder import (  # noqa: E402
     REPO,
     Recorder,
@@ -646,23 +649,21 @@ def record(scenario: Scenario, claude: Path, version: str, out_dir: Path) -> Rec
             outcome = _outcome(status, stdout)
             if proxy:
                 outcome["requests_with_the_fault"] = proxy.faults
+            manifest: Record = {
+                "scenario": scenario.name,
+                "about": scenario.about,
+                "agent": "claude-code",
+                "version": version,
+                "system": f"{platform.system()} {platform.machine()}",
+                "source": "recorded",
+                "content": "OTEL_LOG_USER_PROMPTS" in scenario.env,
+                "commands": [[scrub(a) for a in command]],
+                "env": {k: scrub(v) for k, v in settings.items()},
+                "runs": [outcome],
+            }
+            reducer = reducer_of(CLAUDE_CODE, manifest)
             write_scenario(
-                requests,
-                out_dir,
-                {
-                    "scenario": scenario.name,
-                    "about": scenario.about,
-                    "agent": "claude-code",
-                    "version": version,
-                    "system": f"{platform.system()} {platform.machine()}",
-                    "source": "recorded",
-                    "content": "OTEL_LOG_USER_PROMPTS" in scenario.env,
-                    "commands": [[scrub(a) for a in command]],
-                    "env": {k: scrub(v) for k, v in settings.items()},
-                    "runs": [outcome],
-                },
-                scrub,
-                _dropped,
+                requests, out_dir, manifest, scrub, _dropped, reducer=reducer
             )
             return {
                 **outcome,

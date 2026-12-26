@@ -311,9 +311,6 @@ All notable changes to Flightdeck are documented here.
   background requests, which were billed before and never reported. Such a
   background request, often on a smaller model, is not taken for the
   session's model, and neither is the plugin's compaction call.
-
-### Changed
-
 - **The addresses in an MCP policy are read by one written algorithm**,
   not by each language's URL parser, so spellings of one address are one
   server: escaped characters, `..` segments, a trailing dot on the host,

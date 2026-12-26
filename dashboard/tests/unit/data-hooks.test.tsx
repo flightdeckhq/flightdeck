@@ -17,7 +17,7 @@ import { useSession, invalidateSessionCache } from "@/hooks/useSession";
 import { useSearch } from "@/hooks/useSearch";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { useHistoricalEvents } from "@/hooks/useHistoricalEvents";
-import { eventsCache, fullHistoryLoaded } from "@/hooks/useSessionEvents";
+import { attachmentsCache, eventsCache, fullHistoryLoaded } from "@/hooks/useSessionEvents";
 import {
   HISTORY_DRAIN_MAX_EVENTS,
   HISTORY_PAGE_SIZE,
@@ -288,6 +288,37 @@ describe("useSession in two drawers on one run", () => {
       expect(drawer.result.current.data?.attachments).toHaveLength(1);
       expect(drawer.result.current.loading).toBe(false);
     }
+  });
+
+  it("keeps the newer read when an older, slower one arrives after it", async () => {
+    const id = "s-two-slow";
+    const inState = (state: string, attachments: string[]) => ({
+      ...detail(id),
+      session: { session_id: id, state },
+      attachments,
+    });
+    invalidateSessionCache(id);
+    const open = () => renderHook(() => useSession(id, 100, 0, true));
+
+    // The first drawer's read is slow. The run ends meanwhile, and the
+    // second drawer opens and reads it closed.
+    let answer: (v: unknown) => void = () => {};
+    api.fetchSession.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const first = open();
+    const attached = ["2026-04-07T10:00:00Z"];
+    api.fetchSession.mockImplementation(async () => inState("closed", attached));
+    const second = open();
+    await waitFor(() => expect(second.result.current.data?.session.state).toBe("closed"));
+
+    const calls = api.fetchSession.mock.calls.length;
+    await act(async () => answer(inState("active", [])));
+    second.rerender();
+    for (const drawer of [first, second]) {
+      expect(drawer.result.current.data?.session.state).toBe("closed");
+      expect(drawer.result.current.loading).toBe(false);
+    }
+    expect(attachmentsCache.get(id)).toEqual(attached);
+    expect(api.fetchSession).toHaveBeenCalledTimes(calls);
   });
 });
 

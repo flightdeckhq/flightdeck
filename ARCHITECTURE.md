@@ -10924,18 +10924,19 @@ may have ended since. If that read fails, they stay hidden. Two drawers
 open on the same run share their reads: one read answers every opening
 and every live change asked for before it started. While a drawer
 refetches it keeps showing the newest read of the run, its own or the
-other drawer's, so a run one of them has shown as closed does not go
-back to active. While a drawer is open, the fleet store's live stream
-tells it when to refetch: on an `mcp_server_attached` event of the run (the MCP SERVERS panel), when
-the store's `lastSessionChange` reports the run in a `state` or with
-an `ended_at` other than the drawer last asked for (the worker marking
-it stale or lost, a close, a revival; recorded even for a run the page
-does not hold), and when `resyncSeq` moves after the stream
-reconnected. "Last asked for" is the change the drawer last refetched
-for, or, before any since it opened the run, what it shows: a refetch
-reads the run after the change it was started for, so a quick revival
-that arrives while a stale refetch is in flight refetches again even
-though the screen still shows the run active. The state badge carries
+other drawer's, and a read that arrives after one started later than it
+is not shown, so a run one of them has shown as closed does not go back
+to active. While a drawer is open, the fleet store's live stream tells
+it when to refetch: on an `mcp_server_attached` event of the run (the
+MCP SERVERS panel), when the store's `lastSessionChange` reports the run
+in a `state` or with an `ended_at` other than the drawer last asked for
+(the worker marking it stale or lost, a close, a revival; recorded even
+for a run the page does not hold), and when `resyncSeq` moves after the
+stream reconnected. "Last asked for" is the change the drawer last
+refetched for, or, before any since it opened the run, what it shows: a
+refetch reads the run after the change it was started for, so a quick
+revival that arrives while a stale refetch is in flight refetches again
+even though the screen still shows the run active. The state badge carries
 `data-testid="session-drawer-state"` and the state in `data-state`.
 
 A closed run whose latest `session_end` has `end_reason=interrupted` (a

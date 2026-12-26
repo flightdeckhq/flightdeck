@@ -19,15 +19,14 @@ interface SessionRead {
 }
 const sessionCache = new Map<string, SessionRead>();
 
-/** Of a caller's own last read and the cached one, the read that
- *  answers the later ask; the cached one, stored last, when both answer
- *  the same. */
+/** The read of the two that answers the later ask; ``last``, the one
+ *  that arrived last, when both answer the same. */
 function newerRead(
-  own: SessionRead | undefined,
-  cached: SessionRead | undefined,
+  first: SessionRead | undefined,
+  last: SessionRead | undefined,
 ): SessionRead | undefined {
-  if (!own || !cached) return own ?? cached;
-  return own.ask > cached.ask ? own : cached;
+  if (!first || !last) return first ?? last;
+  return first.ask > last.ask ? first : last;
 }
 
 /** The ask any read answers: a caller that neither refetches on open nor
@@ -111,7 +110,17 @@ export function useSession(
       // while it was in flight) must not overwrite the caches with an
       // answer to a question nobody is asking any more.
       if (sessionId && !signal.aborted) {
-        sessionCache.set(sessionId, read);
+        // Nor does a slow read replace another caller's that started
+        // after it. The events are merged either way.
+        if (newerRead(sessionCache.get(sessionId), read) === read) {
+          sessionCache.set(sessionId, read);
+          // Mirror attachments into the shared cache so the swimlane's
+          // AggregatedSessionEvents can colour a re-attachment's
+          // session_start circle amber without its own round-trip.
+          // Always set (including empty array) so callers can tell
+          // "not fetched" from "fetched with no attachments".
+          attachmentsCache.set(sessionId, detail.attachments ?? []);
+        }
         // Without a cap, or short of it, the fetch is the run's whole
         // history; a capped fetch that filled its cap is only its newest
         // events, which say nothing about the run's original start.
@@ -124,12 +133,6 @@ export function useSession(
         // events this fetch does not (older ones a window load or
         // "Show older" brought in, live ones newer than the fetch).
         mergeSessionEvents(sessionId, events);
-        // Mirror attachments into the shared cache so the swimlane's
-        // AggregatedSessionEvents can colour a re-attachment's
-        // session_start circle amber without its own round-trip.
-        // Always set (including empty array) so callers can tell
-        // "not fetched" from "fetched with no attachments".
-        attachmentsCache.set(sessionId, detail.attachments ?? []);
       }
       return read;
     },

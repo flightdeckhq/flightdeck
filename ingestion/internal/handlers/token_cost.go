@@ -42,10 +42,10 @@ var (
 const maxTokenCostStringLen = 256
 
 // maxCostReported is the largest cost_reported accepted: the largest
-// value NUMERIC(14, 8) holds. The worker would store the event of a
-// larger one, including a value just below one million that rounds up to
-// it at eight decimals, without its cost; refusing it here tells the
-// client. No single LLM call costs anywhere near it.
+// value NUMERIC(14, 8) holds. The worker rounds a cost to eight decimals
+// and would store the event of one that is one million or more after
+// rounding without its cost; refusing it here tells the client. No
+// single LLM call costs anywhere near it.
 const maxCostReported = 999_999.99999999
 
 // maxTokenCount bounds token counts and server-tool counters at 2^53,

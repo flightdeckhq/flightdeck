@@ -221,7 +221,9 @@ flightdeck/
 │                               # natsembed (in-process nats-server), router (dashboard, /api, /ingest, runtime-config),
 │                               # connect (`flightdeck connect`: the coding-agent connectors, Claude Code first;
 │                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows;
-│                               # connect/fakeagent, the Go stand-ins for the other agents, on every system),
+│                               # connect/fakeagent, the Go stand-ins for the other agents, on every system;
+│                               # connect/hookplayer, which plays Cursor to the hooks a connector installed;
+│                               # connect/cursorpayload, what a committed Cursor payload may hold, and its recorder),
 │                               # channel (where this binary was installed from: the path that survives an upgrade, or why it has none),
 │                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
 │                               # agentfiles (what connect saved for an agent whose integration has no options of its own),
@@ -299,6 +301,7 @@ flightdeck/
 │   │   │   ├── anthropic.py    # SensorAnthropic + resource-level patch of the SDK's Messages classes
 │   │   │   ├── openai.py       # SensorOpenAI + chat / responses / embeddings descriptors
 │   │   │   ├── google_genai.py # google-genai Models / AsyncModels request-method patch
+│   │   │   ├── google_interactions.py # google-genai Interactions API: patch of the generated create
 │   │   │   ├── litellm.py      # SensorLitellm: module-level completion / embedding patch
 │   │   │   ├── _litellm_requests.py # Tells litellm's own provider request from any other SDK call made during a litellm call
 │   │   │   ├── mcp.py          # mcp.client.session.ClientSession patch: every MCP operation, every transport
@@ -1404,7 +1407,9 @@ different levels:
 - **google-genai** — the request methods of the `Models` and
   `AsyncModels` resource classes in `google.genai.models`, which every
   `genai.Client` hands out (`client.models`, `client.aio.models`, the
-  chats, Vertex AI mode): see google-genai (Gemini) below.
+  chats, Vertex AI mode), and `create`, `get` and `cancel` of the
+  generated `Interactions` and `AsyncInteractions` classes behind
+  `client.interactions`: see google-genai (Gemini) below.
 
 Three descriptor types on the OpenAI side (`_OpenAIChatDescriptor`,
 `_OpenAIResponsesDescriptor`, `_OpenAIEmbeddingsDescriptor`), driven by an
@@ -1448,8 +1453,8 @@ imports them: `core/import_hook.py` puts a finder at the front of
 `sys.meta_path` that, for the modules `patch` covers (`anthropic`,
 `openai`, `litellm`, `mcp`, `crewai`, `langgraph.pregel`,
 `langgraph.graph`, `llama_index.core`, `claude_agent_sdk`, `agents`,
-`google.genai.models`, `google.adk.runners`: one per target in
-`_SDK_TARGETS`), finds the module's spec through the finders after it
+`google.genai.models`, `google.genai._gaos.interactions`,
+`google.adk.runners`: one per target in `_SDK_TARGETS`), finds the module's spec through the finders after it
 and wraps its loader. The wrapper puts the module's own loader back on
 `__loader__` and `__spec__.loader`, executes the module with it, then
 patches the SDK, in the importing thread, before the `import` statement
@@ -1480,6 +1485,10 @@ graph runs alone (`Pregel.stream` / `astream`) and imports nothing from
 `langgraph.graph`: an application on LangGraph's functional API
 (`@entrypoint`) imports only `langgraph.pregel`, and the import of
 `langgraph.graph` imports `langgraph.pregel` before it has finished.
+google-genai's Interactions API is watched as
+`google.genai._gaos.interactions`, the module of the classes that are
+patched: `import google.genai` does not load it, the first
+`client.interactions` does.
 
 A reload of a patched SDK runs through the finder again and is patched
 again. The litellm patch checks each entry point for its own wrapper
@@ -2115,11 +2124,121 @@ An `embed_content` call stores in `input` the contents its request sent
 these terms, and an `embed_content` call's stored contents under
 Contents (see Session drawer, the Prompts tab).
 
-**Interactions.** `providers/google_interactions.py`
-(`InteractionsProvider`) reads the requests and answers of the
-Interactions API (`client.interactions.create`), whose shapes are not
-`generateContent`'s. No interceptor uses it: `client.interactions` is
-not patched, so an interaction is not metered. What the adapter reads:
+**Interactions.** The Interactions API (`client.interactions.create`,
+`client.aio.interactions.create`; google-genai 2.9 and later) is a
+separate surface whose shapes are not `generateContent`'s. Its patch
+(`interceptor/google_interactions.py`) comes with `Provider.GOOGLE_GENAI`
+and its adapter (`InteractionsProvider` in
+`providers/google_interactions.py`) reads its requests and answers.
+
+*The seam.* The public method is written over a generated class in
+`google.genai._gaos.interactions`, whose `create` is one HTTP request.
+The patch replaces `create` (and `get` and `cancel`, for background runs)
+on the generated `Interactions` and `AsyncInteractions`, which the SDK's
+raw and streaming views and the frameworks that build their own client
+reach too. An answer that stops at the per-request decode limit (`status`
+`requires_continuation`) makes the public method send another request, and
+Google bills each, so each is its own `pre_call`, policy check and
+`post_call`; the caller still gets the SDK's merge of them. The SDK's own
+retries happen inside one `create`: one event pair, with the attempt that
+answered. When a policy block or a Stop refuses a later request, the SDK
+raises its `ContinuationInterruptedError`, which holds what was already
+answered and the sensor's exception as its `__cause__`. An older
+google-genai has the API in another module: `patch()` says once, at INFO,
+that its calls are not metered. A release whose module lacks the expected
+names is warned of once and left unpatched.
+
+*Streams.* The caller gets the SDK's own `Stream` or `AsyncStream`. The
+SDK wraps a stream by replacing its `generator` (for its errors, and to go
+on into the next request), so an object of the sensor's in its place would
+be read past. The sensor does as the SDK does: the stream guard reads the
+original generator, the stream's `generator` becomes one that reads the
+guard, and its `close` settles the guard before it closes the response. A
+stream is reported once its `interaction.completed` event is read, before
+the caller gets that event: Google ADK runs the tools the answer asks for
+before it reads on, and their time is not the call's. A stream dropped
+unread or part read is reported at the session's next call or its end.
+The SDK can close a later request's stream inside a garbage collection, so
+a close that finds one of the sensor's locks taken queues the settle
+instead of waiting.
+
+*Views.* `with_raw_response` reads the body, so the call is reported at
+once from the response's `parse()`, which is local and which the SDK keeps
+for the caller's own. A response whose body is unread
+(`with_streaming_response`, a raw view of a stream) is reported when the
+caller parses or closes it, on the SDK's own response object, with its
+`parse` and `close` shadowed; one that is closed unread is reported on the
+pre-call estimate.
+
+*What is recorded.* `create` runs on a copy of its resource whose
+`do_request` keeps the response's headers and, with content capture on
+only, the request's bytes and the body of an answer that is not streamed.
+
+*Background runs.* A `create` with `background=True` returns before there
+is an outcome (`status` `in_progress` or `queued`, no usage). It has been
+policed and has its `pre_call`; its `post_call` waits until the
+application reads the result. So the patch also covers `get` and `cancel`
+of the generated classes. The sensor polls nothing itself, and neither
+method is a call: no policy check, no `pre_call`. The session keeps the
+unfinished runs it started by interaction id
+(`Session.pending_interactions`, at most 256), and a `get` or `cancel` of
+any other id reports nothing, so reading an old interaction counts
+nothing.
+
+What a pending run holds stays in memory until its result is read or the
+session ends. With content capture off it is what the report reads: the
+`model`, `agent` and `tools` of the request and, of the last answer, the
+status, model, service tier, token counts, error codes and the names of
+its calls. The caller's `input`, which can carry images, is not among them;
+the Gemini API repeats it in its answers to `get` and `cancel`. With
+content capture on a run also holds what is to be stored: the request as
+sent and the last answer as received.
+
+- The first `get` that returns the run finished (any status but those two;
+  `requires_action` is finished, because the next turn is a new `create`)
+  reports the `post_call`, with its usage, content, tool calls and, for a
+  failed run, its `llm_error`. A `get` with `stream=True` reports as its
+  `interaction.completed` event is read, through a view too. Of the views
+  of a whole answer, `with_raw_response` reports at once and
+  `with_streaming_response` as the response is parsed.
+- A `cancel` reports the same way when its answer is finished and carries
+  usage. Google says that the state after a cancel can lag, so a finished
+  answer without usage only updates the run's last status. The Gemini API
+  gives a cancelled run no usage, or one of zeros, on `cancel` and on a
+  later `get`: the next `get`, or the session's end, reports it on the
+  pre-call estimate with `stop_reason` `cancelled`.
+- A run still pending when the session ends, or pushed out by a 257th, is
+  reported on the pre-call estimate, with its last status as
+  `stop_reason`. The session's end takes the pending runs with the open
+  streams, under the same lock, and so does a signal's shutdown (see
+  Shutdown and signals).
+- The report is made in the child scope the `create` ran in, whichever
+  code reads the result, and carries the service tier the `create`
+  answered with when the later answer names none.
+- `latency_ms` is the run's `updated` less the `created` of the answer to
+  `create` (the finished answer's own `created` is rewritten to the moment
+  it finished), whole seconds as the API gives them. It is null when
+  either is missing, when the difference is not above zero or is more than
+  the time since the `create`, for a run that was ever `queued` or is on
+  the `deferred` tier, whose queue can last a day, and for a run still
+  pending at the session's end or pushed out by a 257th. The time until
+  the result was read is never used: it measures how often the application
+  polls.
+
+*Limits.* A background run that finishes after its session's end, or whose
+result another process or a webhook receives, is reported on the
+estimate. One created with `stream=True` is reported from that stream:
+when it drops and the application resumes it by `get`, as the stream that
+dropped. A `get` stream resumed with `last_event_id` stores only the steps
+it carried. A pending run's tokens count towards a budget once they are
+reported, not before. Search queries, which Google bills one by one, are
+not in the estimated cost, and an agent the price catalogue does not list
+shows tokens and no cost. In the first releases with this API (2.9 and
+2.10; no longer in 2.20) the raw and streaming views do not raise for a
+refused request: such a call is reported on the estimate instead of as an
+`llm_error`. Vertex AI is covered by unit tests only.
+
+What the adapter reads:
 
 - *Arguments.* The SDK takes them as keyword fields or as one `request`
   (an object or a dict with a `body`); both are read. The model is
@@ -2146,6 +2265,9 @@ not patched, so an interaction is not metered. What the adapter reads:
   fields only: its total can hold tokens that only the final count
   names, and as the larger of each count is kept, tokens taken as input
   here and named as thoughts there would be counted twice.
+- *Endpoint.* `platform`, `local` and `inference_scope` as for a
+  `generateContent` call, from the base URL and the location the client is
+  configured with.
 - *Outcome.* `stop_reason` is the interaction's `status`, verbatim
   (`completed`, `requires_action`, `incomplete`, `failed`, ...), and
   `service_tier` its own, else the `x-gemini-service-tier` header. A
@@ -2190,15 +2312,20 @@ case):
 | anything else | by the HTTP status, as above; `other` where there is none |
 
 The `google.rpc` details of a body (a per-day quota, a rejected API key)
-still come first. A `generateContent` error's code is the HTTP status, a
+still come first. A request that was not answered has neither code nor
+status: the SDK's `APITimeoutError` is `timeout`, its
+`APIConnectionError` `api_error`. A `generateContent` error's code is the HTTP status, a
 number, so this table does not apply to it.
 
 **Not patched.** `count_tokens` and `compute_tokens` (no inference
 call; the sensor's estimate is local); the image, video and other
 generation methods of `client.models` (`generate_images`, `edit_image`,
 `upscale_image`, `recontext_image`, `segment_image`, `generate_videos`);
-`client.interactions`, `client.agents` and the rest of the next
-generation API the client exposes (`webhooks`, `triggers`,
+`client.agents`, which manages agent definitions and makes no model call
+(an agent runs through `interactions.create`); the `delete` of an
+interaction and the WebSocket of a live one
+(`client.aio.interactions.connect`); the rest of the next generation API
+the client exposes (`decisions`, `webhooks`, `triggers`,
 `environments`, `credentials`, `voices`); the Live API
 (`client.aio.live.connect`, a WebSocket) and Lyria's music sessions
 (`client.aio.live.music`); `client.batches` (batch generation, billed
@@ -2223,7 +2350,7 @@ The SDK class patches and the litellm patch deliberately do NOT intercept:
 | Frameworks that call a provider over raw HTTP (httpx, requests) | No SDK class to patch. |
 | The OpenAI Agents SDK's Responses WebSocket transport (`use_responses_websocket`, `responses_websocket_session`) | Its model calls go over a WebSocket, not through `responses.create`, so they are not metered; the run's child sessions, hand-offs and guardrails are still reported. |
 | boto3 `bedrock-runtime` (Converse, ConverseStream) | Not supported yet. botocore's event system gives a seam for it ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)); until then, Strands on its default Bedrock model and any framework on Bedrock through boto3 are not metered. |
-| google-genai `count_tokens`, `compute_tokens`, the image and video methods, `interactions`, `agents` and the rest of the next generation API (`webhooks`, `triggers`, `environments`, `credentials`, `voices`), the Live API and its music sessions (`live.music`), `batches`, `tunings`, `caches`, `file_search_stores`, `files` | Token counting makes no inference call; the image, video, Live API and music surfaces bill by other units or over a WebSocket; `interactions`, `agents` and the next generation API are a separate API ([#276](https://github.com/flightdeckhq/flightdeck/issues/276) tracks them); batches, tuning jobs, caches, file search stores and files are offline work or storage. |
+| google-genai `count_tokens`, `compute_tokens`, the image and video methods, `client.agents` (it manages agent definitions; a run goes through `interactions.create`), `aio.interactions.connect` and the Live API, `live.music`, `decisions`, `voices`, `webhooks`, `triggers`, `environments`, `credentials`, `batches`, `tunings`, `caches`, `file_search_stores`, `files` | No inference call, another billing unit, a WebSocket, or offline work and storage. |
 
 Extending the patch surface to a new resource is one descriptor + one entry
 in the OpenAI resource table, or one entry in `_resource_targets()` in the
@@ -2272,7 +2399,7 @@ the run going to both (see Sub-agent framework coverage).
 | LangGraph | yes | yes, for the nodes of a graph built by hand and for graph runs inside another | no | Native: a child session per run of each node of a graph the application builds (a function or a Runnable, its own `ToolNode` included), role from the node name, and per graph run started inside another graph run or a child (a compiled graph used as a node, a graph invoked from a node or a tool), role from the run's name; each nested under the child it runs in. `create_agent`'s steps and generator nodes open none, and a top-level graph run opens none (see LangGraph graphs) |
 | CrewAI 1.14+ | yes on its OpenAI, Anthropic and Gemini (`google.genai`; verified live on 1.15) providers and the litellm fallback; no on its Azure (`azure-ai-inference`) and Bedrock (boto3) providers | yes | no | Native: a child session per `Agent.execute_task`, role from `Agent.role` |
 | Claude Agent SDK (Python) | yes | its own session per run | no | Native: a `claude_agent_sdk` session per run, read from the SDK's message stream and its tool callbacks, with directives and the MCP policy applied through its hooks (see Claude Agent SDK). The TypeScript SDK reports through Claude Code's own OpenTelemetry (OTLP ingest > Dialects) |
-| Google ADK 2.13+ | yes on its default `Gemini` model (google-genai), on `LiteLlm` and on its `Claude` / `AnthropicLlm` models (Anthropic SDK) | yes | yes | Native: a child session per sub-agent run (an agent reached by transfer, a workflow agent's sub-agent, an `AgentTool`'s agent), with its hand-offs, enforced per session; the root agent is the sensor's session (see Google ADK). OTLP: agents, model calls and tool calls, observe only |
+| Google ADK 2.13+ | yes on its default `Gemini` model (google-genai) in either of its modes (`generateContent`, or the Interactions API with `use_interactions_api`), on `LiteLlm` and on its `Claude` / `AnthropicLlm` models (Anthropic SDK) | yes | yes | Native: a child session per sub-agent run (an agent reached by transfer, a workflow agent's sub-agent, an `AgentTool`'s agent), with its hand-offs, enforced per session; the root agent is the sensor's session (see Google ADK). OTLP: agents, model calls and tool calls, observe only |
 | OpenAI Agents SDK 0.6+ | yes (Responses tool items become `tool_call` events); not over the Responses WebSocket transport | yes | yes, through `opentelemetry-instrumentation-openai-agents-v2` | Native: a child session per agent and per agent used as a tool, hand-offs and guardrail tripwires, enforced per session (see Sub-agent framework coverage). OTLP: agents, hand-offs, model and tool calls, observe only |
 | Microsoft Agent Framework | yes through its OpenAI and Azure OpenAI chat clients (`agent-framework-openai`), its Foundry chat clients (`FoundryChatClient`, `FoundryAgentChatClient`, `AzureAIClient`, on the OpenAI client `azure-ai-projects` returns) and its Anthropic client (`agent-framework-anthropic`); not on `AzureAIAgentClient`, whose model calls the Azure AI Agent Service makes server-side, or on the `azure-ai-inference` embedding clients | planned | no: its GenAI spans are not mapped | Native (planned): a child session per agent run and workflow hand-off |
 | LlamaIndex | yes (`llama-index-llms-anthropic`, `llama-index-llms-openai`) | yes, on llama-index-core 0.14+ | no | Native: a child session per agent of an agent workflow run (`FunctionAgent`, `ReActAgent`, `CodeActAgent`, `AgentWorkflow`), role from the agent's name, with its hand-offs; its LLM and tool calls stay on the sensor's session, as for CrewAI and LangGraph (see LlamaIndex agent workflows) |
@@ -2291,7 +2418,7 @@ the run going to both (see Sub-agent framework coverage).
 | Anthropic (every client class, including Bedrock, Vertex AI and Foundry) | yes | only as a mapped framework's model calls |
 | OpenAI (including Azure OpenAI and any OpenAI-compatible endpoint the SDK is pointed at) | yes | only as a mapped framework's model calls |
 | litellm | yes | only as a mapped framework's model calls |
-| Google Gemini (`google-genai` 1.64+, Gemini API and Vertex AI) | yes (see google-genai (Gemini)); Vertex AI verified by unit tests only; Gemini reached through litellm is metered as a litellm call | only as a mapped framework's model calls; no Gemini run has been recorded |
+| Google Gemini (`google-genai` 1.64+, Gemini API and Vertex AI) | yes, `generateContent` and the Interactions API (`interactions.create`, google-genai 2.9+; see google-genai (Gemini)); Vertex AI verified by unit tests only; Gemini reached through litellm is metered as a litellm call | only as a mapped framework's model calls; no Gemini run has been recorded |
 | boto3 `bedrock-runtime` (Converse, ConverseStream) | no: not supported ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)) | only as a mapped framework's model calls; no Bedrock run has been recorded |
 | Voyage, Mistral, Cohere and other native SDKs | no, and not planned: their OpenAI-compatible endpoints go through the OpenAI SDK, and litellm reaches many of them | no |
 
@@ -2322,7 +2449,7 @@ wrapping.
 | LangGraph | Transitive via LangChain — graphs routing through `ChatAnthropic` / `ChatOpenAI` / `ChatGoogleGenerativeAI`, including tool loops built from a model node and `ToolNode`, and LangChain's `create_agent` (built on LangGraph) |
 | LlamaIndex | `llama-index-llms-anthropic.complete`, `llama-index-llms-openai.complete`. llama-index-llms-anthropic before 0.13.1 fails on current anthropic SDKs with or without the sensor: through 0.12.3 it always sends `temperature`, which `Messages.create` rejects from anthropic 1.x on, and 0.13.0 fails inside its own response parsing on anthropic 2.x. From 0.13.1 it leaves `temperature` out for the models that take none (the Claude 5 generation, Opus 4.7 and 4.8) and still sends it for older ones, whose calls the SDK rejects |
 | CrewAI 1.14+ | `LLM(model=...).call` via the native Anthropic, OpenAI and Gemini (`gemini/...`, `GeminiCompletion`, through google-genai) provider classes. Model strings without a native-provider prefix (e.g. `openrouter/`, `deepseek/`) fall through to litellm |
-| Google ADK 2.13+ | The default `Gemini` model through google-genai's `aio.models.generate_content` / `generate_content_stream`, one call per model turn; `LiteLlm` and `AnthropicLlm` / `Claude` through the litellm and Anthropic patches |
+| Google ADK 2.13+ | The default `Gemini` model through google-genai's `aio.models.generate_content` / `generate_content_stream`, or `aio.interactions.create` with `use_interactions_api=True`, one call per model turn; `LiteLlm` and `AnthropicLlm` / `Claude` through the litellm and Anthropic patches |
 | litellm | `litellm.completion` / `acompletion`, `text_completion` / `atext_completion` and `responses` / `aresponses`, `stream=True` included (sync and async; chat and text streams metered from the provider's counts: asked for at the OpenAI SDK, or in the provider body on litellm's OpenAI-shaped handlers, and read from what litellm shows or keeps, the estimate only where none of these has them; Responses streams from the terminal event); each call is reported once, by the wrapper of the entry point used, also where litellm serves it through the OpenAI SDK or its own `completion`; `embedding` / `aembedding` |
 | Claude Code plugin | Observational hook-based path; emits the same event shape as the sensor |
 | bifrost | Multi-protocol gateway. Point the openai SDK at bifrost's `base_url` and the OpenAI interceptor fires; point the anthropic SDK at bifrost and the Anthropic interceptor fires. Both protocols are supported as deployment topologies. Events are attributed to the SDK protocol in use (`provider` reads openai or anthropic); on Anthropic calls the gateway's host is recorded as `provider_metadata.platform`, on OpenAI calls the gateway is not recorded |
@@ -2971,15 +3098,22 @@ the same plugin callbacks.
   neither is read.
 - **Model, tool and MCP calls** go through the patched google-genai
   (ADK's default `Gemini` model, one `aio.models` request per model
-  turn), litellm (`LiteLlm`) and Anthropic SDK (`AnthropicLlm`,
-  `Claude`) and the MCP patch (ADK's `McpToolset` uses the official
-  `mcp` SDK), and stay on the sensor's own session. Each model call is
-  reported once: ADK's model classes call one provider SDK each. The
-  plugin adds no `tool_call`: the model response's function
+  turn, or one `aio.interactions.create` with
+  `Gemini(use_interactions_api=True)`), litellm (`LiteLlm`) and Anthropic
+  SDK (`AnthropicLlm`, `Claude`) and the MCP patch (ADK's `McpToolset`
+  uses the official `mcp` SDK), and stay on the sensor's own session. Each
+  model call is reported once: ADK's model classes call one provider SDK
+  each. The plugin adds no `tool_call`: the model response's function
   calls (an `AgentTool`'s and `transfer_to_agent` included) are already
   the `tool_call` events. The plugin reads no token counts. `AnthropicLlm`
   passes `NOT_GIVEN` for the `tools` of an agent with none, which the
-  captured content stores as None (see `PromptContent` dataclass).
+  captured content stores as None (see `PromptContent` dataclass). In the
+  interactions mode ADK continues a conversation by
+  `previous_interaction_id` and sends the new turn only, so that is what
+  such a call's content holds (see google-genai (Gemini), Interactions).
+  With `RunConfig(service_tier="deferred")` it creates a background run
+  and polls it, which is one call, reported by the poll that finds it
+  finished, with no `latency_ms`.
 - **Enforcement** is per session. A model call's `pre_call` raises
   `DirectiveError` or `BudgetExceededError` through ADK unchanged, out of
   `run_async` (or `run`); once a shutdown directive has arrived, a run
@@ -3014,10 +3148,6 @@ the unpatched run.
 
 Known limits:
 
-- **ADK's interactions mode** (`Gemini(use_interactions_api=True)`)
-  calls google-genai's `client.interactions`, which is not patched (see
-  google-genai (Gemini)): such an agent reports no model calls or
-  tokens; its child sessions and hand-offs still appear.
 - **A runner built before `patch()`** has no plugin and its runs open no
   children; its model calls are still metered.
 - **A `LiteLlm` call made before `patch()`** leaves that process's
@@ -3636,10 +3766,11 @@ untouched.
 
 `Session.start` registers `Session.end` with `atexit` and, when `init` runs
 on the main thread, a SIGTERM handler and (except on Windows) a SIGINT
-handler. `end` settles the streams still open, flushes the event queue,
-posts `session_end` (`close_reason=normal_exit`, or `directive_shutdown`
-after a shutdown directive), flushes again and closes the queue; a second
-call does nothing. `teardown()` calls it too.
+handler. `end` settles the streams still open and the Gemini background
+runs still pending, flushes the event queue, posts `session_end`
+(`close_reason=normal_exit`, or `directive_shutdown` after a shutdown
+directive), flushes again and closes the queue; a second call does
+nothing. `teardown()` calls it too.
 
 `teardown()` then takes back what the session registered with the
 process (`Session.release_process_hooks`), so a process that starts and
@@ -3730,18 +3861,19 @@ may hold lasts half a second at most (`SHUTDOWN_LOCK_WAIT_SECS`), and none
 is made past the deadline: on Python 3.13 an exception a signal handler
 raises while the interrupted code is at a loop's back-edge can skip that
 code's `with` and `finally` exits, leaving the lock held for good. The
-open streams are settled, and the events that queues posted, only when
-the session's, the open-stream registry's, the policy cache's and the
-event queue's locks are all free within that wait; otherwise they are
-left as they are. `session_end`'s token total, framework, model and close
-reason are read under the session's lock when it comes free in time, and
-as plain attribute reads without it otherwise; once found held, it is not
-waited for again. Nothing on this path imports a module: the modules
-it uses are loaded with the sensor, because a first import can wait for
-one the interrupted code is in the middle of, and module code that calls
-`exec` (a dataclass definition does) clears the flag CPython uses to give
-a process ended by an unhandled `KeyboardInterrupt` its SIGINT exit
-status.
+open streams and the pending background runs are settled, and the events
+that queues posted, only when the session's, the open-stream registry's,
+the policy cache's and the event queue's locks are all free within that
+wait; otherwise they are left as they are, and of a pending run only its
+`pre_call` is stored. `session_end`'s token total, framework, model and
+close reason are read under the session's lock when it comes free in
+time, and as plain attribute reads without it otherwise; once found held,
+it is not waited for again. Nothing on this path imports a module: the
+modules it uses are loaded with the sensor, because a first import can
+wait for one the interrupted code is in the middle of, and module code
+that calls `exec` (a dataclass definition does) clears the flag CPython
+uses to give a process ended by an unhandled `KeyboardInterrupt` its
+SIGINT exit status.
 
 `end`, called after a signal started the shutdown (by `atexit`, or
 `teardown()`), waits for the drain thread to finish it, up to that
@@ -3876,6 +4008,10 @@ place of the cut text. Keys, block structure and the metadata outside
 `content` are untouched. When no cut fits (the structure alone is over
 the limit), the event is sent with `has_content=false` and no content.
 Either case writes one warning line to the hook's stderr.
+The body is written before the POST's two seconds (`TIMEOUT_MS`) start:
+cutting content of a few MiB takes about half a second, and several seconds
+on a busy machine. An event whose cutting used up the time would fail the
+same way in every later hook, and hold back the turns behind it.
 
 ### Other hosts
 
@@ -4701,7 +4837,12 @@ first is skipped when the marker is there or a live process holds the
 subagent's end. So the marker is never there before the end is owed. A hook
 that dies before the marker leaves a subagent that is not ended, which the
 next of these hooks finds and ends; one that dies after it leaves an owed
-end, which the next flush takes over.
+end, which the next flush takes over. A flush that takes an end without its
+marker drops it, because an end is without one when its subagent was
+resumed. The `SessionEnd` worker, which no hook follows, can therefore pass
+over a subagent whose end is held and then see that end dropped, by its own
+flush or another hook's. So it looks for interrupted subagents once more as
+the last step of its pass.
 
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child
@@ -5297,10 +5438,12 @@ reported with the answer then, or when its `execute` ends without one.
 `flightdeck connect` connects the coding agents on a machine to a
 Flightdeck (see Operational Concerns > Connecting coding agents). Each is
 one connector in the registry of `internal/connect`. Claude Code is the
-one in it; the five other coding client types have no connector and no
-emitter yet, and `flightdeck connect` does not list them. Their names,
-their ids and what an integration of each one can do are fixed here, so
-that every part of the system that names an agent uses one scheme.
+one in it; the five other coding client types have no connector yet, and
+`flightdeck connect` does not list them. Of the five only OpenCode has an
+emitter (see Plugin (OpenCode)), which `flightdeck connect` does not
+install. Their names, their ids and what an integration of each one can do
+are fixed here, so that every part of the system that names an agent uses
+one scheme.
 
 ### Names
 
@@ -6465,11 +6608,12 @@ clean for non-custom directives.
 
 ### Session attachment flow
 
-Orchestrators (Temporal, Airflow, cron-driven batch) spawn a fresh sensor
-process every time the same logical workflow runs. Without a stable
+Orchestrators (Temporal, Airflow, cron-driven batch) start the sensor
+afresh every time the same logical workflow runs. Without a stable
 identifier, each run shows up as a brand new session in the fleet view.
 The session-attachment flow gives the caller an optional hint that the
-control plane honours end-to-end:
+control plane honours end-to-end (Durable execution, below, says which
+identifier to pass from a workflow engine):
 
 1. **Sensor — `init` accepts `session_id`.** The caller passes a stable
    ID via the kwarg OR exports `FLIGHTDECK_SESSION_ID`. The env var wins
@@ -6604,17 +6748,141 @@ than `session_start`, a parent stub, closed by the reaper, or seeded)
 follows the plain state rules: a `session_start` revives a closed row and
 a `session_end` closes an open one.
 
+#### Durable execution
+
+A workflow engine such as Temporal or Prefect records each step's result
+and runs again only the steps that have none. One run can therefore cross
+several processes: an activity that failed is tried again, perhaps on
+another worker. To keep the run one session, derive `session_id` from the
+identifier that names the whole run and does not change when a part of it
+is tried again:
+
+| Engine | Identifier | Not |
+|---|---|---|
+| Temporal | the namespace and the Workflow ID, hashed: `uuid5(NS, f"{namespace}/{workflow_id}")`, both read in the activity from `activity.info()` | the Run ID (a retry of the workflow, a continue-as-new and a reset change it), the activity id, the attempt |
+| Prefect | the flow run's id, already a UUID (`prefect.runtime.flow_run.id`); a retry keeps it | the task run's id, the run count |
+| Airflow | the DAG id and the run id, hashed together (a run id is unique only within its DAG) | the try number |
+
+A Workflow ID that is used again, on purpose or by a Cron Job, continues
+the same session. A Schedule appends the time to the Workflow ID unless
+told not to, so each of its runs is a session of its own. For one session
+per execution, hash the Run ID instead, and accept a new session when the
+workflow itself is retried, continued as new or reset. An activity that no
+workflow started has no Workflow ID (`workflow_id` is `None`): hash its
+activity id in its place.
+
+**Where `init` goes.** Where the model calls are made:
+
+- *Temporal:* in the activity. Workflow code is replayed and must be
+  deterministic. Temporal's sandbox refuses `init` there: it raises
+  `RestrictedWorkflowAccessError`, because `init` reads the environment.
+  Passing the sensor through the sandbox is no way out, since each replay
+  would then call `init` again.
+- *Prefect:* at the start of the flow function, which is ordinary code
+  that runs again on a retry. By default its tasks run in the same
+  process, and so in its session. For tasks a task runner sends to other
+  processes (a process pool, Dask, Ray), `init` and `teardown` go in the
+  task: they are the parallel case below.
+- *Airflow:* in the task.
+
+**One session per process.** A worker that runs several activities at once
+shares the first one's session between them: the second `init` is ignored
+with a warning, and one `teardown` ends the session for all. One session
+per workflow needs a process that runs one activity at a time
+(`max_concurrent_activities=1` on a Temporal `Worker`). Otherwise call
+`init` once at worker start and let the session be the worker's.
+
+**One process at a time per session.** `teardown`, and the normal end of
+the process, send a `session_end`, which closes the session for every
+process that shares the id. Activities that run one after another are
+safe: each `init` opens the session again. When two run at the same time
+in different processes, the first to finish closes the session under the
+other. The other's later calls are still stored and listed, but the
+session shows as ended, and its token total, which the server's token
+policy reads, leaves them out. The next `init` with the id opens the
+session again and counts what follows, not what was left out. Two cases
+need care:
+
+- *Activities of one workflow that run in parallel in different
+  processes.* Give each its own session by hashing the activity id as
+  well, `f"{namespace}/{workflow_id}/{activity_id}"`; the activity id
+  stays the same when the activity is tried again. In Airflow, add the
+  task id, and a mapped task's map index. In Prefect, hash the flow run's
+  id with the task run's (`prefect.runtime.task_run.id`): a retry of the
+  task keeps it, while a retry of the flow run gives the tasks it runs
+  again new ids, and so new sessions.
+- *A retry that overlaps the attempt it replaces.* Temporal does not kill
+  an attempt that timed out, so it may still be running, and end, after
+  the retry has begun. An end published before the retry's start leaves
+  the session open; one published after it closes the retry's session.
+  Set a heartbeat timeout, heartbeat, and stop the activity's work when
+  it is cancelled, so that an attempt that was given up ends soon. Where
+  an overlap still cannot be ruled out, add the attempt number to the
+  hash and accept a session per attempt.
+
+**What a retry counts.** A step the engine replays from its history makes
+no model call and reports nothing. A step it runs again makes its calls
+again: the provider bills both attempts, and both are recorded. The
+session's token total, and so the server's token policy, covers every
+attempt; the sensor's own check before a call counts from zero in each
+process. The host name is part of the agent's identity (see Identity
+model), so an attempt on another host adds its tokens to a second agent,
+while the session stays with the agent that started it. Set
+`FLIGHTDECK_HOSTNAME` to one value on every worker to keep one agent.
+
+**A Stop ends one attempt.** A Stop raises `DirectiveError` in the
+activity, and a spent token budget raises `BudgetExceededError` or
+`DirectiveError`. An engine that retries the failed activity opens the
+session again, and after a Stop the new attempt runs on. A spent budget
+does not reliably stop it either: the server issues its stop after a call
+that is over the limit, and the sensor learns of it from the response to a
+later event. The new attempt may be refused its first call, when a stop
+from the attempt before it is still pending; it may make more calls before
+it is stopped; and an attempt of only a call or two can finish without
+being stopped. Tell the engine not to retry these two types; in Temporal
+they go in the `non_retryable_error_types` of the activity's
+`RetryPolicy`, by name. When a framework raises an exception of its own
+around one of them, the engine sees that type instead.
+
 ### Heartbeat and health
 
 `POST /v1/heartbeat` advances `last_seen_at` without an event payload
 and returns the session's pending directive, as an event POST does, with
 the `session_id` it was addressed to. It takes no
 `directive_session_ids` and returns no `features`. The
-Claude Code plugin's enforcement gate calls it to fetch a stop for a
-quiet session; the sensor does not (its post_call events give the same
-signal at the cadence it produces them). The body needs a `session_id`;
-any event field beside it must have its JSON type (see Validation rules),
-or the answer is 400.
+Claude Code plugin's enforcement gate and the sensor's Claude Agent SDK
+callbacks call it to fetch a stop for a quiet session. The rest of the
+sensor does not (its post_call events give the same signal at the
+cadence it produces them). The body needs a `session_id`; any event
+field beside it must have its JSON type (see Validation rules), or the
+answer is 400.
+
+An optional boolean, `include_sub_agents`, asks for the whole run:
+
+```json
+{ "session_id": "uuid", "include_sub_agents": true }
+```
+
+The answer is then the oldest directive pending for the session, its
+flavor, or any of its sub-agents that is still open, sub-agents of
+sub-agents included; `directive.session_id` says which session it was
+addressed to. A sub-agent whose state is `closed` is left out: its budget
+no longer matters, and a directive nobody fetched for it must not act on
+the run after it ended. An open sub-agent under a closed one still
+counts. Age alone decides, as in the response to an event, and each
+answer carries one directive. Absent, null or `false`, only the session's
+own directives are returned; any other value is a 400, and the heartbeat
+is then not published. When the answer is a sub-agent's directive,
+ingestion logs it as it does for an event that asked for other sessions'
+(see Response envelope).
+
+It is for an agent whose hooks cannot tell which sub-agent is running,
+as Gemini CLI's cannot. A sub-agent is a session with a token total of
+its own, so the worker writes the directive of a token budget it reached
+to the sub-agent's session, which such a client cannot name in
+`directive_session_ids`. The server knows the run's sessions and looks
+them up. The client applies what it receives to the whole run, since it
+cannot hold one sub-agent alone.
 
 `GET /health` returns `{"status":"ok","service":"ingestion"}`.
 `GET /docs/index.html` serves the Swagger UI. Request latency is served
@@ -9262,7 +9530,7 @@ CREATE TABLE event_content (
     messages    JSONB,
     tools       JSONB,
     response    JSONB NOT NULL,
-    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a Gemini request's contents
+    "input" JSONB, -- embeddings input, an OpenAI Responses request's input, a Gemini request's contents, an interaction's input
     tool_input  JSONB,                 -- tool args / prompt arguments
     tool_output JSONB,                 -- tool results / rendered prompts
     embedding_output JSONB,            -- embeddings vectors, or the cut marker string that replaced them (capture_prompts gate)
@@ -9289,12 +9557,12 @@ would serve it or remove it.
 
 | Column | LLM `pre_call`/`post_call` | `embeddings` | `mcp_tool_call` | `mcp_prompt_get` | LLM `tool_call` | `mcp_resource_read` |
 |---|---|---|---|---|---|---|
-| `messages` | chat history (`[]` for Responses and Gemini) | `[]` | `[]` | `[]` | `[]` | `[]` |
-| `system_prompt` | a `system` given as text: Anthropic `system`, Responses `instructions`, OpenTelemetry GenAI system instructions given as text, or as an object, number or boolean (its JSON text) | NULL | NULL | NULL | NULL | NULL |
+| `messages` | chat history (`[]` for Responses, Gemini and interactions) | `[]` | `[]` | `[]` | `[]` | `[]` |
+| `system_prompt` | a `system` given as text: Anthropic `system`, Responses `instructions`, an interaction's `system_instruction`, OpenTelemetry GenAI system instructions given as text, or as an object, number or boolean (its JSON text) | NULL | NULL | NULL | NULL | NULL |
 | `system_blocks` | a `system` given as a list: Anthropic `system` blocks, the parts of a Gemini request's `systemInstruction`, OpenTelemetry GenAI system instructions | NULL | NULL | NULL | NULL | NULL |
 | `tools` | tool schema | NULL | NULL | NULL | NULL | NULL |
 | `response` | model response | `{}` | `{}` | `{}` | `{}` | resource body (overflow) |
-| `input` | Responses `input`, a Gemini request's `contents` (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
+| `input` | Responses `input`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
 | `tool_input` | NULL | NULL | tool args | prompt args | tool input | NULL |
 | `tool_output` | NULL | NULL | tool result | rendered messages | NULL (the result is in the next call's messages) | NULL |
 | `embedding_output` | NULL | output vectors, or the marker string that replaced them to fit the event size limit | NULL | NULL | NULL | NULL |
@@ -9530,6 +9798,12 @@ the same flavor is never returned, so a stop for one session cannot reach
 another (a `shutdown_flavor` fans out into one row per session). It is one
 statement whatever the number of ids, because on SQLite each UPDATE takes
 the write lock.
+
+`LookupPendingForRun(sessionID)` is the same statement for a heartbeat
+with `include_sub_agents`: it takes the oldest pending directive of the
+session, its flavor, or any session below it in the `parent_session_id`
+tree that is not closed. It walks the tree in the statement itself, so
+what it takes and what is open are read together.
 
 A request with `agent_id` fans out the same way, in the API, to each
 live (active or idle) session of the agent that can act on the
@@ -13288,8 +13562,10 @@ is given, but for the one a sub-agent's `session_start` carries. Carries:
 
 The primary LLM-call event. Carries `tokens_input`, `tokens_output`,
 `tokens_total`, `tokens_cache_read`, `tokens_cache_creation`,
-`latency_ms`, `model`, and `framework`. `tokens_cache_read` is the
-prompt-cache read, a subset of `tokens_input`: Anthropic's
+`latency_ms`, `model`, and `framework`. `latency_ms` is null on a Gemini
+background run whose duration is not known (see google-genai (Gemini),
+Interactions); the latency metrics skip such a call. `tokens_cache_read`
+is the prompt-cache read, a subset of `tokens_input`: Anthropic's
 `cache_read_input_tokens`, or OpenAI's `cached_tokens` usage detail
 (`prompt_tokens_details` on chat, `input_tokens_details` on Responses,
 on direct and streamed calls alike). `tokens_cache_creation` is the
@@ -13814,7 +14090,10 @@ the error it carries (`original_exception`), and, on 1.83, a 404 of the
 providers it has no mapping for (Ollama, Voyage) as an
 `APIConnectionError` with a status of 500 the provider never sent,
 classified as the 404 it was raised from. `error_message` names the class
-the caller sees. By message, for Anthropic
+the caller sees. litellm's own classes are mapped by name too: `Timeout`
+is `timeout`, `ContextWindowExceededError` `context_overflow`,
+`ContentPolicyViolationError` `content_filter` and
+`UnsupportedParamsError` `invalid_request`. By message, for Anthropic
 exceptions only: a 429 or 400 whose provider message contains the
 phrase `spend limit`, `spending limit`, `spend cap` or `credit balance`
 is `quota_exceeded` rather than `rate_limit` or `invalid_request`, since
@@ -14175,8 +14454,8 @@ OpenCode plugin emits, with the same meaning,
 | `context_compacted` | `PostCompact`; the Claude Agent SDK's `compact_boundary` message | `trigger`, and, from the SDK, `context_tokens` (the context's size before) | `compact_summary`; none from the SDK |
 | `model_switched` | `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source` (`command`, `picker`, `sdk`, `auto`, `resume`), `context_tokens`, `prompt_cache_warm`, `cache_ttl`, `estimated_cache_write_usd`, `pricing` | none |
 | `notification` | `Notification` | `notification_type` (`permission_prompt`, `idle_prompt`, `auth_success`, `elicitation_dialog`, `agent_needs_input`, `quota_auto_resume_fired`, and the rest Claude Code sends) | `title`, `message` |
-| `permission_requested` | `PermissionRequest` | `tool_name`, `mcp_server` for an MCP tool, and the tool's sanitised input fields | none |
-| `permission_denied` | `PermissionDenied` (auto mode); the Claude Agent SDK's `permission_denied` message and a result's `permission_denials` | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`; from the SDK, the message's `decision_reason_type`), `mcp_server` for an MCP tool, and, from the plugin only, the tool's sanitised input fields | none |
+| `permission_requested` | `PermissionRequest` | `tool_name`, `mcp_server` for an MCP tool, and a built-in tool's sanitised input fields (from OpenCode, not of a call inside `execute`) | none |
+| `permission_denied` | `PermissionDenied` (auto mode); the Claude Agent SDK's `permission_denied` message and a result's `permission_denials` | `tool_name`, `tool_use_id`, `reason` (the classifier's rule, such as `[Data Exfiltration]`; from the SDK, the message's `decision_reason_type`; none from OpenCode), `mcp_server` for an MCP tool, and, from the Claude Code and OpenCode plugins only, a built-in tool's sanitised input fields (from OpenCode, not of a call inside `execute`) | none |
 | `command_expanded` | `UserPromptExpansion` | `expansion_type` (`slash_command`, `mcp_prompt`), `command_name`, `command_source` | `command_args` |
 | `skill_command_requested` | `PreSkillShellCommand` (a shell command embedded in a skill or command file is about to run; it fires no other tool hook) | `tool_name`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`, `other`), and the command as a sanitised input field | none |
 | `task_created` | `TaskCreated` | `task_id`, `teammate_name` | `task_subject`, `task_description` |
@@ -14734,6 +15013,8 @@ UPDATE...RETURNING that combines lookup and mark-delivered in a single
 operation — directives are delivered exactly once. The response names the
 session a directive is for, and an event can ask for the directives of
 other sessions as well as its own (see Ingestion API > Response envelope).
+`POST /v1/heartbeat` delivers them too, and can ask for those of a run's
+open sub-agents (see Ingestion API > Heartbeat and health).
 
 ### Sensor acknowledgement
 
@@ -15337,14 +15618,14 @@ entries.
 
 - **`policy_mcp_warn`** — emitted when an evaluation resolves to
   `warn`. Payload: `server_url`, `server_name`, `fingerprint`,
-  `tool_name`, `policy_id`, `scope` (`global`, `flavor:<value>`, or
-  `local_failsafe` on a block made without a fetched policy),
+  `tool_name`, `policy_id`, `scope` (`global` or `flavor:<value>`),
   `decision_path` (one of `flavor_entry`, `global_entry`,
   `mode_default`).
 - **`policy_mcp_block`** — emitted when an evaluation resolves to
   `block`. Same payload as warn, plus `block_on_uncertainty`
   (true/false — distinguishes the explicit-block-list case from the
-  uncertainty-fallback case).
+  uncertainty-fallback case). A block made without a fetched policy
+  has `policy_id` `local` and `scope` `local_failsafe`.
 - **`mcp_server_name_changed`** — emitted by the sensor when an agent
   declares a server whose canonical URL is already known under a
   different name. Payload: `server_url_canonical`, `fingerprint_old`,
@@ -17801,6 +18082,36 @@ Codex, `TestAppServer_ARealCodex` holds the same conversation with that
 one, in a Codex home of the test's own; run it inside the agent sandbox
 (`tests/agents/sandbox.py`).
 
+**Cursor is played, never run.** It needs an account, so no test and no
+script starts it, and `internal/connect/hookplayer` takes its place.
+It reads a `hooks.json` by Cursor's rules (matchers, `loop_limit`,
+`failClosed`, and `//` as the start of a comment even between quotes), hands
+the payloads of a fixture to the commands in it, and applies the answers as
+Cursor does:
+
+- Exit status 2 refuses, and so does output that is not a valid answer to a
+  hook that gives a permission. Any other failure, and no output at all, let
+  the action go on unless the entry says `failClosed`.
+- A refused prompt ends its turn. A refused tool does not run: its later
+  hooks are left out, and a `postToolUseFailure` with `permission_denied`
+  takes their place.
+- A `Task` that was refused, or whose turn was, has no sub-agent. When the
+  sub-agent would have run in the background, the turn its parent has once it
+  is done, which no prompt starts, is left out too.
+- `ask` on an MCP call is a refusal without the hook's words, which is what
+  `cursor-agent` makes of it.
+
+A payload reaches a command in each way Cursor's programs are known to use.
+On Linux and macOS: on stdin, through a base64 pipe, and as a here-document
+appended to the command. On Windows: from a file with and without a
+byte-order mark, and as a here-string, in Windows PowerShell and PowerShell 7.
+One more way is Git Bash on Windows, where Cursor hands bash a text written
+for PowerShell: bash exits with 2 before any command runs, so every prompt is
+refused whatever the hook is. Two hooks that Cursor starts together, such as
+`afterAgentResponse` and `stop`, overlap in the player too, and a test can
+turn their order round. `go run ./internal/connect/hookplayer/play` plays a
+fixture to a `hooks.json` that is named; it never looks for one.
+
 CI runs the connect tests on
 Windows in the `connect-windows` job: `internal/connect`,
 `internal/agenthook`, `internal/channel`, `internal/jsonfile` and
@@ -18297,8 +18608,9 @@ The suite covers:
   `before_id` keyset) without a gap or a repeat
 - `test_enforcement.py` — WARN, DEGRADE, BLOCK threshold crossings
 - `test_killswitch.py` — single-agent + flavor-wide directive delivery, a
-  root's directive through a sub-agent's event, and the recorded requests
-  of the 0.11 sensor and plugin
+  root's directive through a sub-agent's event, a sub-agent's budget stop
+  through the run's heartbeat, and the recorded requests of the 0.11
+  sensor and plugin
 - `test_prompt_capture.py` — `event_content` round-trip
 - `test_analytics.py` — analytics GROUP BY queries
 - `test_event_shapes.py` — embeddings, llm_error, streaming,
@@ -18351,7 +18663,7 @@ whether content was on, and `source`: `recorded` (this repository's
 recorder ran the real program), `edited recording` (with the scenarios
 it was `edited_from` and what the `edits` are), `third-party capture`
 (with the project and its licence) or `written from source` (with what it
-was written from). A guide or a changelog calls a behaviour supported only when a
+was written from, and no system and no command, since nothing ran). A guide or a changelog calls a behaviour supported only when a
 scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 
@@ -18458,6 +18770,34 @@ emptied, and a record type nobody listed stops the recording. The whole log
 is only ever in the sandbox, which is deleted. A test holds the committed
 logs and hook payloads to the same list.
 
+Cursor has no recording. `tests/fixtures/agents/cursor-docs-<date>/` is
+written by hand from public pages: the documentation of its hooks as it
+read on that date, and for what that page leaves out (the token counts of a
+turn, the two `stop` hooks of an interrupt) the public page that says it.
+Each manifest says that nothing ran, names its pages with the date each was
+read, and lists what the pages leave open and the fixture had to assume. A
+scenario holds one file, `hooks.jsonl`: a line per hook, with its time and
+payload.
+
+`internal/connect/cursorpayload/recorder` is for a person who has Cursor. It
+makes a folder to open there, whose `.cursor/hooks.json` runs the recorder
+through the very command string a connector would install, prints the prompts
+to send, and answers every hook with "no decision". It touches no settings of
+the user's. The list in `internal/connect/cursorpayload` says what stays of a
+payload: ids, names, numbers, flags and states. Of the paths two stay, the
+folder opened in Cursor and the `notes.txt` a prompt asks for in it, with a
+stand-in for the folder. The prompts it printed stay as well. Every other
+text, any other path included, becomes a placeholder with its kind and length
+before anything is written, and the account's email address a fixed one. A
+person's own MCP servers and their tools are not named, and of what goes into
+a call and comes out only its size stays: whether it was an object or a text,
+with the number of its members or characters. A field nobody listed keeps its
+name, and of its value the kind and the size, so that a recording shows what
+is new without its content. On Windows the recorder starts only when its own
+name ends in `.exe`, since no hook could run it otherwise. A test holds every
+file of a committed Cursor scenario and every member of its lines to the list,
+and the hand-written payloads to the pages they name.
+
 ### The agent sandbox
 
 `tests/agents/sandbox.py` starts a coding agent, or `flightdeck connect`,
@@ -18554,6 +18894,7 @@ on any box.
 | `make playground-anthropic` | `playground/01_direct_anthropic.py` |
 | `make playground-openai` | `playground/02_direct_openai.py` |
 | `make playground-google-genai` | `playground/43_google_genai.py` |
+| `make playground-google-interactions` | `playground/52_google_interactions.py` |
 | `make playground-langchain` | `playground/03_langchain.py` |
 | `make playground-langgraph` | `playground/04_langgraph.py` |
 | `make playground-llamaindex` | `playground/05_llamaindex.py` |

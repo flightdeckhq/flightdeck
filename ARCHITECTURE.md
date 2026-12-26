@@ -5238,8 +5238,14 @@ off, as `name`, `transport` and `server_url`: a URL without its user name,
 password, query and fragment, or the command and its arguments. OpenCode has
 filled in the variables by then (`{env:NAME}`), so the plugin takes them out
 again: a value of a variable in OpenCode's environment that stands in a
-command or in a URL's path is written as `${NAME}`. A URL's host is shown as
-it is, also when it came from a variable. Left alone are values of fewer than
+command or in a URL is written as `${NAME}`. It does so in the address as
+OpenCode gives it, and only then has the URL read (MCP Protection Policy >
+Identity model): reading rewrites escapes and cuts the query off, and a value
+would not be found any more. The shown form of the result is sent, so a
+`${NAME}` somebody typed is never expanded.
+
+A URL's host is shown also when it came from a variable, unless the variable's
+name says that it is a secret. Left alone are values of fewer than
 8 characters, values that begin like a file path, and the names of the user
 and the machine, which the event carries anyway. The first two do not hold
 for a variable whose name says that it is a secret, because `KEY`, `TOKEN`,
@@ -5249,6 +5255,15 @@ than 4 characters are left alone. A secret that begins with `/` in a variable
 of any other name is taken for a path and shown. A value OpenCode read from a
 file (`{file:...}`) cannot be told from one that was typed in, and is shown
 like any other argument.
+
+A server is sent without `server_url` when there is no address to show:
+
+- its URL cannot be read, or is no `http` or `https` one;
+- one variable holds the beginning of the host and what stands before it: the
+  whole address (`{env:MCP_URL}`), or its scheme and host. A `${NAME}` typed
+  there gives no URL either;
+- one variable holds the end of the path and the beginning of the query, so
+  what follows it is the query's.
 
 **Calls inside Code Mode.** OpenCode can let the model write code that calls
 tools, in the one tool `execute`. Its events name the `execute` alone; only

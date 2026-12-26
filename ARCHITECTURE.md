@@ -9806,8 +9806,9 @@ chart over 90 days that hold 170,000 LLM calls, with as long a window
 before them, answers in about 1.4 s on SQLite and 0.8 s on Postgres.
 
 The cost of a single call, which a run's turns show, is the same
-expression without the sum. It is null for a call that is not metered or
-has no price, where a sum counts 0.
+expression without the sum, its price found by the same lookup and its
+model listed as unpriced by the same rule. It is null for a call that is
+not metered or has no price, where a sum counts 0.
 
 Every response that carries a cost also says what the number leaves
 out, with three keys: `partial_estimate` is true when `models_unpriced`

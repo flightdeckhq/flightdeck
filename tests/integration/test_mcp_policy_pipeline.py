@@ -25,7 +25,15 @@ import pytest
 import requests
 
 from ..shared.fixtures import INTEGRATION_TEST_SENSOR_VERSION
-from .conftest import API_URL, INGESTION_URL, TOKEN, auth_headers, delete_flavor_data
+from .conftest import (
+    API_URL,
+    INGESTION_URL,
+    TOKEN,
+    auth_headers,
+    delete_flavor_data,
+    get_session_event_count,
+    wait_until,
+)
 
 
 def _now_iso() -> str:
@@ -506,6 +514,18 @@ def _wait_for_context_mcp_server(
     return None
 
 
+def _wait_until_stored(session_id: str, count: int) -> None:
+    """Wait until the worker has stored ``count`` events of the session.
+    It adds the server to the session's context before it stores the
+    event, so the context alone leaves an event on its way, which would
+    create the session anew after the cleanup deleted it."""
+    wait_until(
+        lambda: get_session_event_count(session_id) >= count,
+        timeout=10.0,
+        msg=f"{count} events of session {session_id} stored",
+    )
+
+
 def test_mcp_server_attached_populates_session_context(
     pipeline_flavors: set[str],
 ) -> None:
@@ -546,6 +566,7 @@ def test_mcp_server_attached_populates_session_context(
     assert server["capabilities"] == {"tools": {"listChanged": True}}
     # protocol_version round-trips as the wire-typed value (str here).
     assert server["protocol_version"] == "2025-11-25"
+    _wait_until_stored(sid, 2)
 
 
 def test_mcp_server_attached_idempotent_replay(pipeline_flavors: set[str]) -> None:
@@ -563,7 +584,7 @@ def test_mcp_server_attached_idempotent_replay(pipeline_flavors: set[str]) -> No
     # Replay the exact same payload — should be a no-op at the SQL
     # layer.
     assert _post_event(pipeline_flavors, _attached_event(sid, flavor)) == 200
-    time.sleep(1.0)  # Let the worker drain.
+    _wait_until_stored(sid, 3)
 
     r = requests.get(
         f"{API_URL}/v1/sessions/{sid}",
@@ -630,6 +651,7 @@ def test_mcp_server_attached_distinct_tuples_both_land(
     servers = (session_obj.get("context") or {}).get("mcp_servers") or []
     names = sorted(s.get("name") for s in servers)
     assert names == ["maps", "search"]
+    _wait_until_stored(sid, 3)
 
 
 # ----- SQL aggregation includes MCP-policy event types -----

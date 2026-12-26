@@ -147,6 +147,7 @@ export class Replay {
   #instances = new Map();
   #pluginOf;
   #settled;
+  #behind;
   #stallMs;
 
   /**
@@ -154,14 +155,16 @@ export class Replay {
    * number to one, for a recording in which the plugin is loaded twice.
    * `settled` resolves when the plugin has dealt with the events it took in:
    * one that takes the next event before that would else make a test differ
-   * from run to run. A record the plugin is not done with after `stallMs`
-   * fails the replay.
+   * from run to run. With `behind` nothing waits for an event to be taken in,
+   * as OpenCode does not. A record the plugin is not done with after
+   * `stallMs` fails the replay.
    */
-  constructor(recording, plugin, { settled = () => {}, stallMs = STALL_MS } = {}) {
+  constructor(recording, plugin, { settled = () => {}, behind = false, stallMs = STALL_MS } = {}) {
     this.recording = recording;
     this.now = recording.records[0].t;
     this.#pluginOf = typeof plugin === "function" ? plugin : () => plugin;
     this.#settled = settled;
+    this.#behind = behind;
     this.#stallMs = stallMs;
   }
 
@@ -203,9 +206,11 @@ export class Replay {
     const instance = this.#instances.get(record.inst);
     if (kind === "event") {
       await instance.v1?.event?.({ event: copy(data) });
+      const delivered = Promise.all(instance.subscriptions.map((s) => s.deliver(copy(data))));
       // OpenCode itself does not wait here. A test has to, to be the same
       // every time.
-      await Promise.all(instance.subscriptions.map((s) => s.deliver(copy(data))));
+      if (this.#behind) return void (await new Promise((resolve) => setImmediate(resolve)));
+      await delivered;
       await this.#settled();
     } else if (kind === "hook") {
       await this.#hook(record, instance);

@@ -32,6 +32,21 @@ function placeOf({ records }, id, name, nth = 0) {
   return places[nth];
 }
 
+/** What OpenCode gives the plugin when the sub-agent `id` is asked `text` while it works: records to put in. */
+function askedMore({ records }, id, text) {
+  const place = (name) => structuredClone(records[placeOf({ records }, id, name)]);
+  const hook = place("session.prompt");
+  Object.assign(hook.data.event, { messageID: "msg_more", prompt: { text } });
+  const events = ["enqueued", "delivered"].map((what) => {
+    const record = place(`session.inbox.${what}`);
+    record.data.id += "x";
+    record.data.data.inboxID = "msg_more";
+    if (record.data.data.item) record.data.data.item.payload.text = text;
+    return record;
+  });
+  return [hook, ...events];
+}
+
 /** A copy of `record` as another event, with `data` laid over its own. */
 function another(record, name, data) {
   const copy = structuredClone(record);
@@ -108,32 +123,44 @@ describe("a sub-agent", () => {
 
   it("asked something while it works has a pre_call for that", async (t) => {
     const recording = load("2.0.32/subagent");
-    const { records } = recording;
     const id = childOf(recording);
-    const hook = structuredClone(records[placeOf(recording, id, "session.prompt")]);
-    Object.assign(hook.data.event, { messageID: "msg_more", prompt: { text: "be quick" } });
-    const [enqueued, delivered] = ["enqueued", "delivered"].map((what) => {
-      const record = structuredClone(records[placeOf(recording, id, `session.inbox.${what}`)]);
-      record.data.id += "x";
-      record.data.data.inboxID = "msg_more";
-      if (record.data.data.item) record.data.data.item.payload.text = "be quick";
-      return record;
-    });
-    records.splice(placeOf(recording, id, "session.step.started") + 1, 0, hook, enqueued, delivered);
+    recording.records.splice(placeOf(recording, id, "session.step.started") + 1, 0, ...askedMore(recording, id, "be quick"));
     const [child] = children((await report(t, server, recording)).events);
     assert.deepEqual(types(child), ["session_start", "pre_call", "post_call", "session_end"]);
     assert.equal(ofType(child, "pre_call")[0].content.messages[0].content, "be quick");
     assert.equal(starts(child)[0].incoming_message.body, `${SPAWNED}Reply with ok`);
   });
 
-  it("asked again before OpenCode told that it was done is one run after the other all the same", async (t) => {
-    const recording = load("2.6.7/subagent-twice");
+  it("asked something while it works is not asked it by the start of its next run", async (t) => {
+    const recording = load("2.6.7/subagent-nested");
     const id = childOf(recording);
-    const [done] = recording.records.splice(placeOf(recording, id, "session.execution.succeeded"), 1);
-    recording.records.splice(placeOf(recording, id, "session.prompt", 1) + 1, 0, done);
-    const [child] = children((await report(t, server, recording)).events);
-    assert.deepEqual(types(child), ["session_start", "post_call", "session_end", "session_start", "post_call", "session_end"]);
-    assert.deepEqual(told(child), [`${SPAWNED}The first task`, "first", "Say it again", "second"]);
+    recording.records.splice(placeOf(recording, id, "session.step.started") + 1, 0, ...askedMore(recording, id, "be quick"));
+    const [outer] = children((await report(t, server, recording)).events);
+    assert.deepEqual(told(outer), [`${SPAWNED}The outer task`, "inner started", undefined, "outer done"]);
+  });
+
+  for (const hook of ["session.prompt", "session.context"]) {
+    it(`asked again before OpenCode told that it was done (${hook} came first) is one run after the other all the same`, async (t) => {
+      const recording = load("2.6.7/subagent-twice");
+      const id = childOf(recording);
+      const [done] = recording.records.splice(placeOf(recording, id, "session.execution.succeeded"), 1);
+      recording.records.splice(placeOf(recording, id, hook, 1) + 1, 0, done);
+      const [child] = children((await report(t, server, recording)).events);
+      assert.deepEqual(types(child), ["session_start", "post_call", "session_end", "session_start", "post_call", "session_end"]);
+      assert.deepEqual(told(child), [`${SPAWNED}The first task`, "first", "Say it again", "second"]);
+    });
+  }
+
+  it("that said something before it was done answers with the end of it", async (t) => {
+    const recording = load("2.6.7/subagent-nested");
+    const id = childOf(recording);
+    const { data } = recording.records[placeOf(recording, id, "session.text.ended")];
+    const at = placeOf(recording, id, "session.step.started");
+    const { assistantMessageID } = recording.records[at].data.data;
+    recording.records.splice(at + 1, 0, another(recording.records[at], "session.text.ended", { ...data.data, assistantMessageID, text: "let me see" }));
+    const [outer] = children((await report(t, server, recording)).events);
+    assert.equal(ofType(outer, "post_call")[0].content.response[0].text, "let me see");
+    assert.equal(ends(outer)[0].outgoing_message.body, "inner started");
   });
 
   it("whose context is summed up after its run is opened for that call alone", async (t) => {
@@ -151,6 +178,8 @@ describe("a sub-agent", () => {
     const [, summary] = ofType(child, "post_call");
     assert.deepEqual([summary.tokens_total, summary.provider_metadata.query_source], [90, "compaction"]);
     assert.deepEqual(told(child).slice(2), [undefined, undefined]);
+    assert.deepEqual(ends(child).map((e) => e.end_reason), ["interrupted", "subagent_finished"]);
+    assert.equal(ends(child)[1].timestamp, summary.timestamp);
   });
 
   it("cut by a reload goes on in the next instance, and its answer is kept", async (t) => {

@@ -30,9 +30,8 @@ export const sharedBy = (box) =>
  * A recording about to be played to an installed plugin that reports to
  * `server`. The clock is the recording's. `recording` is a name, or one that
  * `load` returned and the test changed; `given` changes the ctx the plugin
- * gets. Every instance gets modules of its own, as OpenCode 2 gives it. With
- * `behind` the replay goes on while the plugin still works on an event, as
- * OpenCode does.
+ * gets. Every instance gets modules of its own, as OpenCode 2 gives it.
+ * `behind` is Replay's.
  */
 export async function reporting(t, server, recording, { saved = {}, given = (ctx) => ctx, behind = false } = {}) {
   const box = opencodeHome(t);
@@ -45,7 +44,7 @@ export async function reporting(t, server, recording, { saved = {}, given = (ctx
     copies.set(inst, { ...installed, setup: (ctx) => installed.setup(ctx.session ? given(ctx) : ctx) });
   }
   const settled = () => Promise.all([...(sharedBy(box)?.sessions.values() ?? [])].map(({ owner }) => owner.settled()));
-  const replay = new Replay(played, (inst) => copies.get(inst), behind ? {} : { settled });
+  const replay = new Replay(played, (inst) => copies.get(inst), { settled, behind });
   t.mock.method(Date, "now", () => replay.now);
   // What the last instance left for a next one is not the next test's.
   t.after(() => delete globalThis[Symbol.for("flightdeck.opencode")]);
@@ -54,6 +53,7 @@ export async function reporting(t, server, recording, { saved = {}, given = (ctx
     box,
     save,
     replay,
+    settled,
     /** What the server has of it, every event as ingestion would take it. */
     sent() {
       const events = server.capture.accepted().slice(from);
@@ -77,15 +77,19 @@ export function changed(name, change) {
   return recording;
 }
 
-/** The recording `name` with the records from the first that `match` is true for `later` ms on. */
-export function delayed(name, match, later) {
-  const recording = load(name);
-  const from = recording.records.findIndex(match);
+/** Move the records of `recording` from the place `from` on by `ms`. */
+export function later(recording, from, ms) {
   for (const record of recording.records.slice(from)) {
-    record.t += later;
-    if (record.kind === "event") record.data.created += later;
+    record.t += ms;
+    if (record.kind === "event") record.data.created += ms;
   }
   return recording;
+}
+
+/** The recording `name` with the records from the first that `match` is true for `ms` on. */
+export function delayed(name, match, ms) {
+  const recording = load(name);
+  return later(recording, recording.records.findIndex(match), ms);
 }
 
 export const ofType = (events, ...types) => events.filter((event) => types.includes(event.event_type));

@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { Servers } from "../opencode/mcp.mjs";
 import { load, recordings } from "./opencode_replay.mjs";
-import { changed, delayed, ofType, report, reporting, reportServer } from "./opencode_report.mjs";
+import { changed, delayed, later, ofType, report, reporting, reportServer } from "./opencode_report.mjs";
 
 const server = reportServer();
 
@@ -98,6 +98,26 @@ describe("a tool of an MCP server", () => {
     for (const call of calls) assert.equal(call.timestamp, execute.timestamp);
   });
 
+  it("was cut, all of them, when its `execute` was stopped", async (t) => {
+    const recording = changed("2.6.7/mcp-cut-short", ({ name, data }) => {
+      if (name !== "session.tool.success") return;
+      delete data.data.metadata;
+      Object.assign(data, { type: "session.tool.failed", data: { ...data.data, error: { type: "aborted", message: "Tool execution interrupted" } } });
+    });
+    for (const record of recording.records) if (record.data.type === "session.tool.failed") record.name = record.data.type;
+    const { events } = await report(t, server, recording);
+    assert.deepEqual(ofType(events, "mcp_tool_call").map((e) => e.error.interrupted), [true, true]);
+  });
+
+  it("that began before the plugin was there has no time", async (t) => {
+    let first = true;
+    const recording = changed("2.6.7/mcp-code-mode", (r) => !(isHook(r, "before", "demo_srv_echo") && first && !(first = false)));
+    const { events } = await report(t, server, recording);
+    const calls = ofType(events, "mcp_tool_call");
+    assert.deepEqual(calls.map(told), [["demo.srv", "echo", "one", "one"], ["demo.srv", "echo", "two", "two"]]);
+    assert.deepEqual(calls.map((e) => e.duration_ms === null), [true, false]);
+  });
+
   it("is open until the last `execute` of its message ends", async (t) => {
     // A second one beside it, which is over first.
     const recording = load("2.6.7/mcp-code-mode");
@@ -139,6 +159,11 @@ describe("a tool of no server, beside an `execute`", () => {
       assert.equal(ofType(events, "mcp_tool_call").length, 2);
       t.mock.restoreAll();
     }
+  });
+
+  it("whose begin no event told of is not taken for a call inside", async (t) => {
+    const recording = changed("2.0.32/read-file", ({ name }) => name !== "session.tool.input.started");
+    assert.deepEqual(ofType((await report(t, server, recording)).events, "tool_call"), []);
   });
 
   it("called by the code of the `execute` is a tool_call too", async (t) => {
@@ -300,15 +325,27 @@ describe("a question about a call inside an `execute`", () => {
     }
   });
 
+  it("goes to the other one of two calls with the same input", async (t) => {
+    // The second one's answer comes a minute after the first one has ended.
+    const recording = load("2.6.7/mcp-asked");
+    const answers = recording.records.filter((r) => r.name === "permission.replied");
+    recording.records.splice(recording.records.indexOf(answers[1]), 1);
+    const at = recording.records.findIndex((r) => isHook(r, "after", "demo_srv_echo")) + 1;
+    recording.records.splice(at, 0, answers[1]);
+    later(recording, at, 60_000);
+    for (const { data } of recording.records) {
+      const input = data.event?.input ?? data.data?.metadata?.input;
+      if (input?.text) input.text = "same";
+    }
+    const { events } = await report(t, server, recording);
+    for (const { duration_ms: took } of ofType(events, "mcp_tool_call")) assert.ok(took < 1000, `${took} ms`);
+  });
+
   it("goes to the call with the input it names", async (t) => {
     // The second one's question comes first, and waits a minute longer.
     const isAsked = (r) => r.name === "permission.asked";
     const recording = movedBehind("2.6.7/mcp-asked", isAsked, isAsked);
-    const second = recording.records.findIndex(isAsked);
-    for (const record of recording.records.slice(second + 1)) {
-      record.t += 60_000;
-      if (record.kind === "event") record.data.created += 60_000;
-    }
+    later(recording, recording.records.findIndex(isAsked) + 1, 60_000);
     const { events } = await report(t, server, recording);
     const [one, two] = ofType(events, "mcp_tool_call");
     assert.deepEqual([output(one), output(two)], ["one", "two"]);

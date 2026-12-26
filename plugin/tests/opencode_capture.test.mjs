@@ -128,6 +128,9 @@ describe("with tool inputs off", () => {
     assert.deepEqual(call.content.tools, [{ type: "tool_use", id: "toolu_01E1vATVZ1qFQwU8iTnxs3pi", name: "read" }]);
     const [tool] = ofType(events, "tool_call");
     assert.deepEqual([tool.tool_input, tool.content.tools], [null, [{ type: "tool_use", name: "read" }]]);
+    const mcp = (await report(t, server, marked("2.6.7/mcp-code-mode"), { saved })).events;
+    assert.deepEqual(found(mcp), ["answer", "output", "prompt", "system"]);
+    assert.equal(ofType(mcp, "mcp_tool_call")[0].content.tool_input, null);
     const failed = (await report(t, server, marked("2.6.7/mcp-refused"), { saved })).events;
     assert.equal(ofType(failed, "mcp_tool_call")[0].error.message, "<redacted>");
   });
@@ -196,6 +199,57 @@ describe("capture turned off in the middle of a run", () => {
     await replay.run();
     assert.equal(found(sent()).includes("system"), false);
     assert.equal(ofType(sent(), "post_call").at(-1).tokens_total, 107);
+  });
+
+  it("nothing a hook showed of a call, or asked a sub-agent, while it was off, though it is on again at the end", async (t) => {
+    const calls = await reporting(t, server, marked("2.6.7/mcp-code-mode"));
+    await calls.replay.until(({ name, data }) => name === "tool.execute.before" && data.event.tool === "read");
+    calls.save({ capture_prompts: false });
+    for (let i = 0; i < 2; i += 1) await calls.replay.until("hook tool.execute.before");
+    await calls.settled();
+    calls.save();
+    await calls.replay.run();
+    const sent = ofType(calls.sent(), "mcp_tool_call");
+    assert.deepEqual(sent.map((call) => [call.content.tool_input, found(call)]), Array(2).fill([null, ["output"]]));
+    t.mock.restoreAll();
+
+    // Asked again before the end of its first run was told: the prompt waits.
+    const recording = marked("2.6.7/subagent-twice");
+    const [child] = recording.records.filter((r) => r.name === "session.created").map((r) => r.data.data).filter((data) => data.parentID);
+    const isOf = (name) => (r) => r.name === name && (r.data.event ?? r.data.data).sessionID === child.sessionID;
+    const [done] = recording.records.splice(recording.records.findIndex(isOf("session.execution.succeeded")), 1);
+    const asked = recording.records.findLast(isOf("session.prompt"));
+    recording.records.splice(recording.records.indexOf(asked) + 1, 0, done);
+    const again = await reporting(t, server, recording);
+    await again.replay.until((r) => recording.records.indexOf(r) === recording.records.indexOf(asked) - 1);
+    again.save({ capture_prompts: false });
+    await again.replay.step();
+    await again.settled();
+    again.save();
+    await again.replay.run();
+    const starts = ofType(again.sent(), "session_start").filter((e) => e.parent_session_id);
+    assert.deepEqual(starts.map((e) => found(e.incoming_message ?? null)), [["prompt"], []]);
+  });
+
+  it("nothing stays in the process of a sub-agent's prompt and answer, or of calls inside an `execute`", async (t) => {
+    const isHook = (what, tool) => (r) => r.name === `tool.execute.${what}` && r.data.event.tool === tool;
+    for (const [name, moment, held] of [
+      ["2.0.32/subagent", "event session.text.ended", ["answer", "input", "prompt", "system"]],
+      ["2.6.7/mcp-code-mode", isHook("before", "demo_srv_echo"), ["input", "prompt", "system"]],
+      // Over, and waiting for the answer to their questions.
+      ["2.6.7/mcp-asked-rejected", isHook("after", "demo_srv_echo"), ["error", "input", "prompt", "system"]],
+    ]) {
+      const played = await reporting(t, server, marked(name));
+      await played.replay.until(moment);
+      await played.settled();
+      const runs = () => [...sharedBy(played.box).sessions.values()].map(({ run }) => run);
+      assert.deepEqual(found(runs()), held, name);
+      played.save({ capture_prompts: false });
+      await sharedBy(played.box).settings.current();
+      assert.deepEqual(found(runs()), [], name);
+      await played.replay.run();
+      t.mock.restoreAll();
+    }
   });
 
   for (const [what, change] of [

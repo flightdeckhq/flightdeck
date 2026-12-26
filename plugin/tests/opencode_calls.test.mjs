@@ -258,6 +258,13 @@ describe("the tokens OpenCode does not announce", () => {
     assert.equal(handOver(run, { capture: true, at: 1000 + ASIDE_LIMIT_MS + 1 }), null);
   });
 
+  it("keep a session for the next instance also when its run began before the plugin saw it", () => {
+    const run = begun();
+    assert.equal(handOver(run, { capture: true, at: 1000 }), null);
+    takeHook(run, "context", { model: { id: "m", providerID: "p" }, system: null, at: 1000 });
+    assert.equal(handOver(run, { capture: true, at: 1000 }).id, session);
+  });
+
   it("hold what a step or a compaction used that the plugin did not see begin", () => {
     const run = begun();
     assert.deepEqual(seen(run, "session.step.ended", { assistantMessageID: "msg_x", ...usage(20) }), []);

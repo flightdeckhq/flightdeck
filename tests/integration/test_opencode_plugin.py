@@ -120,6 +120,90 @@ def test_a_sub_agent_is_a_child_with_tokens_of_its_own() -> None:
         assert detail["session"]["tokens_used"] == _tokens(events, sid)
 
 
+def _payloads(detail: dict[str, Any], event_type: str) -> list[dict[str, Any]]:
+    """What is stored of a session's events of one type, oldest first."""
+    found = [e for e in session_events(detail) if e["event_type"] == event_type]
+    return [e["payload"] for e in sorted(found, key=lambda e: e["occurred_at"])]
+
+
+def test_a_sub_agent_called_twice_is_opened_twice_and_counts_both_runs() -> None:
+    events = _run("2.6.7-subagent-twice")
+    sessions = _post(events)
+    parent, child = sessions
+    assert sessions[parent]["session"]["tokens_used"] == 6 * 107
+    assert sessions[child]["session"]["tokens_used"] == 2 * 107
+    started = _payloads(sessions[child], "session_start")
+    ended = _payloads(sessions[child], "session_end")
+    assert [p["incoming_message"]["body"].splitlines()[-1] for p in started] == [
+        "The first task",
+        "Say it again",
+    ]
+    assert [p["outgoing_message"]["body"] for p in ended] == ["first", "second"]
+    assert {p["end_reason"] for p in ended} == {"subagent_finished"}
+
+
+def test_a_nested_sub_agent_is_under_the_one_that_started_it() -> None:
+    root, outer, inner = (sessions := _post(_run("2.6.7-subagent-nested")))
+    parents = [sessions[s]["session"].get("parent_session_id") for s in sessions]
+    assert parents == [None, root, outer]
+    assert sessions[outer]["session"]["tokens_used"] == 3 * 107
+    # Woken by the inner one's result: nobody asked it anything.
+    _, woken = _payloads(sessions[outer], "session_start")
+    assert "incoming_message" not in woken
+    (asked,) = _payloads(sessions[inner], "session_start")
+    assert asked["incoming_message"]["body"].endswith("The inner task")
+
+
+def test_a_stopped_sub_agent_reads_interrupted() -> None:
+    _, child = (sessions := _post(_run("2.6.7-subagent-stopped")))
+    (ended,) = _payloads(sessions[child], "session_end")
+    assert ended["end_reason"] == "interrupted"
+    assert "outgoing_message" not in ended
+
+
+@pytest.mark.parametrize("version", ["2.0.32", "2.3.2", "2.6.7"])
+def test_calls_inside_code_mode_name_their_server(version: str) -> None:
+    ((_, detail),) = _post(_run(f"{version}-mcp-code-mode")).items()
+    calls = [e for e in session_events(detail) if e["event_type"] == "mcp_tool_call"]
+    assert len(calls) == 2
+    asked = []
+    for call in calls:
+        assert call["tool_name"] == "echo"
+        assert call["payload"]["server_name"] == "demo.srv"
+        assert call["payload"]["transport"] == "stdio"
+        content = _content(call["id"])
+        assert content is not None
+        (part,) = content["tool_output"]["content"]
+        assert part["text"] == content["tool_input"]["text"]
+        asked.append(part["text"])
+    assert sorted(asked) == ["one", "two"]
+    (server,) = detail["session"]["context"]["mcp_servers"]
+    assert server["name"] == "demo.srv"
+
+
+def test_a_question_and_a_summary_are_signals() -> None:
+    ((_, asked),) = _post(_run("2.6.7-mcp-asked-rejected")).items()
+    signals = _payloads(asked, "session_signal")
+    assert sorted(s["signal"] for s in signals) == [
+        "permission_denied",
+        "permission_denied",
+        "permission_requested",
+        "permission_requested",
+    ]
+    for signal in signals:
+        assert signal["signal_data"]["mcp_server"] == "demo.srv"
+    ((_, compacted),) = _post(_run("2.6.7-compaction-and-delete")).items()
+    over = next(
+        e
+        for e in session_events(compacted)
+        if e["payload"].get("signal") == "context_compacted"
+    )
+    assert over["payload"]["signal_data"] == {"trigger": "manual"}
+    content = _content(over["id"])
+    assert content is not None
+    assert content["response"] == {"compact_summary": "## Objective\n- Say ok"}
+
+
 def test_a_call_keeps_its_fields_and_its_content() -> None:
     events = _run("2.6.7-reasoning")
     ((_, detail),) = _post(events).items()

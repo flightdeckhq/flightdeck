@@ -4886,13 +4886,12 @@ event.
 With prompts captured, the start carries the prompt that caused it as
 `incoming_message`, as the sub-agent received it (OpenCode puts a line of its
 own before the first one), and that prompt has no `pre_call`. The end carries
-as `outgoing_message` the text of the last answer, which is what OpenCode
+as `outgoing_message` the texts of the last answer, which is what OpenCode
 gives the parent. A run woken by a result has no `incoming_message`; one that
 failed, was interrupted or ended without a text has no `outgoing_message`. A
-prompt given while the sub-agent works is a `pre_call`. OpenCode 2.0 keeps
-the parent waiting in the tool call that started the sub-agent; later
-versions go on, and tell the parent the result as a new message. The events
-are the same.
+prompt given while the sub-agent works is a `pre_call`. OpenCode 2.0.32 keeps
+the parent waiting in the tool call that started the sub-agent; 2.6.7 lets it
+go on and tells it the result as a new message. The events are the same.
 
 **Turn.** Every event that may carry one has as `turn_id` the id of the
 message that started the run: a prompt, or a request to compact. A

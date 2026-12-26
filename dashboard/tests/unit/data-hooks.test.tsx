@@ -320,6 +320,77 @@ describe("useSession in two drawers on one run", () => {
     expect(attachmentsCache.get(id)).toEqual(attached);
     expect(api.fetchSession).toHaveBeenCalledTimes(calls);
   });
+
+  // The page-size buttons drop the shared read, which may be the only
+  // newer one a drawer has, and the change shows in both drawers.
+  it.each(["first", "second"] as const)(
+    "keeps the newest read on screen when the page size changes in the %s drawer",
+    async (changed) => {
+      const id = `s-two-size-${changed}`;
+      const inState = (state: string) => ({ ...detail(id), session: { session_id: id, state } });
+      invalidateSessionCache(id);
+      const open = () =>
+        renderHook(({ limit }) => useSession(id, limit, 0, true), { initialProps: { limit: 100 } });
+      const state = (drawer: ReturnType<typeof open>) => drawer.result.current.data?.session.state;
+
+      api.fetchSession.mockImplementation(async () => inState("active"));
+      const first = open();
+      await waitFor(() => expect(state(first)).toBe("active"));
+      api.fetchSession.mockImplementation(async () => inState("closed"));
+      const second = open();
+      await waitFor(() => expect(state(second)).toBe("closed"));
+
+      const answers: Array<(v: unknown) => void> = [];
+      api.fetchSession.mockImplementation(() => new Promise((r) => answers.push(r)));
+      const [changing, other] = changed === "first" ? [first, second] : [second, first];
+      invalidateSessionCache(id);
+      changing.rerender({ limit: 50 });
+      other.rerender({ limit: 100 });
+      expect(api.fetchSession).toHaveBeenCalledWith(id, 50);
+      expect(changing.result.current.loading).toBe(true);
+      for (const drawer of [first, second]) {
+        expect(state(drawer)).toBe("closed");
+        expect(drawer.result.current.outdated).toBe(false);
+      }
+
+      // The answer to the new page size is the newest read, for both.
+      await act(async () => answers[0]!({ ...inState("closed"), attachments: ["2026-04-07T10:00:00Z"] }));
+      other.rerender({ limit: 100 });
+      for (const drawer of [first, second]) {
+        expect(drawer.result.current.data?.attachments).toHaveLength(1);
+        expect(drawer.result.current.loading).toBe(false);
+      }
+    },
+  );
+
+  it("keeps the read that started later when both answer the same opening", async () => {
+    const id = "s-two-size-slow";
+    const inState = (state: string) => ({ ...detail(id), session: { session_id: id, state } });
+    invalidateSessionCache(id);
+    const open = () =>
+      renderHook(({ limit }) => useSession(id, limit, 0, true), { initialProps: { limit: 100 } });
+    api.fetchSession.mockImplementation(async () => inState("active"));
+    const first = open();
+    await waitFor(() => expect(first.result.current.loading).toBe(false));
+
+    // The second drawer's opening read is slow. The run ends meanwhile,
+    // and the first's page size changes and reads it closed.
+    let answer: (v: unknown) => void = () => {};
+    api.fetchSession.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const second = open();
+    api.fetchSession.mockImplementation(async () => inState("closed"));
+    invalidateSessionCache(id);
+    first.rerender({ limit: 50 });
+    await waitFor(() => expect(first.result.current.data?.session.state).toBe("closed"));
+
+    await act(async () => answer(inState("active")));
+    first.rerender({ limit: 50 });
+    second.rerender({ limit: 100 });
+    for (const drawer of [first, second]) {
+      expect(drawer.result.current.data?.session.state).toBe("closed");
+      expect(drawer.result.current.outdated).toBe(false);
+    }
+  });
 });
 
 describe("useSession and the events cache", () => {

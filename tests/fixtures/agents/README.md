@@ -31,8 +31,71 @@ Every scenario of a coding agent, in either tree, has a `manifest.json`:
 **Only a `recorded` scenario lets a guide or the changelog call a
 behaviour supported.**
 
+Only Cursor's scenarios can be `written from source`, and only under
+`cursor-docs-<date>/` (`HAND_WRITTEN` in `tests/otlp/fixture_checks.py`). The rule
+below asks nothing of such a scenario, so a recording of another agent must not
+pass as one.
+
 `tests/otlp/fixture_checks.py` checks every file and manifest of both
 trees. `tests/integration/test_otlp_fixtures.py` runs it.
+
+## What the texts may say
+
+One rule for every coding agent, here, in `tests/fixtures/otlp/` and in
+`plugin/tests/fixtures/`. `tests/otlp/content_rule.py` is the rule in code.
+
+| Stays | |
+|---|---|
+| Structure | names, ids, times, paths, numbers, flags. One word counts as a name, except where a real model speaks |
+| Ours | what a scenario types (its manifest's `commands` say it), what our files, tools and hooks answer, what the stub model says |
+| Asked for | of a real model, what the prompt asks for word for word: `bravo line`, `cat three.txt`. In the arguments of its tools one word stays too |
+| Fixed words of the agent | the few that a mapping, a plugin or a test tells something by |
+
+Never in a recording: the agent's own system prompt, what its tools and their
+parameters are for, a real model's prose, and any other text nobody listed. A
+placeholder says what was there and its length in characters, without the white
+space around it: `[system prompt: 1806 characters]`. The kinds are `system
+prompt`, `tool description`, `prompt`, `model text`, `tool output`, `error`,
+`image data` and the agent's name with `text` (`[OpenCode text: 13
+characters]`). Cursor's list has others, below.
+
+`tests/otlp/recorded_words.py` has the lists of Claude Code's telemetry, Codex,
+Gemini CLI and OpenCode, with the reason for each fixed word. The others are
+elsewhere:
+
+| Of | List |
+|---|---|
+| Copilot | `tests/agents/copilot_contract.py` |
+| The Claude Code transcripts | `plugin/tests/tools/hook-recorder/contract.mjs` |
+| Cursor | the Go package `internal/connect/cursorpayload` |
+
+When a test needs another text, add it there and record the scenario again: a
+text that was left out does not come back.
+
+**A recording of Cursor cannot be committed yet.** Its scenarios are written by
+hand, so the rule asks nothing of them, and the Go package's own test holds them
+to [Cursor's list](#what-a-committed-cursor-payload-holds). One that is
+`recorded` is refused by `tests/integration/test_recorded_content.py`, because
+`recorded_words.py` has no entry for Cursor. The first recording needs one, and
+the entry has to make the rule know five kinds of placeholder that Cursor's
+recorder writes and `content_rule.py` does not know: `path`, `id`, `name`,
+`server address` and `not listed`. That comes before the recording is committed.
+
+The recorders reduce before they write. **A recording made with an older
+recorder is reduced by**
+
+```
+python tests/otlp/reduce_recording.py <folder>
+```
+
+which takes a scenario or a whole version of Claude Code's telemetry, Codex,
+Gemini CLI or OpenCode, and changes nothing the second time. Run it on a copy
+outside the repository and commit the result only: a commit stays in the
+history. `tests/integration/test_recorded_content.py` fails on a committed
+recording that holds more. It names the file and the field, never the text.
+A scenario that is `written from source` is its author's own words, and the rule
+asks nothing of it. That holds under `cursor-docs-<date>/` only: anywhere else
+the manifest is refused and the texts are held to the rule all the same.
 
 ## OpenCode
 
@@ -103,12 +166,13 @@ OpenCode 1 loads the plugin twice: `server()`, and `setup()` with a context
 that has no events and no sessions.
 
 `[opaque]` stands for a provider's own blob, such as encrypted reasoning.
-`[dropped by the recorder]` stands for OpenCode's own words to the model (its
-system prompts, and what it says of a sub-agent at work) and for the history
-in the hook of a model call; of the tools in that hook only the names are
-kept. The recordings `mcp-asked`, `mcp-asked-rejected`, `mcp-cut-short`,
-`subagent` of 2.0.32, `subagent-nested`, `subagent-twice` and
-`subagent-stopped` are made so; the others were made before and hold them.
+The texts follow the [rule](#what-the-texts-may-say). In the hook of a model
+call each system prompt has its length, `[dropped by the recorder]` stands for
+the history, and of the tools only the names are kept. The recordings
+`mcp-asked`, `mcp-asked-rejected`, `mcp-cut-short`, `subagent` of 2.0.32,
+`subagent-nested`, `subagent-twice` and `subagent-stopped` have
+`[dropped by the recorder]` for the system prompts too: they were made before
+a placeholder said the length.
 
 Not recorded: a login with a plan, OpenCode Desktop, `session.generate`, a
 session that is forked.
@@ -190,7 +254,8 @@ What a reader of the log has to know, each shown by the scenario named:
 
 ### What a committed Copilot log holds
 
-Structure and usage, not the text of a session. `tests/agents/copilot_contract.py`
+The rule above, and of the fields only those a reader takes: structure and
+usage, not the text of a session. `tests/agents/copilot_contract.py`
 is the list, and the recorder writes nothing else.
 `tests/integration/test_copilot_recordings.py` fails when a committed log or
 hook payload holds a record type or a field that is not on it, or a text that

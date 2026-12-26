@@ -618,7 +618,7 @@
            {
             "key": "routing.reasoning",
             "value": {
-             "stringValue": "Routing bypassed by forced model directive. Using: gemini-no-such-model"
+             "stringValue": "[Gemini CLI text: 71 characters]"
             }
            },
            {

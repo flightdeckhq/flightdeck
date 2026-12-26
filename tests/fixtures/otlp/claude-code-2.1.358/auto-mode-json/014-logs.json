@@ -143,7 +143,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"mkdir made-by-child && echo \\\"exit=$?\\\"\",\"description\":\"Create made-by-child directory\"}"
+          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"[model text: 37 characters]\",\"description\":\"[model text: 30 characters]\"}"
          }
         },
         {
@@ -463,13 +463,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"mkdir made-by-child && echo \\\"exit=$?\\\"\",\"description\":\"Create made-by-child directory\"}"
+          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"[model text: 37 characters]\",\"description\":\"[model text: 30 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"mkdir made-by-child && echo \\\"exit=$?\\\"\",\"description\":\"Create made-by-child directory\"}"
+          "stringValue": "{\"command\":\"[model text: 37 characters]\",\"description\":\"[model text: 30 characters]\"}"
          }
         },
         {

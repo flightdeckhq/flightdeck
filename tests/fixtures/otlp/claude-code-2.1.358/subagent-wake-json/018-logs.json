@@ -137,13 +137,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 12\",\"description\":\"Sleep 12 seconds in foreground\"}"
+          "stringValue": "{\"bash_command\":\"sleep\",\"full_command\":\"sleep 12\",\"description\":\"[model text: 30 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"sleep 12\",\"description\":\"Sleep 12 seconds in foreground\"}"
+          "stringValue": "{\"command\":\"sleep 12\",\"description\":\"[model text: 30 characters]\"}"
          }
         },
         {
@@ -427,7 +427,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "Done."
+          "stringValue": "[model text: 5 characters]"
          }
         },
         {

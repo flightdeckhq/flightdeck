@@ -1283,7 +1283,7 @@
         {
          "key": "error",
          "value": {
-          "stringValue": "Shell command failed"
+          "stringValue": "[error: 20 characters]"
          }
         },
         {
@@ -1298,7 +1298,7 @@
        "droppedEventsCount": 0,
        "status": {
         "code": 2,
-        "message": "Shell command failed"
+        "message": "[error: 20 characters]"
        },
        "links": [],
        "droppedLinksCount": 0,

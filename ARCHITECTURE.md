@@ -690,7 +690,7 @@ flightdeck/
 │   │                           # session_signals.json: every session signal, who sends it, and which carry tool input
 │   │                           # (workers, plugin, ingestion, sensor);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
-│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the rule for the texts of a recording, the comparison of two recordings, the replayer
 │   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder, a pseudo-terminal, the drivers for OpenCode and GitHub Copilot CLI
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
@@ -18811,10 +18811,47 @@ those files:
 - `plugin/tests/fixtures/claude-code-<version>/` holds the hook payloads and
   transcripts of Claude Code that the plugin's tests replay.
 
-The Claude Code recordings under `plugin/` hold structure and usage, not the
-text of a session, because a transcript carries Claude Code's own
-instructions, the model's prose, the output of tools, and at times an account
-id. `plugin/tests/tools/hook-recorder/contract.mjs` lists the fields the plugin
+One rule says what the texts of a coding agent's recording may be, in all
+three. A recording keeps structure: names, ids, times, paths, numbers and
+flags. It keeps a text when it is ours: what a scenario types, what our files,
+tools and hooks answer, and what the stub model says. Of a real model it keeps
+only what the prompt asks for word for word. Of the agent's own words it keeps
+the few that a mapping, a plugin or a test tells something by, each listed with
+its reason. It never holds the agent's system prompt, what its tools and their
+parameters are for, or a real model's prose. In the place of such a text stands
+what it was and how long: `[system prompt: 1806 characters]`. The lists say
+what stays, so a text a new version adds is left out until somebody lists it.
+
+`tests/otlp/content_rule.py` is the rule in code, and
+`tests/otlp/recorded_words.py` has the lists of Claude Code's telemetry, Codex,
+Gemini CLI, OpenCode and the frameworks. Copilot's is
+`tests/agents/copilot_contract.py`, and Cursor's is the Go package
+`internal/connect/cursorpayload`. A recorder of the first two trees reduces what a
+coding agent sent, by its agent's list, before it writes, and all of them but
+Cursor's write nothing that breaks the rule. `tests/otlp/reduce_recording.py <folder>`
+does the same to a recording that is there, for the coding agents of
+`recorded_words.py`. `tests/integration/test_recorded_content.py` holds every
+committed recording of all three trees to the rule, and shows for each kind of
+text that it is found when it comes back.
+
+Cursor's scenarios are written by hand. The rule asks nothing of those, and the
+test of the Go package holds them to its list. A scenario of Cursor that is
+`recorded` is refused by the test of the rule: `recorded_words.py` has no entry
+for Cursor, and Cursor's recorder names some placeholders by kinds that
+`content_rule.py` does not know (`path`, `id`, `name`, `server address`,
+`not listed`). An entry that makes the rule know them comes before the first
+recording.
+
+The frameworks are no coding agents:
+what runs is a program of ours, on a real model. Their recordings are not
+reduced, and the same test holds them to the list of what they have, which
+includes the models' one-sentence answers and, for Google ADK, its own
+instructions. `claude-code-2.1.316` under `tests/fixtures/otlp/` is older than
+the rule and is the one recording of an agent that does not follow it.
+
+A transcript needs more, because it carries far more fields than a reader
+takes, and at times an account id. For the Claude Code recordings under
+`plugin/`, `plugin/tests/tools/hook-recorder/contract.mjs` lists the fields the plugin
 reads and the few a test asserts on beside them; the recorder drops every
 other. Where a text was, a placeholder says what it was and how long
 (`[model text: 33 characters]`). Only three kinds of text stay: the prompts
@@ -18835,14 +18872,18 @@ whether content was on, and `source`: `recorded` (this repository's
 recorder ran the real program), `edited recording` (with the scenarios
 it was `edited_from` and what the `edits` are), `third-party capture`
 (with the project and its licence) or `written from source` (with what it
-was written from, and no system and no command, since nothing ran). A guide or a changelog calls a behaviour supported only when a
-scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
+was written from, and no system and no command, since nothing ran). Only
+Cursor's scenarios under `cursor-docs-<date>/` can be `written from source`: the
+rule for texts asks nothing of such a scenario, so a recording of another agent
+must not pass as one. A guide or a changelog calls a behaviour supported only
+when a scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 
 `tests/otlp/fixture_checks.py` walks those two trees, in the recorder before
 it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
 the committed files. It refuses an unlisted file, an incomplete
-manifest, a home path, an email address, a provider's request id, a Google
+manifest, one that is `written from source` where it cannot be, a home path,
+an email address, a provider's request id, a Google
 Cloud project's number, a command line the manifest does not state and
 anything shaped like a credential. The recorder also refuses the host
 name and the user name of its own machine, and the value of any
@@ -18882,9 +18923,10 @@ terminal, with the folder it works in trusted by its own
 others, because Gemini CLI puts the user, the installation and its whole
 command line into every request. The user, the installation and Google's
 ids of its answers become placeholders, a base64 run (a thought's
-signature, which only Google can read) is replaced, and its own system
-prompt and list of tools, which it sends with every call whether prompts are
-logged or not, are cut to their beginning. The command line is kept, because
+signature, which only Google can read) is replaced. It sends its own system
+prompt and list of tools with every call whether prompts are logged or not;
+placeholders stand for both, as for the context it puts before a prompt. The
+command line is kept, because
 a prompt given with `-p` is in it even when prompts are not logged; the
 fixture checks accept there only the words of a command the manifest states.
 
@@ -18895,11 +18937,11 @@ OpenCode and writes one line per event, hook and answer it is given, with
 the number of the plugin instance; for some scenarios it also refuses a
 tool, stops a run or switches the model. Most scenarios run against the
 stub model below and need no key. A run of base64 in a record (a provider's
-encrypted reasoning) is replaced, because it can hold an account's id. Of a
-model call that is about to be made only the model, the options and the
-names of the tools are kept: OpenCode's system prompts, what it says of its
-tools and the history are marked as dropped. Recordings made before that rule
-hold them.
+encrypted reasoning) is replaced, because it can hold an account's id. What the
+plugin writes is only ever in the sandbox; the recorder reduces it before it
+writes a scenario. Of a model call that is about to be made it keeps the model,
+the options, the length of each system prompt, the names of the tools, and that
+there was a history.
 `plugin/tests/opencode_replay.mjs` plays a recording to a plugin in place
 of OpenCode: in the recorded order, on the recorded instances, reloads
 included, with OpenCode's recorded answers to what the plugin asks. It can
@@ -18920,10 +18962,10 @@ GitHub account. Each record is checked against the fields that the schema
 shipped inside the recorded Copilot requires. Replaced beside what every
 recorder replaces: a provider's opaque reasoning and signatures, by key and
 whatever their length, and its ids of requests and answers. In an export and
-what the hooks of that run read, `[dropped by the recorder]` stands for
-Copilot's system prompt and its descriptions of tools and sub-agents, and
-for a real model's own words (reasoning, tool arguments), except the one
-answer a prompt asks for. Three short texts that Copilot puts around a
+what the hooks of that run read, the placeholder for Copilot's system prompt,
+its descriptions of tools and sub-agents and a real model's own words
+(reasoning, tool arguments) is `[dropped by the recorder]`, without a length.
+Three short texts that Copilot puts around a
 prompt or a tool result, and that a model reads too, are kept, because a
 reader of the export has to recognise them: the `<current_datetime>` line
 before each prompt, `<shellId: 0 completed with exit code 0>` in a shell
@@ -18932,7 +18974,7 @@ reads agent definitions (`.claude/agents`) in every folder above the one it
 works in, so this recorder keeps its sandboxes outside the home folder and
 refuses a place that has such a folder above it.
 
-A log is a transcript, so only a reduced one is written:
+A log is a transcript, so here too the fields are listed:
 `tests/agents/copilot_contract.py` lists the record types and fields that
 stay (structure, ids, times, models, usage) and the texts (the scripted
 prompts, the stub model's words, the planted strings and our own refusals).

@@ -60,6 +60,16 @@ from agents.stub_model import (  # noqa: E402
     message,
 )
 from fixture_checks import FIXTURES  # noqa: E402
+from recorded_words import (  # noqa: E402
+    CODEX,
+    OLD_HOOK,
+    REFUSED,
+    STREAM_ERROR,
+    STUB,
+    STUB_ERROR,
+    THREE_LINES,
+    reducer_of,
+)
 from recorder import (  # noqa: E402
     ATTRIBUTES_HEADER,
     REPO,
@@ -118,7 +128,7 @@ DENY_SECOND_ECHO = {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": "Flightdeck: refused for the recording",
+            "permissionDecisionReason": REFUSED,
         }
     },
 }
@@ -342,14 +352,14 @@ SCENARIOS = [
         "stream-failed-json",
         "a stream that reports response.failed, on every attempt",
         (Run((OK,), fails=True),),
-        stub=(failed("stub failed text"),),
+        stub=(failed(STREAM_ERROR),),
         expect=_stream_failed,
     ),
     Scenario(
         "http-500-json",
         "a provider that answers HTTP 500, on every attempt",
         (Run((OK,), fails=True),),
-        stub=(http_error(500, "stub error text"),),
+        stub=(http_error(500, STUB_ERROR),),
         expect=_refused("500"),
     ),
     Scenario(
@@ -480,7 +490,7 @@ def record(
     try:
         # The stub first: stopping a server that never started waits for ever.
         with stub or contextlib.nullcontext(), Sandbox({"codex": codex}) as box:
-            (box.work / "three.txt").write_text("first line\nsecond line\nthird line\n")
+            (box.work / "three.txt").write_text(THREE_LINES)
             hooks = box.root / "hooks"
             hooks.mkdir()
             (hooks / ANSWERS).write_text(json.dumps(scenario.answers))
@@ -536,7 +546,7 @@ def record(
                 if run.hook:
                     outcome["hook"] = {
                         "event": run.hook[0],
-                        "command": run.hook[1].format(old="flightdeck agent-hook"),
+                        "command": run.hook[1].format(old=OLD_HOOK),
                     }
                 runs.append(outcome)
                 commands.append(command)
@@ -558,24 +568,22 @@ def record(
             if stub:
                 extra[stub.base_url.removesuffix("/v1")] = RECORDED_STUB
             scrub = without_provider_ids(scrubber(box.work, extra=extra))
+            manifest: Record = {
+                "scenario": scenario.name,
+                "about": scenario.about,
+                "agent": "codex",
+                "version": version,
+                "system": f"{platform.system()} {platform.machine()}",
+                "source": "recorded",
+                "provider": STUB if stub else "OpenAI",
+                "content": scenario.content,
+                "commands": [[scrub(a) for a in c] for c in commands],
+                "config": [scrub(c) for c in configs],
+                "runs": runs,
+            }
+            reducer = reducer_of(CODEX, manifest)
             write_scenario(
-                requests,
-                out_dir,
-                {
-                    "scenario": scenario.name,
-                    "about": scenario.about,
-                    "agent": "codex",
-                    "version": version,
-                    "system": f"{platform.system()} {platform.machine()}",
-                    "source": "recorded",
-                    "provider": "stub model" if stub else "OpenAI",
-                    "content": scenario.content,
-                    "commands": [[scrub(a) for a in c] for c in commands],
-                    "config": [scrub(c) for c in configs],
-                    "runs": runs,
-                },
-                scrub,
-                hooks=read,
+                requests, out_dir, manifest, scrub, hooks=read, reducer=reducer
             )
             return Counter(str(r.get("event.name")) for r in log_records(requests))
     finally:

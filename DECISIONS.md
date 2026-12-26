@@ -2254,6 +2254,24 @@ place gives no URL by the identity algorithm, so both spellings are sent alike.
 two spellings would then be sent differently, and the host can be the secret.
 Looking for the values after the URL was read: its escapes are rewritten and
 its query is cut off by then, and a value with an escape or a `?` was sent.
+## D-RX1 -- One rule says what the texts of every coding agent's recording may be
+
+**Date:** 2026-12-26
+**Decision:** a committed recording of a coding agent, transcript, log, hook
+payload or telemetry alike, holds structure, usage and our own texts. The
+agent's system prompt, what its tools and their parameters are for and a real
+model's prose are placeholders with a kind and a length. Recorders reduce
+before they write, and one test covers every tree. This replaces D-R1's
+last sentence, which left telemetry and other agents out.
+**Why:** with a rule per agent, the recordings of OpenCode, Codex, Gemini CLI
+and Claude Code's telemetry held what the transcripts and Copilot's had
+dropped. No mapping reads it: reducing 65 scenarios changed only texts in the
+events made of them, and nothing with capture off.
+**Rejected alternative:** a list of what to remove (it misses what the next
+version adds); keeping prompts that are public anyway (a rule with exceptions
+needs a judgement for each recording); recording everything again (it costs
+model calls and changes ids and counts that tests rely on); reducing the
+frameworks too (their prompts, tools and programs are ours).
 
 ## D-M35.1 -- Cursor's test payloads are written by hand from public pages until a person records their own
 

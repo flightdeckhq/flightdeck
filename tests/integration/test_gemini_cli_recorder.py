@@ -203,9 +203,12 @@ def test_a_scenario_is_cleaned_and_written(tmp_path: Path) -> None:
         == '{"thoughtSignature":"[opaque]"}],"responseId":"response_0001"'
     )
     assert details["gen_ai.response.id"] == "response_0002"
-    prompt = details["gen_ai.system_instructions"]
-    assert "You are Gemini CLI" in prompt and prompt.endswith("[cut by the recorder]")
-    assert len(prompt) < 250
+    # The white space around a text is not part of its length.
+    said = f"[system prompt: {len(PROMPT.strip())} characters] "
+    assert json.loads(details["gen_ai.system_instructions"]) == [
+        {"type": "text", "content": said}
+    ]
+    assert "autonomous" not in "".join(p.read_text() for p in out.rglob("*.json"))
     header = manifest["requests"][0]["attributes_header"]
     assert header.startswith("flightdeck.capture_prompts=true,")
     assert [h["event"] for h in manifest["hooks"]] == ["SessionStart", "SessionEnd"]

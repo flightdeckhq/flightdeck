@@ -372,7 +372,7 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "[{\"type\":\"text\",\"content\":\"You are Gemini CLI, an autonomous CLI agent specializing in software engineering tasks. You are currently operating in **Default** mode. Your primary goal is to help users s[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {

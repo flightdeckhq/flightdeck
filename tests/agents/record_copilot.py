@@ -73,7 +73,9 @@ sys.path[:0] = [
 ]
 from agents.copilot_contract import (  # noqa: E402
     ANSWER,
+    EXPORT,
     INNER,
+    LOG,
     MAIN,
     NOTE,
     OUTER,
@@ -100,7 +102,9 @@ from agents.stub_model import (  # noqa: E402
     http_error,
 )
 from agents.terminal import Terminal  # noqa: E402
+from content_rule import DROPPED  # noqa: E402
 from fixture_checks import FIXTURES  # noqa: E402
+from recorded_words import reducer_of  # noqa: E402
 from recorder import (  # noqa: E402
     ATTRIBUTES_HEADER,
     REPO,
@@ -195,7 +199,6 @@ _ANTHROPIC_ID = re.compile(r"\b(req|msg)_01[A-Za-z0-9]{20,}\b")
 # what a tool is for, which for the tool that starts sub-agents describes
 # those too) and a real model's own words. A log has rules of its own, in
 # copilot_contract.py.
-DROPPED = "[dropped by the recorder]"
 _SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"
 _TOOL_DESCRIPTION = "gen_ai.tool.description"
 NO_INSTRUCTIONS = json.dumps(
@@ -1752,6 +1755,7 @@ def record(
                 _cleaned(manifest, clean),
                 clean,
                 hooks=[reduced_hook(h, scripted) for h in read],
+                reducer=reducer_of(EXPORT, manifest),
             )
         else:
             write_log(seen, out_dir, _cleaned(manifest, clean), clean, scripted)
@@ -1787,7 +1791,15 @@ def write_log(
         for h in seen.hooks
     ]
     # Cleaned already, and a second time would number the ids again.
-    write_scenario([], out_dir, manifest, str, hooks=hooks, files=files)
+    write_scenario(
+        [],
+        out_dir,
+        manifest,
+        str,
+        hooks=hooks,
+        files=files,
+        reducer=reducer_of(LOG, manifest),
+    )
 
 
 def _cleaned(node: Any, clean: Callable[[str], str]) -> Any:

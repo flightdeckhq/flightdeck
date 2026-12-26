@@ -404,6 +404,15 @@ def test_the_stub_model_follows_its_script() -> None:
         assert model.model_requests[0] == {"model": "m"}
 
 
+def test_a_reply_of_the_stub_model_can_depend_on_the_request() -> None:
+    reply = stub_model.FromRequest(lambda body: stub_model.message(body["say"]))
+    with stub_model.StubModel(reply, stub_model.message("ok")) as model:
+        for text in ("one", "ok"):
+            answer = _post(f"{model.base_url}/responses", {"say": "one"})[1]
+            done = _events(answer)[-1]["response"]
+            assert done["output"][0]["content"][0]["text"] == text
+
+
 def test_the_stub_model_refuses_a_websocket_with_426() -> None:
     with stub_model.StubModel(stub_model.message("ok")) as model:
         request = urllib.request.Request(

@@ -62,6 +62,8 @@ sys.path[:0] = [
 ]
 from agents.sandbox import Sandbox  # noqa: E402
 from agents.stub_model import (  # noqa: E402
+    Answering,
+    FromRequest,
     Reply,
     StubModel,
     chat_calls,
@@ -121,6 +123,15 @@ SERVE = ("opencode", "serve", "--port", "0")
 
 Record = dict[str, Any]
 
+# What stands for OpenCode's own words to the model: its system prompts, what
+# its tools are for, and what it tells the model of a sub-agent at work. None
+# of it is part of what is tested.
+DROPPED = "[dropped by the recorder]"
+_MODEL_HOOKS = {f"session.{h}" for h in ("context", "compaction", "generate", "title")}
+_AT_WORK = re.compile(
+    r"(The subagent is working in the background \(sessionID: \w+\)\.).*", re.DOTALL
+)
+
 
 def _match(record: Record, kind: str, name: str) -> bool:
     return bool(record["kind"] == kind and record["name"] == name)
@@ -157,6 +168,8 @@ class Scenario:
     model: str = STUB
     # The stub's answers; none means a provider.
     stub: tuple[Reply, ...] = ()
+    # The scripts of its sub-agents, by a text of their first prompt.
+    agents: dict[str, tuple[Reply, ...]] = field(default_factory=dict)
     acts: tuple[Record, ...] = ()
     servers: tuple[str, ...] = ()
     # The context window of the stub's models.
@@ -183,6 +196,31 @@ GATE = threading.Event()
 
 read_notes = chat_calls(("read", {"path": "notes.txt"}))
 second_line = chat_message("beta ", "line two")
+
+
+def _subagent(prompt: str, agent: str = "general") -> Answering:
+    """A sub-agent started with a prompt that names its script in the stub."""
+    return chat_calls(
+        ("subagent", {"agent": agent, "description": "say ok", "prompt": prompt})
+    )
+
+
+def _again(body: Any) -> Answering:
+    """The sub-agent of an earlier answer, called once more."""
+    child = re.search(r"sessionID: (ses_\w+)", json.dumps(body))
+    if not child:
+        return http_error(400, "no sub-agent in the request")
+    return chat_calls(
+        (
+            "subagent",
+            {
+                "agent": "general",
+                "description": "say it again",
+                "prompt": "Say it again",
+                "sessionID": child.group(1),
+            },
+        )
+    )
 
 
 def _code(namespace: str) -> str:
@@ -232,6 +270,46 @@ def _child(seen: Seen) -> str:
         .get("parentID")
     ]
     return "" if parents else "no session with a parent"
+
+
+def _grandchild(seen: Seen) -> str:
+    parent = {
+        r["data"]["data"]["sessionID"]: r["data"]["data"].get("parentID")
+        for r in seen.of("event", "session.created")
+    }
+    return "" if any(parent.get(p) for p in parent.values()) else "no grandchild"
+
+
+def _twice(seen: Seen) -> str:
+    runs = Counter(
+        r["data"]["data"]["sessionID"]
+        for r in seen.of("event", "session.execution.succeeded")
+    )
+    children = {
+        r["data"]["data"]["sessionID"]
+        for r in seen.of("event", "session.created")
+        if r["data"]["data"].get("parentID")
+    }
+    ran = [runs[c] for c in children]
+    return "" if ran == [2] else f"sub-agents that ran {ran} times, not one twice"
+
+
+def _child_stopped(seen: Seen) -> str:
+    children = {
+        r["data"]["data"]["sessionID"]
+        for r in seen.of("event", "session.created")
+        if r["data"]["data"].get("parentID")
+    }
+    stopped = {
+        r["data"]["data"]["sessionID"]
+        for r in seen.of("event", "session.execution.interrupted")
+    }
+    return "" if children & stopped else "no sub-agent was interrupted"
+
+
+def _cut_short(seen: Seen) -> str:
+    after = {r["data"]["event"]["tool"] for r in seen.of("hook", "tool.execute.after")}
+    return "" if after == {"execute"} else f"calls that ended: {sorted(after)}"
 
 
 def _reasoned(seen: Seen) -> str:
@@ -292,6 +370,147 @@ SCENARIOS = [
         shows={"event session.execution.succeeded": 2},
     ),
     # The stub model.
+    Scenario(
+        "subagent",
+        "a session that starts one sub-agent, which answers it, on a version that reports no first token",
+        (V20,),
+        runs=(("go",),),
+        stub=(
+            _subagent("Reply with ok"),
+            chat_message("started"),
+            chat_message("done"),
+        ),
+        agents={"Reply with ok": (chat_message("ok"),)},
+        allow=("subagent",),
+        expect=_child,
+        shows={"event session.execution.succeeded": 2},
+    ),
+    Scenario(
+        "subagent-nested",
+        "a sub-agent that starts a sub-agent of its own, whose result wakes it",
+        (V26,),
+        runs=(("go",),),
+        stub=(
+            _subagent("The outer task"),
+            chat_message("started"),
+            chat_message("done"),
+        ),
+        agents={
+            "The outer task": (
+                _subagent("The inner task"),
+                chat_message("inner started"),
+                chat_message("outer done"),
+            ),
+            "The inner task": (chat_message("inner done"),),
+        },
+        allow=("subagent",),
+        expect=_grandchild,
+        shows={"event session.execution.succeeded": 3},
+    ),
+    Scenario(
+        "subagent-twice",
+        "a sub-agent that is called again once it has answered: one session, two runs",
+        (V26,),
+        runs=(("go",),),
+        stub=(
+            _subagent("The first task"),
+            chat_message("started"),
+            FromRequest(_again),
+            chat_message("started again"),
+            chat_message("done"),
+        ),
+        agents={"The first task": (chat_message("first"), chat_message("second"))},
+        allow=("subagent",),
+        expect=_twice,
+    ),
+    Scenario(
+        "mcp-asked",
+        "a plugin that turns the permission of two MCP calls inside one `execute` into questions, "
+        "which `--auto` answers `once`: a question names the `execute`, not the call",
+        (V26,),
+        runs=(("--auto", "go"),),
+        stub=(
+            chat_calls(("execute", {"code": _code("demo_srv")})),
+            chat_message("done"),
+        ),
+        servers=("demo.srv",),
+        allow=("execute", "*echo"),
+        acts=(
+            {
+                "on": "hook permission.evaluate",
+                "do": "decide",
+                "effect": "ask",
+                "message": REFUSED,
+                "tool": "echo",
+                "always": True,
+            },
+        ),
+        shows={"event permission.replied": 2, "hook tool.execute.after": 3},
+    ),
+    Scenario(
+        "mcp-asked-rejected",
+        "the same without `--auto`: `opencode run` answers `reject`, and the calls end before the answers are seen",
+        (V26,),
+        runs=(("go",),),
+        stub=(
+            chat_calls(("execute", {"code": _code("demo_srv")})),
+            chat_message("done"),
+        ),
+        servers=("demo.srv",),
+        allow=("execute", "*echo"),
+        acts=(
+            {
+                "on": "hook permission.evaluate",
+                "do": "decide",
+                "effect": "ask",
+                "message": REFUSED,
+                "tool": "echo",
+                "always": True,
+            },
+        ),
+        shows={"event permission.replied": 2, "hook tool.execute.after": 3},
+    ),
+    Scenario(
+        "mcp-cut-short",
+        "a plugin that refuses the first of two MCP calls inside one `execute`: the script ends, "
+        "which cuts the second one short, and neither has a `tool.execute.after`",
+        (V26,),
+        runs=(("go",),),
+        stub=(
+            chat_calls(("execute", {"code": _code("demo_srv")})),
+            chat_message("done"),
+        ),
+        servers=("demo.srv",),
+        allow=("execute", "*echo"),
+        acts=(
+            {
+                "on": "hook tool.execute.before",
+                "do": "throw",
+                "tool": "echo",
+                "message": REFUSED,
+            },
+        ),
+        shows={"act throw": 1, "hook tool.execute.before": 3},
+        expect=_cut_short,
+    ),
+    Scenario(
+        "subagent-stopped",
+        "a sub-agent interrupted in the middle of its answer",
+        (V26,),
+        runs=(("go",),),
+        stub=(
+            _subagent("The held task"),
+            chat_message("started"),
+            chat_message("done"),
+        ),
+        agents={"The held task": (chat_message("start ", "end", held=GATE),)},
+        allow=("subagent",),
+        # The first text is the outer session's, which may be over by then.
+        acts=({"on": "event session.text.started", "do": "interrupt", "always": True},),
+        fails=None,
+        expect=_child_stopped,
+        shows={INTERRUPTED: 1},
+    ),
     Scenario(
         "subagent",
         "a session that starts one sub-agent, which answers it",
@@ -784,8 +1003,25 @@ def _clean(node: Any, scrub: Callable[[str], str]) -> Any:
     if isinstance(node, list):
         return [_clean(v, scrub) for v in node]
     if isinstance(node, str):
-        return without_blobs(scrub(node))
+        return _AT_WORK.sub(rf"\1 {DROPPED}", without_blobs(scrub(node)))
     return node
+
+
+def _without_harness(record: Record) -> Record:
+    """The record without OpenCode's own words to the model, nor the history
+    it sends: of a call that is about to be made, the texts of the system
+    prompt are marked and only the names of the tools are left."""
+    data = record["data"]
+    if "event" in data and record["name"] in _MODEL_HOOKS:
+        event = dict(data["event"])
+        if event.get("system"):
+            event["system"] = [{"type": "text", "text": DROPPED}] * len(event["system"])
+        if event.get("tools"):
+            event["tools"] = {name: {} for name in event["tools"]}
+        if event.get("messages"):
+            event["messages"] = [DROPPED]
+        data = {**data, "event": event}
+    return {**record, "data": data}
 
 
 def write(
@@ -797,7 +1033,8 @@ def write(
     """Write a recording, cleaned. Nothing is kept when it fails the fixture
     checks, names this machine or holds a credential of this environment."""
     out_dir.mkdir(parents=True)
-    lines = [json.dumps(_clean(r, scrub), separators=(",", ":")) for r in records]
+    kept = (_clean(_without_harness(r), scrub) for r in records)
+    lines = [json.dumps(r, separators=(",", ":")) for r in kept]
     (out_dir / RECORDS).write_text("\n".join(lines) + "\n")
     manifest = {**_clean(manifest, scrub), "files": [{"file": RECORDS}]}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
@@ -827,7 +1064,11 @@ def record(
     """Record one scenario and return how often each record was written."""
     major = int(version.split(".")[0])
     stub = (
-        StubModel(*scenario.stub, aside=chat_message("A stub title"))
+        StubModel(
+            *scenario.stub,
+            aside=chat_message("A stub title"),
+            agents=scenario.agents,
+        )
         if scenario.stub
         else None
     )

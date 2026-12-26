@@ -177,10 +177,14 @@ def test_a_refused_sandbox_ends_the_recorder(tmp_path: Path) -> None:
 
 
 def _write(
-    tmp_path: Path, data: dict[str, Any], **env: str
+    tmp_path: Path,
+    data: dict[str, Any],
+    kind: str = "event",
+    name: str = "x",
+    **env: str,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     out = tmp_path / "opencode-2.6.7" / "ok"
-    records = [json.loads(_record("event", "x", **data))]
+    records = [json.loads(_record(kind, name, **data))]
     ran = _python(WRITE, json.dumps(records), json.dumps(MANIFEST), str(out), **env)
     return ran, out
 
@@ -199,6 +203,39 @@ def test_paths_and_a_provider_s_blobs_are_replaced(tmp_path: Path) -> None:
     }
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["commands"] == [["opencode", "run", "/home/user/project"]]
+
+
+def test_opencode_s_own_words_to_the_model_are_not_kept(tmp_path: Path) -> None:
+    """Nor the history: what is left says which model gets how many texts and
+    which tools."""
+    event = {
+        "sessionID": "ses_1",
+        "model": {"id": "tiny"},
+        "system": [{"type": "text", "text": "You are"}, {"type": "text", "text": "a"}],
+        "messages": [{"role": "user", "content": "go"}],
+        "tools": {"read": {"description": "Read a file"}},
+    }
+    ran, out = _write(tmp_path, {"event": event}, "hook", "session.context")
+    assert ran.returncode == 0, ran.stderr
+    [record] = map(json.loads, (out / "records.jsonl").read_text().splitlines())
+    dropped = "[dropped by the recorder]"
+    assert record["data"]["event"] == {
+        "sessionID": "ses_1",
+        "model": {"id": "tiny"},
+        "system": [{"type": "text", "text": dropped}] * 2,
+        "messages": [dropped],
+        "tools": {"read": {}},
+    }
+
+
+def test_what_opencode_says_of_a_sub_agent_at_work_is_cut_to_its_id(
+    tmp_path: Path,
+) -> None:
+    said = "The subagent is working in the background (sessionID: ses_1)."
+    ran, out = _write(tmp_path, {"text": f"{said} You will\nreceive a message"})
+    assert ran.returncode == 0, ran.stderr
+    [record] = map(json.loads, (out / "records.jsonl").read_text().splitlines())
+    assert record["data"]["text"] == f"{said} [dropped by the recorder]"
 
 
 @pytest.mark.parametrize(

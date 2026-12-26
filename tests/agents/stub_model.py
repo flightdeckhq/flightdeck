@@ -23,7 +23,8 @@ fixed order, so they use none of the script up.
 ``agents`` gives an agent and its sub-agents, whose requests come in no
 fixed order either, a script each: a text of its first prompt -> its
 replies, over Chat Completions. A request that belongs to none of them
-takes the next reply of the common script.
+takes the next reply of the common script. A ``FromRequest`` makes its reply
+from the request it answers.
 
 A WebSocket upgrade is answered with 426, the status on which a client of
 the Responses API goes on over plain HTTP. Loopback only. Standard library
@@ -93,7 +94,19 @@ _MODEL_ROUTES = (
 )
 
 # Makes the answer to the n-th model request, counted from 1.
-Reply = Callable[[int], Answer]
+Answering = Callable[[int], Answer]
+
+
+@dataclass(frozen=True)
+class FromRequest:
+    """A reply that depends on the request: ``make`` gets the JSON it held,
+    or None. For what an agent tells the model and no script can know, such
+    as the id of a sub-agent."""
+
+    make: Callable[[Any], Answering]
+
+
+Reply = Answering | FromRequest
 
 
 def _stream(events: list[dict[str, Any]]) -> Answer:
@@ -126,7 +139,7 @@ def _finished(n: int, item: dict[str, Any]) -> Answer:
     )
 
 
-def message(text: str) -> Reply:
+def message(text: str) -> Answering:
     """A final answer."""
     return lambda n: _finished(
         n,
@@ -141,7 +154,9 @@ def message(text: str) -> Reply:
     )
 
 
-def function_call(name: str, arguments: dict[str, Any], namespace: str = "") -> Reply:
+def function_call(
+    name: str, arguments: dict[str, Any], namespace: str = ""
+) -> Answering:
     """A request to run a function tool the agent offered. ``namespace``
     is the one the agent listed the tool under, if any."""
 
@@ -161,7 +176,7 @@ def function_call(name: str, arguments: dict[str, Any], namespace: str = "") -> 
     return reply
 
 
-def failed(text: str) -> Reply:
+def failed(text: str) -> Answering:
     """A stream that starts and then reports that the response failed."""
     return lambda n: _stream(
         [
@@ -178,7 +193,7 @@ def failed(text: str) -> Reply:
     )
 
 
-def http_error(status: int, text: str) -> Reply:
+def http_error(status: int, text: str) -> Answering:
     """A request the provider refuses."""
     kind = "server_error" if status >= 500 else "invalid_request_error"
     body = {"error": {"message": text, "type": kind, "code": None}}
@@ -220,7 +235,7 @@ def _chat(
 
 def chat_message(
     *parts: str, held: threading.Event | None = None, more_input: int = 0
-) -> Reply:
+) -> Answering:
     """A final answer over Chat Completions, streamed in ``parts``. With
     ``held`` everything after the first part waits for that event, for a
     recording of what happens in the middle of an answer. ``more_input``
@@ -247,7 +262,7 @@ def chat_message(
 
 def chat_calls(
     *calls: tuple[str, dict[str, Any]], held: threading.Event | None = None
-) -> Reply:
+) -> Answering:
     """A request over Chat Completions to run function tools, each a name
     and its arguments, side by side. With ``held`` all of it waits for that
     event, for a tool that is not there at once."""
@@ -301,12 +316,12 @@ def _unstreamed(answer: Answer) -> Answer:
     return Answer(200, "application/json", answer.body.removeprefix(b"data: ").strip())
 
 
-def gemini_message(text: str) -> Reply:
+def gemini_message(text: str) -> Answering:
     """A final answer over Gemini's API."""
     return lambda n: _gemini(n, [{"text": text}])
 
 
-def gemini_calls(*calls: tuple[str, dict[str, Any]]) -> Reply:
+def gemini_calls(*calls: tuple[str, dict[str, Any]]) -> Answering:
     """A request over Gemini's API to run function tools, each a name and
     its arguments, side by side."""
     return lambda n: _gemini(
@@ -314,7 +329,7 @@ def gemini_calls(*calls: tuple[str, dict[str, Any]]) -> Reply:
     )
 
 
-def gemini_error(code: int, status: str, text: str) -> Reply:
+def gemini_error(code: int, status: str, text: str) -> Answering:
     """A request Gemini's API refuses, with its name for the status."""
     body = {"error": {"code": code, "message": text, "status": status}}
     return lambda n: Answer(code, "application/json", json.dumps(body).encode())
@@ -340,7 +355,7 @@ class StubModel(http.server.ThreadingHTTPServer):
     def __init__(
         self,
         *replies: Reply,
-        aside: Reply | None = None,
+        aside: Answering | None = None,
         agents: Mapping[str, Sequence[Reply]] | None = None,
     ) -> None:
         if not replies and not agents:
@@ -385,7 +400,8 @@ class StubModel(http.server.ThreadingHTTPServer):
             self._answered[whose] = turn + 1
         if not script:
             return http_error(400, "no script for this request")(n)
-        return script[min(turn, len(script) - 1)](n)
+        reply = script[min(turn, len(script) - 1)]
+        return (reply.make(body) if isinstance(reply, FromRequest) else reply)(n)
 
     def __enter__(self) -> StubModel:
         threading.Thread(target=self.serve_forever, daemon=True).start()

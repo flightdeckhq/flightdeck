@@ -221,7 +221,9 @@ flightdeck/
 │                               # natsembed (in-process nats-server), router (dashboard, /api, /ingest, runtime-config),
 │                               # connect (`flightdeck connect`: the coding-agent connectors, Claude Code first;
 │                               # connect/fakeclaude, the Go stand-in `claude` its tests drive on Windows;
-│                               # connect/fakeagent, the Go stand-ins for the other agents, on every system),
+│                               # connect/fakeagent, the Go stand-ins for the other agents, on every system;
+│                               # connect/hookplayer, which plays Cursor to the hooks a connector installed;
+│                               # connect/cursorpayload, what a committed Cursor payload may hold, and its recorder),
 │                               # channel (where this binary was installed from: the path that survives an upgrade, or why it has none),
 │                               # jsonfile (edits one JSON settings file of another tool, keeping its comments and order),
 │                               # agentfiles (what connect saved for an agent whose integration has no options of its own),
@@ -18058,6 +18060,36 @@ Codex, `TestAppServer_ARealCodex` holds the same conversation with that
 one, in a Codex home of the test's own; run it inside the agent sandbox
 (`tests/agents/sandbox.py`).
 
+**Cursor is played, never run.** It needs an account, so no test and no
+script starts it, and `internal/connect/hookplayer` takes its place.
+It reads a `hooks.json` by Cursor's rules (matchers, `loop_limit`,
+`failClosed`, and `//` as the start of a comment even between quotes), hands
+the payloads of a fixture to the commands in it, and applies the answers as
+Cursor does:
+
+- Exit status 2 refuses, and so does output that is not a valid answer to a
+  hook that gives a permission. Any other failure, and no output at all, let
+  the action go on unless the entry says `failClosed`.
+- A refused prompt ends its turn. A refused tool does not run: its later
+  hooks are left out, and a `postToolUseFailure` with `permission_denied`
+  takes their place.
+- A `Task` that was refused, or whose turn was, has no sub-agent. When the
+  sub-agent would have run in the background, the turn its parent has once it
+  is done, which no prompt starts, is left out too.
+- `ask` on an MCP call is a refusal without the hook's words, which is what
+  `cursor-agent` makes of it.
+
+A payload reaches a command in each way Cursor's programs are known to use.
+On Linux and macOS: on stdin, through a base64 pipe, and as a here-document
+appended to the command. On Windows: from a file with and without a
+byte-order mark, and as a here-string, in Windows PowerShell and PowerShell 7.
+One more way is Git Bash on Windows, where Cursor hands bash a text written
+for PowerShell: bash exits with 2 before any command runs, so every prompt is
+refused whatever the hook is. Two hooks that Cursor starts together, such as
+`afterAgentResponse` and `stop`, overlap in the player too, and a test can
+turn their order round. `go run ./internal/connect/hookplayer/play` plays a
+fixture to a `hooks.json` that is named; it never looks for one.
+
 CI runs the connect tests on
 Windows in the `connect-windows` job: `internal/connect`,
 `internal/agenthook`, `internal/channel`, `internal/jsonfile` and
@@ -18609,7 +18641,7 @@ whether content was on, and `source`: `recorded` (this repository's
 recorder ran the real program), `edited recording` (with the scenarios
 it was `edited_from` and what the `edits` are), `third-party capture`
 (with the project and its licence) or `written from source` (with what it
-was written from). A guide or a changelog calls a behaviour supported only when a
+was written from, and no system and no command, since nothing ran). A guide or a changelog calls a behaviour supported only when a
 scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 
@@ -18715,6 +18747,34 @@ no reader needs is cut down to its place in the log, opaque reasoning is
 emptied, and a record type nobody listed stops the recording. The whole log
 is only ever in the sandbox, which is deleted. A test holds the committed
 logs and hook payloads to the same list.
+
+Cursor has no recording. `tests/fixtures/agents/cursor-docs-<date>/` is
+written by hand from public pages: the documentation of its hooks as it
+read on that date, and for what that page leaves out (the token counts of a
+turn, the two `stop` hooks of an interrupt) the public page that says it.
+Each manifest says that nothing ran, names its pages with the date each was
+read, and lists what the pages leave open and the fixture had to assume. A
+scenario holds one file, `hooks.jsonl`: a line per hook, with its time and
+payload.
+
+`internal/connect/cursorpayload/recorder` is for a person who has Cursor. It
+makes a folder to open there, whose `.cursor/hooks.json` runs the recorder
+through the very command string a connector would install, prints the prompts
+to send, and answers every hook with "no decision". It touches no settings of
+the user's. The list in `internal/connect/cursorpayload` says what stays of a
+payload: ids, names, numbers, flags and states. Of the paths two stay, the
+folder opened in Cursor and the `notes.txt` a prompt asks for in it, with a
+stand-in for the folder. The prompts it printed stay as well. Every other
+text, any other path included, becomes a placeholder with its kind and length
+before anything is written, and the account's email address a fixed one. A
+person's own MCP servers and their tools are not named, and of what goes into
+a call and comes out only its size stays: whether it was an object or a text,
+with the number of its members or characters. A field nobody listed keeps its
+name, and of its value the kind and the size, so that a recording shows what
+is new without its content. On Windows the recorder starts only when its own
+name ends in `.exe`, since no hook could run it otherwise. A test holds every
+file of a committed Cursor scenario and every member of its lines to the list,
+and the hand-written payloads to the pages they name.
 
 ### The agent sandbox
 

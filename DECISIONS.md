@@ -1917,9 +1917,8 @@ returned a different cost for one event on each database. Ingestion
 refuses a cost that large; should one arrive, the call's tokens are worth
 more than a figure nobody can use.
 **Rejected alternative:** an unscaled Postgres column (a schema change to
-keep digits below a millionth of a cent, and the costs stored so far are
-already rounded); rounding when the API reads (every query that sums
-costs would have to do the same); `math.Round(v * 1e8) / 1e8` (the
-product is not exact, so some halves go the other way than in Postgres);
-refusing the event (Postgres did, and the call was lost after its
-redeliveries).
+keep digits below a millionth of a cent; stored costs are already
+rounded); rounding when the API reads (every query that sums costs would
+have to do the same); `math.Round(v * 1e8) / 1e8` (inexact: some halves
+go the other way than in Postgres); refusing the event (Postgres did, and
+the call was lost after its redeliveries).

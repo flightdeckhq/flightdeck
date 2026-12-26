@@ -979,7 +979,8 @@ const SUCCESS = "success";
 /** A turn's time: `869ms`, `12.4s`, `3m 5s`, `2h 13m`. */
 function turnTime(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return formatLatencyMs(ms);
+  // Compared in the tenths it prints: 59,960 ms is a minute, not `60.0s`.
+  if (Math.round(ms / 100) < 600) return formatLatencyMs(ms);
   const seconds = Math.round(ms / 1000);
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
   return formatDuration(seconds);
@@ -1158,18 +1159,19 @@ const SIGNAL_DATA_LABELS: Record<string, string> = {
   cost_basis: "Cost basis",
 };
 
-// How the numbers that are not plain counts read.
-const SIGNAL_NUMBER_FORMATS: Record<string, (value: number) => string> = {
-  estimated_cache_write_usd: (usd) => `$${usd.toFixed(4)}`,
-  duration_ms: turnTime,
-  duration_api_ms: turnTime,
-  cost_reported: formatCost,
-};
+// How the numbers that are not plain counts read. A Map, because the client
+// names the keys: a plain object also has a member named `constructor`.
+const SIGNAL_NUMBER_FORMATS = new Map<string, (value: number) => string>([
+  ["estimated_cache_write_usd", (usd) => `$${usd.toFixed(4)}`],
+  ["duration_ms", turnTime],
+  ["duration_api_ms", turnTime],
+  ["cost_reported", formatCost],
+]);
 
 function signalValue(key: string, value: string | number | boolean | null): string {
   if (value === null) return "—";
   if (typeof value === "boolean") return value ? "yes" : "no";
-  if (typeof value === "number") return SIGNAL_NUMBER_FORMATS[key]?.(value) ?? value.toLocaleString();
+  if (typeof value === "number") return SIGNAL_NUMBER_FORMATS.get(key)?.(value) ?? value.toLocaleString();
   // A guardrail's kind reads as words, as its feed line does: tool_input -> tool input.
   if (key === "kind") return signalWords(value);
   // Who computed the cost, in the words a call's reported cost has.

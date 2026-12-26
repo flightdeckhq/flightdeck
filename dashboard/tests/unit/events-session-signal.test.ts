@@ -77,6 +77,11 @@ describe("session_signal", () => {
     ]);
   });
 
+  it("prints the number of a key that is also a member of every object", () => {
+    const rows = getSummaryRows(signal("brand_new_signal", { constructor: 5, valueOf: 1200 } as never));
+    expect(rows.slice(1).map(([, value]) => value)).toEqual(["5", (1200).toLocaleString()]);
+  });
+
   it("names notifications and permission signals in the feed line", () => {
     expect(getEventDetail(signal("notification", { notification_type: "idle_prompt" }))).toBe(
       "notification · idle prompt",
@@ -228,6 +233,9 @@ describe("turn_ended, skill_command_requested and directory_added", () => {
     );
     expect(ended({ duration_ms: 185_400 })).toBe("turn ended · 3m 5s");
     expect(ended({ duration_ms: 119_700 })).toBe("turn ended · 2m 0s");
+    // Never sixty seconds: what rounds to them is a minute.
+    expect(ended({ duration_ms: 59_949 })).toBe("turn ended · 59.9s");
+    expect(ended({ duration_ms: 59_950 })).toBe("turn ended · 1m 0s");
     expect(ended({ duration_ms: 7_980_000 })).toBe("turn ended · 2h 13m");
     expect(ended({})).toBe("turn ended");
   });

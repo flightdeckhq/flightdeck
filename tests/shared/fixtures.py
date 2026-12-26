@@ -29,6 +29,7 @@ import time
 import uuid
 import urllib.error
 import urllib.request
+import warnings
 from typing import Any, Callable, Literal
 
 from flightdeck_sensor.core.agent_id import derive_agent_id
@@ -387,9 +388,9 @@ def post_event(payload: dict[str, Any]) -> dict[str, Any]:
     return body  # type: ignore[no-any-return]
 
 
-def post_heartbeat(session_id: str) -> dict[str, Any]:
-    """POST a heartbeat to the ingestion API."""
-    data = json.dumps({"session_id": session_id}).encode()
+def post_heartbeat(session_id: str, **extra: Any) -> dict[str, Any]:
+    """POST a heartbeat to the ingestion API, with extra fields in its body."""
+    data = json.dumps({"session_id": session_id, **extra}).encode()
     req = urllib.request.Request(
         f"{INGESTION_URL}/v1/heartbeat",
         data=data,
@@ -1132,11 +1133,14 @@ def exec_sql(
 # sessions and then the agents those sessions belonged to, unless a
 # session of another flavor still references the agent. A rollup left
 # behind keeps total_sessions above zero with no session behind it,
-# which breaks the fleet's recent-sessions contract on the next run.
+# which breaks the fleet's recent-sessions contract on the next run. A
+# heartbeat's event carries no flavor, so a session's events are found
+# by the session as well as by the flavor they carry.
 FLAVOR_CLEANUP_SQL = (
     "DELETE FROM event_content WHERE session_id IN "
     "(SELECT session_id FROM sessions WHERE flavor = :'flavor')",
-    "DELETE FROM events WHERE flavor = :'flavor'",
+    "DELETE FROM events WHERE flavor = :'flavor' OR session_id IN "
+    "(SELECT session_id FROM sessions WHERE flavor = :'flavor')",
     "DELETE FROM directives WHERE flavor = :'flavor' OR session_id IN "
     "(SELECT session_id FROM sessions WHERE flavor = :'flavor')",
     "DELETE FROM token_policies WHERE scope = 'flavor' AND scope_value = :'flavor'",
@@ -1166,23 +1170,66 @@ SQLITE_FLAVOR_SESSIONS_CLEANUP = (
 )
 
 
+# How long delete_flavor_data keeps trying when the database refuses to
+# delete a session. The worker stores an event milliseconds after the
+# session write that goes with it, so the second pass is nearly always
+# the last; ten seconds is the worker's own deadline for one event, the
+# longest such a write can still be under way.
+FLAVOR_CLEANUP_TIMEOUT_SECS = 10.0
+
+
 def delete_flavor_data(flavor: str) -> None:
     """Best-effort cleanup of all DB rows for a flavor (idempotent).
 
     Tests that create sessions outside the ``make_event`` tracker, or
     whose agents would otherwise outlive the run, call this at the end
     so nothing they wrote accumulates on a shared stack.
+
+    The worker may still be storing the flavor's last event: a
+    ``session_end`` closes the session's row before its event is
+    inserted, so a test that waited for the closed row gets here in
+    between. An event that lands after this deleted the events makes the
+    database refuse the delete of its session, so the deletes run again
+    until no session of the flavor is left. Sessions still there after
+    ``FLAVOR_CLEANUP_TIMEOUT_SECS`` are left behind with a warning.
+
+    An event other than a ``session_end`` that the worker takes up once
+    the rows are gone creates its session anew, and nothing here can see
+    that: a test waits until the events it posted are stored.
     """
+    try:
+        wait_until(
+            lambda: _delete_flavor_rows(flavor) == 0,
+            timeout=FLAVOR_CLEANUP_TIMEOUT_SECS,
+        )
+    except TimeoutError:
+        warnings.warn(
+            f"sessions of flavor {flavor} could not be deleted within "
+            f"{FLAVOR_CLEANUP_TIMEOUT_SECS}s and are left in the database",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
+
+def _delete_flavor_rows(flavor: str) -> int:
+    """One pass of ``delete_flavor_data``: the number of the flavor's
+    sessions still stored after it."""
     for sql in FLAVOR_CLEANUP_SQL:
         sqlite = SQLITE_FLAVOR_SESSIONS_CLEANUP if sql.startswith("WITH gone") else None
         try:
             exec_sql(sql, sqlite=sqlite, flavor=flavor)
         except (subprocess.CalledProcessError, sqlite3.IntegrityError):
-            # Best-effort: tolerate failures (e.g. row doesn't exist,
-            # FK reference still in flight). On SQLite only the refused
-            # delete is tolerated: a database that stays locked past the
-            # busy timeout is a fault of the stack and surfaces.
+            # A refused delete shows in the count below. On SQLite only
+            # that is tolerated: a database that stays locked past the
+            # busy timeout is a fault of the stack and surfaces. psql
+            # exits 0 on a statement the database refused, so on Postgres
+            # the count is the only sign of one.
             pass
+    return int(
+        exec_sql(
+            "SELECT COUNT(*) FROM sessions WHERE flavor = :'flavor'", flavor=flavor
+        )
+    )
 
 
 def wait_until(

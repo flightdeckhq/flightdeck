@@ -35,6 +35,8 @@ class PolicyResult:
     source: str | None = None  # "local" or "server", None for ALLOW
     policy_id: str | None = None
     matched_policy_scope: str | None = None
+    # The model a DEGRADE swaps to, None on every other decision.
+    degrade_to: str | None = None
 
 
 class PolicyCache:
@@ -86,7 +88,9 @@ class PolicyCache:
         self._forced_degrade = False
         self._lock = threading.Lock()
 
-    def check(self, tokens_used: int, estimated: int) -> PolicyResult:
+    def check(
+        self, tokens_used: int, estimated: int, child_degrade: PolicyResult | None = None
+    ) -> PolicyResult:
         """Evaluate all thresholds against *tokens_used* + *estimated*.
 
         Server-side thresholds can return BLOCK, DEGRADE, or WARN.
@@ -98,6 +102,10 @@ class PolicyCache:
         evaluation entirely -- once the server has explicitly told the
         sensor to swap models, every subsequent call uses the
         degraded model regardless of token usage.
+
+        ``child_degrade`` is the degrade in force on the sub-agent making
+        the call, if any. The run's block comes before it, and it comes
+        before the run's own degrade; its model wins over the run's.
         """
         projected = tokens_used + estimated
 
@@ -106,41 +114,47 @@ class PolicyCache:
             # explicitly to swap; thresholds are not consulted because
             # they may be unset (e.g. preflight policy fetch failed).
             if self._forced_degrade and self.degrade_to:
-                return PolicyResult(
+                return child_degrade or PolicyResult(
                     PolicyDecision.DEGRADE,
+                    source="server",
+                    policy_id=self.policy_id,
+                    matched_policy_scope=self.matched_policy_scope,
+                    degrade_to=self.degrade_to,
+                )
+
+            # Server-side evaluation (can BLOCK/DEGRADE/WARN)
+            pct: int | None = None
+            if self.token_limit is not None and self.token_limit > 0:
+                pct = (projected * 100) // self.token_limit
+
+            if pct is not None and pct >= self.block_at_pct:
+                return PolicyResult(
+                    PolicyDecision.BLOCK,
                     source="server",
                     policy_id=self.policy_id,
                     matched_policy_scope=self.matched_policy_scope,
                 )
 
-            # Server-side evaluation (can BLOCK/DEGRADE/WARN)
-            if self.token_limit is not None and self.token_limit > 0:
-                pct = (projected * 100) // self.token_limit
+            if child_degrade is not None:
+                return child_degrade
 
-                if pct >= self.block_at_pct:
-                    return PolicyResult(
-                        PolicyDecision.BLOCK,
-                        source="server",
-                        policy_id=self.policy_id,
-                        matched_policy_scope=self.matched_policy_scope,
-                    )
+            if pct is not None and pct >= self.degrade_at_pct:
+                return PolicyResult(
+                    PolicyDecision.DEGRADE,
+                    source="server",
+                    policy_id=self.policy_id,
+                    matched_policy_scope=self.matched_policy_scope,
+                    degrade_to=self.degrade_to,
+                )
 
-                if pct >= self.degrade_at_pct:
-                    return PolicyResult(
-                        PolicyDecision.DEGRADE,
-                        source="server",
-                        policy_id=self.policy_id,
-                        matched_policy_scope=self.matched_policy_scope,
-                    )
-
-                if pct >= self.warn_at_pct and not self._server_warned:
-                    self._server_warned = True
-                    return PolicyResult(
-                        PolicyDecision.WARN,
-                        source="server",
-                        policy_id=self.policy_id,
-                        matched_policy_scope=self.matched_policy_scope,
-                    )
+            if pct is not None and pct >= self.warn_at_pct and not self._server_warned:
+                self._server_warned = True
+                return PolicyResult(
+                    PolicyDecision.WARN,
+                    source="server",
+                    policy_id=self.policy_id,
+                    matched_policy_scope=self.matched_policy_scope,
+                )
 
             # Local evaluation (WARN-only). policy_id =
             # "local" + scope = "local_failsafe" so the shared

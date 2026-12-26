@@ -667,13 +667,18 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
   if (isSessionStarted(childSessionId) || !claimSessionStart(childSessionId)) return;
   try {
     // The child's pending session_start, as for any session's (state.mjs
-    // pendingSessionStart): one id and time for every send of it, this
-    // one and a child hook's backstop after a POST the server stored but
-    // answered late, so the worker keeps one. A resume cleared the
+    // pendingSessionStart): one id, time and turn for every send of it,
+    // this one and a child hook's backstop after a POST the server stored
+    // but answered late, so the worker keeps one. A resume cleared the
     // previous execution's above, so its start is a new event.
-    const pending = pendingSessionStart(childSessionId, { id: randomUUID(), timestamp: payload.timestamp });
+    const pending = pendingSessionStart(childSessionId, {
+      id: randomUUID(),
+      timestamp: payload.timestamp,
+      turnId: payload.turn_id,
+    });
     payload.id = pending.id;
     payload.timestamp = pending.timestamp;
+    payload.turn_id = pending.turnId;
     const sent = await sendEvent(cfg.server, cfg.token, childSessionId, payload);
     if (sent.accepted) markSessionStarted(childSessionId);
     // Refused for its time: that id and time can never be stored.
@@ -1249,7 +1254,8 @@ export async function sendOwedSubagentEnds({
  * of every subagent transcript written since the session was minted (one
  * killed with the session has no SubagentStop to send them), then once
  * more any end left to a live hook, or waiting for a tool event one was
- * still sending. Only for a session with a mint time: without that bound the
+ * still sending, and that of an interrupted subagent that still has not
+ * ended. Only for a session with a mint time: without that bound the
  * pass could send an earlier session's turns under this session's
  * children. ``laterMint`` looks for a later session a resume has minted
  * meanwhile, whose turns the pass leaves to it.
@@ -1335,11 +1341,12 @@ export async function finishSubagentsAtSessionEnd({
     while (ends.pending.some(held) && Date.now() < waitUntil) {
       await new Promise((resolve) => setTimeout(resolve, SUBAGENT_RESUME_POLL_MS));
     }
-    // One killed while it recorded an interrupted subagent's end may have
-    // left no ended marker, without which the end is not sent.
-    await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript });
-    await sendOwedSubagentEnds(owedEnds);
   }
+  // The end of a hook killed before it left the ended marker is dropped by
+  // the flush that takes it, this pass's own or a live hook's, so an
+  // interrupted subagent can still be without its end when none is pending.
+  await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript });
+  await sendOwedSubagentEnds(owedEnds);
 }
 
 // How long a hook of an ended child waits for a resume's SubagentStart to

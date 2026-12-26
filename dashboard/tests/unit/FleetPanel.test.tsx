@@ -400,9 +400,12 @@ describe("FleetPanel", () => {
     // by its flavor string, which no agent-scoped request can name.
     mockCustomDirectives = [sensorDirective];
     const { agent_id: _omit, ...noId } = mockFlavors[0]!;
-    render(<FleetPanel flavors={[noId]} />);
-    expect(screen.queryByTestId("flavor-stop-all-button-research-agent")).toBeNull();
-    expect(screen.queryByTestId("flavor-directives-button-research-agent")).toBeNull();
+    for (const row of [noId, { ...noId, agent_id: "" }]) {
+      const { unmount } = render(<FleetPanel flavors={[row]} />);
+      expect(screen.queryByTestId("flavor-stop-all-button-research-agent")).toBeNull();
+      expect(screen.queryByTestId("flavor-directives-button-research-agent")).toBeNull();
+      unmount();
+    }
   });
 
   it("names the agent, not its id, in the controls' labels and dialogs", () => {

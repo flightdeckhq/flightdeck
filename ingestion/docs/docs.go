@@ -68,7 +68,18 @@ const docTemplate = `{
                 "type": "object"
             },
             "handlers.HeartbeatRequest": {
-                "additionalProperties": {},
+                "properties": {
+                    "include_sub_agents": {
+                        "description": "Also return a directive pending for one of the session's sub-agents,\nat any depth, that is not closed. Default false.",
+                        "type": "boolean"
+                    },
+                    "session_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "session_id"
+                ],
                 "type": "object"
             },
             "handlers.OTLPExportLogsRequest": {
@@ -310,7 +321,7 @@ const docTemplate = `{
         },
         "/v1/heartbeat": {
             "post": {
-                "description": "Validates bearer token, publishes heartbeat to NATS, returns directive envelope. A directive names the session it was addressed to in session_id.",
+                "description": "Validates bearer token, publishes heartbeat to NATS, returns directive envelope. A directive names the session it was addressed to in session_id: the heartbeat's own or, with include_sub_agents, one of its open sub-agents. The oldest pending directive is returned, one per heartbeat. An include_sub_agents that is not a boolean is refused with 400.",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -328,11 +339,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/handlers.HeartbeatRequest",
                                 "summary": "heartbeat",
-                                "description": "Heartbeat payload with session_id"
+                                "description": "Heartbeat payload with session_id and optionally include_sub_agents"
                             }
                         }
                     },
-                    "description": "Heartbeat payload with session_id",
+                    "description": "Heartbeat payload with session_id and optionally include_sub_agents",
                     "required": true
                 },
                 "responses": {

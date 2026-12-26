@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { Servers } from "../opencode/mcp.mjs";
 import { load, recordings } from "./opencode_replay.mjs";
-import { changed, delayed, later, ofType, report, reporting, reportServer } from "./opencode_report.mjs";
+import { changed, delayed, later, ofType, report, reporting, reportServer, setEnv } from "./opencode_report.mjs";
 
 const server = reportServer();
 
@@ -271,10 +271,33 @@ describe("the servers of a session's context", () => {
 
   it("show a URL without its user, password, query and fragment", () => {
     assert.equal(shown(remote("https://ana:hunter2@example.com/mcp?key=k1#frag")), "https://example.com/mcp");
-    for (const url of ["htps://example.com/mcp?key=k1", " https://example.com/mcp?key=k1", "https://?key=k1", undefined]) {
-      assert.equal(shown(remote(url)), undefined, "one that cannot be read is not shown");
+    for (const [url, why] of [
+      ["htps://example.com/mcp?key=k1", "its scheme is not one of a URL, so it reads as a command"],
+      ["https://?key=k1", "it has no host"],
+      [undefined, "the settings hold none"],
+    ]) {
+      assert.equal(shown(remote(url)), undefined, `one that cannot be read is not shown: ${why}`);
     }
     assert.equal(shown({ type: "local", command: "srv --key=k1" }), undefined, "nor a command that is no list");
+  });
+
+  it("show a URL with whitespace around it like any other", () => {
+    const planted = "planted-0123456789";
+    const addresses = [
+      "https://example.com/mcp",
+      `https://${planted}@example.com/mcp`,
+      `https://ana:${planted}@example.com/mcp`,
+      `https://example.com/mcp?key=${planted}`,
+      `https://example.com/mcp#${planted}`,
+      `https://${planted}:${planted}@example.com/mcp?key=${planted}#${planted}`,
+    ];
+    for (const [name, space] of [["a space", " "], ["a tab", "\t"], ["a line feed", "\n"]]) {
+      for (const address of addresses) {
+        for (const url of [space + address, address + space, space + address + space]) {
+          assert.equal(shown(remote(url)), "https://example.com/mcp", `${name}: ${JSON.stringify(url)}`);
+        }
+      }
+    }
   });
 
   it("show a variable OpenCode has filled in by its name", () => {
@@ -312,14 +335,6 @@ describe("the servers of a session's context", () => {
       assert.equal(shown({ type: "local", command: ["srv", "jonathan"] }, { [name]: "jonathan" }, ["jonathan"]), "srv jonathan");
     }
   });
-
-  /** Set variables of the process OpenCode runs in, until the test ends. */
-  const setEnv = (t, variables) => {
-    Object.assign(process.env, variables);
-    t.after(() => {
-      for (const name of Object.keys(variables)) delete process.env[name];
-    });
-  };
 
   it("are cleaned of the variables of OpenCode's own environment before they are sent", async (t) => {
     const value = "playground._mcp_reference_server";

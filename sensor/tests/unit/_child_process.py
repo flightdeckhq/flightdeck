@@ -48,6 +48,9 @@ _GEMINI_USAGE = {"promptTokenCount": 7, "candidatesTokenCount": 3, "totalTokenCo
 # The Gemini API method a google-genai generate_content call posts to
 # (``/v1beta/models/<model>:generateContent``).
 _GEMINI_GENERATE = ":generateContent"
+# The path of the Gemini Interactions API, and the usage it reports.
+_GEMINI_INTERACTIONS = "/interactions"
+_INTERACTION_USAGE = {"total_input_tokens": 7, "total_output_tokens": 3, "total_tokens": 10}
 # The tool a chat completion that offers tools is answered with a call to.
 CAPTURE_TOOL_NAME = "get_weather"
 # Where the capture server lists the paths it was asked for with GET, and
@@ -169,7 +172,8 @@ class CaptureServer:
 
     Records every event posted to ``.../v1/events`` in arrival order, and
     answers OpenAI chat completions, Anthropic messages (and their token
-    counts), Gemini ``generateContent`` and the sensor's heartbeat. It
+    counts), Gemini ``generateContent`` and ``interactions``, and the
+    sensor's heartbeat. It
     notes the path of every GET, which :data:`GETS_PATH` answers with, so a
     child can ask what has been fetched, by whatever library fetched it
     (the network guard sees only Python's own sockets). Other GETs (the
@@ -244,6 +248,22 @@ class CaptureServer:
                             "model": body.get("model", "gpt-4o-mini"),
                             "choices": [_chat_choice(offers_tools=bool(body.get("tools")))],
                             "usage": _CHAT_COMPLETION_USAGE,
+                        }
+                    )
+                elif path.endswith(_GEMINI_INTERACTIONS):
+                    self._reply(
+                        {
+                            "id": "int_capture",
+                            "object": "interaction",
+                            "status": "completed",
+                            "model": body.get("model"),
+                            "steps": [
+                                {
+                                    "type": "model_output",
+                                    "content": [{"type": "text", "text": "hi"}],
+                                }
+                            ],
+                            "usage": _INTERACTION_USAGE,
                         }
                     )
                 elif path.endswith("/v1/messages/count_tokens"):

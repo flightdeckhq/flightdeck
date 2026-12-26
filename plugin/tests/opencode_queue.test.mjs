@@ -11,6 +11,7 @@ import { INGESTION_MAX_PAST_MS } from "../hooks/scripts/core/poster.mjs";
 import { MAX_BYTES, MAX_EVENTS, MAX_SENDING, Queue, RETRY_DELAYS_MS } from "../opencode/queue.mjs";
 import { Settings } from "../opencode/settings.mjs";
 import { startFaultyServer } from "./contract_harness.mjs";
+import { mockClock } from "./mock_clock.mjs";
 import { eventOf, opencodeHome, until } from "./opencode_home.mjs";
 
 let capture;
@@ -45,6 +46,33 @@ async function settled(queue, attempts, n) {
   await until(() => queue.failing || queue.size === 0, "the answer");
 }
 
+/**
+ * Wait until the queue is empty, one event after the other: each is a look
+ * at the settings file, and thousands of those take as long as they take on
+ * a busy machine.
+ */
+async function drained(queue) {
+  while (queue.size > 0) {
+    const { size } = queue;
+    await until(() => queue.size < size, `the next of ${size} events`);
+  }
+}
+
+describe("the clock of these tests", () => {
+  it("still clears a timer set before it was mocked, and is the real one again afterwards", async (t) => {
+    const { setTimeout: later, clearTimeout: clear } = globalThis;
+    let ran = false;
+    const early = later(() => (ran = true), 1);
+    mockClock(t);
+    clearTimeout(early);
+    // Of two timers of one length the one set first runs first.
+    await new Promise((resolve) => later(resolve, 1));
+    assert.equal(ran, false);
+    t.mock.reset();
+    assert.equal(globalThis.clearTimeout, clear);
+  });
+});
+
 describe("order", () => {
   it("is kept within a session, a slow event holding back the ones behind it", async (t) => {
     const { queue } = await queueTo(t);
@@ -76,7 +104,7 @@ describe("order", () => {
 describe("a failed POST", () => {
   it("is made again after 1, 2, 5, 15 and then every 30 seconds, and the session waits behind it", async (t) => {
     const { queue } = await queueTo(t);
-    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    mockClock(t);
     capture.fail(() => true, { status: 503, times: 7 });
     queue.push({ event: eventOf("a", "session_start") });
     queue.push({ event: eventOf("a", "post_call") });
@@ -100,7 +128,7 @@ describe("a failed POST", () => {
 
   it("starts the delays over once the session's event got through", async (t) => {
     const { queue } = await queueTo(t);
-    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    mockClock(t);
     capture.fail((b) => b.event_type === "session_start", { times: 2 });
     capture.fail((b) => b.event_type === "post_call");
     queue.push({ event: eventOf("a", "session_start") });
@@ -143,7 +171,7 @@ describe("a full queue", () => {
 
   it("drops the oldest events and never a session_start, and says how many", async (t) => {
     const { settings, queue } = await nowhere(t);
-    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    mockClock(t);
     queue.push({ event: eventOf("a", "session_start") });
     await until(() => queue.failing, "the first failure");
     const events = Array.from({ length: MAX_EVENTS + 9 }, () => eventOf("a", "post_call"));
@@ -158,7 +186,7 @@ describe("a full queue", () => {
       return new Response('{"status":"ok"}', { status: 200 });
     });
     t.mock.timers.tick(RETRY_DELAYS_MS[0]);
-    await until(() => queue.size === 0, "everything left");
+    await drained(queue);
     assert.deepEqual(idsOf(sent.slice(1)), idsOf(events.slice(10)));
     assert.equal(sent[0].event_type, "session_start");
     assert.equal(lines.at(-1), `${settings.last.server} answers again; dropped meanwhile: 10 events, the content of 0`);
@@ -166,7 +194,7 @@ describe("a full queue", () => {
 
   it("drops content before any event, the oldest content first", async (t) => {
     const { queue } = await nowhere(t);
-    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    mockClock(t);
     const sent = [];
     queue.push({ event: eventOf("a", "session_start") });
     await until(() => queue.failing, "the first failure");
@@ -192,7 +220,7 @@ describe("a full queue", () => {
       await until(() => queue.failing, "the failure");
       for (let i = 0; i < MAX_EVENTS; i++) queue.push({ event: eventOf("a", "post_call") });
     };
-    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    mockClock(t);
     await overfill();
     box.save({ server: `http://127.0.0.1:${capture.port}` });
     await settings.current();
@@ -201,7 +229,7 @@ describe("a full queue", () => {
     assert.equal(lines.filter((line) => /queue is full/.test(line)).length, 2);
     t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 200 }));
     t.mock.timers.tick(RETRY_DELAYS_MS[0]);
-    await until(() => queue.size === 0, "everything left");
+    await drained(queue);
     assert.equal(lines.at(-1), `${settings.last.server} answers again; dropped meanwhile: 1 events, the content of 0`);
   });
 
@@ -217,7 +245,7 @@ describe("a full queue", () => {
 describe("an outage", () => {
   it("costs one line when it begins and one when it ends, and the events are kept", async (t) => {
     const { settings, queue } = await queueTo(t);
-    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    mockClock(t);
     capture.fail(() => true, { status: 502, times: 3 });
     for (const type of ["session_start", "post_call"]) queue.push({ event: eventOf("a", type) });
     for (const [i, delay] of RETRY_DELAYS_MS.slice(0, 3).entries()) {
@@ -245,7 +273,7 @@ describe("an outage", () => {
   it("ends for the queue when the server is changed: the new one is tried at once", async (t) => {
     const { box, settings, queue } = await queueTo(t, 1);
     // No timer runs out here: "at once" is without one.
-    t.mock.timers.enable({ apis: ["setTimeout"] });
+    mockClock(t, ["setTimeout"]);
     queue.push({ event: eventOf("a", "session_start") });
     await until(() => queue.failing, "the first failure");
     box.save({ server: `http://127.0.0.1:${capture.port}` });

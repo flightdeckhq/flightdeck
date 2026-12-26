@@ -54,15 +54,21 @@ func (m *mockPublisher) Publish(_ string, data []byte) (uint64, error) {
 }
 
 // mockDirStore answers every lookup with directive and err, and keeps the
-// sessions each lookup asked for.
+// sessions each lookup asked for and the runs.
 type mockDirStore struct {
 	directive *handlers.DirectiveResponse
 	err       error
 	asked     [][]string
+	askedRuns []string
 }
 
 func (m *mockDirStore) LookupPending(_ context.Context, sessionIDs []string) (*handlers.DirectiveResponse, error) {
 	m.asked = append(m.asked, sessionIDs)
+	return m.directive, m.err
+}
+
+func (m *mockDirStore) LookupPendingForRun(_ context.Context, sessionID string) (*handlers.DirectiveResponse, error) {
+	m.askedRuns = append(m.askedRuns, sessionID)
 	return m.directive, m.err
 }
 

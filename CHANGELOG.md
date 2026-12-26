@@ -78,6 +78,11 @@ All notable changes to Flightdeck are documented here.
   except that `flightdeck.capture_prompts=false` on either side keeps
   content out. `flightdeck.user`, new as a resource attribute too, names
   the user of the agent instead of the one the telemetry carries.
+- `POST /v1/heartbeat` takes `include_sub_agents`: the answer is then the
+  oldest directive pending for the session or for one of its sub-agents
+  that is still open, and its `session_id` names the one it is for. With
+  it, a client that cannot tell which of its sub-agents is running can
+  stop the run when one of them reaches its token budget.
 - The OpenTelemetry receiver accepts an uncompressed request body of up
   to 16 MiB instead of 4, for exporters that can neither compress nor
   split an export. A gzip body stays at 4 MiB as sent and 16 MiB
@@ -138,6 +143,10 @@ All notable changes to Flightdeck are documented here.
   re-attached, oldest first: always an array, the newest 100.
   `attachment_count` still counts all of them, and
   `GET /v1/sessions/{id}` still returns all of them.
+- The same run rows carry `end_reason`, the reason the run's newest end
+  gives: Claude Code's own (`clear`, `logout`, …), or `interrupted` for a
+  sub-agent that was cut off. It is absent when the run has no end or that
+  end names no reason.
 - The agent drawer's **Open in swimlane** reads `Open in swimlane ·
   3 runs`, in the accent of the Fleet row's runs chip, when the agent
   has two or more runs at once in the window the swimlane opens on, so
@@ -308,7 +317,10 @@ All notable changes to Flightdeck are documented here.
   tool inputs and prompts are both captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
-  2.1.332.
+  2.1.332. In the dashboard they are lines of the run's Timeline, of the
+  Live feed and of the Events page, such as `turn interrupted · by user`,
+  `skill command · /pr-summary · Bash` and `directory added ·
+  /work/other-repo`.
 - **Claude Code over OpenTelemetry says more about each call.** A reply
   that was interrupted or whose stream broke is marked `ABORTED` instead
   of completed, with its tokens and cost (Claude Code reports these since
@@ -317,17 +329,9 @@ All notable changes to Flightdeck are documented here.
   requests it makes to check a key, a quota or a model when it starts are
   not counted as calls. Totals can step up when you update Claude Code to
   2.1.349 or later: it then also reports stopped and retried replies and
-  background requests, which were billed before and never reported.
-  2.1.332. In the dashboard they are lines of the run's Timeline, of the
-  Live feed and of the Events page, such as `turn interrupted · by user`,
-  `skill command · /pr-summary · Bash` and `directory added ·
-  /work/other-repo`.
   background requests, which were billed before and never reported. Such a
   background request, often on a smaller model, is not taken for the
   session's model, and neither is the plugin's compaction call.
-
-### Changed
-
 - **The addresses in an MCP policy are read by one written algorithm**,
   not by each language's URL parser, so spellings of one address are one
   server: escaped characters, `..` segments, a trailing dot on the host,
@@ -447,6 +451,17 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A directive for one run is no longer sent to every run of the flavor
+  when the run's id is missing.** On the Directives page, "Specific run"
+  with an empty Run ID sent the directive to every live run of the flavor
+  except sub-agents. Send Directive now stays disabled, with the reason
+  beside it, until the field holds a whole run id.
+- **A Claude Code call with very long content is no longer lost on a busy
+  machine.** The plugin cuts captured content that is over the event size
+  limit, and did so inside the two seconds a POST has. When the cutting
+  alone took that long, every attempt failed as `cannot reach <server>:
+  timeout`, and the session's later calls waited behind that one. The two
+  seconds now start once the event is ready to send.
 - **Every install prices the retired Claude models.** The price
   overrides that ship with Flightdeck, among them six Claude models
   Anthropic has retired, were only in the Docker image, so an instance
@@ -629,6 +644,16 @@ All notable changes to Flightdeck are documented here.
   active with a Stop Agent button.** The drawer showed the run as it had
   last read it. It now reads the run again each time it opens it, and
   shows the state and the button only once that answer is in.
+- **A run open in two drawers no longer goes back to an older state.**
+  With a run open in Fleet's drawer and in the per-agent swimlane's, a
+  drawer that read the run again showed its own earlier read meanwhile,
+  so a run already shown as closed was active, with its Stop Agent
+  button, until the answer came. It now keeps showing the newest read of
+  the run, whichever drawer made it.
+- **The run drawer's state badge reads in both themes.** In the dark
+  theme `closed` was almost the colour of the drawer behind it, and in
+  the light theme every state's label was faint. Each label now has the
+  readable shade of its colour that the event badges use.
 - **More of the run drawer keeps keyboard focus.** "Open full detail →",
   its "← Back to run" and switching runs from inside the drawer dropped
   focus to the page behind it. Focus now goes to "← Back to run", back to
@@ -1151,6 +1176,17 @@ All notable changes to Flightdeck are documented here.
   end itself when the hook is gone. An end sent twice, because the server
   had stored it but answered too late, was listed twice; it is now stored
   once.
+
+- **The Temporal example in the sensor README works.** It called `init()`
+  in the workflow, where Temporal's sandbox refuses it
+  (`RestrictedWorkflowAccessError`). It now calls it in the activity,
+  hashes the namespace with the Workflow ID, ends the session when the
+  activity ends, and shows the worker setting and the id to use when
+  activities run in parallel. ARCHITECTURE.md has a new part, "Durable
+  execution": the identifier that keeps one session in Temporal, Prefect
+  and Airflow, where `init()` goes, why a session needs one process at a
+  time, what a retry does to the token counts, and how to keep an engine
+  from retrying a run that was stopped.
 
 ## v0.11.0 — 2026-11-15
 

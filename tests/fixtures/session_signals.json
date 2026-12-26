@@ -1,16 +1,20 @@
 {
-  "description": "Every session_signal the product sends, by the source that sends it. tool_input says whether its signal_data can hold a tool's input, which is content: stored only for a run whose capture is on, and never for an OTLP session of a server that keeps no OTLP content. Each source lists the signal_data keys it can send that are metadata, stored whatever the capture setting. tool_input_metadata is every metadata key of the tool_input signals together, the keys the worker keeps with capture off; tool_input_keys are the keys that hold the input. A new signal, source or key is added here first: tests of the worker, the plugin, the OTLP dialects and the sensor compare their code with this file (ARCHITECTURE.md, session_signal).",
+  "description": "Every session_signal the product sends, by the source that sends it. sensor is the methods of the sensor's Session, sensor_claude_agent_sdk its Claude Agent SDK interceptor. tool_input says whether its signal_data can hold a tool's input, which is content: stored only for a run whose capture is on, and never for an OTLP session of a server that keeps no OTLP content. Each source lists the signal_data keys it can send that are metadata, stored whatever the capture setting. tool_input_metadata is every metadata key of the tool_input signals together, the keys the worker keeps with capture off; tool_input_keys are the keys that hold the input. A new signal, source or key is added here first: tests of the worker, the plugin, the OTLP dialects and the sensor compare their code with this file (ARCHITECTURE.md, session_signal).",
   "tool_input_metadata": ["tool_name", "tool_use_id", "reason", "mcp_server", "command_name", "command_source", "invoked_by"],
   "tool_input_keys": ["file_path", "command", "query", "pattern", "prompt", "truncated"],
   "signals": {
     "context_compaction_started": {"tool_input": false, "sources": {"claude_code_plugin": ["trigger"]}},
-    "context_compacted": {"tool_input": false, "sources": {"claude_code_plugin": ["trigger"]}},
+    "context_compacted": {"tool_input": false, "sources": {
+      "claude_code_plugin": ["trigger"],
+      "sensor_claude_agent_sdk": ["trigger", "context_tokens"]
+    }},
     "model_switched": {"tool_input": false, "sources": {"claude_code_plugin": ["from_model", "to_model", "requested_model", "source", "context_tokens", "prompt_cache_warm", "cache_ttl", "estimated_cache_write_usd", "pricing"]}},
     "notification": {"tool_input": false, "sources": {"claude_code_plugin": ["notification_type"]}},
     "permission_requested": {"tool_input": true, "sources": {"claude_code_plugin": ["tool_name", "mcp_server"]}},
     "permission_denied": {"tool_input": true, "sources": {
       "claude_code_plugin": ["tool_name", "tool_use_id", "reason", "mcp_server"],
-      "otlp_claude_code": ["tool_name", "tool_use_id", "reason", "mcp_server"]
+      "otlp_claude_code": ["tool_name", "tool_use_id", "reason", "mcp_server"],
+      "sensor_claude_agent_sdk": ["tool_name", "tool_use_id", "reason", "mcp_server"]
     }},
     "command_expanded": {"tool_input": false, "sources": {"claude_code_plugin": ["expansion_type", "command_name", "command_source"]}},
     "skill_command_requested": {"tool_input": true, "sources": {"claude_code_plugin": ["tool_name", "command_name", "command_source", "invoked_by", "mcp_server"]}},
@@ -22,7 +26,10 @@
     "config_changed": {"tool_input": false, "sources": {"claude_code_plugin": ["source", "file_path"]}},
     "elicitation_requested": {"tool_input": false, "sources": {"claude_code_plugin": ["mcp_server", "mode", "elicitation_id"]}},
     "elicitation_responded": {"tool_input": false, "sources": {"claude_code_plugin": ["mcp_server", "mode", "elicitation_id", "action"]}},
-    "turn_ended": {"tool_input": false, "sources": {"claude_code_plugin": ["outcome", "interrupted_by", "reason", "via"]}},
+    "turn_ended": {"tool_input": false, "sources": {
+      "claude_code_plugin": ["outcome", "interrupted_by", "reason", "via"],
+      "sensor_claude_agent_sdk": ["outcome", "is_error", "terminal_reason", "stop_reason", "api_error_status", "model_turns", "duration_ms", "duration_api_ms", "permission_denials", "trigger", "cost_reported", "cost_source", "cost_basis"]
+    }},
     "agent_handoff": {"tool_input": false, "sources": {
       "otlp_genai": ["from", "to"],
       "sensor": ["from", "to"]

@@ -177,6 +177,10 @@ func (noDirectives) LookupPending(context.Context, []string) (*DirectiveResponse
 	return nil, nil
 }
 
+func (noDirectives) LookupPendingForRun(context.Context, string) (*DirectiveResponse, error) {
+	return nil, nil
+}
+
 // eventWith is a valid post_call whose field at path (one or two names)
 // holds the JSON literal value.
 func eventWith(t *testing.T, path, value string) []byte {

@@ -911,7 +911,7 @@ def _scoped() -> tuple[_Recorder, Any]:
     return rec, scope
 
 
-def test_an_event_built_in_a_scope_stays_on_the_sensors_session() -> None:
+def test_an_event_built_in_a_scope_that_carries_no_calls_stays_on_the_sensors_session() -> None:
     rec, scope = _scoped()
     token = Session.enter_subagent_scope(scope)
     try:
@@ -924,7 +924,7 @@ def test_an_event_built_in_a_scope_stays_on_the_sensors_session() -> None:
     assert payload["agent_id"] == rec.session.config.agent_id
     assert "parent_session_id" not in payload
     assert "agent_role" not in payload
-    assert total == 15
+    assert (total.session, total.process, total.child) == (15, 15, None)
     assert rec.session.active_subagent_scope() is None
 
 

@@ -137,7 +137,15 @@ type directiveAdapter struct {
 }
 
 func (a *directiveAdapter) LookupPending(ctx context.Context, sessionIDs []string) (*handlers.DirectiveResponse, error) {
-	d, err := a.store.LookupPending(ctx, sessionIDs)
+	return directiveResponse(a.store.LookupPending(ctx, sessionIDs))
+}
+
+func (a *directiveAdapter) LookupPendingForRun(ctx context.Context, sessionID string) (*handlers.DirectiveResponse, error) {
+	return directiveResponse(a.store.LookupPendingForRun(ctx, sessionID))
+}
+
+// directiveResponse is a store lookup's result as the handlers take it.
+func directiveResponse(d *directive.Directive, err error) (*handlers.DirectiveResponse, error) {
 	if err != nil || d == nil {
 		return nil, err
 	}

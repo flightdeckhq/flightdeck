@@ -567,7 +567,7 @@ def test_enforce_allow_returns_none() -> None:
         tool_name="search",
     )
     assert blocked is None
-    fake.event_queue.enqueue.assert_not_called()
+    fake.send.assert_not_called()
 
 
 def test_enforce_warn_emits_event_returns_none() -> None:
@@ -588,7 +588,7 @@ def test_enforce_warn_emits_event_returns_none() -> None:
         tool_name="search",
     )
     assert blocked is None
-    fake.event_queue.enqueue.assert_called_once()
+    fake.send.assert_called_once()
     # policy_decision shared block +
     # originating_call_context (defaults to "tool_call") added to the
     # extras. Legacy top-level fields (policy_id, scope, decision_path)
@@ -636,7 +636,7 @@ def test_enforce_block_emits_flushes_returns_exception() -> None:
     assert blocked.fingerprint == "abc"
     assert blocked.decision_path == "flavor_entry"
     assert blocked.server_name == "x"
-    fake.event_queue.enqueue.assert_called_once()
+    fake.send.assert_called_once()
     fake.event_queue.flush.assert_called_once()
 
 
@@ -654,7 +654,7 @@ def test_enforce_evaluate_raises_returns_none() -> None:
         tool_name="search",
     )
     assert blocked is None
-    fake.event_queue.enqueue.assert_not_called()
+    fake.send.assert_not_called()
 
 
 def test_enforce_payload_build_raises_block_still_raised() -> None:

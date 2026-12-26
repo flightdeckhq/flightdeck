@@ -1,0 +1,32 @@
+{
+ "scenario": "interrupted-tool",
+ "about": "cursor-agent, stopped by the user while a command ran: two stop hooks, aborted first, and the command's failure after both.",
+ "agent": "cursor",
+ "version": "docs-2026-12-26",
+ "content": true,
+ "source": "written from source",
+ "origin": "Written by hand from public pages. Not a recording: no Cursor ran.",
+ "written_from": [
+  {
+   "page": "https://docs.grok.com/build/agents-window/hooks",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://forum.cursor.com/t/165492",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://github.com/judell/bram/blob/main/docs/agent-specimens/cursor/README.md",
+   "read": "2026-12-26"
+  }
+ ],
+ "assumed": [
+  "session_id stands on every hook. The documentation gives it for sessionStart and sessionEnd; a user listed it for stop, and staff confirmed that.",
+  "Outside a turn, on sessionStart and sessionEnd, generation_id is the conversation_id. The documentation says only that it changes with every user message."
+ ],
+ "hooks": [
+  {
+   "file": "hooks.jsonl"
+  }
+ ]
+}

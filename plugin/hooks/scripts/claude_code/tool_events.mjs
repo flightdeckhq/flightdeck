@@ -20,9 +20,9 @@ import {
   takeOwedToolCall,
 } from "../core/state.mjs";
 import { buildMcpToolCallPayload, resolveMcpToolIdentity } from "./mcp.mjs";
-import { refusedForGood } from "./post_call.mjs";
+import { callOfToolUse, refusedForGood } from "./post_call.mjs";
 import { buildToolCallPayload } from "./tools.mjs";
-import { readToolUses } from "./transcript.mjs";
+import { readToolUses, readTurns } from "./transcript.mjs";
 
 const TOOL_EVENT_TYPES = new Set(["tool_call", "mcp_tool_call"]);
 const TOOL_HOOKS = new Set(["PostToolUse", "PostToolUseFailure"]);
@@ -41,6 +41,7 @@ export function owedToolCallEntry({ payload, hookName, hookEvent, toolName, tran
     mcpServer: payload.mcp_server ?? null,
     transport: payload.event_type === "mcp_tool_call" ? (payload.transport ?? null) : null,
     at: payload.timestamp,
+    turnId: payload.turn_id,
     transcript: typeof transcriptPath === "string" && transcriptPath ? transcriptPath : null,
   };
 }
@@ -109,11 +110,20 @@ function hookFieldsFor(toolUseId, entry, use) {
   return fields;
 }
 
+/** ``read`` over transcripts, each read once. */
+function readOnce(read) {
+  const seen = new Map();
+  return (path) => {
+    if (!seen.has(path)) seen.set(path, read(path));
+    return seen.get(path);
+  };
+}
+
 /**
  * Rebuild and send the tool events ``sessionId`` owes whose POST failed
  * (or whose hook died), each from its owed record and the transcript,
- * with the id and the time the hook gave it. An event a live hook is
- * still sending is left to it. When capture needs the transcript's
+ * with the id, the time and the turn the hook gave it. An event a live
+ * hook is still sending is left to it. When capture needs the transcript's
  * records and they are not there yet, a regular flush leaves the event
  * for a later one; ``lastChance`` (SubagentStop, the SessionEnd worker)
  * sends it without its content. Returns ``{complete, failed}`` as
@@ -123,11 +133,8 @@ function hookFieldsFor(toolUseId, entry, use) {
 export async function sendOwedToolCalls({ cfg, sessionId, basePayload, lastChance = false, deadline = null }) {
   const toolUseIds = Object.keys(readOwedToolCalls(sessionId));
   if (toolUseIds.length === 0) return { complete: true, failed: false };
-  const transcripts = new Map();
-  const usesIn = (path) => {
-    if (!transcripts.has(path)) transcripts.set(path, readToolUses(path));
-    return transcripts.get(path);
-  };
+  const usesIn = readOnce(readToolUses);
+  const turnsIn = readOnce(readTurns);
   const needsTranscript = cfg.captureToolInputs || cfg.capturePrompts;
   let complete = true;
   for (const toolUseId of toolUseIds) {
@@ -148,6 +155,12 @@ export async function sendOwedToolCalls({ cfg, sessionId, basePayload, lastChanc
       continue;
     }
     const hookEvent = hookFieldsFor(toolUseId, entry, use);
+    // Not this hook's turn. For an entry that names none (an earlier
+    // release wrote it) it is that of the call that asked for the tool, not
+    // the one the tool's result names: Claude Code can write a result under
+    // the prompt that follows.
+    const turnId = entry.turnId ?? callOfToolUse(turnsIn(entry.transcript), toolUseId)?.userTurn?.promptId;
+    const base = { ...basePayload, turn_id: turnId };
     let payload;
     if (entry.eventType === "mcp_tool_call") {
       const mcpIdentity = resolveMcpToolIdentity(hookEvent, entry.toolName);
@@ -158,7 +171,7 @@ export async function sendOwedToolCalls({ cfg, sessionId, basePayload, lastChanc
       payload = buildMcpToolCallPayload({
         cfg,
         sessionId,
-        basePayload,
+        basePayload: base,
         hookEvent,
         hookName: entry.hook,
         mcpIdentity,
@@ -171,7 +184,7 @@ export async function sendOwedToolCalls({ cfg, sessionId, basePayload, lastChanc
         hookName: entry.hook,
         hookEvent,
         toolName: entry.toolName,
-        basePayload,
+        basePayload: base,
         sessionId,
         timestamp: entry.at,
       });

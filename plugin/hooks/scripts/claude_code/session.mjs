@@ -258,16 +258,21 @@ export async function ensureSessionStarted(server, token, sessionId, basePayload
  * and answer after the poster has given up on it, and the worker stores
  * an event once per ``id`` and time, so every send of a session's
  * session_start is the same event: SessionStart's retry sends this same
- * object, and a later hook's backstop rebuilds it with the ``id`` and
- * ``timestamp`` of the pending one (state.mjs pendingSessionStart),
+ * object, and a later hook's backstop rebuilds it with the ``id``,
+ * ``timestamp`` and turn of the pending one (state.mjs pendingSessionStart),
  * until a session_start is acknowledged. The copy is dropped instead of
  * becoming a second session_start.
  */
 export function buildSessionStartPayload(sessionId, basePayload, extras = {}) {
-  const { id, timestamp } = pendingSessionStart(sessionId, { id: randomUUID(), timestamp: new Date().toISOString() });
+  const { id, timestamp, turnId } = pendingSessionStart(sessionId, {
+    id: randomUUID(),
+    timestamp: new Date().toISOString(),
+    turnId: basePayload.turn_id,
+  });
   const startPayload = {
     ...basePayload,
     id,
+    turn_id: turnId,
     event_type: "session_start",
     tool_name: null,
     tool_input: null,

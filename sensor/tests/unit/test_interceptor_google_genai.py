@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -752,3 +753,10 @@ def test_unpatch_restores_the_sdk_methods(sensor: Sensor) -> None:
         for name, original in methods.items()
     )
     assert "_flightdeck_patched" not in genai_models.Models.__dict__
+
+
+def test_a_release_whose_interactions_are_not_patched_is_known_without_an_import() -> None:
+    """The oldest supported google-genai has the Interactions API in another
+    module; patch() says so by what is on disk."""
+    found = importlib.util.find_spec("google.genai._gaos") is not None
+    assert interceptor._interactions_patchable() is found

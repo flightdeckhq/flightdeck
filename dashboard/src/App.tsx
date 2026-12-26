@@ -29,6 +29,7 @@ import type {
 } from "@/lib/types";
 import { useTheme } from "@/hooks/useTheme";
 import { LOCKUP_SRC } from "@/lib/constants";
+import { isUuid } from "@/lib/uuid";
 
 export function Nav({ onSearchClick }: { onSearchClick: () => void }) {
   const { theme, toggleTheme } = useTheme();
@@ -176,18 +177,6 @@ export function buildSearchResultHref(
   return `?event=${encodeURIComponent(ev.event_id)}&event_session=${encodeURIComponent(ev.session_id)}&event_at=${encodeURIComponent(ev.occurred_at)}`;
 }
 
-// Strict RFC-4122 gate for the ``?agent_drawer=`` and ``?event=`` /
-// ``?event_session=`` params. Every id the dashboard uses is a v4 or
-// v5 UUID; the canonical 8-4-4-4-12 shape (case-insensitive via /i)
-// rejects nothing legitimate while a malformed bookmark or crafted
-// URL silently no-ops (the drawer stays closed) instead of opening
-// on garbage.
-const AGENT_DRAWER_ID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// Event + session ids share the same shape — intentionally a shared
-// reference so a future tightening lands once.
-const EVENT_DRAWER_ID_RE = AGENT_DRAWER_ID_RE;
-
 /**
  * App-level host for the agent drawer. The drawer's open state is
  * the `?agent_drawer=<agent_id>` URL param: a `/agents` row click
@@ -195,11 +184,13 @@ const EVENT_DRAWER_ID_RE = AGENT_DRAWER_ID_RE;
  * the drawer on load, and the browser back button closes it.
  * Mounted once here (outside `<Routes>`) so it opens identically
  * from `/agents` and the Fleet swimlane without per-page wiring.
+ * A param that is not a UUID (a malformed bookmark, a crafted URL)
+ * leaves the drawer closed.
  */
 function AgentDrawerHost() {
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("agent_drawer");
-  const agentId = raw && AGENT_DRAWER_ID_RE.test(raw) ? raw : null;
+  const agentId = raw && isUuid(raw) ? raw : null;
 
   // Close replaces the history entry so a closed drawer never sits
   // in the back stack — the browser back button lands on whatever
@@ -262,8 +253,8 @@ export function EventDetailDrawerHost() {
   const active =
     rawEvent !== null &&
     rawSession !== null &&
-    EVENT_DRAWER_ID_RE.test(rawEvent) &&
-    EVENT_DRAWER_ID_RE.test(rawSession);
+    isUuid(rawEvent) &&
+    isUuid(rawSession);
   const requestKey = active ? `${rawSession}|${rawEvent}|${at ?? ""}` : null;
   const lookup = useKeyedFetch(requestKey, (signal) =>
     findSessionEvent(

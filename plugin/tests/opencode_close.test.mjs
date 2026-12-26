@@ -13,6 +13,7 @@ import { setLog } from "../hooks/scripts/core/log.mjs";
 import plugin from "../opencode/index.mjs";
 import { CLOSE_LIMIT_MS, fileLog, guarded, installedFiles, LEFT_BEHIND_LIMIT_MS, MAX_LOG_BYTES, openInstance } from "../opencode/instance.mjs";
 import { startFaultyServer } from "./contract_harness.mjs";
+import { mockClock } from "./mock_clock.mjs";
 import { eventOf, opencodeHome, until } from "./opencode_home.mjs";
 import { load, recordings, Replay } from "./opencode_replay.mjs";
 
@@ -122,7 +123,7 @@ describe("closing", () => {
   it("sends at once what was waiting for its next attempt, once the server answers another session", async (t) => {
     const { instance } = await instanceWith(t, { late: null });
     // No timer runs out here, neither the retry's nor the limit's.
-    t.mock.timers.enable({ apis: ["setTimeout"] });
+    mockClock(t, ["setTimeout"]);
     await until(() => instance.queue.size === 0, "the start");
     capture.fail((b) => b.event_type === "post_call" && b.session_id === "late");
     instance.push({ event: eventOf("late", "post_call") });

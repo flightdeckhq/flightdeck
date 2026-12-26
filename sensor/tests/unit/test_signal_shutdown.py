@@ -930,7 +930,7 @@ def test_session_end_goes_out_when_a_thread_never_releases_the_session_lock(
 ) -> None:
     monkeypatch.setattr(session_module, "_SIGNAL_SHUTDOWN_WAIT_SECS", DRAIN_WAIT_SECS)
     session, client = _session()
-    session._tokens_used = 42
+    session._own_tokens = 42
     held = threading.Event()
     done = threading.Event()
 

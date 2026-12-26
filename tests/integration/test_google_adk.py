@@ -4,7 +4,9 @@ The real sensor (``flightdeck_sensor.init`` + ``patch``) wraps the real
 ADK runner, whose agents call ``LiteLlm`` against a fake OpenAI-compatible
 endpoint: an HTTP server on this machine answering chat completions as
 api.openai.com does, picking each answer by the agent that asks (named in
-its instruction) and by how many turns that agent has had. Everything
+its instruction) and by how many turns that agent has had. One test runs
+ADK's own ``Gemini`` model in its interactions mode against the same
+server, which answers Gemini's Interactions API too. Everything
 from the sensor to the database runs against the dev stack. The tests read
 the stored ``sessions`` and ``events`` rows: the child sessions, their
 parents and roles, the ``agent_handoff`` signal, an error state, and the
@@ -21,6 +23,7 @@ import contextlib
 import json
 import os
 import threading
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
@@ -30,8 +33,10 @@ import pytest
 import flightdeck_sensor
 
 from .conftest import (
+    API_URL,
     INGESTION_URL,
     TOKEN,
+    auth_headers,
     delete_flavor_data,
     query_rows,
     wait_until,
@@ -44,13 +49,18 @@ pytest.importorskip("google.adk.runners")
 pytest.importorskip("litellm")
 
 MODEL = "openai/gpt-4o-mini"
+GEMINI_MODEL = "gemini-3.1-flash-lite"
 APP = "adk_integration"
 USER = "tester"
 # Time for the sensor's posts to be written by the worker.
 STORED_TIMEOUT_SECS = 20.0
+# One read of the stack's API: milliseconds normally.
+API_TIMEOUT_SECS = 5.0
 # The token counts every fake answer reports.
 PROMPT_TOKENS = 20
 COMPLETION_TOKENS = 5
+# What an interaction reports beside them: thoughts, billed as output.
+THOUGHT_TOKENS = 3
 
 
 # ---- the fake OpenAI-compatible endpoint ---------------------------------
@@ -89,19 +99,69 @@ def _answer(step: Any) -> dict[str, Any]:
     }
 
 
+def _interaction(step: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """An interaction for one scripted step, as :func:`_answer`."""
+    if isinstance(step, tuple):
+        name, arguments = step
+        call_id = f"call_{uuid.uuid4().hex[:8]}"
+        answer = {"type": "function_call", "id": call_id, "name": name, "arguments": arguments}
+        status = "requires_action"
+    else:
+        answer = {"type": "model_output", "content": [{"type": "text", "text": step}]}
+        status = "completed"
+    return {
+        "id": f"int_{uuid.uuid4().hex[:8]}",
+        "object": "interaction",
+        "model": request["model"],
+        "status": status,
+        "steps": [answer],
+        "usage": {
+            "total_input_tokens": PROMPT_TOKENS,
+            "total_output_tokens": COMPLETION_TOKENS,
+            "total_thought_tokens": THOUGHT_TOKENS,
+            "total_tokens": PROMPT_TOKENS + COMPLETION_TOKENS + THOUGHT_TOKENS,
+        },
+    }
+
+
+def _event_stream(interaction: dict[str, Any]) -> bytes:
+    """The events of a streamed interaction."""
+    whole = {name: value for name, value in interaction.items() if name != "steps"}
+    (step,) = interaction["steps"]
+    if step["type"] == "function_call":
+        start = {**step, "arguments": {}}
+        delta = {"type": "arguments_delta", "arguments": json.dumps(step["arguments"])}
+    else:
+        start, delta = {"type": step["type"]}, step["content"][0]
+    events: list[dict[str, Any]] = [
+        {"event_type": "interaction.created", "interaction": {**whole, "status": "in_progress"}},
+        {"event_type": "step.start", "index": 0, "step": start},
+        {"event_type": "step.delta", "index": 0, "delta": delta},
+        {"event_type": "step.stop", "index": 0},
+        {"event_type": "interaction.completed", "interaction": whole},
+    ]
+    return b"".join(f"event: {e['event_type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+
+
 class _Endpoint:
-    """Chat completions scripted per agent: each agent's instruction says
-    "You are <name>.", and its n-th request gets its n-th step."""
+    """Chat completions and Gemini interactions scripted per agent: each
+    agent's instruction says "You are <name>.", and its n-th request gets
+    its n-th step."""
 
     def __init__(self, scripts: dict[str, list[Any]]) -> None:
         self.scripts = {name: list(steps) for name, steps in scripts.items()}
         self.lock = threading.Lock()
+        # The interaction requests, in the order they came.
+        self.interactions: list[dict[str, Any]] = []
+        # The answers of the background runs, each read by its id.
+        self.runs: dict[str, dict[str, Any]] = {}
         endpoint = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                text = json.dumps(body.get("messages", []))
+                is_interaction = self.path.endswith("/interactions")
+                text = json.dumps(body.get("system_instruction" if is_interaction else "messages"))
                 agent = next((n for n in endpoint.scripts if f"You are {n}." in text), None)
                 with endpoint.lock:
                     steps = endpoint.scripts.get(agent) if agent else None
@@ -111,8 +171,30 @@ class _Endpoint:
                     self.end_headers()
                     self.wfile.write(b'{"error": {"message": "no scripted answer"}}')
                     return
-                payload = json.dumps(_answer(step)).encode()
+                content_type = "application/json"
+                if is_interaction:
+                    endpoint.interactions.append(body)
+                    interaction = _interaction(step, body)
+                    if body.get("background"):
+                        endpoint.runs[interaction["id"]] = interaction
+                        interaction = {
+                            name: interaction[name] for name in ("id", "object", "model")
+                        } | {"status": "queued"}
+                    payload = json.dumps(interaction).encode()
+                    if body.get("stream"):
+                        content_type, payload = "text/event-stream", _event_stream(interaction)
+                else:
+                    payload = json.dumps(_answer(step)).encode()
                 self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_GET(self) -> None:
+                run = endpoint.runs.get(self.path.partition("?")[0].rsplit("/", 1)[1])
+                payload = json.dumps(run or {}).encode()
+                self.send_response(200 if run else 404)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -125,8 +207,12 @@ class _Endpoint:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    @property
     def base_url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+        return f"{self.origin}/v1"
 
     def __enter__(self) -> _Endpoint:
         self.thread.start()
@@ -150,16 +236,17 @@ def broken_tool(item: str) -> dict[str, str]:
     raise ValueError("the tool failed")
 
 
-def _agent(name: str, base_url: str, **kwargs: Any) -> Any:
+def _agent(name: str, base_url: str, *, model: Any = None, **kwargs: Any) -> Any:
     from google.adk.agents import LlmAgent
     from google.adk.models.lite_llm import LiteLlm
 
-    model = LiteLlm(model=MODEL, api_base=base_url, api_key="sk-test")
+    if model is None:
+        model = LiteLlm(model=MODEL, api_base=base_url, api_key="sk-test")
     kwargs.setdefault("description", name)
     return LlmAgent(name=name, model=model, instruction=f"You are {name}.", **kwargs)
 
 
-async def _run(root: Any, text: str) -> list[Any]:
+async def _run(root: Any, text: str, run_config: Any = None) -> list[Any]:
     from google.adk.runners import InMemoryRunner
     from google.genai import types
 
@@ -169,7 +256,10 @@ async def _run(root: Any, text: str) -> list[Any]:
     return [
         event
         async for event in runner.run_async(
-            user_id=USER, session_id=adk_session.id, new_message=message
+            user_id=USER,
+            session_id=adk_session.id,
+            new_message=message,
+            run_config=run_config,
         )
     ]
 
@@ -188,10 +278,20 @@ def _sessions(flavor: str) -> list[dict[str, Any]]:
 
 def _events(flavor: str) -> list[dict[str, Any]]:
     return query_rows(
-        "SELECT id::text, session_id::text, event_type, model, tool_name, has_content,"
-        " tokens_total, payload FROM events WHERE flavor = :'flavor' ORDER BY occurred_at",
+        "SELECT id::text, session_id::text, event_type, provider, model, tool_name, has_content,"
+        " tokens_input, tokens_output, tokens_total, payload"
+        " FROM events WHERE flavor = :'flavor' ORDER BY occurred_at",
         flavor=flavor,
     )
+
+
+def _stored_input(event_id: str) -> Any:
+    """The request input ``GET /v1/events/:id/content`` serves."""
+    request = urllib.request.Request(
+        f"{API_URL}/v1/events/{event_id}/content", headers=auth_headers()
+    )
+    with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECS) as response:
+        return json.loads(response.read())["input"]
 
 
 @pytest.fixture
@@ -316,6 +416,99 @@ def test_sub_agents_hand_off_and_error_land_as_designed(flavor: str) -> None:
         "transfer_to_agent",
     ]
     assert {e["session_id"] for e in tool_calls} == {root}
+
+
+def test_interactions_mode_is_metered(flavor: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADK's ``Gemini(use_interactions_api=True)``: whole, streamed, and on
+    the deferred tier, whose requests are background runs ADK polls."""
+    root = str(uuid.uuid4())
+    # A key for the client ADK builds, and nothing that sends it elsewhere.
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    for name in ("GEMINI_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"):
+        monkeypatch.delenv(name, raising=False)
+    flightdeck_sensor.init(
+        server=INGESTION_URL,
+        token=TOKEN,
+        session_id=root,
+        agent_type="coding",
+        capture_prompts=True,
+        quiet=True,
+    )
+    flightdeck_sensor.patch(
+        providers=[flightdeck_sensor.Provider.GOOGLE_GENAI, flightdeck_sensor.Provider.GOOGLE_ADK],
+        quiet=True,
+    )
+    from google.adk.agents.run_config import RunConfig, StreamingMode
+    from google.adk.models import interactions_utils
+    from google.adk.models.google_llm import Gemini
+    from google.adk.tools.agent_tool import AgentTool
+
+    # ADK waits 5 s before its first poll.
+    monkeypatch.setattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS", 0)
+    modes = (
+        RunConfig(streaming_mode=StreamingMode.NONE),
+        RunConfig(streaming_mode=StreamingMode.SSE),
+        RunConfig(service_tier="deferred"),
+    )
+    scripts = {
+        "triage_agent": [("expert_agent", {"request": "why?"}), "so it is"] * len(modes),
+        "expert_agent": ["because"] * len(modes),
+    }
+    with _Endpoint(scripts) as endpoint:
+
+        def agent(name: str, **kwargs: Any) -> Any:
+            model = Gemini(model=GEMINI_MODEL, use_interactions_api=True, base_url=endpoint.origin)
+            return _agent(name, endpoint.origin, model=model, **kwargs)
+
+        triage = agent("triage_agent", tools=[AgentTool(agent("expert_agent"))])
+        for mode in modes:
+            events = asyncio.run(_run(triage, "why?", mode))
+            assert events[-1].content.parts[0].text == "so it is"
+        sent = endpoint.interactions
+    flightdeck_sensor.teardown()
+    # Each run: the root's call to the expert, the expert's answer, and the
+    # root's answer, which continues its first interaction.
+    assert len(sent) == 9
+    assert [bool(body.get("stream")) for body in sent[::3]] == [False, True, False]
+    assert [bool(body.get("background")) for body in sent[::3]] == [False, False, True]
+    assert ["previous_interaction_id" in body for body in sent] == [False, False, True] * 3
+
+    def landed() -> bool:
+        rows = _sessions(flavor)
+        return (
+            len(rows) >= 1 + len(modes)
+            and all(r["ended"] for r in rows)
+            and sum(e["event_type"] == "post_call" for e in _events(flavor)) >= len(sent)
+        )
+
+    wait_until(landed, timeout=STORED_TIMEOUT_SECS, msg=f"{flavor}: 4 sessions and 9 calls")
+    children = [r for r in _sessions(flavor) if r["session_id"] != root]
+    assert [(r["agent_role"], r["parent_session_id"]) for r in children] == [
+        ("expert_agent", root)
+    ] * len(modes)
+    events = _events(flavor)
+    assert not [e for e in events if e["event_type"] == "llm_error"]
+    assert sum(e["event_type"] == "pre_call" for e in events) == len(sent)
+    # In the order the calls were made, streamed or not: a streamed call is
+    # reported before the agent it asked for runs.
+    posts = [e for e in events if e["event_type"] == "post_call"]
+    assert [p["payload"]["stop_reason"] for p in posts] == [
+        "requires_action",
+        "completed",
+        "completed",
+    ] * len(modes)
+    assert ["streaming" in p["payload"] for p in posts] == [bool(b.get("stream")) for b in sent]
+    assert {(p["session_id"], p["provider"], p["model"]) for p in posts} == {
+        (root, "google", GEMINI_MODEL)
+    }
+    assert {(p["tokens_input"], p["tokens_output"]) for p in posts} == {
+        (PROMPT_TOKENS, COMPLETION_TOKENS + THOUGHT_TOKENS)
+    }
+    assert [_stored_input(p["id"]) for p in posts] == [body["input"] for body in sent]
+    tool_calls = [e for e in events if e["event_type"] == "tool_call"]
+    assert [(e["tool_name"], e["session_id"]) for e in tool_calls] == [
+        ("expert_agent", root)
+    ] * len(modes)
 
 
 def _live_caller_of(tool_agent: Any) -> Any:

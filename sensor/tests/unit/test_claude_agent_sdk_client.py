@@ -445,3 +445,22 @@ def test_a_message_read_while_the_client_disconnects_opens_no_session(
     asyncio.run(go())
     assert {e["session_id"] for e in queue.events} == {FIRST}
     assert _kinds(queue).count("session_start") == 1
+
+
+def test_a_run_that_ended_before_its_init_message_was_read_opens_no_session(
+    clis: Any, queue: _Queue
+) -> None:
+    sdk, script = clis
+    script([[_init(), _says("m1"), _result()]])
+
+    async def go() -> None:
+        client = sdk.ClaudeSDKClient()
+        await client.connect()
+        await client.query("hi")
+        client._flightdeck_run.end()
+        seen = [type(m).__name__ async for m in client.receive_response()]
+        assert seen == ["SystemMessage", "AssistantMessage", "ResultMessage"]
+        await client.disconnect()
+
+    asyncio.run(go())
+    assert queue.events == []

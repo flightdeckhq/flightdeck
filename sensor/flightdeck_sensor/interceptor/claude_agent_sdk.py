@@ -630,6 +630,8 @@ class SdkRun:
         try:
             self._flush_all()
             if self.session_id is None or self._ended:
+                # An init message read after this opens nothing.
+                self._ended = True
                 return
             for tool_use_id in list(self._waiting):
                 self._send_tool(tool_use_id)

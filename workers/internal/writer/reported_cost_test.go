@@ -1,15 +1,20 @@
 package writer
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
 	"math"
 	"math/rand"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/flightdeckhq/flightdeck/storage/storagetest"
+	"github.com/flightdeckhq/flightdeck/workers/internal/logcap"
 )
 
 // reportedCosts are costs a client could send and what is stored of
@@ -108,6 +113,69 @@ func TestInsertEvent_ReportedCostIsTheSameOnBothBackends(t *testing.T) {
 			t.Errorf("%s: SQLite returns %v, Postgres %v", tc.name, showAmount(sq[i]), showAmount(pg[i]))
 		}
 	}
+}
+
+// An event whose cost cannot be stored keeps its captured content, and
+// one log line names its session. The line is written before the
+// database can refuse the row, so the id on it is capped.
+func TestInsertEventWithContent_LogsTheCostItDrops(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		w, _ := newTestWriter(db)
+		sessionID := testSession(t, db)
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		t.Cleanup(func() { slog.SetDefault(previous) })
+		// insert stores a call of the given cost with content and returns
+		// the warnings it logged.
+		insert := func(sessionID string, cost float64) (string, []string, error) {
+			logs.Reset()
+			id, err := w.InsertEventWithContent(ctx, EventRow{
+				SessionID: sessionID, Flavor: "writer-test", EventType: "post_call", HasContent: true,
+				CostReported: &cost, CostSource: "provider", OccurredAt: time.Now().UTC(),
+			}, json.RawMessage(`{"provider":"openai","model":"m","messages":[{"role":"user","content":"hi"}],"response":{}}`))
+			var warned []string
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(line, "reported cost does not fit its column") {
+					warned = append(warned, line)
+				}
+			}
+			return id, warned, err
+		}
+
+		id, warned, err := insert(sessionID, costReportedLimit)
+		if err != nil {
+			t.Fatalf("the event was not stored: %v", err)
+		}
+		if len(warned) != 1 || !strings.Contains(warned[0], "session_id="+sessionID) {
+			t.Errorf("logged %q, want one line naming session %s", warned, sessionID)
+		}
+		var cost *float64
+		var contents int
+		if err := db.Reader().QueryRowContext(ctx, `
+			SELECT CAST(cost_reported AS DOUBLE PRECISION),
+			       (SELECT COUNT(*) FROM event_content WHERE event_id = events.id)
+			FROM events WHERE id = $1`, id).Scan(&cost, &contents); err != nil {
+			t.Fatal(err)
+		}
+		if cost != nil || contents != 1 {
+			t.Errorf("stored cost %v and %d content rows, want no cost and 1", showAmount(cost), contents)
+		}
+
+		if _, warned, err := insert(sessionID, 0.000962585); err != nil || len(warned) != 0 {
+			t.Errorf("a cost that fits: logged %q, err %v; want neither", warned, err)
+		}
+
+		malformed := strings.Repeat("s", 1<<20)
+		if _, warned, err = insert(malformed, costReportedLimit); err == nil {
+			t.Error("an event of a malformed session id was stored")
+		}
+		// The capped id and a few short keys.
+		if len(warned) != 1 || len(warned[0]) > logcap.MaxID+512 {
+			t.Errorf("logged %d lines, the first %.200q; want one with the id capped", len(warned), warned)
+		}
+	})
 }
 
 // roundingSamples is how many generated costs are compared with

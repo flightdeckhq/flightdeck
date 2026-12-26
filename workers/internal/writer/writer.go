@@ -646,7 +646,7 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inser
 		// The columns are set together or not at all.
 		costSource = ""
 		slog.Warn("reported cost does not fit its column; storing the event without it",
-			"event_type", logcap.EventType(row.EventType), "session_id", row.SessionID)
+			"event_type", logcap.EventType(row.EventType), "session_id", logcap.ID(row.SessionID))
 	}
 	var eventID string
 	err = q.QueryRowContext(ctx, `

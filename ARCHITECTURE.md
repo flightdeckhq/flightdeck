@@ -2150,17 +2150,24 @@ method is a call: no policy check, no `pre_call`. The session keeps the
 unfinished runs it started by interaction id
 (`Session.pending_interactions`, at most 256), and a `get` or `cancel` of
 any other id reports nothing, so reading an old interaction counts
-nothing. A pending run holds its last answer and, with content capture on
-only, the request as sent. It does not hold the caller's own `input`,
-which can carry images: an application that never reads a result would
-keep it in memory until the session ends.
+nothing.
+
+What a pending run holds stays in memory until its result is read or the
+session ends. With content capture off it is what the report reads: the
+`model`, `agent` and `tools` of the request and, of the last answer, the
+status, model, service tier, token counts, error codes and the names of
+its calls. The caller's `input`, which can carry images, is not among them;
+the Gemini API repeats it in its answers to `get` and `cancel`. With
+content capture on a run also holds what is to be stored: the request as
+sent and the last answer as received.
 
 - The first `get` that returns the run finished (any status but those two;
   `requires_action` is finished, because the next turn is a new `create`)
   reports the `post_call`, with its usage, content, tool calls and, for a
   failed run, its `llm_error`. A `get` with `stream=True` reports as its
-  `interaction.completed` event is read, a view of either as the response
-  is parsed.
+  `interaction.completed` event is read, through a view too. Of the views
+  of a whole answer, `with_raw_response` reports at once and
+  `with_streaming_response` as the response is parsed.
 - A `cancel` reports the same way when its answer is finished and carries
   usage. Google says that the state after a cancel can lag, so a finished
   answer without usage only updates the run's last status. The Gemini API
@@ -2180,9 +2187,10 @@ keep it in memory until the session ends.
   it finished), whole seconds as the API gives them. It is null when
   either is missing, when the difference is not above zero or is more than
   the time since the `create`, for a run that was ever `queued` or is on
-  the `deferred` tier, whose queue can last a day, and for a report on the
-  estimate at the session's end. The time until the result was read is
-  never used: it measures how often the application polls.
+  the `deferred` tier, whose queue can last a day, and for a run still
+  pending at the session's end or pushed out by a 257th. The time until
+  the result was read is never used: it measures how often the application
+  polls.
 
 *Limits.* A background run that finishes after its session's end, or whose
 result another process or a webhook receives, is reported on the
@@ -11881,8 +11889,10 @@ a plain call's does; the Claude Code plugin emits one per
 
 The primary LLM-call event. Carries `tokens_input`, `tokens_output`,
 `tokens_total`, `tokens_cache_read`, `tokens_cache_creation`,
-`latency_ms`, `model`, and `framework`. `tokens_cache_read` is the
-prompt-cache read, a subset of `tokens_input`: Anthropic's
+`latency_ms`, `model`, and `framework`. `latency_ms` is null on a Gemini
+background run whose duration is not known (see google-genai (Gemini),
+Interactions); the latency metrics skip such a call. `tokens_cache_read`
+is the prompt-cache read, a subset of `tokens_input`: Anthropic's
 `cache_read_input_tokens`, or OpenAI's `cached_tokens` usage detail
 (`prompt_tokens_details` on chat, `input_tokens_details` on Responses,
 on direct and streamed calls alike). `tokens_cache_creation` is the
@@ -11903,9 +11913,6 @@ one-hour share of Anthropic's cache writes
 is used).
 Operator-actionable enrichment additionally carries:
 
-- `latency_ms` is null on a Gemini background run whose duration is not
-  known (see google-genai (Gemini), Interactions); the latency metrics
-  skip such a call.
 - `estimated_via`: passthrough from the pre-call estimator so a row
   scanner sees the attribution without fetching the sibling pre_call.
 - `provider_metadata`: `{platform, ratelimit_remaining_tokens,

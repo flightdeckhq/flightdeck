@@ -421,6 +421,18 @@ All notable changes to Flightdeck are documented here.
   turn of a resumed run, or of a run on a custom transport, reports only
   the calls the SDK showed. Runs already stored keep their low output
   counts: there is nothing to correct them from.
+- **A Claude Agent SDK client that connects again is reported again.**
+  When a `ClaudeSDKClient` disconnected and connected again with `resume`
+  or `continue_conversation`, nothing of the second connection reached
+  Flightdeck: its calls, tokens and tools were missing, and a token budget
+  did not count them. The second connection now re-opens the session, adds
+  to it and closes it again. The sensor also takes the client's options as
+  they are when it connects, not when it was built: a `resume` you set on
+  your own options object in between was ignored, and a fork set up that
+  way was billed the first run's tokens again. A stop for one connection
+  no longer blocks the prompts of the next, and a client built before
+  `flightdeck_sensor.init()` or `patch()` is reported from its next
+  connection.
 - **A failed Claude Agent SDK run with `capture_prompts` off stores no
   text.** The sensor sent the failed run's result, Claude Code's own
   message about the failure, as `error.message` of its `session_end`

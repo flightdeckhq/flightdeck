@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,6 +103,12 @@ func workerEventType(t *testing.T) reflect.Type {
 			if spec, ok := n.(*ast.TypeSpec); ok {
 				specs[spec.Name.Name] = spec.Type
 			}
+			// goTypeOf copies fields, not methods, so a type that decodes
+			// itself would be modelled wrongly.
+			if fn, ok := n.(*ast.FuncDecl); ok && fn.Recv != nil &&
+				(fn.Name.Name == "UnmarshalJSON" || fn.Name.Name == "UnmarshalText") {
+				t.Fatalf("a type of the worker has its own %s, which this test cannot model", fn.Name.Name)
+			}
 			return true
 		})
 	}
@@ -153,10 +160,14 @@ func (acceptingToken) Validate(context.Context, string) (auth.ValidationResult, 
 	return auth.ValidationResult{Valid: true}, nil
 }
 
-type countingPublisher struct{ published int }
+type countingPublisher struct {
+	published int
+	last      []byte
+}
 
-func (p *countingPublisher) Publish(string, []byte) (uint64, error) {
+func (p *countingPublisher) Publish(_ string, body []byte) (uint64, error) {
 	p.published++
+	p.last = body
 	return 1, nil
 }
 
@@ -262,6 +273,80 @@ func survivesReencoding(t *testing.T, worker reflect.Type, body []byte) bool {
 		t.Fatal(err)
 	}
 	return json.Unmarshal(again, reflect.New(worker).Interface()) != nil
+}
+
+// A heartbeat is checked as it is published, encoded again: a whole number
+// with a fraction or an exponent passes and reaches the worker as an
+// integer. The events endpoint publishes what was sent, so it refuses it.
+func TestFieldTypes_HeartbeatWritesAWholeNumberAsAnInteger(t *testing.T) {
+	for _, value := range []string{"5.0", "5e0"} {
+		body := eventWith(t, "latency_ms", value)
+		pub := &countingPublisher{}
+		if code, resp := postTo(EventsHandler(acceptingToken{}, pub, noDirectives{}, nil, nil), body); code != http.StatusBadRequest {
+			t.Errorf("/v1/events: latency_ms %s: %d %s, want 400", value, code, resp)
+		}
+		if code, resp := postTo(HeartbeatHandler(acceptingToken{}, pub, noDirectives{}), body); code != http.StatusOK {
+			t.Errorf("/v1/heartbeat: latency_ms %s: %d %s, want 200", value, code, resp)
+		}
+		if pub.published != 1 || !strings.Contains(string(pub.last), `"latency_ms":5,`) {
+			t.Errorf("latency_ms %s: published %d, last %s", value, pub.published, pub.last)
+		}
+	}
+}
+
+// A null in an optional field is accepted, except in the fields listed
+// here, which ARCHITECTURE.md names: their event types check them whenever
+// the key is there.
+func TestEventsHandler_NullInAnOptionalField(t *testing.T) {
+	refusing := map[string][]string{
+		"session_start":     nil,
+		"session_end":       {"close_reason"},
+		"session_signal":    nil,
+		"tool_call":         nil,
+		"mcp_tool_call":     nil,
+		"mcp_resource_read": nil,
+		"directive_result":  nil,
+		"pre_call":          {"estimated_via", "policy_decision_pre"},
+		"post_call":         {"estimated_via", "policy_decision_post", "provider_metadata"},
+		"embeddings":        {"estimated_via", "output_dimensions", "policy_decision_post", "provider_metadata"},
+		"llm_error":         {"retry_attempt", "terminal"},
+	}
+	required := []string{"session_id", "event_type", "agent_id", "agent_type", "client_type", "sensor_version", "signal"}
+	for eventType, want := range refusing {
+		event := map[string]any{
+			"session_id":     "22222222-2222-4222-8222-222222222222",
+			"agent_id":       "11111111-1111-4111-8111-111111111111",
+			"agent_type":     "production",
+			"client_type":    "flightdeck_sensor",
+			"event_type":     eventType,
+			"sensor_version": "1",
+			"signal":         "turn_ended",
+		}
+		var got []string
+		for _, field := range eventFieldNames {
+			if slices.Contains(required, field) {
+				continue
+			}
+			event[field] = nil
+			body, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			delete(event, field)
+			pub := &countingPublisher{}
+			code, resp := postTo(EventsHandler(acceptingToken{}, pub, noDirectives{}, nil, nil), body)
+			switch {
+			case code == http.StatusBadRequest && strings.Contains(resp, field) && pub.published == 0:
+				got = append(got, field)
+			case code != http.StatusOK || pub.published != 1:
+				t.Errorf("%s: %s null: %d %s, published %d", eventType, field, code, resp, pub.published)
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s refuses null in %v, want %v", eventType, got, want)
+		}
+	}
 }
 
 // The messages a client reads, and what a field name's spelling or its

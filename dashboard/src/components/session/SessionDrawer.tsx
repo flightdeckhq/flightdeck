@@ -2312,7 +2312,7 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
         )}
         {activeTab === "prompts" && (
           event.event_type === "session_signal"
-            ? <SignalPromptsPanel event={event} />
+            ? <SignalPromptsPanel event={event} session={session} />
             : event.has_content
               ? (
                 <PromptViewer

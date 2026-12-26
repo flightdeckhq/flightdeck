@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"os/exec"
+	"runtime"
 )
 
 // CursorTransports is every way Cursor's programs are known to pass a
@@ -24,16 +25,19 @@ func CursorTransports() ([]Transport, error) {
 			continue
 		}
 		script := func(ctx context.Context, text string) *exec.Cmd { return exec.CommandContext(ctx, shell, "-c", text) }
+		about := func(ctx context.Context) *exec.Cmd {
+			return script(ctx, `echo "$0, bash ${BASH_VERSION:-no}, zsh ${ZSH_VERSION:-no}"`)
+		}
 		all = append(all,
-			Transport{Name: name + ", stdin", command: func(ctx context.Context, line string, payload []byte, _ string) (*exec.Cmd, error) {
+			Transport{Name: name + ", stdin", about: about, command: func(ctx context.Context, line string, payload []byte, _ string) (*exec.Cmd, error) {
 				cmd := script(ctx, line)
 				cmd.Stdin = bytes.NewReader(payload)
 				return cmd, nil
 			}},
-			Transport{Name: name + ", pipe", command: func(ctx context.Context, line string, payload []byte, _ string) (*exec.Cmd, error) {
+			Transport{Name: name + ", pipe", about: about, command: func(ctx context.Context, line string, payload []byte, _ string) (*exec.Cmd, error) {
 				return script(ctx, "printf %s '"+base64.StdEncoding.EncodeToString(payload)+"' | base64 -d | "+line), nil
 			}},
-			Transport{Name: name + ", here-document", command: func(ctx context.Context, line string, payload []byte, _ string) (*exec.Cmd, error) {
+			Transport{Name: name + ", here-document", about: about, command: func(ctx context.Context, line string, payload []byte, _ string) (*exec.Cmd, error) {
 				return script(ctx, line+" <<'END_OF_PAYLOAD'\n"+string(payload)+"\nEND_OF_PAYLOAD\n"), nil
 			}},
 		)
@@ -42,3 +46,5 @@ func CursorTransports() ([]Transport, error) {
 }
 
 func gitBash() (string, error) { return exec.LookPath("bash") }
+
+func ownConsole() string { return runtime.GOOS + "/" + runtime.GOARCH }

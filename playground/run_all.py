@@ -21,9 +21,9 @@ import sys
 import time
 from pathlib import Path
 
-# Python-version gate: 3.11–3.13. The sensor supports 3.11–3.14
+# Python-version gate: 3.11–3.13. The sensor supports 3.11–3.15
 # (sensor/pyproject.toml requires-python), but crewai 1.x metadata bars
-# 3.14, so a run on the wrong interpreter would silently SKIP every
+# 3.14 and later, so a run on the wrong interpreter would silently SKIP every
 # crewai-touching demo and mask real coverage gaps -- the failure mode
 # the single-venv discipline exists to eliminate. Refuse to run instead of producing a
 # misleading green matrix.

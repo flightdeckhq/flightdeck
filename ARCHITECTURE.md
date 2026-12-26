@@ -327,7 +327,7 @@ flightdeck/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
 │   └── tests/
 │       ├── conftest.py         # Mock control plane + provider fixtures
-│       └── unit/               # 50 test files, plus the child-process helpers some of them run
+│       └── unit/               # The unit tests, plus the child-process helpers some of them run
 │           ├── _child_process.py
 │           ├── _lazy_patch_child.py
 │           ├── _signal_child.py
@@ -1333,8 +1333,8 @@ different levels:
   on a sync client's, `async with` on an async client's) and carries its
   class name, so an `async with` on a sync client's manager raises the
   `TypeError` the SDK's manager raises, at the same moment (its module
-  stays the sensor's, so Python 3.14, which prints a class with its
-  module, names that module in the message). The helper keeps the SDK's
+  stays the sensor's, so Python 3.14 and 3.15, which print a class with
+  its module, name that module in the message). The helper keeps the SDK's
   stream state for the events it reads, so the guard takes the helper's
   assembly (a chat helper's `current_completion_snapshot`, a Responses
   helper's terminal `Response` or the snapshot its state folded) rather
@@ -2878,8 +2878,8 @@ inside another graph run:
   set as taken over; a stream the wrapper closes leaves the set first,
   as the loop's own close takes it out, so a shutdown sweep that starts
   meanwhile leaves it to the wrapper. A stream no loop tracked (run
-  under `nest_asyncio`, though on Python 3.14, LangGraph's async streams
-  fail under nest_asyncio once a step waits on a running node; or while
+  under `nest_asyncio`, though on Python 3.14 and 3.15, LangGraph's async
+  streams fail under nest_asyncio once a step waits on a running node; or while
   another library's async-generator hooks replace the loop's) and one
   closed under another loop than the one that tracked it are closed at
   once. A loop that keeps that set out of
@@ -3231,9 +3231,9 @@ stream instead. The `query()` wrap sits on the SDK's internal
 so a caller that imported `query` before `patch()` ran is still
 observed; the SDK version is pinned below 0.3 for that reason.
 
-Each `query()` call, and each `ClaudeSDKClient` connection, is one
-Flightdeck session. Its id is the Claude Code session id the SDK's
-`init` message reports, and it belongs to a separate agent:
+Each `query()` call, and each `ClaudeSDKClient` connection, is one run,
+reported as a Flightdeck session. Its id is the Claude Code session id
+the SDK's `init` message reports, and it belongs to a separate agent:
 `client_type=claude_agent_sdk`, with the sensor's `agent_type`,
 `agent_name`, `user`, `hostname` and flavor (the agent id differs from
 the sensor session's because `client_type` is part of its derivation).
@@ -3260,9 +3260,31 @@ the run does: the `query()` stream is exhausted or closed, or the
 an `error` with `type` (the result's `terminal_reason`, else its
 `subtype`), `http_status` when an API call failed with one, and, only
 under `capture_prompts`, `message`: the result's `errors`, or its text
-when an API error is what it holds. The result's text is otherwise the
-model's own words (a refusal, for one), which the run's last `post_call`
-already carries under capture.
+when an API call failed with an HTTP status. A model call that failed
+without one is quoted by its `llm_error` alone. A refusal is such a call:
+Claude Code closes the turn with a message of its own (`error`
+`invalid_request`, `stop_reason` `refusal`) and repeats its text as the
+result, and what the model wrote before it stopped is in the call's
+content like any reply.
+
+A client can connect again after it disconnected, or after its connection
+failed. Each connection is observed on its own, when `connect()` is
+called: for the sensor session active then, from the client's options as
+they are then, and with callbacks of its own. So a client built before
+`init` or `patch` is observed from its next connection, a change to its
+options between two connections counts, and a stop or a budget notice
+ends with the run it came for. The options are copied for the connection:
+the client's `options` stay the application's own. A `connect()` on a
+client that never disconnected first ends the run before it.
+
+Claude Code keeps the session id when the new connection resumes the
+session (`resume` or `continue_conversation`) and gives another one
+otherwise, and with `fork_session`. The same id is the same Flightdeck
+session: another `session_start` re-opens it (see Session attachment
+flow), the run's events and tokens add to the ones before, and its
+`session_end` closes it again. A connection that resumes is counted like
+any resumed run (see Token counts), also when the same client reported
+the run before.
 
 A client's messages are read from `receive_messages()` and from
 `receive_response()`, both wrapped: with the SDK's
@@ -3447,6 +3469,27 @@ Control), else it is null.
 
 A tool's result and error text are held in memory only until its event is
 sent.
+
+**Text outside content.** Captured text goes in an event's `content`.
+Three fields outside it can hold text the SDK supplies too, and hold it
+only under `capture_prompts`:
+
+| Field | Capture on | Capture off |
+|---|---|---|
+| `error.message` of a `tool_call` or `mcp_tool_call` | the failed tool's error text | `<redacted>` |
+| `error.error_message` of an `llm_error` | `Claude Code API error: <error value, else HTTP status>`, then the result's text, cut at 200 characters | the same without the text |
+| `error.message` of a `session_end` | the result's `errors`, or its text when an API call failed with an HTTP status, cut at 1000 characters | absent |
+
+An event's other strings are names, ids, the run's context and Claude
+Code's own fixed values: a result's `subtype`, `terminal_reason` and
+`stop_reason`, the `error` value of a failed call, a refusal's
+`decision_reason_type`, and what started a turn or a compaction. Some
+of the SDK's text is read in neither mode: the wording of a
+`permission_denied` message (`message`, `decision_reason`), the inputs in
+a result's `permission_denials`, its `structured_output`, a background
+task's summary, and what the CLI writes to stderr, which goes to the
+application's `stderr` callback when it set one and else to the process's
+own stderr.
 
 The billing mode follows the plugin's precedence, over the CLI's
 environment (the process's, overlaid by the options' `env`): an explicit
@@ -5681,6 +5724,16 @@ It is not in the help. The hook's input is one JSON object on stdin; its
 the handler that reads its payloads. No agent has a handler yet, so the
 command reads its input and decides nothing.
 
+**A byte-order mark** before the payload is dropped, two as well as one, and
+UTF-16 with its mark is read too: a handler always gets UTF-8 without one. No
+agent's documentation names an encoding, and JSON allows no mark, but Cursor's
+desktop app on Windows pipes the payload into the command with PowerShell.
+That puts the mark of the encoding it writes in (`$OutputEncoding`) in front.
+Windows PowerShell 5.1 adds another one, in UTF-8, when the code page of its
+console is 65001, which it is everywhere on a Windows set to use UTF-8. The
+strings of the other agents (below) leave the shell's own stdin to the binary,
+where no shell adds anything.
+
 **A hook that fails, for any reason, decides nothing.** Each of these
 agents reads some exit status of a hook as a refusal, so the runner keeps
 these rules for all of them:
@@ -5752,20 +5805,23 @@ is sent without any of this text.
 
 **Events that could not be sent** are kept, without their content, at most
 200 per agent and 47 hours (ingestion refuses an event older than 48), and
-the next hook sends them, oldest first. A hook that can only report sends
-them before its own event and has its whole time for it, less the quarter
-of a second above. A hook whose answer the agent waits for decides and
-sends its own event first, then spends at most 100 ms on kept ones in all
-and stops at the first that does not finish in that time; the rest stay
-for a later hook. Two of its events stay behind kept ones: a `session_end`
-behind any, because a call the server gets after the end is not counted,
-and a `session_start` behind the kept end of the same session's last run,
-which would close the new one. A kept event that cannot be read holds up
-the ones after it for a minute, is then passed over, and is deleted after
-47 hours. Past 200 the oldest goes. Kept is what a later attempt can
-deliver: after no answer, a refused token, a 404, a 429 or a 5xx. An event
-ingestion itself refuses (a 400 with its error, a 413) is dropped, and so
-is one kept for another server than the saved one.
+the next hook sends them, oldest first. An event is kept behind all that
+are there already, whatever the clock says: two hooks can keep theirs
+within one tick of it, up to 16 ms on Windows, and it can be set back. A
+hook that can only report sends them before its own event and has its
+whole time for it, less the quarter of a second above. A hook whose answer
+the agent waits for decides and sends its own event first, then spends at
+most 100 ms on kept ones in all and stops at the first that does not
+finish in that time; the rest stay for a later hook. Two of its events
+stay behind kept ones: a `session_end` behind any, because a call the
+server gets after the end is not counted, and a `session_start` behind the
+kept end of the same session's last run, which would close the new one. A
+kept event that cannot be read holds up the ones after it for a minute, is
+then passed over, and is deleted after 47 hours. Past 200 the oldest goes.
+Kept is what a later attempt can deliver: after no answer, a refused
+token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a 400
+with its error, a 413) is dropped, and so is one kept for another server
+than the saved one.
 
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:
@@ -12452,7 +12508,11 @@ Prompts tab shows its captured text instead, and without it the
 capture-disabled message for a signal whose text the plugin always
 sends while capture is on (`context_compacted`, `notification`,
 `task_created`, `task_completed`, `elicitation_requested`), otherwise
-"This event carries no captured text." An embeddings event's Prompts
+"This event carries no captured text." A `context_compacted` signal of a
+Claude Agent SDK run (`client_type` is `claude_agent_sdk`, on the event
+from `GET /v1/events` and otherwise on its run) reads the latter: the SDK
+does not give the summary, whatever the capture setting.
+An embeddings event's Prompts
 tab (the drawer passes `PromptViewer` the event's type and its
 `output_dimensions`) shows, under the provider header, the input its
 request sent, under the provider's name for it: Input for an OpenAI or
@@ -12781,7 +12841,11 @@ a call from a client that reports none keeps its base rows. An event
 that names no model (Claude Code's prompt record over OpenTelemetry
 carries none) shows `—` in its Model row and leaves the model out of
 its feed line, a line with nothing else reading `—`; no surface shows
-a model it was not told. A streaming block that holds only `ttft_ms`
+a model it was not told. A `post_call`'s feed line ends `calls not in
+the stream` when its `provider_metadata.query_source` is `unlisted`, and
+`output estimated` when it has an `output_tokens_source`, whichever its
+value; `<EnrichmentSummary>`'s provider metadata lists both keys as
+sent. A streaming block that holds only `ttft_ms`
 and `final_outcome` lists TTFT and Stream outcome and no chunk rows.
 
 The same `<EnrichmentSummary>` and `<SurroundingEventsList>`
@@ -13944,8 +14008,8 @@ no other protocol, its public attributes are the SDK manager's, read
 without sending anything, and it carries the SDK class's name, so a
 misuse (iterating it before entering it, the other client kind's
 `with`) raises the exception type the SDK's manager raises, at the same
-moment; the message is the SDK's word for word except on Python 3.14,
-which prints a class with its module, the sensor's here. On the
+moment; the message is the SDK's word for word except on Python 3.14 and
+3.15, which print a class with its module, the sensor's here. On the
 Anthropic, OpenAI, litellm and google-genai SDKs every other object the
 sensor hands back for a stream helper, a streamed call or a raw or
 streaming view (a stream guard, a view's response proxy, a litellm
@@ -14627,8 +14691,14 @@ interrupted`, then who stopped it when `interrupted_by` says so (`by
 user`, `by another session`, `by a hook or service`) and the reason
 unless it is `stop` or `other` (`turn interrupted · by user · permission
 denied`); for any other outcome it reads `turn ended · <outcome>`. The
-other two read `skill command · /<command_name> · <tool_name>` and
-`directory added · <directory>`.
+SDK's `success` is left out, being what a turn is expected to do, and
+reads `failed` when `is_error` is true, since the SDK also says `success`
+of a turn that ended on an API failure. Either line then gives the turn's
+time, its model turns and its reported cost, each when the signal has it:
+`turn ended · 12.4s · 3 model turns · $0.012 reported`, `turn ended ·
+error_max_turns · 1m 5s · 20 model turns`. The other two read
+`skill command · /<command_name> · <tool_name>` and `directory added ·
+<directory>`.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the
@@ -18287,7 +18357,11 @@ Cursor does:
 A payload reaches a command in each way Cursor's programs are known to use.
 On Linux and macOS: on stdin, through a base64 pipe, and as a here-document
 appended to the command. On Windows: from a file with and without a
-byte-order mark, and as a here-string, in Windows PowerShell and PowerShell 7.
+byte-order mark, and as a here-string, in Windows PowerShell and PowerShell 7,
+and in Windows PowerShell from a file with two marks. Which marks arrive
+depends on the console's code page (The hook command), so each PowerShell gets
+a console of its own and sets the page there, whatever the one of the terminal
+or the CI job is.
 One more way is Git Bash on Windows, where Cursor hands bash a text written
 for PowerShell: bash exits with 2 before any command runs, so every prompt is
 refused whatever the hook is. Two hooks that Cursor starts together, such as
@@ -18713,11 +18787,21 @@ Each suite has a test that guards this:
   calls. Mock control plane and provider clients. Covers session
   lifecycle, policy enforcement, transport unavailability, provider
   token estimation, content extraction, framework attribution, runtime
-  context, agent_id derivation. mypy `--strict` clean. CI runs the
-  suite twice: once with the framework packages installed (they pin the
-  provider SDKs below their current majors) and once with the newest
-  anthropic and openai releases and no frameworks, where the framework
-  tests skip. Those SDKs are built on `httpx2`, so `tests/conftest.py`
+  context, agent_id derivation. mypy `--strict` clean. The sensor
+  supports Python 3.11 to 3.15 (`requires-python` in
+  `sensor/pyproject.toml`), and CI runs the suite on every one of them
+  with the framework packages installed (they pin the provider SDKs
+  below their current majors). CrewAI declares Python `<3.14`, so on
+  3.14 and 3.15 it is not installed and its tests skip. On 3.11, 3.14 and
+  3.15 the suite runs twice more: with the newest anthropic, openai and
+  google-genai releases and no frameworks, where the framework tests
+  skip, and with Google ADK. Three lanes install the oldest releases
+  the sensor supports: openai's on 3.11, 3.14 and 3.15, LlamaIndex's on
+  3.11 and 3.15 (both run their own tests only), and all provider SDKs'
+  together on 3.11 only. That last one cannot be installed on 3.15:
+  litellm 1.83.0 needs `fastuuid`, whose newest release (0.14.0) has no
+  wheel for 3.15 and does not build there.
+  The newest SDK majors are built on `httpx2`, so `tests/conftest.py`
   aliases `httpx` to `httpx2` when the installed SDK needs it, and the
   pytest config disables respx's plugin, which would import `httpx`
   first. An autouse fixture refuses every non-loopback connection, so a

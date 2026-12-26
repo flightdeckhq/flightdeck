@@ -122,7 +122,8 @@ func TestBinary_AgentHookReportsASession(t *testing.T) {
 			env := []string{"FLIGHTDECK_SERVER=http://127.0.0.1:9", "FLIGHTDECK_TOKEN=wrong", "FLIGHTDECK_HOSTNAME=other", "FLIGHTDECK_CAPTURE_PROMPTS=true"}
 			hook := func(event string) string {
 				in, _ := json.Marshal(map[string]string{"hook_event_name": event, "session_id": name})
-				return runAgentHook(t, env, string(in), "codex", agenthook.ConfigFlag, place.File)
+				// Behind the byte-order marks Windows PowerShell puts before it.
+				return runAgentHook(t, env, "\ufeff\ufeff"+string(in), "codex", agenthook.ConfigFlag, place.File)
 			}
 			posts := func(events ...string) {
 				t.Helper()

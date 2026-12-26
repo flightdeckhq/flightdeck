@@ -26,8 +26,8 @@ const unreadableFor = time.Minute
 const gateOwed = 100 * time.Millisecond
 
 // owed is an event that could not be sent, in a file of its own under
-// owed/. The file's name begins with the time it was kept, so the names in
-// order are the events in order.
+// owed/. The file's name begins with the event's place, so the names in
+// order are the events in order (keep).
 type owed struct {
 	// Server is the base URL it was for. Connect may have saved another
 	// since, which must not get it.
@@ -40,7 +40,8 @@ type owed struct {
 }
 
 // owedSeq tells apart the events one process keeps within one tick of the
-// clock.
+// clock, should they get the same place: another hook can send and delete the
+// first before the second is kept.
 var owedSeq atomic.Uint32
 
 func (r *Run) owedPath(name string) string { return filepath.Join(r.state.dir, owedDir, name) }
@@ -72,18 +73,34 @@ func (r *Run) endKept(key string) bool {
 	})
 }
 
-// keptAt is when the event in a file of that name was kept, 1970 for a name
-// that does not say.
-func keptAt(name string) time.Time {
-	digits, _, _ := strings.Cut(name, "-")
-	n, _ := strconv.ParseInt(digits, 10, 64)
-	return time.Unix(0, n)
+// owedName names the file of an event with that place, kept at that time.
+func owedName(place int64, at time.Time) string {
+	return fmt.Sprintf("%020d-%020d-%d-%06d%s", place, at.UnixNano(), os.Getpid(), owedSeq.Add(1), jsonSuffix)
+}
+
+// placeOf is the place of the event in a file of that name, and when it was
+// kept: 0 and 1970 for a name that does not say.
+func placeOf(name string) (place int64, kept time.Time) {
+	first, rest, _ := strings.Cut(name, "-")
+	second, _, _ := strings.Cut(rest, "-")
+	place, _ = strconv.ParseInt(first, 10, 64)
+	at, _ := strconv.ParseInt(second, 10, 64)
+	return place, time.Unix(0, at)
 }
 
 // keep stores an event for a later hook and drops the oldest past maxOwed.
 // It does not wait for the lock: the hook's time may be over.
 func (r *Run) keep(o owed) error {
-	name := fmt.Sprintf("%020d-%d-%06d%s", time.Now().UnixNano(), os.Getpid(), owedSeq.Add(1), jsonSuffix)
+	// The event's place is the time, but always behind those that are there:
+	// another hook can have kept one within this tick of the clock, up to
+	// 16 ms on Windows, or before the clock was set back.
+	now := time.Now()
+	place := now.UnixNano()
+	for _, name := range r.owedNames() {
+		last, _ := placeOf(name)
+		place = max(place, last+1)
+	}
+	name := owedName(place, now)
 	if err := r.state.write(filepath.Join(owedDir, name), o); err != nil {
 		return err
 	}
@@ -142,7 +159,8 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 	found, err := r.state.read(filepath.Join(owedDir, name), &o)
 	if err != nil {
 		// The clock may have been set back since.
-		age := time.Since(keptAt(name)).Abs()
+		_, kept := placeOf(name)
+		age := time.Since(kept).Abs()
 		if age < unreadableFor {
 			return false
 		}

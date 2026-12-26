@@ -804,6 +804,22 @@ def test_litellms_fallback_error_is_classified_as_the_error_it_carries() -> None
     assert classify_exception(bare).error_type is ErrorType.OTHER
 
 
+@pytest.mark.parametrize(
+    ("name", "status", "expected", "retryable"),
+    [
+        ("Timeout", 408, ErrorType.TIMEOUT, True),
+        ("ContextWindowExceededError", 400, ErrorType.CONTEXT_OVERFLOW, False),
+        ("ContentPolicyViolationError", 400, ErrorType.CONTENT_FILTER, False),
+        ("UnsupportedParamsError", 400, ErrorType.INVALID_REQUEST, False),
+    ],
+)
+def test_litellms_own_error_classes_have_their_type(
+    name: str, status: int, expected: ErrorType, retryable: bool
+) -> None:
+    c = classify_exception(_litellm_error(name, status))
+    assert (c.error_type, c.http_status, c.is_retryable) == (expected, status, retryable)
+
+
 def test_a_404_litellm_raised_as_a_connection_error_is_not_found() -> None:
     handled = _mk("OllamaError", module="litellm.llms.ollama.common_utils", status=404)
     exc = _raised_while_handling(_litellm_error("APIConnectionError", 500), handled)

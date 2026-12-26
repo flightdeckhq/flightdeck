@@ -632,29 +632,36 @@ def drain_deferred_settles(session: Session) -> None:
 
 
 def settle_open_guards(session: Session, lock_wait: float | None = None) -> None:
-    """Settle every open stream guard of ``session``; the session calls
-    this as it ends, before its event queue closes, because a guard
+    """Settle every open stream guard of ``session``, and every call it
+    still holds pending (``Session.pending_interactions``); the session
+    calls this as it ends, before its event queue closes, because a guard
     collected after that could no longer report. Registration and this
     snapshot share the session's lock, because a weak set cannot be
     iterated while another thread adds to it.
 
     ``lock_wait`` (a signal's shutdown) bounds the wait for that lock:
     code a signal interrupted may hold it, and on Python 3.13 may never
-    release it, so while it stays held the guards are left unsettled."""
+    release it, so while it stays held both are left unsettled."""
     guards_set = getattr(session, "open_stream_guards", None)
     lock = getattr(session, "open_stream_guards_lock", None)
     if not isinstance(guards_set, weakref.WeakSet) or lock is None:
         return
-    if lock_wait is None:
-        with lock:
-            guards = list(guards_set)
-    else:
-        if not lock.acquire(timeout=lock_wait):
-            return
+    if not lock.acquire(timeout=-1 if lock_wait is None else lock_wait):
+        return
+    try:
+        guards = list(guards_set)
+        held = getattr(session, "pending_interactions", None)
+        pending: list[Any] = []
+        if isinstance(held, collections.OrderedDict):
+            pending = list(held.values())
+            held.clear()
+    finally:
+        lock.release()
+    for call_ in pending:
         try:
-            guards = list(guards_set)
-        finally:
-            lock.release()
+            call_._settle_now()
+        except Exception:
+            _log.debug("Settling a pending call at session end failed", exc_info=True)
     for guard in guards:
         try:
             if guard._session is session and guard._entered and not guard._finalized:
@@ -1504,6 +1511,96 @@ def _sent_at_once(
 
 
 # ------------------------------------------------------------------
+# Calls whose answer is not their outcome yet
+# ------------------------------------------------------------------
+
+# Reports a deferred call, given the arguments its report reads, its
+# outcome, and its latency in milliseconds or None when that is not known.
+Settle = collections.abc.Callable[[dict[str, Any], Any, int | None], None]
+# Given the arguments a call was sent with, the answer to it and its Settle:
+# True when it took over the report, which it then makes once, whenever the
+# outcome is known. The arguments are not in the Settle, because they can be
+# large: whoever defers a call keeps what its report needs of them.
+Defer = collections.abc.Callable[[dict[str, Any], Any, Settle], bool]
+
+
+def settle_later(
+    session: Session,
+    provider: Provider,
+    answer: Any,
+    estimated: int,
+    *,
+    event_type: EventType,
+    estimated_via: str,
+) -> Settle:
+    """The :data:`Settle` of a call first answered with ``answer``. What
+    that answer says of the call (the served model, the service tier)
+    stands where the outcome names none."""
+    try:
+        details = provider.call_details(read_once(answer))
+    except Exception:
+        details = None
+
+    def settle(call_kwargs: dict[str, Any], outcome: Any, latency_ms: int | None) -> None:
+        _post_call(
+            session,
+            provider,
+            outcome,
+            estimated,
+            latency_ms,
+            call_kwargs,
+            event_type=event_type,
+            estimated_via=estimated_via,
+            details_override=details,
+        )
+
+    return settle
+
+
+def _report(
+    session: Session,
+    provider: Provider,
+    response: Any,
+    estimated: int,
+    latency_ms: int,
+    call_kwargs: dict[str, Any],
+    *,
+    event_type: EventType,
+    estimated_via: str,
+    counted_on: Callable[[SubagentScope | None], None] | None,
+    defer: Defer | None,
+) -> None:
+    """Report an answered call now, and tell ``counted_on`` the child it was
+    counted on, unless ``defer`` takes it over."""
+    if defer is not None:
+        try:
+            settle = settle_later(
+                session,
+                provider,
+                response,
+                estimated,
+                event_type=event_type,
+                estimated_via=estimated_via,
+            )
+            if defer(call_kwargs, response, settle):
+                return
+        except Exception:
+            _log.debug("Deferring a call's report failed; reporting it now", exc_info=True)
+    child = _post_call(
+        session,
+        provider,
+        response,
+        estimated,
+        latency_ms,
+        call_kwargs,
+        event_type=event_type,
+        estimated_via=estimated_via,
+    )
+    if counted_on is not None:
+        counted_on(child)
+
+
+# ------------------------------------------------------------------
 # Sync intercept
 # ------------------------------------------------------------------
 
@@ -1517,6 +1614,7 @@ def call(
     *,
     event_type: EventType = EventType.POST_CALL,
     counted_on: Callable[[SubagentScope | None], None] | None = None,
+    defer: Defer | None = None,
 ) -> Any:
     """Synchronous call intercept.
 
@@ -1527,13 +1625,17 @@ def call(
     4. On provider exception, emit a structured LLM_ERROR event via the
        error taxonomy and re-raise.
 
+    ``defer`` may take over step 3 for an answer that is not the call's
+    outcome yet (see :data:`Defer`).
+
     An iterator among the arguments is read into a list for the sensor,
     and the SDK gets an iterator of the sensor's over the same items; one
     that raises midway raises from the SDK where it reads it (see
     :func:`materialise_iterators`).
 
     ``counted_on`` is told the child the call was counted on, for a caller
-    that reports more of the call once this has returned.
+    that reports more of the call once this has returned; a call ``defer``
+    took over is not counted yet, so it is told nothing.
     """
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
@@ -1554,7 +1656,7 @@ def call(
         raise
     latency_ms = int((time.monotonic() - t0) * 1000)
 
-    child = _post_call(
+    _report(
         session,
         provider,
         response,
@@ -1563,9 +1665,9 @@ def call(
         call_kwargs,
         event_type=event_type,
         estimated_via=estimated_via,
+        counted_on=counted_on,
+        defer=defer,
     )
-    if counted_on is not None:
-        counted_on(child)
     return response
 
 
@@ -1583,6 +1685,7 @@ async def call_async(
     *,
     event_type: EventType = EventType.POST_CALL,
     counted_on: Callable[[SubagentScope | None], None] | None = None,
+    defer: Defer | None = None,
 ) -> Any:
     """Asynchronous call intercept -- same logic as :func:`call`, awaited."""
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
@@ -1602,7 +1705,7 @@ async def call_async(
         raise
     latency_ms = int((time.monotonic() - t0) * 1000)
 
-    child = _post_call(
+    _report(
         session,
         provider,
         response,
@@ -1611,9 +1714,9 @@ async def call_async(
         call_kwargs,
         event_type=event_type,
         estimated_via=estimated_via,
+        counted_on=counted_on,
+        defer=defer,
     )
-    if counted_on is not None:
-        counted_on(child)
     return response
 
 
@@ -4042,7 +4145,7 @@ def _post_call(
     provider: Provider,
     response: Any,
     estimated: int,
-    latency_ms: int,
+    latency_ms: int | None,
     call_kwargs: dict[str, Any] | None = None,
     *,
     event_type: EventType = EventType.POST_CALL,
@@ -4071,8 +4174,11 @@ def _post_call(
     an llm_error beside the post_call.
 
     ``details_override`` carries the call details a stream guard folded
-    from the streamed events; the response's own details (a helper
-    stream's final message) are laid over them.
+    from the streamed events, or those a deferred call was first answered
+    with; the response's own details (a helper stream's final message, a
+    deferred call's outcome) are laid over them.
+
+    ``latency_ms`` is ``None`` for a call whose duration is not known.
 
     ``content_response`` is what content capture stores in place of
     ``response`` (a raw stream's partially assembled message when the
@@ -4392,7 +4498,7 @@ def _enqueue_error_event(
     provider: Provider,
     error_payload: dict[str, Any],
     model: str | None,
-    latency_ms: int,
+    latency_ms: int | None,
     *,
     billing_mode: str | None = None,
     child: SubagentScope | None | EllipsisType = ...,
@@ -4549,7 +4655,7 @@ def _emit_stop_reason_error(
     provider: Provider,
     response: Any,
     model: str | None,
-    latency_ms: int,
+    latency_ms: int | None,
     stop_reason: str | None,
     prov_meta: dict[str, Any] | None = None,
     *,

@@ -264,3 +264,110 @@ func TestHeartbeatHandler_NamesTheAddresseeAndAsksForItsOwnSession(t *testing.T)
 		t.Errorf("looked up %v, want its own session once", store.asked)
 	}
 }
+
+// postHeartbeat sends a heartbeat of the root, with value as its
+// include_sub_agents unless value is "", and returns the status, the
+// decoded response and what was published.
+func postHeartbeat(t *testing.T, store *mockDirStore, value string) (int, map[string]any, [][]byte) {
+	t.Helper()
+	body := `{"session_id":"` + dirRootID + `"`
+	if value != "" {
+		body += `,"include_sub_agents":` + value
+	}
+	pub := &mockPublisher{}
+	req := httptest.NewRequest("POST", "/v1/heartbeat", strings.NewReader(body+"}"))
+	req.Header.Set("Authorization", "Bearer valid-token")
+	w := httptest.NewRecorder()
+	handlers.HeartbeatHandler(&mockValidator{valid: true}, pub, store)(w, req)
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode %s: %v", w.Body, err)
+	}
+	return w.Code, resp, pub.published
+}
+
+// include_sub_agents=true asks for the run and nothing else does. A value
+// that is not a boolean is a 400 naming the field, and then nothing is
+// published and no directive is used up.
+func TestHeartbeatHandler_IncludeSubAgents(t *testing.T) {
+	for _, tc := range []struct {
+		value     string
+		code      int
+		run, self int
+	}{
+		{"", http.StatusOK, 0, 1},
+		{"null", http.StatusOK, 0, 1},
+		{"false", http.StatusOK, 0, 1},
+		{"true", http.StatusOK, 1, 0},
+		{`"true"`, http.StatusBadRequest, 0, 0},
+		{"1", http.StatusBadRequest, 0, 0},
+		{"[true]", http.StatusBadRequest, 0, 0},
+		{"{}", http.StatusBadRequest, 0, 0},
+	} {
+		t.Run("value "+tc.value, func(t *testing.T) {
+			store := &mockDirStore{}
+			code, resp, published := postHeartbeat(t, store, tc.value)
+			if code != tc.code {
+				t.Fatalf("status %d, want %d: %v", code, tc.code, resp)
+			}
+			if len(store.askedRuns) != tc.run || len(store.asked) != tc.self {
+				t.Errorf("runs asked %v, sessions asked %v; want %d and %d", store.askedRuns, store.asked, tc.run, tc.self)
+			}
+			if tc.run == 1 && store.askedRuns[0] != dirRootID {
+				t.Errorf("asked for the run of %s, want %s", store.askedRuns[0], dirRootID)
+			}
+			wantPublished := 1
+			if tc.code == http.StatusBadRequest {
+				wantPublished = 0
+				if msg, _ := resp["error"].(string); !strings.Contains(msg, "include_sub_agents") {
+					t.Errorf("the error does not name the field: %v", resp)
+				}
+			}
+			if len(published) != wantPublished {
+				t.Errorf("%d published, want %d", len(published), wantPublished)
+			}
+		})
+	}
+}
+
+// A sub-agent's directive on its root's heartbeat names the sub-agent and
+// leaves the same log line as one an event took for another session; the
+// root's own leaves none. A failed lookup is still a 200 without one.
+func TestHeartbeatHandler_RunDirectiveNamesTheSubAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		store *mockDirStore
+		want  any
+		lines int
+	}{
+		{"a sub-agent's", &mockDirStore{directive: &handlers.DirectiveResponse{
+			ID: "d", SessionID: dirChildID, Action: "shutdown",
+		}}, dirChildID, 1},
+		{"its own", &mockDirStore{directive: &handlers.DirectiveResponse{
+			ID: "d", SessionID: dirRootID, Action: "shutdown",
+		}}, dirRootID, 0},
+		{"lookup failed", &mockDirStore{err: errors.New("database is down")}, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			code, resp, _ := postHeartbeat(t, tc.store, "true")
+			if code != http.StatusOK {
+				t.Fatalf("status %d: %v", code, resp)
+			}
+			var got any
+			if d, ok := resp["directive"].(map[string]any); ok {
+				got = d["session_id"]
+			}
+			if got != tc.want {
+				t.Errorf("directive.session_id = %v, want %v", got, tc.want)
+			}
+			if n := strings.Count(logs.String(), "directive of another session delivered"); n != tc.lines {
+				t.Errorf("%d lines, want %d: %q", n, tc.lines, logs.String())
+			}
+		})
+	}
+}

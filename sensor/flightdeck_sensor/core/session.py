@@ -239,6 +239,11 @@ SUBAGENT_HARD_CAP_BYTES = 2 * 1024 * 1024
 # the sub-agent renderer over the LLM PromptViewer.
 SUBAGENT_OVERFLOW_PROVIDER = "flightdeck-subagent"
 
+# A signal or a signal_data key the sensor starts to send is added to
+# tests/fixtures/session_signals.json first (ARCHITECTURE.md,
+# session_signal). A unit test compares that list with every signal this
+# package sends, named by a constant here or by a literal at the call.
+#
 # The session_signal a framework hand-off is reported as: the name the
 # OTLP GenAI receiver gives the same fact, so a hand-off reads the same
 # whichever of the two reported it.

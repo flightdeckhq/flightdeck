@@ -604,6 +604,7 @@ func TestWhatIsKeptAfterAnAnswer(t *testing.T) {
 	}
 }
 
+// Past maxOwed the oldest goes, also when the clock was set back since.
 func TestWhatIsKeptIsBounded(t *testing.T) {
 	s := newServer(t)
 	h := newHookTest(t, s.URL)
@@ -614,7 +615,9 @@ func TestWhatIsKeptIsBounded(t *testing.T) {
 		names = append(names, fmt.Sprint(i))
 		events = append(events, tool("s", names[i]))
 	}
-	h.post(events...)
+	h.post(events[:maxOwed]...)
+	h.setClockBack()
+	h.post(events[maxOwed:]...)
 	if n := len(h.names(owedDir)); n != maxOwed {
 		t.Fatalf("%d kept, want %d", n, maxOwed)
 	}
@@ -656,9 +659,53 @@ func TestWhatIsNoLongerSent(t *testing.T) {
 	}
 }
 
+// setClockBack makes the kept events those of another process, whose id sorts
+// after this one's, by a clock that was an hour ahead. One kept from now on
+// has no later time than they have, which is also so within one tick of a
+// coarse clock.
+func (h *hookTest) setClockBack() {
+	h.Helper()
+	for _, name := range h.names(owedDir) {
+		place, kept := placeOf(name)
+		as := fmt.Sprintf("%020d-%020d-9999999-%06d.json", place+int64(time.Hour), kept.Add(time.Hour).UnixNano(), owedSeq.Add(1))
+		if err := os.Rename(h.path(owedDir, name), h.path(owedDir, as)); err != nil {
+			h.Fatal(err)
+		}
+	}
+}
+
+// A run's last call, its end and the next run's start, each kept by a hook of
+// its own, stay in that order whatever the clock says. A call the server gets
+// after the end is not counted, and an end it gets after the next start closes
+// that run.
+func TestAKeptEventGoesBehindThoseThatAreThere(t *testing.T) {
+	for _, gate := range []bool{true, false} {
+		t.Run(fmt.Sprintf("gate %v", gate), func(t *testing.T) {
+			s := newServer(t)
+			h := newHookTest(t, s.URL)
+			s.answers(status(503, ""))
+			for _, e := range []Event{{Type: "post_call", Session: "s", Unique: "1"}, finish("s"), begin("s")} {
+				h.control(gate, func(ctx context.Context, r *Run) {
+					if _, err := r.Post(ctx, e); err != nil {
+						t.Error(err)
+					}
+				})
+				h.setClockBack()
+			}
+			s.got()
+			s.answers(nil)
+			h.report(tool("other", "1"))
+			if got := types(s.got()); got != "post_call session_end/normal_exit session_start tool_call" {
+				t.Errorf("sent %q", got)
+			}
+		})
+	}
+}
+
 // A kept event that can never be read, one that another user owns for
 // example, holds up the others for unreadableFor and is deleted when it
-// would be too old to send.
+// would be too old to send. Its age is not its place's: that is an hour
+// ahead here, as after the clock was set back.
 func TestAKeptEventThatIsNeverReadable(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -679,8 +726,8 @@ func TestAKeptEventThatIsNeverReadable(t *testing.T) {
 			s.got()
 			s.answers(nil)
 			// A folder in its place fails to be read on every system.
-			name := fmt.Sprintf("%020d-1-000001.json", time.Now().Add(-tc.age).UnixNano())
-			if err := os.Mkdir(h.path(owedDir, name), 0o700); err != nil {
+			place, _ := placeOf(h.names(owedDir)[0])
+			if err := os.Mkdir(h.path(owedDir, owedName(place+int64(time.Hour), time.Now().Add(-tc.age))), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			h.post(tool("s", "new"))

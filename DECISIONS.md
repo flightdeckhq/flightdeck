@@ -1736,6 +1736,7 @@ copy to keep in step with late and replayed events, while prices change); a
 sub-agent's whole total on the turn that started it (a later prompt's spend
 lands on an earlier one); a view built from OpenTelemetry spans (covers one
 source).
+
 ## D-V2 -- An element of `context.mcp_servers` may be the server's name alone
 
 **Date:** 2026-12-25
@@ -1769,6 +1770,7 @@ skips the bad field (the event is stored with a hole and its sender is never
 told); one struct in a module both services import (the worker's struct
 would leave its package for the sake of one check; a test that reads its
 source pins the copy).
+
 ## D-M32.3 -- An OpenCode session is one Flightdeck session for its whole life
 
 **Date:** 2026-12-25
@@ -1784,6 +1786,7 @@ becomes dozens of rows); never sending an end (every session, `opencode run`
 included, stays lost until the reaper closes it); working out why the plugin
 is closed, to keep sessions open over a reload (OpenCode's shutdown event
 reaches the wrong instance or comes too late).
+
 ## D-M13a -- A tool's outcome in an Agent SDK run comes from the stream, its time and that it ran from hook callbacks
 
 **Date:** 2026-12-25
@@ -1834,6 +1837,7 @@ compare with Flightdeck's estimate, which adds up across agents.
 per-call figures); using it as the cost of single-call turns only (one run
 priced from two tables); showing it on a subscription (nothing is billed at
 it).
+
 ## D-M30.1 -- A connector may write files of its own, edit the agent's settings, and compare a version when nothing else tells
 
 **Date:** 2026-12-25
@@ -1891,6 +1895,7 @@ two sources, merged on the server (counted twice whenever the merge
 misses); a plain command string (the previous release answers it with exit
 2, on which Codex blocked every prompt and repeated model calls without
 end).
+
 ## D-M30.8 -- An uncompressed OTLP body may be 16 MiB, and two large ones are read at a time
 
 **Date:** 2026-12-25
@@ -1941,6 +1946,7 @@ did not choose, once per start.
 sends (prices cache reads as input and counts the failure twice); mapping
 the checks (a session per start, with a wrong model on it); `terminal` on
 every `api_error` (a failed background request would mark the session).
+
 ## D-S1 -- The Fleet's context facets are the nine runtime-context keys, fifty values each
 
 **Date:** 2026-12-25
@@ -2110,6 +2116,7 @@ and the wheels (four places to keep right, and `go build` has none); laying
 the operator's file over the default one (an entry could then not be removed,
 and an alias could clash with an entry the operator never wrote); a copy at
 the repository root (two files that must agree).
+
 ## D-T6 -- A reported cost is rounded to eight decimal places by the worker, on both databases
 
 **Date:** 2026-12-25
@@ -2127,6 +2134,7 @@ rounded); rounding when the API reads (every query that sums costs would
 have to do the same); `math.Round(v * 1e8) / 1e8` (inexact: some halves
 go the other way than in Postgres); refusing the event (Postgres did, and
 the call was lost after its redeliveries).
+
 ## D-M30.11 -- A stop is acknowledged at once, and the session's end follows its last call
 
 **Date:** 2026-12-25
@@ -2142,6 +2150,7 @@ must not reopen the run.
 **Rejected alternative:** ending at once, as the Claude Code plugin does
 (its hooks can end the turn); counting calls after the end (every late
 duplicate would count).
+
 ## D-T7 -- An interrupted sub-agent's end is owed first and marked second, and a sub-agent's end has an id of its own
 
 **Date:** 2026-12-26

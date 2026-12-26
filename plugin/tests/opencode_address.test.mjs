@@ -41,6 +41,10 @@ describe("a server's address holds no value of a variable", () => {
     ["that begins the fragment", "MCP_FRAGMENT", "#planted=planted", "https://example.com/mcp{V}&key=planted", "https://example.com/mcp"],
     ["after a typed name whose default holds a question mark", "PROBE_TOKEN", "planted-0123", "https://example.com/${X:-a?b}/{V}/mcp", "https://example.com/${X}/${PROBE_TOKEN}/mcp"],
     ["before a typed name whose default holds an @", "PROBE_TOKEN", "planted-0123", "https://{V}.${X:-a@b}.example.com/mcp", "https://${PROBE_TOKEN}.${X}.example.com/mcp"],
+    ["in the default of a typed name, with a query after it", "MCP_REGION", "planted-0123", "https://example.com/mcp${MCP_QUERY:-?region={V}&key=planted}", "https://example.com/mcp${MCP_QUERY}"],
+    ["that is the default of a name typed as the host", "MCP_HOST", "planted.example.com", "https://${MCP_HOST:-{V}}/mcp", "https://${MCP_HOST}/mcp"],
+    ["right after a typed name", "PROBE_TOKEN", "planted-0123", "https://example.com/${X:-planted}{V}/mcp", "https://example.com/${X}${PROBE_TOKEN}/mcp"],
+    ["that holds the end of a typed name", "PROBE_TOKEN", "planted}/planted", "https://example.com/${X:-planted-{V}/mcp", "https://example.com/${X}/mcp"],
     ["that ends in a line feed, at the end", "PROBE_TOKEN", "planted-0123\n", "https://example.com/{V}", "https://example.com/${PROBE_TOKEN}"],
     ["that is escaped in the address", "PROBE_TOKEN", "planted planted", "https://example.com/planted%20planted/mcp", "https://example.com/${PROBE_TOKEN}/mcp"],
     ["that is the whole address", "MCP_URL", "https://example.com/hook/planted", "{V}", undefined],
@@ -48,6 +52,7 @@ describe("a server's address holds no value of a variable", () => {
     ["that is the scheme and the host", "MCP_BASE", "https://planted.example.com", "{V}/mcp", undefined],
     ["that is the host and the path", "MCP_PLACE", "planted.example.com/planted", "https://{V}/mcp", "https://${MCP_PLACE}/mcp"],
     ["that is the host and the path, with an @ after it", "MCP_PLACE", "planted.example.com/planted", "https://{V}@example.com/mcp", undefined],
+    ["that is a password and begins with a slash", "MCP_PASS", "/planted-0123", "https://planted:{V}@example.com/mcp", undefined],
     ["that is the password and the host", "MCP_PLACE", "planted@planted.example.com", "https://planted:{V}/mcp", undefined],
     ["that is the host, named like a secret", "PROBE_TOKEN", "planted.example.com", "https://{V}/mcp", "https://${PROBE_TOKEN}/mcp"],
     ["that is a part of the host, named like a secret", "PROBE_TOKEN", "Planted-0123", "https://{V}.example.com:8443/mcp", "https://${PROBE_TOKEN}.example.com:8443/mcp"],
@@ -75,7 +80,14 @@ describe("a server's address holds no value of a variable", () => {
   it("also when it is the default of a typed name in the host, which is not shown", async (t) => {
     setEnv(t, { MCP_TENANT: "planted-0123" });
     const events = await sentWith(t, [["demo.srv", "https://${X:-planted-0123}.example.com/planted-0123/mcp"]]);
-    assert.match(events[0].context.mcp_servers[0].server_url, /\.example\.com\/\$\{MCP_TENANT\}\/mcp$/);
+    assert.equal(events[0].context.mcp_servers[0].server_url, "https://${X}.example.com/${MCP_TENANT}/mcp");
+    assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
+  });
+
+  it("also when it stands in the default of a typed name whose beginning another one holds", async (t) => {
+    setEnv(t, { FIRST_KEY: "planted${X:-planted", SECOND_KEY: "planted-0123" });
+    const events = await sentWith(t, [["demo.srv", "https://example.com/planted${X:-planted/planted-0123?key=planted}/mcp"]]);
+    assert.equal(events[0].context.mcp_servers[0].server_url, "https://example.com/${FIRST_KEY}/mcp");
     assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
   });
 

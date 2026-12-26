@@ -21,8 +21,9 @@ const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|_PWD|AUTH|CREDENTIAL/i;
 const MIN_SECRET_CHARS = 4;
 
 // A reference to a variable that somebody typed, as the identity module reads
-// one: a "?" or an "@" in its default begins no query and ends no user.
-const REFERENCE = /\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}/g;
+// one: a "?" or an "@" in its default begins no query and ends no user, and
+// the default runs to the next "}".
+const REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}/g;
 
 /** `name` as OpenCode writes it into the names of the server's tools. */
 const flat = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -44,10 +45,7 @@ function hiddenVariables(env, names) {
     });
 }
 
-/**
- * Where values of `variables` stand in a text, in order, as { start, end,
- * name }. Values that overlap are one place, with the name of the first.
- */
+/** Where values of `variables` stand in a text, as { start, end, name }. */
 function placesOf(variables, text) {
   const names = new Map();
   for (const { name, value } of variables) {
@@ -55,29 +53,38 @@ function placesOf(variables, text) {
     // that was escaped as a URL before it came here.
     for (const form of [value, encodeURI(value.toWellFormed())]) names.set(form, name);
   }
-  const places = [];
-  if (names.size === 0) return places;
+  if (names.size === 0) return [];
   // The longest first, for a value that begins another.
   const forms = [...names.keys()].sort((a, b) => b.length - a.length);
   // Only looked at and not consumed, so that one that begins inside another
   // is found too.
   const values = new RegExp(`(?=(${forms.map(literal).join("|")}))`, "g");
-  for (const { index: start, 1: value } of text.matchAll(values)) {
-    const end = start + value.length;
-    const last = places.at(-1);
-    if (last && start < last.end) last.end = Math.max(last.end, end);
-    else places.push({ start, end, name: names.get(value) });
-  }
-  return places;
+  return Array.from(text.matchAll(values), ({ index, 1: value }) => ({
+    start: index,
+    end: index + value.length,
+    name: names.get(value),
+  }));
 }
 
-/** The text with `${NAME}` in each of these places. */
+/** Where typed references stand in a text, in the form of placesOf(). */
+function referencesOf(text) {
+  return Array.from(text.matchAll(REFERENCE), ({ index, 0: reference, 1: name }) => ({
+    start: index,
+    end: index + reference.length,
+    name,
+  }));
+}
+
+/**
+ * The text with `${NAME}` in each of these places. Those that overlap are one
+ * place, with the name of the first.
+ */
 function hide(text, places) {
   let shown = "";
   let from = 0;
-  for (const { start, end, name } of places) {
-    shown += `${text.slice(from, start)}\${${name}}`;
-    from = end;
+  for (const { start, end, name } of places.toSorted((a, b) => a.start - b.start)) {
+    if (start >= from) shown += `${text.slice(from, start)}\${${name}}`;
+    from = Math.max(from, end);
   }
   return shown + text.slice(from);
 }
@@ -108,8 +115,11 @@ function shownUrl(url, variables) {
   // without a value.
   if (!readUrl(url)) return undefined;
   const { host, hostStart, queryStart } = partsOf(url);
-  // The host is shown, unless it holds a secret.
-  const places = placesOf(variables.filter(({ value, secret }) => secret || !host.includes(value)), url);
+  // The host is shown, unless it holds a secret. A typed reference goes as a
+  // whole: a name written into its default would end it at that name's "}",
+  // and what is left of the default would be shown.
+  const hidden = variables.filter(({ value, secret }) => secret || !host.includes(value));
+  const places = [...referencesOf(url), ...placesOf(hidden, url)];
   // A value on both sides of where the host or the query starts: without it,
   // the part that is shown cannot be told from the one that is not.
   const covered = (at) => places.some(({ start, end }) => start < at && at < end);

@@ -56,9 +56,15 @@ STUB_ERROR = "stub error text"
 
 CLAUDE_CODE = Words(
     "Claude Code",
-    # The commands its prompts give between backquotes.
+    # The commands its prompts give between backquotes, the text for a tool
+    # and the words for an answer.
     asked=frozenset(
         {
+            "hi",
+            "started",
+            "done",
+            # What Claude Code sends for an answer that is not logged.
+            "<REDACTED>",
             "echo recorded",
             "ls fd-otlp-missing",
             "ls /fd-otlp-missing",
@@ -114,8 +120,19 @@ CODEX = Words(
         }
     ),
     inside=frozenset({THREE_LINES.strip(), REFUSED}),
-    # The last is the whole task of the sub-agent, as the prompt gives it.
-    asked=frozenset({"cat three.txt", "second line", "Reply with the single word ok."}),
+    asked=frozenset(
+        {
+            "cat three.txt",
+            "second line",
+            "one",
+            "two",
+            "three",
+            "ok",
+            "done",
+            # The whole task of the sub-agent, as the prompt gives it.
+            "Reply with the single word ok.",
+        }
+    ),
     kept=(
         Kept(
             r"\A(?:Chunk ID: \w+\n)?(?:Script completed\n)?Wall time:? [\d.]+ seconds\n"
@@ -170,7 +187,7 @@ GEMINI_CLI = Words(
             "touch made-by-the-model",
         }
     ),
-    asked=frozenset({"bravo line"}),
+    asked=frozenset({"bravo line", "hello"}),
     kept=(
         Kept(
             r"\A(?:Tool execution blocked|Agent execution stopped by hook):"
@@ -239,8 +256,8 @@ OPENCODE = Words(
             "say ok",
         }
     ),
-    # It arrives in two pieces.
-    asked=frozenset({"beta line two", "line two"}),
+    # The first arrives in two pieces.
+    asked=frozenset({"beta line two", "beta", "line two", "391", "ok", "done"}),
     kept=(
         Kept(
             r"\AYou are a subagent spawned by another session\.(?=\n)",

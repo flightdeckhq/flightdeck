@@ -395,6 +395,11 @@ BACK: dict[str, tuple[str, Callable[[Path], None], str]] = {
         _record("session.text.ended", lambda d: d["data"].update(text=SAID)),
         ".data.data.text",
     ),
+    "opencode: an answer of a real model, one word at a time": (
+        f"{OPENCODE}/subagent",
+        _record("session.text.delta", lambda d: d["data"].update(delta=" things")),
+        ".data.data.delta",
+    ),
     "opencode: a title by a real model": (
         f"{OPENCODE}/read-file",
         _record("session.renamed", lambda d: d["data"].update(title=SAID)),
@@ -608,6 +613,25 @@ def test_of_a_real_model_only_what_it_was_asked_for_stays() -> None:
         assert real.text(text, rule.MODEL) == said
 
 
+def test_one_word_of_a_real_model_stays_only_as_an_argument() -> None:
+    """An answer can come one word at a time."""
+    stub, real = (rule.Reducer(SMALL, scripted=s) for s in (True, False))
+    message = {"role": "assistant", "text": "things", "arguments": {"path": "a.txt"}}
+    assert stub.tree(message) == message
+    assert real.tree(message) == {**message, "text": "[model text: 6 characters]"}
+    # An attribute's text stands one key further down.
+    for key, stays in (("response", False), ("path", True)):
+        given = {"say": {"attributes": [_attribute(key, "things")]}}
+        assert (real.tree(given) == given) == stays
+
+
+def test_what_nobody_can_read_here_is_left_out() -> None:
+    """A bytes value of OTLP; the check finds it, so none is committed."""
+    reducer = rule.Reducer(SMALL, scripted=True)
+    given = {"key": "a", "value": {"bytesValue": "WW91IGFyZQ=="}}
+    assert reducer.tree(given) == {"key": "a", "value": {"bytesValue": ""}}
+
+
 def _attribute(key: str, value: Any) -> dict[str, Any]:
     return {"key": key, "value": {"stringValue": value}}
 
@@ -681,6 +705,7 @@ def _requests(text: str) -> list[dict[str, Any]]:
         "body": {"stringValue": text},
         "attributes": [
             _attribute("arguments", inner),
+            {"key": "raw", "value": {"bytesValue": "YSB0ZXh0IG9mIHdvcmRz"}},
             {
                 "key": "nested",
                 "value": {
@@ -753,7 +778,8 @@ def test_a_recorder_reduces_before_it_writes(tmp_path: Path) -> None:
     [record] = in_json["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
     assert record["eventName"] == "a name of words"
     assert record["body"] == {"stringValue": f"[Codex text: {n} characters]"}
-    arguments, nested = (a["value"] for a in record["attributes"])
+    arguments, raw, nested = (a["value"] for a in record["attributes"])
+    assert raw == {"bytesValue": ""}
     assert json.loads(arguments["stringValue"]) == {
         "description": f"[model text: {n} characters]",
         "command": "cat three.txt",

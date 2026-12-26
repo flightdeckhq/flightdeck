@@ -620,7 +620,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "Done."
+          "stringValue": "[model text: 5 characters]"
          }
         },
         {

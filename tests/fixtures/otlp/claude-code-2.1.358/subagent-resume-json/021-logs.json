@@ -306,7 +306,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "second-run"
+          "stringValue": "[model text: 10 characters]"
          }
         },
         {

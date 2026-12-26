@@ -41,9 +41,9 @@ One rule for every coding agent, here, in `tests/fixtures/otlp/` and in
 
 | Stays | |
 |---|---|
-| Structure | names, ids, times, paths, numbers, flags. One word counts as a name |
+| Structure | names, ids, times, paths, numbers, flags. One word counts as a name, except where a real model speaks |
 | Ours | what a scenario types (its manifest's `commands` say it), what our files, tools and hooks answer, what the stub model says |
-| Asked for | of a real model, what the prompt asks for word for word: `bravo line`, `cat three.txt` |
+| Asked for | of a real model, what the prompt asks for word for word: `bravo line`, `cat three.txt`. In the arguments of its tools one word stays too |
 | Fixed words of the agent | the few that a mapping, a plugin or a test tells something by |
 
 Never in a recording: the agent's own system prompt, what its tools and their

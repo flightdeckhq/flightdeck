@@ -501,6 +501,8 @@ def _reduce_pb(msg: Any, reducer: Reducer, path: tuple[str, ...] = ()) -> None:
                     value[i] = reducer.leaf(item, at)
             else:
                 setattr(msg, field.name, reducer.leaf(value, at))
+        elif field.name == "bytes_value":
+            msg.bytes_value = b""
         elif field.type == FieldDescriptor.TYPE_MESSAGE:
             for item in value if repeated else [value]:
                 _reduce_pb(item, reducer, at)

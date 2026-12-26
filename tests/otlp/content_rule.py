@@ -17,7 +17,8 @@ text stands what it was and how long: ``[system prompt: 1806 characters]``.
 It works from a list of what stays (``Words``, one for each agent in
 recorded_words.py and copilot_contract.py), so a text nobody thought of is
 left out. One word is a value and stays: ``completed`` or a path says nothing
-a name does not say.
+a name does not say. Not so where a real model speaks: an answer can come one
+word at a time.
 
 A recorder reduces with ``Reducer`` before it writes, reduce_recording.py does
 the same to a recording that is there, and
@@ -67,6 +68,19 @@ _METRICS = {"scopeMetrics", "scope_metrics"}
 # in a path for such a message.
 _MODEL_ROLES = {"assistant", "model"}
 _BY_A_MODEL = "(a model's message)"
+# The fields in which a model speaks. In its others are the arguments of a tool.
+_SAID = {
+    "content",
+    "delta",
+    "last_assistant_message",
+    "reasoning",
+    "response",
+    "text",
+    "thinking",
+    "title",
+}
+# What OTLP puts between an attribute's name and its text.
+_ANY_VALUE = {"stringValue", "string_value"}
 # What the text of a field is, when the agent's own list does not say. The
 # outermost key that is on a list counts: what lies below a tool's input is
 # the model's, whatever it is called there.
@@ -155,16 +169,17 @@ class Reducer:
 
     # -- a text --------------------------------------------------------------
 
-    def text(self, text: str, kind: str) -> str:
+    def text(self, text: str, kind: str, *, said: bool = False) -> str:
         """``text``, a text of ``kind``, with a placeholder for what is not
-        listed. The white space around it stays."""
+        listed. The white space around it stays. ``said`` is for a field in
+        which a model speaks."""
         if text.endswith(_CUT):
             return DROPPED
         real = kind == MODEL and not self._scripted
         if text.strip() in (self.words.asked if real else self._listed):
             return text
         if real:
-            return self._replaced(text, kind)
+            return self._replaced(text, kind, self._one_word_stays and not said)
         out, end = "", 0
         for match in self._inside.finditer(text):
             out += self._between(text[end : match.start()], kind) + match[0]
@@ -172,14 +187,16 @@ class Reducer:
         return out + self._between(text[end:], kind)
 
     def _between(self, text: str, kind: str) -> str:
-        return text if text.strip() in self._listed else self._replaced(text, kind)
+        if text.strip() in self._listed:
+            return text
+        return self._replaced(text, kind, self._one_word_stays)
 
-    def _replaced(self, text: str, kind: str) -> str:
+    def _replaced(self, text: str, kind: str, one_word_stays: bool) -> str:
         bare = text.strip()
         if (
             not bare
             or self._placeholder.fullmatch(bare)
-            or (self._one_word_stays and _ONE_WORD.fullmatch(bare))
+            or (one_word_stays and _ONE_WORD.fullmatch(bare))
         ):
             return text
         before, after = text.split(bare, 1)
@@ -217,11 +234,15 @@ class Reducer:
     def leaf(self, text: str, path: tuple[str, ...]) -> str:
         """The text of the field at ``path``. One that is JSON itself is
         reduced inside and stays JSON."""
-        last = path[-1] if path else ""
-        if last in _NAME_FIELDS and _NAME.fullmatch(text):
+        kind = self.kind(path)
+        last = next((k for k in reversed(path) if k not in _ANY_VALUE), "")
+        if last in _NAME_FIELDS and kind != MODEL and _NAME.fullmatch(text):
             return text
         if last == "description" and _METRICS.intersection(path):
             return text
+        if last == "bytesValue":
+            # No recording has one, and nobody would see what is in it.
+            return ""
         if text[:1] in ("[", "{", '"'):
             try:
                 inner = json.loads(text)
@@ -232,7 +253,7 @@ class Reducer:
                 if reduced == inner:
                     return text
                 return json.dumps(reduced, ensure_ascii=False, separators=(",", ":"))
-        return self.text(text, self.kind(path))
+        return self.text(text, kind, said=last in _SAID)
 
 
 def differences(value: Any, reduced: Any, path: str = "") -> Iterator[str]:

@@ -230,7 +230,6 @@ flightdeck/
 │                               # service (`flightdeck service`: the per-user systemd unit or launchd agent),
 │                               # backup (`flightdeck backup` / `restore`, the copy before a migration)
 ├── webui/                      # go:embed of the dashboard bundle; dist/ is filled by `make build-webui` (gitignored)
-├── pricing.yaml                # Price overrides, model-id aliases and cost multipliers layered over the vendored catalogue
 ├── .claude-plugin/marketplace.json  # Claude Code plugin marketplace manifest (points at plugin/ by release tag)
 ├── assets/readme/              # The README's images: the fleet view and three tiles, light and dark, and one GIF; invented agents only
 ├── VERSION                     # The release version; scripts/version.py writes it into every file that carries it
@@ -512,7 +511,8 @@ flightdeck/
 │   │   │   ├── agents_reconcile.go # Recompute agents.total_sessions / total_tokens rollups
 │   │   │   ├── analytics.go        # GROUP BY queries across all dimensions
 │   │   │   ├── pricing.go          # Cost SQL: joins events to model_pricing, applies the billing-mode rules and multipliers
-│   │   │   ├── pricing_loader.go   # Merges the catalogue with pricing.yaml (FLIGHTDECK_PRICING_PATH → /etc/flightdeck → ./) and rebuilds model_pricing at startup
+│   │   │   ├── pricing_loader.go   # Merges the catalogue with the operator's pricing.yaml (FLIGHTDECK_PRICING_PATH → /etc/flightdeck → ./) or, without one, the default overrides, and rebuilds model_pricing at startup
+│   │   │   ├── pricing.yaml        # The default price overrides, model-id aliases and cost multipliers, embedded in the binary
 │   │   │   ├── pricing_catalogue.json  # Vendored, pruned litellm price list, embedded in the binary
 │   │   │   ├── pricing_catalogue.go    # Maps the catalogue onto model_pricing rows (canonical id × platform family)
 │   │   │   ├── mcp_policy_store.go # MCP Protection Policy SQL (transactional entries replace + audit row)
@@ -9153,7 +9153,7 @@ CREATE TABLE model_pricing (
 ```
 
 The table is derived data: the API rebuilds it from the vendored
-catalogue and `pricing.yaml` at startup (see Cost estimation), and a
+catalogue and the price overrides at startup (see Cost estimation), and a
 companion one-row table `model_pricing_meta` records the content hash
 and load time. Nothing else writes to it. The workers apply the
 migrations when they start and the API does not wait for them, so on a
@@ -9817,12 +9817,15 @@ contained no events.
 for up to 100 agents at once, as `{period, bucket, summaries[]}` in the
 order asked for, so a page of agents asks once and not once per row.
 `agent_id` is repeated or comma-separated and an id given twice counts
-once; `period` and `bucket` are as above. An agent with no activity has
-zero totals and an empty series; an id that names no agent is left out.
-A malformed id, none at all, more than 100, an unknown `period` or an
-unknown `bucket` is a 400. Both routes run the same statements, grouped
-by agent, one after another: the totals, the cost's coverage and the
-series. `models_unpriced` and its limit are each agent's own.
+once; `period` and `bucket` are as above. A summary's `agent_id` is
+spelled as the request spelled it (the first spelling, when one id came
+in two letter cases), so a caller matches answers to the ids it sent.
+An agent with no activity has zero totals and an empty series; an id
+that names no agent is left out. A malformed id, none at all, more than
+100, an unknown `period` or an unknown `bucket` is a 400. Both routes
+run the same statements, grouped by agent, one after another: the
+totals, the cost's coverage and the series. `models_unpriced` and its
+limit are each agent's own.
 
 ### Cost estimation
 
@@ -10068,20 +10071,32 @@ Prices come from two layers, merged at API startup into the
    listing one: the provider has withdrawn fast mode for the model, and
    the calls made while it was served were billed at the premium. Every
    other field of a listed model is litellm's current one.
-2. **Overrides**: `pricing.yaml` (located through
-   `FLIGHTDECK_PRICING_PATH`, then `/etc/flightdeck/`, then the working
-   directory). An entry there replaces the catalogue's entry for the
-   same model and platform field by field, so an operator with
-   negotiated prices states only the rates that differ, or adds a model
-   the catalogue does not list (the repository's own file adds six
-   Claude models litellm stopped listing before the catalogue existed,
-   with their `deprecated_on` retirement dates so a token policy cannot
-   degrade to them). An
+2. **Overrides**: one `pricing.yaml`. The default one is embedded in
+   the binary (`api/internal/store/pricing.yaml`), so every install has
+   it, however it was installed. An operator's own file replaces
+   the default one as a whole: the API takes the path
+   `FLIGHTDECK_PRICING_PATH` names, else `/etc/flightdeck/pricing.yaml`,
+   else `pricing.yaml` in the working directory of the process. A
+   service `flightdeck service install` or Homebrew set up starts with
+   none of the shell's variables and in no directory of the operator's
+   choosing, so there the file is `/etc/flightdeck/pricing.yaml`. An
+   operator who wants to keep the default overrides starts from a copy
+   of the default file.
+
+   An entry replaces the catalogue's entry for the same model and
+   platform field by field, so an operator with negotiated prices states
+   only the rates that differ, or adds a model the catalogue does not
+   list. The default file adds six Claude models litellm stopped listing
+   before the catalogue existed, with their `deprecated_on` retirement
+   dates so a token policy cannot degrade to them, and the fast-mode
+   price of Claude Opus 5.6, which litellm does not list. An
    override of a base rate drops the model's context tier, so calls
-   above the threshold are priced at the override's rates. It also
-   holds the `aliases` map and the multipliers below. A file with an
-   invalid entry is ignored as a whole, with a warning naming the entry,
-   and the catalogue alone prices calls.
+   above the threshold are priced at the override's rates. The file also
+   holds the `aliases` map and the multipliers below. An operator's file
+   that cannot be read, does not parse or has an invalid entry is ignored
+   as a whole, with a warning in the start's log that names the file, the
+   line and the entry, and the default overrides apply as if there were
+   no such file.
 
 The catalogue keeps chat, responses and embedding models of the
 providers above on their own APIs and on Bedrock, Vertex AI, Azure
@@ -10155,8 +10170,8 @@ cache or reasoning split leaves those terms at 0 and the formula
 collapses to `t_in * input + t_out * output`.
 
 The multipliers and server-tool fees live in `pricing.yaml`, so a
-provider's change is a data edit. A missing or unrecognised value
-multiplies by 1.
+provider's change is a data edit (a value the file leaves out keeps its
+built-in default). A missing or unrecognised value multiplies by 1.
 
 - `service_tier`: `batch` and `flex` 0.5; `priority` at the model's
   `priority_multiplier` (1 when the catalogue has no priority rate).
@@ -16505,7 +16520,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_CORS_ORIGIN` | `Access-Control-Allow-Origin` (default `*`); lock to the dashboard origin in prod |
 | `FLIGHTDECK_JWT_SECRET` | Reserved for signing dashboard login tokens; the binary supplies the value it generated in `secrets.json` |
 | `FLIGHTDECK_ADMIN_EMAIL` / `FLIGHTDECK_ADMIN_PASSWORD` | Seed the initial dashboard login |
-| `FLIGHTDECK_PRICING_PATH` | Overrides the location of `pricing.yaml` (the price overrides layered over the built-in catalogue) |
+| `FLIGHTDECK_PRICING_PATH` | The operator's own `pricing.yaml`, which replaces the built-in price overrides (default: `/etc/flightdeck/pricing.yaml`, else `./pricing.yaml`, when either exists) |
 | `FLIGHTDECK_METRICS_PORT` | Port of the metrics listener that serves the request-latency histogram at `/metrics` (default 9104; `0` turns it off; the service refuses to start outside 0 to 65535) |
 | `SHUTDOWN_TIMEOUT_SECS` | Graceful shutdown deadline (default 30) |
 

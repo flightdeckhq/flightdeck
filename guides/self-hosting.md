@@ -130,6 +130,16 @@ max_client_conn = 100
 
 A setting of your own in the database URL (`options=-c%20work_mem%3D64MB`) is sent when connecting, so PgBouncer refuses it too, and listed under `ignore_startup_parameters` it is dropped. Behind a pooler set it on the role: `ALTER ROLE flightdeck SET work_mem = '64MB'`. Connected straight to Postgres, `options` works after v0.11.0; write each space in it as `%20`, never as `+`.
 
+## Prices of your own
+
+Flightdeck prices calls from a price list built into the binary and a file of overrides on top of it. To set negotiated prices, price a model the list lacks, or map an Azure deployment name to a model, start from a copy of [the default file](../api/internal/store/pricing.yaml), which explains each field, and restart Flightdeck. Flightdeck looks for your file in these places, in this order:
+
+1. the path in `FLIGHTDECK_PRICING_PATH`; when it is set, only there;
+2. `/etc/flightdeck/pricing.yaml`: the place for `flightdeck service install` and `brew services`, which pass none of your shell's variables on, and for a container, `-v "$PWD/pricing.yaml:/etc/flightdeck/pricing.yaml:ro"`;
+3. `pricing.yaml` in the directory `flightdeck` was started from.
+
+It replaces the default file as a whole, so keep the entries you still want. A file with a mistake is ignored as a whole: the start logs `pricing.yaml ignored` with the line and the reason, and the default file applies. Up to v0.11.0 only the Docker image carried the default file, so another install without a file of its own had none of its overrides, and with a mistake in the file no overrides applied at all.
+
 ## Backing up and restoring
 
 Everything Flightdeck keeps is in its data dir (`--data-dir`, default `~/.flightdeck`, `%LOCALAPPDATA%\flightdeck` on Windows; `/data` in the image): the SQLite database `flightdeck.db`, the message-bus store and `secrets.json`. The database is the part to back up: it holds the sessions, the events and the settings, access tokens included, and the bus store and `secrets.json` are made again when they are missing. With `--database-url postgres://…` the sessions and events are in that Postgres (below), and the data dir holds only the bus store and the secrets.

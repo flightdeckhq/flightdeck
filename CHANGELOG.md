@@ -405,6 +405,23 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **Every install prices the retired Claude models.** The price
+  overrides that ship with Flightdeck, among them six Claude models
+  Anthropic has retired, were only in the Docker image, so an instance
+  installed with `install.sh`, Homebrew, pip or a downloaded archive
+  showed no estimated cost for calls on those models. The binary now
+  carries them. A `pricing.yaml` of your own (`FLIGHTDECK_PRICING_PATH`,
+  `/etc/flightdeck/pricing.yaml` or `./pricing.yaml`) replaces them, as
+  before; one with a mistake is still ignored as a whole, but the
+  shipped overrides then apply, and the log names the line. The image no
+  longer has a file at `/etc/flightdeck/pricing.yaml`, and in the
+  repository the file moved from `pricing.yaml` to
+  `api/internal/store/pricing.yaml`: start a file of your own from
+  there.
+- **Fast mode on Claude Opus 5.6 is priced.** Its fast-mode calls on
+  Claude Models on Google Cloud (Anthropic managed) were estimated at
+  the standard rate; they are now estimated at the fast-mode price,
+  twice that.
 - **A reported cost is the same on both databases.** The API returned
   `cost_reported` rounded to eight decimal places on Postgres and with
   every decimal the client sent on SQLite. Flightdeck now rounds it to

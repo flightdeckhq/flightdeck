@@ -5,23 +5,22 @@
 //
 //  1. The vendored litellm catalogue embedded in the binary
 //     (pricing_catalogue.go).
-//  2. pricing.yaml, the operator's overrides: per-model rates that
-//     replace the catalogue's field by field, deployment-name aliases,
-//     and the flat multipliers and server-tool fees.
+//  2. One pricing.yaml of overrides: per-model rates that replace the
+//     catalogue's field by field, deployment-name aliases, and the flat
+//     multipliers and server-tool fees. The operator's own file when
+//     there is one, else the default file embedded in the binary.
 //
-// pricing.yaml path resolution order:
+// The operator's file is the first of:
 //
 //  1. “FLIGHTDECK_PRICING_PATH“ env var, if set and non-empty
-//  2. “/etc/flightdeck/pricing.yaml“  (container default; the
-//     image's Dockerfile COPYs pricing.yaml to this path)
-//  3. “./pricing.yaml“                (dev default, relative to the
-//     process working directory)
+//  2. “/etc/flightdeck/pricing.yaml“
+//  3. “./pricing.yaml“, relative to the process working directory
 //
 // LoadPricing merges the layers at startup; SyncPricingTable then
-// writes the result into the model_pricing table. A pricing.yaml that
-// cannot be read or fails validation is logged and ignored, so the
-// catalogue alone prices calls; the service never exits over prices --
-// cost estimation is a display feature, not a correctness feature.
+// writes the result into the model_pricing table. An operator's file
+// that cannot be read or fails validation is logged and ignored, so the
+// default overrides apply; the service never exits over prices -- cost
+// estimation is a display feature, not a correctness feature.
 package store
 
 import (
@@ -29,6 +28,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,6 +37,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +46,17 @@ import (
 	"github.com/flightdeckhq/flightdeck/api/internal/modelid"
 	"github.com/flightdeckhq/flightdeck/storage"
 )
+
+// defaultPricingYAML is the pricing.yaml in force when the operator has
+// none. It is part of the binary, so every way of installing it carries
+// the same prices.
+//
+//go:embed pricing.yaml
+var defaultPricingYAML []byte
+
+// builtInOverrides names defaultPricingYAML in logs and errors, where an
+// operator's file has its path.
+const builtInOverrides = "built-in"
 
 // pricingFile is the pricing.yaml document. Version 2 holds overrides,
 // aliases, multipliers and server-tool fees; a version 1 file's
@@ -59,6 +71,66 @@ type pricingFile struct {
 	Aliases     []pricingAlias                `yaml:"aliases"`
 	Multipliers map[string]map[string]float64 `yaml:"multipliers"`
 	ServerTools map[string]float64            `yaml:"server_tools"`
+
+	lines yamlLines
+}
+
+// yamlLines holds the line of every key and list item of a YAML
+// document, by its path: "overrides.2.output". Validation runs on the
+// decoded values, which know nothing of lines, and an operator with a
+// long file needs the line to find the entry.
+type yamlLines map[string]int
+
+// at returns "line N: " for the first of paths the document holds, and
+// "" when it holds none.
+func (l yamlLines) at(paths ...string) string {
+	for _, p := range paths {
+		if n, ok := l[p]; ok {
+			return fmt.Sprintf("line %d: ", n)
+		}
+	}
+	return ""
+}
+
+// add records n and what is below it. An alias (*name) is not followed:
+// its line is where the operator wrote it.
+func (l yamlLines) add(path string, n *yaml.Node) {
+	child := func(key string) string {
+		if path == "" {
+			return key
+		}
+		return path + "." + key
+	}
+	switch n.Kind {
+	case yaml.DocumentNode:
+		for _, c := range n.Content {
+			l.add(path, c)
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key := child(n.Content[i].Value)
+			l[key] = n.Content[i].Line
+			l.add(key, n.Content[i+1])
+		}
+	case yaml.SequenceNode:
+		for i, c := range n.Content {
+			key := child(strconv.Itoa(i))
+			l[key] = c.Line
+			l.add(key, c)
+		}
+	}
+}
+
+// entry is where a list entry stands in the document.
+type entry struct {
+	lines yamlLines
+	path  string
+}
+
+// at returns "line N: " for a field of the entry, or for the entry when
+// it does not set the field.
+func (e entry) at(field string) string {
+	return e.lines.at(e.path+"."+field, e.path)
 }
 
 // pricingOverride sets some or all of one model's rates (USD per
@@ -80,6 +152,8 @@ type pricingOverride struct {
 	// that date; a policy cannot degrade to it once the date passes.
 	DeprecatedOn string `yaml:"deprecated_on"`
 	Notes        string `yaml:"notes,omitempty"`
+
+	where entry
 }
 
 // pricingAlias maps a deployment or route name to a priced model.
@@ -87,6 +161,8 @@ type pricingAlias struct {
 	Alias    string `yaml:"alias"`
 	ModelID  string `yaml:"model_id"`
 	Platform string `yaml:"platform"`
+
+	where entry
 }
 
 // PricingSettings holds the flat multipliers and server-tool fees the
@@ -144,18 +220,20 @@ func PricingRows() []PriceRow { return pricingRows }
 // CurrentPricingSettings returns the multipliers and fees in force.
 func CurrentPricingSettings() PricingSettings { return pricingSettings }
 
-// resolvePricingPath returns the first candidate path that exists on
-// disk, or "" if none match. The env-var override skips the existence
-// check (a set-but-missing path should surface as a load error, not
-// silently fall through to the next candidate).
+// pricingPaths are the places an operator's pricing.yaml is looked for
+// when FLIGHTDECK_PRICING_PATH names none.
+var pricingPaths = []string{"/etc/flightdeck/pricing.yaml", "pricing.yaml"}
+
+// resolvePricingPath returns the path of the operator's pricing.yaml: the
+// first candidate that exists on disk, or "" if none does. The env-var
+// override skips the existence check (a set-but-missing path should
+// surface as a load error, not silently fall through to the next
+// candidate).
 func resolvePricingPath() string {
 	if p := os.Getenv("FLIGHTDECK_PRICING_PATH"); p != "" {
 		return p
 	}
-	for _, candidate := range []string{
-		"/etc/flightdeck/pricing.yaml",
-		"pricing.yaml",
-	} {
+	for _, candidate := range pricingPaths {
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
@@ -163,9 +241,10 @@ func resolvePricingPath() string {
 	return ""
 }
 
-// LoadPricing builds the price list from the embedded catalogue and
-// pricing.yaml and makes it live. Call once at service startup, before
-// SyncPricingTable and any analytics query.
+// LoadPricing builds the price list from the embedded catalogue and the
+// operator's pricing.yaml, or the default one, and makes it live. Call
+// once at service startup, before SyncPricingTable and any analytics
+// query.
 func LoadPricing() {
 	rows, err := catalogueRows()
 	if err != nil {
@@ -174,43 +253,129 @@ func LoadPricing() {
 		slog.Error("pricing catalogue is unreadable; estimated cost will be zero", "err", err)
 		rows = nil
 	}
-	settings := defaultPricingSettings()
 
-	path := resolvePricingPath()
-	if path == "" {
-		slog.Info("no pricing.yaml found; pricing from the catalogue only",
-			"candidates", "$FLIGHTDECK_PRICING_PATH, /etc/flightdeck/pricing.yaml, ./pricing.yaml")
-	} else if file, err := readPricingFile(path); err != nil {
-		slog.Warn("pricing.yaml ignored; pricing from the catalogue only", "path", path, "err", err)
-	} else if merged, mergedSettings, err := applyPricingFile(rows, file); err != nil {
-		slog.Warn("pricing.yaml ignored; pricing from the catalogue only", "path", path, "err", err)
-	} else {
-		rows, settings = merged, mergedSettings
+	if path := resolvePricingPath(); path != "" {
+		merged, settings, err := operatorPricing(rows, path)
+		if err == nil {
+			setPricing(merged, settings, path)
+			return
+		}
+		slog.Warn("pricing.yaml ignored; pricing with the built-in overrides", "path", path, "err", err)
 	}
-
-	pricingRows = rows
-	pricingSettings = settings
-	slog.Info("pricing loaded", "rows", len(rows), "overrides_path", path)
+	merged, settings, err := defaultPricing(rows)
+	if err != nil {
+		// Embedded and covered by tests, as the catalogue is.
+		slog.Error("the built-in price overrides are unusable; pricing from the catalogue only", "err", err)
+		merged, settings = rows, defaultPricingSettings()
+	}
+	setPricing(merged, settings, builtInOverrides)
 }
 
-// readPricingFile reads and parses pricing.yaml. An unknown key (a
-// misspelt rate) is an error rather than silently ignored, and the file
-// must declare version 1 or 2.
+// setPricing makes a merged price list live.
+func setPricing(rows []PriceRow, settings PricingSettings, overrides string) {
+	pricingRows, pricingSettings = rows, settings
+	slog.Info("pricing loaded", "rows", len(rows), "overrides", overrides)
+}
+
+// operatorPricing lays the pricing.yaml at path over the catalogue rows.
+func operatorPricing(rows []PriceRow, path string) ([]PriceRow, PricingSettings, error) {
+	file, err := readPricingFile(path)
+	if err != nil {
+		return nil, PricingSettings{}, err
+	}
+	merged, settings, err := applyPricingFile(rows, file)
+	if err != nil {
+		return nil, PricingSettings{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return merged, settings, nil
+}
+
+// defaultPricing lays the embedded pricing.yaml over the catalogue rows.
+func defaultPricing(rows []PriceRow) ([]PriceRow, PricingSettings, error) {
+	file, err := parsePricingFile(builtInOverrides, defaultPricingYAML)
+	if err != nil {
+		return nil, PricingSettings{}, err
+	}
+	return applyPricingFile(rows, file)
+}
+
+// readPricingFile reads and parses the pricing.yaml at path.
 func readPricingFile(path string) (pricingFile, error) {
-	var file pricingFile
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return file, fmt.Errorf("read %s: %w", path, err)
+		return pricingFile{}, fmt.Errorf("read %s: %w", path, err)
 	}
+	return parsePricingFile(path, data)
+}
+
+// parsePricingFile parses a pricing.yaml; name is what errors call it.
+// An unknown key (a misspelt rate) is an error rather than silently
+// ignored, and the file must declare version 1 or 2.
+func parsePricingFile(name string, data []byte) (pricingFile, error) {
+	var file pricingFile
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&file); err != nil && !errors.Is(err, io.EOF) {
-		return file, fmt.Errorf("parse %s: %w", path, err)
+		return file, fmt.Errorf("parse %s: %w", name, withSyntaxLine(data, err))
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return file, fmt.Errorf("parse %s: %w", name, withSyntaxLine(data, err))
+	}
+	file.lines = yamlLines{}
+	file.lines.add("", &doc)
+	for i := range file.Models {
+		file.Models[i].where = entry{file.lines, "models." + strconv.Itoa(i)}
+	}
+	for i := range file.Overrides {
+		file.Overrides[i].where = entry{file.lines, "overrides." + strconv.Itoa(i)}
+	}
+	for i := range file.Aliases {
+		file.Aliases[i].where = entry{file.lines, "aliases." + strconv.Itoa(i)}
 	}
 	if file.Version != 1 && file.Version != 2 {
-		return file, fmt.Errorf("%s: version must be 1 or 2 (got %d)", path, file.Version)
+		return file, fmt.Errorf("%s: %sversion must be 1 or 2 (got %d)", name, file.lines.at("version"), file.Version)
 	}
 	return file, nil
+}
+
+// withSyntaxLine corrects the line in an error of the YAML library. The
+// library has the right line for a value of the wrong type, and for what
+// its scanner rejects (a tab, an open quote). For what its parser rejects
+// ("did not find expected key") it names the start of the block around
+// the mistake, counted from zero, and for some errors it names no line.
+// Those get the first line with which the file no longer parses.
+func withSyntaxLine(data []byte, err error) error {
+	var wrongType *yaml.TypeError
+	if errors.As(err, &wrongType) {
+		return err
+	}
+	msg := strings.TrimPrefix(err.Error(), "yaml: ")
+	if strings.HasPrefix(msg, "line ") {
+		if !strings.Contains(msg, "did not find expected") {
+			return err
+		}
+		_, msg, _ = strings.Cut(msg, ": ")
+	}
+	line := unparsableFrom(data)
+	if line == 0 {
+		return err
+	}
+	return fmt.Errorf("yaml: line %d: %s", line, msg)
+}
+
+// unparsableFrom returns the first line of data from which on the text up
+// to a line never parses, or 0 when the whole text does. It drops lines
+// from the end rather than adding them from the top, because the text
+// also stops parsing for a while inside a bracket that is closed on a
+// later line.
+func unparsableFrom(data []byte) int {
+	line := 0
+	for len(data) > 0 && yaml.Unmarshal(data, &yaml.Node{}) != nil {
+		data = data[:bytes.LastIndexByte(data[:len(data)-1], '\n')+1]
+		line = bytes.Count(data, []byte("\n")) + 1
+	}
+	return line
 }
 
 // validRate reports whether v is a usable rate or multiplier input: a
@@ -223,7 +388,7 @@ func validRate(v float64) bool {
 // replace a row's rates field by field (or add a row the catalogue does
 // not have), aliases become rows carrying their target's rates, and the
 // multipliers and fees replace the defaults they name. Any invalid entry
-// fails the whole file, naming the entry.
+// fails the whole file, naming its line and the entry.
 func applyPricingFile(catalogue []PriceRow, file pricingFile) ([]PriceRow, PricingSettings, error) {
 	settings := defaultPricingSettings()
 	byKey := make(map[rowKey]PriceRow, len(catalogue))
@@ -239,13 +404,13 @@ func applyPricingFile(catalogue []PriceRow, file pricingFile) ([]PriceRow, Prici
 			return nil, settings, err
 		}
 		if seen[key] {
-			return nil, settings, fmt.Errorf("override %d: duplicate model_id %q on platform %q", i, o.ModelID, key.platform)
+			return nil, settings, fmt.Errorf("%soverride %d: duplicate model_id %q on platform %q", o.where.at("model_id"), i, o.ModelID, key.platform)
 		}
 		seen[key] = true
 		row, exists := byKey[key]
 		if !exists {
 			if o.Input == nil || o.Output == nil {
-				return nil, settings, fmt.Errorf("override %d (%s): a model the catalogue does not list needs input and output", i, o.ModelID)
+				return nil, settings, fmt.Errorf("%soverride %d (%s): a model the catalogue does not list needs input and output", o.where.at("model_id"), i, o.ModelID)
 			}
 			row = PriceRow{ModelID: key.model, Platform: key.platform, Provider: modelid.Provider(key.model)}
 			row.CacheRead, row.CacheWrite5m, row.CacheWrite1h = *o.Input, *o.Input, *o.Input
@@ -272,29 +437,29 @@ func applyPricingFile(catalogue []PriceRow, file pricingFile) ([]PriceRow, Prici
 		}
 		switch {
 		case alias == "" || target == "":
-			return nil, settings, fmt.Errorf("alias %d: alias and model_id are required", i)
+			return nil, settings, fmt.Errorf("%salias %d: alias and model_id are required", a.where.at("alias"), i)
 		case !validPlatforms[platform]:
-			return nil, settings, fmt.Errorf("alias %d (%s): unknown platform %q", i, a.Alias, platform)
+			return nil, settings, fmt.Errorf("%salias %d (%s): unknown platform %q", a.where.at("platform"), i, a.Alias, platform)
 		case pricedIDs[alias]:
-			return nil, settings, fmt.Errorf("alias %d: %q is a priced model id; an alias must not shadow one", i, a.Alias)
+			return nil, settings, fmt.Errorf("%salias %d: %q is a priced model id; an alias must not shadow one", a.where.at("alias"), i, a.Alias)
 		}
 		row, ok := byKey[rowKey{target, platform}]
 		if !ok {
 			row, ok = byKey[rowKey{target, platformDirect}]
 		}
 		if !ok {
-			return nil, settings, fmt.Errorf("alias %d (%s): target model %q has no price", i, a.Alias, a.ModelID)
+			return nil, settings, fmt.Errorf("%salias %d (%s): target model %q has no price", a.where.at("model_id"), i, a.Alias, a.ModelID)
 		}
 		row.ModelID, row.Platform, row.Source = alias, platform, sourceAlias
 		if _, dup := byKey[rowKey{alias, platform}]; dup {
-			return nil, settings, fmt.Errorf("alias %d: %q is defined twice on platform %q", i, a.Alias, platform)
+			return nil, settings, fmt.Errorf("%salias %d: %q is defined twice on platform %q", a.where.at("alias"), i, a.Alias, platform)
 		}
 		byKey[rowKey{alias, platform}] = row
 	}
 
 	for field, values := range file.Multipliers {
 		if !multiplierFields[field] {
-			return nil, settings, fmt.Errorf("multipliers: unknown field %q", field)
+			return nil, settings, fmt.Errorf("%smultipliers: unknown field %q", file.lines.at("multipliers."+field), field)
 		}
 		if settings.Multipliers[field] == nil {
 			settings.Multipliers[field] = map[string]float64{}
@@ -303,14 +468,14 @@ func applyPricingFile(catalogue []PriceRow, file pricingFile) ([]PriceRow, Prici
 		// default flex; setting a value to 1 removes its effect.
 		for value, m := range values {
 			if !validRate(m) || m == 0 {
-				return nil, settings, fmt.Errorf("multipliers.%s.%s must be > 0 (got %v)", field, value, m)
+				return nil, settings, fmt.Errorf("%smultipliers.%s.%s must be > 0 (got %v)", file.lines.at("multipliers."+field+"."+value, "multipliers."+field), field, value, m)
 			}
 			settings.Multipliers[field][value] = m
 		}
 	}
 	for tool, fee := range file.ServerTools {
 		if !validRate(fee) {
-			return nil, settings, fmt.Errorf("server_tools.%s must be >= 0 (got %v)", tool, fee)
+			return nil, settings, fmt.Errorf("%sserver_tools.%s must be >= 0 (got %v)", file.lines.at("server_tools."+tool), tool, fee)
 		}
 		settings.ServerTools[tool] = fee
 	}
@@ -327,17 +492,17 @@ func applyPricingFile(catalogue []PriceRow, file pricingFile) ([]PriceRow, Prici
 func overrideKey(o pricingOverride, i int) (rowKey, error) {
 	model := modelid.Canonicalize(o.ModelID).Model
 	if model == "" {
-		return rowKey{}, fmt.Errorf("override %d: model_id is required", i)
+		return rowKey{}, fmt.Errorf("%soverride %d: model_id is required", o.where.at("model_id"), i)
 	}
 	platform := o.Platform
 	if platform == "" {
 		platform = platformDirect
 	}
 	if !validPlatforms[platform] {
-		return rowKey{}, fmt.Errorf("override %d (%s): unknown platform %q", i, o.ModelID, platform)
+		return rowKey{}, fmt.Errorf("%soverride %d (%s): unknown platform %q", o.where.at("platform"), i, o.ModelID, platform)
 	}
 	if o.Provider != "" && !validProviders[o.Provider] {
-		return rowKey{}, fmt.Errorf("override %d (%s): unknown provider %q", i, o.ModelID, o.Provider)
+		return rowKey{}, fmt.Errorf("%soverride %d (%s): unknown provider %q", o.where.at("provider"), i, o.ModelID, o.Provider)
 	}
 	return rowKey{model, platform}, nil
 }
@@ -349,7 +514,7 @@ func applyOverride(row *PriceRow, o pricingOverride, i int) error {
 			return nil
 		}
 		if !validRate(*src) {
-			return fmt.Errorf("override %d (%s): %s must be >= 0 (got %v)", i, o.ModelID, name, *src)
+			return fmt.Errorf("%soverride %d (%s): %s must be >= 0 (got %v)", o.where.at(name), i, o.ModelID, name, *src)
 		}
 		*dst = *src
 		return nil
@@ -390,7 +555,7 @@ func applyOverride(row *PriceRow, o pricingOverride, i int) error {
 			continue
 		}
 		if !validRate(*f.src) {
-			return fmt.Errorf("override %d (%s): %s must be >= 0 (got %v)", i, o.ModelID, f.name, *f.src)
+			return fmt.Errorf("%soverride %d (%s): %s must be >= 0 (got %v)", o.where.at(f.name), i, o.ModelID, f.name, *f.src)
 		}
 		*f.dst = ptr(*f.src)
 	}
@@ -399,7 +564,7 @@ func applyOverride(row *PriceRow, o pricingOverride, i int) error {
 	}
 	if o.DeprecatedOn != "" {
 		if _, err := time.Parse(time.DateOnly, o.DeprecatedOn); err != nil {
-			return fmt.Errorf("override %d (%s): deprecated_on must be YYYY-MM-DD (got %q)", i, o.ModelID, o.DeprecatedOn)
+			return fmt.Errorf("%soverride %d (%s): deprecated_on must be YYYY-MM-DD (got %q)", o.where.at("deprecated_on"), i, o.ModelID, o.DeprecatedOn)
 		}
 		row.DeprecatedOn = ptr(o.DeprecatedOn)
 	}

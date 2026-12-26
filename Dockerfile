@@ -92,8 +92,6 @@ COPY --from=build /out/flightdeck /usr/local/bin/flightdeck
 # creates the destination 0755 whatever the source's mode. A new named
 # volume mounted here is initialised with this owner and mode.
 COPY --from=build --chown=65532:65532 --chmod=700 /out/data /data
-# The operator's price overrides, where the query API looks for them.
-COPY pricing.yaml /etc/flightdeck/pricing.yaml
 VOLUME /data
 EXPOSE 4000
 USER nonroot

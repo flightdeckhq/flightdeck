@@ -1,0 +1,31 @@
+{
+ "scenario": "interrupted-answer",
+ "about": "cursor-agent, stopped by the user in the middle of its answer: two stop hooks at once, error first, and no token counts.",
+ "agent": "cursor",
+ "version": "docs-2026-12-26",
+ "content": true,
+ "source": "written from source",
+ "origin": "Written by hand from public pages. Not a recording: no Cursor ran.",
+ "written_from": [
+  {
+   "page": "https://docs.grok.com/build/agents-window/hooks",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://forum.cursor.com/t/165492",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://github.com/judell/bram/blob/main/docs/agent-specimens/cursor/README.md",
+   "read": "2026-12-26"
+  }
+ ],
+ "assumed": [
+  "session_id stands on every hook. The documentation gives it for sessionStart and sessionEnd; a user listed it for stop, and staff confirmed that."
+ ],
+ "hooks": [
+  {
+   "file": "hooks.jsonl"
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+{
+ "scenario": "turns",
+ "about": "The desktop app: a chat with two turns, the first with two tools. No sessionEnd: a chat that is left open has none.",
+ "agent": "cursor",
+ "version": "docs-2026-12-26",
+ "content": true,
+ "source": "written from source",
+ "origin": "Written by hand from public pages. Not a recording: no Cursor ran.",
+ "written_from": [
+  {
+   "page": "https://docs.grok.com/build/agents-window/hooks",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://forum.cursor.com/t/165492",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://forum.cursor.com/t/168317",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://github.com/judell/bram/blob/main/docs/agent-specimens/cursor/README.md",
+   "read": "2026-12-26"
+  }
+ ],
+ "assumed": [
+  "session_id stands on every hook. The documentation gives it for sessionStart and sessionEnd; a user listed it for stop, and staff confirmed that.",
+  "The arguments and results of Write and Read are the ones cursor-agent was seen to send."
+ ],
+ "hooks": [
+  {
+   "file": "hooks.jsonl"
+  }
+ ]
+}

@@ -180,7 +180,9 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., _Run]]:
         run.session.event_queue.close()
 
 
-def _completion(content: str | None = "ok", tool_id: str | None = "call_1") -> dict[str, Any]:
+def _completion(
+    content: str | None = "ok", tool_id: str | None = "call_1", finish: str = "stop"
+) -> dict[str, Any]:
     message: dict[str, Any] = {"role": "assistant", "content": content}
     if tool_id is not None:
         message["tool_calls"] = [
@@ -195,7 +197,7 @@ def _completion(content: str | None = "ok", tool_id: str | None = "call_1") -> d
         "object": "chat.completion",
         "created": 1,
         "model": MODEL,
-        "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+        "choices": [{"index": 0, "finish_reason": finish, "message": message}],
         "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": CALL_TOKENS},
     }
 
@@ -832,6 +834,98 @@ def test_a_tool_call_reported_after_its_child_ended_still_names_its_model_call(
     (tool,) = run.on(None)
     assert tool["event_type"] == "tool_call"
     assert tool["originating_event_id"] == run.on(child, "post_call")[0]["id"]
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("kind", ["stop reason", "failed parse"])
+def test_an_error_reported_after_its_child_ended_still_names_its_model_call(
+    installed: Callable[..., _Run], monkeypatch: pytest.MonkeyPatch, kind: str, is_async: bool
+) -> None:
+    """A call that was answered and billed, and failed all the same: its
+    llm_error follows its post_call, and here the child ends between
+    them. The sensor's session has a call of its own to be mistaken for."""
+    run = installed()
+    _openai().chat.completions.create(**ASK)
+    child = run.child("child")
+    send = run.session.send
+
+    def sending(payload: dict[str, Any], **options: Any) -> None:
+        send(payload, **options)
+        if payload["event_type"] == "post_call":
+            _end_elsewhere(run, child)
+
+    monkeypatch.setattr(run.session, "send", sending)
+    answer = _completion(
+        content="not json",
+        tool_id=None,
+        finish="content_filter" if kind == "stop reason" else "stop",
+    )
+    client = (_async_openai if is_async else _openai)(_Server(answer))
+
+    async def call() -> None:
+        if kind == "stop reason":
+            made = client.chat.completions.create(**ASK)
+        else:
+            made = client.beta.chat.completions.parse(**ASK, response_format=City)
+        if inspect.isawaitable(made):
+            await made
+
+    failing = pytest.raises(ValidationError) if kind == "failed parse" else contextlib.nullcontext()
+    with failing:
+        _in(child, lambda: asyncio.run(call()))
+    assert run.types_on(child) == ["pre_call", "post_call", "session_end"]
+    (error,) = run.on(None, "llm_error")
+    assert error["originating_event_id"] == run.on(child, "post_call")[0]["id"]
+    # The failed call's tokens are its post_call's, on the child.
+    assert error["tokens_used_session"] == CALL_TOKENS == child.tokens_used
+
+
+class _FailureEvents(OpenAIProvider):
+    """A provider whose streams can say in an event that they failed."""
+
+    def failure_from_stream_chunk(self, chunk: Any) -> str | None:
+        return getattr(chunk, "failed", None)
+
+
+@pytest.mark.parametrize("says", ["raises", "event"])
+def test_a_stream_that_fails_as_its_child_ends_takes_its_tokens_to_the_parent(
+    installed: Callable[..., _Run], monkeypatch: pytest.MonkeyPatch, says: str
+) -> None:
+    """The child ends once the tokens the stream had delivered are
+    counted, and before the llm_error that reports them is built."""
+    run = installed()
+    _openai().chat.completions.create(**ASK)
+    child = run.child("child")
+    record_usage = run.session.record_usage
+
+    def recording(usage: TokenUsage) -> Any:
+        totals = record_usage(usage)
+        _end_elsewhere(run, child)
+        return totals
+
+    monkeypatch.setattr(run.session, "record_usage", recording)
+    delivered = types.SimpleNamespace(prompt_tokens=10, completion_tokens=5)
+
+    def chunks() -> Iterator[Any]:
+        yield types.SimpleNamespace(usage=delivered, choices=[])
+        if says == "raises":
+            raise httpx.ReadTimeout("slow")
+        yield types.SimpleNamespace(usage=None, choices=[], failed="server_error")
+
+    stream = _in(
+        child,
+        lambda: base.call_stream(lambda **_: chunks(), dict(ASK), run.session, _FailureEvents()),
+    )
+    with pytest.raises(httpx.ReadTimeout) if says == "raises" else contextlib.nullcontext():
+        list(stream)
+    assert run.types_on(child) == ["pre_call", "session_end"]
+    (error,) = run.on(None, "llm_error")
+    assert error["error"]["partial_tokens_input"] == 10
+    assert error["error"]["partial_tokens_output"] == 5
+    assert error["tokens_used_session"] == 2 * CALL_TOKENS == run.session._own_tokens
+    assert child.tokens_used == 0
+    # The parent's own call is not the one that failed.
+    assert "originating_event_id" not in error
 
 
 def test_an_ended_child_is_ended_once_and_nothing_nests_under_it() -> None:

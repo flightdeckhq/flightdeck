@@ -71,7 +71,7 @@ def _safe_pct(used: int, limit: int | None) -> int:
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-    from types import TracebackType
+    from types import EllipsisType, TracebackType
 
     from flightdeck_sensor.core.errors import ErrorClassification
     from flightdeck_sensor.core.session import Session
@@ -1516,6 +1516,7 @@ def call(
     provider: Provider,
     *,
     event_type: EventType = EventType.POST_CALL,
+    counted_on: Callable[[SubagentScope | None], None] | None = None,
 ) -> Any:
     """Synchronous call intercept.
 
@@ -1530,6 +1531,9 @@ def call(
     and the SDK gets an iterator of the sensor's over the same items; one
     that raises midway raises from the SDK where it reads it (see
     :func:`materialise_iterators`).
+
+    ``counted_on`` is told the child the call was counted on, for a caller
+    that reports more of the call once this has returned.
     """
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
@@ -1550,7 +1554,7 @@ def call(
         raise
     latency_ms = int((time.monotonic() - t0) * 1000)
 
-    _post_call(
+    child = _post_call(
         session,
         provider,
         response,
@@ -1560,6 +1564,8 @@ def call(
         event_type=event_type,
         estimated_via=estimated_via,
     )
+    if counted_on is not None:
+        counted_on(child)
     return response
 
 
@@ -1576,6 +1582,7 @@ async def call_async(
     provider: Provider,
     *,
     event_type: EventType = EventType.POST_CALL,
+    counted_on: Callable[[SubagentScope | None], None] | None = None,
 ) -> Any:
     """Asynchronous call intercept -- same logic as :func:`call`, awaited."""
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
@@ -1595,7 +1602,7 @@ async def call_async(
         raise
     latency_ms = int((time.monotonic() - t0) * 1000)
 
-    _post_call(
+    child = _post_call(
         session,
         provider,
         response,
@@ -1605,6 +1612,8 @@ async def call_async(
         event_type=event_type,
         estimated_via=estimated_via,
     )
+    if counted_on is not None:
+        counted_on(child)
     return response
 
 
@@ -2444,7 +2453,8 @@ class _GuardCore(HandedToCaller):
                 http_status=None,
                 is_stream_error=saw_data,
             ).to_payload()
-            error.update(self._partial_block(_abort_reason(is_timeout_code(code), saw_data)))
+            partial, child = self._partial_block(_abort_reason(is_timeout_code(code), saw_data))
+            error.update(partial)
             _enqueue_error_event(
                 self._session,
                 self._provider,
@@ -2452,6 +2462,7 @@ class _GuardCore(HandedToCaller):
                 self._provider.get_model(self._kwargs),
                 int((self._failed_t - self._t0) * 1000),
                 billing_mode=_call_billing_mode(self._session, self._provider),
+                child=child,
             )
         except Exception as emit_exc:
             _log.warning(
@@ -2473,6 +2484,7 @@ class _GuardCore(HandedToCaller):
         try:
             self._merge_settled_usage()
             saw_data = self._saw_data()
+            partial, child = self._partial_block(_abort_reason_for(exc_val, saw_data))
             _emit_error(
                 self._session,
                 self._provider,
@@ -2480,10 +2492,11 @@ class _GuardCore(HandedToCaller):
                 latency_ms,
                 self._kwargs,
                 is_stream_error=saw_data,
-                partial=self._partial_block(_abort_reason_for(exc_val, saw_data)),
+                partial=partial,
                 # The partial tokens are billed as the call would have
                 # been; the server prices them by this mode.
                 billing_mode=_call_billing_mode(self._session, self._provider),
+                child=child,
             )
         except Exception as emit_exc:
             # No exc_info: the provider exception is the active context and
@@ -2492,10 +2505,15 @@ class _GuardCore(HandedToCaller):
                 "Failed to emit llm_error for stream exception (%s)", type(emit_exc).__name__
             )
 
-    def _partial_block(self, abort_reason: str) -> dict[str, Any]:
+    def _partial_block(
+        self, abort_reason: str
+    ) -> tuple[dict[str, Any], SubagentScope | None | EllipsisType]:
         """The llm_error partial block for a failed stream: abort reason,
         chunks read, and the tokens the provider had already delivered
-        (which it bills, so they also count against the session)."""
+        (which it bills, so they also count against the session). With it,
+        the child those tokens were counted on, which the llm_error is to
+        be built on (``...`` when none were)."""
+        child: SubagentScope | None | EllipsisType = ...
         partial: dict[str, Any] = {
             _KEY_ABORT_REASON: abort_reason,
             _KEY_PARTIAL_CHUNKS: self._chunk_count,
@@ -2504,8 +2522,8 @@ class _GuardCore(HandedToCaller):
             partial[_KEY_PARTIAL_TOKENS_INPUT] = self._usage.input_tokens
             partial[_KEY_PARTIAL_TOKENS_OUTPUT] = self._usage.output_tokens
             with contextlib.suppress(Exception):
-                self._session.record_usage(self._usage)
-        return partial
+                child = self._session.record_usage(self._usage).child
+        return partial, child
 
     @in_own_scope
     def _settle(self, message: Any | None, completed: bool) -> None:
@@ -4034,8 +4052,9 @@ def _post_call(
     stop_reason: str | None = None,
     details_override: CallDetails | None = None,
     content_response: Any = None,
-) -> None:
-    """Extract actual usage, reconcile with estimate, post event.
+) -> SubagentScope | None:
+    """Extract actual usage, reconcile with estimate, post event. Returns
+    the child the call was counted on (None: the sensor's session).
 
     ``event_type`` defaults to :attr:`EventType.POST_CALL`; callers pass
     :attr:`EventType.EMBEDDINGS` for embedding-model calls so the dashboard
@@ -4233,7 +4252,14 @@ def _post_call(
     # because the call was billed and its usage must count.
     if event_type == EventType.POST_CALL:
         _emit_stop_reason_error(
-            session, provider, response, resp_model, latency_ms, stop_reason, prov_meta
+            session,
+            provider,
+            response,
+            resp_model,
+            latency_ms,
+            stop_reason,
+            prov_meta,
+            child=totals.child,
         )
 
     # Emit one tool_call event per tool invocation in the response.
@@ -4295,6 +4321,7 @@ def _post_call(
             session.note_reported_tool_call(inv.tool_id)
         except Exception:
             _log.debug("failed to enqueue tool_call event", exc_info=True)
+    return totals.child
 
 
 # ------------------------------------------------------------------
@@ -4317,7 +4344,9 @@ def _emit_error(
     is_stream_error: bool = False,
     partial: dict[str, Any] | None = None,
     billing_mode: str | None = None,
+    child: SubagentScope | None | EllipsisType = ...,
 ) -> None:
+    """See :func:`_enqueue_error_event` for ``child``."""
     _mark_reported(exc)
     try:
         provider_hint = getattr(provider, "name", None)
@@ -4344,7 +4373,13 @@ def _emit_error(
         if partial is not None:
             error_payload.update(partial)
         _enqueue_error_event(
-            session, provider, error_payload, model, latency_ms, billing_mode=billing_mode
+            session,
+            provider,
+            error_payload,
+            model,
+            latency_ms,
+            billing_mode=billing_mode,
+            child=child,
         )
     except Exception as emit_exc:
         # No exc_info: the provider exception is the active context and
@@ -4360,11 +4395,15 @@ def _enqueue_error_event(
     latency_ms: int,
     *,
     billing_mode: str | None = None,
+    child: SubagentScope | None | EllipsisType = ...,
 ) -> None:
     """Build and enqueue the LLM_ERROR event around a finished ``error``
     sub-object, whether it came from an exception or a stop reason.
     ``billing_mode`` is stamped top-level when given (a failed stream's
-    llm_error, whose partial tokens the provider bills)."""
+    llm_error, whose partial tokens the provider bills). ``child`` is the
+    one the call's tokens were counted on, when they were: the event is
+    built on it even if it has ended meanwhile, so that it names its own
+    post_call and takes its tokens along when session.send moves it."""
     # Per-(provider, request_id) retry counter — bounded LRU on
     # Session — answers "did the retry chain finally give up".
     # terminal is best-effort: an error is terminal when the
@@ -4394,6 +4433,7 @@ def _enqueue_error_event(
 
     payload = session._build_payload(
         EventType.LLM_ERROR,
+        child=child,
         model=model,
         latency_ms=latency_ms,
     )
@@ -4512,14 +4552,17 @@ def _emit_stop_reason_error(
     latency_ms: int,
     stop_reason: str | None,
     prov_meta: dict[str, Any] | None = None,
+    *,
+    child: SubagentScope | None,
 ) -> None:
     """File an llm_error for a 200 response whose stop reason means the
     call did not succeed, or which the provider's ``failure_of`` hook
     gives an error code for. ``stop_reason`` is what a stream guard saw in
     the events; otherwise the provider reads it from the response. The
     response's request id keys the per-provider retry counter, so two
-    refusals in one session are two attempts, not one chain. Never raises
-    and emits nothing for every success reason."""
+    refusals in one session are two attempts, not one chain. ``child`` is
+    the one the call was counted on. Never raises and emits nothing for
+    every success reason."""
     try:
         name = _provider_name(provider)
         request_id = _response_request_id(response, prov_meta)
@@ -4538,6 +4581,8 @@ def _emit_stop_reason_error(
             classification = classify_stop_reason(reason, provider=name, request_id=request_id)
         if classification is None:
             return
-        _enqueue_error_event(session, provider, classification.to_payload(), model, latency_ms)
+        _enqueue_error_event(
+            session, provider, classification.to_payload(), model, latency_ms, child=child
+        )
     except Exception as emit_exc:
         _log.warning("Failed to emit llm_error for stop reason (%s)", type(emit_exc).__name__)

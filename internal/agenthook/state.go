@@ -75,6 +75,10 @@ type session struct {
 	Started bool `json:"started"`
 	// Contact is when the server last answered for the session.
 	Contact time.Time `json:"contact,omitzero"`
+	// Owes holds the directives whose events were not built yet, Notices
+	// the budget directives no hook has told the user of.
+	Owes    []Directive `json:"owes,omitempty"`
+	Notices []Directive `json:"notices,omitempty"`
 	// Agent is what the agent's handler keeps.
 	Agent json.RawMessage `json:"agent,omitempty"`
 }
@@ -217,36 +221,6 @@ func gone(err error) error {
 	}
 	return err
 }
-
-func (s state) stopPath(id string) string {
-	return filepath.Join(s.dir, stopsDir, sessionKey(id))
-}
-
-// Stop records that a session was stopped. first is true for the one hook
-// that recorded it.
-func (r *Run) Stop(id string) (first bool, err error) {
-	path := r.state.stopPath(id)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return false, err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, f.Close()
-}
-
-// Stopped reports whether a session was stopped.
-func (r *Run) Stopped(id string) bool {
-	_, err := os.Stat(r.state.stopPath(id))
-	return err == nil
-}
-
-// LiftStop lets a stopped session go on.
-func (r *Run) LiftStop(id string) error { return gone(os.Remove(r.state.stopPath(id))) }
 
 // TokenRefused is when the server last refused the token of the agent
 // saved at p, zero when it did not or connect saved the agent since.

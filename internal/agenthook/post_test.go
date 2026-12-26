@@ -907,27 +907,3 @@ func sessionIDOf(t *testing.T, h *hookTest, session string) (id string) {
 	})
 	return id
 }
-
-// The server hands a directive out once, on any answer, so the handler
-// gets those of kept events too.
-func TestDirectivesReachTheHandler(t *testing.T) {
-	s := newServer(t)
-	h := newHookTest(t, s.URL)
-	s.answers(status(503, ""))
-	h.post(tool("s", "1"))
-	n := 0
-	s.answers(func(w http.ResponseWriter, _ *http.Request) {
-		n++
-		_, _ = fmt.Fprintf(w, `{"status":"ok","directive":{"id":"%d","action":"shutdown"}}`, n)
-	})
-	h.hook(func(ctx context.Context, r *Run) []byte {
-		if sent, err := r.Post(ctx, Event{Type: sessionStart, Session: "s", Unique: "2"}); !sent || err != nil {
-			t.Errorf("sent = %v, %v", sent, err)
-		}
-		r.Heartbeat(ctx, "s", "")
-		if got := fmt.Sprintf("%s", r.Directives); got != `[{"id":"1","action":"shutdown"} {"id":"2","action":"shutdown"} {"id":"3","action":"shutdown"}]` {
-			t.Errorf("directives = %s", got)
-		}
-		return nil
-	})
-}

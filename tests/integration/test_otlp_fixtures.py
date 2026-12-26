@@ -28,6 +28,7 @@ import pytest
 from ..otlp.fixture_checks import (
     AGENTS,
     SOURCES,
+    WRITTEN,
     _as_text,
     _fields,
     directory_problems,
@@ -154,7 +155,9 @@ def _agent_scenario(root: Path, **changes: Any) -> Path:
         ({"version": "1.0.130"}, "another agent or version"),
         ({"agent": "aider"}, "no known agent"),
         ({"source": "third-party capture", "project": "someone/x"}, "licence"),
-        ({"source": "written from source"}, "written_from"),
+        ({"source": WRITTEN}, "written_from"),
+        ({"source": WRITTEN, "written_from": "x", "commands": None}, "its system"),
+        ({"source": WRITTEN, "written_from": "x", "system": None}, "its commands"),
         ({"source": "edited recording", "edits": ["x"]}, "edited_from"),
         ({"source": "edited recording", "edited_from": ["ok"]}, "edits"),
     ],
@@ -175,7 +178,8 @@ def test_a_complete_manifest_of_each_source_passes(tmp_path: Path) -> None:
         "edits": ["one record's status"],
     }
     for i, source in enumerate(SOURCES):
-        scenario = _agent_scenario(tmp_path / str(i), source=source, **stated)
+        ran = {"system": None, "commands": None} if source == WRITTEN else {}
+        scenario = _agent_scenario(tmp_path / str(i), source=source, **stated, **ran)
         assert manifest_problems(scenario) == []
 
 

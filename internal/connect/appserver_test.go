@@ -411,6 +411,7 @@ func TestAppServer_WhichErrorItIs(t *testing.T) {
 		"the first question's": {`{"id":2,"error":{"code":-32603,"message":"m"}}` + "\n" + `{"id":1,"error":{"code":-32600,"message":"m"}}`, "refused a/read (error -32600)"},
 		"JSON-RPC's own code":  {`{"id":1,"error":{"code":-32601,"message":"m"}}` + "\n" + `{"id":2,"result":{}}`, "has no a/read"},
 		"another name unknown": {`{"id":1,"error":{"code":-32600,"message":"Invalid request: unknown variant ` + "`" + planted + "`" + `"}}` + "\n" + `{"id":2,"result":{}}`, "refused a/read (error -32600)"},
+		"data of another type": {`{"id":1,"error":{"code":-32600,"message":"m","data":"text"}}` + "\n" + `{"id":2,"result":{}}`, "refused a/read (error -32600)"},
 		"a reason of no word":  {`{"id":1,"error":{"code":-32600,"message":"m","data":{"config_write_error_code":"` + planted + `"}}}` + "\n" + `{"id":2,"result":{}}`, "refused a/read (error -32600)"},
 		"another form":         {`{"id":1,"result":{"V":"` + planted + `"}}` + "\n" + `{"id":2,"result":{}}`, "answered a/read in a form"},
 		"no result":            {`{"id":1}` + "\n" + `{"id":2,"result":{}}`, "answered a/read in a form"},

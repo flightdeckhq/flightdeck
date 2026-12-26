@@ -147,11 +147,11 @@ function runScript(stdinData, env = {}, args = []) {
 // deadline is a safety bound against a hung worker, not a wait: the
 // loop returns the moment the condition holds.
 async function pollUntil(predicate, label, deadlineMs = 15000) {
-  const start = Date.now();
+  const start = performance.now();
   for (;;) {
     const value = predicate();
     if (value) return value;
-    if (Date.now() - start > deadlineMs) {
+    if (performance.now() - start > deadlineMs) {
       throw new Error(`pollUntil(${label}): condition not met within ${deadlineMs} ms`);
     }
     await new Promise((r) => setTimeout(r, 20));

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -295,8 +296,8 @@ func TestDialect_JSONArrayElements(t *testing.T) {
 		if n != 5 {
 			t.Errorf("left join rows = %d, want 5 (2 elements + 3 element-less documents)", n)
 		}
-		// An object element's key reads through JSONText.
-		rows, err = db.QueryContext(ctx, "SELECT "+d.JSONText("srv.value", "name")+
+		// An object element's key reads through JSONElementField.
+		rows, err = db.QueryContext(ctx, "SELECT "+d.JSONElementField("srv", "name")+
 			" FROM storagetest_dialect_json j, "+d.JSONArrayElements(d.JSONArray("j.doc", "servers"), "srv")+
 			" ORDER BY 1")
 		if err != nil {
@@ -313,6 +314,62 @@ func TestDialect_JSONArrayElements(t *testing.T) {
 		_ = rows.Close()
 		if len(got) != 2 || got[0] != "fs" || got[1] != "git" {
 			t.Errorf("object elements = %v, want [fs git]", got)
+		}
+	})
+}
+
+// Reading the elements of an array a client filled with every JSON type
+// gives the same type names, texts and fields on both engines, and none
+// of them fails the statement.
+func TestDialect_JSONElementsOfEveryType(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		jsonTable(t, db, `{"els": ["plain", "", 5, 1.5, true, false, null, ["x"], {"name": "fs"}, {"name": 7}, {"name": true}, {"name": null}, {"a": {"b": "deep"}}]}`)
+		d := db.Dialect
+		null := sql.NullString{}
+		text := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+		type element struct{ typ, text, name, deep sql.NullString }
+		want := []element{
+			{text("string"), text("plain"), null, null},
+			{text("string"), text(""), null, null},
+			{text("number"), text("5"), null, null},
+			{text("number"), text("1.5"), null, null},
+			{text("boolean"), text("true"), null, null},
+			{text("boolean"), text("false"), null, null},
+			{text("null"), null, null, null},
+			{text("array"), text(`["x"]`), null, null},
+			{text("object"), text(`{"name":"fs"}`), text("fs"), null},
+			{text("object"), text(`{"name":7}`), text("7"), null},
+			{text("object"), text(`{"name":true}`), text("true"), null},
+			{text("object"), text(`{"name":null}`), null, null},
+			{text("object"), text(`{"a":{"b":"deep"}}`), null, text("deep")},
+		}
+		rows, err := db.QueryContext(context.Background(), "SELECT "+d.JSONElementType("el")+", "+d.JSONElementText("el")+
+			", "+d.JSONElementField("el", "name")+", "+d.JSONElementField("el", "a", "b")+
+			" FROM storagetest_dialect_json j, "+d.JSONArrayElements(d.JSONArray("j.doc", "els"), "el"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var got []element
+		for rows.Next() {
+			var e element
+			if err := rows.Scan(&e.typ, &e.text, &e.name, &e.deep); err != nil {
+				t.Fatal(err)
+			}
+			// Postgres writes a space after a colon in a document's text.
+			e.text.String = strings.ReplaceAll(e.text.String, ": ", ":")
+			got = append(got, e)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("got %d elements, want %d: %v", len(got), len(want), got)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("element %d = %+v, want %+v", i, got[i], want[i])
+			}
 		}
 	})
 }

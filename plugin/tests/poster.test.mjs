@@ -15,8 +15,10 @@ import {
   truncationMarker,
   TIMEOUT_MS,
   postEvent,
+  sendEvent,
   setDirectiveSink,
 } from "../hooks/scripts/core/poster.mjs";
+import { mockClock } from "./mock_clock.mjs";
 
 function bytes(text) {
   return Buffer.byteLength(text, "utf8");
@@ -169,6 +171,24 @@ describe("serializeEvent", () => {
   });
 });
 
+describe("the time a POST has", () => {
+  it("starts once the body is written, however long cutting it took", async (t) => {
+    mockClock(t, ["setTimeout"]);
+    t.mock.method(globalThis, "fetch", async (_, { signal }) => {
+      signal.throwIfAborted();
+      return new Response("{}", { status: 200 });
+    });
+    const payload = {
+      toJSON() {
+        t.mock.timers.tick(TIMEOUT_MS);
+        return { event_type: "post_call" };
+      },
+    };
+    const sent = await sendEvent("http://127.0.0.1:1", "t", "s", payload, () => {});
+    assert.deepEqual([sent.accepted, sent.reason], [true, null]);
+  });
+});
+
 describe("directives in responses", () => {
   // A server that sends headers and then never finishes the body.
   async function stallingServer(declaredLength) {
@@ -187,10 +207,10 @@ describe("directives in responses", () => {
     setDirectiveSink(null);
     const server = await stallingServer();
     try {
-      const started = Date.now();
+      const started = performance.now();
       const ok = await postEvent(`http://127.0.0.1:${server.address().port}`, "t", "s", { event_type: "heartbeat" });
       assert.equal(ok, true);
-      assert.ok(Date.now() - started < TIMEOUT_MS, "an unread body must not hold the hook");
+      assert.ok(performance.now() - started < TIMEOUT_MS, "an unread body must not hold the hook");
     } finally {
       server.closeAllConnections();
       server.close();
@@ -218,9 +238,9 @@ describe("directives in responses", () => {
     await new Promise((resolve) => big.listen(0, "127.0.0.1", resolve));
     await new Promise((resolve) => good.listen(0, "127.0.0.1", resolve));
     try {
-      const started = Date.now();
+      const started = performance.now();
       await postEvent(`http://127.0.0.1:${stalled.address().port}`, "t", "s1", { event_type: "heartbeat" });
-      assert.ok(Date.now() - started < TIMEOUT_MS + 1000);
+      assert.ok(performance.now() - started < TIMEOUT_MS + 1000);
       await postEvent(`http://127.0.0.1:${big.address().port}`, "t", "s2", { event_type: "heartbeat" });
       await postEvent(`http://127.0.0.1:${good.address().port}`, "t", "s3", { event_type: "heartbeat" });
       assert.deepEqual(seen, [["s3", "shutdown"]]);

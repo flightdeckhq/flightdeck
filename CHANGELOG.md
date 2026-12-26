@@ -61,6 +61,11 @@ All notable changes to Flightdeck are documented here.
   except that `flightdeck.capture_prompts=false` on either side keeps
   content out. `flightdeck.user`, new as a resource attribute too, names
   the user of the agent instead of the one the telemetry carries.
+- `POST /v1/heartbeat` takes `include_sub_agents`: the answer is then the
+  oldest directive pending for the session or for one of its sub-agents
+  that is still open, and its `session_id` names the one it is for. With
+  it, a client that cannot tell which of its sub-agents is running can
+  stop the run when one of them reaches its token budget.
 - The OpenTelemetry receiver accepts an uncompressed request body of up
   to 16 MiB instead of 4, for exporters that can neither compress nor
   split an export. A gzip body stays at 4 MiB as sent and 16 MiB
@@ -295,7 +300,10 @@ All notable changes to Flightdeck are documented here.
   tool inputs and prompts are both captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
-  2.1.332.
+  2.1.332. In the dashboard they are lines of the run's Timeline, of the
+  Live feed and of the Events page, such as `turn interrupted · by user`,
+  `skill command · /pr-summary · Bash` and `directory added ·
+  /work/other-repo`.
 - **Claude Code over OpenTelemetry says more about each call.** A reply
   that was interrupted or whose stream broke is marked `ABORTED` instead
   of completed, with its tokens and cost (Claude Code reports these since
@@ -304,17 +312,24 @@ All notable changes to Flightdeck are documented here.
   requests it makes to check a key, a quota or a model when it starts are
   not counted as calls. Totals can step up when you update Claude Code to
   2.1.349 or later: it then also reports stopped and retried replies and
-  background requests, which were billed before and never reported.
-  2.1.332. In the dashboard they are lines of the run's Timeline, of the
-  Live feed and of the Events page, such as `turn interrupted · by user`,
-  `skill command · /pr-summary · Bash` and `directory added ·
-  /work/other-repo`.
   background requests, which were billed before and never reported. Such a
   background request, often on a smaller model, is not taken for the
   session's model, and neither is the plugin's compaction call.
-
-### Changed
-
+- **The addresses in an MCP policy are read by one written algorithm**,
+  not by each language's URL parser, so spellings of one address are one
+  server: escaped characters, `..` segments, a trailing dot on the host,
+  IPv6 forms, `ws://` and `wss://`. The API keeps `${VAR}` references
+  in an entry as typed instead of expanding them from its own
+  environment, and drops the query and user-info beside them. It refuses
+  with 400, naming the entry, a URL that common parsers read differently
+  (write it as `https://host/path`, an international host in its `xn--`
+  form) and an entry that repeats another's server and name, which was a
+  500; `/v1/mcp-policies/resolve` gives such a URL the strictest decision
+  the policy holds. An entry can name a server that has no address, as
+  `named://claude.ai/Gmail`. Existing entries stay as they are, but an entry
+  for an IPv6 address (stored without its brackets, `https://::1:8080/mcp`)
+  or for an international host in Unicode matches nothing any more, and
+  its policy cannot be saved until it is typed again.
 - **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
   `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
   `orchestration`, `python_version` and `process_name`, the most common
@@ -409,6 +424,38 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A Claude Code call with very long content is no longer lost on a busy
+  machine.** The plugin cuts captured content that is over the event size
+  limit, and did so inside the two seconds a POST has. When the cutting
+  alone took that long, every attempt failed as `cannot reach <server>:
+  timeout`, and the session's later calls waited behind that one. The two
+  seconds now start once the event is ready to send.
+- **Every install prices the retired Claude models.** The price
+  overrides that ship with Flightdeck, among them six Claude models
+  Anthropic has retired, were only in the Docker image, so an instance
+  installed with `install.sh`, Homebrew, pip or a downloaded archive
+  showed no estimated cost for calls on those models. The binary now
+  carries them. A `pricing.yaml` of your own (`FLIGHTDECK_PRICING_PATH`,
+  `/etc/flightdeck/pricing.yaml` or `./pricing.yaml`) replaces them, as
+  before; one with a mistake is still ignored as a whole, but the
+  shipped overrides then apply, and the log names the line. The image no
+  longer has a file at `/etc/flightdeck/pricing.yaml`, and in the
+  repository the file moved from `pricing.yaml` to
+  `api/internal/store/pricing.yaml`: start a file of your own from
+  there.
+- **Fast mode on Claude Opus 5.6 is priced.** Its fast-mode calls on
+  Claude Models on Google Cloud (Anthropic managed) were estimated at
+  the standard rate; they are now estimated at the fast-mode price,
+  twice that.
+- An MCP policy entry for a URL with an escaped character in its path,
+  such as `https://example.com/a%20b/mcp`, was stored decoded and matched
+  no agent. It is stored as agents send it, and an entry with a `${VAR}`
+  in its host is no longer refused.
+- **A reported cost is the same on both databases.** The API returned
+  `cost_reported` rounded to eight decimal places on Postgres and with
+  every decimal the client sent on SQLite. Flightdeck now rounds it to
+  eight places before it stores it, on both. Events already in a SQLite
+  database keep the value they have.
 - **A Claude Agent SDK run's tokens and cost are complete.** The SDK's
   messages state a call's output only as a placeholder, a handful of
   tokens, and leave some calls out (a sub-agent's final report, a
@@ -481,6 +528,24 @@ All notable changes to Flightdeck are documented here.
   event that arrived meanwhile waited for it. The write took about 0.4 s
   on a fast machine and could outlast the Claude Code plugin's two
   seconds on a slow or busy one; it now takes about a tenth of that.
+- **The session list no longer fails because of one session's MCP
+  servers.** A Claude Agent SDK run that uses MCP servers reports them by
+  name. On SQLite, once one such run was stored, `GET /v1/sessions`
+  answered 500 and the dashboard listed no sessions at all; on Postgres
+  the run showed no MCP servers. The names now count, in the list, its
+  `mcp_server` filter and the agent drawer, for the runs stored before
+  too. No other value a client puts in its context fails the list, or
+  keeps a server attached later out of the session.
+- **An event the server cannot read is refused, not lost.** A field of
+  the wrong JSON type, for example a number in `originating_event_id`, was
+  answered 200 and the event was then dropped. `POST /v1/events` and
+  `POST /v1/heartbeat` now answer 400 and name the field and the type it
+  takes; `POST /v1/events` also refuses `5.0` in an integer field such as
+  `latency_ms`. What the released sensor and Claude Code plugin send is
+  accepted as before.
+- **A request the query API fails is in the log.** The sessions list, the
+  events list and its facets, and search answered 500 without a word
+  about why.
 - **A compaction's tokens count in a Claude Code session.** The model call
   that writes a compaction's summary is in no transcript, so the plugin
   missed it: about 20,000 tokens for a short session, more for a long
@@ -1051,6 +1116,26 @@ All notable changes to Flightdeck are documented here.
   its session, with `end_reason` `interrupted`, and the dashboard shows
   it: `closed · interrupted` in the run drawer and in its parent's
   Sub-agents tab, `run ended · interrupted` in the Timeline.
+
+- **A Claude Code sub-agent that is ending as its session closes still
+  ends, and ends once.** Claude Code can kill the hook that is reporting a
+  sub-agent's end when it exits; the end was then never sent, and the
+  sub-agent stayed active until it went stale. The plugin's last process of
+  the session now waits for that hook, at most three seconds, and sends the
+  end itself when the hook is gone. An end sent twice, because the server
+  had stored it but answered too late, was listed twice; it is now stored
+  once.
+
+- **The Temporal example in the sensor README works.** It called `init()`
+  in the workflow, where Temporal's sandbox refuses it
+  (`RestrictedWorkflowAccessError`). It now calls it in the activity,
+  hashes the namespace with the Workflow ID, ends the session when the
+  activity ends, and shows the worker setting and the id to use when
+  activities run in parallel. ARCHITECTURE.md has a new part, "Durable
+  execution": the identifier that keeps one session in Temporal, Prefect
+  and Airflow, where `init()` goes, why a session needs one process at a
+  time, what a retry does to the token counts, and how to keep an engine
+  from retrying a run that was stopped.
 
 ## v0.11.0 — 2026-11-15
 

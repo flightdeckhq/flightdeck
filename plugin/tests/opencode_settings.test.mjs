@@ -229,6 +229,27 @@ describe("a change while OpenCode runs", () => {
     });
   }
 
+  for (const [what, between] of [
+    ["another token", (box, on) => box.save({ server: url(first), token: "ftd_other", ...on })],
+    ["the file gone and back", (box) => box.forget()],
+  ]) {
+    it(`capture turned on, with ${what}: a session of the same server stays without content`, async (t) => {
+      const { box, settings, queue, s, got, call, release } = await waiting(t, { capture_prompts: false });
+      await release();
+      between(box, { capture_prompts: true });
+      await settings.current();
+      box.save({ server: url(first), token: "ftd_other" });
+      await settings.current();
+      call();
+      queue.push({ event: eventOf(s, "session_start") });
+      call();
+      await until(() => queue.size === 0, "an empty queue");
+      const starts = got(first).filter((b) => b.event_type === "session_start");
+      assert.deepEqual(starts.map((b) => b.capture_prompts), [false, false]);
+      assert.equal(JSON.stringify(got(first)).includes("secret"), false);
+    });
+  }
+
   it("a session whose start was never pushed gets no content", async (t) => {
     const { queue, s, release } = await waiting(t);
     queue.push({ event: eventOf(`${s}-x`, "post_call"), content: { content: { text: "secret words" } } });

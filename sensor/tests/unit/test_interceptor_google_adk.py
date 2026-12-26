@@ -283,11 +283,21 @@ def patched(adk: ADK, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Session
 
 
 async def _consume(
-    runner: Any, adk: ADK, *, text: str = "hello", close_after: int | None = None
+    runner: Any,
+    adk: ADK,
+    *,
+    text: str = "hello",
+    close_after: int | None = None,
+    run_config: Any = None,
 ) -> list[Any]:
     session = await runner.session_service.create_session(app_name=APP, user_id=USER)
     events = []
-    agen = runner.run_async(user_id=USER, session_id=session.id, new_message=adk.message(text))
+    agen = runner.run_async(
+        user_id=USER,
+        session_id=session.id,
+        new_message=adk.message(text),
+        run_config=run_config,
+    )
     try:
         async for event in agen:
             events.append(event)
@@ -1565,6 +1575,223 @@ def test_adk_gemini_calls_are_metered_once_each_in_the_agents_scope(
     assert [p["tool_name"] for p in queued if p["event_type"] == "tool_call"] == ["c_agent"]
     child = _one(_children(_posted(session, client)), "c_agent")
     assert child["parent"] == ROOT
+
+
+def _interaction_events(answer: dict[str, Any]) -> bytes:
+    """The event stream of an interaction of one step, a text or a
+    function call, whose piece comes in one delta."""
+    import json
+
+    whole = {name: value for name, value in answer.items() if name != "steps"}
+    (step,) = answer["steps"]
+    if step["type"] == "function_call":
+        start = {**step, "arguments": {}}
+        delta = {"type": "arguments_delta", "arguments": json.dumps(step["arguments"])}
+    else:
+        start, delta = {"type": step["type"]}, step["content"][0]
+    started = {**whole, "status": "in_progress", "usage": None}
+    events: list[dict[str, Any]] = [
+        {"event_type": "interaction.created", "interaction": started},
+        {"event_type": "step.start", "index": 0, "step": start},
+        {"event_type": "step.delta", "index": 0, "delta": delta},
+        {"event_type": "step.stop", "index": 0},
+        {"event_type": "interaction.completed", "interaction": whole},
+    ]
+    return b"".join(f"event: {e['event_type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+def test_adk_interactions_are_metered_once_each_in_the_agents_scope(
+    adk: ADK, patched: tuple[Session, MagicMock], stream: bool
+) -> None:
+    """ADK's ``Gemini`` model with ``use_interactions_api`` calls
+    google-genai's ``aio.interactions``: metered like its ``aio.models``
+    calls, in both of ADK's streaming modes, with the content each request
+    carried (a continued conversation sends its new turn only)."""
+    import json
+
+    import httpx
+    from google import genai
+    from google.adk.agents.run_config import RunConfig, StreamingMode
+    from google.adk.models.google_llm import Gemini
+
+    from flightdeck_sensor.interceptor import google_interactions
+
+    session, client = patched
+    scopes: list[str | None] = []
+    bodies: list[dict[str, Any]] = []
+
+    def gemini_api(request: httpx.Request) -> httpx.Response:
+        scope = session.active_subagent_scope()
+        scopes.append(scope.agent_role if scope is not None else None)
+        body = json.loads(request.content)
+        bodies.append(body)
+        step: dict[str, Any]
+        if body.get("tools") and "previous_interaction_id" not in body:
+            step = {
+                "type": "function_call",
+                "id": "call-c",
+                "name": "c_agent",
+                "arguments": {"request": "q"},
+            }
+        else:
+            text = "final" if body.get("tools") else "from c"
+            step = {"type": "model_output", "content": [{"type": "text", "text": text}]}
+        answer = {
+            "id": f"int_{len(bodies)}",
+            "object": "interaction",
+            "model": body["model"],
+            "status": "requires_action" if step["type"] == "function_call" else "completed",
+            "steps": [step],
+            "usage": {
+                "total_input_tokens": 10,
+                "total_output_tokens": 2,
+                "total_thought_tokens": 3,
+                "total_tokens": 15,
+            },
+        }
+        if not body.get("stream"):
+            return httpx.Response(200, json=answer)
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_interaction_events(answer)
+        )
+
+    genai_client = genai.Client(
+        api_key="test-key",
+        http_options=adk.types.HttpOptions(
+            httpx_async_client=httpx.AsyncClient(transport=httpx.MockTransport(gemini_api))
+        ),
+    )
+
+    def model() -> Any:
+        return Gemini(model="gemini-3.1-flash-lite", client=genai_client, use_interactions_api=True)
+
+    c = adk.LlmAgent(name="c_agent", description="c_agent", model=model())
+    root = adk.LlmAgent(
+        name="root_agent", description="root", model=model(), tools=[adk.AgentTool(c)]
+    )
+    mode = StreamingMode.SSE if stream else StreamingMode.NONE
+    google_interactions.patch_google_interactions(quiet=True)
+    try:
+        events = _run(adk, root, run_config=RunConfig(streaming_mode=mode))
+    finally:
+        google_interactions.unpatch_google_interactions()
+
+    assert events[-1].content.parts[0].text == "final"
+    # The root's call to the tool, the tool agent's answer, the root's
+    # answer to the tool's result.
+    assert scopes == [None, "c_agent", None]
+    assert bool(bodies[0].get("stream")) is stream
+    queue = session.event_queue
+    assert isinstance(queue, MagicMock)
+    queued = [c.args[0] for c in queue.enqueue.call_args_list]
+    # The root's first call is reported before the tool it asked for runs,
+    # though ADK reads that call's stream to its end only afterwards.
+    assert [p["event_type"] for p in queued] == [
+        *("pre_call", "post_call", "tool_call"),
+        *("pre_call", "post_call"),
+        *("pre_call", "post_call"),
+    ]
+    post_calls = [p for p in queued if p["event_type"] == "post_call"]
+    assert [p["session_id"] for p in post_calls] == [ROOT] * 3
+    assert [p["provider"] for p in post_calls] == ["google"] * 3
+    assert [p["model"] for p in post_calls] == ["gemini-3.1-flash-lite"] * 3
+    assert [(p["tokens_input"], p["tokens_output"]) for p in post_calls] == [(10, 5)] * 3
+    assert [p["stop_reason"] for p in post_calls] == ["requires_action", "completed", "completed"]
+    assert ["streaming" in p for p in post_calls] == [bool(b.get("stream")) for b in bodies]
+    assert [p["content"]["input"] for p in post_calls] == [b["input"] for b in bodies]
+    assert bodies[2]["previous_interaction_id"] == "int_1"
+    assert [step["type"] for step in bodies[2]["input"]] == ["function_result"]
+    assert [p["tool_name"] for p in queued if p["event_type"] == "tool_call"] == ["c_agent"]
+    child = _one(_children(_posted(session, client)), "c_agent")
+    assert child["parent"] == ROOT and _closed(child)
+
+
+def test_adk_s_deferred_tier_is_one_call_reported_by_its_last_poll(
+    adk: ADK, patched: tuple[Session, MagicMock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``RunConfig(service_tier="deferred")`` creates a background run and
+    polls it: one call, with the tokens of the poll that finds it finished."""
+    import json
+
+    import httpx
+    from google import genai
+    from google.adk.agents.run_config import RunConfig
+    from google.adk.models import interactions_utils
+    from google.adk.models.google_llm import Gemini
+
+    from flightdeck_sensor.interceptor import google_interactions
+
+    if not hasattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS"):
+        pytest.skip("this Google ADK does not poll a deferred interaction")
+    monkeypatch.setattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS", 0)
+    session, _client = patched
+    created: list[dict[str, Any]] = []
+    polls: list[str] = []
+
+    def gemini_api(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            created.append(json.loads(request.content))
+            run_id = f"int_{len(created)}"
+            state: dict[str, Any] = {"status": "queued"}
+        else:
+            run_id = request.url.path.rsplit("/", 1)[1]
+            polls.append(run_id)
+            state = {"status": "in_progress"}
+            if polls.count(run_id) > 1:
+                state = {
+                    "status": "completed",
+                    "steps": [
+                        {"type": "model_output", "content": [{"type": "text", "text": "ok"}]}
+                    ],
+                    "usage": {
+                        "total_input_tokens": 10,
+                        "total_output_tokens": 2,
+                        "total_thought_tokens": 3,
+                        "total_tokens": 15,
+                    },
+                    "updated": "2026-12-25T10:00:01Z",
+                }
+        body = {
+            "id": run_id,
+            "object": "interaction",
+            "model": "gemini-3.1-flash-lite",
+            "service_tier": "deferred",
+            "created": "2026-12-25T10:00:00Z",
+            **state,
+        }
+        return httpx.Response(200, json=body)
+
+    model = Gemini(
+        model="gemini-3.1-flash-lite",
+        use_interactions_api=True,
+        client=genai.Client(
+            api_key="test-key",
+            http_options=adk.types.HttpOptions(
+                httpx_async_client=httpx.AsyncClient(transport=httpx.MockTransport(gemini_api))
+            ),
+        ),
+    )
+    root = adk.LlmAgent(name="root_agent", description="root", model=model)
+    google_interactions.patch_google_interactions(quiet=True)
+    try:
+        events = _run(adk, root, run_config=RunConfig(service_tier="deferred"))
+    finally:
+        google_interactions.unpatch_google_interactions()
+
+    assert events[-1].content.parts[0].text == "ok"
+    assert [body["background"] for body in created] == [True]
+    assert polls == ["int_1"] * 2
+    queue = session.event_queue
+    assert isinstance(queue, MagicMock)
+    queued = [c.args[0] for c in queue.enqueue.call_args_list]
+    assert [p["event_type"] for p in queued] == ["pre_call", "post_call"]
+    post_call = queued[1]
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (10, 5)
+    assert (post_call["stop_reason"], post_call["service_tier"]) == ("completed", "deferred")
+    # It waited in a queue: how long it ran is not known.
+    assert post_call["latency_ms"] is None
+    assert post_call["content"]["input"] == created[0]["input"]
 
 
 # ----------------------------------------------------------------------

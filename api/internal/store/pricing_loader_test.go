@@ -1,11 +1,15 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -143,56 +147,77 @@ aliases:
 }
 
 func TestApplyPricingFile_RejectsInvalidEntries(t *testing.T) {
-	cases := map[string]string{
-		"new model without rates": `
+	cases := map[string]struct {
+		line int
+		body string
+	}{
+		"new model without rates": {3, `
 overrides:
   - model_id: brand-new
     provider: other
-    input: 1`,
-		"negative rate": `
+    input: 1`},
+		"negative rate": {4, `
 overrides:
   - model_id: claude-sonnet-4-5
-    output: -1`,
-		"unknown platform": `
+    output: -1`},
+		"unknown platform": {4, `
 overrides:
   - model_id: claude-sonnet-4-5
     platform: moon
-    input: 1`,
-		"unknown provider": `
+    input: 1`},
+		"unknown provider": {4, `
 overrides:
   - model_id: claude-sonnet-4-5
     provider: litellm
-    input: 1`,
-		"duplicate override": `
+    input: 1`},
+		"negative rate in a version 1 list": {4, `
+models:
+  - model_id: claude-sonnet-4-5
+    output: -1`},
+		"negative rate after empty items": {9, `
+overrides:
+  -
+  - model_id: gpt-5.1
+    output: 1
+  - ~
+  - model_id: claude-sonnet-4-5
+    input: 1
+    output: -1`},
+		"alias to an unpriced model after an empty item": {5, `
+aliases:
+  -
+  - alias: my-route
+    model_id: not-a-model`},
+		"duplicate override": {5, `
 overrides:
   - model_id: claude-sonnet-4-5
     input: 1
   - model_id: claude-sonnet-4-5
-    input: 2`,
-		"alias shadowing a catalogue id": `
+    input: 2`},
+		"alias shadowing a catalogue id": {3, `
 aliases:
   - alias: gpt-5.1
-    model_id: gpt-4o`,
-		"alias to an unpriced model": `
+    model_id: gpt-4o`},
+		"alias to an unpriced model": {4, `
 aliases:
   - alias: my-route
-    model_id: not-a-model`,
-		"unknown multiplier field": `
+    model_id: not-a-model`},
+		"unknown multiplier field": {3, `
 multipliers:
   weather:
-    sunny: 2`,
-		"non-positive multiplier": `
+    sunny: 2`},
+		"non-positive multiplier": {4, `
 multipliers:
   service_tier:
-    batch: 0`,
-		"negative server-tool fee": `
+    batch: 0`},
+		"negative server-tool fee": {3, `
 server_tools:
-  web_search_requests: -0.01`,
-		"NaN rate": `
+  web_search_requests: -0.01`},
+		"NaN rate": {4, `
 overrides:
   - model_id: claude-sonnet-4-5
-    input: .nan`,
-		"alias reusing an override-added id": `
+    input: .nan`},
+		"alias reusing an override-added id": {8, `
 overrides:
   - model_id: house-model
     provider: other
@@ -201,12 +226,13 @@ overrides:
 aliases:
   - alias: house-model
     model_id: gpt-4o
-    platform: azure`,
+    platform: azure`},
 	}
-	for name, body := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := applyYaml(t, "version: 2\n"+strings.TrimPrefix(body, "\n")); err == nil {
-				t.Error("expected an error")
+			_, _, err := applyYaml(t, "version: 2\n"+strings.TrimPrefix(tc.body, "\n"))
+			if want := fmt.Sprintf("line %d: ", tc.line); err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("error = %v, want one that starts with %q", err, want)
 			}
 		})
 	}
@@ -270,27 +296,82 @@ server_tools:
 	}
 }
 
-func TestRepoPricingYamlIsValid(t *testing.T) {
-	file, err := readPricingFile("../../../pricing.yaml")
-	if err != nil {
-		t.Fatalf("read repo pricing.yaml: %v", err)
+// The YAML library names the wrong line, or none, for part of the
+// mistakes a file can have; the error names the line to look at.
+func TestParsePricingFile_NamesTheLineOfASyntaxError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line int
+		body string
+	}{
+		"key indented too little":  {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n   output: 2\n    provider: other\n"},
+		"item indented too little": {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n - model_id: y\n    input: 1\n"},
+		"no newline at the end":    {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n - model_id: y"},
+		"Windows line ends":        {5, "version: 2\r\noverrides:\r\n  - model_id: x\r\n    input: 1\r\n - model_id: y\r\n    input: 1\r\n"},
+		"after a bracket pair":     {6, "version: 2\noverrides: [\n  {model_id: x, input: 1}\n]\naliases:\n }\n"},
+		"open bracket":             {4, "version: 2\noverrides:\n  - model_id: x\naliases: [\nserver_tools:\n  web_search_requests: 1\n"},
+		"open quote":               {4, "version: 2\noverrides:\n  - model_id: x\n    notes: \"a\n    input: 1\naliases: []\n"},
+		"no colon":                 {4, "version: 2\noverrides:\n  - model_id: x\n    input 1\n    output: 2\n"},
+		"tab":                      {3, "version: 2\noverrides:\n\t- model_id: x\n"},
+		"tab after a value":        {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n\toutput: 2\n"},
+		"tab after spaces":         {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n  \toutput: 2\n"},
+		"tab before an item":       {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n\t- model_id: y\n"},
+		"tab before a multiplier":  {5, "version: 2\nmultipliers:\n  service_tier:\n    batch: 0.5\n\tflex: 0.5\n"},
+		"inside a bracket":         {5, "version: 2\naliases: [\n  {alias: a, model_id: x},\n\n  {alias: b, model_id: @y}\n]\n"},
+		"in a long file":           {404, "version: 2\noverrides:\n" + strings.Repeat("  - model_id: x\n    input: 1\n", 200) + "  - model_id: x\n   input: 1\n" + strings.Repeat("  - model_id: x\n    input: 1\n", 200)},
+		"undefined anchor":         {4, "version: 2\noverrides:\n  - model_id: x\n    input: *rate\n"},
+		"first line":               {1, "}{\n"},
+		"text for a number":        {4, "version: 2\noverrides:\n  - model_id: x\n    input: two\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parsePricingFile("pricing.yaml", []byte(tc.body))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if n := strings.Count(err.Error(), "line "); n != 1 || !strings.Contains(err.Error(), fmt.Sprintf("line %d: ", tc.line)) {
+				t.Errorf("error = %v, want it to name line %d and no other", err, tc.line)
+			}
+		})
 	}
+}
+
+// noOperatorFile leaves LoadPricing without a pricing.yaml of the
+// operator's, whatever the host has in /etc, and restores the live
+// prices when the test ends.
+func noOperatorFile(t *testing.T) {
+	t.Helper()
+	prevRows, prevSettings, prevPaths := pricingRows, pricingSettings, pricingPaths
+	t.Cleanup(func() { pricingRows, pricingSettings, pricingPaths = prevRows, prevSettings, prevPaths })
+	t.Setenv("FLIGHTDECK_PRICING_PATH", "")
+	pricingPaths = []string{filepath.Join(t.TempDir(), "pricing.yaml")}
+}
+
+// captureLog collects what the test logs.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	return &buf
+}
+
+func TestDefaultPricingYamlIsValid(t *testing.T) {
 	rows, err := catalogueRows()
 	if err != nil {
 		t.Fatalf("catalogue: %v", err)
 	}
-	if _, _, err := applyPricingFile(rows, file); err != nil {
-		t.Fatalf("repo pricing.yaml does not apply: %v", err)
+	if _, _, err := defaultPricing(rows); err != nil {
+		t.Fatalf("the default pricing.yaml does not apply: %v", err)
 	}
 }
 
-// The repository's pricing.yaml only adds models the catalogue lacks. An
-// override of a model the catalogue has come to list would hide its
-// current price.
-func TestRepoPricingYaml_NoOverrideIsStale(t *testing.T) {
-	file, err := readPricingFile("../../../pricing.yaml")
+// The default pricing.yaml only adds what the catalogue lacks: a model,
+// or the fast-mode price of a listed one. An override of a price the
+// catalogue has come to list would hide its current value.
+func TestDefaultPricingYaml_NoOverrideIsStale(t *testing.T) {
+	file, err := parsePricingFile(builtInOverrides, defaultPricingYAML)
 	if err != nil {
-		t.Fatalf("read repo pricing.yaml: %v", err)
+		t.Fatalf("parse the default pricing.yaml: %v", err)
 	}
 	rows, err := catalogueRows()
 	if err != nil {
@@ -307,8 +388,11 @@ func TestRepoPricingYaml_NoOverrideIsStale(t *testing.T) {
 			t.Fatal(err)
 		}
 		if row, ok := listed[key]; ok {
-			t.Errorf("%v is in the catalogue (%v in / %v out); delete its override", key, row.Input, row.Output)
-			continue // an override of a listed model may leave rates out
+			fastOnly := pricingOverride{ModelID: o.ModelID, Platform: o.Platform, FastMultiplier: o.FastMultiplier, Notes: o.Notes, where: o.where}
+			if row.FastMultiplier != nil || o.FastMultiplier == nil || !reflect.DeepEqual(o, fastOnly) {
+				t.Errorf("%v is in the catalogue (%v in / %v out, fast %v); delete its override", key, row.Input, row.Output, row.FastMultiplier)
+			}
+			continue
 		}
 		if row := live[key]; row.Source != sourceOverride || !approx(row.Input, *o.Input) || !approx(row.Output, *o.Output) {
 			t.Errorf("override %v does not apply: %+v", key, row)
@@ -316,18 +400,101 @@ func TestRepoPricingYaml_NoOverrideIsStale(t *testing.T) {
 	}
 }
 
-func TestLoadPricing_IgnoresAnInvalidFile(t *testing.T) {
-	t.Setenv("FLIGHTDECK_PRICING_PATH", writeTempYaml(t, "bad.yaml", "overrides:\n  - model_id: x\n    input: -1\n"))
-	prevRows := pricingRows
-	t.Cleanup(func() { pricingRows = prevRows })
+// With no file of the operator's, the binary's own overrides price the
+// models the catalogue lacks.
+func TestLoadPricing_WithNoFileAppliesTheDefaultOverrides(t *testing.T) {
+	noOperatorFile(t)
+	log := captureLog(t)
 
 	LoadPricing()
 
-	if len(pricingRows) < 500 {
-		t.Fatalf("the catalogue alone should price calls; got %d rows", len(pricingRows))
+	got := rowsByKey(t, pricingRows)
+	for model, input := range map[string]float64{
+		"claude-opus-4-1-20250805":   15,
+		"claude-opus-4-20250514":     15,
+		"claude-3-opus-20240229":     15,
+		"claude-sonnet-4-20250514":   3,
+		"claude-3-5-sonnet-20241022": 3,
+		"claude-3-5-haiku-20241022":  0.8,
+	} {
+		if r, ok := got[rowKey{model, platformDirect}]; !ok || !approx(r.Input, input) || r.DeprecatedOn == nil {
+			t.Errorf("%s = %+v, want input %v and a retirement date", model, r, input)
+		}
 	}
-	if _, ok := rowsByKey(t, pricingRows)[rowKey{"claude-haiku-4-5", platformDirect}]; !ok {
-		t.Error("the catalogue's direct rows should be loaded")
+	opus := got[rowKey{"claude-opus-5-6", platformDirect}]
+	if opus.FastMultiplier == nil || *opus.FastMultiplier != 2 || !approx(opus.Input, 4) || !approx(opus.Output, 20) {
+		t.Errorf("claude-opus-5-6 = %+v, want 4 in / 20 out and fast mode at twice that", opus)
+	}
+	if !strings.Contains(log.String(), "overrides=built-in") || strings.Contains(log.String(), "level=WARN") {
+		t.Errorf("log = %s", log)
+	}
+}
+
+// An operator's file replaces the default one as a whole; the two are
+// not merged.
+func TestLoadPricing_AnOperatorsFileReplacesTheDefaultOne(t *testing.T) {
+	noOperatorFile(t)
+	pricingPaths = []string{
+		filepath.Join(t.TempDir(), "absent.yaml"),
+		writeTempYaml(t, "pricing.yaml", "version: 2\noverrides:\n  - model_id: claude-sonnet-4-5\n    input: 2.40\n"),
+	}
+
+	LoadPricing()
+
+	got := rowsByKey(t, pricingRows)
+	if r := got[rowKey{"claude-sonnet-4-5", platformDirect}]; !approx(r.Input, 2.4) {
+		t.Errorf("the operator's override is not applied: %+v", r)
+	}
+	if r, ok := got[rowKey{"claude-opus-4-1-20250805", platformDirect}]; ok {
+		t.Errorf("an override of the default file still applies: %+v", r)
+	}
+}
+
+// A file that cannot be used is ignored as a whole: the start says why,
+// and prices are those of an install with no file.
+func TestLoadPricing_ABadFileLeavesTheDefaultOverrides(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"not YAML":      {"version: 2\noverrides:\n\t- model_id: x\n", "line 3"},
+		"wrong indent":  {"version: 2\noverrides:\n  - model_id: claude-sonnet-4-5\n    input: 1\n   output: 2\n", "line 5"},
+		"tab":           {"version: 2\noverrides:\n  - model_id: claude-sonnet-4-5\n    input: 1\n\toutput: 2\n", "line 5"},
+		"misspelt key":  {"version: 2\noverrides:\n  - model_id: gpt-4o\n    inptu: 1\n", "line 4"},
+		"invalid entry": {"version: 2\noverrides:\n  - model_id: claude-sonnet-4-5\n    input: 1\n    output: -1\n", "line 5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			noOperatorFile(t)
+			path := writeTempYaml(t, "bad.yaml", tc.body)
+			t.Setenv("FLIGHTDECK_PRICING_PATH", path)
+			log := captureLog(t)
+
+			LoadPricing()
+
+			out := log.String()
+			if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "bad.yaml") || !strings.Contains(out, tc.want+":") {
+				t.Errorf("the log should name the file and %s:\n%s", tc.want, out)
+			}
+			got := rowsByKey(t, pricingRows)
+			if r := got[rowKey{"claude-sonnet-4-5", platformDirect}]; !approx(r.Input, 3) {
+				t.Errorf("part of a bad file was applied: %+v", r)
+			}
+			if _, ok := got[rowKey{"claude-opus-4-1-20250805", platformDirect}]; !ok {
+				t.Error("the default overrides should apply")
+			}
+		})
+	}
+}
+
+func TestLoadPricing_AMissingNamedFileIsReported(t *testing.T) {
+	noOperatorFile(t)
+	t.Setenv("FLIGHTDECK_PRICING_PATH", filepath.Join(t.TempDir(), "gone.yaml"))
+	log := captureLog(t)
+
+	LoadPricing()
+
+	if out := log.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "gone.yaml") {
+		t.Errorf("a file the operator named and that is not there should be reported:\n%s", out)
+	}
+	if _, ok := rowsByKey(t, pricingRows)[rowKey{"claude-opus-4-1-20250805", platformDirect}]; !ok {
+		t.Error("the default overrides should apply")
 	}
 }
 
@@ -368,16 +535,14 @@ func TestSyncPricingTable_WritesOnceThenSkips(t *testing.T) {
 	eachStore(t, func(t *testing.T, s *Store) {
 		db := s.db
 		ctx := context.Background()
-		prevRows := pricingRows
+		noOperatorFile(t)
 		t.Cleanup(func() {
-			// Leave the table holding the real price list again: the
-			// catalogue plus the repo's pricing.yaml, as the API loads it.
-			t.Setenv("FLIGHTDECK_PRICING_PATH", "../../../pricing.yaml")
+			// Leave the table holding the real price list again, as the
+			// API loads it.
 			LoadPricing()
 			if err := SyncPricingTable(ctx, db); err != nil {
 				t.Errorf("restore model_pricing: %v", err)
 			}
-			pricingRows = prevRows
 		})
 
 		pricingRows = sampleRows(t)
@@ -444,9 +609,7 @@ func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
 		slowest = 8
 	)
 	ctx := context.Background()
-	prevRows, prevSettings := pricingRows, pricingSettings
-	t.Cleanup(func() { pricingRows, pricingSettings = prevRows, prevSettings })
-	t.Setenv("FLIGHTDECK_PRICING_PATH", "../../../pricing.yaml")
+	noOperatorFile(t)
 	LoadPricing()
 
 	url := storage.SQLiteURL(filepath.Join(t.TempDir(), "prices.db"))
@@ -510,9 +673,7 @@ func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
 func TestSyncPricingTable_ShippedListServesDegradeTargets(t *testing.T) {
 	eachStore(t, func(t *testing.T, s *Store) {
 		ctx := context.Background()
-		prevRows, prevSettings := pricingRows, pricingSettings
-		t.Cleanup(func() { pricingRows, pricingSettings = prevRows, prevSettings })
-		t.Setenv("FLIGHTDECK_PRICING_PATH", "../../../pricing.yaml")
+		noOperatorFile(t)
 		LoadPricing()
 		if err := SyncPricingTable(ctx, s.db); err != nil {
 			t.Fatalf("sync: %v", err)

@@ -43,16 +43,19 @@ call's stored content, then handed on unchanged. Nothing global changes:
 the copy is the call's own, and other calls on the same client are not
 seen.
 
+``client.interactions`` is patched by
+:mod:`flightdeck_sensor.interceptor.google_interactions`.
 ``count_tokens``, ``compute_tokens``, the image and video methods and the
-``interactions``, ``agents``, ``live``, ``batches`` and ``caches``
-surfaces are not patched.
+``agents``, ``live``, ``batches`` and ``caches`` surfaces are not patched.
 """
 
 from __future__ import annotations
 
 import copy
 import functools
+import importlib.machinery
 import logging
+import sys
 import types
 from typing import TYPE_CHECKING, Any
 
@@ -78,6 +81,9 @@ _log = logging.getLogger("flightdeck_sensor.interceptor.google_genai")
 # without them is reported once, at import, rather than silently left
 # unmetered.
 _MIN_SDK_VERSION = "1.64.0"
+# The first release with the Interactions API's present layout, which
+# ``google_interactions`` patches. Earlier ones had it in another module.
+_MIN_INTERACTIONS_VERSION = "2.9"
 
 _GENERATE = "_generate_content"
 _STREAM = "_generate_content_stream"
@@ -137,10 +143,9 @@ def _current_session() -> Session | None:
     return flightdeck_sensor._session
 
 
-def _vertex_scope(api_client: Any) -> str | None:
+def vertex_scope(location: Any) -> str | None:
     """``global`` or ``regional`` for a Vertex AI client, from the
     location it was configured with; ``None`` when it names none."""
-    location = getattr(api_client, "location", None)
     if not isinstance(location, str) or not location:
         return None
     return "global" if location == "global" else "regional"
@@ -158,11 +163,12 @@ def _provider_for(api_client: Any, session: Session, sent: SentRequest | None) -
         getattr(http_options, "base_url", None),
         PLATFORM_VERTEX if vertex else PLATFORM_GEMINI_API,
     )
+    location = getattr(api_client, "location", None)
     return GoogleProvider(
         capture_prompts=session.config.capture_prompts,
         platform=endpoint.platform,
         local=endpoint.local,
-        inference_scope=_vertex_scope(api_client) if endpoint.platform == PLATFORM_VERTEX else None,
+        inference_scope=vertex_scope(location) if endpoint.platform == PLATFORM_VERTEX else None,
         sent=sent,
     )
 
@@ -284,6 +290,21 @@ def _async_method(name: str, original: Callable[..., Any]) -> Callable[..., Any]
     return method
 
 
+def _interactions_patchable() -> bool:
+    """Whether this google-genai has the module the sensor patches for the
+    Interactions API. Looked up on disk, one package at a time: importing
+    it here would load what the application may never use."""
+    path = getattr(sys.modules.get("google.genai"), "__path__", None)
+    package = importlib.machinery.PathFinder.find_spec("google.genai._gaos", path)
+    if package is None or package.submodule_search_locations is None:
+        return False
+    name = "google.genai._gaos.interactions"
+    return (
+        importlib.machinery.PathFinder.find_spec(name, package.submodule_search_locations)
+        is not None
+    )
+
+
 def _targets() -> tuple[tuple[Any, bool], ...]:
     return ((_OrigModels, False), (_OrigAsyncModels, True))
 
@@ -304,9 +325,11 @@ def patch_google_genai(quiet: bool = False) -> None:
         if not quiet:
             _log.debug("google-genai not available; skipping patch")
         return
+    patched = False
     for cls, is_async in _targets():
         if cls is None or _PATCHED_SENTINEL in cls.__dict__:
             continue
+        patched = True
         originals = {name: cls.__dict__[name] for name in _PATCHED_METHODS}
         wrapper = _async_method if is_async else _sync_method
         setattr(cls, _PATCHED_SENTINEL, originals)
@@ -314,6 +337,11 @@ def patch_google_genai(quiet: bool = False) -> None:
             setattr(cls, name, wrapper(name, original))
         if not quiet:
             _log.info("Patched %s.%s", cls.__name__, " / ".join(originals))
+    if patched and not quiet and not _interactions_patchable():
+        _log.info(
+            "google-genai before %s: calls of client.interactions are not metered",
+            _MIN_INTERACTIONS_VERSION,
+        )
 
 
 def unpatch_google_genai() -> None:

@@ -92,6 +92,20 @@ func TestRecentSessionsRewrite_ReturnsTheSameRows(t *testing.T) {
 				t.Fatalf("%d agents, want the seeded %d", len(ids), stats.Agents)
 			}
 
+			// The seed re-attaches one Claude Code run in ten, which can be
+			// none of so few: one agent's newest run is re-attached here.
+			newest, err := s.GetRecentSessionsByAgentIDs(ctx, ids[:1], 1)
+			if err != nil || len(newest[ids[0]]) != 1 {
+				t.Fatalf("the newest run of %s: %v, %v", ids[0], newest, err)
+			}
+			for i := range 2 {
+				run := newest[ids[0]][0]
+				if _, err := s.db.ExecContext(ctx, `INSERT INTO session_attachments (id, session_id, attached_at) VALUES ($1, $2, $3)`,
+					randomUUID(t), run.SessionID, run.StartedAt.Add(time.Duration(i+1)*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			for _, perAgent := range []int{1, RecentSessionsPerAgent, 50} {
 				got, err := s.GetRecentSessionsByAgentIDs(ctx, ids, perAgent)
 				if err != nil {
@@ -156,7 +170,7 @@ func TestRecentSessionsRewrite_ReturnsTheSameRows(t *testing.T) {
 					}
 				}
 				if reattached == 0 {
-					t.Fatal("no seeded run was re-attached")
+					t.Fatal("no run was re-attached")
 				}
 				if withReason == 0 || withReason == ended {
 					t.Fatalf("%d of %d newest ends name a reason, want some with one and some without", withReason, ended)

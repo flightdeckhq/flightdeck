@@ -455,6 +455,12 @@ class Session:
         self.open_stream_guards: weakref.WeakSet[Any] = weakref.WeakSet()
         self.open_stream_guards_lock = threading.Lock()
         self.queued_stream_settles: collections.deque[Any] = collections.deque()
+        # Calls the provider accepted and has not finished (Gemini's
+        # background interactions), by the id their result is read under,
+        # oldest first. Read and written only under open_stream_guards_lock:
+        # the session's end settles them with the open streams, and a
+        # signal's shutdown then checks one lock for both.
+        self.pending_interactions: collections.OrderedDict[str, Any] = collections.OrderedDict()
 
         # Child-session posts a framework wrap handed to a worker thread
         # (see track_child_post); end() waits for them before its own
@@ -669,10 +675,11 @@ class Session:
             raise DirectiveError("shutdown", reason)
 
     def _settle_open_streams(self, lock_wait: float | None = None) -> None:
-        """Settle the streams still open on this session, queuing their
-        post_call events. Never raises. With ``lock_wait`` (a signal's
-        shutdown) the stream guards' lock is waited for only that long;
-        while it stays held the streams are left unsettled."""
+        """Settle the streams still open on this session, and the calls
+        whose result was never read, queuing their post_call events. Never
+        raises. With ``lock_wait`` (a signal's shutdown) the stream guards'
+        lock is waited for only that long; while it stays held both are
+        left unsettled."""
         try:
             _interceptor_base.drain_deferred_settles(self)
             _interceptor_base.settle_open_guards(self, lock_wait=lock_wait)
@@ -743,6 +750,13 @@ class Session:
             if not _lock_comes_free(lock, _time_until(deadline)):
                 return False
         return self.event_queue.lock_is_free(_time_until(deadline))
+
+    def settle_locks_free_now(self) -> bool:
+        """Whether every lock settling a stream takes is free this moment.
+        For a settle in code the garbage collector may be running, inside
+        a critical section of the same thread, where waiting would never
+        end."""
+        return _lock_comes_free(self._lock, 0.0) and self._settle_locks_free(0.0)
 
     def _counters(self, lock_wait: float | None = None) -> tuple[int, str | None, str | None]:
         """The session's token total, framework and model, read under its

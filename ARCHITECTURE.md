@@ -6670,14 +6670,14 @@ activity, and a spent token budget raises `BudgetExceededError` or
 `DirectiveError`. An engine that retries the failed activity opens the
 session again, and after a Stop the new attempt runs on. A spent budget
 does not reliably stop it either: the server issues its stop after a call
-that is over the limit, and the sensor learns of it from the response to a
-later event. The new attempt may be refused its first call, when a stop
-from the attempt before it is still pending; it may make more calls before
-it is stopped; and an attempt of only a call or two can finish without
-being stopped. Tell the engine not to retry these two types; in Temporal
-they go in the `non_retryable_error_types` of the activity's
-`RetryPolicy`, by name. When a framework raises an exception of its own
-around one of them, the engine sees that type instead.
+that leaves the session over its limit, and the sensor learns of it from
+the response to a later event. The new attempt may be refused its first
+call, when a stop from the attempt before it is still pending; it may make
+more calls before it is stopped; and an attempt of only a call or two can
+finish without being stopped. Tell the engine not to retry these two
+types; in Temporal they go in the `non_retryable_error_types` of the
+activity's `RetryPolicy`, by name. When a framework raises an exception of
+its own around one of them, the engine sees that type instead.
 
 ### Heartbeat and health
 
@@ -6685,11 +6685,12 @@ around one of them, the engine sees that type instead.
 and returns the session's pending directive, as an event POST does, with
 the `session_id` it was addressed to. It takes no
 `directive_session_ids` and returns no `features`. The
-Claude Code plugin's enforcement gate calls it to fetch a stop for a
-quiet session; the sensor does not (its post_call events give the same
-signal at the cadence it produces them). The body needs a `session_id`;
-any event field beside it must have its JSON type (see Validation rules),
-or the answer is 400.
+Claude Code plugin's enforcement gate and the sensor's Claude Agent SDK
+callbacks call it to fetch a stop for a quiet session. The rest of the
+sensor does not (its post_call events give the same signal at the
+cadence it produces them). The body needs a `session_id`; any event
+field beside it must have its JSON type (see Validation rules), or the
+answer is 400.
 
 `GET /health` returns `{"status":"ok","service":"ingestion"}`.
 `GET /docs/index.html` serves the Swagger UI. Request latency is served

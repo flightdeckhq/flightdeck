@@ -3862,6 +3862,10 @@ place of the cut text. Keys, block structure and the metadata outside
 `content` are untouched. When no cut fits (the structure alone is over
 the limit), the event is sent with `has_content=false` and no content.
 Either case writes one warning line to the hook's stderr.
+The body is written before the POST's two seconds (`TIMEOUT_MS`) start:
+cutting a content of a few MiB takes about half a second, and several on a
+busy machine, and an event whose cutting used the time up would fail the
+same way in every later hook, the turns behind it with it.
 
 ### Other hosts
 

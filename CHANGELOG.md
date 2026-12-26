@@ -405,6 +405,12 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A Claude Code call with very long content is no longer lost on a busy
+  machine.** The plugin cuts captured content that is over the event size
+  limit, and did so inside the two seconds a POST has. When the cutting
+  alone took that long, every attempt failed as `cannot reach <server>:
+  timeout`, and the session's later calls waited behind that one. The two
+  seconds now start once the event is ready to send.
 - **A Claude Agent SDK run's tokens and cost are complete.** The SDK's
   messages state a call's output only as a placeholder, a handful of
   tokens, and leave some calls out (a sub-agent's final report, a

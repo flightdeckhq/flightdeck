@@ -13,7 +13,8 @@ import { setLog } from "../hooks/scripts/core/log.mjs";
 import plugin from "../opencode/index.mjs";
 import { CLOSE_LIMIT_MS, fileLog, guarded, installedFiles, MAX_LOG_BYTES, openInstance } from "../opencode/instance.mjs";
 import { startFaultyServer } from "./contract_harness.mjs";
-import { eventOf, mockClock, opencodeHome, until } from "./opencode_home.mjs";
+import { mockClock } from "./mock_clock.mjs";
+import { eventOf, opencodeHome, until } from "./opencode_home.mjs";
 import { load, recordings, Replay } from "./opencode_replay.mjs";
 
 const LEFT_BEHIND = Symbol.for("flightdeck.opencode");

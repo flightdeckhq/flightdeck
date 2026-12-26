@@ -11,7 +11,8 @@ import { INGESTION_MAX_PAST_MS } from "../hooks/scripts/core/poster.mjs";
 import { MAX_BYTES, MAX_EVENTS, MAX_SENDING, Queue, RETRY_DELAYS_MS } from "../opencode/queue.mjs";
 import { Settings } from "../opencode/settings.mjs";
 import { startFaultyServer } from "./contract_harness.mjs";
-import { eventOf, mockClock, opencodeHome, until } from "./opencode_home.mjs";
+import { mockClock } from "./mock_clock.mjs";
+import { eventOf, opencodeHome, until } from "./opencode_home.mjs";
 
 let capture;
 let lines;

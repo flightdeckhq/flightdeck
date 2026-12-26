@@ -15,8 +15,10 @@ import {
   truncationMarker,
   TIMEOUT_MS,
   postEvent,
+  sendEvent,
   setDirectiveSink,
 } from "../hooks/scripts/core/poster.mjs";
+import { mockClock } from "./mock_clock.mjs";
 
 function bytes(text) {
   return Buffer.byteLength(text, "utf8");
@@ -166,6 +168,24 @@ describe("serializeEvent", () => {
 
   it("stays under the 1 MiB ingestion and NATS limit with room to spare", () => {
     assert.ok(MAX_EVENT_BODY_BYTES <= 0.8 * 1024 * 1024);
+  });
+});
+
+describe("the time a POST has", () => {
+  it("starts once the body is written, however long cutting it took", async (t) => {
+    mockClock(t, ["setTimeout"]);
+    t.mock.method(globalThis, "fetch", async (_, { signal }) => {
+      signal.throwIfAborted();
+      return new Response("{}", { status: 200 });
+    });
+    const payload = {
+      toJSON() {
+        t.mock.timers.tick(TIMEOUT_MS);
+        return { event_type: "post_call" };
+      },
+    };
+    const sent = await sendEvent("http://127.0.0.1:1", "t", "s", payload, () => {});
+    assert.deepEqual([sent.accepted, sent.reason], [true, null]);
   });
 });
 

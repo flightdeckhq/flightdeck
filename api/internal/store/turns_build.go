@@ -37,7 +37,7 @@ type turnEvent struct {
 	isCall              bool // carries provider-billed tokens (costEventFilter)
 	billing             *string
 	cost                *float64
-	unpriced            bool
+	unpriced            bool // its model is set, and its cost missing (unpricedSQL)
 	turnID              *string
 	originatingID       *string
 	requestID           *string
@@ -122,7 +122,7 @@ type turnSpendRow struct {
 	model, billing *string
 	first, last    time.Time
 	totals         TurnTotals
-	unpriced       bool
+	unpriced       bool // as turnEvent's
 }
 
 // turnGroup is a turn being put together.
@@ -594,9 +594,9 @@ func (t *turnTree) addSpend(spend []turnSpendRow) {
 		}
 		if s.billing != nil {
 			r.billing[*s.billing] = true
-			if s.unpriced && *s.billing == "metered" && s.model != nil {
-				r.unpriced[*s.model] = true
-			}
+		}
+		if s.unpriced {
+			r.unpriced[*s.model] = true
 		}
 	}
 }
@@ -614,9 +614,9 @@ func (t *turnTree) render(p turnPage, spend []turnSpendRow) *SessionTurns {
 		out.Totals.add(it.ev.totals())
 		if it.ev.billing != nil {
 			billing[*it.ev.billing] = true
-			if it.ev.unpriced && *it.ev.billing == "metered" && it.ev.model != nil {
-				unpriced[*it.ev.model] = true
-			}
+		}
+		if it.ev.unpriced {
+			unpriced[*it.ev.model] = true
 		}
 	}
 	for i := p.to - 1; i >= p.from; i-- {

@@ -283,33 +283,34 @@ func (s *Store) turnCostSQL() string {
 		costRowSQL(s.d, CurrentPricingSettings()) + " END"
 }
 
-// turnUnpricedSQL is 1 for a call with neither a price nor a reported cost.
-// Whether the price counts is for the reader: only a metered call is
-// unpriced.
-const turnUnpricedSQL = "CASE WHEN " + costEventFilter + " AND e.cost_reported IS NULL AND mp.model_id IS NULL THEN 1 ELSE 0 END"
+// turnUnpricedSQL is 1 for a call whose cost is missing (unpricedSQL) and 0
+// for every other event.
+func (s *Store) turnUnpricedSQL() string {
+	return "CASE WHEN " + costEventFilter + " AND " + s.unpricedSQL() + " THEN 1 ELSE 0 END"
+}
 
 // turnEventsSQL reads a run's newest events ($1, at most $2), newest first.
 func (s *Store) turnEventsSQL() string {
 	text := func(path ...string) string { return s.d.JSONText("e.payload", path...) }
-	return `
+	return withCTEs(`
 		SELECT CAST(e.id AS TEXT), e.event_type, e.occurred_at, e.latency_ms, e.model, e.tool_name, e.has_content,
 		       e.tokens_input, e.tokens_output, e.tokens_total, e.tokens_cache_read,
 		       e.tokens_cache_creation, e.tokens_reasoning,
-		       CASE WHEN ` + costEventFilter + ` THEN 1 ELSE 0 END,
-		       ` + turnBillingSQL() + `,
-		       CAST(` + s.turnCostSQL() + ` AS DOUBLE PRECISION),
-		       ` + turnUnpricedSQL + `,
-		       ` + text("turn_id") + `, ` + text("originating_event_id") + `,
-		       ` + text("provider_metadata", "request_id") + `,
-		       ` + text("duration_ms") + `, ` + text("server_name") + `,
-		       ` + text("streaming", "ttft_ms") + `, ` + text("stop_reason") + `,
-		       ` + text("error", "error_type") + `, ` + text("error", "error_class") + `,
-		       ` + text("signal") + `, ` + text("signal_data") + `, ` + text("threshold_pct") + `,
-		       ` + text("directive_action") + `, ` + text("directive_status") + `
-		FROM events e ` + s.q.priceJoin() + `
-		WHERE e.session_id = $1 AND ` + turnRowsWhere(s.d) + `
+		       CASE WHEN `+costEventFilter+` THEN 1 ELSE 0 END,
+		       `+turnBillingSQL()+`,
+		       CAST(`+s.turnCostSQL()+` AS DOUBLE PRECISION),
+		       `+s.turnUnpricedSQL()+`,
+		       `+text("turn_id")+`, `+text("originating_event_id")+`,
+		       `+text("provider_metadata", "request_id")+`,
+		       `+text("duration_ms")+`, `+text("server_name")+`,
+		       `+text("streaming", "ttft_ms")+`, `+text("stop_reason")+`,
+		       `+text("error", "error_type")+`, `+text("error", "error_class")+`,
+		       `+text("signal")+`, `+text("signal_data")+`, `+text("threshold_pct")+`,
+		       `+text("directive_action")+`, `+text("directive_status")+`
+		FROM events e `+s.q.priceJoin()+`
+		WHERE e.session_id = $1 AND `+turnRowsWhere(s.d)+`
 		ORDER BY e.occurred_at DESC, e.id DESC
-		LIMIT $2`
+		LIMIT $2`, s.q.priceCTE())
 }
 
 // turnChildrenSQL reads the runs a run started ($1), the newest $2.
@@ -366,16 +367,16 @@ func (s *Store) turnSpendSQL() string {
 	sum := func(col string) string {
 		return "CAST(COALESCE(SUM(CASE WHEN " + costEventFilter + " THEN " + col + " END), 0) AS BIGINT)"
 	}
-	return `
-		SELECT CAST(e.session_id AS TEXT), ` + s.d.JSONText("e.payload", "turn_id") + `, e.model, ` + turnBillingSQL() + `,
+	return withCTEs(`
+		SELECT CAST(e.session_id AS TEXT), `+s.d.JSONText("e.payload", "turn_id")+`, e.model, `+turnBillingSQL()+`,
 		       MIN(e.occurred_at), MAX(e.occurred_at),
-		       ` + sum("e.tokens_input") + `, ` + sum("e.tokens_output") + `, ` + sum("e.tokens_cache_read") + `,
-		       ` + sum("e.tokens_cache_creation") + `, ` + sum("e.tokens_reasoning") + `, ` + sum("e.tokens_total") + `,
-		       CAST(COALESCE(SUM(` + s.turnCostSQL() + `), 0) AS DOUBLE PRECISION),
-		       SUM(` + turnUnpricedSQL + `)
-		FROM events e ` + s.q.priceJoin() + `
-		WHERE ` + s.d.InUUIDArray("e.session_id", "$1") + ` AND ` + turnRowsWhere(s.d) + `
-		GROUP BY 1, 2, 3, 4`
+		       `+sum("e.tokens_input")+`, `+sum("e.tokens_output")+`, `+sum("e.tokens_cache_read")+`,
+		       `+sum("e.tokens_cache_creation")+`, `+sum("e.tokens_reasoning")+`, `+sum("e.tokens_total")+`,
+		       CAST(COALESCE(SUM(`+s.turnCostSQL()+`), 0) AS DOUBLE PRECISION),
+		       SUM(`+s.turnUnpricedSQL()+`)
+		FROM events e `+s.q.priceJoin()+`
+		WHERE `+s.d.InUUIDArray("e.session_id", "$1")+` AND `+turnRowsWhere(s.d)+`
+		GROUP BY 1, 2, 3, 4`, s.q.priceCTE())
 }
 
 // GetSessionTurns returns a page of a run's turns, newest first; nil when

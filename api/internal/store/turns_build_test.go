@@ -680,9 +680,9 @@ func TestTurns_ActiveChildrenOfTheNewestTurn(t *testing.T) {
 }
 
 func TestTurns_Coverage(t *testing.T) {
-	unpriced := func(model, billing string) evOpt {
+	call := func(model, billing string, unpriced bool) evOpt {
 		return func(e *turnEvent) {
-			e.isCall, e.model, e.billing, e.unpriced = true, &model, &billing, true
+			e.isCall, e.model, e.billing, e.unpriced = true, &model, &billing, unpriced
 		}
 	}
 	kid := child("kid", start("s", 5, "T", ""))
@@ -690,8 +690,8 @@ func TestTurns_Coverage(t *testing.T) {
 	row.model, row.unpriced = ptr("z-model"), true
 	got := build(t, []*turnEvent{
 		ev("a", "post_call", 10, spent(1), inTurn("T")),
-		ev("b", "post_call", 20, unpriced("b-model", "metered"), inTurn("T")),
-		ev("c", "post_call", 30, unpriced("sub-model", "subscription"), inTurn("T")),
+		ev("b", "post_call", 20, call("b-model", "metered", true), inTurn("T")),
+		ev("c", "post_call", 30, call("sub-model", "subscription", false), inTurn("T")),
 	}, []*turnChild{kid}, row)
 	if !got.PartialEstimate || !slices.Equal(got.ModelsUnpriced, []string{"b-model", "z-model"}) {
 		t.Errorf("unpriced = %v (%v)", got.ModelsUnpriced, got.PartialEstimate)

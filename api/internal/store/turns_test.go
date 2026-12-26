@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -210,6 +211,123 @@ func TestGetSessionTurns_BillingModeOfAnOldRow(t *testing.T) {
 			t.Errorf("cost %v, billing %v; want null and subscription", n.CostUSD, n.BillingMode)
 		}
 	})
+}
+
+// Every call a run's turns show costs what Analytics says it costs, and is
+// unpriced when Analytics lists its model, whatever the call's shape: no
+// price, no model, no billing mode, a cloud platform, a retired model. The
+// same holds for the sums of a sub-agent's calls.
+func TestGetSessionTurns_CostsAreThoseOfAnalytics(t *testing.T) {
+	end := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	for _, b := range storagetest.Backends(t) {
+		t.Run(string(b), func(t *testing.T) {
+			ctx := context.Background()
+			s := newIsolatedStore(t, b)
+			seedCostShapes(t, s, end)
+			tx, err := s.readTx(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+
+			type figure struct {
+				cost     float64
+				unpriced bool
+			}
+			group := func(model, billing *string) string { return jsonObject(t, []*string{model, billing}) }
+			priced, unpriced, notMetered := 0, 0, 0
+			// Each of the three runs has a flavor of its own.
+			for _, flavor := range scanStrings(t, s, `SELECT flavor FROM sessions ORDER BY flavor`) {
+				run := scanStrings(t, s, `SELECT CAST(session_id AS TEXT) FROM sessions WHERE flavor = $1`, flavor)[0]
+				got, err := s.GetSessionTurns(ctx, TurnsParams{SessionID: run})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows := map[string]*float64{}
+				for _, n := range got.Turns[0].Nodes {
+					rows[n.ID] = n.CostUSD
+				}
+				events, err := s.turnEvents(ctx, tx, run)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != len(events) || got.Turns[0].NodesOmitted != 0 {
+					t.Fatalf("%s: %d rows for %d events", flavor, len(rows), len(events))
+				}
+
+				groups := map[string]figure{}
+				for _, e := range events {
+					name := fmt.Sprintf("%s: %s %s at %v", flavor, e.eventType, group(e.model, e.billing), e.occurredAt)
+					// No two events of a run are of one millisecond.
+					window := AnalyticsParams{Metric: "estimated_cost", GroupBy: "model", FilterFlavor: flavor,
+						Range: "custom", Granularity: "day", From: e.occurredAt, To: e.occurredAt.Add(time.Millisecond)}
+					chart, err := s.QueryAnalytics(ctx, window)
+					if err != nil {
+						t.Fatal(err)
+					}
+					left, err := s.costCoverage(ctx, window.From, window.To, "", "AND e.id = $3", e.id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := figure{chart.Totals.GrandTotal, len(left.ModelsUnpriced) > 0}
+					// A sum counts 0 for a call without a cost, a row shows none.
+					cost := rows[e.id]
+					if (cost == nil) != (want.cost == 0) || cost != nil && !sameNumber(*cost, want.cost) {
+						t.Errorf("%s costs %s, Analytics says %v", name, jsonObject(t, cost), want.cost)
+					}
+					if e.unpriced != want.unpriced {
+						t.Errorf("%s: unpriced %v, Analytics says %v", name, e.unpriced, want.unpriced)
+					}
+					var modes []string
+					if e.billing != nil {
+						modes = []string{*e.billing}
+					}
+					if !slices.Equal(modes, left.BillingModes) {
+						t.Errorf("%s: Analytics says %q", name, left.BillingModes)
+					}
+					switch {
+					case cost != nil:
+						priced++
+					case e.unpriced:
+						unpriced++
+					case e.billing != nil && *e.billing != "metered":
+						notMetered++
+					}
+					sum := groups[group(e.model, e.billing)]
+					groups[group(e.model, e.billing)] = figure{sum.cost + want.cost, sum.unpriced || want.unpriced}
+				}
+
+				all, err := s.costCoverage(ctx, end.Add(-90*24*time.Hour), end, "", "AND e.session_id = $3", run)
+				if err != nil {
+					t.Fatal(err)
+				}
+				slices.Sort(all.ModelsUnpriced) // the database's order is its collation's
+				if !slices.Equal(got.ModelsUnpriced, all.ModelsUnpriced) || !slices.Equal(got.BillingModes, all.BillingModes) {
+					t.Errorf("%s: lists %q and %q, Analytics %q and %q", flavor,
+						got.ModelsUnpriced, got.BillingModes, all.ModelsUnpriced, all.BillingModes)
+				}
+
+				spend, err := s.turnSpend(ctx, tx, []*turnChild{{id: run, runs: []string{run}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(spend) != len(groups) {
+					t.Errorf("%s: %d sums of %d models and billing modes", flavor, len(spend), len(groups))
+				}
+				for _, r := range spend {
+					want := groups[group(r.model, r.billing)]
+					if !sameNumber(r.totals.CostUSD, want.cost) || r.unpriced != want.unpriced {
+						t.Errorf("%s: the calls of %s cost %v, unpriced %v; Analytics says %v and %v", flavor,
+							group(r.model, r.billing), r.totals.CostUSD, r.unpriced, want.cost, want.unpriced)
+					}
+				}
+			}
+			if priced == 0 || unpriced == 0 || notMetered == 0 {
+				t.Errorf("compared %d priced, %d unpriced and %d calls that are not metered; want some of each",
+					priced, unpriced, notMetered)
+			}
+		})
+	}
 }
 
 // Sub-agents over several turns, one with a sub-agent of its own: what the

@@ -271,6 +271,16 @@ All notable changes to Flightdeck are documented here.
   on a failed model call now has an `llm_error`, so it counts in the
   error views; before, only the run's state showed it. A compacted
   conversation adds a `context_compacted` signal.
+- **The dashboard says what a Claude Agent SDK run's turns and calls
+  mean.** A turn's line in the Timeline, the Live feed and the Events page
+  reads `turn ended · 12.4s · 3 model turns · $0.012 reported`, and starts
+  with how the turn went when it did not go well: `turn ended · failed`,
+  `turn ended · error_max_turns`, `turn interrupted`. A model call whose
+  output count is not Claude Code's own ends with `output estimated`, and
+  the event that stands for the calls the SDK did not show with `calls not
+  in the stream`. The Prompts tab of a compaction in such a run says that
+  the event carries no captured text, not that capture is off: the SDK
+  never gives the summary.
 
 ### Changed
 

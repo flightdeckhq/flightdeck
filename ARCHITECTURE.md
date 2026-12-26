@@ -5275,10 +5275,12 @@ reported with the answer then, or when its `execute` ends without one.
 `flightdeck connect` connects the coding agents on a machine to a
 Flightdeck (see Operational Concerns > Connecting coding agents). Each is
 one connector in the registry of `internal/connect`. Claude Code is the
-one in it; the five other coding client types have no connector and no
-emitter yet, and `flightdeck connect` does not list them. Their names,
-their ids and what an integration of each one can do are fixed here, so
-that every part of the system that names an agent uses one scheme.
+one in it; the five other coding client types have no connector yet, and
+`flightdeck connect` does not list them. Of the five only OpenCode has an
+emitter (see Plugin (OpenCode)), which `flightdeck connect` does not
+install. Their names, their ids and what an integration of each one can do
+are fixed here, so that every part of the system that names an agent uses
+one scheme.
 
 ### Names
 

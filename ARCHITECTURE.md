@@ -5603,9 +5603,10 @@ a `session_end` closes an open one.
 and returns the session's pending directive, as an event POST does, with
 the `session_id` it was addressed to. It takes no
 `directive_session_ids` and returns no `features`. The
-Claude Code plugin's enforcement gate calls it to fetch a stop for a
-quiet session; the sensor does not (its post_call events give the same
-signal at the cadence it produces them).
+Claude Code plugin's enforcement gate and the sensor's Claude Agent SDK
+callbacks call it to fetch a stop for a quiet session. The rest of the
+sensor does not (its post_call events give the same signal at the
+cadence it produces them).
 
 An optional boolean, `include_sub_agents`, asks for the whole run:
 

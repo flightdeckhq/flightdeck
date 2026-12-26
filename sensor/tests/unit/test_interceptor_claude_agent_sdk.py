@@ -1457,10 +1457,10 @@ def test_a_long_error_is_cut_and_an_empty_one_says_so(play: Any, capture: bool) 
 @pytest.mark.parametrize(
     ("fields", "error"),
     [
-        # A refusal: the result holds the model's words.
+        # No HTTP status: the result's text is not this error's.
         (
-            {"result": "SECRET refusal", "terminal_reason": "refusal"},
-            {"type": "refusal"},
+            {"result": "SECRET text", "terminal_reason": "model_error"},
+            {"type": "model_error"},
         ),
         (
             {"result": "API Error: 529", "api_error_status": 529, "terminal_reason": "api_error"},
@@ -1472,7 +1472,7 @@ def test_a_long_error_is_cut_and_an_empty_one_says_so(play: Any, capture: bool) 
         ),
     ],
 )
-def test_a_failed_runs_error_never_holds_the_models_words(
+def test_a_failed_runs_error_quotes_errors_or_an_api_failure_under_capture(
     play: Any, capture: bool, fields: dict[str, Any], error: dict[str, Any]
 ) -> None:
     sdk, run = play
@@ -1571,6 +1571,44 @@ def test_text_of_the_sdk_is_outside_content_in_three_fields_and_only_under_captu
     ]
     assert errors[-1] == {"type": "api_error", "http_status": 529}
     assert "TEXT" not in caplog.text
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_a_refusal_is_quoted_by_its_llm_error_alone_and_only_under_capture(
+    play: Any, capture: bool
+) -> None:
+    """The stream of Claude Code 2.1.341 when the model refuses: what the
+    model wrote before it stopped, then a message of Claude Code's own,
+    whose text the result repeats without an HTTP status."""
+    sdk, run = play
+    notice = _assistant(sdk, "notice", "SECRET notice", model="<synthetic>")
+    notice.error = "invalid_request"
+    notice.stop_reason = "refusal"
+    queue = run(
+        _assistant(sdk, "m1", "SECRET words"),
+        notice,
+        _turn_result(
+            sdk,
+            is_error=True,
+            terminal_reason="api_error",
+            stop_reason="refusal",
+            result="SECRET notice",
+        ),
+        capture_prompts=capture,
+    )
+    found = {
+        (event["event_type"], path, text)
+        for event in queue.events
+        for path, text in _texts(event)
+        if "SECRET" in text
+    }
+    said = "Claude Code API error: invalid_request"
+    words = ("post_call", "content.response.content.text", "SECRET words")
+    quoted = ("llm_error", "error.error_message", f"{said}: SECRET notice")
+    assert found == ({words, quoted} if capture else set())
+    (failed,) = [e for e in queue.events if e["event_type"] == "llm_error"]
+    assert failed["error"]["error_message"].startswith(said)
+    assert queue.events[-1]["error"] == {"type": "api_error"}
 
 
 def test_a_sub_agents_tools_and_a_block_after_the_result_are_each_one_event(play: Any) -> None:

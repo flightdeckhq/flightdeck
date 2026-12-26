@@ -812,15 +812,21 @@ def test_how_each_turn_ended_is_stored(
 @pytest.mark.usefixtures("sensor_reset")
 @pytest.mark.parametrize("capture_prompts", [True, False])
 @pytest.mark.parametrize(
-    ("failure", "error"),
+    ("notice", "failure", "error"),
     [
-        # A refusal: the result repeats the model's words, which are the
-        # call's content and no error's text.
+        # A refusal has no HTTP status: Claude Code's notice of it is the
+        # llm_error's text and no other event's.
         (
-            {"terminal_reason": "refusal", "result": "SECRET reply"},
-            {"type": "refusal"},
+            {"error": "invalid_request", "stop_reason": "refusal"},
+            {
+                "terminal_reason": "api_error",
+                "stop_reason": "refusal",
+                "result": "API Error: SECRET notice",
+            },
+            {"type": "api_error"},
         ),
         (
+            {"error": "server_error"},
             {
                 "terminal_reason": "api_error",
                 "api_error_status": 500,
@@ -833,6 +839,7 @@ def test_how_each_turn_ended_is_stored(
             },
         ),
         (
+            None,
             {"subtype": "error_max_turns", "errors": ["SECRET: out of turns"]},
             {"type": "error_max_turns", "message": "SECRET: out of turns"},
         ),
@@ -842,6 +849,7 @@ def test_how_each_turn_ended_is_stored(
 def test_a_failed_runs_text_is_stored_only_under_capture(
     fake_cli: dict[str, Any],
     unique_flavor: str,
+    notice: dict[str, Any] | None,
     failure: dict[str, Any],
     error: dict[str, Any],
     capture_prompts: bool,
@@ -864,9 +872,19 @@ def test_a_failed_runs_text_is_stored_only_under_capture(
             message_id="msg_it_failed",
             usage={"input_tokens": 100, "output_tokens": 3},
         ),
-        sdk.ResultMessage(**{**result, **failure}),
     ]
-    _run(capture_prompts=capture_prompts, messages=3)
+    if notice is not None:
+        # Claude Code's own message about the failed call.
+        fake_cli["script"].append(
+            sdk.AssistantMessage(
+                content=[sdk.TextBlock(text=failure["result"])],
+                model="<synthetic>",
+                message_id="msg_it_notice",
+                **notice,
+            )
+        )
+    fake_cli["script"].append(sdk.ResultMessage(**{**result, **failure}))
+    _run(capture_prompts=capture_prompts, messages=len(fake_cli["script"]))
 
     wait_until(
         lambda: (
@@ -879,6 +897,15 @@ def test_a_failed_runs_text_is_stored_only_under_capture(
     events = _sdk_events(unique_flavor, sdk_session)
     end = next(e for e in events if e["event_type"] == "session_end")
     assert end["payload"]["state"] == "error"
+    quoted = []
+    if notice is not None:
+        said = f"Claude Code API error: {notice['error']}"
+        quoted = [f"{said}: {failure['result']}" if capture_prompts else said]
+    assert [
+        e["payload"]["error"]["error_message"]
+        for e in events
+        if e["event_type"] == "llm_error"
+    ] == quoted
     contents = _query_event_content_for_session(sdk_session)
     if capture_prompts:
         assert end["payload"]["error"] == error

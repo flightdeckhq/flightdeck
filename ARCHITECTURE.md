@@ -3040,9 +3040,9 @@ stream instead. The `query()` wrap sits on the SDK's internal
 so a caller that imported `query` before `patch()` ran is still
 observed; the SDK version is pinned below 0.3 for that reason.
 
-Each `query()` call, and each `ClaudeSDKClient` connection, is one
-Flightdeck session. Its id is the Claude Code session id the SDK's
-`init` message reports, and it belongs to a separate agent:
+Each `query()` call, and each `ClaudeSDKClient` connection, is one run,
+reported as a Flightdeck session. Its id is the Claude Code session id
+the SDK's `init` message reports, and it belongs to a separate agent:
 `client_type=claude_agent_sdk`, with the sensor's `agent_type`,
 `agent_name`, `user`, `hostname` and flavor (the agent id differs from
 the sensor session's because `client_type` is part of its derivation).
@@ -3075,6 +3075,25 @@ Claude Code closes the turn with a message of its own (`error`
 `invalid_request`, `stop_reason` `refusal`) and repeats its text as the
 result, and what the model wrote before it stopped is in the call's
 content like any reply.
+
+A client can connect again after it disconnected, or after its connection
+failed. Each connection is observed on its own, when `connect()` is
+called: for the sensor session active then, from the client's options as
+they are then, and with callbacks of its own. So a client built before
+`init` or `patch` is observed from its next connection, a change to its
+options between two connections counts, and a stop or a budget notice
+ends with the run it came for. The options are copied for the connection:
+the client's `options` stay the application's own. A `connect()` on a
+client that never disconnected first ends the run before it.
+
+Claude Code keeps the session id when the new connection resumes the
+session (`resume` or `continue_conversation`) and gives another one
+otherwise, and with `fork_session`. The same id is the same Flightdeck
+session: another `session_start` re-opens it (see Session attachment
+flow), the run's events and tokens add to the ones before, and its
+`session_end` closes it again. A connection that resumes is counted like
+any resumed run (see Token counts), also when the same client reported
+the run before.
 
 A client's messages are read from `receive_messages()` and from
 `receive_response()`, both wrapped: with the SDK's

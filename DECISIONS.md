@@ -1689,8 +1689,8 @@ type table misses: `5.0` is no integer, a number can overflow, a repeated
 or case-folded key is decoded too.
 **Rejected alternative:** a check per field (each new field starts
 unchecked); converting the value, `5.0` to `5` (a client's defect would
-stay hidden, and ingestion publishes what was sent); a worker that skips
-the bad field (the event is stored with a hole and its sender is never
+stay hidden, and `POST /v1/events` publishes what was sent); a worker that
+skips the bad field (the event is stored with a hole and its sender is never
 told); one struct in a module both services import (the worker's struct
 would leave its package for the sake of one check; a test that reads its
 source pins the copy).

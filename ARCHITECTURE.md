@@ -5404,15 +5404,23 @@ it. What that means for a client:
   `arguments`, `rendered`, `streaming`, `mcp_server`, `signal_data`,
   `protocol_version`, `capabilities` and the `policy_decision` blocks)
   take any type here; the other rules in this section narrow some of them.
-- Null is accepted for every field and counts as absent, unless another
-  rule here or the event type requires the field.
+- Null is accepted in every field the event may leave out. In a field with
+  a type it counts as absent; a field kept as raw JSON may be stored as
+  null. Eight optional fields are exceptions and answer null with a 400 on
+  the event types that check them: `close_reason` on `session_end`;
+  `estimated_via` on `pre_call`, `post_call` and `embeddings`;
+  `policy_decision_pre` on `pre_call`; `policy_decision_post` and
+  `provider_metadata` on `post_call` and `embeddings`; `output_dimensions`
+  on `embeddings`; `retry_attempt` and `terminal` on `llm_error`.
 
 The same check runs on the events the OTLP receiver builds and on the body
-of `POST /v1/heartbeat`, which reaches the worker the same way. A test
-builds the worker's types from its source, sends every field values of
-every JSON type, and fails when ingestion accepts one the worker cannot
-decode, so a field added to the worker's structure is covered or the test
-fails.
+of `POST /v1/heartbeat`, which reaches the worker the same way. A
+heartbeat is checked as ingestion publishes it, with `event_type` set and
+the body encoded again, so a whole number written `5.0` or `5e0` passes
+there and is published as `5`. A test builds the worker's types from its
+source, sends every field values of every JSON type, and fails when
+ingestion accepts one the worker cannot decode, so a field added to the
+worker's structure is covered or the test fails.
 
 A `session_end` for a `session_id` Flightdeck has never seen (an orphan
 `session_end`) is **not** rejected at ingestion — the event is accepted and

@@ -93,6 +93,10 @@ type ScaleStats struct {
 	ParentStub, StubChild string
 	// DeepRoot is the root of a tree three levels deep.
 	DeepRoot string
+	// WideRoot is the root with the most sub-agents, WideRootChildren of
+	// them (an orchestrator that hands out all its work).
+	WideRoot         string
+	WideRootChildren int
 	// LostSession, StaleSession and ClosedSession are runs in those
 	// states.
 	LostSession, StaleSession, ClosedSession string
@@ -415,6 +419,12 @@ func (f *scaleFamily) treeEvents() float64 {
 
 func (g *scaleGen) daemonEvents() int { return clampInt(g.spec.Events/100, 20, 2400) }
 func (g *scaleGen) largestCalls() int { return clampInt(g.spec.Events/400, 20, 2500) }
+
+// wideChildren is how many sub-agents the wide root has: 500 at the scale
+// check's sizes. wideChildCalls is how many calls each makes, so that the
+// tree stays a few percent of the history whatever its size.
+func (g *scaleGen) wideChildren() int   { return clampInt(g.spec.Events/200, 3, 500) }
+func (g *scaleGen) wideChildCalls() int { return clampInt(g.spec.Events/50_000, 2, 20) }
 
 // sampleStart picks a run's start: density growing linearly from 0.3 to
 // 1 over the span (inverse CDF), Claude Code runs on weekdays.
@@ -1122,7 +1132,7 @@ func (r *scaleRun) addContent(eventID string, m scaleModel, system any, messages
 // landmarks writes the runs a test can name: a production daemon
 // active for most of the span, an old parent with a child from
 // yesterday, a parent stub, a deep tree, the largest run, a lost and a
-// stale run.
+// stale run, a root with hundreds of sub-agents.
 func (g *scaleGen) landmarks() {
 	cc := &scaleFamilies[0]
 	daemon := &scaleFamilies[3]
@@ -1180,6 +1190,21 @@ func (g *scaleGen) landmarks() {
 	g.directive(stale, stale.lastSeen, false)
 	g.directives = append(g.directives, []any{g.uuid(), nil, daemon.flavor, "shutdown", "flavor stop", g.end.Add(-30 * 24 * time.Hour), g.end.Add(-30 * 24 * time.Hour), nil})
 	g.stats.Directives++
+
+	// A root with hundreds of sub-agents, started one after another over its
+	// whole length. 150 days back is before every window the dashboard asks
+	// for, so its events weigh on no other request.
+	wide := &scaleFamily{}
+	*wide = *cc
+	wide.roles = nil
+	n = g.wideChildren()
+	wideRoot, _ := g.session(wide, 4, "", "", g.end.Add(-150*24*time.Hour), max(5, n/5), 0, "normal")
+	gap = wideRoot.lastSeen.Sub(wideRoot.started) / time.Duration(n)
+	for i := range n {
+		at := wideRoot.started.Add(time.Duration(i) * gap).Truncate(time.Millisecond)
+		g.session(wide, 4, cc.roles[i%len(cc.roles)], wideRoot.id, at, g.wideChildCalls(), 1, "normal")
+	}
+	g.stats.WideRoot, g.stats.WideRootChildren = wideRoot.id, n
 }
 
 // flush writes everything buffered in one transaction: agents, runs,

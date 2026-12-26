@@ -6610,7 +6610,10 @@ a terminal; in a sub-agent's session it starts with `agent:`. Claude Code
 sends one `api_error` per request, after its last attempt (`attempt`
 counts them), so the `api_error` of a conversation request ended a turn
 and is `terminal`. That of any other request leaves the field out: the
-conversation went on.
+conversation went on. Nor does any other request, answered or failed,
+replace the session's model (Worker / Event Processing >
+Handlers, `HandlePostCall`): it often runs on a smaller one, and can be the
+session's last call.
 
 **Sessions.** The Flightdeck session id is `uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://otlp/claude-code/session/<session.id>")`, never the Claude
@@ -7706,12 +7709,24 @@ every other client's is written once and kept whole:
   inserted the row or claimed a parent stub (see `agents` rollup).
 - `HandlePostCall`: add the event's `tokens_total`, when positive, to
   `tokens_used` (an `llm_error`'s is the tokens of its failed stream; see
-  Database, `events`); update the session's model; advance last_seen_at. The
-  policy evaluator then runs for `post_call` only. The same handler
-  serves `pre_call`, `tool_call`, `embeddings`, `llm_error`,
+  Database, `events`); update the session's model (below); advance
+  last_seen_at. The policy evaluator then runs for `post_call` only. The
+  same handler serves `pre_call`, `tool_call`, `embeddings`, `llm_error`,
   `directive_result`, the policy events and the MCP events; one without a
   positive token total (the policy and MCP events) only advances
   freshness.
+
+  The session's model is that of its last event that names one, whatever
+  the client, with one exception: an event whose
+  `provider_metadata.query_source` names a request outside the session's
+  conversation fills an empty model and never replaces one. A request is
+  of the conversation when its `query_source` is `sdk` or starts with
+  `repl_main_thread` in a root session, or starts with `agent:` in a
+  sub-agent's (an event with a `parent_session_id`). Claude Code's
+  background requests over OTLP are outside it, and so is the plugin's
+  compaction call (`compact`). An event without a `query_source` counts
+  as the conversation's. Filling an empty model means a session still has
+  one should Claude Code rename its conversation's requests.
 - `HandleSessionEnd`: apply the end in one UPDATE guarded by the run's
   start, which matches only when the row's current run began before the
   end was published (or a sequence is unknown). An open row is closed
@@ -15438,7 +15453,10 @@ logs flightdeck` carries it on that start only, and
 start. `FLIGHTDECK_DATABASE_URL`, `FLIGHTDECK_DOMAIN` and the stream's
 two limits (`FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS`,
 `FLIGHTDECK_NATS_STREAM_MAX_SIZE_MIB`) pass through from the shell or
-`docker/.env`, and `FLIGHTDECK_IMAGE` names another image. `docker/docker-compose.postgres.yml`, layered on it, adds a
+`docker/.env`, as does `FLIGHTDECK_OTLP_CONTENT` (OTLP ingest >
+Content), empty when unset, which the binary reads as `declared`.
+`FLIGHTDECK_IMAGE` names another image.
+`docker/docker-compose.postgres.yml`, layered on it, adds a
 `postgres:16-alpine` service on the compose network only (nothing
 published), sets the database URL to it and makes `flightdeck` wait for
 its health check; it requires `POSTGRES_PASSWORD`, limited to
@@ -15561,6 +15579,14 @@ so a change to either rolls them: the new stream settings then apply
 to the stream in place, and a release that moves from SQLite to
 Postgres, or onto a shared NATS, never leaves a running pod on the old
 database beside new pods on the new one.
+
+`flightdeck.otlpContent` is the setting of `--otlp-content` (OTLP ingest
+> Content) for every pod, passed in the ConfigMap as
+`FLIGHTDECK_OTLP_CONTENT`: `declared`, the default, or `off`. The render
+fails for any other value, an empty string included. YAML reads an
+unquoted `off` as the boolean false, so false is `off` too, while true
+is refused. Null is the default: it is what `helm upgrade
+--reuse-values` renders for a release of a chart without the value.
 
 Every secret the chart needs can come from a value or from a Secret
 the operator created (`postgres.externalUrlSecret`,
@@ -16160,8 +16186,10 @@ restore` command that puts it back. So at every moment a start finds
 the database as it was before the restore, or the restored one, or
 refuses, and never serves an empty one in their place.
 `restore` prints the database it restored (schema version, sessions,
-events), the path of the one it replaced, and that the replaced files
-are removed by hand once the restored database is what was expected.
+events), the path of the one it replaced, that the replaced files
+are removed by hand once the restored database is what was expected, and
+that Flightdeck, or its service, is to be started again with the flags
+it had: `service install` drops each flag it is not given again.
 The data dir's other files stay: the bus store, `secrets.json` (a
 dashboard token the restored database does not know is minted again at
 start, as after any database change) and the lock files. Exit status: 0

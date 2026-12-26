@@ -1887,6 +1887,22 @@ got no attachment times, so a re-attached start was not marked.
 batched events endpoint (the window load has those events); summaries
 inside `/v1/fleet` (every Fleet load pays for them); a full resync on the
 first open (it sends the roster, the run list and the directives twice).
+
+## D-M18d2 -- A background request of Claude Code never replaces its session's model
+
+**Date:** 2026-12-25
+**Decision:** an event whose `provider_metadata.query_source` is outside its
+session's conversation (not `sdk` or `repl_main_thread*` in a root session,
+not `agent:*` in a sub-agent's) fills an empty `sessions.model` and never
+replaces one. Every other event that names a model still replaces it. The
+rule is the worker's, so it covers the plugin's `compact` call too.
+**Why:** since 2.1.349 Claude Code also reports its background requests,
+often on a small model, and one of them can be the session's last.
+**Rejected alternative:** never taking a model from such a request (a
+session would have none if Claude Code renamed its conversation's
+requests); a list of background sources (Anthropic does not publish one);
+leaving the model off the event (its tokens are priced by it).
+
 ## D-R1 -- A committed Claude Code recording holds structure and usage, not the text of a session
 
 **Date:** 2026-12-25

@@ -49,6 +49,7 @@ row says.
 | `tool-names-json` | an MCP call with `OTEL_LOG_TOOL_NAMES=1` in place of `OTEL_LOG_TOOL_DETAILS=1` (the server and tool names arrive in `tool_parameters`, the input does not), and `OTEL_RESOURCE_INCLUDE_HOST=1` (`host.name` and `host.id` in the resource) |
 | `auto-mode-json` | `--permission-mode auto`: a judged tool call has a `classifier_verdict` on its `tool_decision` |
 | `startup-checks-json` | **not recorded**: edited copies of recorded records, the `api_request` and `api_error` of each kind of start-up check (`query_source` `model_validation`, `quota_check`, `verify_api_key`), before an unchanged prompt and reply. Its manifest has `source` `edited recording` and lists the edits |
+| `background-calls-json` | **not recorded**, edited like the one above: an `api_request` with `query_source` `compact`, on another model, before the prompt; the unchanged exchange of `effort-json`; then such an `api_request` and an `api_error` after it |
 
 2.1.316 has the first seven. The four `call-` and `stream-` scenarios run
 behind `tests/otlp/anthropic_fault_proxy.py`, which makes the failure
@@ -85,7 +86,8 @@ two versions, by key and without values. In short:
 - The only `query_source` values are `sdk` (the conversation) and
   `agent:builtin:general-purpose` (a sub-agent). No start-up check (hence
   the edited `startup-checks-json`) and no
-  background request of its own is in any recording, and auto mode's
+  background request of its own is in any recording (hence
+  `background-calls-json`), and auto mode's
   verdicts came with the conversation's own requests.
 
 Old versions stay: clients in the field still send what they show.

@@ -39,6 +39,16 @@ All notable changes to Flightdeck are documented here.
   them off, with no trip through `/plugin`. `--no-capture` and
   `--billing-mode` are refused for Claude Code, whose plugin has no option
   for them; the message names the variable to set instead.
+- `flightdeck --otlp-content off` (`FLIGHTDECK_OTLP_CONTENT=off`, and
+  `flightdeck.otlpContent` in the Helm chart) stores no content that
+  arrives over OpenTelemetry: no prompts, responses, tool input or
+  output, or error text. It wins over an exporter's
+  `flightdeck.capture_prompts=true`, on the resource or in the
+  `X-Flightdeck-Attributes` header, and the exporter is told in its
+  export response. Content still waiting to be stored when the server
+  restarts with it is dropped too; content already stored stays. The
+  default, `declared`, is the behaviour until now. `flightdeck service
+  install` takes the flag and must be given it again each time.
 - An OpenTelemetry exporter that can set request headers but no resource
   attributes can declare them in `X-Flightdeck-Attributes`:
   `flightdeck.capture_prompts`, `flightdeck.flavor`,
@@ -291,6 +301,9 @@ All notable changes to Flightdeck are documented here.
   Live feed and of the Events page, such as `turn interrupted · by user`,
   `skill command · /pr-summary · Bash` and `directory added ·
   /work/other-repo`.
+  background requests, which were billed before and never reported. Such a
+  background request, often on a smaller model, is not taken for the
+  session's model, and neither is the plugin's compaction call.
 
 ### Changed
 

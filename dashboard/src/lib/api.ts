@@ -286,7 +286,8 @@ async function postDirective(
   data: DirectiveRequest | CustomDirectiveRequest,
 ): Promise<DirectiveCreated> {
   // The API reads an empty id as an absent one, and a custom directive
-  // that also names a flavor would then go to every live run of it.
+  // that also names a flavor would then go to every live run of it that
+  // is not a sub-agent.
   if (
     ("session_id" in data && !data.session_id) ||
     ("agent_id" in data && !data.agent_id)

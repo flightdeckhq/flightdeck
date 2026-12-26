@@ -11882,8 +11882,8 @@ needs its whole id: while the Run ID field is empty or holds something
 other than a run id, Send Directive is disabled and the reason stands
 beside it, and the page never turns such a send into one to the flavor.
 After a send to the flavor the confirmation names how many runs it
-reached. When the API refuses the send, its message is shown, so a flavor with only sub-agents
-live reads as such.
+reached. When the API refuses the send, its message is shown, so a
+flavor with only sub-agents live reads as such.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -11892,14 +11892,14 @@ tab. It renders the directive name, description, parameter inputs
 button. The button targets a single session (`sessionId`, the run
 drawer) or the live runs of an agent (`agentId`, the Fleet row; the
 request carries the directive's own flavor, so only the agent's runs of
-the flavor that registered it are reached). It takes exactly one of the two
-and has no wider target to fall back to. After an agent-wide send it
+the flavor that registered it are reached). It takes exactly one of the
+two and has no wider target to fall back to. After an agent-wide send it
 names how many runs the directive reached.
 
 `lib/api.ts` refuses, before any request, a directive whose body holds a
 `session_id` or `agent_id` with no value: the API reads an empty id as an
 absent one, and with a `flavor` beside it would send a custom directive
-to every live run of that flavor.
+to every live run of that flavor that is not a sub-agent.
 
 ### Settings page
 

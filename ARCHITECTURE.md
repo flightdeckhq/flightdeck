@@ -13450,6 +13450,8 @@ UPDATE...RETURNING that combines lookup and mark-delivered in a single
 operation — directives are delivered exactly once. The response names the
 session a directive is for, and an event can ask for the directives of
 other sessions as well as its own (see Ingestion API > Response envelope).
+`POST /v1/heartbeat` delivers them too, and can ask for those of a run's
+open sub-agents (see Ingestion API > Heartbeat and health).
 
 ### Sensor acknowledgement
 
@@ -16733,8 +16735,9 @@ The suite covers:
   `before_id` keyset) without a gap or a repeat
 - `test_enforcement.py` — WARN, DEGRADE, BLOCK threshold crossings
 - `test_killswitch.py` — single-agent + flavor-wide directive delivery, a
-  root's directive through a sub-agent's event, and the recorded requests
-  of the 0.11 sensor and plugin
+  root's directive through a sub-agent's event, a sub-agent's budget stop
+  through the run's heartbeat, and the recorded requests of the 0.11
+  sensor and plugin
 - `test_prompt_capture.py` — `event_content` round-trip
 - `test_analytics.py` — analytics GROUP BY queries
 - `test_event_shapes.py` — embeddings, llm_error, streaming,

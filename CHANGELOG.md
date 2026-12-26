@@ -54,9 +54,9 @@ All notable changes to Flightdeck are documented here.
   the user of the agent instead of the one the telemetry carries.
 - `POST /v1/heartbeat` takes `include_sub_agents`: the answer is then the
   oldest directive pending for the session or for one of its sub-agents
-  that is still open, and its `session_id` names the one it is for. A
-  client that cannot tell which of its sub-agents is running can so stop
-  the run when one of them reaches its token budget.
+  that is still open, and its `session_id` names the one it is for. With
+  it, a client that cannot tell which of its sub-agents is running can
+  stop the run when one of them reaches its token budget.
 - The OpenTelemetry receiver accepts an uncompressed request body of up
   to 16 MiB instead of 4, for exporters that can neither compress nor
   split an export. A gzip body stays at 4 MiB as sent and 16 MiB

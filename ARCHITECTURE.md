@@ -450,6 +450,7 @@ flightdeck/
 │   │       ├── writer.go       # Upsert agents, sessions, events, event_content on storage.DB (shared SQL)
 │   │       ├── queries_postgres.go # The statements that differ per backend: jsonb operators, FOR UPDATE CTEs, xmax
 │   │       ├── queries_sqlite.go   # Their SQLite forms: json_* functions, IMMEDIATE transactions
+│   │       ├── reported_cost.go    # Rounds a reported cost to the eight decimal places both databases return
 │   │       ├── two_sources.go      # Codex and Gemini CLI sessions: late calls by date, the context merged key by key
 │   │       ├── db.go           # Database URL: Postgres lock timeout under the processing deadline
 │   │       ├── uuid.go         # Canonical lower-case ids on both backends
@@ -5798,7 +5799,7 @@ feeds is described under Cost estimation.
 | `provider_metadata.platform` | `events.platform` (and `payload`) | The endpoint that served the call |
 | `tokens_reasoning` | `events.tokens_reasoning` | Reasoning or thinking tokens, a subset of `tokens_output` |
 | `tokens_cache_creation_1h` | `payload` | One-hour cache writes, a subset of `tokens_cache_creation` |
-| `cost_reported` | `events.cost_reported` | USD cost the gateway or client reported for this call |
+| `cost_reported` | `events.cost_reported` | USD cost the gateway or client reported for this call, up to 999,999.99999999; kept to eight decimal places, a half rounded away from zero |
 | `cost_source` | `events.cost_source` | `provider` (returned by the API or gateway) or `agent` (computed by the client); set exactly when `cost_reported` is |
 | `service_tier` | `payload` | The tier that served the call as the response reports it (`standard`, `batch`, `flex`, `priority`, ...) |
 | `speed` | `payload` | Anthropic's inference speed (`standard`, `fast`) |
@@ -5871,6 +5872,7 @@ The ingestion handler rejects events with 400 when:
 - `billing_mode` is outside `{metered, subscription, local}`, `provider`
   is outside `{anthropic, openai, google, xai, mistral, meta, deepseek,
   other}`, or `cost_source` is outside `{provider, agent}`.
+- `cost_reported` is above 999,999.99999999, the most its column holds.
 - `cost_reported` and `cost_source` are not both set or both absent.
 - `tokens_reasoning` exceeds `tokens_output`, or
   `tokens_cache_creation_1h` exceeds `tokens_cache_creation`, when both
@@ -8003,6 +8005,12 @@ writer stores is canonical lower-case UUID text (upper-case ids are
 lowered, an unhyphenated 32-digit id hyphenated), and an event without
 a client-minted id gets one from the writer rather than the database,
 so both backends store the one shape the SQLite schema's CHECK accepts.
+The event insert rounds `cost_reported` to the eight decimal places the
+Postgres column keeps, on the number's shortest decimal form and with a
+half away from zero, as Postgres does, so an event has one reported cost
+on both. A cost the column cannot hold (one million dollars or more,
+which ingestion refuses) is dropped with its `cost_source` and a warning,
+and the event is stored without it.
 A content row the database refuses (invalid data, a broken constraint,
 a size limit; `storage.IsDataError`) is dropped and the event stored
 without it; any other failure is retried. The two backends are held to
@@ -8347,7 +8355,9 @@ by the next connection without a restart.
   them; stores compare JSON by extracted keys, never as text.
 - **Booleans** are `BOOLEAN` columns holding 0 / 1; `integer`, `bigint`
   and `smallint` are `INTEGER`; `numeric` is `NUMERIC`; `bytea` is
-  `BLOB`; `date` is `DATE`.
+  `BLOB`; `date` is `DATE`. SQLite has no scale: where Postgres rounds a
+  value to its `numeric(p, s)` column, SQLite stores it whole, so a
+  store that needs one value on both rounds it before the write.
 - **No stored procedures.** The Postgres trigger that announces a
   deleted access token on `flightdeck_access_token_revoked` has no
   SQLite counterpart; on SQLite the store that deletes the row publishes
@@ -8740,7 +8750,7 @@ CREATE TABLE events (
     provider              TEXT,                        -- model vendor; NULL until the worker or the backfill fills it
     billing_mode          TEXT,                        -- metered / subscription / local; NULL until filled, as provider
     platform              TEXT,                        -- endpoint that served the call (provider_metadata.platform)
-    cost_reported         NUMERIC(14, 8),              -- USD reported by a gateway or client
+    cost_reported         NUMERIC(14, 8),              -- USD reported by a gateway or client, rounded by the worker
     cost_source           TEXT,                        -- provider / agent; set exactly when cost_reported is
     model_requested       TEXT,                        -- verbatim request model id
     model_served          TEXT,                        -- verbatim response model id
@@ -9963,7 +9973,11 @@ reasoning tokens are priced apart from output), a context tier
 (`tier_threshold_tokens` with the five rates that apply above it),
 `priority_multiplier` (the ratio of the catalogue's priority-tier rate
 to the standard rate) and `fast_multiplier` (Anthropic's fast-mode price
-for the model). A
+for the model). Postgres keeps the rates to six decimal places and the
+two multipliers to four, and SQLite keeps them whole. The API returns
+none of them, but an estimate can differ between the two databases in
+its last digits: by up to 0.003% for a priority-tier call whose catalogue
+ratio does not end within four places (`gpt-4o-mini`, 5/3). A
 call on a platform with no row of its own is priced from the `direct`
 row. Platform labels map to a family: `bedrock` and `bedrock-mantle` to
 `bedrock`, `vertex` to `vertex`, `foundry` to `foundry`, `azure` to

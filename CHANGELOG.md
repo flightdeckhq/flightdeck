@@ -405,6 +405,11 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A reported cost is the same on both databases.** The API returned
+  `cost_reported` rounded to eight decimal places on Postgres and with
+  every decimal the client sent on SQLite. Flightdeck now rounds it to
+  eight places before it stores it, on both. Events already in a SQLite
+  database keep the value they have.
 - **A Claude Agent SDK run's tokens and cost are complete.** The SDK's
   messages state a call's output only as a placeholder, a handful of
   tokens, and leave some calls out (a sub-agent's final report, a

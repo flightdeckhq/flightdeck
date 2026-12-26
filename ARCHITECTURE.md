@@ -4887,9 +4887,10 @@ own before the first one), and that prompt has no `pre_call`. The end carries
 as `outgoing_message` the texts of the last answer, which is what OpenCode
 gives the parent. A run woken by a result has no `incoming_message`; one that
 failed, was interrupted or ended without a text has no `outgoing_message`. A
-prompt given while the sub-agent works is a `pre_call`. OpenCode 2.0.32 keeps
-the parent waiting in the tool call that started the sub-agent; 2.6.7 lets it
-go on and tells it the result as a new message. The events are the same.
+prompt given while the sub-agent works is a `pre_call`; one that is taken back
+before the sub-agent got it is in no event. OpenCode 2.0.32 keeps the parent
+waiting in the tool call that started the sub-agent; 2.6.7 lets it go on and
+tells it the result as a new message. The events are the same.
 
 **Turn.** Every event that may carry one has as `turn_id` the id of the
 message that started the run: a prompt, or a request to compact. A
@@ -5021,10 +5022,17 @@ off, as `name`, `transport` and `server_url`: a URL without its user name,
 password, query and fragment, or the command and its arguments. OpenCode has
 filled in the variables by then (`{env:NAME}`), so the plugin takes them out
 again: a value of a variable in OpenCode's environment that stands in a
-command or in a URL's path is written as `${NAME}`. Left alone are values of
-fewer than 8 characters, file paths, and the names of the user and the
-machine. A value OpenCode read from a file (`{file:...}`) cannot be told from
-one that was typed in, and is shown like any other argument.
+command or in a URL's path is written as `${NAME}`. A URL's host is shown as
+it is, also when it came from a variable. Left alone are values of fewer than
+8 characters, values that begin like a file path, and the names of the user
+and the machine, which the event carries anyway. The first two do not hold
+for a variable whose name says that it is a secret, because `KEY`, `TOKEN`,
+`SECRET`, `PASS`, `_PWD`, `AUTH` or `CREDENTIAL` stands in it: a base64 key can
+begin with `/`, and a password can be short. Of these only values of fewer
+than 4 characters are left alone. A secret that begins with `/` in a variable
+of any other name is taken for a path and shown. A value OpenCode read from a
+file (`{file:...}`) cannot be told from one that was typed in, and is shown
+like any other argument.
 
 **Calls inside Code Mode.** OpenCode can let the model write code that calls
 tools, in the one tool `execute`. Its events name the `execute` alone; only
@@ -5042,7 +5050,7 @@ failed then, with `interrupted` true when OpenCode says that it was cut.
 A permission question about a call inside names the `execute`, and the call's
 tool as its action. The signal and the waiting time go to the call. The hook
 that ends a call can come before the event with the answer, and the call is
-reported with the answer then.
+reported with the answer then, or when its `execute` ends without one.
 
 ---
 

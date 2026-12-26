@@ -153,20 +153,26 @@ describe("the turn of an event", () => {
   });
 
   describe("a tool event whose POST failed", () => {
-    /** One the first prompt's hook could not send, sent by the second's; ``between`` runs between the two. */
-    async function sentAgain({ promptId = FIRST, between = () => {} } = {}) {
+    /**
+     * One the first prompt's hook could not send, sent by the second's;
+     * ``between`` runs between the two. In the transcript the call that asked
+     * for the tool answers ``promptId``, and the tool's result names
+     * ``resultPromptId``.
+     */
+    async function sentAgain({ tool = "Bash", promptId = FIRST, resultPromptId = promptId, between = () => {} } = {}) {
       const s = await session();
       const id = toolUseId();
+      const type = tool.startsWith("mcp__") ? "mcp_tool_call" : "tool_call";
       s.add([
         user(promptId),
-        assistant(msgId(), [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }]),
-        user(promptId, [{ type: "tool_result", tool_use_id: id, content: "a" }]),
+        assistant(msgId(), [{ type: "tool_use", id, name: tool, input: {} }]),
+        user(resultPromptId, [{ type: "tool_result", tool_use_id: id, content: "a" }]),
       ]);
-      s.answer((b) => b.event_type === "tool_call");
-      await s.hook("PostToolUse", FIRST, { tool_name: "Bash", tool_use_id: id, tool_input: { command: "ls" }, tool_response: "a" });
+      s.answer((b) => b.event_type === type);
+      await s.hook("PostToolUse", FIRST, { tool_name: tool, tool_use_id: id, tool_input: {}, tool_response: "a" });
       between(s);
       await s.hook("Stop", SECOND);
-      const [failed, again, ...more] = s.tried("tool_call");
+      const [failed, again, ...more] = s.tried(type);
       assert.deepEqual(more, []);
       assert.equal(again.id, failed.id);
       assert.equal(failed.turn_id, FIRST);
@@ -184,16 +190,22 @@ describe("the turn of an event", () => {
       writeFileSync(file, JSON.stringify(owed));
     }
 
-    it("is sent again with the turn of the first attempt", async () => {
-      assert.equal((await sentAgain()).turn_id, FIRST);
+    // The rebuild makes the two types of tool event each in its own way.
+    for (const tool of ["Bash", "mcp__fs__read_file"]) {
+      it(`is sent again with the turn of the first attempt (${tool})`, async () => {
+        assert.equal((await sentAgain({ tool })).turn_id, FIRST);
+      });
+    }
+
+    // Claude Code 2.1.358 wrote a hand-back's result under the prompt after
+    // the one whose call asked for it.
+    it("has the turn of the call that asked for it when its record holds none, whichever prompt its result names", async () => {
+      assert.equal((await sentAgain({ resultPromptId: SECOND, between: forgetTurn })).turn_id, FIRST);
     });
 
-    it("has the prompt of its result in the transcript when its record holds no turn", async () => {
-      assert.equal((await sentAgain({ between: forgetTurn })).turn_id, FIRST);
-    });
-
-    it("has none when the transcript names none either", async () => {
-      assert.equal("turn_id" in (await sentAgain({ promptId: null, between: forgetTurn })), false);
+    it("has none when that call has none either", async () => {
+      const again = await sentAgain({ promptId: null, resultPromptId: SECOND, between: forgetTurn });
+      assert.equal("turn_id" in again, false);
     });
   });
 
@@ -230,18 +242,22 @@ describe("the turn of an event", () => {
     });
   }
 
-  for (const first of ["SubagentStart", "PostToolUse"]) {
-    it(`a child's session_start ${first} could not send keeps its turn when a later prompt's hook sends it`, async () => {
+  for (const [first, later] of [
+    ["SubagentStart", "PostToolUse"],
+    ["PostToolUse", "PostToolUse"],
+    ["PostToolUse", "SubagentStart"],
+  ]) {
+    it(`a child's session_start ${first} could not send keeps its turn when a later prompt's ${later} sends it`, async () => {
       const s = await session();
       const tool = { ...subagent, tool_name: "Bash", tool_input: {}, tool_response: "" };
       s.answer((b) => b.event_type === "session_start" && b.parent_session_id);
       await s.hook(first, FIRST, { ...tool, tool_use_id: toolUseId() });
-      await s.hook("PostToolUse", SECOND, { ...tool, tool_use_id: toolUseId() });
+      await s.hook(later, SECOND, { ...tool, tool_use_id: toolUseId() });
       const starts = () => s.tried("session_start").filter((b) => b.parent_session_id);
       const [failed, again, ...more] = starts();
       assert.deepEqual(more, []);
       assert.deepEqual([again.id, again.timestamp, again.turn_id], [failed.id, failed.timestamp, FIRST]);
-      assert.equal(s.tried("tool_call").at(-1).turn_id, SECOND);
+      if (later === "PostToolUse") assert.equal(s.tried("tool_call").at(-1).turn_id, SECOND);
 
       // Run again for another prompt, it starts in that one's turn.
       await s.hook("SubagentStop", SECOND, subagent);

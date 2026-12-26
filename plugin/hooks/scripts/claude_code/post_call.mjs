@@ -252,6 +252,11 @@ export function postCallEventId(messageId) {
   return uuid5(NAMESPACE_FLIGHTDECK, `flightdeck://claude-code/post_call/${messageId}`);
 }
 
+/** The turn of ``turns`` (readTurns) whose call asked for the tool use ``toolUseId``. */
+export function callOfToolUse(turns, toolUseId) {
+  return turns.find((turn) => turn.contentBlocks.some((block) => block?.type === "tool_use" && block.id === toolUseId));
+}
+
 // A hook starts no new transcript-turn POST after this long and leaves
 // the rest to a later hook, which reads the same transcript. Claude Code
 // does not enforce a timeout on an async hook, so this is what bounds a

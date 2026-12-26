@@ -661,9 +661,9 @@ describe("a real SessionStart hook", () => {
     posts.length = 0;
     assert.equal(await runHook({ hook_event_name: "SessionEnd", session_id: native, reason: "other", cwd: root }, env), 0);
     // The detached worker posts session_end when it is done.
-    const start = Date.now();
+    const start = performance.now();
     while (!posts.some((p) => p.event_type === "session_end")) {
-      if (Date.now() - start > 10000) throw new Error("session_end never arrived");
+      if (performance.now() - start > 10000) throw new Error("session_end never arrived");
       await new Promise((r) => setTimeout(r, 20));
     }
     assert.equal(existsSync(gitFile), false, "cleared at SessionEnd and not recreated");

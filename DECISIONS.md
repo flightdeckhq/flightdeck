@@ -1569,9 +1569,9 @@ stored calls unpriced (the refresh of 2026-12-25 would have dropped 30), and
 dropping a multiplier halves stored fast-mode calls (claude-opus-4-8). The
 priority rate is not carried: one that vanished was an upstream error.
 **Rejected alternative:** adding each dropped model to `pricing.yaml` by
-hand, as D210 did for six. The file is not in the release archives and an
-operator's own file replaces it, so most installs would lose the prices, and
-every refresh would need the step remembered.
+hand, as D210 did for six. An operator's own file replaces it, so an install
+with one would lose the prices, and every refresh would need the step
+remembered.
 
 ## D-M18a -- An operator can turn OTLP content off for the whole server; an exporter's declaration can only ask
 
@@ -1698,6 +1698,54 @@ wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
 
+## D-V2 -- An element of `context.mcp_servers` may be the server's name alone
+
+**Date:** 2026-12-25
+**Decision:** a string in `context.mcp_servers` counts as that server's
+name wherever an object with a `name` does. Any other JSON there is
+accepted, stored as sent and names no server. The API's and the worker's
+SQL looks at an element's type before it reads a key of it.
+**Why:** the released Claude Agent SDK interceptor sends names. On SQLite
+one such session made `GET /v1/sessions` answer 500 for every session; on
+Postgres its servers were missing.
+**Rejected alternative:** refusing the shape at ingestion (a 400 loses the
+`session_start` of every installed sensor that sends it); rewriting names
+into objects in the worker (rows stored before it would still fail the
+list, and the stored context would no longer be what the client sent);
+fixing the sensor only (installed sensors keep sending names).
+
+## D-V1 -- Ingestion refuses an event the worker cannot decode, by running the worker's decode
+
+**Date:** 2026-12-25
+**Decision:** ingestion declares the event with the worker's Go types and
+decodes every event and heartbeat body into it. A value that does not
+decode is a 400 naming the field, on every event type.
+**Why:** a wrong JSON type in most optional fields was answered 200, and the
+worker then dropped the whole event. Go's decoder has rules a hand-written
+type table misses: `5.0` is no integer, a number can overflow, a repeated
+or case-folded key is decoded too.
+**Rejected alternative:** a check per field (each new field starts
+unchecked); converting the value, `5.0` to `5` (a client's defect would
+stay hidden, and `POST /v1/events` publishes what was sent); a worker that
+skips the bad field (the event is stored with a hole and its sender is never
+told); one struct in a module both services import (the worker's struct
+would leave its package for the sake of one check; a test that reads its
+source pins the copy).
+## D-M32.3 -- An OpenCode session is one Flightdeck session for its whole life
+
+**Date:** 2026-12-25
+**Decision:** the session id is derived from OpenCode's. The session ends
+when it is archived or deleted and whenever OpenCode closes the plugin, for
+whatever reason, and the next activity sends a `session_start` that re-opens
+it.
+**Why:** OpenCode keeps conversations for days on a background server, so
+there is no invocation to key on, and tokens sent to a closed session do not
+count.
+**Rejected alternative:** a new Flightdeck session per run (one conversation
+becomes dozens of rows); never sending an end (every session, `opencode run`
+included, stays lost until the reaper closes it); working out why the plugin
+is closed, to keep sessions open over a reload (OpenCode's shutdown event
+reaches the wrong instance or comes too late).
 ## D-M13a -- A tool's outcome in an Agent SDK run comes from the stream, its time and that it ran from hook callbacks
 
 **Date:** 2026-12-25
@@ -2007,6 +2055,23 @@ that lists the JSON fields (each new field needs a migration, and rows of
 runs with capture off never leave the index); a few minutes of notice
 after each start (nobody reads a service's log).
 
+## D-M15b -- The default price overrides are in the binary, and an operator's file replaces them whole
+
+**Date:** 2026-12-25
+**Decision:** supersedes D210's fallback to the catalogue alone and D102's
+place for the file. The default `pricing.yaml` is embedded beside the
+litellm catalogue (`api/internal/store/pricing.yaml`). An operator's file,
+found where it always was, replaces it as a whole. One that cannot be used
+is ignored, and the default file applies as if there were none.
+**Why:** only the Docker image packed the file, so every other install left
+six retired Claude models unpriced, and each new way of installing could
+forget it again. Whole replacement is what a file at
+`/etc/flightdeck/pricing.yaml` in the image already meant.
+**Rejected alternative:** packing the file into the archives, the formula
+and the wheels (four places to keep right, and `go build` has none); laying
+the operator's file over the default one (an entry could then not be removed,
+and an alias could clash with an entry the operator never wrote); a copy at
+the repository root (two files that must agree).
 ## D-T6 -- A reported cost is rounded to eight decimal places by the worker, on both databases
 
 **Date:** 2026-12-25
@@ -2024,6 +2089,21 @@ rounded); rounding when the API reads (every query that sums costs would
 have to do the same); `math.Round(v * 1e8) / 1e8` (inexact: some halves
 go the other way than in Postgres); refusing the event (Postgres did, and
 the call was lost after its redeliveries).
+## D-M30.11 -- A stop is acknowledged at once, and the session's end follows its last call
+
+**Date:** 2026-12-25
+**Decision:** for the coding agents other than Claude Code,
+`directive_result` goes out when the stop is learned. `session_end` waits
+for the last call that can still be reported, except where the agent's
+calls are counted by date (D-M30.10). After the end nothing is sent until
+the agent's own start, or until stops are turned off in an agent whose
+conversations have no end.
+**Why:** the worker leaves out a call published after the end, and those
+calls are paid for. A refused prompt or tool causes one more event, which
+must not reopen the run.
+**Rejected alternative:** ending at once, as the Claude Code plugin does
+(its hooks can end the turn); counting calls after the end (every late
+duplicate would count).
 ## D-T7 -- An interrupted sub-agent's end is owed first and marked second, and a sub-agent's end has an id of its own
 
 **Date:** 2026-12-26

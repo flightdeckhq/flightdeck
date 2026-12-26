@@ -62,6 +62,16 @@ func (r *Run) pending() []string {
 	return slices.DeleteFunc(r.owedNames(), func(name string) bool { return r.passed[name] })
 }
 
+// endKept reports whether the end of an earlier run of the session with that
+// key is still kept.
+func (r *Run) endKept(key string) bool {
+	return slices.ContainsFunc(r.pending(), func(name string) bool {
+		var o owed
+		found, _ := r.state.read(filepath.Join(owedDir, name), &o)
+		return found && o.Type == sessionEnd && o.Session == key
+	})
+}
+
 // keptAt is when the event in a file of that name was kept, 1970 for a name
 // that does not say.
 func keptAt(name string) time.Time {
@@ -148,7 +158,7 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 		if !r.maySend(ctx) {
 			return false
 		}
-		switch r.send(ctx, eventsPath, o.Event) {
+		switch r.send(ctx, o.Session, eventsPath, o.Event) {
 		case failed:
 			return false
 		case accepted:

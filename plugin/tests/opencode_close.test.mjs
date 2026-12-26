@@ -11,12 +11,13 @@ import { pathToFileURL } from "node:url";
 
 import { setLog } from "../hooks/scripts/core/log.mjs";
 import plugin from "../opencode/index.mjs";
-import { CLOSE_LIMIT_MS, fileLog, guarded, installedFiles, MAX_LOG_BYTES, openInstance } from "../opencode/instance.mjs";
+import { CLOSE_LIMIT_MS, fileLog, guarded, installedFiles, LEFT_BEHIND_LIMIT_MS, MAX_LOG_BYTES, openInstance } from "../opencode/instance.mjs";
 import { startFaultyServer } from "./contract_harness.mjs";
 import { eventOf, opencodeHome, until } from "./opencode_home.mjs";
 import { load, recordings, Replay } from "./opencode_replay.mjs";
 
 const LEFT_BEHIND = Symbol.for("flightdeck.opencode");
+const SHARED = Symbol.for("flightdeck.opencode.shared");
 const FOLDER = "/home/ana/project";
 
 let capture;
@@ -36,6 +37,9 @@ async function instanceWith(t, ids, { saved = {}, running = () => null, box = op
   const instance = await openInstance(FOLDER, { files: box.files, env: {} });
   for (const id of Object.keys(ids)) instance.push({ event: eventOf(id, "session_start") });
   instance.reportWith({
+    stop: async () => {},
+    settled: async () => {},
+    forget: () => {},
     sessions: () => Object.entries(ids).map(([id, parent]) => ({ id, parent, end: eventOf(id, "session_end") })),
     running,
   });
@@ -147,6 +151,42 @@ describe("closing", () => {
     assert.equal(capture.accepted().at(-1).session_id, "folder-b");
   });
 
+  it("neither waits for nor drops what waits of a session another folder takes meanwhile", async (t) => {
+    const { box, instance } = await instanceWith(t, {});
+    const other = await openInstance("/home/ana/other", { files: box.files, env: {} });
+    capture.hold((b) => b.session_id === "moving");
+    instance.push({ event: eventOf("moving", "session_start") });
+    instance.push({ event: eventOf("moving", "post_call") });
+    await until(() => capture.heldCount() === 1, "the start on its way");
+    // Only the other folder's taking it can end this: no timer runs out.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const flush = t.mock.method(instance.queue, "flush");
+    let closed = false;
+    void instance.close().then(() => (closed = true));
+    await until(() => flush.mock.callCount() === 1, "the flush");
+    await other.takeOver("moving");
+    await until(() => closed, "the end of the closing");
+    // Taken in before, mapped only now.
+    instance.push({ event: eventOf("moving", "tool_call") });
+    instance.push({ event: eventOf("left", "tool_call") });
+    assert.equal(other.queue.size, 3);
+    capture.release();
+    await other.close();
+    const got = capture.accepted().filter((b) => b.session_id === "moving").map((b) => b.event_type);
+    assert.deepEqual(got, ["session_start", "post_call", "tool_call"]);
+    assert.equal(box.log(), "");
+  });
+
+  it("has let go of its sessions, also when the settings are gone", async (t) => {
+    for (const gone of [false, true]) {
+      const { box, instance } = await instanceWith(t, { mine: null });
+      assert.equal(instance.queue.ownerOf("mine"), instance);
+      if (gone) box.forget();
+      await instance.close();
+      assert.equal(instance.queue.ownerOf("mine"), undefined);
+    }
+  });
+
   it("sends nothing once the settings are gone", async (t) => {
     const ids = { removed: null };
     const { box, instance } = await instanceWith(t, ids, { running: () => ({ step: 1 }) });
@@ -187,11 +227,55 @@ describe("what a closing instance leaves the next one", () => {
     assert.equal((await open(FOLDER)).inherited, null);
   });
 
+  it("is deleted after a minute when none came", async (t) => {
+    const { instance } = await instanceWith(t, {}, { running: () => ({ step: "msg_1" }) });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    await instance.close();
+    t.mock.timers.tick(LEFT_BEHIND_LIMIT_MS - 1);
+    assert.ok(globalThis[LEFT_BEHIND][FOLDER]);
+    t.mock.timers.tick(1);
+    assert.equal(FOLDER in globalThis[LEFT_BEHIND], false);
+  });
+
   it("is passed over when other code wrote it in another shape", async (t) => {
     globalThis[LEFT_BEHIND] = { [FOLDER]: { version: 99, data: { step: "msg_1" } } };
     const { instance } = await instanceWith(t, {});
     assert.equal(instance.inherited, null);
     assert.equal(FOLDER in globalThis[LEFT_BEHIND], false);
+  });
+});
+
+describe("what the instances of a process share", () => {
+  /** What the plugin's modules, evaluated once more, open for `folder`. */
+  async function openedBy(box, hash, folder) {
+    await box.load(hash);
+    const url = pathToFileURL(join(box.agent, "code", hash, "opencode", "instance.mjs")).href;
+    return (await import(url)).openInstance(folder, { env: {} });
+  }
+
+  it("is one queue, one look at the settings and one list of sessions, however often the modules are loaded", async (t) => {
+    const box = opencodeHome(t);
+    box.save({ server: server() });
+    const [one, two] = [await openedBy(box, "a", FOLDER), await openedBy(box, "b", "/home/ana/other")];
+    assert.notEqual(one.constructor, two.constructor, "two copies");
+    for (const part of ["queue", "settings", "sessions"]) assert.equal(one[part], two[part], part);
+  });
+
+  it("is kept apart from what another version of the code shares, and that is left alone", async (t) => {
+    const box = opencodeHome(t);
+    box.save({ server: server() });
+    const before = globalThis[SHARED];
+    t.after(() => {
+      globalThis[SHARED] = before;
+    });
+    const theirs = { queue: "in another shape" };
+    globalThis[SHARED] = new Map([[99, new Map([[box.files.settings, theirs]])]]);
+    const instance = await openedBy(box, "a", FOLDER);
+    instance.push({ event: eventOf("own-set", "session_start") });
+    await instance.close();
+    assert.equal(capture.accepted().filter((b) => b.session_id === "own-set").length, 1);
+    assert.equal(globalThis[SHARED].get(99).get(box.files.settings), theirs);
+    assert.deepEqual(theirs, { queue: "in another shape" });
   });
 });
 
@@ -276,14 +360,14 @@ describe("what OpenCode loads", () => {
     assert.deepEqual(lines, ["a hook failed (EIO); OpenCode goes on without it"]);
   });
 
-  it("starts and closes with every recorded OpenCode, and reports nothing yet", async (t) => {
+  it("starts and closes with every recorded OpenCode 1, and reports nothing of it", async (t) => {
     const box = opencodeHome(t);
     box.save({ server: server() });
     const installed = await box.load();
     const sent = capture.attempts().length;
-    for (const name of recordings()) {
-      const replay = await new Replay(load(name), installed).run();
-      assert.deepEqual(replay.hooks.filter(({ error }) => error), [], name);
+    for (const recording of recordings().map((name) => load(name)).filter(({ major }) => major === 1)) {
+      const replay = await new Replay(recording, installed).run();
+      assert.deepEqual(replay.hooks.filter(({ error }) => error), [], recording.name);
     }
     assert.equal(capture.attempts().length, sent);
     assert.equal(box.log(), "");

@@ -230,7 +230,6 @@ flightdeck/
 │                               # service (`flightdeck service`: the per-user systemd unit or launchd agent),
 │                               # backup (`flightdeck backup` / `restore`, the copy before a migration)
 ├── webui/                      # go:embed of the dashboard bundle; dist/ is filled by `make build-webui` (gitignored)
-├── pricing.yaml                # Price overrides, model-id aliases and cost multipliers layered over the vendored catalogue
 ├── .claude-plugin/marketplace.json  # Claude Code plugin marketplace manifest (points at plugin/ by release tag)
 ├── assets/readme/              # The README's images: the fleet view and three tiles, light and dark, and one GIF; invented agents only
 ├── VERSION                     # The release version; scripts/version.py writes it into every file that carries it
@@ -395,6 +394,7 @@ flightdeck/
 │   │   ├── handlers/
 │   │   │   ├── events.go       # POST /v1/events: validate, publish NATS, return directive
 │   │   │   ├── event_fields.go # Exact-case field-name check on every event key (the worker's decoder ignores case)
+│   │   │   ├── event_types.go  # The event with the worker's Go types; a body that does not decode into it is a 400
 │   │   │   ├── streaming_fields.go # Streaming and llm_error sub-object validation; out-of-vocabulary diagnostic values kept as a catch-all
 │   │   │   ├── token_cost.go   # Validation of the token, model and cost fields
 │   │   │   ├── heartbeat.go    # POST /v1/heartbeat
@@ -511,7 +511,8 @@ flightdeck/
 │   │   │   ├── agents_reconcile.go # Recompute agents.total_sessions / total_tokens rollups
 │   │   │   ├── analytics.go        # GROUP BY queries across all dimensions
 │   │   │   ├── pricing.go          # Cost SQL: joins events to model_pricing, applies the billing-mode rules and multipliers
-│   │   │   ├── pricing_loader.go   # Merges the catalogue with pricing.yaml (FLIGHTDECK_PRICING_PATH → /etc/flightdeck → ./) and rebuilds model_pricing at startup
+│   │   │   ├── pricing_loader.go   # Merges the catalogue with the operator's pricing.yaml (FLIGHTDECK_PRICING_PATH → /etc/flightdeck → ./) or, without one, the default overrides, and rebuilds model_pricing at startup
+│   │   │   ├── pricing.yaml        # The default price overrides, model-id aliases and cost multipliers, embedded in the binary
 │   │   │   ├── pricing_catalogue.json  # Vendored, pruned litellm price list, embedded in the binary
 │   │   │   ├── pricing_catalogue.go    # Maps the catalogue onto model_pricing rows (canonical id × platform family)
 │   │   │   ├── mcp_policy_store.go # MCP Protection Policy SQL (transactional entries replace + audit row)
@@ -594,6 +595,8 @@ flightdeck/
 │   │       │   ├── poster.mjs            # Event POST with timeout + one-line failure logging
 │   │       │   ├── directives.mjs        # The events a directive owes and the sentence a stop refuses with
 │   │       │   ├── tool_content.mjs      # Tool-input sanitiser, tool-output bound, tool error block
+│   │       │   ├── signal_data.mjs       # The values of a session_signal's signal_data, a tool's input among them
+│   │       │   ├── subagent_message.mjs  # A sub-agent's prompt or answer on its session_start or session_end, by size
 │   │       │   ├── cut.mjs               # Cut marks and the pointers that name a cut value
 │   │       │   ├── state.mjs             # The state directory: every on-disk marker and cache, pruning
 │   │       │   └── events.mjs            # Hook-name -> event_type alias table a binding supplies
@@ -625,6 +628,10 @@ flightdeck/
 │   ├── opencode/               # The plugin that runs inside OpenCode
 │   │   ├── index.mjs           # What OpenCode loads: setup() for OpenCode 2, server() for OpenCode 1
 │   │   ├── instance.mjs        # One instance per folder: its files, its log, what its sessions share, closing
+│   │   ├── v2.mjs              # OpenCode 2: its events and hooks in the order they came, which session they belong to
+│   │   ├── runs.mjs            # What is known of a session: its open steps and tools, its turn, the tokens reported
+│   │   ├── mcp.mjs             # The configured MCP servers, and which one a tool belongs to
+│   │   ├── payloads.mjs        # From that to Flightdeck events: identity, ids, tokens, errors, content
 │   │   ├── settings.mjs        # The saved settings, read again when the file changes
 │   │   └── queue.mjs           # Ordered delivery with retries, bounds and the last flush
 │   ├── skills/flightdeck/SKILL.md  # /flightdeck skill
@@ -636,9 +643,11 @@ flightdeck/
 │       │                       # mcp_identity, mcp_policy, remembered_decisions, opencode_* (the OpenCode plugin)
 │       ├── opencode_home.mjs   # installs the OpenCode plugin in a throwaway data dir for a test
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
+│       ├── opencode_report.mjs # the same to the installed plugin, and what it sent
 │       ├── fixtures/           # hook payloads recorded from Claude Code 2.1.306, 2.1.316 and 2.1.358, the last two
 │       │                       # with their transcripts, reduced to structure and usage (Recorded payloads, below);
-│       │                       # 2.1.358 also times the transcript around two hooks
+│       │                       # 2.1.358 also times the transcript around two hooks.
+│       │                       # opencode/expected: what the OpenCode plugin sends for each recorded run
 │       └── tools/              # claude-sandbox.sh (runs a command with a copied Claude Code, a throwaway home and
 │                               # never the Flightdeck on port 4000), hook-types (compares the hook types of two
 │                               # versions), hook-recorder (records the fixtures), claude-stream.mjs (drives a run),
@@ -2409,6 +2418,7 @@ sub-agent execution. Each child session carries
 | Mechanism | parent_session_id source | agent_role source | Interceptor |
 |---|---|---|---|
 | Claude Code Task subagent | the outer Flightdeck session id, which the hook payload's `session_id` resolves to (see Plugin, Session identity) | hook payload `agent_type` (e.g. `"Explore"`) | `plugin/hooks/scripts/claude_code/subagent.mjs` (`SubagentStart` / `SubagentStop`) |
+| OpenCode sub-agent | the session of OpenCode's `parentID` | its agent (`general`, `explore`) | `plugin/opencode/v2.mjs` (OpenCode 2; see Plugin (OpenCode) > Sessions) |
 | CrewAI agent execution | parent crew's session | `Agent.role` attribute | `sensor/.../interceptor/crewai.py` (context manager around `Agent.execute`) |
 | LangGraph node execution | the sensor's session; for a node that runs inside another child's work (a node of a graph run started inside another), that child | node name | `sensor/.../interceptor/langgraph.py` (`StateGraph.add_node`: every node of a graph built by hand, a function or a Runnable, unless `init(langgraph_agent_node_pattern=...)` narrows it to matching node names; the nodes `create_agent` and `create_react_agent` register, generator nodes and compiled-graph nodes open no child sessions of their own; see LangGraph graphs) |
 | LangGraph graph run inside another (a compiled graph used as a node, a graph or an agent invoked from a node or a tool, each Deep Agents `task` sub-agent) | the child it runs in, else the sensor's session | the run's name: `run_name`, else the graph's name (`create_agent(name=...)`, the Deep Agents sub-agent's name), else the node it runs in, else `subgraph` | `sensor/.../interceptor/langgraph.py` (`Pregel.stream` / `astream`, which `invoke` and `ainvoke` call; a top-level run opens none; see LangGraph graphs) |
@@ -3931,13 +3941,19 @@ else differs between agents is passed in:
   from the agent's words: its name, the name of its integration, what a
   stop does to the session, what a budget warning told the user, and what
   became of a `degrade`. `contracts/directive_events.json` holds words, a
-  directive and the exact events for each case, for this builder and any
-  other implementation of it to assert. The sentence a stop refuses with
-  opens with `Flightdeck: `; Claude Code's opens with `Stopped by
-  Flightdeck: ` (see Enforcement).
+  directive and the exact events for each case, for this builder and the
+  hook runner's (`internal/agenthook/directive.go`) to assert. The sentence
+  a stop refuses with opens with `Flightdeck: `; Claude Code's opens with
+  `Stopped by Flightdeck: ` (see Enforcement).
 - **Tool content.** `core/tool_content.mjs` holds the input whitelist, the
   output bound and the error block, with their limits (see Tool input
   sanitisation, Tool output, Tool calls and failures).
+- **Signals.** `core/signal_data.mjs` holds the bounds of a
+  `session_signal`'s `signal_data` and puts a tool's sanitised input into
+  it (see `session_signal`).
+- **Sub-agent messages.** `core/subagent_message.mjs` puts a sub-agent's
+  prompt or answer inline or into the event's content, by size (see Sub-agent
+  framework coverage).
 - **Approvals.** `remembered_decisions.mjs` takes the folder its file is
   in, Claude Code's by default, so a server approved in one agent is not
   approved in another (see MCP Protection Policy, Plugin remembered
@@ -4893,9 +4909,11 @@ reaper path like any other whose end never arrived.
 ## Plugin (OpenCode)
 
 `plugin/opencode/` is a plugin that runs inside OpenCode's own process,
-for OpenCode 1 and OpenCode 2. It loads, reads its settings, delivers
-events to the server and closes. It maps nothing of what OpenCode does to
-events, so it reports no session.
+for OpenCode 1 and OpenCode 2. In both it loads, reads its settings,
+delivers events and closes. In OpenCode 2 it also reports the sessions,
+their model calls, tools, MCP calls, sub-agents and errors, from the events
+and hooks OpenCode gives a plugin (`v2.mjs`). In OpenCode 1 it reports no
+session.
 
 ### Loading
 
@@ -4920,16 +4938,33 @@ A copy anywhere else, such as a checkout, has no settings and stays quiet.
 OpenCode shows nobody what a plugin writes to stderr, so every message
 goes to that log: a line when the server stops answering, refuses the
 token or answers again, when events are dropped, when the settings cannot
-be read, and the first time a part of the plugin fails. No line holds
+be read, and the first time a part of the plugin fails in a folder. No line holds
 content, the token or an error's own text, which can quote content.
 
-OpenCode 2 runs one process for all folders with an instance for each. The
-settings and the queue are the process's, shared by its instances; a
-session belongs to one instance.
+OpenCode 2 runs one process for all folders with an instance for each, and
+evaluates the plugin's files again for each: a variable of a module is one
+folder's. The settings, the queue and what is known of each session are the
+process's: one set per settings file, in
+`globalThis[Symbol.for("flightdeck.opencode.shared")]`, used by the
+instances of all folders. A session belongs to one instance at a time, and
+with it everything of the session that waits in the queue (see Sessions).
+
+The set outlives the instances, so a session keeps its capture posture over
+a reload. It is stored under a version number, which changes whenever code
+of one version could not use a set made by the other. A reload can bring
+newer code while OpenCode runs. With the same number it uses the set that is
+there, whose queue and settings then run the code they were made with until
+OpenCode restarts. With another number it makes a set of its own and leaves
+the old one to the instances that still use it. The new set begins like a
+restarted OpenCode's: it knows no session and no posture. While instances of
+both are open, the two do not know of each other's sessions.
 
 No failure of the plugin reaches OpenCode: every function OpenCode calls
-is wrapped (`guarded`). The plugin starts no process and waits for the
-network nowhere but in the last flush.
+is wrapped (`guarded`). A hook only notes what it was given and returns;
+the work is done afterwards, events and hooks in the one order they arrived
+in, so OpenCode never waits for the network or a file but when it closes the
+plugin. The only processes the plugin starts are three `git` commands per
+session, side by side and stopped after 500 ms.
 
 ### Settings
 
@@ -4951,11 +4986,11 @@ asks for the current settings:
 
 | Change | Effect in a running OpenCode |
 |---|---|
-| capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again |
-| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, also when it has ended and is started again, as the server keeps a session's first posture |
+| capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again. What the plugin holds of open sessions, and what a closed instance left for the next one (see Closing), loses its content in the same look at the file |
+| capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture: also when it has ended and is started again, or when the token changed or the file was gone in between. Another server, a restarted OpenCode, or plugin code that shares nothing with the code before it (see Loading) knows no posture yet |
 | another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
 | enforcement turned on or off | the next decision follows it; waiting events are sent |
-| the file is gone | the plugin is quiet: waiting events are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
+| the file is gone | the plugin is quiet: waiting events and all content it holds are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
 | the file has a newer `version` | quiet in the same way |
 | the file cannot be read, or names no server, user or host | the last good settings stay, with one line in the log |
 
@@ -4973,8 +5008,8 @@ the session's later events wait behind it. An event the server refuses for
 good is dropped. The queue holds at most 2,000 events and 16 MiB. Over
 that it drops content first, the oldest first, then the oldest events, and
 never a `session_start`; the log says how many when the server answers
-again, or nothing when the settings name another by then. No timer runs
-while the queue is empty.
+again, or nothing when the server or the token changed or the settings
+file was gone meanwhile. No timer runs while the queue is empty.
 
 ### Closing
 
@@ -4985,13 +5020,250 @@ folder or reloads the plugin:
    the queue, children before their parents.
 2. What is known of the sessions with a model call still running goes into
    `globalThis[Symbol.for("flightdeck.opencode")]`, under the folder, as
-   plain data with a version number. A reload keeps `globalThis`, and the
+   plain data with a version number of its own. A reload keeps `globalThis`, and the
    next instance of the folder takes the data out, so a call cut by the
-   reload keeps its tokens. The data never leaves the process, and holds
-   content only while capture is on.
-3. The instance's queue is flushed, for at most two seconds, because
-   OpenCode waits for it; not at all while the last request failed. What
-   is left is dropped.
+   reload keeps its tokens and its content. An instance that opens after a
+   reload does so within milliseconds; what nobody took after a minute is
+   deleted. The data never leaves the process. It holds content only while
+   capture is on: the instance that finds capture turned off removes it,
+   whichever folder it is in, and with no instance left to look, the minute
+   does. A session that another folder has taken over meanwhile stays there.
+3. What waits of the instance's sessions is sent, not at all while the last
+   request failed. What is left is dropped. Events of a session that has
+   moved on to another folder are that folder's, and stay.
+
+OpenCode waits for all of it, so it takes two seconds at most, of which at
+most half a second goes to events that arrived and are not mapped yet.
+
+### Sessions
+
+One OpenCode session is one Flightdeck session, however long people come
+back to it. Its id is derived from OpenCode's (see Identity model),
+`context.opencode_session_id` holds OpenCode's own. The user and the host
+come from the settings, `agent_name` is `{user}@{hostname}`, `flavor` and
+`framework` are `opencode`. A sub-agent is an OpenCode session with a
+parent: it carries `parent_session_id`, its agent (`general`, `explore`) as
+`agent_role`, and `/{agent_role}` at the end of `agent_name`.
+
+**Which instance reports a session.** Every instance is given every
+folder's events, but a session's hooks reach only the instance of its
+folder. So a session belongs to the instance whose hook last fired for it,
+and the others pass its events over. A session that is moved to another
+folder changes hands with its first hook there: what is known of it, what
+waits of it in the queue, and what the old instance had taken in but not
+queued yet, which the new one lets go first. The old folder can then close
+without ending the session or losing anything of it. When it closes before
+that first hook, it ends the session, which starts again in the new folder.
+An event of a session no hook has fired for is passed over.
+
+OpenCode delivers its events a little later than it runs the hooks, up to a
+tenth of a second as recorded. When the old instance has not been given the
+last events of the session (its last call, the move) at the moment the first
+hook fires in the new folder, both pass them over: the call's tokens are
+still counted, as a difference in OpenCode's total (see Events), but its
+content and times and the `cwd_changed` signal are lost.
+
+**Start.** The first thing an instance sees of a session sends its
+`session_start`, and so does the next thing after its `session_end`, after
+a change of server, and after 30 minutes in which the plugin sent nothing of
+it, whatever comes first then: the server may have closed it by now. A
+`session_start` re-opens a closed session; without one, the tokens of later
+calls would not count. Its `context` has `telemetry=plugin`,
+`opencode_version`, the same version in `frameworks` (`opencode/2.6.7`),
+`entrypoint` (OpenCode's name for the program: `cli`), the folder as
+`working_dir`, its Git commit, branch and repository, and the folder's
+`mcp_servers` (see MCP servers). After a move these are the new folder's. It
+says nothing of `supports_directives`, so the default of the client type,
+`false`, holds. A session whose run began while there were no settings is
+seen again with its next hook, and what it used until then is not reported.
+
+**End.** `session_end` has `close_reason=normal_exit` and an `end_reason`:
+`deleted` or `archived` when OpenCode says so, `unloaded` when OpenCode
+closes the instance (it shuts down, the folder was idle for 60 minutes, or
+the plugin was reloaded or removed). Why the instance closes is not known
+and not guessed: a session that goes on starts again. An idle session in a
+window that stays open therefore turns stale after 2 minutes and lost after
+30, and closes when OpenCode closes the folder. A sub-agent's ends are
+below.
+
+**Sub-agents.** A sub-agent's session is open only while the sub-agent
+works: each run of it starts the session and ends it, with `end_reason`
+`subagent_finished`, or `interrupted` when it was stopped. It runs again
+when its parent calls it once more, when a sub-agent of its own has finished
+and that result wakes it, or when somebody writes in its session. What it
+uses between two runs (a summary made ahead of time) opens it for that one
+event.
+
+With prompts captured, the start carries the prompt that caused it as
+`incoming_message`, as the sub-agent received it (OpenCode puts a line of its
+own before the first one), and that prompt has no `pre_call`. The end carries
+as `outgoing_message` the texts of the last answer, which is what OpenCode
+gives the parent. A run woken by a result has no `incoming_message`; one that
+failed, was interrupted or ended without a text has no `outgoing_message`. A
+prompt given while the sub-agent works is a `pre_call`; one that is taken back
+before the sub-agent got it is in no event. OpenCode 2.0.32 keeps the parent
+waiting in the tool call that started the sub-agent; 2.6.7 lets it go on and
+tells it the result as a new message. The events are the same.
+
+**Turn.** Every event that may carry one has as `turn_id` the id of the
+message that started the run: a prompt, or a request to compact. A
+sub-agent's events carry the turn its parent was in when the sub-agent's run
+began, which is the turn of the outermost session. The queue takes the field
+off the three types that never carry it (see Turn and call links).
+
+### Events
+
+| OpenCode 2 | Flightdeck event |
+|---|---|
+| `session.inbox.delivered` of a user's prompt | `pre_call` |
+| `session.step.ended` | `post_call` |
+| `session.step.failed`, error `aborted` | `post_call`, `streaming.final_outcome` `aborted`; `completed` when the answer was complete (`rawFinish` is there) and only its tools were cut short. An answer cut in the middle has no tokens: OpenCode reports none |
+| `session.step.failed`, any other error | `llm_error`, `terminal` true, with the tokens OpenCode gives, as `partial_tokens_*` |
+| `session.retry.scheduled` | `llm_error`, `terminal` false, with `retry_attempt` |
+| `session.execution.failed`, when no failed step of the run was reported | `llm_error`, `terminal` true: a model that does not exist ends a run before its first step |
+| `session.compaction.ended`, `.failed` with tokens | `post_call`, `query_source` `compaction`, no content; nothing for tokens that are reported already (below) |
+| `session.usage.updated`, the part nothing above explains | `post_call` (below) |
+| `session.compaction.started`, `.ended` | `session_signal` `context_compaction_started`, `context_compacted`, with `trigger` (`manual`, `auto`); the second has the summary as its content. A compaction that failed has no second one |
+| `session.tool.success`, `.failed` | `tool_call`, with `is_subagent_call` for the tool `subagent`; `mcp_tool_call` for a tool of an MCP server (see MCP servers) |
+| hooks `tool.execute.before` and `.after` of a call made by the code of `execute` | the same two (see Calls inside Code Mode) |
+| `permission.asked`, and `permission.replied` when the answer is `reject` | `session_signal` `permission_requested`, `permission_denied` |
+| `session.model.selected`, `session.moved` | `session_signal` `model_switched`, `cwd_changed` |
+
+**Tokens.** OpenCode counts cached tokens beside `input` and reasoning
+beside `output`. `tokens_input` is `input + cache.read + cache.write`,
+`tokens_output` is `output + reasoning`. `cost_reported` is OpenCode's own
+figure with `cost_source=agent`, and is left out at 0, which means a plan or
+an unknown price.
+
+**Calls OpenCode does not announce.** The call that names a session has no
+event of its own, but its tokens are in the session's running total, which
+every `session.usage.updated` carries. The plugin keeps the total of what it
+has reported, from the session's own total when it first sees the session,
+and reports a difference as a `post_call` without content or times. Its
+model and `query_source` (`title`, `compaction`, or `generate` for a
+plugin's own call) are those of the last hook for such a call, for at most
+ten minutes: OpenCode does not say when such a call failed. With no such
+hook, the difference is what the plugin missed while it was reloaded, and is
+counted under the session's model. A total that went down is taken as the new base.
+While a compaction runs, the difference waits for its end, because the total
+moves first. So the tokens reported equal OpenCode's own total. An event of
+a step the plugin did not see begin is passed over and counted this way.
+
+**Compactions made in the background.** By default OpenCode writes the
+summary ahead of time, when the context is nearly full, and compacts with it
+later. Its total moves when the summary is written, and
+`session.compaction.ended` names the same tokens again. The plugin reports
+the call when the total moves, as a difference with `query_source`
+`compaction`, and of a compaction that ends only what the total has moved
+beyond what is reported. A summary OpenCode never uses is counted too. When
+the total moves for a title while OpenCode applies such a summary, the
+title's tokens are reported once, but as the compaction's: OpenCode gives
+one total and does not say whose tokens they are.
+
+**A call's other fields.** `latency_ms` runs from the request to the end of
+the stream, `streaming.ttft_ms` to its first token (OpenCode 2.0 reports
+none, and a completed call then has no `streaming`). `effort` is the
+model's variant unless it is `default`. `provider` is OpenCode's provider id
+where it names a vendor, else left to the server's rule for model ids; `platform` is
+the provider id, with `amazon-bedrock` as `bedrock`, `google-vertex` as
+`vertex` and `google` as `gemini-api`. `billing_mode` is the saved one, else
+`subscription` for GitHub Copilot, the Claude Agent provider, and an OAuth
+login at `openai`, `anthropic`, `google` or `xai`; `local` for `ollama`,
+`lmstudio` and `vllm`; else `metered`. A tool's `duration_ms` runs from the
+call to its end, without the time a permission question waited for its
+answer.
+
+**Errors.** OpenCode's error type is mapped to the `llm_error` taxonomy and
+kept as `provider_error_code`. `error_message` is `OpenCode API error`,
+followed by the message only while prompts are captured. The response's body
+is never sent.
+
+**Ids.** An event's id is made from the id of the OpenCode event it comes
+from and its own type, so a copy is stored once.
+
+**Content.** `content.provider` is `opencode`, and the words are OpenCode's
+own. With prompts captured a `post_call` holds:
+
+- `system`: the list of texts the `session.context` hook showed for that
+  step, without OpenCode's metadata. A step takes the last one before it
+  began, not the last one before it ended: the next step's hook can run
+  before the event that ends this one;
+- `messages`: only what is new in the step, the prompt or a background
+  sub-agent's result. A file is named by its name and type;
+- `tools`: the calls the model asked for, their `input` only while tool
+  inputs are captured;
+- `response`: `reasoning` and `text` blocks.
+
+A provider's own blobs (`native`) are never copied, and a session's title,
+which a model writes from the prompt, is never sent. A `tool_call` holds the
+input that passes the whitelist (see Content Capture; OpenCode's `path` and
+`filePath` count as `file_path`, the `code` of `execute` as `command`) and
+the tool's output within its bound; its error text is sent while both kinds
+of content are captured. The signal of a question about a built-in tool holds
+the same input in its `signal_data`. An `mcp_tool_call` holds the whole
+arguments, while tool inputs are captured, and the result
+(`tool_output.content`, OpenCode's list of parts).
+
+### MCP servers
+
+OpenCode tells the plugin the servers its settings hold (`ctx.mcp.transform`),
+and again whenever they change (`mcp.mjs`). Of each the plugin keeps the
+name, the kind and the address, in memory; its headers and environment are
+never read.
+
+**Which server a tool belongs to.** OpenCode names a tool of a server
+`<server>_<tool>`, where every character of the server's name outside
+`A-Za-z0-9_-` is a `_`: `demo.srv` and `demo_srv` are one name to it. From
+2.4.0 the hook of a call also gives that changed name of the server
+(`info.options.namespace`) and the tool's own name. A tool belongs to the
+server whose changed name is that namespace or, before 2.4.0, begins the
+tool's name. Of several such servers the event names one that is not turned
+off, then the one with the longest name, then the one OpenCode lists first:
+nothing says which of two servers with one changed name ran. `server_name` is
+the name in the settings, `transport` is `stdio` or `http`, `tool_name` the
+tool's own name.
+
+A server that is in no settings, because another plugin added it, is found
+by its name in the list OpenCode keeps of the running ones
+(`ctx.mcp.list()`). Its calls have no `transport`, and the first in a session
+comes with a `session_signal` `mcp_server_unresolved`: its address is not
+known. A tool of neither is OpenCode's own (`opencode`, `machine`) or another
+plugin's, and is a `tool_call`.
+
+**`context.mcp_servers`** holds the servers of the folder that are not turned
+off, as `name`, `transport` and `server_url`: a URL without its user name,
+password, query and fragment, or the command and its arguments. OpenCode has
+filled in the variables by then (`{env:NAME}`), so the plugin takes them out
+again: a value of a variable in OpenCode's environment that stands in a
+command or in a URL's path is written as `${NAME}`. A URL's host is shown as
+it is, also when it came from a variable. Left alone are values of fewer than
+8 characters, values that begin like a file path, and the names of the user
+and the machine, which the event carries anyway. The first two do not hold
+for a variable whose name says that it is a secret, because `KEY`, `TOKEN`,
+`SECRET`, `PASS`, `_PWD`, `AUTH` or `CREDENTIAL` stands in it: a base64 key can
+begin with `/`, and a password can be short. Of these only values of fewer
+than 4 characters are left alone. A secret that begins with `/` in a variable
+of any other name is taken for a path and shown. A value OpenCode read from a
+file (`{file:...}`) cannot be told from one that was typed in, and is shown
+like any other argument.
+
+**Calls inside Code Mode.** OpenCode can let the model write code that calls
+tools, in the one tool `execute`. Its events name the `execute` alone; only
+the tool hooks see the calls inside. Each is an event of its own beside the
+`tool_call` of the `execute`, dated and timed by the hooks. From 2.4.0 the
+hook says that a call is inside (`codemode`). Before, one is when an
+`execute` of the same message is running and no event gave the call's id to
+another tool. Up to 2.3.0 every call inside one `execute` has the id of the
+`execute`, so an event's id is made from the message, the call id and how many
+calls began with it before, and the end of a call belongs to the oldest open
+one with the same tool and input. A call that is still open when its `execute`
+ends (it was refused, or cut short because the script failed or was stopped)
+failed then, with `interrupted` true when OpenCode says that it was cut.
+
+A permission question about a call inside names the `execute`, and the call's
+tool as its action. The signal and the waiting time go to the call. The hook
+that ends a call can come before the event with the answer, and the call is
+reported with the answer then, or when its `execute` ends without one.
 
 ---
 
@@ -5200,7 +5472,8 @@ out where the contract gives none (the `session_start` of a root session,
 the contract's form. It is also the one place that decides about content:
 a handler gives what a person, a model or a tool wrote apart from the
 event's other fields, and it is sent only while content is on. In an
-event's `error`, `message`, `error_message` and `data` count as such text.
+event's `error`, `message`, `error_message` and `data` count as such text;
+the `error` of a `directive_result` is the runner's own sentence.
 `tool_input`, `arguments` and the error text of a tool or MCP event, which
 can quote the input, also need tool inputs on. The runner does not look
 inside other fields: a handler that puts a tool's input into `content` or
@@ -5214,12 +5487,15 @@ them before its own event and has its whole time for it, less the quarter
 of a second above. A hook whose answer the agent waits for decides and
 sends its own event first, then spends at most 100 ms on kept ones in all
 and stops at the first that does not finish in that time; the rest stay
-for a later hook. A kept event that cannot be read holds up the ones after
-it for a minute, is then passed over, and is deleted after 47 hours. Past
-200 the oldest goes. Kept is what a later attempt can deliver: after no answer, a
-refused token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a
-400 with its error, a 413) is dropped, and so is one kept for another
-server than the saved one.
+for a later hook. Two of its events stay behind kept ones: a `session_end`
+behind any, because a call the server gets after the end is not counted,
+and a `session_start` behind the kept end of the same session's last run,
+which would close the new one. A kept event that cannot be read holds up
+the ones after it for a minute, is then passed over, and is deleted after
+47 hours. Past 200 the oldest goes. Kept is what a later attempt can
+deliver: after no answer, a refused token, a 404, a 429 or a 5xx. An event
+ingestion itself refuses (a 400 with its error, a 413) is dropped, and so
+is one kept for another server than the saved one.
 
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:
@@ -5227,9 +5503,10 @@ and 0600 for its files:
 | Path | Holds |
 |---|---|
 | `agent.json` | until when requests pause, when the server last refused the token, when the folder was last cleaned |
-| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, and what the agent's handler keeps |
+| `sessions/<SHA-256 of the agent's own session id>.json` | whether the server accepted the session's start, the last answer from the server for it, directives whose events were not sent or whose notice was not shown yet, and what the agent's handler keeps |
 | `owed/` | one file per event that could not be sent |
-| `stops/<the same SHA-256>` | the session was stopped; created once and never rewritten |
+| `stops/<the same SHA-256>` | the session was stopped: the directive's id, action and reason; created once and never rewritten |
+| `stops/<the same SHA-256>.ended` | the stopped session's end was sent |
 | `state.lock`, `owed.lock` | locks: a change to a JSON file is made under the first and by a rename, and one hook at a time sends the kept events |
 
 Files nobody touched for 30 days are deleted, at most once a day, and a
@@ -5244,6 +5521,60 @@ again.
 A hook costs the start of one process per event. The CI jobs that run on
 Windows and macOS print that time for each shell.
 
+### Stops
+
+Stops and token budgets are on for an agent once connect saved
+`enforcement` for it (`--enforce`). With them off, a directive in an
+answer is ignored and nothing is asked. For the agents that run a hook
+command, `internal/agenthook/directive.go` holds what is the same:
+
+1. **A stop is learned** from the answer to any event, or to a heartbeat
+   the gate sends when the server last answered for the session more than
+   5 seconds ago (never before it accepted the session's start). It is
+   stored first, in a file created exclusively, so of two hooks that learn
+   of a stop at once, or of two stops of one session, one is kept and
+   reported.
+2. **It is acknowledged at once:** `directive_result`, and `policy_block`
+   when a token budget caused it. A hook that is handed the stop of another
+   session, in the answer to a kept event, stores it, and that session's
+   next hook reports it.
+3. **The agent is held.** The gate refuses with one sentence, which opens
+   with `Flightdeck: ` and says who stopped the session and how to go on. A
+   sub-agent obeys the stop of every session above it that its handler
+   names. This needs no server: a stop already stored survives an outage.
+4. **The end follows the last call that can still be reported.** The
+   agent's handler says when: `session_end` with
+   `close_reason=directive_shutdown` goes out once, in place of any other
+   end of that session. When the stop comes with the answer to the
+   session's own end, that end stands and no second one is sent. The worker
+   leaves a call published after the end out of the totals, and those calls
+   are paid for.
+5. **After the end nothing more is sent** for the session, nor for its
+   sub-agents but their own ends, until the stop is lifted. A refused prompt
+   or tool causes one more event, which must not reopen the session.
+
+| Agent | How it is held | The end is sent | What lifts the stop |
+|---|---|---|---|
+| Codex CLI | every tool denied, the next prompt blocked | by its `Stop` hook; at once when no turn is open | starting the session again (`codex resume`) |
+| Gemini CLI | the run ends, sub-agents too | at once; calls dated before it still count (Session state machine) | `/clear`, or a new `gemini`, `--resume` included |
+| GitHub Copilot | every tool denied | when the turn or the session ends, after its log's last records | a new or resumed session |
+| Cursor | every tool denied, the next prompt refused | by the turn's `stop` hook, after its tokens | a new chat, or `--no-enforce` |
+| OpenCode | the run is interrupted; prompts, titles and compactions refused | after the interrupted run's last call | a new session, or `--no-enforce` |
+
+A stop holds for the run. Where starting again by hand is a new run, the
+agent's handler lifts it there; a Cursor chat and an OpenCode session have
+no end, so there it holds until stops are turned off. The session's next
+hook with stops off deletes the stored stop, so turning them on again does
+not bring it back. When a stop is lifted either way, a session whose end
+was sent counts as not started, and an acknowledgement that is still owed
+is dropped.
+
+A budget's `warn` and `degrade` send their events at once (`policy_warn`;
+`policy_degrade` with a `directive_result`); the notice for the user waits
+for the first hook that can show one. `custom` is answered with an error.
+The events are those of `core/directives.mjs`, built from the agent's own
+words; `contracts/directive_events.json` holds them for both languages.
+
 ---
 
 ## Identity model
@@ -5255,9 +5586,9 @@ sessions extend the derivation with a conditional 6th input,
 | Field | Vocabulary | Source |
 |---|---|---|
 | `agent_id` | UUID | Deterministically derived from the other identity fields via `core/agent_id.py` |
-| `agent_type` | `coding` \| `production` | Sensor `init` kwarg, else `FLIGHTDECK_AGENT_TYPE`, else `AGENT_TYPE` env. Plugin always emits `coding`; a plugin session's entrypoint / attended / CI / cloud signals are context fields, not identity |
-| `client_type` | one of the values in the client type registry below | Each client sends its own literal: the plugin `claude_code`, the sensor `flightdeck_sensor` and its Claude Agent SDK interceptor `claude_agent_sdk`; the OTLP receiver stamps `claude_code` on Claude Code's own telemetry (see Client type registry > OTLP sources) |
-| `agent_name` | string | Sensor `init` kwarg, else `FLIGHTDECK_AGENT_NAME`, else `AGENT_FLAVOR` env, default `{user}@{hostname}`. The plugin uses `FLIGHTDECK_AGENT_NAME`, else `{user}@{hostname}`; a sub-agent appends `/{role}`. The plugin's flavor is always `claude-code` |
+| `agent_type` | `coding` \| `production` | Sensor `init` kwarg, else `FLIGHTDECK_AGENT_TYPE`, else `AGENT_TYPE` env. Both plugins always emit `coding`; a plugin session's entrypoint / attended / CI / cloud signals are context fields, not identity |
+| `client_type` | one of the values in the client type registry below | Each client sends its own literal: the Claude Code plugin `claude_code`, the OpenCode plugin `opencode`, the sensor `flightdeck_sensor` and its Claude Agent SDK interceptor `claude_agent_sdk`; the OTLP receiver stamps `claude_code` on Claude Code's own telemetry (see Client type registry > OTLP sources) |
+| `agent_name` | string | Sensor `init` kwarg, else `FLIGHTDECK_AGENT_NAME`, else `AGENT_FLAVOR` env, default `{user}@{hostname}`. The plugin uses `FLIGHTDECK_AGENT_NAME`, else `{user}@{hostname}`; a sub-agent appends `/{role}`. The plugin's flavor is always `claude-code`. The OpenCode plugin takes user and host from its saved settings and reads no variable |
 | `user` | string | Resolved from `getpass.getuser` (sensor) or `process.env.USER` (plugin) |
 | `agent_role` (optional 6th) | string \| null | Framework-driven on sub-agent sessions. CrewAI: `Agent.role`. LangGraph: node name, or for a graph run inside another the run's name (Deep Agents: the sub-agent's name). Claude Code Task: hook payload `agent_type`. Null on root sessions and direct-SDK sessions |
 
@@ -5321,7 +5652,7 @@ registry: a closed list, so ingestion still rejects anything outside it,
 that holds every client Flightdeck integrates with, including those
 whose emitter is still planned, so adding an emitter never needs
 a schema change. The Claude Code plugin sends `claude_code`, the
-Python sensor sends `flightdeck_sensor` and its Claude Agent SDK
+OpenCode plugin `opencode`, the Python sensor sends `flightdeck_sensor` and its Claude Agent SDK
 interceptor `claude_agent_sdk`, and the OTLP receiver stamps
 `claude_code` on Claude Code's own telemetry and `otlp` on the GenAI
 frameworks' (OTLP sources, below); the
@@ -5499,9 +5830,9 @@ The Go package is the only Go implementation: it sits outside ingestion's
 derives its ids with the same code as the receiver. It also builds
 the names below (`SessionName`, `SubAgentName`, `EventName`).
 
-**Session and event ids of the other coding agents.** The five coding
-agents in the client type registry beside Claude Code have no emitter
-yet; the names their ids are made from are fixed here. An agent's hooks,
+**Session and event ids of the other coding agents.** Of the five coding
+agents in the client type registry beside Claude Code only OpenCode has an
+emitter yet; the names all their ids are made from are fixed here. An agent's hooks,
 its telemetry and a plugin inside it can each report the same session, so
 all of them derive its ids by one recipe. Each id is
 `uuid5(ee22ab58-26fc-54ef-91b4-b5c0a97f9b61, name)`:
@@ -5551,10 +5882,9 @@ connectors). The contract is pinned by
 
 ### Sub-agent sessions
 
-Sub-agent sessions (Claude Code Task subagents, CrewAI agent turns,
-LangGraph agent-bearing nodes and nested graph runs, the agents of a
-LlamaIndex agent workflow run) carry two paired columns on
-`sessions`:
+Sub-agent sessions (Claude Code Task subagents, OpenCode sub-agents, CrewAI
+agent turns, LangGraph agent-bearing nodes and nested graph runs, the agents
+of a LlamaIndex agent workflow run) carry two paired columns on `sessions`:
 
 - `parent_session_id uuid` — references `sessions(session_id)`, set to
   the outer session's id.
@@ -5747,6 +6077,7 @@ JSON type: a string (an Anthropic `system` given as text, an OpenAI
 Responses `instructions`), a list (an Anthropic `system` given as
 content blocks, an OpenTelemetry GenAI framework's system instructions,
 a list of parts), or null (no system prompt, and every non-LLM event).
+The OpenCode plugin sends OpenCode's list of texts.
 The Claude Code plugin always sends null: its transcript does not hold
 Claude Code's system prompt. A `system` of any other JSON type is no
 system prompt a provider takes: the worker stores the rest of the
@@ -5781,6 +6112,20 @@ CLI (`codex`) and Gemini CLI (`gemini_cli`): the worker merges the
 context of each of their events into the stored one key by key, and a
 later `session_start` from their hooks replaces the keys it carries (see
 Session state machine > A context from two sources).
+
+`context.mcp_servers` is an array with one element per MCP server of the
+run. An element is an object whose `name` is the server's name (the
+server fingerprint MCP event types describes, or fewer of its keys), or a
+string, which is the server's name alone: the Claude Agent SDK
+interceptor sends the names only. A `name` that is a number or a boolean
+counts as its text. Ingestion does not check the context's
+values, so a reader takes any JSON there. An element of another type, or
+an object without a `name`, names no server; a value that is not an array
+lists none. The stored document keeps what the client sent, except that a
+value that is not an array is replaced by one when the worker adds a
+server from an `mcp_server_attached` event. SQL that walks a
+client-supplied array, this one or `context.frameworks`, never fails on
+an element of an unexpected type.
 
 #### Token, model and cost fields
 
@@ -5833,8 +6178,8 @@ carries the turn it happened in, not the one it was sent in.
 
 The client keeps this table. Ingestion checks the form of the value alone,
 on every event type, and the form also keeps text out of the field. The
-sensor, the Claude Code plugin and the OTLP receiver do not send
-`turn_id`. An event sent without one is stored without the key, and no
+OpenCode plugin sends it; the sensor, the Claude Code plugin and the OTLP
+receiver do not. An event sent without one is stored without the key, and no
 migration fills it in on stored rows. There is no column or index for it:
 a run's events are read whole through `events_session_idx`.
 
@@ -5853,6 +6198,7 @@ may send it on:
 The ingestion handler rejects events with 400 when:
 
 - A key differs from a field name only in case (see below).
+- A field holds a JSON type the worker cannot decode into it (see below).
 - `agent_id` is missing or not a UUID.
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
@@ -5963,6 +6309,47 @@ in `streaming` and its `inter_chunk_ms`, and in an `llm_error`'s
 `error`. A key that folds to no field name is published as sent. Tests
 read the field names from the worker's event structure and from the
 sensor's stream and error builders.
+
+Every field has a JSON type, on every event type. The worker drops an
+event it cannot decode, for good, so a value of the wrong type is refused
+with a 400 that names the field and the type it takes
+(`originating_event_id must be a string`). Ingestion runs the worker's own
+decode: its handlers package declares the event with the Go types of the
+worker's `EventPayload` and `SubagentMessage`, and decodes each body into
+it. What that means for a client:
+
+- An integer field (`tokens_input`, `latency_ms`, `count`, ...) takes a
+  whole number written without a fraction or an exponent, that fits 64
+  bits: `5`, not `5.0`, `5e0` or `"5"`.
+- `server_tool_use`, `policy_actions_summary` and `output_dimensions` hold
+  integers, `interceptor_versions` strings, `item_names` a list of
+  strings, and `context`, `provider_metadata`, `policy_snapshot` and
+  `policy_entries_orphaned` are objects whose values are not checked, so
+  `context.mcp_servers` may hold objects, names or anything else.
+- In `incoming_message` and `outgoing_message`, `captured_at` is a string,
+  `has_content` a boolean and `content_bytes` an integer; `body` is any
+  JSON.
+- The fields the worker keeps as raw JSON (`content`, `error`, `result`,
+  `arguments`, `rendered`, `streaming`, `mcp_server`, `signal_data`,
+  `protocol_version`, `capabilities` and the `policy_decision` blocks)
+  take any type here; the other rules in this section narrow some of them.
+- Null is accepted in every field the event may leave out. In a field with
+  a type it counts as absent; a field kept as raw JSON may be stored as
+  null. Eight optional fields are exceptions and answer null with a 400 on
+  the event types that check them: `close_reason` on `session_end`;
+  `estimated_via` on `pre_call`, `post_call` and `embeddings`;
+  `policy_decision_pre` on `pre_call`; `policy_decision_post` and
+  `provider_metadata` on `post_call` and `embeddings`; `output_dimensions`
+  on `embeddings`; `retry_attempt` and `terminal` on `llm_error`.
+
+The same check runs on the events the OTLP receiver builds and on the body
+of `POST /v1/heartbeat`, which reaches the worker the same way. A
+heartbeat is checked as ingestion publishes it, with `event_type` set and
+the body encoded again, so a whole number written `5.0` or `5e0` passes
+there and is published as `5`. A test builds the worker's types from its
+source, sends every field values of every JSON type, and fails when
+ingestion accepts one the worker cannot decode, so a field added to the
+worker's structure is covered or the test fails.
 
 A `session_end` for a `session_id` Flightdeck has never seen (an orphan
 `session_end`) is **not** rejected at ingestion — the event is accepted and
@@ -6200,7 +6587,9 @@ the `session_id` it was addressed to. It takes no
 Claude Code plugin's enforcement gate and the sensor's Claude Agent SDK
 callbacks call it to fetch a stop for a quiet session. The rest of the
 sensor does not (its post_call events give the same signal at the
-cadence it produces them).
+cadence it produces them). The body needs a `session_id`; any event
+field beside it must have its JSON type (see Validation rules), or the
+answer is 400.
 
 An optional boolean, `include_sub_agents`, asks for the whole run:
 
@@ -8149,7 +8538,9 @@ the same result:
 | `JSONNumber(col, keys…)` | `CAST(col->>'k' AS NUMERIC)` | `CAST(json_extract(…) AS NUMERIC)` |
 | `JSONArray(col, keys…)` | the array at the path, `'[]'::jsonb` when absent or not an array | same with `json_type` / `json_extract` |
 | `JSONArrayElements(arr, alias)` | `jsonb_array_elements(arr) AS alias(value)` (a FROM item; may reference a preceding table) | `json_each(arr) AS alias` |
-| `JSONElementText(alias)` | `alias.value #>> '{}'` | `alias.value` |
+| `JSONElementText(alias)` (an element as text, whatever its type; NULL for a JSON null) | `alias.value #>> '{}'` | a `CASE` on `alias.type`: a boolean as `'true'` / `'false'`, else `CAST(alias.value AS TEXT)` |
+| `JSONElementType(alias)` | `jsonb_typeof(alias.value)` | `alias.type`, mapped onto Postgres' names |
+| `JSONElementField(alias, keys…)` (a key of an object element as text; NULL for an element of another type) | `alias.value->>'k'` | `JSONBoolText` of `alias.value` when `alias.type` is `'object'` |
 | `Least(a, b)` / `Greatest(a, b)` | `LEAST` / `GREATEST` | the scalar `MIN` / `MAX` |
 
 Case-insensitive matching uses `lower()` on both sides on both engines
@@ -8167,6 +8558,10 @@ and text of another shape is cut wrongly without an error. A bare
 placeholder has no type on Postgres either (`CAST($n AS TIMESTAMPTZ)`).
 `JSONText` is for string-valued keys: Postgres `->>` yields text for
 every scalar, SQLite `json_extract` yields the JSON value's own type.
+An array element is never read with it: `json_each` yields a string
+element as plain text, which `json_extract` refuses as malformed JSON and
+so fails the whole query. `JSONElementField` looks at the element's type
+first.
 
 **SQL functions the SQLite connections carry** so the common SQL can
 name them as Postgres does: `regexp_like(text, pattern)` and
@@ -9057,7 +9452,7 @@ CREATE TABLE model_pricing (
 ```
 
 The table is derived data: the API rebuilds it from the vendored
-catalogue and `pricing.yaml` at startup (see Cost estimation), and a
+catalogue and the price overrides at startup (see Cost estimation), and a
 companion one-row table `model_pricing_meta` records the content hash
 and load time. Nothing else writes to it. The workers apply the
 migrations when they start and the API does not wait for them, so on a
@@ -9292,6 +9687,10 @@ schema this history reaches at 000036.
 Each endpoint carries full swaggo annotations on the handler; the Swagger
 UI at `/api/docs/index.html` (and `/ingest/docs/index.html`) is the
 authoritative parameter-level reference.
+
+A query API request that fails on the server's side is answered 500 with
+a generic message, and the cause goes to the log first (`slog.Error`), so
+no 500 leaves the operator without a reason.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -9723,12 +10122,15 @@ contained no events.
 for up to 100 agents at once, as `{period, bucket, summaries[]}` in the
 order asked for, so a page of agents asks once and not once per row.
 `agent_id` is repeated or comma-separated and an id given twice counts
-once; `period` and `bucket` are as above. An agent with no activity has
-zero totals and an empty series; an id that names no agent is left out.
-A malformed id, none at all, more than 100, an unknown `period` or an
-unknown `bucket` is a 400. Both routes run the same statements, grouped
-by agent, one after another: the totals, the cost's coverage and the
-series. `models_unpriced` and its limit are each agent's own.
+once; `period` and `bucket` are as above. A summary's `agent_id` is
+spelled as the request spelled it (the first spelling, when one id came
+in two letter cases), so a caller matches answers to the ids it sent.
+An agent with no activity has zero totals and an empty series; an id
+that names no agent is left out. A malformed id, none at all, more than
+100, an unknown `period` or an unknown `bucket` is a 400. Both routes
+run the same statements, grouped by agent, one after another: the
+totals, the cost's coverage and the series. `models_unpriced` and its
+limit are each agent's own.
 
 ### Cost estimation
 
@@ -9974,20 +10376,32 @@ Prices come from two layers, merged at API startup into the
    listing one: the provider has withdrawn fast mode for the model, and
    the calls made while it was served were billed at the premium. Every
    other field of a listed model is litellm's current one.
-2. **Overrides**: `pricing.yaml` (located through
-   `FLIGHTDECK_PRICING_PATH`, then `/etc/flightdeck/`, then the working
-   directory). An entry there replaces the catalogue's entry for the
-   same model and platform field by field, so an operator with
-   negotiated prices states only the rates that differ, or adds a model
-   the catalogue does not list (the repository's own file adds six
-   Claude models litellm stopped listing before the catalogue existed,
-   with their `deprecated_on` retirement dates so a token policy cannot
-   degrade to them). An
+2. **Overrides**: one `pricing.yaml`. The default one is embedded in
+   the binary (`api/internal/store/pricing.yaml`), so every install has
+   it, however it was installed. An operator's own file replaces
+   the default one as a whole: the API takes the path
+   `FLIGHTDECK_PRICING_PATH` names, else `/etc/flightdeck/pricing.yaml`,
+   else `pricing.yaml` in the working directory of the process. A
+   service `flightdeck service install` or Homebrew set up starts with
+   none of the shell's variables and in no directory of the operator's
+   choosing, so there the file is `/etc/flightdeck/pricing.yaml`. An
+   operator who wants to keep the default overrides starts from a copy
+   of the default file.
+
+   An entry replaces the catalogue's entry for the same model and
+   platform field by field, so an operator with negotiated prices states
+   only the rates that differ, or adds a model the catalogue does not
+   list. The default file adds six Claude models litellm stopped listing
+   before the catalogue existed, with their `deprecated_on` retirement
+   dates so a token policy cannot degrade to them, and the fast-mode
+   price of Claude Opus 5.6, which litellm does not list. An
    override of a base rate drops the model's context tier, so calls
-   above the threshold are priced at the override's rates. It also
-   holds the `aliases` map and the multipliers below. A file with an
-   invalid entry is ignored as a whole, with a warning naming the entry,
-   and the catalogue alone prices calls.
+   above the threshold are priced at the override's rates. The file also
+   holds the `aliases` map and the multipliers below. An operator's file
+   that cannot be read, does not parse or has an invalid entry is ignored
+   as a whole, with a warning in the start's log that names the file, the
+   line and the entry, and the default overrides apply as if there were
+   no such file.
 
 The catalogue keeps chat, responses and embedding models of the
 providers above on their own APIs and on Bedrock, Vertex AI, Azure
@@ -10061,8 +10475,8 @@ cache or reasoning split leaves those terms at 0 and the formula
 collapses to `t_in * input + t_out * output`.
 
 The multipliers and server-tool fees live in `pricing.yaml`, so a
-provider's change is a data edit. A missing or unrecognised value
-multiplies by 1.
+provider's change is a data edit (a value the file leaves out keeps its
+built-in default). A missing or unrecognised value multiplies by 1.
 
 - `service_tier`: `batch` and `flex` 0.5; `priority` at the model's
   `priority_multiplier` (1 when the catalogue has no priority rate).
@@ -11496,15 +11910,15 @@ though the screen still shows the run active. The state badge carries
 `data-testid="session-drawer-state"` and the state in `data-state`.
 
 A closed run whose latest `session_end` has `end_reason=interrupted` (a
-Claude Code subagent someone cut off) reads `closed · interrupted` in the
-state badge, whose `data-state` stays `closed`, and in the Sub-agents
-tab: on the run's row under its parent, and on the parent's card when
-the parent is such a run. Its end row reads `run ended · interrupted`
-wherever an event's feed line shows, unless a `close_reason` other than
-`normal_exit` is there to show instead. No other `end_reason` changes
-these: they are ways a user leaves Claude Code, and any of them is listed
-as "End reason" in the end event's details. Only the latest end counts,
-since a subagent can be interrupted, resumed and then finish. The
+Claude Code subagent cut off by an interrupt or `TaskStop`) reads
+`closed · interrupted` in the state badge, whose `data-state` stays
+`closed`, and in the Sub-agents tab: on the run's row under its parent,
+and on the parent's card when the parent is such a run. Its end row reads
+`run ended · interrupted` wherever an event's feed line shows, unless a
+`close_reason` other than `normal_exit` is there to show instead. No other
+`end_reason` changes these: they are ways a user leaves Claude Code, and any
+of them is listed as "End reason" in the end event's details. Only the latest
+end counts, since a subagent can be interrupted, resumed and then finish. The
 sessions listing the tab reads does not carry the reason, so each closed
 Claude Code row asks `GET /v1/events` for its run's newest `session_end`;
 until the answer arrives, or when it fails, the row reads `closed`.
@@ -12727,7 +13141,10 @@ Operator-actionable enrichment:
 - `last_event_id` (worker-computed): the immediately-prior event's
   UUID for the dashboard's incident-triage time-skip affordance
   ("what fired right before close").
-- `end_reason` (string, Claude Code plugin only): Claude Code's own exit
+- `end_reason` (string, coding agents only): from the OpenCode plugin
+  `deleted`, `archived` or `unloaded`, and on a sub-agent's session
+  `subagent_finished` or `interrupted` (see Plugin (OpenCode) > Sessions);
+  from the Claude Code plugin Claude Code's own exit
   reason, passed through as sent and bounded to 64 characters (known
   values include `clear`, `resume`, `logout`, `prompt_input_exit` and
   `other`), carried next to `close_reason`, which stays `normal_exit`
@@ -12746,7 +13163,8 @@ helper's manager (Anthropic `messages.stream()`, whose request goes out
 on entry), so a manager never entered emits nothing and each entry that
 makes a request emits its own, naming the model the caller asked for, as
 a plain call's does; the Claude Code plugin emits one per
-`UserPromptSubmit` hook fire. Carries:
+`UserPromptSubmit` hook fire, the OpenCode plugin one per prompt the model
+is given, but for the one a sub-agent's `session_start` carries. Carries:
 
 - `model`, `tokens_input`: the model the caller asked for and the
   pre-call estimate.
@@ -12799,11 +13217,13 @@ Operator-actionable enrichment additionally carries:
   `query_source` is the Claude Code call site a call came from (for
   example `sdk` or `agent:builtin:general-purpose`), cut to 256 bytes at
   a UTF-8 boundary on calls reported over OTLP (see Ingestion API > OTLP
-  ingest), where a Claude Code `llm_error` carries it too. The plugin sets
-  it only on the call that compacted a conversation, to `compact` (see
-  Plugin > Per-turn flush), and the Claude Agent SDK interceptor only on
-  the calls the SDK's stream did not show, to `unlisted`: one event per
-  model for a turn, so it can stand for several calls.
+  ingest), where a Claude Code `llm_error` carries it too. The plugin
+  sets it only on the call that compacted a conversation, to `compact`
+  (see Plugin > Per-turn flush). The OpenCode plugin sets it on the calls
+  OpenCode makes for itself: `compaction`, `title`, `generate`. The Claude
+  Agent SDK interceptor sets it only on the calls the SDK's stream did not
+  show, to `unlisted`: one event per model for a turn, so it can stand for
+  several calls.
   `output_tokens_source` marks an Agent SDK call whose `tokens_output` is
   not Claude Code's own count: `estimated` from its text, or `split`, the
   rest of the turn's stated output after estimated calls (see Sensor >
@@ -13618,7 +14038,12 @@ turn, an MCP server's request for input. One event type carries
 all of them, named by `signal`, so a client that reports a new kind of
 change adds a signal name rather than an event type. The Claude Code
 plugin emits it from its hooks, and the Claude Agent SDK interceptor
-emits `permission_denied`, `context_compacted` and `turn_ended`.
+emits `permission_denied`, `context_compacted` and `turn_ended`. The
+OpenCode plugin emits, with the same meaning,
+`context_compaction_started`, `context_compacted`, `model_switched`
+(`from_model`, `to_model`), `permission_requested`, `permission_denied`
+(`tool_use_id` too, no `reason`: a person or `opencode run` refused) and
+`cwd_changed`, and `mcp_server_unresolved` (below).
 
 - `signal` (required): a lowercase identifier, `^[a-z][a-z0-9_]{0,63}$`.
   The vocabulary is open; ingestion checks the form only, and the
@@ -13685,6 +14110,13 @@ agent, from the sensor's OpenAI Agents SDK wrap through
 only and no content, whatever the capture setting. The dashboard's feed
 line reads `guardrail tripped · <guardrail> · <kind>`, with the kind's
 underscore as a space.
+
+`mcp_server_unresolved` comes from an integration that decides about MCP
+servers by their address: `signal_data` `server_name`, `tool_name` and
+`source` say that a tool of a server went ahead whose address the
+integration does not know, so that no policy entry for a URL could match it.
+`source` is `builtin` when the agent itself says that it supplies the server,
+else `unknown`. It is sent once per server and session, without content.
 
 The sanitised input fields are the whitelist `tool_call` events use
 (`file_path`, `command`, `query`, `pattern`, `prompt`; see Content
@@ -13771,7 +14203,9 @@ it adds two fields the sensor's MCP interceptor never sends: `tool_use_id`, and
 only when the hook carried it, stored in `payload.mcp_server`). The
 Claude Agent SDK interceptor reports a run's MCP calls the same way, with
 both fields: the server's process belongs to the CLI, so the
-`ClientSession` patch sees none of them.
+`ClientSession` patch sees none of them. The OpenCode plugin emits only
+`MCP_TOOL_CALL` too, with `tool_use_id` and without `mcp_server` (see
+Plugin (OpenCode) > MCP servers).
 
 **Lean payload**. Sensor MCP events drop the LLM-baseline fields
 (`tokens_input`, `tokens_output`, `tokens_total`, `tokens_cache_*`,
@@ -13789,8 +14223,8 @@ service does not read these for MCP rows:
 | `duration_ms` | ✓ | ✓ | ✓ | ✓ |
 | `count` | ✓ | — | — | — |
 | `tool_name` (top-level) | — | ✓ | — | — |
-| `tool_use_id` (plugin and Agent SDK runs) | — | ✓ | — | — |
-| `mcp_server` (plugin and Agent SDK runs) | — | ✓ | — | — |
+| `tool_use_id` (plugins and Agent SDK runs) | — | ✓ | — | — |
+| `mcp_server` (Claude Code plugin and Agent SDK runs) | — | ✓ | — | — |
 | `arguments` | — | gated | — | gated |
 | `result` | — | gated | — | — |
 | `resource_uri` | — | — | ✓ | — |
@@ -13912,7 +14346,8 @@ Claude Agent SDK interceptor emits `framework="claude_agent_sdk"` on its
 sessions' events, with `claude_agent_sdk/<version>` first in their
 `context.frameworks[]`. The Claude Code plugin emits `framework="claude-code"`, with
 `claude-code/<version>` in `context.frameworks[]`, or a bare
-`claude-code` when it cannot tell the version; the OTLP receiver
+`claude-code` when it cannot tell the version, and the OpenCode plugin
+`opencode` with `opencode/<version>` in the same way; the OTLP receiver
 sends `framework="claude-code"` for Claude Code's telemetry too, and
 `context.claude_code_version` in place of the versioned entry. Its GenAI dialect
 emits the framework label (`pydantic_ai`, `strands`, `openai_agents`,
@@ -14698,9 +15133,11 @@ entries.
   `protocol_version`, `version`, `capabilities`, `instructions`,
   `attached_at`. The worker projects it into
   `sessions.context.mcp_servers` via an idempotent UPSERT-with-dedup
-  on `(name, server_url)`; the dashboard's SessionDrawer re-fetches
-  the session detail when one arrives so the MCP SERVERS panel
-  populates live for in-flight sessions.
+  on `(name, server_url)`, compared with the object elements only: an
+  element that is a name alone does not keep the fingerprint out. The
+  dashboard's SessionDrawer re-fetches the session detail when one
+  arrives so the MCP SERVERS panel populates live for in-flight
+  sessions.
 - **`mcp_policy_user_remembered`** — emitted by the Claude Code
   plugin when it records a remembered approval (see Plugin
   remembered decisions). Payload: `fingerprint`,
@@ -16411,7 +16848,7 @@ runs the services that way; the split test stack and
 | `FLIGHTDECK_CORS_ORIGIN` | `Access-Control-Allow-Origin` (default `*`); lock to the dashboard origin in prod |
 | `FLIGHTDECK_JWT_SECRET` | Reserved for signing dashboard login tokens; the binary supplies the value it generated in `secrets.json` |
 | `FLIGHTDECK_ADMIN_EMAIL` / `FLIGHTDECK_ADMIN_PASSWORD` | Seed the initial dashboard login |
-| `FLIGHTDECK_PRICING_PATH` | Overrides the location of `pricing.yaml` (the price overrides layered over the built-in catalogue) |
+| `FLIGHTDECK_PRICING_PATH` | The operator's own `pricing.yaml`, which replaces the built-in price overrides (default: `/etc/flightdeck/pricing.yaml`, else `./pricing.yaml`, when either exists) |
 | `FLIGHTDECK_METRICS_PORT` | Port of the metrics listener that serves the request-latency histogram at `/metrics` (default 9104; `0` turns it off; the service refuses to start outside 0 to 65535) |
 | `SHUTDOWN_TIMEOUT_SECS` | Graceful shutdown deadline (default 30) |
 
@@ -17751,7 +18188,11 @@ OpenCode and writes one line per event, hook and answer it is given, with
 the number of the plugin instance; for some scenarios it also refuses a
 tool, stops a run or switches the model. Most scenarios run against the
 stub model below and need no key. A run of base64 in a record (a provider's
-encrypted reasoning) is replaced, because it can hold an account's id.
+encrypted reasoning) is replaced, because it can hold an account's id. Of a
+model call that is about to be made only the model, the options and the
+names of the tools are kept: OpenCode's system prompts, what it says of its
+tools and the history are marked as dropped. Recordings made before that rule
+hold them.
 `plugin/tests/opencode_replay.mjs` plays a recording to a plugin in place
 of OpenCode: in the recorded order, on the recorded instances, reloads
 included, with OpenCode's recorded answers to what the plugin asks. It can

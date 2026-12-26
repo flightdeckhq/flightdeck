@@ -29,6 +29,7 @@ const (
 	childAnswers = "answers"
 	childCounts  = "counts" // adds one to a session's count, countTimes times
 	childPosts   = "posts"
+	childGates   = "gates"
 )
 
 const countTimes = 40
@@ -58,11 +59,14 @@ func TestMain(m *testing.M) {
 			}
 		case childPosts:
 			_, _ = r.Post(ctx, Event{Type: "tool_call", Session: "s", Unique: fmt.Sprint(os.Getpid())})
+		case childGates:
+			return childGate(ctx, r)
 		}
 		log.Print("a library's log line")
 		return []byte(`{"decision":"none"}`)
 	}
-	if mode == childCounts {
+	agent.Words = childWords
+	if mode == childCounts || mode == childGates {
 		agent.Limit = func(string) time.Duration { return time.Minute }
 	}
 	Main(os.Args[1:], IO{Agents: []Agent{agent}, Getenv: os.Getenv, Stdin: os.Stdin, Stdout: os.Stdout, Exit: os.Exit})
@@ -409,7 +413,7 @@ func TestStateIsPrivate(t *testing.T) {
 		if _, err := r.Post(ctx, Event{Type: "tool_call", Session: "s", Unique: "1"}); err != nil {
 			t.Error(err)
 		}
-		if _, err := r.Stop("s"); err != nil {
+		if _, err := r.state.create(stopPath(sessionKey("s")), nil); err != nil {
 			t.Error(err)
 		}
 		return nil
@@ -435,26 +439,27 @@ func TestStateIsPrivate(t *testing.T) {
 	}
 }
 
-// A stop is reported once, stays until it is lifted, and Forget leaves it.
+// A stop is created once, stays until it is lifted, and Forget leaves it.
 func TestAStop(t *testing.T) {
 	h := newHookTest(t, "http://127.0.0.1:9")
+	stopped := func(id string) bool { return state{dir: h.place.State}.exists(stopPath(sessionKey(id))) }
 	h.hook(func(ctx context.Context, r *Run) []byte {
 		n := 1
 		if err := r.Update(ctx, "s", &n, func() {}); err != nil {
 			t.Error(err)
 		}
 		for i := range 2 {
-			if first, err := r.Stop("s"); err != nil || first != (i == 0) {
+			if first, err := r.state.create(stopPath(sessionKey("s")), nil); err != nil || first != (i == 0) {
 				t.Errorf("stop %d: first = %v, %v", i, first, err)
 			}
 		}
 		if err := errors.Join(r.Forget("s"), r.Forget("s")); err != nil {
 			t.Error(err)
 		}
-		if r.Load("s", &n) || !r.Stopped("s") || r.Stopped("other") {
+		if r.Load("s", &n) || !stopped("s") || stopped("other") {
 			t.Error("want the state gone and the stop kept")
 		}
-		if err := errors.Join(r.LiftStop("s"), r.LiftStop("s")); err != nil || r.Stopped("s") {
+		if err := errors.Join(r.LiftStop(ctx, "s"), r.LiftStop(ctx, "s")); err != nil || stopped("s") {
 			t.Errorf("the stop stayed: %v", err)
 		}
 		return nil

@@ -2007,6 +2007,21 @@ rounded); rounding when the API reads (every query that sums costs would
 have to do the same); `math.Round(v * 1e8) / 1e8` (inexact: some halves
 go the other way than in Postgres); refusing the event (Postgres did, and
 the call was lost after its redeliveries).
+## D-M30.11 -- A stop is acknowledged at once, and the session's end follows its last call
+
+**Date:** 2026-12-25
+**Decision:** for the coding agents other than Claude Code,
+`directive_result` goes out when the stop is learned. `session_end` waits
+for the last call that can still be reported, except where the agent's
+calls are counted by date (D-M30.10). After the end nothing is sent until
+the agent's own start, or until stops are turned off in an agent whose
+conversations have no end.
+**Why:** the worker leaves out a call published after the end, and those
+calls are paid for. A refused prompt or tool causes one more event, which
+must not reopen the run.
+**Rejected alternative:** ending at once, as the Claude Code plugin does
+(its hooks can end the turn); counting calls after the end (every late
+duplicate would count).
 ## D-T7 -- An interrupted sub-agent's end is owed first and marked second, and a sub-agent's end has an id of its own
 
 **Date:** 2026-12-26

@@ -4750,9 +4750,8 @@ No failure of the plugin reaches OpenCode: every function OpenCode calls
 is wrapped (`guarded`). A hook only notes what it was given and returns;
 the work is done afterwards, events and hooks in the one order they arrived
 in, so OpenCode never waits for the network or a file but when it closes the
-plugin. The only
-processes the plugin starts are three `git` commands per session, side by
-side and stopped after 500 ms.
+plugin. The only processes the plugin starts are three `git` commands per
+session, side by side and stopped after 500 ms.
 
 ### Settings
 
@@ -4856,15 +4855,14 @@ content and times and the `cwd_changed` signal are lost.
 a change of server, and after 30 minutes in which the plugin sent nothing of
 it, whatever comes first then: the server may have closed it by now. A
 `session_start` re-opens a closed session; without one, the tokens of later
-calls would not count. Its `context` has `telemetry=plugin`, `opencode_version`, the same version in
-`frameworks` (`opencode/2.6.7`), `entrypoint` (OpenCode's name for the
-program: `cli`), the folder as `working_dir`, its Git commit, branch and
-repository, and the folder's `mcp_servers` (see MCP servers). After a move
-these are the new folder's. It says nothing of
-`supports_directives`, so the default of the client type, `false`, holds. A
-session whose run began while there were no
-settings is seen again with its next hook, and what it used until then is
-not reported.
+calls would not count. Its `context` has `telemetry=plugin`,
+`opencode_version`, the same version in `frameworks` (`opencode/2.6.7`),
+`entrypoint` (OpenCode's name for the program: `cli`), the folder as
+`working_dir`, its Git commit, branch and repository, and the folder's
+`mcp_servers` (see MCP servers). After a move these are the new folder's. It
+says nothing of `supports_directives`, so the default of the client type,
+`false`, holds. A session whose run began while there were no settings is
+seen again with its next hook, and what it used until then is not reported.
 
 **End.** `session_end` has `close_reason=normal_exit` and an `end_reason`:
 `deleted` or `archived` when OpenCode says so, `unloaded` when OpenCode
@@ -4896,8 +4894,8 @@ go on and tells it the result as a new message. The events are the same.
 **Turn.** Every event that may carry one has as `turn_id` the id of the
 message that started the run: a prompt, or a request to compact. A
 sub-agent's events carry the turn its parent was in when the sub-agent's run
-began, which is the turn of the outermost session. The queue takes the field off the three types that never carry it
-(see Turn and call links).
+began, which is the turn of the outermost session. The queue takes the field
+off the three types that never carry it (see Turn and call links).
 
 ### Events
 
@@ -5595,10 +5593,9 @@ connectors). The contract is pinned by
 
 ### Sub-agent sessions
 
-Sub-agent sessions (Claude Code Task subagents, OpenCode sub-agents, CrewAI agent turns,
-LangGraph agent-bearing nodes and nested graph runs, the agents of a
-LlamaIndex agent workflow run) carry two paired columns on
-`sessions`:
+Sub-agent sessions (Claude Code Task subagents, OpenCode sub-agents, CrewAI
+agent turns, LangGraph agent-bearing nodes and nested graph runs, the agents
+of a LlamaIndex agent workflow run) carry two paired columns on `sessions`:
 
 - `parent_session_id uuid` — references `sessions(session_id)`, set to
   the outer session's id.

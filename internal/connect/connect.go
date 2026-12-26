@@ -251,6 +251,21 @@ func (p Plan) Apply(ctx context.Context, report func(string)) error {
 // not on this machine.
 var ErrNotFound = errors.New("agent not found on this machine")
 
+// elsewhereError is the ErrNotFound of an agent that is on this machine
+// only as another system's program. Its text is Detection.Elsewhere.
+type elsewhereError string
+
+func (e elsewhereError) Error() string { return string(e) }
+func (elsewhereError) Unwrap() error   { return ErrNotFound }
+
+// notFound is the error of a plan for an agent that was not found.
+func (d Detection) notFound() error {
+	if d.Elsewhere != "" {
+		return elsewhereError(d.Elsewhere)
+	}
+	return fmt.Errorf("%w: %s", ErrNotFound, d.Missing)
+}
+
 // ErrUsage marks a value the user gave that the command refuses: the
 // usage exit status, not a failure of the agent's CLI.
 var ErrUsage = errors.New("usage")
@@ -349,6 +364,24 @@ func ExecIn(env []string) RunFunc {
 func execIn(ctx context.Context, env []string, call Call, path string, args ...string) ([]byte, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, call.Timeout)
 	defer cancel()
+	cmd := command(ctx, env, call, path, args...)
+	var stdout, stderr limitedBuffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// No stdin at all unless the step carries values: a CLI that would
+	// ask a question reads end of file and fails, instead of waiting.
+	if call.Stdin != nil {
+		cmd.Stdin = bytes.NewReader(call.Stdin)
+	}
+	err := cmd.Run()
+	if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("%w: %s", ErrTimeout, call.Timeout)
+	}
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// command is an agent's CLI as every call starts it: with env and the
+// call's variables, and ended with its children when ctx ends.
+func command(ctx context.Context, env []string, call Call, path string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Env = env
 	if len(call.Vars) > 0 {
@@ -357,23 +390,12 @@ func execIn(ctx context.Context, env []string, call Call, path string, args ...s
 		}
 		cmd.Env = append(slices.Clone(env), call.Vars...)
 	}
-	var stdout, stderr limitedBuffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	// No stdin at all unless the step carries values: a CLI that would
-	// ask a question reads end of file and fails, instead of waiting.
-	if call.Stdin != nil {
-		cmd.Stdin = bytes.NewReader(call.Stdin)
-	}
 	cmd.WaitDelay = processWaitDelay
 	// The CLI runs in a process group of its own, and the timeout ends
 	// the whole group (on Windows the process tree), so a child it
 	// started (a git clone) does not outlive the step.
 	killTreeOnCancel(cmd)
-	err := cmd.Run()
-	if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return stdout.Bytes(), stderr.Bytes(), fmt.Errorf("%w: %s", ErrTimeout, call.Timeout)
-	}
-	return stdout.Bytes(), stderr.Bytes(), err
+	return cmd
 }
 
 // limitedBuffer keeps the first maxOutputBytes written to it and drops

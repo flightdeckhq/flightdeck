@@ -58,8 +58,7 @@ from pathlib import Path
 import record_copilot as r
 r.QUIET_SECS, r.BASE = 0.0, Path(sys.argv[3])
 r.FIXTURES = Path(sys.argv[2]) / "fixtures"
-logs = str(Path(sys.argv[2]) / "logs")
-r.main(["--copilot", sys.argv[1], "--session-logs", logs, "shell-tool"])
+r.main(["--copilot", sys.argv[1], "shell-tool"])
 """
 # Which scenarios a command records and where to, without running any.
 CHOICE = """
@@ -199,34 +198,56 @@ def _record(tmp_path: Path, scenario: str, **options: Any) -> tuple[Path, Any]:
     )
 
 
-def test_a_log_is_cleaned_and_written(tmp_path: Path) -> None:
-    """The log whole and by its own name, without what is opaque, what is
-    GitHub's and the machine's paths; the hooks with what they could see."""
+def test_a_log_is_reduced_and_written(tmp_path: Path) -> None:
+    """Under its own name, with the fields and texts the contract lists and
+    the machine's paths replaced; the hooks with what they could see. The
+    whole log is nowhere when the recorder is done."""
     out, ran = _record(tmp_path, "shell-tool")
     assert ran.returncode == 0, ran.stderr
     log = out / "session-state" / "s1" / "events.jsonl"
     text = log.read_text()
     records = [json.loads(line) for line in text.splitlines()]
-    data = {r["type"]: r["data"] for r in reversed(records)}
-    assert data["system.message"]["content"] == "[dropped by the recorder]"
-    assert data["session.usage_checkpoint"]["promptCacheBreakState"] == []
-    assert data["session.start"]["context"] == {"cwd": "/home/user/project"}
-    assert data["tool.execution_complete"]["result"] == {
-        "content": "read a/home/user/project/note.txt"
+    first = {r["type"]: r for r in reversed(records)}
+    for kind in ("system.message", "session.usage_checkpoint"):
+        assert first[kind]["omitted"] is True and first[kind]["data"] == {}
+    data = {kind: r["data"] for kind, r in first.items()}
+    assert data["session.start"] == {
+        "sessionId": "s1",
+        "version": 1,
+        "copilotVersion": "1.0.129",
+        "startTime": "t",
+        "context": {"cwd": "/home/user/project"},
     }
-    message = data["assistant.message"]
-    assert message["reasoningOpaque"] == "[opaque]"
-    assert message["reasoningBlocks"]["blocks"][0]["signature"] == "[opaque]"
-    # A script wrote these words, not a model.
-    assert message["reasoningText"] == "I will read it"
+    # The length is that of the text with the stand-in's path.
+    assert data["tool.execution_complete"]["result"] == {
+        "content": "[tool output: 33 characters]"
+    }
+    assert data["assistant.message"] == {
+        "messageId": "a",
+        "content": "",
+        "reasoningText": "[model text: 14 characters]",
+        "reasoningOpaque": "",
+        "reasoningBlocks": {
+            "blocks": [
+                {
+                    "type": "thinking",
+                    "thinking": "[model text: 6 characters]",
+                    "signature": "",
+                }
+            ]
+        },
+    }
     ids = {
         r["data"]["usage"]["accounting"]["usageId"]
         for r in records
         if r["type"] == "session.usage_record"
     }
     assert ids == {"req_" + "0" * 31 + "1"}
-    for secret in (SHORT, SIGNATURE, REQUEST_ID, str(tmp_path)):
-        assert secret not in text
+    written = [p for p in tmp_path.rglob("*") if p.is_file() and p.name != "copilot"]
+    assert log in written
+    for secret in (SHORT, SIGNATURE, REQUEST_ID, "I will read it", "Ask GitHub"):
+        assert not [p for p in written if secret in p.read_text()]
+    assert str(tmp_path) not in text
 
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["files"] == [{"file": "session-state/s1/events.jsonl"}]
@@ -267,12 +288,14 @@ def test_a_log_is_cleaned_and_written(tmp_path: Path) -> None:
         ),
         (
             "shell-tool",
-            {"change": "records[0]['data']['mail'] = 'someone@example.org'"},
-            "email address",
+            {"change": "log('session.new_in_this_version', text='words')"},
+            "a record 'session.new_in_this_version'; add it to RECORDS or CUT_DOWN",
         ),
         (
             "shell-tool",
-            {"change": "records[0]['data']['home'] = '/home/' + 'somebody/x'"},
+            {
+                "change": "records[0]['data']['context']['cwd'] = '/home/' + 'somebody/x'"
+            },
             "home directory /home/somebody",
         ),
     ],
@@ -288,7 +311,7 @@ def test_a_run_that_is_not_its_scenario_or_leaks_is_not_written(
 
 @pytest.mark.parametrize("status", [0, 3])
 def test_a_recording_is_replaced_only_by_a_new_one(tmp_path: Path, status: int) -> None:
-    out = tmp_path / "logs" / "copilot-1.0.129" / "shell-tool"
+    out = tmp_path / "fixtures" / "agents" / "copilot-1.0.129" / "shell-tool"
     out.mkdir(parents=True)
     (out / "old").write_text("the recording there is")
     program = _program(tmp_path / "pkg", status=status)
@@ -297,50 +320,56 @@ def test_a_recording_is_replaced_only_by_a_new_one(tmp_path: Path, status: int) 
     assert ran.returncode == (1 if status else 0), ran.stderr
     assert (out / "old").exists() == bool(status)
     assert (out / "manifest.json").exists() == (not status)
-    assert not (tmp_path / "fixtures").exists()
 
 
 def _written(folder: Path) -> set[str]:
     return {str(p.parent.relative_to(folder)) for p in folder.rglob("manifest.json")}
 
 
-def test_a_session_log_is_recorded_only_into_a_folder_named_for_it(
-    tmp_path: Path,
-) -> None:
-    """It is a transcript, so a recording without that folder has none, and
-    the fixtures get none with it either."""
-    fixtures, logs = tmp_path / "fixtures", tmp_path / "logs"
-    ran = _python(CHOICE, str(fixtures))
+def test_a_scenario_is_written_to_the_tree_it_belongs_to(tmp_path: Path) -> None:
+    ran = _python(CHOICE, str(tmp_path), "--bwrap", str(tmp_path))
     assert ran.returncode == 0, ran.stderr
-    exports = _written(tmp_path)
-    assert {Path(e).parts[:2] for e in exports} == {("fixtures", "otlp")}
-    assert "fixtures/otlp/copilot-1.0.129/mcp-json" in exports
+    names: dict[str, set[str]] = {"otlp": set(), "agents": set()}
+    for written in _written(tmp_path):
+        tree, version, name = Path(written).parts
+        assert version == "copilot-1.0.129"
+        names[tree].add(name)
+    assert "mcp-json" in names["otlp"] and "shell-tool" in names["agents"]
+    assert not names["otlp"] & names["agents"]
 
-    ran = _python(CHOICE, str(fixtures), "mcp-json", "shell-tool")
-    assert ran.returncode == 2
-    assert "['shell-tool'] record the session log" in ran.stderr
 
-    more = "--session-logs", str(logs), "--bwrap", str(tmp_path)
-    ran = _python(CHOICE, str(fixtures), *more)
+WRITE_LOG = """
+import json, sys
+from pathlib import Path
+import record_copilot as r
+usage = dict(model="m", accounting=dict(sourceSessionId="s1", sequence=1, usageId="resp_" + "ab" * 16))
+record = dict(id="r0", timestamp="t", parentId=None, type="session.usage_record", data=dict(usage=usage))
+manifest = json.loads(sys.argv[2])
+seen = r.Seen({"s1": {"events.jsonl": [record]}}, [], manifest["runs"])
+r.write_log(seen, Path(sys.argv[1]), manifest, r.cleaner(str), True)
+"""
+
+
+def test_the_screen_is_reduced_and_an_id_numbered_once(tmp_path: Path) -> None:
+    out = tmp_path / "copilot-1.0.129" / "asked"
+    refused = "Flightdeck: refused for the recording"
+    manifest = {
+        "scenario": "asked",
+        "agent": "copilot",
+        "version": "1.0.129",
+        "system": "Linux x86_64",
+        "source": "recorded",
+        "content": True,
+        "commands": [["copilot"]],
+        "runs": [{"exit_code": 0, "question": [refused, "Do you want to?"]}],
+    }
+    ran = _python(WRITE_LOG, str(out), json.dumps(manifest))
     assert ran.returncode == 0, ran.stderr
-    assert {f"fixtures/{e}" for e in _written(fixtures)} == exports
-    recorded = _written(logs)
-    assert "copilot-1.0.129/shell-tool" in recorded
-    assert not {Path(e).name for e in exports} & {Path(e).name for e in recorded}
-
-
-def test_a_folder_in_a_checkout_is_refused_for_session_logs(tmp_path: Path) -> None:
-    """A linked worktree's .git is a file, a clone's a folder."""
-    (tmp_path / "clone" / ".git").mkdir(parents=True)
-    (tmp_path / "worktree").mkdir()
-    (tmp_path / "worktree" / ".git").write_text("gitdir: elsewhere")
-    inside = [ROOT / "tests", tmp_path / "clone", tmp_path / "worktree" / "new" / "one"]
-    for folder in inside:
-        more = "--session-logs", str(folder), "shell-tool"
-        ran = _python(CHOICE, str(tmp_path / "fixtures"), *more)
-        assert ran.returncode == 2, folder
-        assert "is inside the git checkout" in ran.stderr
-    assert not _written(tmp_path)
+    [run] = json.loads((out / "manifest.json").read_text())["runs"]
+    assert run["question"] == [refused, "[Copilot text: 15 characters]"]
+    [line] = (out / "session-state/s1/events.jsonl").read_text().splitlines()
+    accounting = json.loads(line)["data"]["usage"]["accounting"]
+    assert accounting["usageId"] == "resp_" + "0" * 31 + "1"
 
 
 def test_a_place_below_a_developer_s_agents_is_refused(tmp_path: Path) -> None:
@@ -350,37 +379,6 @@ def test_a_place_below_a_developer_s_agents_is_refused(tmp_path: Path) -> None:
     assert ran.returncode == 1
     assert f"{tmp_path} has ['.claude']" in ran.stderr
     assert not out.exists()
-
-
-REDUCE = """
-import json, sys
-import record_copilot as r
-print(json.dumps([r.reduced(json.loads(sys.argv[1]), scripted=s) for s in (True, False)]))
-"""
-
-
-def test_a_real_model_s_words_are_not_kept() -> None:
-    """Only the answer the prompts ask for is. A script's words are, since
-    a mapping is tested with them."""
-    record = {
-        "type": "assistant.message",
-        "data": {
-            "content": "I cannot read it",
-            "reasoningText": "Let me think",
-            "reasoningBlocks": {"blocks": [{"type": "thinking", "thinking": "Let me"}]},
-        },
-    }
-    ran = _python(REDUCE, json.dumps(record))
-    scripted, real = json.loads(ran.stdout)
-    assert scripted == record
-    dropped = "[dropped by the recorder]"
-    assert real["data"] == {
-        "content": dropped,
-        "reasoningText": dropped,
-        "reasoningBlocks": {"blocks": [{"type": "thinking", "thinking": dropped}]},
-    }
-    record["data"] = {"content": "bravo line"}
-    assert json.loads(_python(REDUCE, json.dumps(record)).stdout)[1] == record
 
 
 EXPORT = """
@@ -487,7 +485,7 @@ import record_copilot as r
 r.QUIET_SECS, r.BASE = 0.0, Path(sys.argv[3])
 os.environ["OPENAI_API_KEY"] = "not-a-key"
 scenario = next(s for s in r.SCENARIOS if s.name == "shell-tool-openai")
-scenario = dataclasses.replace(scenario, otlp="http/json")
+scenario = dataclasses.replace(scenario, otlp=sys.argv[4])
 with r.StubModel(r.cat_note, r.second_line) as model:
     r.PROVIDERS["openai"]["COPILOT_PROVIDER_BASE_URL"] = model.base_url
     r.record(scenario, Path(sys.argv[1]), "1.0.129", Path(sys.argv[2]))
@@ -510,7 +508,8 @@ def test_a_run_with_a_provider_is_written_without_its_model_s_words(
 ) -> None:
     out = tmp_path / "copilot-1.0.129" / "shell-tool-openai"
     program = _program(tmp_path / "pkg", change=SENDS)
-    ran = _python(WITH_PROVIDER, str(program), str(out), str(tmp_path / "boxes"))
+    args = str(program), str(out), str(tmp_path / "boxes"), "http/json"
+    ran = _python(WITH_PROVIDER, *args)
     assert ran.returncode == 0, ran.stderr
     [span] = [span for span, _ in _spans(out, scope=None)]
     said = [{"role": "assistant", "parts": [{"type": "reasoning", "content": DROPPED}]}]
@@ -521,6 +520,25 @@ def test_a_run_with_a_provider_is_written_without_its_model_s_words(
     [hook] = out.glob("hooks/*-preToolUse.json")
     assert json.loads(hook.read_text())["toolArgs"] == {"command": DROPPED}
     assert not (out / "session-state").exists()
+
+
+def test_a_log_of_a_provider_s_model_has_none_of_its_words(tmp_path: Path) -> None:
+    """But the answer the prompt asks for, also where the model asks for the
+    same command as the stub."""
+    out = tmp_path / "copilot-1.0.129" / "shell-tool-openai"
+    change = "log('assistant.message', messageId='c', content='done')"
+    program = _program(tmp_path / "pkg", change=change)
+    args = str(program), str(out), str(tmp_path / "boxes"), ""
+    ran = _python(WITH_PROVIDER, *args)
+    assert ran.returncode == 0, ran.stderr
+    [log] = out.glob("session-state/*/events.jsonl")
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    said = [r["data"]["content"] for r in records if r["type"] == "assistant.message"]
+    assert said == ["", "bravo line", "[model text: 4 characters]"]
+    [hook] = out.glob("hooks/*-preToolUse.json")
+    assert json.loads(hook.read_text())["toolArgs"] == {
+        "command": "[model text: 12 characters]"
+    }
 
 
 # -- the exports ---------------------------------------------------------------

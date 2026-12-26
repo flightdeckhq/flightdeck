@@ -1,0 +1,11 @@
+{
+ "sessionId": "7e1abc62-b496-4c3e-aee0-1941a34ac48c",
+ "timestamp": 1798217470706,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_c90f4b1dc8424b24bb22ec1df07ca96e",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "[model text: 22 characters]",
+  "description": "[model text: 32 characters]"
+ }
+}

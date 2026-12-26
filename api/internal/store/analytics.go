@@ -860,10 +860,11 @@ func (s *Store) QueryAnalytics(ctx context.Context, params AnalyticsParams) (*An
 	// of metered calls with no price, and the billing modes in use.
 	if isCost {
 		if filtered {
-			coverage, err = s.costCoverage(ctx, start, end, "", "")
+			window, err := s.costCoverage(ctx, start, end, "''", "", "")
 			if err != nil {
 				return nil, err
 			}
+			coverage = window[""]
 		}
 		resp.ModelsUnpriced = coverage.ModelsUnpriced
 		resp.PartialEstimate = len(coverage.ModelsUnpriced) > 0

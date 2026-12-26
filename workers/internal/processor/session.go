@@ -726,11 +726,12 @@ func (sp *SessionProcessor) bumpParentIfPresent(ctx context.Context, e consumer.
 // model field. The model column on sessions is not populated at
 // session_start (the sensor doesn't know it yet); it is updated here
 // from each post_call event so the API can return a non-null model
-// for sessions that have made LLM calls. The call's framework fills a
-// session whose session_start carried none (a framework the sensor
-// detected after init()). Failures in the model and framework update
-// are logged but do not abort processing -- the token update is
-// load-bearing.
+// for sessions that have made LLM calls. A background request of Claude
+// Code's only fills an empty one (namesSessionModel). The call's
+// framework fills a session whose session_start carried none (a
+// framework the sensor detected after init()). Failures in the model
+// and framework update are logged but do not abort processing -- the
+// token update is load-bearing.
 func (sp *SessionProcessor) HandlePostCall(ctx context.Context, e consumer.EventPayload) error {
 	skip, err := sp.handleSessionGuard(ctx, e)
 	if err != nil {
@@ -742,7 +743,7 @@ func (sp *SessionProcessor) HandlePostCall(ctx context.Context, e consumer.Event
 	if skip {
 		return sp.addTokensBeforeEnd(ctx, e)
 	}
-	if err := sp.w.UpdateSessionFromCall(ctx, e.SessionID, e.Model, e.Framework); err != nil {
+	if err := sp.w.UpdateSessionFromCall(ctx, e.SessionID, e.Model, e.Framework, namesSessionModel(e)); err != nil {
 		slog.Warn("update session model and framework failed", "session_id", e.SessionID, "err", logcap.Err(err))
 	}
 	delta := 0

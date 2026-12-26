@@ -36,8 +36,30 @@ Flightdeck's capture posture is privacy-sensitive: when `capture_prompts` is
 disabled the system stores only metadata (token counts, model names, latency,
 tool names) and never message content. The following are especially in scope:
 
-- Prompt or message content being stored or logged while capture is disabled.
+- Prompt or message content being stored or logged while capture is disabled,
+  or content from an OpenTelemetry source on a server that runs with
+  `--otlp-content off`.
 - Authentication or authorization bypass on the ingestion or query API.
 - SQL injection, secret exposure, or credential leakage.
 - Sensor behavior that could exfiltrate captured content to an unintended
   destination.
+
+## Content from OpenTelemetry sources
+
+The exporter declares whether its content is captured, and for Claude Code a
+repository's settings can make that declaration. In releases after v0.11.0 the
+server's operator can rule it out: with `--otlp-content off`
+(`FLIGHTDECK_OTLP_CONTENT=off`) no content that arrives over OpenTelemetry is
+stored, and nothing a client sends changes that. Its limits:
+
+- It does not cover the sensor or the plugin, which have capture settings of
+  their own.
+- Content stored before stays in the database, and events already accepted stay
+  in the message bus's file until its age limit (72 hours by default).
+- Homebrew's own service (`brew services`) cannot take the setting. Use
+  `flightdeck service install --no-brew --otlp-content off`.
+- `flightdeck service install` keeps only the flags it is given, so repeat
+  `--otlp-content off` each time you run it.
+
+[guides/opentelemetry.md](guides/opentelemetry.md#storing-no-content-from-opentelemetry)
+has the details.

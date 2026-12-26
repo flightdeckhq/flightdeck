@@ -1,4 +1,5 @@
-// Unit tests for GET /v1/agents/{agent_id}/summary. Covers the
+// Unit tests for GET /v1/agents/{agent_id}/summary and, at the end, GET
+// /v1/agents/summaries. Covers the
 // validation contract (UUID shape, period whitelist, bucket
 // whitelist), the 404-when-agent-missing branch, the period →
 // bucket defaulting table, and the happy-path payload shape.
@@ -13,8 +14,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,6 +43,20 @@ type agentSummaryStubQuerier struct {
 	summaryErr    error
 	summaryCalled bool
 	summaryParams store.AgentSummaryParams
+
+	summariesIDs    []string
+	summariesWindow [2]string
+	summariesErr    error
+}
+
+func (q *agentSummaryStubQuerier) AgentSummaries(
+	_ context.Context, ids []string, period, bucket string,
+) (*store.AgentSummariesResponse, error) {
+	q.summariesIDs, q.summariesWindow = ids, [2]string{period, bucket}
+	if q.summariesErr != nil {
+		return nil, q.summariesErr
+	}
+	return &store.AgentSummariesResponse{Period: period, Bucket: bucket, Summaries: []store.AgentSummaryResponse{}}, nil
 }
 
 func (q *agentSummaryStubQuerier) GetAgentByID(
@@ -305,5 +322,84 @@ func TestAgentSummaryHandler_PayloadShape(t *testing.T) {
 	}
 	if resp.Series == nil {
 		t.Errorf("series is nil; must be [] (chart code can't tell null from empty array)")
+	}
+}
+
+// summaryIDs returns n different agent ids.
+func summaryIDs(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("550e8400-e29b-41d4-a716-%012x", i)
+	}
+	return ids
+}
+
+func TestAgentSummariesHandler_Accepts(t *testing.T) {
+	ids := summaryIDs(maxSummaryAgents)
+	a, b, c := ids[10], ids[11], ids[12]
+	upper := strings.ToUpper(a)
+	for _, tc := range []struct {
+		name, query string
+		wantIDs     []string
+		wantWindow  [2]string
+	}{
+		{"one id, the defaults", "agent_id=" + a, []string{a}, [2]string{"7d", "day"}},
+		{"commas and repeats, in the order asked for", "agent_id=" + c + "," + a + "&agent_id=" + b,
+			[]string{c, a, b}, [2]string{"7d", "day"}},
+		{"a duplicate counts once, in either case", "agent_id=" + upper + "," + b + "," + a + "&agent_id=" + b,
+			[]string{upper, b}, [2]string{"7d", "day"}},
+		{"empty values are dropped", "agent_id=,&agent_id=" + a + ",,", []string{a}, [2]string{"7d", "day"}},
+		{"the bucket follows the period", "period=24h&agent_id=" + a, []string{a}, [2]string{"24h", "hour"}},
+		{"a bucket of its own", "period=30d&bucket=week&agent_id=" + a, []string{a}, [2]string{"30d", "week"}},
+		{"the most ids", "agent_id=" + strings.Join(ids, ","), ids, [2]string{"7d", "day"}},
+		{"the most ids, each twice", "agent_id=" + strings.Join(append(slices.Clone(ids), ids...), ","), ids, [2]string{"7d", "day"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &agentSummaryStubQuerier{}
+			rec := httptest.NewRecorder()
+			AgentSummariesHandler(q).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agents/summaries?"+tc.query, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+			}
+			if !slices.Equal(q.summariesIDs, tc.wantIDs) || q.summariesWindow != tc.wantWindow {
+				t.Errorf("asked the store for %v over %v, want %v over %v", q.summariesIDs, q.summariesWindow, tc.wantIDs, tc.wantWindow)
+			}
+			want := `{"period":"` + tc.wantWindow[0] + `","bucket":"` + tc.wantWindow[1] + `","summaries":[]}`
+			if got := strings.TrimSpace(rec.Body.String()); got != want {
+				t.Errorf("body = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestAgentSummariesHandler_Refuses(t *testing.T) {
+	for _, tc := range []struct{ name, query, want string }{
+		{"no ids", "period=7d", "agent_id is required"},
+		{"only empty ids", "agent_id=,", "agent_id is required"},
+		{"a malformed id among good ones", "agent_id=" + fakeAgentUUID + ",not-a-uuid", "agent_id must be a UUID"},
+		{"one id too many", "agent_id=" + strings.Join(summaryIDs(maxSummaryAgents+1), ","), "at most 100"},
+		{"an unknown period", "agent_id=" + fakeAgentUUID + "&period=90d", "invalid period"},
+		{"an unknown bucket", "agent_id=" + fakeAgentUUID + "&bucket=month", "invalid bucket"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &agentSummaryStubQuerier{}
+			rec := httptest.NewRecorder()
+			AgentSummariesHandler(q).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agents/summaries?"+tc.query, nil))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
+				t.Errorf("status = %d, body=%s; want 400 with %q", rec.Code, rec.Body.String(), tc.want)
+			}
+			if q.summariesIDs != nil {
+				t.Error("the store was asked despite the 400")
+			}
+		})
+	}
+}
+
+func TestAgentSummariesHandler_500OnQueryError(t *testing.T) {
+	q := &agentSummaryStubQuerier{summariesErr: errors.New("boom")}
+	rec := httptest.NewRecorder()
+	AgentSummariesHandler(q).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agents/summaries?agent_id="+fakeAgentUUID, nil))
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "boom") {
+		t.Errorf("status = %d, body=%s; want a 500 without the database's error", rec.Code, rec.Body.String())
 	}
 }

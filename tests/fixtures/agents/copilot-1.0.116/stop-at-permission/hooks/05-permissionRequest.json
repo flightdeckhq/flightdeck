@@ -1,0 +1,10 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "16888f48-9070-4432-b8b9-bc1646d27f1e",
+ "timestamp": 1798209639869,
+ "cwd": "/home/user/project",
+ "toolName": "bash",
+ "toolInput": {
+  "command": "touch ran.txt"
+ }
+}

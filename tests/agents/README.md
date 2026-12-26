@@ -82,9 +82,11 @@ The module's docstring lists what it guarantees.
   what it draws.
 - `record_opencode.py`: records what OpenCode gives a plugin
   (`tests/fixtures/agents/README.md`).
-- `record_copilot.py`: records Copilot CLI's OpenTelemetry export and its
-  hooks (`tests/fixtures/otlp/README.md`) and, into a folder outside the
-  checkout, its session log.
+- `record_copilot.py`: records Copilot CLI's OpenTelemetry export
+  (`tests/fixtures/otlp/README.md`) and its session log
+  (`tests/fixtures/agents/README.md`), each with what its hooks read.
+- `copilot_contract.py`: what a committed session log may hold. The recorder
+  reduces a log with it, and a test holds the committed ones to it.
 - `record_hook.py`: the hook command a recording registers with an agent.
   It writes down what the hook read and how much of the agent's own log was
   there, and can answer with a refusal or a stop, or fail.

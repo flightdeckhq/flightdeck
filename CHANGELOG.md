@@ -280,8 +280,8 @@ All notable changes to Flightdeck are documented here.
   the event that stands for the calls the SDK did not show with `calls not
   in the stream`. The Prompts tab of a compaction in such a run says that
   the event carries no captured text, not that capture is off: the SDK
-  never gives the summary. A Timeline line too long for its row now ends
-  in an ellipsis and keeps its provider logo.
+  never gives the summary. A Timeline or Live feed line too long for its
+  row now ends in an ellipsis and keeps its provider logo.
 
 ### Changed
 

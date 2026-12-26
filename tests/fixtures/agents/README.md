@@ -293,7 +293,7 @@ payload.
 Beside its manifest a scenario has one file, `hooks.jsonl`, with a line for
 each hook: `t`, when it started in milliseconds, and `payload`, what Cursor
 hands to it. The recorder adds two members where they apply:
-`byte_order_mark`, `true` when that mark stood before the payload, and
+`byte_order_mark`, `true` when one or more stood before the payload, and
 `problem`, in place of a payload the recorder could not take, with a sentence
 of its own about why (no input, too large, or no JSON object and its number of
 bytes). Hooks that start within 20 ms of each other run at the same time.

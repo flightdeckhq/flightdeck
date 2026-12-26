@@ -34,7 +34,7 @@ type Hook struct {
 	// T is when it started, in milliseconds. Only differences count.
 	T       int64           `json:"t"`
 	Payload json.RawMessage `json:"payload,omitempty"`
-	// Mark is true when a byte-order mark stood before the payload.
+	// Mark is true when one or more byte-order marks stood before the payload.
 	Mark bool `json:"byte_order_mark,omitempty"`
 	// Problem says why there is no payload, in one of the sentences below.
 	Problem string `json:"problem,omitempty"`

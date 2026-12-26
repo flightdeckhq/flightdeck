@@ -294,6 +294,55 @@ def test_flavor_cleanup_removes_only_the_flavors_agents(
     assert _session_ids(only) == []
 
 
+def _insert_event(session_id: str, flavor: str, event_type: str) -> None:
+    fixtures.exec_sql(
+        "INSERT INTO events (session_id, flavor, event_type)"
+        " VALUES (:'sid'::uuid, :'flavor', :'type')",
+        sid=session_id,
+        flavor=flavor,
+        type=event_type,
+    )
+
+
+def test_flavor_cleanup_finds_events_that_carry_no_flavor(
+    sqlite_db: pathlib.Path,
+) -> None:
+    """A heartbeat's event has an empty flavor; it goes with its session."""
+    agent_id = fixtures.create_drifted_agent(
+        agent_name=f"sql-helpers-{uuid.uuid4().hex[:8]}", actual_sessions=1
+    )
+    (sid,) = _session_ids(agent_id)
+    _insert_event(sid, "", "heartbeat")
+
+    fixtures.delete_flavor_data("drift-test-flavor")
+
+    assert _session_ids(agent_id) == []
+    assert fixtures.exec_sql("SELECT COUNT(*) FROM events") == "0"
+
+
+def test_flavor_cleanup_warns_about_sessions_it_cannot_delete(
+    sqlite_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A session that another flavor's session names as its parent stays,
+    and the cleanup says so instead of failing the test that called it."""
+    agent_id = fixtures.create_drifted_agent(
+        agent_name=f"sql-helpers-{uuid.uuid4().hex[:8]}", actual_sessions=2
+    )
+    parent, child = _session_ids(agent_id)
+    fixtures.exec_sql(
+        "UPDATE sessions SET flavor = 'sql-helpers-child',"
+        " parent_session_id = :'parent'::uuid WHERE session_id = :'child'::uuid",
+        parent=parent,
+        child=child,
+    )
+    monkeypatch.setattr(fixtures, "FLAVOR_CLEANUP_TIMEOUT_SECS", 0.1)
+
+    with pytest.warns(RuntimeWarning, match="drift-test-flavor could not be deleted"):
+        fixtures.delete_flavor_data("drift-test-flavor")
+
+    assert _session_ids(agent_id) == [parent, child]
+
+
 def test_several_sqlite_statements_apply_together_or_not_at_all(
     sqlite_db: pathlib.Path,
 ) -> None:

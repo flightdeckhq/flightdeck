@@ -20,6 +20,10 @@ const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|_PWD|AUTH|CREDENTIAL/i;
 // below four it protects nothing, and "1" or "yes" stand anywhere.
 const MIN_SECRET_CHARS = 4;
 
+// A reference to a variable that somebody typed, as the identity module reads
+// one: a "?" or an "@" in its default begins no query and ends no user.
+const REFERENCE = /\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}/g;
+
 /** `name` as OpenCode writes it into the names of the server's tools. */
 const flat = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
@@ -84,6 +88,15 @@ function readUrl(url) {
   return /^https?:\/\//.test(form) ? form : undefined;
 }
 
+/** The host of a URL that can be read, its references masked, and where it and the query start. */
+function partsOf(url) {
+  // A NUL stands in no variable's value.
+  const masked = url.replace(REFERENCE, (reference) => "\0".repeat(reference.length));
+  const [origin, authority] = /^\s*https?:\/\/([^/?#]*)/i.exec(masked);
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  return { host, hostStart: origin.length - host.length, queryStart: /^[^?#]*/.exec(masked)[0].length };
+}
+
 /**
  * A URL as it may be sent, or undefined when nothing of it may. The values
  * are looked for in the text OpenCode gave: a URL that has been read has its
@@ -94,10 +107,7 @@ function shownUrl(url, variables) {
   // One that cannot be read is not guessed at, also when it could be read
   // without a value.
   if (!readUrl(url)) return undefined;
-  const [origin, authority] = /^\s*https?:\/\/([^/?#]*)/i.exec(url);
-  const host = authority.slice(authority.lastIndexOf("@") + 1);
-  const hostStart = origin.length - host.length;
-  const queryStart = url.search(/[?#]/);
+  const { host, hostStart, queryStart } = partsOf(url);
   // The host is shown, unless it holds a secret.
   const places = placesOf(variables.filter(({ value, secret }) => secret || !host.includes(value)), url);
   // A value on both sides of where the host or the query starts: without it,
@@ -105,8 +115,12 @@ function shownUrl(url, variables) {
   const covered = (at) => places.some(({ start, end }) => start < at && at < end);
   if (covered(hostStart) || covered(queryStart)) return undefined;
   // Before the host are the scheme, which is no secret, and the user, whom
-  // reading drops.
-  return readUrl(hide(url, places.filter(({ start }) => start >= hostStart)));
+  // reading drops. It drops the query too, and has to find the "?" for that:
+  // a value that begins with it stays.
+  const shown = hide(url, places.filter(({ start }) => start >= hostStart && start < queryStart));
+  // Without a value that held the end of the host, an "@" of the path would
+  // make what follows it the host.
+  return partsOf(shown).hostStart === hostStart ? readUrl(shown) : undefined;
 }
 
 /** The address of a server as it may be sent, or undefined for one that cannot be. */

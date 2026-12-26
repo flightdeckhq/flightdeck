@@ -5262,6 +5262,9 @@ A server is sent without `server_url` when there is no address to show:
 - one variable holds the beginning of the host and what stands before it: the
   whole address (`{env:MCP_URL}`), or its scheme and host. A `${NAME}` typed
   there gives no URL either;
+- one variable holds the end of the host and the beginning of the path, and an
+  `@` follows it before the next `/`: with `${NAME}` in its place, what follows
+  the `@` would read as the host;
 - one variable holds the end of the path and the beginning of the query, so
   what follows it is the query's.
 

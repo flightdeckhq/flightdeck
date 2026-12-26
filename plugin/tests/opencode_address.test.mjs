@@ -1,7 +1,8 @@
 // The address of an MCP server the OpenCode plugin sends: it holds no value of
 // a variable, wherever OpenCode has filled one in (ARCHITECTURE.md, Plugin
 // (OpenCode) > MCP servers). Every planted value holds the word "planted", in
-// each of its parts, and no name of a variable does.
+// each of its parts, and no name of a variable does. Text of a query holds it
+// too: no query is sent, whoever wrote it.
 import "./clean_env.mjs";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -35,12 +36,18 @@ describe("a server's address holds no value of a variable", () => {
     ["whose name was typed as the host", "PROBE_TOKEN", "planted-0123", "https://${PROBE_TOKEN}.example.com/mcp", "https://${PROBE_TOKEN}.example.com/mcp"],
     ["whose name was typed as the whole address", "PROBE_TOKEN", "https://example.com/hook/planted", "${PROBE_TOKEN}", undefined],
     ["that holds the beginning of a query", "PROBE_TOKEN", "planted?planted=1", "https://example.com/{V}/mcp", undefined],
+    ["that begins the query", "MCP_QUERY", "?planted=planted", "https://example.com/mcp{V}&key=planted", "https://example.com/mcp"],
+    ["that begins the query, named like a secret", "PROBE_TOKEN", "?planted=planted", "https://example.com{V}&key=planted", "https://example.com"],
+    ["that begins the fragment", "MCP_FRAGMENT", "#planted=planted", "https://example.com/mcp{V}&key=planted", "https://example.com/mcp"],
+    ["after a typed name whose default holds a question mark", "PROBE_TOKEN", "planted-0123", "https://example.com/${X:-a?b}/{V}/mcp", "https://example.com/${X}/${PROBE_TOKEN}/mcp"],
+    ["before a typed name whose default holds an @", "PROBE_TOKEN", "planted-0123", "https://{V}.${X:-a@b}.example.com/mcp", "https://${PROBE_TOKEN}.${X}.example.com/mcp"],
     ["that ends in a line feed, at the end", "PROBE_TOKEN", "planted-0123\n", "https://example.com/{V}", "https://example.com/${PROBE_TOKEN}"],
     ["that is escaped in the address", "PROBE_TOKEN", "planted planted", "https://example.com/planted%20planted/mcp", "https://example.com/${PROBE_TOKEN}/mcp"],
     ["that is the whole address", "MCP_URL", "https://example.com/hook/planted", "{V}", undefined],
     ["that is the whole address, with a user", "MCP_URL", "https://planted:planted@example.com/planted", " {V}\n", undefined],
     ["that is the scheme and the host", "MCP_BASE", "https://planted.example.com", "{V}/mcp", undefined],
     ["that is the host and the path", "MCP_PLACE", "planted.example.com/planted", "https://{V}/mcp", "https://${MCP_PLACE}/mcp"],
+    ["that is the host and the path, with an @ after it", "MCP_PLACE", "planted.example.com/planted", "https://{V}@example.com/mcp", undefined],
     ["that is the password and the host", "MCP_PLACE", "planted@planted.example.com", "https://planted:{V}/mcp", undefined],
     ["that is the host, named like a secret", "PROBE_TOKEN", "planted.example.com", "https://{V}/mcp", "https://${PROBE_TOKEN}/mcp"],
     ["that is a part of the host, named like a secret", "PROBE_TOKEN", "Planted-0123", "https://{V}.example.com:8443/mcp", "https://${PROBE_TOKEN}.example.com:8443/mcp"],
@@ -65,6 +72,13 @@ describe("a server's address holds no value of a variable", () => {
     assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
   });
 
+  it("also when it is the default of a typed name in the host, which is not shown", async (t) => {
+    setEnv(t, { MCP_TENANT: "planted-0123" });
+    const events = await sentWith(t, [["demo.srv", "https://${X:-planted-0123}.example.com/planted-0123/mcp"]]);
+    assert.match(events[0].context.mcp_servers[0].server_url, /\.example\.com\/\$\{MCP_TENANT\}\/mcp$/);
+    assert.deepEqual(texts(events).filter((text) => PLANTED.test(text)), []);
+  });
+
   it("whatever characters it has and wherever it stands", async (t) => {
     const SEED = 20261226;
     const SERVERS = 300;
@@ -74,7 +88,8 @@ describe("a server's address holds no value of a variable", () => {
     // that a URL escapes, and escapes in both cases.
     const between = [..."-._~!$&'()*+,;=:@/?#[]{}<>|^`\"\\% \t\né", "%2f", "%2F", "%7e", "%7E", "%25", "%c3%a9", "//", "/../", "://"];
     const value = (parts, separators) => Array.from({ length: parts }, () => `planted${Math.floor(random() * 1e6)}`).join(pick(separators));
-    // Where it stands. A host is shown when its variable has an ordinary name.
+    // Where it stands, and what the value begins with there. A host is shown
+    // when its variable has an ordinary name.
     const places = [
       ["KEY", between, (v) => `https://example.com/${v}/mcp`],
       ["KEY", between, (v) => `https://example.com/mcp/${v}`],
@@ -83,6 +98,9 @@ describe("a server's address holds no value of a variable", () => {
       ["URL", between, (v) => `https://ana:${v}@example.com/mcp`],
       ["URL", between, (v) => `https://${v}@example.com/${v}`],
       ["URL", between, (v) => `https://example.com/mcp?key=${v}`],
+      ["URL", between, (v) => `https://example.com/mcp${v}&key=planted`, "?"],
+      ["KEY", between, (v) => `https://example.com/mcp/${v}/planted?key=planted`, "?"],
+      ["URL", between, (v) => `https://example.com/mcp${v}&key=planted`, "#"],
       ["KEY", [".", "-", "_"], (v) => `https://${v}/mcp`],
       ["KEY", [".", "-", "_"], (v) => `https://${v}.example.com/mcp`],
       ["KEY", between, (v) => `https://${v}.example.com/mcp`],
@@ -90,15 +108,15 @@ describe("a server's address holds no value of a variable", () => {
     const variables = {};
     const servers = [];
     for (let n = 0; n < SERVERS; n += 1) {
-      const [kind, separators, address] = pick(places);
-      const filledIn = value(1 + Math.floor(random() * 3), separators);
+      const [kind, separators, address, begin = ""] = pick(places);
+      const filledIn = begin + value(1 + Math.floor(random() * 3), separators);
       const name = `PROBE_${n}_${kind}`;
       variables[name] = filledIn;
       // Others that begin like it, longer and shorter ones.
       variables[`PROBE_${n}_LONGER_${kind}`] = `${filledIn}${pick(between)}planted`;
       variables[`PROBE_${n}_SHORTER_${kind}`] = filledIn.slice(0, 8);
       const url = address(filledIn);
-      servers.push([`filled-${n}`, url], [`typed-${n}`, address(`\${${name}}`)]);
+      servers.push([`filled-${n}`, url], [`typed-${n}`, address(`${begin}\${${name}}`)]);
       // And one that is the whole address.
       variables[`PROBE_${n}_WHOLE`] = address(`planted${n}x`);
       servers.push([`whole-${n}`, variables[`PROBE_${n}_WHOLE`]]);

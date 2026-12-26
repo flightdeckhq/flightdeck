@@ -18,8 +18,11 @@ All notable changes to Flightdeck are documented here.
   token that an agent's own code puts into a URL's path or a command's
   arguments cannot be told from the rest and is still shown: hand it over
   in a header or an environment variable. Events already stored keep what
-  they have; an approval in the plugin's file is rewritten when its server
-  is next called.
+  they have. An approval in the plugin's file that holds a value is
+  rewritten when its server is next called, unless the variable has another
+  value by then: you are asked again, and the old record stays. To drop such
+  records, delete `~/.claude/flightdeck/remembered_mcp_decisions-*.json`;
+  you are then asked once more about each server.
 - **gorilla/websocket is on the upstream commit that fixes GO-2026-6278**
   (GHSA-w67g-5rqw-f597): v1.5.3 draws a WebSocket client's frame mask
   keys from `math/rand`, which is predictable. Flightdeck uses the
@@ -349,7 +352,7 @@ All notable changes to Flightdeck are documented here.
   mode the plugin asks about it at every call, also when it was approved
   before, and says how to write the URL. With no entries in blocklist mode,
   the default, nothing changes. Every other approval given before the
-  upgrade still counts.
+  upgrade still counts for the server it was given for.
 - **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
   `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
   `orchestration`, `python_version` and `process_name`, the most common

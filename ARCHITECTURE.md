@@ -17092,8 +17092,8 @@ Codex, `TestAppServer_ARealCodex` holds the same conversation with that
 one, in a Codex home of the test's own; run it inside the agent sandbox
 (`tests/agents/sandbox.py`).
 
-**Cursor is played, never run.** There is no Cursor on a developer's machine
-or in CI to test against, so `internal/connect/hookplayer` takes its place.
+**Cursor is played, never run.** It needs an account, so no test and no
+script starts it, and `internal/connect/hookplayer` takes its place.
 It reads a `hooks.json` by Cursor's rules (matchers, `loop_limit`,
 `failClosed`, and `//` as the start of a comment even between quotes), hands
 the payloads of a fixture to the commands in it, and applies the answers as

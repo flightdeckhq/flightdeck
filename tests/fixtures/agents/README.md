@@ -254,9 +254,9 @@ Copilot app, macOS and Windows.
 
 ## Cursor
 
-**Nothing here is a recording.** There is no Cursor on a developer's machine
-or in CI. `cursor-docs-<date>/` is written by hand from public pages as they
-read on that date, and every manifest says so: `source` is `written from
+**Nothing here is a recording.** Cursor needs an account, so no script and no
+test runs it. `cursor-docs-<date>/` is written by hand from public pages as
+they read on that date, and every manifest says so: `source` is `written from
 source`, `origin` that no Cursor ran, `written_from` the pages with the date
 each was read, and `assumed` what the pages leave open and how the scenario
 fills it. The ids, versions, counts and texts are made up.

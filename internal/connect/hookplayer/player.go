@@ -61,6 +61,7 @@ type Run struct {
 	Status         int
 	Stdout, Stderr string
 	TimedOut       bool
+	Start          time.Time
 	Took           time.Duration
 }
 
@@ -106,7 +107,7 @@ func run(ctx context.Context, cmd *exec.Cmd) (Run, error) {
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &out, &errOut, waitForOutput
 	start := time.Now()
 	err := cmd.Run()
-	r := Run{Stdout: out.String(), Stderr: errOut.String(), Took: time.Since(start), TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+	r := Run{Stdout: out.String(), Stderr: errOut.String(), Start: start, Took: time.Since(start), TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
 	if cmd.ProcessState == nil {
 		return r, err
 	}

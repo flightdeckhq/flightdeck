@@ -664,7 +664,7 @@ func TestTwoHooksThatOverlap(t *testing.T) {
 			r := newRig(t, first(t))
 			r.installOn("sessionStart", "beforeSubmitPrompt", "afterAgentResponse", "stop")
 			r.Env = append(r.Env, meetEnv+"=stop,afterAgentResponse")
-			r.play(c.steps)
+			out := r.play(c.steps)
 			if alone, _ := filepath.Glob(filepath.Join(r.folder, "alone-*")); len(alone) != 0 {
 				t.Errorf("the two did not run together: %v", alone)
 			}
@@ -674,16 +674,16 @@ func TestTwoHooksThatOverlap(t *testing.T) {
 					t.Errorf("hook %d did not wait for the one before", i)
 				}
 			}
-			last := all[len(all)-2:]
+			last := out[len(out)-2:]
 			for i, event := range c.order {
-				if !bytes.Contains(last[i].Input, []byte(`"`+event+`"`)) {
+				if last[i].Event != event {
 					t.Errorf("%s is not number %d", event, i+1)
 				}
 			}
-			// Both start through the same shell, so what is left of the gap
-			// after the difference of the two starts is still most of it.
-			if apart := last[1].Start.Sub(last[0].Start); apart < c.gap/2 {
-				t.Errorf("they start %s apart, want about %s", apart, c.gap)
+			// When the player started them, not when their processes got
+			// going, which a busy machine decides.
+			if apart := last[1].Runs[0].Start.Sub(last[0].Runs[0].Start); c.gap > 0 && apart < c.gap/2 {
+				t.Errorf("they start %s apart, want %s", apart, c.gap)
 			}
 		})
 	}

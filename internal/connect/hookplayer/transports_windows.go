@@ -65,9 +65,12 @@ func gitBash() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	bash := filepath.Join(filepath.Dir(filepath.Dir(git)), "bin", "bash.exe")
-	if _, err := os.Stat(bash); err != nil {
-		return "", fmt.Errorf("no bash beside %s: %w", git, err)
+	// git is in cmd, bin or mingw64\bin of the folder that has bin\bash.exe.
+	for dir := filepath.Dir(git); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		bash := filepath.Join(dir, "bin", "bash.exe")
+		if _, err := os.Stat(bash); err == nil {
+			return bash, nil
+		}
 	}
-	return bash, nil
+	return "", fmt.Errorf("no bash beside %s", git)
 }

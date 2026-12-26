@@ -2237,6 +2237,23 @@ steps left a marker that kept every later hook away, and no end); letting
 both hooks send and relying on the id alone (the end would no longer follow
 the calls the other hook is still sending).
 
+## D-T13 -- A variable that holds an MCP server's whole address, or its scheme and host, leaves the server without one
+
+**Date:** 2026-12-26
+**Decision:** the OpenCode plugin takes the values of variables out of a
+server's address before the URL is read, and sends the shown form of what is
+left (ARCHITECTURE, "Plugin (OpenCode)", MCP servers). When one value covers
+the beginning of the host and what stands before it, the server is sent with
+its name and transport and no `server_url`. A value in the host is taken out
+when its variable is named like a secret, and shown otherwise.
+**Why:** OpenCode gives a plugin the address with `{env:NAME}` filled in, and
+hook addresses carry their secret in the path. A `${NAME}` typed in the same
+place gives no URL by the identity algorithm, so both spellings are sent alike.
+**Rejected alternative:** sending the scheme and host of such an address: the
+two spellings would then be sent differently, and the host can be the secret.
+Looking for the values after the URL was read: its escapes are rewritten and
+its query is cut off by then, and a value with an escape or a `?` was sent.
+
 ## D-M35.1 -- Cursor's test payloads are written by hand from public pages until a person records their own
 
 **Date:** 2026-12-26

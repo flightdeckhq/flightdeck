@@ -2686,10 +2686,11 @@ The rules for a scope that carries calls:
 
 - **The session is fixed when the call is made.** Everything that reports
   a call later than it was made (a stream guard, a raw response the
-  caller has yet to parse, a stream manager, an MCP call in flight) keeps
-  the scope the call was made in and reports inside it
-  (`Session.pinned_scope`), so a stream another task reads, or the
-  session's end settles, is still reported on the child that opened it.
+  caller has yet to parse, a stream manager, a Gemini background run, an
+  MCP call in flight) keeps the scope the call was made in and reports
+  inside it (`Session.pinned_scope`), so a stream another task reads, or
+  the session's end settles, is still reported on the child that opened
+  it.
 - **Nothing is queued on a child after its end.** The worker adds no
   tokens to a closed session, so an event of a child that has ended goes
   on the nearest ancestor still open that carries calls, else the

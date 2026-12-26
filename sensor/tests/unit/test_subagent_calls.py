@@ -704,6 +704,50 @@ def test_a_stream_manager_the_sdk_refuses_is_reported_on_the_agent_that_asked() 
     assert run.on(b) == []
 
 
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("taken_over", [False, True], ids=["now", "later"])
+def test_a_deferred_call_is_counted_when_it_is_settled(taken_over: bool, is_async: bool) -> None:
+    """``defer`` may take over a call's report, or leave it. ``counted_on``
+    is told a child only for a call that was counted."""
+    run = _Run()
+    a, b = run.child("a"), run.child("b")
+    answer = openai.types.chat.ChatCompletion.model_validate(_completion(tool_id=None))
+    held: list[tuple[Any, base.Settle]] = []
+    counted: list[SubagentScope | None] = []
+
+    def defer(call_kwargs: dict[str, Any], _answer: Any, settle: base.Settle) -> bool:
+        held.append((call_kwargs, settle))
+        return taken_over
+
+    async def send(**_kwargs: Any) -> Any:
+        return answer
+
+    def call() -> Any:
+        options: dict[str, Any] = {"defer": defer, "counted_on": counted.append}
+        ask = (dict(ASK), run.session, OpenAIProvider())
+        if is_async:
+            return asyncio.run(base.call_async(send, *ask, **options))
+        return base.call(lambda **_: answer, *ask, **options)
+
+    assert _in(a, call) is answer
+    if taken_over:
+        assert run.types_on(a) == ["pre_call"]
+        assert counted == []
+        assert a.tokens_used == 0
+        ((call_kwargs, settle),) = held
+
+        def finish() -> None:
+            with run.session.pinned_scope(a):
+                settle(call_kwargs, answer, None)
+
+        _in(b, finish)
+    else:
+        assert counted == [a]
+    assert run.types_on(a) == ["pre_call", "post_call"]
+    assert a.tokens_used == CALL_TOKENS
+    assert run.on(b) == run.on(None) == []
+
+
 async def test_an_mcp_call_in_flight_stays_with_the_agent_that_made_it(
     installed: Callable[..., _Run],
 ) -> None:
@@ -1403,6 +1447,9 @@ _REPORTING = {
     "_emit_error",
     "_enqueue_error_event",
     "_build_payload",
+    # What reports a call whose answer is not its outcome yet.
+    "settle_later",
+    "_report",
 }
 # Every function of an interceptor that reports a call, and so must run in
 # the scope the call was made in. A new one belongs here only once it does:
@@ -1411,6 +1458,10 @@ _REPORTING = {
 _REPORTERS = {
     "base.py": {
         "_sent_at_once",
+        # Called by call and call_async.
+        "_report",
+        # A deferred call's: whoever keeps it runs it in the call's scope.
+        "settle",
         "call",
         "call_async",
         "call_stream",
@@ -1431,6 +1482,9 @@ _REPORTERS = {
     },
     "raw_views.py": {"settle", "send_deferred", "_sent"},
     "openai.py": {"_finish"},
+    # A Gemini background run: kept with the scope of its create, and
+    # reported in that scope.
+    "google_interactions.py": {"_held", "_settle"},
     "mcp.py": {
         "_enforce_mcp_policy",
         "_reported",

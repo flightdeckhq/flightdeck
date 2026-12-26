@@ -786,6 +786,12 @@ definitions:
         items:
           type: string
         type: array
+      end_reason:
+        description: |-
+          EndReason is the end_reason of the run's newest session_end event,
+          absent when the run has no end or that end names none. A resumed
+          run still open keeps the reason of the end before the resume.
+        type: string
       ended_at:
         type: string
       flavor:
@@ -1148,6 +1154,13 @@ definitions:
         type: object
       duration_s:
         type: number
+      end_reason:
+        description: |-
+          EndReason is the end_reason of the run's newest session_end event,
+          absent when the run has no end or that end names none. A resumed
+          run still open keeps the reason of the end before the resume. One
+          query fills it for the whole page (endReasonsBySession).
+        type: string
       ended_at:
         type: string
       error_types:
@@ -2258,7 +2271,9 @@ paths:
         `python_version`, `process_name`): the 50 highest counts of each key, highest
         first, then by value. A key no session has is absent. Each agent''s `recent_sessions`
         holds its five newest runs, in every state, with `attachments`: the times
-        the run was re-attached, oldest first, always an array, the newest 100.'
+        the run was re-attached, oldest first, always an array, the newest 100, and
+        `end_reason`: the reason the run''s newest `session_end` event gives, absent
+        when the run has no end or that end names none.'
       parameters:
       - description: Page number (1-based, default 1)
         in: query
@@ -2997,7 +3012,9 @@ paths:
         context.git_branch, context.python_version, and the frameworks array. Each
         row carries `attachment_count`, the number of times the run was re-attached,
         and `attachments`, those times, oldest first, always an array, the newest
-        100.
+        100. `end_reason` is the reason the run's newest `session_end` event gives,
+        whatever the run's state, and is absent when the run has no end or that end
+        names none.
       parameters:
       - description: Full-text search across agent_name, flavor, host, model, session_id,
           context.hostname, context.os, context.git_branch, context.python_version,

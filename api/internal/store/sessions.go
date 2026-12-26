@@ -379,6 +379,11 @@ type SessionListItem struct {
 	// while AttachmentCount counts all. One query fills it for the
 	// whole page (attachmentsBySession).
 	Attachments []time.Time `json:"attachments"`
+	// EndReason is the end_reason of the run's newest session_end event,
+	// absent when the run has no end or that end names none. A resumed
+	// run still open keeps the reason of the end before the resume. One
+	// query fills it for the whole page (endReasonsBySession).
+	EndReason string `json:"end_reason,omitempty"`
 }
 
 // SessionsResponse is the paginated response for GET /v1/sessions.
@@ -980,8 +985,13 @@ func (s *Store) GetSessions(ctx context.Context, params SessionsParams) (*Sessio
 	if err != nil {
 		return nil, err
 	}
+	endReasons, err := s.endReasonsBySession(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
 	for i := range sessions {
 		sessions[i].Attachments = listedAttachments(attachments, sessions[i].SessionID)
+		sessions[i].EndReason = endReasons[sessions[i].SessionID]
 	}
 
 	if err := tx.Commit(); err != nil {

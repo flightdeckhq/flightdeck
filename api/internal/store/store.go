@@ -521,6 +521,10 @@ type RecentSession struct {
 	// A page can mark each one's session_start without asking for the
 	// run.
 	Attachments []time.Time `json:"attachments"`
+	// EndReason is the end_reason of the run's newest session_end event,
+	// absent when the run has no end or that end names none. A resumed
+	// run still open keeps the reason of the end before the resume.
+	EndReason string `json:"end_reason,omitempty"`
 }
 
 // MaxListedAttachments caps the attachment times of one run row on
@@ -877,9 +881,14 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 	if err != nil {
 		return nil, err
 	}
+	endReasons, err := s.endReasonsBySession(ctx, s.reader(), sessionIDs)
+	if err != nil {
+		return nil, err
+	}
 	for _, runs := range out {
 		for i := range runs {
 			runs[i].Attachments = listedAttachments(attachments, runs[i].SessionID)
+			runs[i].EndReason = endReasons[runs[i].SessionID]
 		}
 	}
 	return out, nil
@@ -1190,8 +1199,9 @@ func (s *Store) GetSessionAttachments(ctx context.Context, sessionID string) ([]
 	return out, nil
 }
 
-// queryer is what attachmentsBySession reads through: the reader pool,
-// or the transaction whose snapshot the rows came from.
+// queryer is what attachmentsBySession and endReasonsBySession read
+// through: the reader pool, or the transaction whose snapshot the rows
+// came from.
 type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
@@ -1241,6 +1251,56 @@ func listedAttachments(bySession map[string][]time.Time, sessionID string) []tim
 		return times
 	}
 	return []time.Time{}
+}
+
+// endReasonsBySession returns the end_reason of the newest session_end
+// event of each of the named sessions: one query for a whole listing, on
+// events_session_idx. The newest is the first one GET /v1/events lists
+// newest first (by occurred_at, then id). A session without an end, or
+// whose newest end names no reason, has no entry.
+//
+// It ranks the ends of all the sessions in one read. A subquery per
+// session that stops at its first end (ORDER BY occurred_at DESC LIMIT 1)
+// is a few milliseconds faster on a page of very long runs, but a planner
+// without statistics answers it from the event_type index, through every
+// session_end of the fleet once per session: seconds at 1,000,000 events,
+// where this read stays under 0.3 s.
+func (s *Store) endReasonsBySession(ctx context.Context, q queryer, sessionIDs []string) (map[string]string, error) {
+	out := make(map[string]string)
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT session_id, end_reason
+		FROM (
+			SELECT
+				CAST(e.session_id AS TEXT) AS session_id,
+				`+s.d.JSONText("e.payload", "end_reason")+` AS end_reason,
+				ROW_NUMBER() OVER (
+					PARTITION BY e.session_id
+					ORDER BY e.occurred_at DESC, e.id DESC
+				) AS rn
+			FROM events e
+			WHERE `+s.d.InUUIDArray("e.session_id", "$1")+`
+			AND e.event_type = 'session_end'
+		) ends
+		WHERE rn = 1 AND end_reason IS NOT NULL
+	`, s.d.ArrayArg(sessionIDs))
+	if err != nil {
+		return nil, fmt.Errorf("end reasons by session: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, reason string
+		if err := rows.Scan(&id, &reason); err != nil {
+			return nil, fmt.Errorf("scan end reason by session: %w", err)
+		}
+		out[id] = reason
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("end reasons by session rows: %w", err)
+	}
+	return out, nil
 }
 
 // GetPolicies returns all policies ordered by creation date (newest

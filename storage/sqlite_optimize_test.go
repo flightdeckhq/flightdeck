@@ -116,12 +116,15 @@ func TestSQLiteGatherStatistics_GivesTheReadPoolPlannerStatistics(t *testing.T) 
 		t.Fatalf("Open wrote statistics (%q); a start's copy before migrating would not be the file as it was", stat)
 	}
 
+	start := time.Now()
 	took, err := db.GatherStatistics(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if took <= 0 {
-		t.Errorf("GatherStatistics took %v", took)
+	// It can be nothing: this takes a few milliseconds, less than a tick of
+	// Windows' clock.
+	if whole := time.Since(start); took < 0 || took > whole {
+		t.Errorf("GatherStatistics took %v of %v", took, whole)
 	}
 	for _, index := range []string{"events_session_idx", "probe_events_flavor_type_idx"} {
 		if stat := statOf(t, db, index); !strings.HasPrefix(stat, fmt.Sprint(runs*perRun)+" ") {

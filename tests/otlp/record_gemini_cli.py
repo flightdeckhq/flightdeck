@@ -27,9 +27,8 @@ A scenario states what its recording must show and is not written when the
 run did not show it. A model does not always do as asked: run it again.
 
 What is replaced beside what recorder.py replaces: base64 runs (a thought's
-signature), Google's ids of its answers, the size of the heap, which tells
-the machine's memory, and all but the beginning of Gemini CLI's own system
-prompt and of its list of tools.
+signature), Google's ids of its answers, and the size of the heap, which
+tells the machine's memory.
 
 Needs ``opentelemetry-proto``, and ``mcp`` for the MCP scenarios: the
 environment of the sensor's dev dependencies has both. Linux and macOS.
@@ -71,6 +70,15 @@ from agents.stub_model import (  # noqa: E402
 )
 from agents.terminal import Terminal  # noqa: E402
 from fixture_checks import FIXTURES, HEAP_FLAG  # noqa: E402
+from recorded_words import (  # noqa: E402
+    GEMINI_CLI,
+    GEMINI_NOTE,
+    OVERLOADED,
+    REFUSED,
+    STOPPED,
+    STUB,
+    reducer_of,
+)
 from recorder import (  # noqa: E402
     ATTRIBUTES_HEADER,
     REPO,
@@ -104,16 +112,9 @@ HOOK_EVENTS = ("SessionStart", "SessionEnd", "BeforeAgent", "BeforeModel", "Befo
 HOOK_NAME = "flightdeck"
 TOKEN = "tok_dev"
 
-# How much of Gemini CLI's system prompt and list of tools a recording
-# keeps: they are the same with every call and make up most of a request.
-_BOILERPLATE_KEPT = 200
-_BOILERPLATE = re.compile(
-    r'(?:\[\{"type":"text","content":)?"You are |\[\{"functionDeclarations":'
-)
 _HEAP = re.compile(r"--max-old-space-size=\d+")
 _RESPONSE_ID = re.compile(rb'responseId[\\]*"\s*:\s*[\\]*"([\w-]+)')
 
-NOTE = "alpha line\nbravo line\ncharlie line\n"
 AGENT_FILE = f"""---
 name: line-reader
 description: Reads a file and returns its second line.
@@ -242,11 +243,11 @@ def _rule(event: str, answer: Record, contains: str = "") -> Record:
 
 STOP = {
     "continue": False,
-    "stopReason": "Flightdeck: stopped for the recording",
+    "stopReason": STOPPED,
 }
 DENY = {
     "decision": "deny",
-    "reason": "Flightdeck: refused for the recording",
+    "reason": REFUSED,
 }
 READ = "Read the file note.txt and reply with its second line only"
 ECHO = "Call the echo tool of the reference MCP server with the text hello, then reply with its result only"
@@ -449,7 +450,7 @@ SCENARIOS = [
         "retry-json",
         "a provider that answers 503 once: an api_error, then an api_response for the second attempt",
         (Run(READ),),
-        stub=(gemini_error(503, "UNAVAILABLE", "The model is overloaded."), DONE),
+        stub=(gemini_error(503, "UNAVAILABLE", OVERLOADED), DONE),
         expect=_api_error(503, answered=True),
     ),
     Scenario(
@@ -588,8 +589,6 @@ def cleaner(
         text = scrub(text)
         for old, new in ids.items():
             text = text.replace(old, new)
-        if _BOILERPLATE.match(text) and len(text) > _BOILERPLATE_KEPT:
-            text = f"{text[:_BOILERPLATE_KEPT]}[cut by the recorder]"
         return without_blobs(_HEAP.sub(HEAP_FLAG, text))
 
     return clean
@@ -624,7 +623,7 @@ def _outcome(stdout: str) -> Record:
 
 
 def _prepare(box: Sandbox, scenario: Scenario, other: str) -> None:
-    (box.work / "note.txt").write_text(NOTE)
+    (box.work / "note.txt").write_text(GEMINI_NOTE)
     trusted = box.home / ".gemini" / "trustedFolders.json"
     trusted.write_text(json.dumps({str(box.work): "TRUST_FOLDER"}))
     if scenario.agent:
@@ -734,7 +733,7 @@ def record(
                 "version": version,
                 "system": f"{platform.system()} {platform.machine()}",
                 "source": "recorded",
-                "provider": "stub model" if stub else "Google",
+                "provider": STUB if stub else "Google",
                 "content": scenario.content,
                 "commands": [[clean(a) for a in c] for c in commands],
                 "config": [clean(config)],
@@ -747,7 +746,10 @@ def record(
                 manifest["saved_token_sent_there"] = all(
                     r["authorization"] == f"Bearer {TOKEN}" for r in other.requests
                 )
-            write_scenario(requests, out_dir, manifest, clean, hooks=read)
+            reducer = reducer_of(GEMINI_CLI, manifest)
+            write_scenario(
+                requests, out_dir, manifest, clean, hooks=read, reducer=reducer
+            )
             return Counter(str(r.get("event.name")) for r in log_records(requests))
     finally:
         ours.shutdown()

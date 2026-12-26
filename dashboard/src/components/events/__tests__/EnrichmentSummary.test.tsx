@@ -68,6 +68,17 @@ describe("EnrichmentSummary", () => {
     expect(screen.getByText("req_abc123")).toBeInTheDocument();
   });
 
+  it.each([
+    ["query_source", "unlisted"],
+    ["output_tokens_source", "estimated"],
+    ["output_tokens_source", "split"],
+  ])("lists an Agent SDK call's %s as sent: %s", (key, value) => {
+    render(<EnrichmentSummary event={makeEvent({ provider_metadata: { platform: "anthropic", [key]: value } })} />);
+    expect(screen.getByText(key).nextElementSibling).toHaveTextContent(value);
+    // The estimate before a call is another field, with a section of its own.
+    expect(screen.queryByText("estimated_via")).toBeNull();
+  });
+
   it("renders output_dimensions with total floats computed", () => {
     render(
       <EnrichmentSummary

@@ -11,6 +11,7 @@
 import type { Session } from "@/lib/types";
 import { CLIENT_TYPE_META, isClientType } from "@/lib/agent-identity";
 import { isClaudeCodeSession } from "@/lib/models";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * True when the session can receive and act on a directive:
@@ -89,6 +90,34 @@ export function stoppableSessions(sessions: Session[]): Session[] {
  */
 export function hasLiveCustomDirectiveSession(sessions: Session[]): boolean {
   return liveSessions(sessions).some(sessionRunsCustomDirectives);
+}
+
+/** Where the Directives page sends a directive, or why it must not. */
+export type DirectivePageTarget =
+  | { fields: { session_id?: string; flavor: string }; problem: null }
+  | { fields: null; problem: string };
+
+/**
+ * The target of a send from the Directives page: every run of
+ * ``flavor`` that is not a sub-agent, or the one run named in the Run ID
+ * field. A run id that is missing or malformed is a problem to show,
+ * never a send to the flavor.
+ */
+export function directivePageTarget(
+  mode: "session" | "flavor",
+  runIdField: string,
+  flavor: string,
+): DirectivePageTarget {
+  if (mode === "flavor") return { fields: { flavor }, problem: null };
+  const runId = runIdField.trim();
+  if (runId === "") return { fields: null, problem: "Enter the run's ID to send to one run." };
+  if (!isUuid(runId)) {
+    return {
+      fields: null,
+      problem: "This is not a run ID. Enter the whole ID (36 characters), not its short form.",
+    };
+  }
+  return { fields: { session_id: runId, flavor }, problem: null };
 }
 
 /** "1 run" / "3 runs": how many runs a directive reached. */

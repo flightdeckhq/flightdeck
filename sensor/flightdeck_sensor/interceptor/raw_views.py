@@ -113,6 +113,9 @@ class DeferredCall:
         event_type: EventType = EventType.POST_CALL,
     ) -> None:
         self._session = session
+        # The sub-agent scope the request was sent in: the call is reported
+        # in it, and a parsed stream's guard is built in it.
+        self._scope = session.context_scope()
         self._provider = provider
         self._call_kwargs = call_kwargs
         self._estimated = estimated
@@ -225,6 +228,7 @@ class DeferredCall:
         if isinstance(queue, collections.deque):
             queue.append(lambda: self.settle(None, self._headers, body_consumed=consumed))
 
+    @base.in_own_scope
     def settle(self, parsed: Any, headers: Any, *, body_consumed: bool | None = None) -> None:
         """Emit the post_call once, with whatever the caller parsed.
 
@@ -265,6 +269,7 @@ class DeferredCall:
         except Exception as emit_exc:
             _log.warning("Failed to post deferred post_call (%s)", type(emit_exc).__name__)
 
+    @base.in_own_scope
     def guard_stream(self, stream: Any) -> Any:
         """Hand a parsed SDK event stream (``create(stream=True)`` through
         a view) to the stream guard, which meters it as the caller
@@ -462,6 +467,7 @@ def deferred_proxy(response: Any, call: DeferredCall) -> Any:
     return DeferredResponse(response, call)
 
 
+@base.in_call_scope
 def send_deferred(
     real_fn: Any,
     kwargs: dict[str, Any],
@@ -508,8 +514,15 @@ def send_deferred(
         )
 
     if is_async:
+        # The request leaves when the caller awaits this, in the scope the
+        # policy check ran in.
+        scope = session.context_scope()
 
         async def _async_deferred() -> Any:
+            with session.pinned_scope(scope):
+                return await _sent()
+
+        async def _sent() -> Any:
             nonlocal call_kwargs
             call_kwargs = base._sending(session, call_kwargs)
             try:

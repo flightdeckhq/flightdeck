@@ -276,7 +276,7 @@
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"description\":\"Create made-by-child directory\",\"prompt\":\"Run `mkdir made-by-child` using the Bash tool, and do nothing else. Report back only whether it succeeded.\",\"subagent_type\":\"general-purpose\"}"
+          "stringValue": "{\"description\":\"[model text: 30 characters]\",\"prompt\":\"[model text: 106 characters]\",\"subagent_type\":\"general-purpose\"}"
          }
         },
         {

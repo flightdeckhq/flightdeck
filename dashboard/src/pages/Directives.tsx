@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useId, useMemo } from "react";
 import { useKeyedFetch } from "@/hooks/useKeyedFetch";
 import type { CustomDirective, CustomDirectiveParameter } from "@/lib/types";
 import { fetchCustomDirectives, fetchFlavors, triggerCustomDirective } from "@/lib/api";
 import { useFleetStore } from "@/store/fleet";
 import { useNow } from "@/hooks/useNow";
+import { directivePageTarget } from "@/lib/directives";
 import { truncateSessionId } from "@/lib/events";
 import { formatRelativeTime } from "@/lib/time";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -220,24 +221,25 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
     setParams((prev) => ({ ...prev, [name]: value }));
   }
 
+  const target = directivePageTarget(targetMode, sessionId, directive.flavor);
+  const targetProblemId = useId();
+
   async function handleSubmit() {
+    const fields = target.fields;
+    if (fields === null) return;
     setSubmitting(true);
     setResult(null);
     try {
-      const target =
-        targetMode === "session" && sessionId
-          ? { session_id: sessionId, flavor: directive.flavor }
-          : { flavor: directive.flavor };
       const { count } = await triggerCustomDirective({
         action: "custom",
         directive_name: directive.name,
         fingerprint: directive.fingerprint,
-        ...target,
+        ...fields,
         parameters: directive.parameters.length > 0 ? params : undefined,
       });
       const label =
-        targetMode === "session" && sessionId
-          ? `run ${sessionId}`
+        fields.session_id !== undefined
+          ? `run ${fields.session_id}`
           : `${flavorRunsLabel(count, directive.flavor)}, sub-agent runs not included`;
       setResult({ ok: true, message: `Directive sent to ${label}. Results will appear in the run timeline.` });
     } catch (e) {
@@ -344,6 +346,8 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                     onChange={(e) => setSessionId(e.target.value)}
                     placeholder="Run ID"
                     aria-label="Run ID"
+                    aria-invalid={target.problem !== null && sessionId.trim() !== ""}
+                    aria-describedby={target.problem !== null ? targetProblemId : undefined}
                     className="h-6 rounded-sm border border-border bg-surface px-1.5 text-[11px] text-text focus:outline-hidden focus:ring-1 focus:ring-(--primary)"
                   />
                 )}
@@ -402,7 +406,8 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                   size="sm"
                   className="h-6 px-3 text-[11px]"
                   onClick={handleSubmit}
-                  disabled={submitting}
+                  disabled={submitting || target.problem !== null}
+                  aria-describedby={target.problem !== null ? targetProblemId : undefined}
                 >
                   {submitting ? "Sending..." : "Send Directive"}
                 </Button>
@@ -417,6 +422,16 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                 >
                   Cancel
                 </Button>
+                {target.problem !== null && (
+                  <span
+                    id={targetProblemId}
+                    data-testid="directive-target-problem"
+                    className="text-[11px]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {target.problem}
+                  </span>
+                )}
               </div>
 
               {result && (

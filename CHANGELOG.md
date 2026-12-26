@@ -126,6 +126,10 @@ All notable changes to Flightdeck are documented here.
   re-attached, oldest first: always an array, the newest 100.
   `attachment_count` still counts all of them, and
   `GET /v1/sessions/{id}` still returns all of them.
+- The same run rows carry `end_reason`, the reason the run's newest end
+  gives: Claude Code's own (`clear`, `logout`, …), or `interrupted` for a
+  sub-agent that was cut off. It is absent when the run has no end or that
+  end names no reason.
 - The agent drawer's **Open in swimlane** reads `Open in swimlane ·
   3 runs`, in the accent of the Fleet row's runs chip, when the agent
   has two or more runs at once in the window the swimlane opens on, so
@@ -276,6 +280,17 @@ All notable changes to Flightdeck are documented here.
   on a failed model call now has an `llm_error`, so it counts in the
   error views; before, only the run's state showed it. A compacted
   conversation adds a `context_compacted` signal.
+- **The dashboard says what a Claude Agent SDK run's turns and calls
+  mean.** A turn's line in a run's Timeline and in the Live feed reads
+  `turn ended · 12.4s · 3 model turns · $0.012 reported`, and starts with
+  how the turn went when it did not go well: `turn ended · failed`,
+  `turn ended · error_max_turns`, `turn interrupted`. A model call whose
+  output count is not Claude Code's own ends with `output estimated`, and
+  the event that stands for the calls the SDK did not show with `calls not
+  in the stream`. The Prompts tab of a compaction in such a run says that
+  the event carries no captured text, not that capture is off: the SDK
+  never gives the summary. A Timeline or Live feed line too long for its
+  row now ends in an ellipsis and keeps its provider logo.
 
 ### Changed
 
@@ -420,6 +435,11 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A directive for one run is no longer sent to every run of the flavor
+  when the run's id is missing.** On the Directives page, "Specific run"
+  with an empty Run ID sent the directive to every live run of the flavor
+  except sub-agents. Send Directive now stays disabled, with the reason
+  beside it, until the field holds a whole run id.
 - **A Claude Code call with very long content is no longer lost on a busy
   machine.** The plugin cuts captured content that is over the event size
   limit, and did so inside the two seconds a POST has. When the cutting
@@ -468,14 +488,34 @@ All notable changes to Flightdeck are documented here.
   turn of a resumed run, or of a run on a custom transport, reports only
   the calls the SDK showed. Runs already stored keep their low output
   counts: there is nothing to correct them from.
-- **Claude Agent SDK runs: four corrections.** A `ClaudeSDKClient` run
+- **A Claude Agent SDK client that connects again is reported again.**
+  When a `ClaudeSDKClient` disconnected and connected again with `resume`
+  or `continue_conversation`, nothing of the second connection reached
+  Flightdeck: its calls, tokens and tools were missing, and a token budget
+  did not count them. The second connection now re-opens the session, adds
+  to it and closes it again. The sensor also takes the client's options as
+  they are when it connects, not when it was built: a `resume` you set on
+  your own options object in between was ignored, and a fork set up that
+  way was billed the first run's tokens again. A stop for one connection
+  no longer blocks the prompts of the next, and a client built before
+  `flightdeck_sensor.init()` or `patch()` is reported from its next
+  connection.
+- **A failed Claude Agent SDK run with `capture_prompts` off stores no
+  text.** The sensor sent the failed run's result, Claude Code's own
+  message about the failure, as `error.message` of its `session_end`
+  whatever the setting, up to 1,000 characters. With capture off the event
+  now says what failed and quotes nothing: `error.type`, such as
+  `max_turns`, and `error.http_status` when an API call failed with one.
+  With capture on, the message about a failed model call is in the run's
+  `llm_error`; for a call that failed without an HTTP status, such as a
+  refusal, it is there only. Runs stored before the upgrade keep the text
+  they hold.
+- **Claude Agent SDK runs: three corrections.** A `ClaudeSDKClient` run
   with the SDK's `wait_for_background_agents` option is reported; it was
   missing. A model call is dated when it ended, not when the next message
-  arrived, which was after its tools had run. With `capture_prompts` off,
-  a failed run's error no longer carries the model's own words (a
-  refusal's text). The run's MCP servers are listed as objects, like every
-  other client's, so the run drawer's MCP servers panel shows them and the
-  session list works on SQLite.
+  arrived, which was after its tools had run. The run's MCP servers are
+  listed as objects, like every other client's, so the run drawer's MCP
+  servers panel shows them and the session list works on SQLite.
 - **Claude Desktop's Code tab, and Claude Code under a service name of
   your own, are accepted over OpenTelemetry.** Flightdeck knew Claude Code
   by `service.name=claude-code` and rejected every session with another
@@ -599,6 +639,16 @@ All notable changes to Flightdeck are documented here.
   active with a Stop Agent button.** The drawer showed the run as it had
   last read it. It now reads the run again each time it opens it, and
   shows the state and the button only once that answer is in.
+- **A run open in two drawers no longer goes back to an older state.**
+  With a run open in Fleet's drawer and in the per-agent swimlane's, a
+  drawer that read the run again showed its own earlier read meanwhile,
+  so a run already shown as closed was active, with its Stop Agent
+  button, until the answer came. It now keeps showing the newest read of
+  the run, whichever drawer made it.
+- **The run drawer's state badge reads in both themes.** In the dark
+  theme `closed` was almost the colour of the drawer behind it, and in
+  the light theme every state's label was faint. Each label now has the
+  readable shade of its colour that the event badges use.
 - **More of the run drawer keeps keyboard focus.** "Open full detail →",
   its "← Back to run" and switching runs from inside the drawer dropped
   focus to the page behind it. Focus now goes to "← Back to run", back to

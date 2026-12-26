@@ -240,6 +240,12 @@ func digestOf(parts [][]byte) string {
 
 // mappingDigestsFile holds the digests; updateMappingDigestsEnv set to 1
 // rewrites it from the code as it is.
+//
+// The "(capture)" entries of claude-code-2.1.358 cover placeholders such as
+// "[model text: 364 characters]". That recording holds neither a real
+// model's words nor Claude Code's own to the model
+// (tests/otlp/content_rule.py), and with capture on the mapping sends a text
+// on as it came. The "(no capture)" entries cover no content.
 const (
 	mappingDigestsFile      = "testdata/otlp_mapping_digests.json"
 	updateMappingDigestsEnv = "FLIGHTDECK_UPDATE_OTLP_DIGESTS"

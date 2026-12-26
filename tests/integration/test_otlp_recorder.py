@@ -31,6 +31,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # noqa: 
 )
 
 from ..otlp import recorder  # noqa: E402
+from ..otlp.recorded_words import CODEX, reducer_of  # noqa: E402
 
 
 def _request(*values: str) -> dict[str, Any]:
@@ -199,9 +200,7 @@ def _codex_request(work: Path) -> bytes:
     records = [
         record(auth__request_id=_REQUEST_IDS[0], auth__cf_ray=_RAY),
         record(auth__request_id=_REQUEST_IDS[1]),
-        record(
-            error__message=f"refused, request id: {_REQUEST_IDS[0]}, cf-ray: {_RAY}"
-        ),
+        record(error__message=json.dumps({"id": _REQUEST_IDS[0], "ray": _RAY})),
         record(arguments=json.dumps({"cmd": f"cat {work}/three.txt"})),
     ]
     resource = {"attributes": [{"key": "host.name", "value": {"stringValue": "box-7"}}]}
@@ -236,18 +235,20 @@ def test_a_codex_scenario_is_scrubbed_with_its_hooks(tmp_path: Path) -> None:
     finally:
         server.shutdown()
     out = tmp_path / "codex-0.180.0" / "probe"
+    manifest = {
+        "scenario": "probe",
+        "agent": "codex",
+        "version": "0.180.0",
+        "system": "Linux x86_64",
+        "source": "recorded",
+        "provider": "stub model",
+        "content": True,
+        "commands": [["codex", "exec", "cat /home/user/project/three.txt"]],
+    }
     recorder.write_scenario(
         server.requests,
         out,
-        {
-            "scenario": "probe",
-            "agent": "codex",
-            "version": "0.180.0",
-            "system": "Linux x86_64",
-            "source": "recorded",
-            "content": True,
-            "commands": [["codex", "exec", "ok"]],
-        },
+        manifest,
         recorder.without_provider_ids(recorder.scrubber(work)),
         hooks=[
             {
@@ -256,6 +257,7 @@ def test_a_codex_scenario_is_scrubbed_with_its_hooks(tmp_path: Path) -> None:
                 "body": json.dumps({"cwd": str(work), "id": _REQUEST_IDS[1]}).encode(),
             }
         ],
+        reducer=reducer_of(CODEX, manifest),
     )
     text = (out / "001-logs.json").read_text()
     first, second = (f"req_{n:032d}" for n in (1, 2))
@@ -313,7 +315,9 @@ def test_a_codex_request_that_was_not_scrubbed_is_refused(tmp_path: Path) -> Non
         (recorder.without_provider_ids(scrub), {"agent": "codex"}, "no version"),
     ):
         with pytest.raises(SystemExit) as refused:
-            recorder.write_scenario([request], out, manifest, clean)
+            recorder.write_scenario(
+                [request], out, manifest, clean, reducer=reducer_of(CODEX, manifest)
+            )
         assert said in str(refused.value)
         assert not out.exists()
 

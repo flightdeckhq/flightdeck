@@ -1073,3 +1073,37 @@ export async function endPrivateAgent(page: Page, agent: PrivateAgent): Promise<
     });
   }
 }
+
+/** Register a custom directive named ``name`` (its fingerprint too), with
+ *  no parameters, for the private agent's flavor. Registering again
+ *  updates the same row. */
+export async function registerPrivateDirective(page: Page, agent: PrivateAgent, name: string): Promise<void> {
+  const resp = await page.request.post(`${API_URL}/v1/directives/register`, {
+    data: {
+      flavor: agent.flavor,
+      directives: [
+        {
+          fingerprint: name,
+          name,
+          description: "E2E fixture directive",
+          flavor: agent.flavor,
+          parameters: [],
+        },
+      ],
+    },
+  });
+  expect(resp.ok(), `register directive: ${resp.status()}`).toBe(true);
+}
+
+/** The fingerprint of the custom directive waiting for the run, or null;
+ *  asking takes it. */
+export async function takeDirective(page: Page, sessionId: string): Promise<string | null> {
+  const resp = await page.request.post(`${INGEST_URL}/v1/heartbeat`, {
+    data: { session_id: sessionId },
+  });
+  expect(resp.ok(), `heartbeat ${sessionId}: ${resp.status()}`).toBe(true);
+  const { directive } = (await resp.json()) as {
+    directive?: { payload?: { fingerprint?: string } | null } | null;
+  };
+  return directive?.payload?.fingerprint ?? null;
+}

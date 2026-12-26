@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -532,15 +531,11 @@ func TestClaudeCodeNamesAreBounded(t *testing.T) {
 		setAttr(rec, "tool_name", strVal(tool))
 		setAttr(rec, "tool_parameters", strVal(parameters))
 		d, _ := newTestDialect(newFakeStore())
-		m := d.MapLogs(context.Background(), exportOf(t, rec))
-		if len(m.Events) != 2 {
-			t.Fatalf("%s: %d events, %q", record, len(m.Events), m.Message)
+		events, _, messages := mapAll(t, d, []*collogs.ExportLogsServiceRequest{exportOf(t, rec)})
+		if len(events) != 2 {
+			t.Fatalf("%s: %d events, %q", record, len(events), messages)
 		}
-		var p map[string]any
-		if err := json.Unmarshal(m.Events[1].Payload, &p); err != nil {
-			t.Fatal(err)
-		}
-		return p
+		return events[1].P
 	}
 	mcp := string(mustMarshal(t, map[string]string{"mcp_server_name": long, "mcp_tool_name": long}))
 	if p := mapped(ccToolResult, long, ""); p["tool_name"] != cut {

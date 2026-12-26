@@ -107,38 +107,30 @@ export const DEFAULT_EVENTS_LIMIT: (typeof EVENTS_LIMIT_OPTIONS)[number] = 100;
 
 type StateBadge = { bg: string; color: string; border: string };
 
+/** A state's badge: its hue as the tint and border, and a badge text
+ *  token for the label, which reads over the tint in both themes where
+ *  the hue itself may not (closed's is almost the dark drawer's own
+ *  surface). */
+function stateBadgeOf(hue: string, text: string): StateBadge {
+  return {
+    bg: `color-mix(in srgb, var(${hue}) 15%, transparent)`,
+    color: `var(${text})`,
+    border: `color-mix(in srgb, var(${hue}) 30%, transparent)`,
+  };
+}
+
 // Closed-state badge serves double duty as the safe-default when an
 // unrecognised state string slips in (the lookup misses and we fall
 // through to this object). Declared standalone so the fallback at
 // `stateBadge` doesn't return `undefined` under noUncheckedIndexedAccess.
-const CLOSED_STATE_BADGE: StateBadge = {
-  bg: "color-mix(in srgb, var(--status-closed) 15%, transparent)",
-  color: "var(--status-closed)",
-  border: "color-mix(in srgb, var(--status-closed) 30%, transparent)",
-};
+const CLOSED_STATE_BADGE = stateBadgeOf("--status-closed", "--event-lifecycle-badge-text");
 
 const stateBadgeStyles: Record<string, StateBadge> = {
-  active: {
-    bg: "color-mix(in srgb, var(--status-active) 15%, transparent)",
-    color: "var(--status-active)",
-    border: "color-mix(in srgb, var(--status-active) 30%, transparent)",
-  },
-  idle: {
-    bg: "color-mix(in srgb, var(--status-idle) 15%, transparent)",
-    color: "var(--status-idle)",
-    border: "color-mix(in srgb, var(--status-idle) 30%, transparent)",
-  },
-  stale: {
-    bg: "color-mix(in srgb, var(--status-stale) 15%, transparent)",
-    color: "var(--status-stale)",
-    border: "color-mix(in srgb, var(--status-stale) 30%, transparent)",
-  },
+  active: stateBadgeOf("--status-active", "--success-badge-text"),
+  idle: stateBadgeOf("--status-idle", "--warning-badge-text"),
+  stale: stateBadgeOf("--status-stale", "--event-degrade-badge-text"),
   closed: CLOSED_STATE_BADGE,
-  lost: {
-    bg: "color-mix(in srgb, var(--status-lost) 15%, transparent)",
-    color: "var(--status-lost)",
-    border: "color-mix(in srgb, var(--status-lost) 30%, transparent)",
-  },
+  lost: stateBadgeOf("--status-lost", "--danger-badge-text"),
 };
 
 /** Whether a live change reports a state or ended_at other than
@@ -850,9 +842,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                       className="rounded-sm font-mono text-[10px] px-1.5 py-0.5"
                       style={{
                         background: stateBadge.bg,
-                        // The closed badge's own colour is too faint to read
-                        // in it how the run ended.
-                        color: endedByInterrupt ? "var(--text-secondary)" : stateBadge.color,
+                        color: stateBadge.color,
                         border: `1px solid ${stateBadge.border}`,
                         borderRadius: 3,
                       }}
@@ -2322,7 +2312,7 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
         )}
         {activeTab === "prompts" && (
           event.event_type === "session_signal"
-            ? <SignalPromptsPanel event={event} />
+            ? <SignalPromptsPanel event={event} session={session} />
             : event.has_content
               ? (
                 <PromptViewer

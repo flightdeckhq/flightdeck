@@ -381,8 +381,8 @@ func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 	if err := os.Rename(path, path+".away"); err != nil {
 		t.Fatal(err)
 	}
-	owedName := fmt.Sprintf("%020d-1-000001.json", time.Now().UnixNano())
-	owedFile := h.path(owedDir, owedName)
+	kept := owedName(1, time.Now())
+	owedFile := h.path(owedDir, kept)
 	for _, dir := range []string{path, owedFile} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -393,7 +393,7 @@ func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 		if err := r.Update(ctx, "s", &n, func() { t.Error("changed what could not be read") }); err == nil {
 			t.Error("want an error")
 		}
-		if r.sendOne(ctx, owedName) {
+		if r.sendOne(ctx, kept) {
 			t.Error("a kept event that could not be read counts as done")
 		}
 		return nil

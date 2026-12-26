@@ -327,7 +327,7 @@ flightdeck/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
 │   └── tests/
 │       ├── conftest.py         # Mock control plane + provider fixtures
-│       └── unit/               # 50 test files, plus the child-process helpers some of them run
+│       └── unit/               # The unit tests, plus the child-process helpers some of them run
 │           ├── _child_process.py
 │           ├── _lazy_patch_child.py
 │           ├── _signal_child.py
@@ -381,6 +381,7 @@ flightdeck/
 │           ├── test_stop_reason_errors.py
 │           ├── test_streaming_usage.py
 │           ├── test_token_cost_fields.py
+│           ├── test_subagent_calls.py
 │           ├── test_tool_capture_destination.py
 │           └── test_transport.py
 │
@@ -689,7 +690,7 @@ flightdeck/
 │   │                           # session_signals.json: every session signal, who sends it, and which carry tool input
 │   │                           # (workers, plugin, ingestion, sensor);
 │   │                           # otlp/ and agents/: payloads recorded from real agents (Testing strategy > Recorded payloads)
-│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the comparison of two recordings, the replayer
+│   ├── otlp/                   # The OTLP recorder, its drivers (Claude Code, Codex, Gemini CLI, GenAI frameworks), the fault proxy, the fixture checks, the rule for the texts of a recording, the comparison of two recordings, the replayer
 │   ├── agents/                 # The sandbox every real coding agent runs in, the stub model, the hook recorder, a pseudo-terminal, the drivers for OpenCode and GitHub Copilot CLI
 │   └── shared/                 # fixtures.py: pytest-free helpers shared by the integration conftest and the e2e seeder
 └── .github/workflows/          # ci.yml, release.yml, install-gate.yml
@@ -2631,15 +2632,17 @@ off: the sensor's own session, or, when the wrap passes
 session, with `parent_session_id` set to the sensor's session (or to
 the `parent_session_id` the wrap gave the child, for a grandchild). A
 child identity given in part is a wrap bug: the signal is dropped with a
-warning rather than sent on the wrong session. The event is posted
-synchronously, as the child `session_start` and `session_end` are, so
-it reaches ingestion before the child's `session_end`, after which the
-worker would drop it as a straggler on a closed session. The post is
+warning rather than sent on the wrong session. On a child that carries
+its calls (see below) the signal goes through the event queue, in order
+with them. Otherwise it is posted synchronously, as the child
+`session_start` and `session_end` are, so it reaches ingestion before the
+child's `session_end`, after which the worker would drop it as a
+straggler on a closed session. The post is
 one attempt with a 2-second timeout, because a hand-off happens mid-run
 and the transport's own 10-second timeout and retries would hold the
 agent between two turns; a failed post then follows the
 unavailability policy (`halt` raises `DirectiveError`, `continue` drops
-the signal). A directive in the response is applied on the sensor's own
+the signal). A directive in that response is applied on the sensor's own
 session and discarded on a child's, as the child `session_start` and
 `session_end` discard theirs. Nothing is sent once the session has
 ended or is shutting down (`end()`, a SIGTERM / SIGINT shutdown, or a
@@ -2657,30 +2660,74 @@ the guarded agent's session, child identity and `parent_session_id`
 given as for a hand-off, and is posted, bounded and skipped after the
 end exactly as a hand-off is.
 
-**Which session a sub-agent's calls land on.** A wrap's child
-sessions carry the run's structure: their `session_start`, their
-`session_end` and the hand-off signals. The model calls, `tool_call`,
-`llm_error`, MCP and `policy_*` events made during a child's turn stay
-on the sensor's own session, for the CrewAI, LangGraph, LlamaIndex,
-OpenAI Agents SDK and Google ADK wraps alike, so that session's row counts every token of the run.
-Enforcement is therefore per session: the sensor's session's token
-policy, and a Stop on that session, act on every agent of the run (the
-next model call raises `DirectiveError`). A child session posts only its
-start, end and framework signals (hand-off, guardrail) synchronously and drops a directive returned for
-it, so a directive addressed to a child is not acted on. Attributing
-each agent's calls to its child, with a Stop on a child halting that
-child only, is planned for every wrap together
-([#185](https://github.com/flightdeckhq/flightdeck/issues/185)).
+**Which session a sub-agent's calls land on.** A wrap may run a child's
+work inside the child's scope (`Session.enter_subagent_scope`, a context
+variable, so it follows the child's asyncio tasks and the threads started
+with a copied context, and nothing else). A scope opened with
+`new_subagent_scope(carries_calls=True)` carries the child's calls: every
+event of a model, tool or MCP call made in it, and the policy events
+about it, goes on the child, with the child's own running total in
+`tokens_used_session` and its latest `post_call` in
+`originating_event_id`. `mcp_server_attached` and
+`mcp_server_name_changed` stay on the sensor's session, because a
+connection belongs to the process and is announced once; the child's
+`session_start` context lists the servers attached so far.
 
-A wrap may also enter a child's scope around the child's work
-(`Session.enter_subagent_scope`, a context variable, so it follows the
-child's asyncio tasks and threads started with a copied context and
-nothing else). The scope changes no event: it records the call ids of
-the tool calls a model response made during the child's work, so a wrap
-that also sees the tool run can tell whether it is already reported. The
-LlamaIndex, LangGraph and Google ADK wraps use it; the LangGraph and
-Google ADK wraps also read it to nest a child opened inside another
-child's work.
+No framework wrap asks for that: the CrewAI, LangGraph, LlamaIndex,
+OpenAI Agents SDK and Google ADK children carry the run's structure
+(their start, their end, the hand-off and guardrail signals), and the
+calls made during a child's turn stay on the sensor's own session, so
+that session's row counts every token of the run and a Stop on it stops
+every agent of the run. The LlamaIndex, LangGraph and Google ADK wraps
+enter a scope all the same: it records the call ids of the tool calls a
+model response made during the child's work, so a wrap that also sees the
+tool run can tell whether it is already reported, and a child opened in
+it nests under it.
+
+The rules for a scope that carries calls:
+
+- **The session is fixed when the call is made.** Everything that reports
+  a call later than it was made (a stream guard, a raw response the
+  caller has yet to parse, a stream manager, a Gemini background run, an
+  MCP call in flight) keeps the scope the call was made in and reports
+  inside it (`Session.pinned_scope`), so a stream another task reads, or
+  the session's end settles, is still reported on the child that opened
+  it.
+- **Nothing is queued on a child after its end.** The worker adds no
+  tokens to a closed session, so an event of a child that has ended goes
+  on the nearest ancestor still open that carries calls, else the
+  sensor's session, with its tokens. `Session.send` queues every event of
+  the session and its children under the session's lock, and a child is
+  marked ended and its `session_end` queued under that same lock, so a
+  thread that was building the child's last event cannot slip it in
+  behind the end. The child's signals and its end use the queue; its start
+  is posted before its work begins. The end first settles the streams that
+  were dropped unread.
+- **A call in a thread that did not inherit the context** goes on the
+  sensor's session: still metered, still stopped with it.
+- **A framework that names the running agent from a task of its own**
+  gets a `SubagentScopeCell`: the wrap enters the cell before the run
+  starts, every task of the run inherits it, and changing its `current`
+  moves them all. A call keeps the scope that was current when it was
+  made.
+- **A Stop covers the session it names and everything running inside it.**
+  The next model call there raises `DirectiveError`; the process, the
+  parent and the siblings go on. A thread that outlives a stopped child is
+  refused as well. The stopped child's `session_end` has
+  `close_reason=directive_shutdown`.
+- **A child's event names its ancestors** in `directive_session_ids`, so a
+  Stop on the sensor's session arrives while only its children make
+  calls. The sensor applies a directive to the session the response names.
+- **The run's token budget is checked against the tokens of the whole
+  process**, before and after each call, whichever session the call is on.
+
+The sensor lets a scope carry calls only when the last response to an
+event listed the `child_directives` feature (see Ingestion API > Response
+envelope); it is read when the scope is made and holds for the child's
+life. Without it, a run whose calls are all on children would never fetch
+a Stop on its root, so the calls stay on the sensor's session. A child
+that carries no calls says `supports_directives=false` in its context:
+its start's response is discarded, and a Stop on it would do nothing.
 
 #### LangGraph graphs
 
@@ -3184,9 +3231,9 @@ stream instead. The `query()` wrap sits on the SDK's internal
 so a caller that imported `query` before `patch()` ran is still
 observed; the SDK version is pinned below 0.3 for that reason.
 
-Each `query()` call, and each `ClaudeSDKClient` connection, is one
-Flightdeck session. Its id is the Claude Code session id the SDK's
-`init` message reports, and it belongs to a separate agent:
+Each `query()` call, and each `ClaudeSDKClient` connection, is one run,
+reported as a Flightdeck session. Its id is the Claude Code session id
+the SDK's `init` message reports, and it belongs to a separate agent:
 `client_type=claude_agent_sdk`, with the sensor's `agent_type`,
 `agent_name`, `user`, `hostname` and flavor (the agent id differs from
 the sensor session's because `client_type` is part of its derivation).
@@ -3213,9 +3260,31 @@ the run does: the `query()` stream is exhausted or closed, or the
 an `error` with `type` (the result's `terminal_reason`, else its
 `subtype`), `http_status` when an API call failed with one, and, only
 under `capture_prompts`, `message`: the result's `errors`, or its text
-when an API error is what it holds. The result's text is otherwise the
-model's own words (a refusal, for one), which the run's last `post_call`
-already carries under capture.
+when an API call failed with an HTTP status. A model call that failed
+without one is quoted by its `llm_error` alone. A refusal is such a call:
+Claude Code closes the turn with a message of its own (`error`
+`invalid_request`, `stop_reason` `refusal`) and repeats its text as the
+result, and what the model wrote before it stopped is in the call's
+content like any reply.
+
+A client can connect again after it disconnected, or after its connection
+failed. Each connection is observed on its own, when `connect()` is
+called: for the sensor session active then, from the client's options as
+they are then, and with callbacks of its own. So a client built before
+`init` or `patch` is observed from its next connection, a change to its
+options between two connections counts, and a stop or a budget notice
+ends with the run it came for. The options are copied for the connection:
+the client's `options` stay the application's own. A `connect()` on a
+client that never disconnected first ends the run before it.
+
+Claude Code keeps the session id when the new connection resumes the
+session (`resume` or `continue_conversation`) and gives another one
+otherwise, and with `fork_session`. The same id is the same Flightdeck
+session: another `session_start` re-opens it (see Session attachment
+flow), the run's events and tokens add to the ones before, and its
+`session_end` closes it again. A connection that resumes is counted like
+any resumed run (see Token counts), also when the same client reported
+the run before.
 
 A client's messages are read from `receive_messages()` and from
 `receive_response()`, both wrapped: with the SDK's
@@ -3401,6 +3470,27 @@ Control), else it is null.
 A tool's result and error text are held in memory only until its event is
 sent.
 
+**Text outside content.** Captured text goes in an event's `content`.
+Three fields outside it can hold text the SDK supplies too, and hold it
+only under `capture_prompts`:
+
+| Field | Capture on | Capture off |
+|---|---|---|
+| `error.message` of a `tool_call` or `mcp_tool_call` | the failed tool's error text | `<redacted>` |
+| `error.error_message` of an `llm_error` | `Claude Code API error: <error value, else HTTP status>`, then the result's text, cut at 200 characters | the same without the text |
+| `error.message` of a `session_end` | the result's `errors`, or its text when an API call failed with an HTTP status, cut at 1000 characters | absent |
+
+An event's other strings are names, ids, the run's context and Claude
+Code's own fixed values: a result's `subtype`, `terminal_reason` and
+`stop_reason`, the `error` value of a failed call, a refusal's
+`decision_reason_type`, and what started a turn or a compaction. Some
+of the SDK's text is read in neither mode: the wording of a
+`permission_denied` message (`message`, `decision_reason`), the inputs in
+a result's `permission_denials`, its `structured_output`, a background
+task's summary, and what the CLI writes to stderr, which goes to the
+application's `stderr` callback when it set one and else to the process's
+own stderr.
+
 The billing mode follows the plugin's precedence, over the CLI's
 environment (the process's, overlaid by the options' `env`): an explicit
 `FLIGHTDECK_BILLING_MODE`; `metered` on a cloud provider
@@ -3525,6 +3615,9 @@ verifies fingerprint match, runs the handler with a 5-second timeout via
 `_run_handler_with_timeout`, and enqueues a `directive_result` event with
 `directive_status` (`"success"` or `"error"`), `result`, and `error`.
 Never raises — always fails open.
+For a directive addressed to a child session the handler runs once, its
+context names the child and the child's tokens and model, and the result
+goes on the child.
 
 `_run_handler_with_timeout(handler, ctx, params)` uses SIGALRM on Unix when
 running on the main thread. On Windows OR on any non-main thread the SIGALRM
@@ -3542,7 +3635,11 @@ Acknowledgement events: in `_apply_directive`, before acting on
 action-specific result dict (e.g. `from_model` / `to_model` for degrade,
 `reason` for shutdown). For shutdown variants the sensor calls
 `EventQueue.flush` synchronously before raising the shutdown flag so the
-acknowledgement is not lost when the process exits. The synchronous flush
+acknowledgement is not lost when the process exits. A directive addressed
+to a child is acknowledged on the child, with no flush: the process goes
+on. For a stop the refusal is in force before the acknowledgement is
+queued, and a child that has already ended acknowledges nothing, since
+the event would then land on its parent. The synchronous flush
 is safe because `_apply_directive` runs on the dedicated directive handler
 thread, not the drain thread; `Queue.join` on the event queue makes
 progress without self-deadlock.
@@ -3559,17 +3656,23 @@ before shutdown.
 
 ### Token race / forced degrade
 
-`Session.record_usage` returns the post-increment `_tokens_used` total
-atomically (return type is `int`). The increment AND the read happen inside
+`Session.record_usage` adds a call's tokens to the total of the session
+it is recorded on (the child whose scope the call was made in, or the
+sensor's session) and to the total of the process, and returns both,
+with that child, as `UsageTotals(session, process, child)`. The
+increments AND the reads happen inside
 the same `with self._lock:` critical section so a concurrent caller cannot
 read the value after another thread's increment has bled into it.
+`Session.tokens_used` and `get_status()` are the process total.
 
 `_post_call` order of operations: (1) `record_usage` returns the
-post-increment total atomically, (2) `record_model`, (3)
-`_build_payload(..., tokens_used_session=session_total,...)` with the
-captured value passed explicitly. This guarantees `tokens_used_session`
-reports the correct total under both single-threaded and concurrent use
-.
+post-increment totals atomically, (2) `record_model`, (3)
+`_build_payload(..., child=totals.child,
+tokens_used_session=totals.session, ...)` with the captured values passed
+explicitly. This guarantees `tokens_used_session`
+reports the correct total of the session the event goes on under both
+single-threaded and concurrent use. The check after the call
+(`policy_decision_post`) uses `totals.process`: the budget is the run's.
 
 `PolicyCache._forced_degrade` is a boolean flag that arms a forced DEGRADE
 decision in `check`. Set by `set_degrade_model(model)` when the sensor
@@ -3583,6 +3686,13 @@ source="server")` regardless of token thresholds. Required because the
 worker's policy evaluator may issue a DEGRADE directive based on its own
 cumulative count without populating the sensor's local `degrade_at_pct`
 cache (preflight policy fetch can fail silently).
+
+A DEGRADE addressed to a child is kept on the child's scope and swaps the
+model of that child's calls and of the children running inside it only.
+`check` takes it as `child_degrade` and the order is: a forced degrade of
+the run (the child's model wins over the run's), the run's block, the
+child's degrade, the run's own degrade threshold, warn. The
+`PolicyResult` names the model to use in `degrade_to`.
 
 On a DEGRADE decision `_pre_call` sends the call to `degrade_to`: it
 swaps `model` and drops the request parameters the provider names as
@@ -3618,7 +3728,8 @@ control plane envelopes. All use `model_validate` and fail open on
   `block_at_pct`, `unavailable_policy`.
 - `DirectiveResponseSchema`: validates the `directive` object inside an
   ingestion response envelope. Fields: `action`, `reason`, `grace_period_ms`,
-  `degrade_to`, `payload`.
+  `degrade_to`, `payload`, `session_id` (the session the directive is
+  addressed to).
 - `SyncResponseSchema`: validates `POST /v1/directives/sync` response.
   Fields: `unknown_fingerprints: list[str]`.
 
@@ -4351,7 +4462,7 @@ only while a whole attempt fits before the hook's 25-second deadline; a
 refused connection or a status is reported after the first attempt.
 Every send of a session's `session_start` is the same event, since a
 server can store one and answer after the poster gave up: its `id` (a
-UUID) and `timestamp` are recorded before the first POST in
+UUID), `timestamp` and turn (see Turns) are recorded before the first POST in
 `start-pending-${sessionId}.json` (recorded under the file's lock
 directory, which re-reads it first, so concurrent hooks converge on one
 record on any file system, a stale record's replacement included) and
@@ -4359,7 +4470,7 @@ reused by `SessionStart`'s second
 attempt and by a later hook's backstop, and the worker's
 `(id, occurred_at)` dedup keeps one. A sub-agent's child session has a
 record of its own: `SubagentStart`'s child `session_start` and the
-backstop a hook inside the sub-agent sends carry the same id and time,
+backstop a hook inside the sub-agent sends carry the same id, time and turn,
 and a resume (`SubagentStart` for a child its `SubagentStop` closed)
 starts with a new one. The record goes once a
 `session_start` is acknowledged, at `SessionEnd`, when ingestion refuses
@@ -4561,8 +4672,8 @@ and `mcp_tool_call` alike), so a copy sent again is stored once. Before
 its POST the hook records the event as owed in
 `tool-calls-<session id>.json`, keyed by `tool_use_id`, with what only
 the hook knows and no content: the tool name, whether it failed and was
-interrupted, its duration, the `mcp_server` hint, the event's time and
-the transcript it came from; the entry is dropped once the server
+interrupted, its duration, the `mcp_server` hint, the event's time and turn,
+and the transcript it came from; the entry is dropped once the server
 accepts the event or refuses it for good, as for a turn (see Hook
 configuration). When the POST fails, the entry is
 released, as a turn's claim is, and the next hook of the same session
@@ -5009,6 +5120,40 @@ Sessions carry `flavor=claude-code`, `agent_type=coding`, and
 cloud signals that tell plugin sessions apart live in `context` (see
 `session_start` with context above).
 
+### Turns
+
+Claude Code gives every prompt an id: `prompt_id` on a hook, `promptId` on
+the user records of a transcript. A subagent's hooks and transcript carry
+the id of the parent's prompt. The plugin sends it as `turn_id` (see Turn
+and call links):
+
+| Event | Its turn |
+|---|---|
+| the `post_call` of a transcript turn | the `promptId` of the user record before the call. When that record has none, the last one a user record before it had, so a record without an id does not cut a turn in two |
+| the `post_call` of a compaction | the `promptId` of its instruction record (see Per-turn flush). `/compact` is a prompt with an id of its own; an automatic compaction has the id of the prompt it interrupts |
+| any other | the hook's `prompt_id` |
+
+A `post_call` never takes the hook's id, because a flush can send the calls
+of an earlier prompt: when the transcript names none, it goes without.
+
+An event sent later than it happened keeps its turn. Whatever the plugin
+records until the server has it holds the id, and the id of the hook that
+sends it in the end is never used instead:
+
+| Record | The turn it holds |
+|---|---|
+| an owed tool event (see Tool calls and failures) | its own hook's. An entry without one, as an earlier plugin release wrote it, takes the turn of the call that asked for the tool, read from the transcript, else none. The `promptId` of the tool's result is no substitute: Claude Code can write a result under the prompt that follows, as it does a subagent's hand-back |
+| the events a directive owes (see Enforcement) | that of the hook whose request brought the directive |
+| a child's pending `session_start` (see `session_start` with context) | that of the first hook that tried to send it |
+
+The dispatcher puts the hook's id on the fields every event starts from, and
+`sendEvent` (`core/poster.mjs`), which the events of both plugins pass, keeps
+the contract: it takes `turn_id` off the types that belong to no turn, and
+off any event where the value does not have the form ingestion accepts, which
+would refuse the whole event for it. The first `SessionStart` of a session
+has no prompt yet, and hooks of an older Claude Code may have none, so their
+events carry no turn.
+
 ### `SessionEnd`
 
 Claude Code allows `SessionEnd` hooks 1.5 seconds in total before it
@@ -5252,8 +5397,8 @@ tells it the result as a new message. The events are the same.
 **Turn.** Every event that may carry one has as `turn_id` the id of the
 message that started the run: a prompt, or a request to compact. A
 sub-agent's events carry the turn its parent was in when the sub-agent's run
-began, which is the turn of the outermost session. The queue takes the field
-off the three types that never carry it (see Turn and call links).
+began, which is the turn of the outermost session. The shared poster takes the
+field off the types that never carry it (see Turn and call links).
 
 ### Events
 
@@ -5379,8 +5524,18 @@ off, as `name`, `transport` and `server_url`: a URL without its user name,
 password, query and fragment, or the command and its arguments. OpenCode has
 filled in the variables by then (`{env:NAME}`), so the plugin takes them out
 again: a value of a variable in OpenCode's environment that stands in a
-command or in a URL's path is written as `${NAME}`. A URL's host is shown as
-it is, also when it came from a variable. Left alone are values of fewer than
+command or in a URL is written as `${NAME}`. It does so in the address as
+OpenCode gives it, and only then has the URL read (MCP Protection Policy >
+Identity model): reading rewrites escapes and cuts the query off, and a value
+would not be found any more. The shown form of the result is sent, so a
+`${NAME}` somebody typed is never expanded. In a URL, a typed
+`${NAME:-default}` is one piece: it is sent as `${NAME}` whatever value stands
+in the default, and a value that holds only its beginning or its end is taken
+out with all of it. A name written into the default would end it at that
+name's `}`, and the rest of the default would be sent.
+
+A URL's host is shown also when it came from a variable, unless the variable's
+name says that it is a secret. Left alone are values of fewer than
 8 characters, values that begin like a file path, and the names of the user
 and the machine, which the event carries anyway. The first two do not hold
 for a variable whose name says that it is a secret, because `KEY`, `TOKEN`,
@@ -5390,6 +5545,18 @@ than 4 characters are left alone. A secret that begins with `/` in a variable
 of any other name is taken for a path and shown. A value OpenCode read from a
 file (`{file:...}`) cannot be told from one that was typed in, and is shown
 like any other argument.
+
+A server is sent without `server_url` when there is no address to show:
+
+- its URL cannot be read, or is no `http` or `https` one;
+- one variable holds the beginning of the host and what stands before it: the
+  whole address (`{env:MCP_URL}`), or its scheme and host. A `${NAME}` typed
+  there gives no URL either;
+- one variable holds the beginning of the path, alone or with the end of the
+  host, and an `@` follows it before the next `/`: with `${NAME}` in its place,
+  what follows the `@` would read as the host;
+- one variable holds the end of the path and the beginning of the query, so
+  what follows it is the query's.
 
 **Calls inside Code Mode.** OpenCode can let the model write code that calls
 tools, in the one tool `execute`. Its events name the `execute` alone; only
@@ -5638,20 +5805,23 @@ is sent without any of this text.
 
 **Events that could not be sent** are kept, without their content, at most
 200 per agent and 47 hours (ingestion refuses an event older than 48), and
-the next hook sends them, oldest first. A hook that can only report sends
-them before its own event and has its whole time for it, less the quarter
-of a second above. A hook whose answer the agent waits for decides and
-sends its own event first, then spends at most 100 ms on kept ones in all
-and stops at the first that does not finish in that time; the rest stay
-for a later hook. Two of its events stay behind kept ones: a `session_end`
-behind any, because a call the server gets after the end is not counted,
-and a `session_start` behind the kept end of the same session's last run,
-which would close the new one. A kept event that cannot be read holds up
-the ones after it for a minute, is then passed over, and is deleted after
-47 hours. Past 200 the oldest goes. Kept is what a later attempt can
-deliver: after no answer, a refused token, a 404, a 429 or a 5xx. An event
-ingestion itself refuses (a 400 with its error, a 413) is dropped, and so
-is one kept for another server than the saved one.
+the next hook sends them, oldest first. An event is kept behind all that
+are there already, whatever the clock says: two hooks can keep theirs
+within one tick of it, up to 16 ms on Windows, and it can be set back. A
+hook that can only report sends them before its own event and has its
+whole time for it, less the quarter of a second above. A hook whose answer
+the agent waits for decides and sends its own event first, then spends at
+most 100 ms on kept ones in all and stops at the first that does not
+finish in that time; the rest stay for a later hook. Two of its events
+stay behind kept ones: a `session_end` behind any, because a call the
+server gets after the end is not counted, and a `session_start` behind the
+kept end of the same session's last run, which would close the new one. A
+kept event that cannot be read holds up the ones after it for a minute, is
+then passed over, and is deleted after 47 hours. Past 200 the oldest goes.
+Kept is what a later attempt can deliver: after no answer, a refused
+token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a 400
+with its error, a 413) is dropped, and so is one kept for another server
+than the saved one.
 
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:
@@ -5790,7 +5960,9 @@ enforcement on, the plugin applies it to the session's control state
 | `custom` | Not supported: `directive_result` with `directive_status=error`. |
 
 The events are built by the shared `core/directives.mjs` from Claude
-Code's words, which `claude_code/control.mjs` holds (see Shared modules).
+Code's words, which `claude_code/control.mjs` holds (see Shared modules). The
+policy event has the turn the directive arrived in, also when the next
+prompt's hook sends it (see Turns).
 
 A subagent's hooks also apply the control state of the session that
 spawned it, so stopping a session stops its subagents.
@@ -6202,11 +6374,14 @@ session ids besides the event's own whose pending directive this client
 will act on. A client that runs sub-agents in one process sends a
 sub-agent's ancestors, so a directive for the run reaches it on whichever
 session's event it sends next; a client whose chain is deeper sends the
-root and the nearest 15. The sensor and the Claude Code plugin do not send
-it. Only ingestion's directive lookup reads the field (see Response
-envelope). It is a field of the worker's event structure so that a case
-variant of its name is refused like any other, and the worker stores it
-nowhere.
+root and the nearest 15. The sensor sends it on every event of a child
+that carries its calls, except the child's start and end (see Sub-agent
+framework coverage). The Claude Code plugin does not send it: a
+subagent's hooks apply the control state of the session that spawned it
+themselves (see Plugin > Enforcement). Only ingestion's directive lookup
+reads the field (see Response envelope). It is a field of the worker's
+event structure so that a case variant of its name is refused like any
+other, and the worker stores it nowhere.
 
 Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
@@ -6334,8 +6509,8 @@ carries the turn it happened in, not the one it was sent in.
 
 The client keeps this table. Ingestion checks the form of the value alone,
 on every event type; running text, which has spaces, does not pass. The
-OpenCode plugin sends it; the sensor, the Claude Code plugin and the OTLP
-receiver do not. An event sent without one is stored without the key, and no
+Claude Code and OpenCode plugins send it; the sensor and the OTLP receiver
+do not. An event sent without one is stored without the key, and no
 migration fills it in on stored rows. There is no column or index for it:
 a run's events are read whole through `events_session_idx` and grouped in
 memory by `GET /v1/sessions/:id/turns` (see API > Turns of a run).
@@ -6576,8 +6751,9 @@ session's event took a Stop.
 An event that names only a `parent_session_id` never receives its parent's
 directive. A directive is delivered once, and a client that does not ask
 for its ancestors' directives may discard the response to a sub-agent's
-event, as the sensor does for a child's start and end; handing it the
-parent's Stop there would lose the Stop.
+event, as the sensor does for the start of every child and for all the
+posts of a child that carries no calls; handing it the parent's Stop
+there would lose the Stop.
 
 `features` lists what this server does that a client must not assume of
 every server, and is on every 200 response of `POST /v1/events`. Its one
@@ -6823,14 +6999,14 @@ activity, and a spent token budget raises `BudgetExceededError` or
 `DirectiveError`. An engine that retries the failed activity opens the
 session again, and after a Stop the new attempt runs on. A spent budget
 does not reliably stop it either: the server issues its stop after a call
-that is over the limit, and the sensor learns of it from the response to a
-later event. The new attempt may be refused its first call, when a stop
-from the attempt before it is still pending; it may make more calls before
-it is stopped; and an attempt of only a call or two can finish without
-being stopped. Tell the engine not to retry these two types; in Temporal
-they go in the `non_retryable_error_types` of the activity's
-`RetryPolicy`, by name. When a framework raises an exception of its own
-around one of them, the engine sees that type instead.
+that leaves the session over its limit, and the sensor learns of it from
+the response to a later event. The new attempt may be refused its first
+call, when a stop from the attempt before it is still pending; it may make
+more calls before it is stopped; and an attempt of only a call or two can
+finish without being stopped. Tell the engine not to retry these two
+types; in Temporal they go in the `non_retryable_error_types` of the
+activity's `RetryPolicy`, by name. When a framework raises an exception of
+its own around one of them, the engine sees that type instead.
 
 ### Heartbeat and health
 
@@ -7680,20 +7856,20 @@ the parent it was published with. An ancestor that arrived in a later
 assembly is a root of its own, with its own calls and tools, in that
 assembly and every one after it, and the agent's later events keep the
 `agent_name`, agent id and parent it was published with
-(`parent_session_id` is also written once). A late ADK log record whose call
-was already assembled is dropped with its content; the call keeps its
-tokens. A trace's staged records are deleted 1 hour after a `complete`
-assembly and 24 hours after any other, so late ancestry can still be
-used while its session can still be re-attached; a sweep every 10
-minutes deletes expired traces, and one every minute deletes staged
+(`parent_session_id` is also written once). A late ADK log record whose
+call was already assembled is dropped with its content; the call keeps
+its tokens. A trace's staged records are deleted 1 hour after a
+`complete` assembly and 24 hours after any other, so late ancestry can
+still be used while its session can still be re-attached; a sweep every
+10 minutes deletes expired traces, and one every minute deletes staged
 content more than 24 hours and 30 seconds after it was staged. On a
 server that keeps no OTLP content the second sweep deletes all staged
 content, reading no timestamp, and also runs when the assembler starts.
 A record that arrives after its trace's rows were deleted starts a new
-trace row with no ancestry: it is assembled as a trace whose root never arrived, its
-calls going to the unattributed session, and a record already assembled
-before is published under the same ids again, which the worker drops as
-copies.
+trace row with no ancestry: it is assembled as a trace whose root never
+arrived, its calls going to the unattributed session, and a record
+already assembled before is published under the same ids again, which
+the worker drops as copies.
 
 **Sessions.** Each `invoke_agent` span with a `gen_ai.agent.name` is a
 session. An agent span with no agent span among its ancestors is a
@@ -7888,8 +8064,8 @@ the exporter declares capture, and is deleted when the trace is
 assembled, or by the sweep once it has been staged for 24 hours and 30
 seconds (all of it at every sweep when the server keeps no OTLP
 content). With capture off nothing is staged, and no content reaches any
-table. Assembled content lands in `event_content` like any other, stored as the framework
-sent it, never converted to a provider's format, with
+table. Assembled content lands in `event_content` like any other, stored
+as the framework sent it, never converted to a provider's format, with
 `provider=otel_genai`. A `post_call` carries content when its call has
 input messages, output messages or system instructions (tool definitions
 alone describe the agent, not the call, so a call with only those
@@ -9948,8 +10124,8 @@ no 500 leaves the operator without a reason.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
-| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), and `attachments` (their times, oldest first, the newest 100, always an array) |
+| `GET` | `/v1/fleet` | Fleet summary: agents with state rollup, total sessions, total tokens, recent_sessions rollup (each run with `attachments`, the times it was re-attached, the newest 100, and `end_reason`, the reason its newest `session_end` names, absent without one), and runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — sourced from the agent's most recent session's `context` JSON through a correlated join to that session), `context_facets` (the 50 most common values of each of the nine runtime-context keys: those seven, `hostname` and `user`) |
+| `GET` | `/v1/sessions` | Paginated session listing; filters: `agent_id`, `flavor`, `framework`, `state`, `error_type`, `policy_event_type`, `mcp_server`, `from` (default: 7 days ago), `to` (omitted, no upper bound on `started_at`: Postgres stamps it, so ending the range at the API's clock would drop a session that just started whenever that clock reads behind), `q`, `parent_session_id`, `is_sub_agent`, `has_sub_agents`, `agent_role[]`, `include_pure_children`, `include_parents`, `close_reason`, `estimated_via`, `terminal`, `matched_entry_id`, `originating_call_context`; returns per-session aggregates (`error_types[]`, the error types of the session's `llm_error` and failed `tool_call` events, which the `error_type` filter matches the same way; `policy_event_types[]`, `mcp_server_names[]`, `close_reasons[]`, `estimated_via_values[]`, `has_terminal_error`, `matched_entry_ids[]`, `originating_call_contexts[]`), `child_count`, `attachment_count` (the number of re-attachments to the session, surfaced as the agent drawer Runs-tab attached pill), `attachments` (their times, oldest first, the newest 100, always an array), and `end_reason` (the `end_reason` of the run's newest `session_end` event, absent when the run has no end or that end names none) |
 | `GET` | `/v1/sessions/:id` | Session detail: metadata (including `close_reasons`, the distinct `close_reason` values of its `session_end` events, and `capture_prompts`, the session's stored capture posture: `true` or `false` once a `session_start` declared it, `null` while none has, and `has_pending_directive`, whether a stop waits for it) + chronological events (always an array, empty until the first event row lands) + attachments array |
 | `GET` | `/v1/sessions/:id/turns` | A run arranged into turns, newest first: each with its prompt, model calls, tools, sub-agents, errors, policy events and signals, their latency, tokens and cost, and no captured text; params `limit` (1 to 50, default 20), `before`, `turn` (see Turns of a run) |
 | `GET` | `/v1/agents` | Paginated agent listing; filters: `agent_type`, `client_type`, `state`, `hostname`, `user`, `os`, `orchestration` (multi-value — OR within a dimension, AND across; `os` and `orchestration` use any-session EXISTS semantics on `sessions.context`), `search` (case-insensitive substring on `agent_name` + `hostname`; `%`, `_` and `\` match literally), `updated_since`; `sort` + `order`; `limit` (default 25, max 100) + `offset`. Each row carries the sub-agent rollup fields `agent_role` and `topology` (`lone` / `parent` / `child`) plus the runtime-context projection (`os`, `arch`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name` — latest-session-only, same source as the `/v1/fleet` projection) |
@@ -11150,8 +11326,20 @@ and `GET /v1/sessions` fills the same field of its rows, the parents
 `store.MaxListedAttachments` (100) of them: a scheduled job re-attaches
 one session id for months, and both listings are read on every page
 load. `attachment_count` counts all of them, and
-`GET /v1/sessions/:id` returns all of them. `close_reasons`,
-`capture_enabled` and the parent's agent id are
+`GET /v1/sessions/:id` returns all of them.
+
+Both listings' rows also carry `end_reason`, why the run ended as its
+client put it: the `end_reason` of the run's newest `session_end` event
+(newest by `occurred_at`, then `id`, the order `GET /v1/events` lists
+them in). It is absent when the run has no end or that end names no
+reason. After an end, a resume and a later end it is the later end's; a
+resumed run that is still open keeps the earlier end's, so a client reads
+it together with `state`. As with `attachments`, one further query answers
+for all the rows of a page, the parents `include_parents` adds included
+(`store.endReasonsBySession`, on `events_session_idx`), so a page never
+asks once per row.
+
+`close_reasons`, `capture_enabled` and the parent's agent id are
 computed in the outer query, for the kept rows only: the inner query
 ranks every run of the page's agents and carries only the columns
 the rank and the row need. The other heavy correlated-subquery columns of
@@ -12265,19 +12453,22 @@ it shows what it last read of the run, without the state badge, the
 Stop Agent control and the duration of a run last read as open: the run
 may have ended since. If that read fails, they stay hidden. Two drawers
 open on the same run share their reads: one read answers every opening
-and every live change asked for before it started. While a drawer is
-open, the
-fleet store's live stream tells it when to refetch: on an
-`mcp_server_attached` event of the run (the MCP SERVERS panel), when
-the store's `lastSessionChange` reports the run in a `state` or with
-an `ended_at` other than the drawer last asked for (the worker marking
-it stale or lost, a close, a revival; recorded even for a run the page
-does not hold), and when `resyncSeq` moves after the stream
-reconnected. "Last asked for" is the change the drawer last refetched
-for, or, before any since it opened the run, what it shows: a refetch
-reads the run after the change it was started for, so a quick revival
-that arrives while a stale refetch is in flight refetches again even
-though the screen still shows the run active. The state badge carries
+and every live change asked for before it started. While a drawer
+refetches, for a new page size too, it keeps showing the newest read of
+the run, its own or the other drawer's, and a read that arrives after
+one started later than it is not shown, so a run one of them has shown
+as closed does not go back to active. While a drawer is open, the fleet
+store's live stream tells it when to refetch: on an
+`mcp_server_attached` event of the run (the MCP SERVERS panel), when the
+store's `lastSessionChange` reports the run in a `state` or with an
+`ended_at` other than the drawer last asked for (the worker marking it
+stale or lost, a close, a revival; recorded even for a run the page does
+not hold), and when `resyncSeq` moves after the stream reconnected.
+"Last asked for" is the change the drawer last refetched for, or, before
+any since it opened the run, what it shows: a
+refetch reads the run after the change it was started for, so a quick
+revival that arrives while a stale refetch is in flight refetches again
+even though the screen still shows the run active. The state badge carries
 `data-testid="session-drawer-state"` and the state in `data-state`.
 
 A closed run whose latest `session_end` has `end_reason=interrupted` (a
@@ -12289,9 +12480,9 @@ and on the parent's card when the parent is such a run. Its end row reads
 `close_reason` other than `normal_exit` is there to show instead. No other
 `end_reason` changes these: they are ways a user leaves Claude Code, and any
 of them is listed as "End reason" in the end event's details. Only the latest
-end counts, since a subagent can be interrupted, resumed and then finish. The
-sessions listing the tab reads does not carry the reason, so each closed
-Claude Code row asks `GET /v1/events` for its run's newest `session_end`;
+end counts, since a subagent can be interrupted, resumed and then finish. In
+the tab each closed Claude Code row asks `GET /v1/events` for its run's
+newest `session_end`, the event the listing's `end_reason` is read from;
 until the answer arrives, or when it fails, the row reads `closed`.
 
 Operator-facing prose calls a session a **run**; the drawer is the
@@ -12317,7 +12508,11 @@ Prompts tab shows its captured text instead, and without it the
 capture-disabled message for a signal whose text the plugin always
 sends while capture is on (`context_compacted`, `notification`,
 `task_created`, `task_completed`, `elicitation_requested`), otherwise
-"This event carries no captured text." An embeddings event's Prompts
+"This event carries no captured text." A `context_compacted` signal of a
+Claude Agent SDK run (`client_type` is `claude_agent_sdk`, on the event
+from `GET /v1/events` and otherwise on its run) reads the latter: the SDK
+does not give the summary, whatever the capture setting.
+An embeddings event's Prompts
 tab (the drawer passes `PromptViewer` the event's type and its
 `output_dimensions`) shows, under the provider header, the input its
 request sent, under the provider's name for it: Input for an OpenAI or
@@ -12646,7 +12841,11 @@ a call from a client that reports none keeps its base rows. An event
 that names no model (Claude Code's prompt record over OpenTelemetry
 carries none) shows `—` in its Model row and leaves the model out of
 its feed line, a line with nothing else reading `—`; no surface shows
-a model it was not told. A streaming block that holds only `ttft_ms`
+a model it was not told. A `post_call`'s feed line ends `calls not in
+the stream` when its `provider_metadata.query_source` is `unlisted`, and
+`output estimated` when it has an `output_tokens_source`, whichever its
+value; `<EnrichmentSummary>`'s provider metadata lists both keys as
+sent. A streaming block that holds only `ttft_ms`
 and `final_outcome` lists TTFT and Stream outcome and no chunk rows.
 
 The same `<EnrichmentSummary>` and `<SurroundingEventsList>`
@@ -13218,10 +13417,13 @@ failures are swallowed.
 details and a trigger that targets every live run of the directive's
 flavor that is not a sub-agent, or one run picked by id. The target and
 the note under it say that sub-agent runs are not included and how to
-reach one (its run id, or its agent's row in Fleet); after a send to the
-flavor the confirmation names how many runs it reached. When the API
-refuses the send, its message is shown, so a flavor with only sub-agents
-live reads as such.
+reach one (its run id, or its agent's row in Fleet). A send to one run
+needs its whole id: while the Run ID field is empty or holds something
+other than a run id, Send Directive is disabled and the reason stands
+beside it, and the page never turns such a send into one to the flavor.
+After a send to the flavor the confirmation names how many runs it
+reached. When the API refuses the send, its message is shown, so a
+flavor with only sub-agents live reads as such.
 
 The shared `DirectiveCard` (`components/directives/DirectiveCard.tsx`)
 serves the Fleet sidebar row's dialog and the SessionDrawer Directives
@@ -13230,8 +13432,14 @@ tab. It renders the directive name, description, parameter inputs
 button. The button targets a single session (`sessionId`, the run
 drawer) or the live runs of an agent (`agentId`, the Fleet row; the
 request carries the directive's own flavor, so only the agent's runs of
-the flavor that registered it are reached). After an agent-wide send it
+the flavor that registered it are reached). It takes exactly one of the
+two and has no wider target to fall back to. After an agent-wide send it
 names how many runs the directive reached.
+
+`lib/api.ts` refuses, before any request, a directive whose body holds a
+`session_id` or `agent_id` with no value: the API reads an empty id as an
+absent one, and with a `flavor` beside it would send a custom directive
+to every live run of that flavor that is not a sub-agent.
 
 ### Settings page
 
@@ -13280,9 +13488,14 @@ badges, the attach badge and the four pills share (those hues are the
 warning, danger and success hues in both themes). A streamed call's
 `STREAM` badge takes `--event-llm-badge-text` and an aborted one's
 `ABORTED` takes `--danger-badge-text`, over the LLM and error hues'
-tints. Each is the nearest
-shade of its hue that reads at 4.6:1 over the label's tint on every row
-the badge sits in: `--surface`, `--bg-elevated`, `--bg`, a hovered row
+tints. The run drawer's state badge (the state's hue as a 15% tint and a
+30% border) takes `--success-badge-text` for active,
+`--warning-badge-text` for idle, `--event-degrade-badge-text` for stale,
+`--danger-badge-text` for lost and `--event-lifecycle-badge-text` for
+closed, whose own hue is too close to the drawer's surface to read. Each
+badge text token is the nearest shade of its hue that reads at 4.6:1
+over the label's tint on every row an event badge sits in: `--surface`,
+`--bg-elevated`, `--bg`, a hovered row
 (`--surface-hover`), a focused row (`--accent-glow` over the surface),
 the Neighbors list's anchor (8% `--accent` over `--bg`), the Live feed's
 linked row (12%) and the Events page's active facet (15% `--primary`
@@ -13300,7 +13513,8 @@ detail header and Prompts list, the Neighbors list and the Fleet
 sidebar's policy events. A unit test
 (`dashboard/tests/unit/badge-label-contrast.test.tsx`) checks every
 event type's label and the streaming badge's on every one of those rows
-in both themes.
+in both themes; `SessionDrawer.test.tsx` checks the state badge's over
+the drawer's surface.
 
 The Prompts tab of both drawers (with its no-content, capture-off and
 `session_signal` states and the run drawer's list of the run's calls)
@@ -13523,7 +13737,9 @@ Operator-actionable enrichment:
   interrupted it is `interrupted`, the plugin's own word, and there is no
   `close_reason`, as on every child end the plugin sends. The dashboard
   shows such a run as `closed · interrupted` (see Session drawer).
-  Ingestion rejects a non-string. Stored in `payload.end_reason`.
+  Ingestion rejects a non-string. Stored in `payload.end_reason`. The run
+  rows of `GET /v1/sessions` and `GET /v1/fleet` carry the newest end's
+  (see `AgentSummary.recent_sessions`).
 
 ### `pre_call`
 
@@ -14230,7 +14446,7 @@ Required fields on every policy event:
   `init(mcp_block_on_uncertainty=True)` makes when no MCP policy could
   be fetched, or `"server"` when a warn / degrade directive arrives for
   a policy the sensor never fetched (one created after the session
-  started).
+  started, or one scoped to a child session).
 - `scope` — `"org"` / `"flavor:<v>"` / `"session:<v>"` /
   `"global"` / `"local_failsafe"` / `"fail_open"` / `"server"` (the
   same unfetched-policy case as `policy_id="server"`).
@@ -14307,7 +14523,9 @@ can still add its tokens; `ON CONFLICT (id, occurred_at) DO NOTHING`
 then keeps the second row out.
 
 `Session._current_call_event_id` tracks the most-recent
-`post_call` emission's id. Every "downstream of an LLM call"
+`post_call` emission's id; a child that carries its calls has its own
+(`SubagentScope.call_event_id`), so its events never chain to another
+session's call. Every "downstream of an LLM call"
 event type stamps `payload.originating_event_id`:
 
 - `tool_call`, `llm_error`
@@ -14351,6 +14569,14 @@ Two emission paths:
 Payload fields: `source`, `threshold_pct`, `tokens_used`,
 `token_limit`. The local path uses the local threshold (`local_warn_at`
 × 100); the server path uses `policy.warn_at_pct`.
+
+A `warn` or `degrade` directive may carry the policy it comes from in its
+`payload`: `policy_id`, `policy_scope`, `token_limit` and
+`threshold_pct`. The event then reports those. Without them it reports
+the policy fetched at `init`, or, for a directive addressed to a child,
+which that policy does not govern, `policy_id` and `scope` `"server"` with
+a null limit and percentage. On a child, `tokens_used` is the child's own
+total. `policy_degrade` follows the same rule.
 
 ### `policy_degrade`
 
@@ -14465,8 +14691,14 @@ interrupted`, then who stopped it when `interrupted_by` says so (`by
 user`, `by another session`, `by a hook or service`) and the reason
 unless it is `stop` or `other` (`turn interrupted · by user · permission
 denied`); for any other outcome it reads `turn ended · <outcome>`. The
-other two read `skill command · /<command_name> · <tool_name>` and
-`directory added · <directory>`.
+SDK's `success` is left out, being what a turn is expected to do, and
+reads `failed` when `is_error` is true, since the SDK also says `success`
+of a turn that ended on an API failure. Either line then gives the turn's
+time, its model turns and its reported cost, each when the signal has it:
+`turn ended · 12.4s · 3 model turns · $0.012 reported`, `turn ended ·
+error_max_turns · 1m 5s · 20 model turns`. The other two read
+`skill command · /<command_name> · <tool_name>` and `directory added ·
+<directory>`.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the
@@ -14514,16 +14746,29 @@ its `post_call` content).
 
 **A new signal.** `tests/fixtures/session_signals.json` lists every signal
 the product sends: for each, whether its `signal_data` can hold a tool's
-input, and, per source that sends it (`claude_code_plugin`,
-`otlp_claude_code`, `otlp_genai`, `sensor`), the keys that are metadata and
-stay whatever the capture setting. A new signal, a new source of one, or a
-new `signal_data` key is added there first. The worker's gate, the plugin's
-hook table, the two OTLP dialects and the sensor each have a test that
-compares their code with the file, so a signal that carries a tool's input
-fails a test until the worker drops that input from a run whose capture is
-off. No service reads the file at run time: the worker's own list is
-`ToolInputSignals` and `ToolInputSignalMetadata`
-(`workers/internal/writer/inline_content.go`).
+input, and, per source that sends it, the keys that are metadata and stay
+whatever the capture setting. The sources are `claude_code_plugin`,
+`otlp_claude_code`, `otlp_genai`, `sensor` (the methods of the sensor's
+`Session`) and `sensor_claude_agent_sdk` (its Claude Agent SDK
+interceptor). A new signal, a new source of one, or a new `signal_data` key
+is added there first. The worker's gate, the plugin's hook table, the two
+OTLP dialects and the sensor each have a test that compares their code with
+the file, so a signal that carries a tool's input fails a test until the
+worker drops that input from a run whose capture is off. No service reads
+the file at run time: the worker's own list is `ToolInputSignals` and
+`ToolInputSignalMetadata` (`workers/internal/writer/inline_content.go`).
+
+The tests differ in what they can see. The plugin's runs every signal
+hook. The sensor's reads the signal's name out of every call in the package
+that posts one, and fails on a name it cannot read; the keys it takes from
+a run, so a key the sensor sends only in a case that run does not have
+passes unseen. The GenAI dialect's maps every recording under
+`tests/fixtures/otlp` that holds a framework's spans, and no other input,
+so a change that adds a signal or a key to that dialect adds a recording
+that produces it. The Claude Code dialect's checks every signal that the
+dialect's tests map through their shared helper, `mapAll`, so a change that
+adds one there adds a test that maps the new case through it. A signal or a
+key that a dialect sends only in a case these do not hold passes unseen.
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
 settings register a `CwdChanged` hook too, so the plugin also detects a
@@ -14968,9 +15213,9 @@ string, a list of content blocks, or null (see Database >
 
 | Action | Source | Sensor behaviour |
 |---|---|---|
-| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
+| `shutdown` | Operator (`POST /v1/directives` with `session_id`, or with `agent_id` for every live run of an agent) | Sends the acknowledgement and flushes the event queue, then marks the session stopped: the next model call raises `DirectiveError`. The process goes on until the application ends it. Addressed to a child session, it stops that child and the children running inside it only, with no flush. `grace_period_ms` is delivered with the directive and the sensor does not act on it |
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
-| `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to`; subsequent `check` returns `DEGRADE` |
+| `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to` (on a child session, that child's calls only); subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
 | `policy_update` | No issuer today (the sensor keeps the handler) | Calls `PolicyCache.update(policy_dict)`; clears `_forced_degrade` |
 | `custom` | Operator (with registered fingerprint) | Validates payload via `DirectivePayloadSchema`, looks up handler, runs with timeout, emits `directive_result` |
@@ -15004,13 +15249,20 @@ other sessions as well as its own (see Ingestion API > Response envelope).
 `POST /v1/heartbeat` delivers them too, and can ask for those of a run's
 open sub-agents (see Ingestion API > Heartbeat and health).
 
+The sensor applies a directive to the session it names, or to the
+session of the event that fetched it when the response names none: its
+own session, a child of it that is still referenced, or an Agent SDK run
+it reports. One for any other session is dropped with a debug line; it
+never reaches the sensor's own session through a child's event.
+
 ### Sensor acknowledgement
 
 Before acting on `SHUTDOWN`, `SHUTDOWN_FLAVOR`, or `DEGRADE`, the sensor
 emits a `directive_result` event with `directive_status="acknowledged"`.
 For shutdown variants the sensor calls `EventQueue.flush` synchronously
 before raising the shutdown flag so the acknowledgement is not lost when
-the process exits. Custom handlers emit `directive_result` with
+the process exits. A child session acknowledges its own directives, with
+no flush. Custom handlers emit `directive_result` with
 `directive_status` of `success` or `error` after handler return.
 
 ### Observer-session class
@@ -15020,7 +15272,9 @@ is `true`, or, when its `session_start` omitted the field, when its
 `client_type`'s registry default is `true` (see Client type registry).
 The Claude Code plugin sets `context.supports_directives` explicitly:
 `true` when its enforcement is on (see Plugin > Enforcement), `false`
-otherwise; the sensor omits it and takes its type's `true` default. A row with neither
+otherwise. The sensor omits it and takes its type's `true` default,
+except on the `session_start` of a child that carries no calls, where it
+sends `false` (see Sub-agent framework coverage). A row with neither
 the flag nor a `client_type` (the column is nullable on `sessions`) is
 treated as observer-only when its flavor or framework marks it as a
 Claude Code session, so an old plugin row never regains a Stop button.
@@ -18631,10 +18885,47 @@ those files:
 - `plugin/tests/fixtures/claude-code-<version>/` holds the hook payloads and
   transcripts of Claude Code that the plugin's tests replay.
 
-The Claude Code recordings under `plugin/` hold structure and usage, not the
-text of a session, because a transcript carries Claude Code's own
-instructions, the model's prose, the output of tools, and at times an account
-id. `plugin/tests/tools/hook-recorder/contract.mjs` lists the fields the plugin
+One rule says what the texts of a coding agent's recording may be, in all
+three. A recording keeps structure: names, ids, times, paths, numbers and
+flags. It keeps a text when it is ours: what a scenario types, what our files,
+tools and hooks answer, and what the stub model says. Of a real model it keeps
+only what the prompt asks for word for word. Of the agent's own words it keeps
+the few that a mapping, a plugin or a test tells something by, each listed with
+its reason. It never holds the agent's system prompt, what its tools and their
+parameters are for, or a real model's prose. In the place of such a text stands
+what it was and how long: `[system prompt: 1806 characters]`. The lists say
+what stays, so a text a new version adds is left out until somebody lists it.
+
+`tests/otlp/content_rule.py` is the rule in code, and
+`tests/otlp/recorded_words.py` has the lists of Claude Code's telemetry, Codex,
+Gemini CLI, OpenCode and the frameworks. Copilot's is
+`tests/agents/copilot_contract.py`, and Cursor's is the Go package
+`internal/connect/cursorpayload`. A recorder of the first two trees reduces what a
+coding agent sent, by its agent's list, before it writes, and all of them but
+Cursor's write nothing that breaks the rule. `tests/otlp/reduce_recording.py <folder>`
+does the same to a recording that is there, for the coding agents of
+`recorded_words.py`. `tests/integration/test_recorded_content.py` holds every
+committed recording of all three trees to the rule, and shows for each kind of
+text that it is found when it comes back.
+
+Cursor's scenarios are written by hand. The rule asks nothing of those, and the
+test of the Go package holds them to its list. A scenario of Cursor that is
+`recorded` is refused by the test of the rule: `recorded_words.py` has no entry
+for Cursor, and Cursor's recorder names some placeholders by kinds that
+`content_rule.py` does not know (`path`, `id`, `name`, `server address`,
+`not listed`). An entry that makes the rule know them comes before the first
+recording.
+
+The frameworks are no coding agents:
+what runs is a program of ours, on a real model. Their recordings are not
+reduced, and the same test holds them to the list of what they have, which
+includes the models' one-sentence answers and, for Google ADK, its own
+instructions. `claude-code-2.1.316` under `tests/fixtures/otlp/` is older than
+the rule and is the one recording of an agent that does not follow it.
+
+A transcript needs more, because it carries far more fields than a reader
+takes, and at times an account id. For the Claude Code recordings under
+`plugin/`, `plugin/tests/tools/hook-recorder/contract.mjs` lists the fields the plugin
 reads and the few a test asserts on beside them; the recorder drops every
 other. Where a text was, a placeholder says what it was and how long
 (`[model text: 33 characters]`). Only three kinds of text stay: the prompts
@@ -18655,14 +18946,18 @@ whether content was on, and `source`: `recorded` (this repository's
 recorder ran the real program), `edited recording` (with the scenarios
 it was `edited_from` and what the `edits` are), `third-party capture`
 (with the project and its licence) or `written from source` (with what it
-was written from, and no system and no command, since nothing ran). A guide or a changelog calls a behaviour supported only when a
-scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
+was written from, and no system and no command, since nothing ran). Only
+Cursor's scenarios under `cursor-docs-<date>/` can be `written from source`: the
+rule for texts asks nothing of such a scenario, so a recording of another agent
+must not pass as one. A guide or a changelog calls a behaviour supported only
+when a scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 
 `tests/otlp/fixture_checks.py` walks those two trees, in the recorder before
 it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
 the committed files. It refuses an unlisted file, an incomplete
-manifest, a home path, an email address, a provider's request id, a Google
+manifest, one that is `written from source` where it cannot be, a home path,
+an email address, a provider's request id, a Google
 Cloud project's number, a command line the manifest does not state and
 anything shaped like a credential. The recorder also refuses the host
 name and the user name of its own machine, and the value of any
@@ -18702,9 +18997,10 @@ terminal, with the folder it works in trusted by its own
 others, because Gemini CLI puts the user, the installation and its whole
 command line into every request. The user, the installation and Google's
 ids of its answers become placeholders, a base64 run (a thought's
-signature, which only Google can read) is replaced, and its own system
-prompt and list of tools, which it sends with every call whether prompts are
-logged or not, are cut to their beginning. The command line is kept, because
+signature, which only Google can read) is replaced. It sends its own system
+prompt and list of tools with every call whether prompts are logged or not;
+placeholders stand for both, as for the context it puts before a prompt. The
+command line is kept, because
 a prompt given with `-p` is in it even when prompts are not logged; the
 fixture checks accept there only the words of a command the manifest states.
 
@@ -18715,11 +19011,11 @@ OpenCode and writes one line per event, hook and answer it is given, with
 the number of the plugin instance; for some scenarios it also refuses a
 tool, stops a run or switches the model. Most scenarios run against the
 stub model below and need no key. A run of base64 in a record (a provider's
-encrypted reasoning) is replaced, because it can hold an account's id. Of a
-model call that is about to be made only the model, the options and the
-names of the tools are kept: OpenCode's system prompts, what it says of its
-tools and the history are marked as dropped. Recordings made before that rule
-hold them.
+encrypted reasoning) is replaced, because it can hold an account's id. What the
+plugin writes is only ever in the sandbox; the recorder reduces it before it
+writes a scenario. Of a model call that is about to be made it keeps the model,
+the options, the length of each system prompt, the names of the tools, and that
+there was a history.
 `plugin/tests/opencode_replay.mjs` plays a recording to a plugin in place
 of OpenCode: in the recorded order, on the recorded instances, reloads
 included, with OpenCode's recorded answers to what the plugin asks. It can
@@ -18740,10 +19036,10 @@ GitHub account. Each record is checked against the fields that the schema
 shipped inside the recorded Copilot requires. Replaced beside what every
 recorder replaces: a provider's opaque reasoning and signatures, by key and
 whatever their length, and its ids of requests and answers. In an export and
-what the hooks of that run read, `[dropped by the recorder]` stands for
-Copilot's system prompt and its descriptions of tools and sub-agents, and
-for a real model's own words (reasoning, tool arguments), except the one
-answer a prompt asks for. Three short texts that Copilot puts around a
+what the hooks of that run read, the placeholder for Copilot's system prompt,
+its descriptions of tools and sub-agents and a real model's own words
+(reasoning, tool arguments) is `[dropped by the recorder]`, without a length.
+Three short texts that Copilot puts around a
 prompt or a tool result, and that a model reads too, are kept, because a
 reader of the export has to recognise them: the `<current_datetime>` line
 before each prompt, `<shellId: 0 completed with exit code 0>` in a shell
@@ -18752,7 +19048,7 @@ reads agent definitions (`.claude/agents`) in every folder above the one it
 works in, so this recorder keeps its sandboxes outside the home folder and
 refuses a place that has such a folder above it.
 
-A log is a transcript, so only a reduced one is written:
+A log is a transcript, so here too the fields are listed:
 `tests/agents/copilot_contract.py` lists the record types and fields that
 stay (structure, ids, times, models, usage) and the texts (the scripted
 prompts, the stub model's words, the planted strings and our own refusals).

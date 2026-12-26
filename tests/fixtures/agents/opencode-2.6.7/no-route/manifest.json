@@ -98,7 +98,7 @@
    "errors": [
     {
      "type": "provider.no-route",
-     "message": "Model unavailable: stub/no-such-model"
+     "message": "[error: 37 characters]"
     }
    ]
   }

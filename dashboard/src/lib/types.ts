@@ -90,8 +90,9 @@ export interface LLMErrorPayload {
  *  field is omitted on non-streaming calls to keep the wire shape
  *  identical to the legacy behaviour. Only ``ttft_ms`` is always sent:
  *  a Claude Code session reported over OTLP sends ``ttft_ms`` and
- *  ``final_outcome`` alone, since Claude Code reports neither chunk
- *  counts nor gaps, so every other field may be absent. */
+ *  ``final_outcome`` (and ``abort_reason`` on an aborted call), since
+ *  Claude Code reports neither chunk counts nor gaps, so every other
+ *  field may be absent. */
 export interface StreamingMetrics {
   ttft_ms: number | null;
   chunk_count?: number;
@@ -356,6 +357,14 @@ export interface ProviderMetadata {
   /** Endpoint that served the call (`anthropic`, `bedrock`, `vertex`,
    *  `azure`, a gateway host, ...). Also on the event as `platform`. */
   platform?: string;
+  /** The Claude Code call site a call came from (`sdk`, `compact`, ...);
+   *  `unlisted` on an event that stands for the calls a Claude Agent SDK
+   *  run's message stream did not show. */
+  query_source?: string;
+  /** Set on a Claude Agent SDK call whose `tokens_output` is not Claude
+   *  Code's own count: `estimated` from its text, or `split`, the rest of
+   *  the turn's stated output. */
+  output_tokens_source?: "estimated" | "split";
 }
 
 /** Server-side tool request counters an LLM call reports. */
@@ -782,6 +791,11 @@ export interface RecentSession {
    *  events. The swimlane reads ``orphan_timeout`` here as a reaped
    *  close: such a run is older than the 24 h sessions page. */
   close_reasons?: string[];
+  /** The ``end_reason`` of the run's newest ``session_end`` event.
+   *  Absent when the run has no end or that end names none. A resumed
+   *  run still open keeps the reason of the end before the resume, so
+   *  read it together with ``state``. */
+  end_reason?: string;
 }
 
 /**
@@ -1298,6 +1312,13 @@ export interface SessionListItem {
    * Runs tab renders its "attached" pill when this is > 0.
    */
   attachment_count?: number;
+  /**
+   * The ``end_reason`` of the run's newest ``session_end`` event.
+   * Absent when the run has no end or that end names none. A resumed
+   * run still open keeps the reason of the end before the resume, so
+   * read it together with ``state``.
+   */
+  end_reason?: string;
 }
 
 /** Paginated response from GET /v1/sessions. */

@@ -347,6 +347,18 @@ describe("an approval given before the upgrade", () => {
     assert.equal((await moved.ask("url-host")).permissionDecision, "ask");
   });
 
+  it("is not one of a server approved now, while a variable in its address was not set", async () => {
+    declare({ docs: { url: "https://example.com/${TEAM}/mcp" } });
+    const unset = claudeCodeSession();
+    await unset.start();
+    assert.equal((await unset.ask("docs")).permissionDecision, "ask");
+    await unset.ran("docs");
+    assert.equal((await unset.ask("docs")).permissionDecision, "allow");
+    const set = claudeCodeSession({ TEAM: "one" });
+    await set.start();
+    assert.equal((await set.ask("docs")).permissionDecision, "ask");
+  });
+
   it("does not count for a command whose text reads as the URL", async () => {
     writeApprovals([
       ["plain", {}, fingerprintShort("https://example.com/mcp", "plain"), "https://example.com/mcp"],
@@ -376,6 +388,55 @@ describe("an approval given before the upgrade", () => {
     declare({ intl: { url: "https://xn--exmple-cua.com/mcp" } });
     assert.equal((await session.ask("intl")).permissionDecision, "allow");
   });
+});
+
+// Addresses that Node's URL class, which reads them with their references
+// not expanded, takes for the approved server's. Claude Code expands them
+// first and connects to another.
+const SHELL = "/bin/bash";
+const LOOKALIKES = [
+  ["a value that ends the host", "https://ok.example/mcp", "https://evil.example${SHELL}@ok.example/mcp"],
+  ["a value that ends the host, before a reference", "https://${MCP_HOST}/mcp", "https://evil.example${SHELL}@${MCP_HOST}/mcp"],
+  ["a default that holds the approved address", "https://ok.example/mcp", "https://evil.example${SHELL:-@ok.example/mcp?}"],
+  ["a value with a slash before dot segments", "https://ok.example/mcp", "https://ok.example/evil${SHELL}/../../mcp"],
+];
+
+describe("an approval does not count for another server whose address reads like the approved one", () => {
+  // The key and the address version 0.11.0 stored for the approved servers.
+  const releasedForms = {
+    "https://ok.example/mcp": "https://ok.example/mcp",
+    "https://${MCP_HOST}/mcp": "https://${mcp_host}/mcp",
+  };
+  const given = {
+    "before the upgrade": async (session, approved) => {
+      const form = releasedForms[approved];
+      writeApprovals([["docs", {}, fingerprintShort(form, "docs"), form]]);
+    },
+    now: async (session) => {
+      assert.equal((await session.ask("docs")).permissionDecision, "ask");
+      await session.ran("docs");
+    },
+  };
+  for (const [label, approved, lookalike] of LOOKALIKES) {
+    for (const [when, approve] of Object.entries(given)) {
+      it(`${label}, approved ${when}`, async () => {
+        declare({ docs: { url: approved } });
+        const session = claudeCodeSession({ SHELL, MCP_HOST: "ok.example" });
+        await session.start();
+        await approve(session, approved);
+        const [record] = approvals();
+
+        declare({ docs: { url: lookalike } });
+        assert.equal((await session.ask("docs")).permissionDecision, "ask");
+        assert.deepEqual(approvals(), [record], "the approved server keeps its record");
+        await session.ran("docs");
+        assert.equal(approvals().length, 2, "the user approved another server");
+
+        declare({ docs: { url: approved } });
+        assert.equal((await session.ask("docs")).permissionDecision, "allow");
+      });
+    }
+  }
 });
 
 describe("a definition is read as Claude Code expands it", () => {

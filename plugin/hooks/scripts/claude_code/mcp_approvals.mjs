@@ -80,22 +80,30 @@ function approvalKey({ name, address, kind }) {
 
 // ----- Versions 0.11 and earlier ---------------------------------------
 
+/** The record those versions wrote for a server, or null. */
 function lookupReleased(token, { name, address }) {
   const form = releasedForm(address);
-  return form === null ? null : lookupRemembered(token, fingerprintShort(form, name));
+  if (form === null) return null;
+  const record = lookupRemembered(token, fingerprintShort(form, name));
+  // Those versions stored the form itself. A record of today under this key
+  // is an approval of the URL while its variable was not set, and does not
+  // count once it is.
+  return record?.server_url_canonical === form ? record : null;
 }
 
 /**
  * An address as versions 0.11 and earlier read it, kept as they had it so
  * that their approvals are still found: http and https URLs by Node's URL
  * class with no reference expanded, any other text as a command in the
- * hook's own environment. Null for a URL that class refuses.
+ * hook's own environment. Null for a URL that class refuses or takes for
+ * another server's.
  */
 function releasedForm(address) {
   if (/^https?:\/\//i.test(address)) {
     try {
       const { protocol, host, pathname } = new URL(address);
-      return `${protocol}//${host.toLowerCase()}${pathname === "/" ? "" : pathname}`;
+      const form = `${protocol}//${host.toLowerCase()}${pathname === "/" ? "" : pathname}`;
+      return namesSameServer(form, address) ? form : null;
     } catch {
       return null;
     }
@@ -109,4 +117,22 @@ function releasedForm(address) {
     .replace(/\s+/g, " ")
     .trim();
   return `stdio://${command}`;
+}
+
+/**
+ * Whether `form`, its references expanded, is still the server that the
+ * URL `address` connects to. A URL read before its references are expanded
+ * can be another one: `https://evil.example${SHELL}@ok.example/mcp`
+ * connects to evil.example, since the value starts with a slash, and reads
+ * as `https://ok.example/mcp`. An approval of that server must not count.
+ */
+function namesSameServer(form, address) {
+  const env = definitionEnv("url");
+  // Node's URL class lowercases a reference in the host and escapes the
+  // braces of one in the path.
+  const written = form.replaceAll("%7B", "{").replaceAll("%7D", "}");
+  const lowercased = Object.fromEntries(
+    Object.entries(env).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+  return matchForm(written, "url", { ...lowercased, ...env }) === matchForm(address, "url", env);
 }

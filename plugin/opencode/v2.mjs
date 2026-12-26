@@ -306,8 +306,9 @@ export class Reporter {
       opened ||= started;
       if (report.type !== "session_start") push(report);
     }
-    // Between its runs a sub-agent's session is open for one event only.
-    if (opened && run.parent && !run.running) push(endOf("subagent_finished", unique, at));
+    // Between its runs a sub-agent's session is open for one event only. The
+    // reports of a run's end have ended it already.
+    if (opened && run.parent && !run.running && this.#instance.queue.started(sessionId)) push(endOf("subagent_finished", unique, at));
   }
 
   /** Send a session_start when the server needs one before `unique`. Returns whether it did. */

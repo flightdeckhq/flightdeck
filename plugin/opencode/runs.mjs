@@ -315,6 +315,7 @@ const TAKE = {
   },
   "session.inbox.cancelled": (run, { data }) => {
     delete run.inbox[data.inboxID];
+    if (data.inboxID === run.prompt?.id) run.prompt = null;
   },
   "session.inbox.delivered": (run, { data: { inboxID }, unique, at }) => {
     const item = run.inbox[inboxID];

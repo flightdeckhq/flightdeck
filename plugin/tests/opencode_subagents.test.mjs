@@ -7,8 +7,9 @@ import { describe, it } from "node:test";
 
 import { sessionIdOf } from "../opencode/payloads.mjs";
 import { newRun, take } from "../opencode/runs.mjs";
+import { LOST_AFTER_MS } from "../opencode/v2.mjs";
 import { load } from "./opencode_replay.mjs";
-import { bySession, ofType, report, reportServer } from "./opencode_report.mjs";
+import { bySession, later, ofType, report, reportServer } from "./opencode_report.mjs";
 
 const server = reportServer();
 
@@ -32,19 +33,29 @@ function placeOf({ records }, id, name, nth = 0) {
   return places[nth];
 }
 
-/** What OpenCode gives the plugin when the sub-agent `id` is asked `text` while it works: records to put in. */
-function askedMore({ records }, id, text) {
+/**
+ * What OpenCode gives the plugin when the sub-agent `id` is asked `text`:
+ * the records of the hook, of the prompt that waits, and of the one that was
+ * delivered or taken back.
+ */
+function asking({ records }, id, text, inboxID = "msg_more") {
   const place = (name) => structuredClone(records[placeOf({ records }, id, name)]);
   const hook = place("session.prompt");
-  Object.assign(hook.data.event, { messageID: "msg_more", prompt: { text } });
-  const events = ["enqueued", "delivered"].map((what) => {
+  Object.assign(hook.data.event, { messageID: inboxID, prompt: { text } });
+  const [enqueued, delivered] = ["enqueued", "delivered"].map((what) => {
     const record = place(`session.inbox.${what}`);
-    record.data.id += "x";
-    record.data.data.inboxID = "msg_more";
+    record.data.id += inboxID;
+    record.data.data.inboxID = inboxID;
     if (record.data.data.item) record.data.data.item.payload.text = text;
     return record;
   });
-  return [hook, ...events];
+  return { hook, enqueued, delivered, cancelled: another(enqueued, "session.inbox.cancelled", { inboxID }) };
+}
+
+/** The same for one it gets while it works: records to put in. */
+function askedMore(recording, id, text) {
+  const { hook, enqueued, delivered } = asking(recording, id, text);
+  return [hook, enqueued, delivered];
 }
 
 /** A copy of `record` as another event, with `data` laid over its own. */
@@ -137,6 +148,43 @@ describe("a sub-agent", () => {
     recording.records.splice(placeOf(recording, id, "session.step.started") + 1, 0, ...askedMore(recording, id, "be quick"));
     const [outer] = children((await report(t, server, recording)).events);
     assert.deepEqual(told(outer), [`${SPAWNED}The outer task`, "inner started", undefined, "outer done"]);
+  });
+
+  it("asked something that was taken back before it got it is asked nothing", async (t) => {
+    const recording = load("2.6.7/subagent-nested");
+    const id = childOf(recording);
+    const { hook, enqueued, cancelled } = asking(recording, id, "never mind");
+    recording.records.splice(placeOf(recording, id, "session.step.started") + 1, 0, hook, enqueued, cancelled);
+    const { events } = await report(t, server, recording);
+    const [outer] = children(events);
+    assert.deepEqual(told(outer), [`${SPAWNED}The outer task`, "inner started", undefined, "outer done"]);
+    assert.equal(ofType(outer, "pre_call").length, 0);
+    assert.equal(JSON.stringify(events).includes("never mind"), false);
+  });
+
+  it("asked two things, one of them taken back, has the other as the prompt of its next run", async (t) => {
+    const recording = load("2.6.7/subagent-nested");
+    const id = childOf(recording);
+    const first = asking(recording, id, "never mind", "msg_first");
+    const second = asking(recording, id, "be quick", "msg_second");
+    recording.records.splice(placeOf(recording, id, "session.execution.started", 1) + 1, 0, second.delivered);
+    const waiting = [first.hook, first.enqueued, second.hook, second.enqueued, first.cancelled];
+    recording.records.splice(placeOf(recording, id, "session.step.started") + 1, 0, ...waiting);
+    const [outer] = children((await report(t, server, recording)).events);
+    assert.deepEqual(told(outer), [`${SPAWNED}The outer task`, "inner started", "be quick", "outer done"]);
+    assert.equal(ofType(outer, "pre_call").length, 0);
+  });
+
+  it("whose run fails after the server took it for lost starts once more and ends once", async (t) => {
+    const recording = load("2.6.7/subagent-stopped");
+    const id = childOf(recording);
+    recording.records.splice(placeOf(recording, id, "session.step.failed"), 1);
+    const over = placeOf(recording, id, "session.execution.interrupted");
+    const error = { type: "provider.no-route", message: "no" };
+    recording.records[over] = another(recording.records[over], "session.execution.failed", { error });
+    later(recording, over, LOST_AFTER_MS + 60_000);
+    const [child] = children((await report(t, server, recording)).events);
+    assert.deepEqual(types(child), ["session_start", "session_start", "llm_error", "session_end"]);
   });
 
   for (const hook of ["session.prompt", "session.context"]) {

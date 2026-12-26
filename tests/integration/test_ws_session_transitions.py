@@ -29,7 +29,13 @@ import pytest
 from websockets.asyncio.client import connect
 
 from ._ws import WS_URL, Update, await_update, start_run
-from .conftest import delete_flavor_data, exec_sql, make_event, post_event
+from .conftest import (
+    delete_flavor_data,
+    exec_sql,
+    make_event,
+    post_event,
+    wait_until,
+)
 from .test_session_states import (
     PAST_LOST_THRESHOLD,
     PAST_ORPHAN_TIMEOUT,
@@ -234,3 +240,10 @@ def _assert_parent_revived(
         f"the parent's revival is a state change, not an event; got {revived['last_event']}"
     )
     assert revived.get("agent_state") == "active", revived
+    # The worker revives the parent before it stores the child's call; a
+    # call still on its way would create the child anew after the cleanup.
+    wait_until(
+        lambda: _event_count(child_sid) == 2,
+        timeout=PROCESSING_SLACK_SECS,
+        msg=f"the start and the call of {child_sid} stored",
+    )

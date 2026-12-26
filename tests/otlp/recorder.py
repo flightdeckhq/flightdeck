@@ -21,6 +21,10 @@ checks (fixture_checks.py).
 - What an agent's hooks read in the same run goes to ``hooks/``, cleaned
   the same way (``hooks``), and the ``X-Flightdeck-Attributes`` header of a
   request into the manifest. No other header is kept: one holds a token.
+- Of a coding agent's texts a recording keeps what content_rule.py says
+  (``reducer``), so none of them has its system prompt, what its tools are
+  for or what a real model said. ``reduce_in_place`` does the same to a
+  recording made before.
 - A scenario is not written when it still holds the value of a
   credential in the environment, the host name or the user running the
   recorder.
@@ -47,6 +51,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from google.protobuf.json_format import MessageToDict
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
 )
@@ -58,6 +63,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 try:
+    from .content_rule import Reducer, differences
     from .fixture_checks import (
         PLACEHOLDER_RAY,
         PLACEHOLDERS,
@@ -67,9 +73,11 @@ try:
         fixture_files,
         manifest_problems,
     )
+    from .recorded_words import OPENCODE_RECORDS, opencode_record
 except ImportError:
-    # The drivers run as scripts from this directory, where the checker
-    # is a top-level module.
+    # The drivers run as scripts from this directory, where its files are
+    # top-level modules.
+    from content_rule import Reducer, differences
     from fixture_checks import (
         PLACEHOLDER_RAY,
         PLACEHOLDERS,
@@ -79,6 +87,7 @@ except ImportError:
         fixture_files,
         manifest_problems,
     )
+    from recorded_words import OPENCODE_RECORDS, opencode_record
 
 REPO = Path(__file__).resolve().parents[2]
 FAKE_HOME = "/home/user"
@@ -474,6 +483,100 @@ def clean_pb(signal: str, msg: Any, scrub: Callable[[str], str], drop: Drop) -> 
     return msg
 
 
+# -- the texts of a recording --------------------------------------------------
+
+
+def _reduce_pb(msg: Any, reducer: Reducer, path: tuple[str, ...] = ()) -> None:
+    """``reducer.tree`` for a protobuf message, in place."""
+    from google.protobuf.descriptor import FieldDescriptor
+
+    if msg.DESCRIPTOR.full_name == "opentelemetry.proto.common.v1.KeyValue":
+        _reduce_pb(msg.value, reducer, (*path, msg.key))
+        return
+    for field, value in msg.ListFields():
+        at, repeated = (*path, field.name), _is_repeated(field)
+        if field.type == FieldDescriptor.TYPE_STRING:
+            if repeated:
+                for i, item in enumerate(value):
+                    value[i] = reducer.leaf(item, at)
+            else:
+                setattr(msg, field.name, reducer.leaf(value, at))
+        elif field.type == FieldDescriptor.TYPE_MESSAGE:
+            for item in value if repeated else [value]:
+                _reduce_pb(item, reducer, at)
+
+
+def _export(path: Path) -> Any:
+    """The protobuf request in a file, whose name says which signal it is."""
+    [proto] = [p for s, p in SIGNALS.values() if path.stem.endswith(f"-{s}")]
+    return proto.FromString(path.read_bytes())
+
+
+def _reduced(name: str, doc: Any, reducer: Reducer) -> Any:
+    if Path(name).name == OPENCODE_RECORDS:
+        return opencode_record(doc, reducer)
+    if name == "manifest.json":
+        # The rest of a manifest is the recorder's own words.
+        return {k: reducer.tree(v, (k,)) if k == "runs" else v for k, v in doc.items()}
+    return reducer.tree(doc)
+
+
+def content_problems(scenario: Path, reducer: Reducer) -> list[str]:
+    """The texts of a scenario that the rule does not keep: the file, the
+    line and the field, never the text."""
+    out: list[str] = []
+    for path in fixture_files(scenario):
+        name = path.relative_to(scenario).as_posix()
+        if path.suffix == ".pb":
+            message = _export(path)
+            size = message.ByteSize()
+            message.DiscardUnknownFields()
+            if message.ByteSize() != size:
+                out.append(f"{name}: a field this opentelemetry-proto does not know")
+            docs = [(name, MessageToDict(message))]
+        elif path.suffix == ".jsonl":
+            lines = path.read_text().splitlines()
+            docs = [(f"{name}:{n}", json.loads(t)) for n, t in enumerate(lines, 1)]
+        else:
+            docs = [(name, json.loads(path.read_text()))]
+        for where, doc in docs:
+            found = differences(doc, _reduced(name, doc, reducer))
+            out += [f"{where}: {field}" for field in found]
+    return out
+
+
+def reduce_in_place(scenario: Path, reducer: Reducer) -> list[str]:
+    """Reduce a recording that is there, and return the files that changed.
+    Nothing is written unless all of it can be read."""
+    changed: dict[Path, bytes] = {}
+    for path in fixture_files(scenario):
+        name = path.relative_to(scenario).as_posix()
+        if path.suffix == ".pb":
+            message = _export(path)
+            before = message.SerializeToString()
+            _reduce_pb(message, reducer)
+            if (after := message.SerializeToString()) != before:
+                changed[path] = after
+            continue
+        lines = path.suffix == ".jsonl"
+        text = path.read_text()
+        docs = [json.loads(t) for t in (text.splitlines() if lines else [text])]
+        reduced = [_reduced(name, doc, reducer) for doc in docs]
+        if reduced != docs:
+            changed[path] = "".join(_dumped(d, lines) for d in reduced).encode()
+    for path, data in changed.items():
+        path.write_bytes(data)
+    return [path.relative_to(scenario).as_posix() for path in changed]
+
+
+def _dumped(doc: Any, line: bool = False) -> str:
+    """A document as the recorders write it: one of a list on a line of its
+    own, any other indented."""
+    if line:
+        return json.dumps(doc, separators=(",", ":")) + "\n"
+    return json.dumps(doc, indent=1) + "\n"
+
+
 # -- writing a scenario --------------------------------------------------------
 
 
@@ -485,17 +588,28 @@ def write_scenario(
     drop: Drop = _keep_all,
     hooks: Sequence[dict[str, Any]] = (),
     files: Mapping[str, Sequence[Any]] | None = None,
+    reducer: Reducer | None = None,
 ) -> list[dict[str, Any]]:
     """Write the recorded requests, cleaned, to ``out_dir`` with a
     ``manifest.json`` (``manifest`` plus the list of requests), and return
     the scenario's JSON log documents. ``hooks`` are the payloads the
     agent's hooks read, as ``tests/agents/record_hook.py`` returns them.
     ``files`` are logs the agent wrote itself: a path below ``out_dir`` ->
-    its records, written one to a line. Nothing is kept when the result
-    fails the fixture checks, names this machine (``machine_values``) or
-    holds a credential of this environment."""
+    its records, written one to a line. ``reducer`` takes the texts out that
+    a recording does not keep; without one nothing of a coding agent is
+    written. Nothing is kept when the result fails the fixture checks, names
+    this machine (``machine_values``) or holds a credential of this
+    environment."""
+    if "agent" in manifest and reducer is None:
+        raise SystemExit(
+            f"{out_dir.name} not written: nothing says which of its texts stay"
+        )
+
+    def reduced(name: str, doc: Any) -> Any:
+        return _reduced(name, doc, reducer) if reducer else doc
+
     out_dir.mkdir(parents=True)
-    manifest = {**manifest, "requests": []}
+    manifest = {**reduced("manifest.json", manifest), "requests": []}
     log_docs: list[dict[str, Any]] = []
     for req in requests:
         signal, proto = SIGNALS[req["path"]]
@@ -506,13 +620,15 @@ def write_scenario(
             if signal == "logs":
                 log_docs.append(doc)
             name = f"{len(manifest['requests']) + 1:03d}-{signal}.json"
-            (out_dir / name).write_text(json.dumps(doc, indent=1) + "\n")
+            (out_dir / name).write_text(_dumped(reduced(name, doc)))
         else:
             msg = proto()
             msg.ParseFromString(req["body"])
             clean_pb(signal, msg, scrub, drop)
             if not msg.ByteSize():
                 continue  # every record was dropped
+            if reducer:
+                _reduce_pb(msg, reducer)
             name = f"{len(manifest['requests']) + 1:03d}-{signal}.pb"
             (out_dir / name).write_bytes(msg.SerializeToString())
         manifest["requests"].append(
@@ -539,7 +655,7 @@ def write_scenario(
         for i, hook in enumerate(hooks, 1):
             name = f"hooks/{i:02d}-{hook['event']}.json"
             payload = _clean_json_tree(json.loads(hook["body"]), scrub)
-            (out_dir / name).write_text(json.dumps(payload, indent=1) + "\n")
+            (out_dir / name).write_text(_dumped(reduced(name, payload)))
             manifest["hooks"].append(
                 {
                     "file": name,
@@ -553,15 +669,14 @@ def write_scenario(
         for name, records in files.items():
             path = out_dir / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            lines = [
-                json.dumps(_clean_json_tree(r, scrub), separators=(",", ":"))
-                for r in records
-            ]
-            path.write_text("".join(f"{line}\n" for line in lines))
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
+            cleaned = (reduced(name, _clean_json_tree(r, scrub)) for r in records)
+            path.write_text("".join(_dumped(r, line=True) for r in cleaned))
+    (out_dir / "manifest.json").write_text(_dumped(manifest))
     leaks = directory_problems(out_dir, machine_values())
     if "agent" in manifest:
         leaks += manifest_problems(out_dir)
+    if reducer:
+        leaks += content_problems(out_dir, reducer)
     written = b"".join(p.read_bytes() for p in fixture_files(out_dir))
     if any(secret.encode() in written for secret in secret_values()):
         leaks.append("a credential from this environment")

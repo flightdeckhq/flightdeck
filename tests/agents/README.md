@@ -81,7 +81,8 @@ The module's docstring lists what it guarantees.
 - `terminal.py`: runs an agent in a pseudo-terminal, types, and waits for
   what it draws.
 - `record_opencode.py`: records what OpenCode gives a plugin
-  (`tests/fixtures/agents/README.md`).
+  (`tests/fixtures/agents/README.md`, which also has the rule for the texts of
+  every coding agent's recording).
 - `record_copilot.py`: records Copilot CLI's OpenTelemetry export
   (`tests/fixtures/otlp/README.md`) and its session log
   (`tests/fixtures/agents/README.md`), each with what its hooks read.

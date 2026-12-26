@@ -181,11 +181,12 @@ def _write(
     data: dict[str, Any],
     kind: str = "event",
     name: str = "x",
+    manifest: dict[str, Any] = MANIFEST,
     **env: str,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     out = tmp_path / "opencode-2.6.7" / "ok"
     records = [json.loads(_record(kind, name, **data))]
-    ran = _python(WRITE, json.dumps(records), json.dumps(MANIFEST), str(out), **env)
+    ran = _python(WRITE, json.dumps(records), json.dumps(manifest), str(out), **env)
     return ran, out
 
 
@@ -206,24 +207,29 @@ def test_paths_and_a_provider_s_blobs_are_replaced(tmp_path: Path) -> None:
 
 
 def test_opencode_s_own_words_to_the_model_are_not_kept(tmp_path: Path) -> None:
-    """Nor the history: what is left says which model gets how many texts and
-    which tools."""
+    """Nor the history: what is left says which model gets how many texts, how
+    long each is and which tools."""
     event = {
         "sessionID": "ses_1",
         "model": {"id": "tiny"},
-        "system": [{"type": "text", "text": "You are"}, {"type": "text", "text": "a"}],
+        "system": [
+            {"type": "text", "text": "You are an agent", "metadata": {"text": "Today"}},
+            {"type": "text", "text": "Your model"},
+        ],
         "messages": [{"role": "user", "content": "go"}],
         "tools": {"read": {"description": "Read a file"}},
     }
     ran, out = _write(tmp_path, {"event": event}, "hook", "session.context")
     assert ran.returncode == 0, ran.stderr
     [record] = map(json.loads, (out / "records.jsonl").read_text().splitlines())
-    dropped = "[dropped by the recorder]"
     assert record["data"]["event"] == {
         "sessionID": "ses_1",
         "model": {"id": "tiny"},
-        "system": [{"type": "text", "text": dropped}] * 2,
-        "messages": [dropped],
+        "system": [
+            {"type": "text", "text": "[system prompt: 16 characters]"},
+            {"type": "text", "text": "[system prompt: 10 characters]"},
+        ],
+        "messages": ["[dropped by the recorder]"],
         "tools": {"read": {}},
     }
 
@@ -232,10 +238,38 @@ def test_what_opencode_says_of_a_sub_agent_at_work_is_cut_to_its_id(
     tmp_path: Path,
 ) -> None:
     said = "The subagent is working in the background (sessionID: ses_1)."
-    ran, out = _write(tmp_path, {"text": f"{said} You will\nreceive a message"})
+    result = {"content": [{"text": f"{said} You will\nreceive a message"}]}
+    ran, out = _write(tmp_path, result)
     assert ran.returncode == 0, ran.stderr
     [record] = map(json.loads, (out / "records.jsonl").read_text().splitlines())
-    assert record["data"]["text"] == f"{said} [dropped by the recorder]"
+    [part] = record["data"]["content"]
+    assert part["text"] == f"{said} [tool output: 26 characters]"
+
+
+@pytest.mark.parametrize("provider", ["stub model", "anthropic"])
+def test_a_real_model_s_words_are_not_kept(tmp_path: Path, provider: str) -> None:
+    """Of an answer, a title and what it asks a sub-agent only the length;
+    what the scenario typed and the answer it asks for stay."""
+    given = {
+        "data": {"text": "A stub title", "input": {"prompt": "Reply with ok"}},
+        "asked": "beta line two",
+        "typed": "say it",
+    }
+    manifest = {**MANIFEST, "provider": provider, "commands": [["run", "say it"]]}
+    ran, out = _write(tmp_path, given, name="session.text.ended", manifest=manifest)
+    assert ran.returncode == 0, ran.stderr
+    [record] = map(json.loads, (out / "records.jsonl").read_text().splitlines())
+    if provider == "stub model":
+        assert record["data"] == given
+    else:
+        assert record["data"] == {
+            "data": {
+                "text": "[model text: 12 characters]",
+                "input": {"prompt": "[model text: 13 characters]"},
+            },
+            "asked": "beta line two",
+            "typed": "[model text: 6 characters]",
+        }
 
 
 @pytest.mark.parametrize(

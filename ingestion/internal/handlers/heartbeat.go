@@ -9,20 +9,25 @@ import (
 	inats "github.com/flightdeckhq/flightdeck/ingestion/internal/nats"
 )
 
-// HeartbeatRequest documents the POST /v1/heartbeat body: a JSON object
-// carrying session_id. It exists for the API docs, where a named type
-// makes the body application/json only.
-type HeartbeatRequest map[string]any
+// HeartbeatRequest documents the POST /v1/heartbeat body, a JSON object.
+// It exists for the API docs, where a named type makes the body
+// application/json only.
+type HeartbeatRequest struct {
+	SessionID string `json:"session_id" validate:"required"`
+	// Also return a directive pending for one of the session's sub-agents,
+	// at any depth, that is not closed. Default false.
+	IncludeSubAgents bool `json:"include_sub_agents,omitempty"`
+}
 
 // HeartbeatHandler handles POST /v1/heartbeat.
 //
 // @Summary      Agent heartbeat
-// @Description  Validates bearer token, publishes heartbeat to NATS, returns directive envelope
+// @Description  Validates bearer token, publishes heartbeat to NATS, returns directive envelope. A directive names the session it was addressed to in session_id: the heartbeat's own or, with include_sub_agents, one of its open sub-agents. The oldest pending directive is returned, one per heartbeat. An include_sub_agents that is not a boolean is refused with 400.
 // @Tags         heartbeat
 // @Accept       json
 // @Produce      json
 // @Param        Authorization  header    string  true  "Bearer token"
-// @Param        heartbeat      body      HeartbeatRequest  true  "Heartbeat payload with session_id"
+// @Param        heartbeat      body      HeartbeatRequest  true  "Heartbeat payload with session_id and optionally include_sub_agents"
 // @Success      200  {object}  map[string]interface{}
 // @Failure      400  {object}  ErrorResponse
 // @Failure      401  {object}  ErrorResponse
@@ -73,9 +78,21 @@ func HeartbeatHandler(
 			return
 		}
 
+		includeSubAgents, isBool := payload["include_sub_agents"].(bool)
+		if payload["include_sub_agents"] != nil && !isBool {
+			writeError(w, http.StatusBadRequest, "include_sub_agents must be a boolean when present")
+			return
+		}
+
 		// Ensure event_type is set so workers can route the message.
 		payload["event_type"] = "heartbeat"
 		body, _ = json.Marshal(payload)
+		// Checked as published: the worker decodes a heartbeat as an event
+		// and would drop one with a field of the wrong type.
+		if msg := checkFieldTypes(body); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
 
 		subject := inats.SubjectForEventType("heartbeat")
 		if _, err := publisher.Publish(subject, body); err != nil {
@@ -84,12 +101,19 @@ func HeartbeatHandler(
 			return
 		}
 
-		// Look up pending directive for this session
+		// Look up a pending directive for this session, or for its run.
 		resp := map[string]any{"status": "ok", "directive": nil}
-		d, lookupErr := dirStore.LookupPending(r.Context(), sessionID)
+		var d *DirectiveResponse
+		var lookupErr error
+		if includeSubAgents {
+			d, lookupErr = dirStore.LookupPendingForRun(r.Context(), sessionID)
+		} else {
+			d, lookupErr = dirStore.LookupPending(r.Context(), []string{sessionID})
+		}
 		if lookupErr != nil {
 			slog.Error("directive lookup error", "session_id", sessionID, "err", lookupErr)
 		} else if d != nil {
+			logOtherSessionsDirective(sessionID, d)
 			resp["directive"] = d
 		}
 

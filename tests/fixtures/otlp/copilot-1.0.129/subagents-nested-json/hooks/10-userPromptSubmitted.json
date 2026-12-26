@@ -1,0 +1,10 @@
+{
+ "sessionId": "17c351ab-2f81-43fb-a950-d6549a845795",
+ "timestamp": 1798209973497,
+ "cwd": "/home/user/project",
+ "prompt": "inner task",
+ "traceparent": "00-a87a85d08b246d19d63c74eb67a079a7-49350043d694e67f-01",
+ "agentId": "17c351ab-2f81-43fb-a950-d6549a845795",
+ "agentType": "explore",
+ "parentAgentId": "27ac1f08-ed26-412f-aa9d-1cd09bec6493"
+}

@@ -2,14 +2,20 @@
 cannot clean.
 
 tests/otlp/recorder.py writes every recorded fixture (record_claude_code.py,
-record_genai.py). These tests run its cleaning and its refusals on
-requests built here: no exporter, model or network is involved. The
-recorder needs opentelemetry-proto, which the sensor's dev dependencies
-bring; where it is missing this module is skipped.
+record_codex.py, record_gemini_cli.py, record_genai.py). These tests run
+its cleaning and its refusals on requests built here: no exporter, model
+or network is involved. The recorder needs opentelemetry-proto, which the
+sensor's dev dependencies bring; where it is missing this module is
+skipped.
 """
 
 from __future__ import annotations
 
+import http.client
+import json
+import subprocess
+import sys
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,6 +31,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # noqa: 
 )
 
 from ..otlp import recorder  # noqa: E402
+from ..otlp.recorded_words import CODEX, reducer_of  # noqa: E402
 
 
 def _request(*values: str) -> dict[str, Any]:
@@ -171,3 +178,172 @@ def test_a_manifest_naming_this_machine_is_not_written(tmp_path: Path) -> None:
             )
         assert "manifest.json" in str(refused.value), what
         assert not out.exists(), what
+
+
+_REQUEST_IDS = ["req_" + "0f" * 16, "req_" + "1e" * 16]
+_RAY = "9ab" + "1" * 13 + "-TLV"
+
+
+def _codex_request(work: Path) -> bytes:
+    """An export of the shape Codex sends: errors that name the request to
+    the provider, and a machine path in a tool's arguments."""
+
+    def record(**attributes: str) -> dict[str, Any]:
+        return {
+            "observedTimeUnixNano": "1",
+            "attributes": [
+                {"key": k.replace("__", "."), "value": {"stringValue": v}}
+                for k, v in attributes.items()
+            ],
+        }
+
+    records = [
+        record(auth__request_id=_REQUEST_IDS[0], auth__cf_ray=_RAY),
+        record(auth__request_id=_REQUEST_IDS[1]),
+        record(error__message=json.dumps({"id": _REQUEST_IDS[0], "ray": _RAY})),
+        record(arguments=json.dumps({"cmd": f"cat {work}/three.txt"})),
+    ]
+    resource = {"attributes": [{"key": "host.name", "value": {"stringValue": "box-7"}}]}
+    return json.dumps(
+        {
+            "resourceLogs": [
+                {"resource": resource, "scopeLogs": [{"logRecords": records}]}
+            ]
+        }
+    ).encode()
+
+
+def test_a_codex_scenario_is_scrubbed_with_its_hooks(tmp_path: Path) -> None:
+    """Sent to the recorder as Codex sends it: request ids become numbers
+    that keep equal ids equal, the declared attributes are kept, the token
+    is not, and the hooks' payloads are cleaned and listed."""
+    work = tmp_path / "work"
+    server = recorder.Recorder()
+    server.start()
+    try:
+        request = urllib.request.Request(
+            f"{server.endpoint}/v1/logs",
+            data=_codex_request(work),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer a-token-of-the-recording",
+                "X-Flightdeck-Attributes": "flightdeck.capture_prompts=true",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.status == 200
+    finally:
+        server.shutdown()
+    out = tmp_path / "codex-0.180.0" / "probe"
+    manifest = {
+        "scenario": "probe",
+        "agent": "codex",
+        "version": "0.180.0",
+        "system": "Linux x86_64",
+        "source": "recorded",
+        "provider": "stub model",
+        "content": True,
+        "commands": [["codex", "exec", "cat /home/user/project/three.txt"]],
+    }
+    recorder.write_scenario(
+        server.requests,
+        out,
+        manifest,
+        recorder.without_provider_ids(recorder.scrubber(work)),
+        hooks=[
+            {
+                "event": "Stop",
+                "started_unix_nano": "2",
+                "body": json.dumps({"cwd": str(work), "id": _REQUEST_IDS[1]}).encode(),
+            }
+        ],
+        reducer=reducer_of(CODEX, manifest),
+    )
+    text = (out / "001-logs.json").read_text()
+    first, second = (f"req_{n:032d}" for n in (1, 2))
+    assert text.count(first) == 2 and text.count(second) == 1
+    assert "0000000000000000-XXX" in text and "TLV" not in text
+    assert "cat /home/user/project/three.txt" in text
+    manifest_text = (out / "manifest.json").read_text()
+    manifest = json.loads(manifest_text)
+    assert "a-token-of-the-recording" not in text + manifest_text
+    assert (
+        manifest["requests"][0]["attributes_header"]
+        == "flightdeck.capture_prompts=true"
+    )
+    assert manifest["hooks"] == [
+        {"file": "hooks/01-Stop.json", "event": "Stop", "started_unix_nano": "2"}
+    ]
+    hook = json.loads((out / "hooks" / "01-Stop.json").read_text())
+    assert hook == {"cwd": "/home/user/project", "id": second}
+
+
+def test_a_request_without_a_length_is_kept_whole() -> None:
+    """Node's exporter sends its requests in chunks."""
+    parts = [b'{"resourceLogs"', b": []", b"}"]
+    server = recorder.Recorder()
+    server.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        connection.request(
+            "POST",
+            "/v1/logs",
+            iter(parts),
+            {"Content-Type": "application/json", "Transfer-Encoding": "chunked"},
+            encode_chunked=True,
+        )
+        assert connection.getresponse().status == 200
+        connection.close()
+    finally:
+        server.shutdown()
+    assert [r["body"] for r in server.requests] == [b"".join(parts)]
+
+
+def test_a_codex_request_that_was_not_scrubbed_is_refused(tmp_path: Path) -> None:
+    """Without the id scrubbing the checks refuse the scenario, so a driver
+    that forgets it writes nothing; so does an incomplete manifest."""
+    request = {
+        "path": "/v1/logs",
+        "content_type": "application/json",
+        "content_encoding": None,
+        "body": _codex_request(tmp_path / "work"),
+    }
+    scrub = recorder.scrubber(tmp_path / "work")
+    out = tmp_path / "codex-0.180.0" / "probe"
+    for clean, manifest, said in (
+        (scrub, {"scenario": "probe"}, "request id"),
+        (recorder.without_provider_ids(scrub), {"agent": "codex"}, "no version"),
+    ):
+        with pytest.raises(SystemExit) as refused:
+            recorder.write_scenario(
+                [request], out, manifest, clean, reducer=reducer_of(CODEX, manifest)
+            )
+        assert said in str(refused.value)
+        assert not out.exists()
+
+
+# In a process of its own, as the driver runs: it imports tests/agents as
+# `agents`, which is the OpenAI Agents SDK's name in this one.
+RECORD_WITHOUT_CODEX = """
+import sys
+from pathlib import Path
+import record_codex
+scenario = next(s for s in record_codex.SCENARIOS if s.stub)
+gone = Path(sys.argv[1])
+record_codex.record(scenario, gone / "codex", "0.0.0", gone / "out")
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the sandbox does not run there")
+def test_a_codex_scenario_whose_sandbox_is_refused_ends(tmp_path: Path) -> None:
+    """The stub model and the receiver are stopped, and the refusal is
+    what the caller sees. A hang ends in TimeoutExpired."""
+    ran = subprocess.run(
+        [sys.executable, "-c", RECORD_WITHOUT_CODEX, str(tmp_path / "gone")],
+        cwd=Path(recorder.__file__).parent,
+        capture_output=True,
+        text=True,
+        timeout=30.0,
+    )
+    assert ran.returncode == 1
+    assert "SandboxRefused: no such program" in ran.stderr

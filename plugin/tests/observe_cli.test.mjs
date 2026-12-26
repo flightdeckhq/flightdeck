@@ -1,3 +1,4 @@
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -146,11 +147,11 @@ function runScript(stdinData, env = {}, args = []) {
 // deadline is a safety bound against a hung worker, not a wait: the
 // loop returns the moment the condition holds.
 async function pollUntil(predicate, label, deadlineMs = 15000) {
-  const start = Date.now();
+  const start = performance.now();
   for (;;) {
     const value = predicate();
     if (value) return value;
-    if (Date.now() - start > deadlineMs) {
+    if (performance.now() - start > deadlineMs) {
       throw new Error(`pollUntil(${label}): condition not met within ${deadlineMs} ms`);
     }
     await new Promise((r) => setTimeout(r, 20));
@@ -2608,7 +2609,7 @@ describe("observe_cli end-to-end (new fields)", () => {
     rmSync(dirname(transcriptPath), { recursive: true, force: true });
   });
 
-  it("flags Task tool calls as subagent invocations and stamps parent_session_id", async () => {
+  it("flags a Task tool call as a subagent invocation and names no parent for the main session", async () => {
     const input = JSON.stringify({
       hook_event_name: "PostToolUse",
       tool_name: "Task",
@@ -2625,7 +2626,7 @@ describe("observe_cli end-to-end (new fields)", () => {
     const body = capture.bodies().at(-1);
     assert.equal(body.tool_name, "Task");
     assert.equal(body.is_subagent_call, true);
-    assert.equal(body.parent_session_id, body.session_id);
+    assert.equal(body.parent_session_id, null);
   });
 
   it("PostToolUse reports Claude Code's duration_ms as latency_ms and duration_ms, null when absent", async () => {

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gc
+import logging
 import weakref
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
@@ -282,11 +283,21 @@ def patched(adk: ADK, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Session
 
 
 async def _consume(
-    runner: Any, adk: ADK, *, text: str = "hello", close_after: int | None = None
+    runner: Any,
+    adk: ADK,
+    *,
+    text: str = "hello",
+    close_after: int | None = None,
+    run_config: Any = None,
 ) -> list[Any]:
     session = await runner.session_service.create_session(app_name=APP, user_id=USER)
     events = []
-    agen = runner.run_async(user_id=USER, session_id=session.id, new_message=adk.message(text))
+    agen = runner.run_async(
+        user_id=USER,
+        session_id=session.id,
+        new_message=adk.message(text),
+        run_config=run_config,
+    )
     try:
         async for event in agen:
             events.append(event)
@@ -740,6 +751,100 @@ def test_a_live_consumer_that_leaves_while_handling_an_event(
         assert _closed(child)
 
 
+@pytest.mark.parametrize("closes", [True, False], ids=["aclosing", "plain loop"])
+@pytest.mark.parametrize("leaves", ["breaks", "raises", "cancelled"])
+@pytest.mark.parametrize("depth", [1, 2], ids=["an AgentTool", "an AgentTool in an AgentTool"])
+def test_a_live_consumer_that_leaves_while_an_agent_tool_runs(
+    adk: ADK, patched: Any, leaves: str, closes: bool, depth: int
+) -> None:
+    """ADK runs the tool's agent in a run of its own, inside the live run,
+    and cancels it with the live run: it ends as the live run's own agents
+    do, normally when the consumer chose to leave and in error when the
+    consumer was cancelled."""
+    session, client = patched
+    hold = _Hold()
+    agent = adk.agent("inner_agent", hold)
+    if depth == 2:
+        agent = adk.agent(
+            "mid_agent", _Call("inner_agent", request="q"), tools=[adk.AgentTool(agent)]
+        )
+    root = adk.live_agent(
+        "root_agent", _Call(agent.name, request="q"), tools=[adk.AgentTool(agent)]
+    )
+    runner = adk.InMemoryRunner(agent=root, app_name=APP)
+    nested_runs = asyncio.Event()
+
+    async def on_event(event: Any) -> bool:
+        if not event.get_function_calls():
+            return False
+        await hold.entered.wait()
+        nested_runs.set()
+        if leaves == "cancelled":
+            await asyncio.Event().wait()
+        if leaves == "raises":
+            raise LookupError("the application's own")
+        return True
+
+    async def consume() -> None:
+        adk_session = await runner.session_service.create_session(app_name=APP, user_id=USER)
+        queue = adk.LiveRequestQueue()
+        queue.send_content(adk.message("hi"))
+        run = {"user_id": USER, "session_id": adk_session.id, "live_request_queue": queue}
+        if closes:
+            async with contextlib.aclosing(runner.run_live(**run)) as events:
+                async for event in events:
+                    if await on_event(event):
+                        break
+        else:
+            async for event in runner.run_live(**run):
+                if await on_event(event):
+                    break
+
+    async def main() -> None:
+        async with asyncio.timeout(LIVE_BOUND_S):
+            task = asyncio.create_task(consume())
+            await nested_runs.wait()
+            if leaves == "cancelled":
+                task.cancel()
+            (result,) = await asyncio.gather(task, return_exceptions=True)
+            expected = {
+                "cancelled": asyncio.CancelledError,
+                "breaks": type(None),
+                "raises": LookupError,
+            }[leaves]
+            assert type(result) is expected
+            while adks := asyncio.all_tasks() - {asyncio.current_task()}:
+                await asyncio.wait(adks)
+
+    asyncio.run(main())
+    children = _children(_posted(session, client))
+    assert set(children) == {"inner_agent", agent.name}
+    for role in children:
+        child = _one(children, role)
+        if leaves == "cancelled":
+            assert _errored(child, "CancelledError"), role
+        else:
+            assert _closed(child), role
+
+
+def test_a_run_that_outlived_the_run_around_it_is_not_ended_by_its_close() -> None:
+    """Only while the outer run closes is a cancellation inside it the
+    consumer's choice: one that comes later is the nested run's own."""
+
+    def run(outer: Any = None) -> Any:
+        return wrap._Run(
+            _session()[0], root_name="r", nested=False, parent=None, incoming=None, outer=outer
+        )
+
+    outer = run()
+    nested = run(run(outer))
+    assert not nested.left_by_choice()
+    outer.closing = True
+    assert nested.left_by_choice()
+    outer.close_all(None)
+    assert not nested.left_by_choice()
+
+
 def test_noting_the_consumer_does_not_keep_its_task() -> None:
     """A stream that notes its consumer, as a run does, is not what keeps a
     failed consumer alive: with the stream in one of the frames the failure
@@ -813,6 +918,129 @@ def test_a_live_run_that_times_out_ends_the_open_child_in_error(adk: ADK, patche
 
     asyncio.run(main())
     assert _errored(_one(_children(_posted(session, client)), "b_agent"), "CancelledError")
+
+
+# ----------------------------------------------------------------------
+# A run reported twice
+# ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def exports_to(adk: ADK, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """Give the process a tracer provider that sends its spans, ADK's among
+    them, to OTLP exporters with these endpoints, in batches as ADK's own
+    setup does unless ``batched`` is false."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import (
+        BatchSpanProcessor,
+        SimpleSpanProcessor,
+        SpanExporter,
+        SpanExportResult,
+    )
+
+    monkeypatch.setattr(wrap, "_double_count_checked", False)
+    providers: list[Any] = []
+
+    def _set(
+        *endpoints: Any,
+        module: str = "opentelemetry.exporter.otlp.proto.http",
+        batched: bool = True,
+    ) -> None:
+        provider = TracerProvider(shutdown_on_exit=False)
+        providers.append(provider)
+        processor = BatchSpanProcessor if batched else SimpleSpanProcessor
+        for endpoint in endpoints:
+            cls = type(
+                "OTLPSpanExporter",
+                (SpanExporter,),
+                {"__module__": module, "export": lambda _self, _spans: SpanExportResult.SUCCESS},
+            )
+            exporter = cls()
+            exporter._endpoint = endpoint
+            provider.add_span_processor(processor(exporter))
+        monkeypatch.setattr(trace, "get_tracer_provider", lambda: provider)
+
+    try:
+        yield _set
+    finally:
+        for provider in providers:
+            provider.shutdown()
+
+
+def _double_count_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= logging.WARNING and "counted twice" in r.getMessage()
+    ]
+
+
+@pytest.mark.parametrize(
+    "endpoints",
+    [
+        ["http://localhost:4000/ingest/v1/traces"],
+        ["http://127.0.0.1:4000/ingest/v1/traces"],
+        ["https://otel.example.com/v1/traces", "http://localhost:4000/ingest/v1/traces"],
+        [None],
+    ],
+    ids=["this server", "its loopback address", "a second exporter", "unreadable"],
+)
+def test_a_run_adk_also_exports_to_this_server_warns_once(
+    adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture, endpoints: list[Any]
+) -> None:
+    exports_to(*endpoints)
+    with caplog.at_level(logging.WARNING):
+        _run(adk, adk.agent("root_agent", "one"))
+        _run(adk, adk.agent("root_agent", "two"))
+    (warning,) = _double_count_warnings(caplog)
+    assert "issues/279" in warning
+    assert (endpoints[-1] or "an endpoint the sensor cannot read") in warning
+
+
+def test_an_exporter_that_sends_each_span_at_once_is_seen(
+    adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    exports_to("http://localhost:4000/ingest/v1/traces", batched=False)
+    with caplog.at_level(logging.WARNING):
+        _run(adk, adk.agent("root_agent", "one"))
+    assert len(_double_count_warnings(caplog)) == 1
+
+
+def test_a_wrap_installed_again_warns_again(
+    adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    exports_to("http://localhost:4000/ingest/v1/traces")
+    with caplog.at_level(logging.WARNING):
+        _run(adk, adk.agent("root_agent", "one"))
+        wrap.unpatch_google_adk()
+        wrap.patch_google_adk(quiet=True)
+        _run(adk, adk.agent("root_agent", "two"))
+    assert len(_double_count_warnings(caplog)) == 2
+
+
+@pytest.mark.parametrize("case", ["another host", "no exporter", "another exporter"])
+def test_a_run_not_exported_to_this_server_does_not_warn(
+    adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture, case: str
+) -> None:
+    here = "http://localhost:4000/ingest/v1/traces"
+    if case == "another host":
+        exports_to("https://otel.example.com/v1/traces")
+    elif case == "no exporter":
+        exports_to()
+    else:
+        exports_to(here, module="my_app.tracing")
+    with caplog.at_level(logging.WARNING):
+        _run(adk, adk.agent("root_agent", "one"))
+    assert _double_count_warnings(caplog) == []
+
+
+def test_a_double_count_check_that_fails_leaves_the_run(
+    adk: ADK, patched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wrap, "_double_count_checked", False)
+    monkeypatch.setattr(wrap, "_otlp_exporters", _raising)
+    assert _texts(_run(adk, adk.agent("root_agent", "one"))) == [("root_agent", "one")]
 
 
 # ----------------------------------------------------------------------
@@ -1347,6 +1575,223 @@ def test_adk_gemini_calls_are_metered_once_each_in_the_agents_scope(
     assert [p["tool_name"] for p in queued if p["event_type"] == "tool_call"] == ["c_agent"]
     child = _one(_children(_posted(session, client)), "c_agent")
     assert child["parent"] == ROOT
+
+
+def _interaction_events(answer: dict[str, Any]) -> bytes:
+    """The event stream of an interaction of one step, a text or a
+    function call, whose piece comes in one delta."""
+    import json
+
+    whole = {name: value for name, value in answer.items() if name != "steps"}
+    (step,) = answer["steps"]
+    if step["type"] == "function_call":
+        start = {**step, "arguments": {}}
+        delta = {"type": "arguments_delta", "arguments": json.dumps(step["arguments"])}
+    else:
+        start, delta = {"type": step["type"]}, step["content"][0]
+    started = {**whole, "status": "in_progress", "usage": None}
+    events: list[dict[str, Any]] = [
+        {"event_type": "interaction.created", "interaction": started},
+        {"event_type": "step.start", "index": 0, "step": start},
+        {"event_type": "step.delta", "index": 0, "delta": delta},
+        {"event_type": "step.stop", "index": 0},
+        {"event_type": "interaction.completed", "interaction": whole},
+    ]
+    return b"".join(f"event: {e['event_type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+def test_adk_interactions_are_metered_once_each_in_the_agents_scope(
+    adk: ADK, patched: tuple[Session, MagicMock], stream: bool
+) -> None:
+    """ADK's ``Gemini`` model with ``use_interactions_api`` calls
+    google-genai's ``aio.interactions``: metered like its ``aio.models``
+    calls, in both of ADK's streaming modes, with the content each request
+    carried (a continued conversation sends its new turn only)."""
+    import json
+
+    import httpx
+    from google import genai
+    from google.adk.agents.run_config import RunConfig, StreamingMode
+    from google.adk.models.google_llm import Gemini
+
+    from flightdeck_sensor.interceptor import google_interactions
+
+    session, client = patched
+    scopes: list[str | None] = []
+    bodies: list[dict[str, Any]] = []
+
+    def gemini_api(request: httpx.Request) -> httpx.Response:
+        scope = session.active_subagent_scope()
+        scopes.append(scope.agent_role if scope is not None else None)
+        body = json.loads(request.content)
+        bodies.append(body)
+        step: dict[str, Any]
+        if body.get("tools") and "previous_interaction_id" not in body:
+            step = {
+                "type": "function_call",
+                "id": "call-c",
+                "name": "c_agent",
+                "arguments": {"request": "q"},
+            }
+        else:
+            text = "final" if body.get("tools") else "from c"
+            step = {"type": "model_output", "content": [{"type": "text", "text": text}]}
+        answer = {
+            "id": f"int_{len(bodies)}",
+            "object": "interaction",
+            "model": body["model"],
+            "status": "requires_action" if step["type"] == "function_call" else "completed",
+            "steps": [step],
+            "usage": {
+                "total_input_tokens": 10,
+                "total_output_tokens": 2,
+                "total_thought_tokens": 3,
+                "total_tokens": 15,
+            },
+        }
+        if not body.get("stream"):
+            return httpx.Response(200, json=answer)
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_interaction_events(answer)
+        )
+
+    genai_client = genai.Client(
+        api_key="test-key",
+        http_options=adk.types.HttpOptions(
+            httpx_async_client=httpx.AsyncClient(transport=httpx.MockTransport(gemini_api))
+        ),
+    )
+
+    def model() -> Any:
+        return Gemini(model="gemini-3.1-flash-lite", client=genai_client, use_interactions_api=True)
+
+    c = adk.LlmAgent(name="c_agent", description="c_agent", model=model())
+    root = adk.LlmAgent(
+        name="root_agent", description="root", model=model(), tools=[adk.AgentTool(c)]
+    )
+    mode = StreamingMode.SSE if stream else StreamingMode.NONE
+    google_interactions.patch_google_interactions(quiet=True)
+    try:
+        events = _run(adk, root, run_config=RunConfig(streaming_mode=mode))
+    finally:
+        google_interactions.unpatch_google_interactions()
+
+    assert events[-1].content.parts[0].text == "final"
+    # The root's call to the tool, the tool agent's answer, the root's
+    # answer to the tool's result.
+    assert scopes == [None, "c_agent", None]
+    assert bool(bodies[0].get("stream")) is stream
+    queue = session.event_queue
+    assert isinstance(queue, MagicMock)
+    queued = [c.args[0] for c in queue.enqueue.call_args_list]
+    # The root's first call is reported before the tool it asked for runs,
+    # though ADK reads that call's stream to its end only afterwards.
+    assert [p["event_type"] for p in queued] == [
+        *("pre_call", "post_call", "tool_call"),
+        *("pre_call", "post_call"),
+        *("pre_call", "post_call"),
+    ]
+    post_calls = [p for p in queued if p["event_type"] == "post_call"]
+    assert [p["session_id"] for p in post_calls] == [ROOT] * 3
+    assert [p["provider"] for p in post_calls] == ["google"] * 3
+    assert [p["model"] for p in post_calls] == ["gemini-3.1-flash-lite"] * 3
+    assert [(p["tokens_input"], p["tokens_output"]) for p in post_calls] == [(10, 5)] * 3
+    assert [p["stop_reason"] for p in post_calls] == ["requires_action", "completed", "completed"]
+    assert ["streaming" in p for p in post_calls] == [bool(b.get("stream")) for b in bodies]
+    assert [p["content"]["input"] for p in post_calls] == [b["input"] for b in bodies]
+    assert bodies[2]["previous_interaction_id"] == "int_1"
+    assert [step["type"] for step in bodies[2]["input"]] == ["function_result"]
+    assert [p["tool_name"] for p in queued if p["event_type"] == "tool_call"] == ["c_agent"]
+    child = _one(_children(_posted(session, client)), "c_agent")
+    assert child["parent"] == ROOT and _closed(child)
+
+
+def test_adk_s_deferred_tier_is_one_call_reported_by_its_last_poll(
+    adk: ADK, patched: tuple[Session, MagicMock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``RunConfig(service_tier="deferred")`` creates a background run and
+    polls it: one call, with the tokens of the poll that finds it finished."""
+    import json
+
+    import httpx
+    from google import genai
+    from google.adk.agents.run_config import RunConfig
+    from google.adk.models import interactions_utils
+    from google.adk.models.google_llm import Gemini
+
+    from flightdeck_sensor.interceptor import google_interactions
+
+    if not hasattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS"):
+        pytest.skip("this Google ADK does not poll a deferred interaction")
+    monkeypatch.setattr(interactions_utils, "_POLL_INITIAL_DELAY_SECONDS", 0)
+    session, _client = patched
+    created: list[dict[str, Any]] = []
+    polls: list[str] = []
+
+    def gemini_api(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            created.append(json.loads(request.content))
+            run_id = f"int_{len(created)}"
+            state: dict[str, Any] = {"status": "queued"}
+        else:
+            run_id = request.url.path.rsplit("/", 1)[1]
+            polls.append(run_id)
+            state = {"status": "in_progress"}
+            if polls.count(run_id) > 1:
+                state = {
+                    "status": "completed",
+                    "steps": [
+                        {"type": "model_output", "content": [{"type": "text", "text": "ok"}]}
+                    ],
+                    "usage": {
+                        "total_input_tokens": 10,
+                        "total_output_tokens": 2,
+                        "total_thought_tokens": 3,
+                        "total_tokens": 15,
+                    },
+                    "updated": "2026-12-25T10:00:01Z",
+                }
+        body = {
+            "id": run_id,
+            "object": "interaction",
+            "model": "gemini-3.1-flash-lite",
+            "service_tier": "deferred",
+            "created": "2026-12-25T10:00:00Z",
+            **state,
+        }
+        return httpx.Response(200, json=body)
+
+    model = Gemini(
+        model="gemini-3.1-flash-lite",
+        use_interactions_api=True,
+        client=genai.Client(
+            api_key="test-key",
+            http_options=adk.types.HttpOptions(
+                httpx_async_client=httpx.AsyncClient(transport=httpx.MockTransport(gemini_api))
+            ),
+        ),
+    )
+    root = adk.LlmAgent(name="root_agent", description="root", model=model)
+    google_interactions.patch_google_interactions(quiet=True)
+    try:
+        events = _run(adk, root, run_config=RunConfig(service_tier="deferred"))
+    finally:
+        google_interactions.unpatch_google_interactions()
+
+    assert events[-1].content.parts[0].text == "ok"
+    assert [body["background"] for body in created] == [True]
+    assert polls == ["int_1"] * 2
+    queue = session.event_queue
+    assert isinstance(queue, MagicMock)
+    queued = [c.args[0] for c in queue.enqueue.call_args_list]
+    assert [p["event_type"] for p in queued] == ["pre_call", "post_call"]
+    post_call = queued[1]
+    assert (post_call["tokens_input"], post_call["tokens_output"]) == (10, 5)
+    assert (post_call["stop_reason"], post_call["service_tier"]) == ("completed", "deferred")
+    # It waited in a queue: how long it ran is not known.
+    assert post_call["latency_ms"] is None
+    assert post_call["content"]["input"] == created[0]["input"]
 
 
 # ----------------------------------------------------------------------

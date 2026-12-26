@@ -20,6 +20,7 @@
 // session itself ran 2.1.306 (`claude --version`): the variable
 // cannot be trusted for the version and the plugin does not use it.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

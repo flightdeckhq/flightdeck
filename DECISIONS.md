@@ -1447,3 +1447,848 @@ mid-stream fallback ran.
 litellm's methods run unguarded); assigning `__class__` on litellm's
 object (the guard in its `__dict__` is a cycle, delaying a left-early
 stream's report to the cyclic collector); patching `Router`.
+
+## D299 -- The GenAI receiver maps a source only from a recording of its export; OpenInference and OpenLLMetry are not built until a user asks
+
+**Date:** 2026-12-25
+**Decision:** extends D246 and D256. The GenAI dialect maps four recorded
+scopes (Pydantic AI, Strands, OpenAI Agents, Google ADK); Claude Code has
+its own dialect. Spans and log records under any other scope, OpenInference's
+and OpenLLMetry's included, are accepted and counted as rejected, naming the
+scope. OpenLLMetry's OpenAI Agents package shares the mapped scope's name, so
+its spans are read as that source without a recording of their own. A source
+is added when a user asks for it, from a recording.
+**Why:** the four exports already differ in what a span means and where the
+version is, so an unrecorded mapping is a guess that could store wrong
+tokens. Agno, Haystack and smolagents, the frameworks in view, are already
+metered and enforced through their SDK calls; only structure is missing.
+**Rejected alternative:** an OpenInference dialect for those three
+(observe-only; #278 tracks them by demand); mapping any `gen_ai.*` span by
+operation name (D246 rejected it).
+
+## D300 -- The sensor's SDK floors stay low, and the Anthropic Middleware adapter is not built
+
+**Date:** 2026-12-25
+**Decision:** supersedes D175's floors and its `Middleware` clause; its
+resource-layer patch stands, as D192 refined it. The extras stay at
+`anthropic>=0.86` (D192) and `openai>=1.26` (D250). The guard on the SDK's
+private layout is the canary `test_sdk_layout_the_patch_relies_on`, run on
+the 0.86.0 floor and, in the SDK-majors lane, on the locked 2.x release.
+**Why:** the resource patch already covers every client class from the
+floor up, and a layout change fails a named test when the lock moves to
+that release. The SDK takes middleware per client, when it is built, so an
+adapter would still have to patch the client class to reach the user's.
+**Rejected alternative:** `anthropic>=1` with a `Middleware` adapter. It
+would rest on a public hook instead of private modules, but it drops users
+on 0.x SDKs, or keeps both paths to maintain. Worth reopening when a
+release breaks the layout in a way the patch cannot follow.
+
+## D-PC1 -- A client asks for its ancestors' directives, and a directive names its session
+
+**Date:** 2026-12-25
+**Decision:** an event may list up to 16 other sessions in
+`directive_session_ids`; ingestion answers with the oldest directive pending
+for any of them or its own session. The response names the addressee in
+`directive.session_id`, and `features` says the server does this.
+**Why:** when only a run's sub-agents make calls, a Stop on the root needs a
+way to arrive. A directive is delivered once, and sensors up to 0.11 discard
+the response to a child's start and end.
+**Cost accepted:** a valid token can use up the directives of 16 sessions
+with one event. It already could by posting as each; the take is logged at
+info level, which the server prints by default.
+**Rejected alternative:** falling back for every event with a parent (older
+sensors would lose the kill switch); walking `sessions` in ingestion (the
+rows may not exist yet); a heartbeat for the root after each child event (a
+second request per event); a 400 for a `parent_session_id` equal to the
+session (the 0.11 plugin sends it on a `Task` call and would lose the event;
+it is read as absent).
+
+## D-PC1B -- A custom directive sent to a flavor leaves sub-agents out
+
+**Date:** 2026-12-25
+**Decision:** `POST /v1/directives` with `action=custom` and `flavor` reaches
+the flavor's live sessions that have no `parent_session_id`, and answers 404
+when only sub-agents are live. `shutdown_flavor`, `session_id` and `agent_id`
+targets are unchanged.
+**Why:** a sub-agent runs in its parent's process under the parent's flavor.
+Sensors up to 0.11 discard a custom directive sent to one; once sub-agents
+act on directives, one request would run the handler there once per live
+sub-agent.
+**Cost accepted:** a session another service reports as a sub-agent is left
+out too, although it has a process of its own; it can be addressed by
+`session_id` or `agent_id`.
+**Rejected alternative:** keeping sub-agents in and having the sensor run the
+handler once per process (the API would count and leave pending rows no
+handler runs for); leaving them out of `shutdown_flavor` as well (a flavor
+stop would miss a sub-agent whose parent has another flavor).
+
+## D-M50a -- Every event of a turn says which one (`turn_id`), kept in the payload
+
+**Date:** 2026-12-25
+**Decision:** events gain an optional `turn_id`: 1 to 128 printable ASCII
+characters, opaque, the same on a sub-agent's events as on its parent's. A
+client sends its source's own id: Claude Code's prompt id, the trace id for
+OpenTelemetry GenAI frameworks. `originating_event_id` is widened: a child's
+`session_start` may name the event of the parent's run that started it. Both
+live in `events.payload`.
+**Why:** a run could not be split into prompts, nor a tool tied to its call. A
+run is read whole through its existing index; 20,000 events take about 0.1 s,
+so an index on the field would serve no query.
+**Rejected alternative:** a column with an index (a write on every event and a
+migration no query needs); deriving turns from time gaps (wrong as soon as two
+requests overlap); backfilling old rows (they lack the ids); a new id recipe
+for OTLP calls (a retry across the upgrade stores twice).
+
+## D-M30.4a -- Every coding agent's session and event ids come from one recipe, and Go has one package for them
+
+**Date:** 2026-12-25
+**Decision:** a session of Codex, OpenCode, Gemini CLI, Copilot or Cursor is
+`uuid5(NAMESPACE_FLIGHTDECK, "flightdeck://<agent>/session/<its own id>")`,
+an event `.../event/<its own session id>/<what makes it unique>`. The
+agent's own id goes in `context`. `contracts/identity_vectors.json` pins a
+session, a sub-agent and an event of each. The receiver and the binary
+derive them with `ingestion/identity`. Claude Code's ids do not change.
+**Why:** hooks, telemetry and a plugin can report one session, and must
+land on one row; the names cannot change once an id is stored.
+**Rejected alternative:** Codex's thread id as the session id (a sensor or
+SDK reporting the same thread would write to that row, and other agents'
+ids are not UUIDs); `otlp/` in the name, as Claude Code's receiver has (a
+hook's id would differ from the telemetry's); a copy of the Go package in
+the root module (two derivations that can drift).
+
+## D-M15 -- A catalogue refresh keeps the models litellm drops, marked retired
+
+**Date:** 2026-12-25
+**Decision:** extends D169 and D210. `make pricing-refresh` carries an entry
+litellm no longer lists over from the previous catalogue with its last
+rates, `retired: true` and a passed `deprecation_date`. A retired entry
+prices a row only when no current entry does, and is no `degrade_to` target.
+A listed model keeps its last fast-mode multiplier when litellm drops it.
+**Why:** cost is computed when it is read, so dropping an id makes its
+stored calls unpriced (the refresh of 2026-12-25 would have dropped 30), and
+dropping a multiplier halves stored fast-mode calls (claude-opus-4-8). The
+priority rate is not carried: one that vanished was an upstream error.
+**Rejected alternative:** adding each dropped model to `pricing.yaml` by
+hand, as D210 did for six. An operator's own file replaces it, so an install
+with one would lose the prices, and every refresh would need the step
+remembered.
+
+## D-M18a -- An operator can turn OTLP content off for the whole server; an exporter's declaration can only ask
+
+**Date:** 2026-12-25
+**Decision:** supersedes D224's rejection of a server-side capture policy.
+`FLIGHTDECK_OTLP_CONTENT=off` (`--otlp-content off`) makes ingestion drop
+`flightdeck.capture_prompts` from every OTLP resource before a dialect
+reads it, so nothing but metadata is staged or published; what was staged
+or queued before the change is stripped too. The default, `declared`,
+keeps the exporter's declaration as the only condition. The exporter is
+told through `partial_success`.
+**Why:** the declaration is not the operator's. A repository's settings
+file can set it for Claude Code, and agents such as Codex send tool
+arguments and output with no switch of their own.
+**Rejected alternative:** a property of an access token (every token can
+change every token, so it is no boundary); `off` as the default (it would
+silently end capture for users who declare it); a check in each dialect
+(the next one can forget it); the receiver alone (queued events would
+still be stored with content for up to three days); one flag over the
+sensor and the plugin too (their events carry content in many fields).
+
+## D-M30.7 -- An OTLP exporter may declare attributes in a request header, and the header wins
+
+**Date:** 2026-12-25
+**Decision:** extends D224. `X-Flightdeck-Attributes` carries
+`flightdeck.capture_prompts`, `.flavor`, `.billing_mode`, `.user` and
+`host.name` for every resource in the request and replaces the resource's
+values. `capture_prompts=false` wins from either side, a header that does
+not parse turns capture off, and the server's content setting (D-M18a)
+wins over both.
+**Why:** Codex could not set resource attributes before 0.180.0 and Gemini
+CLI cannot at all, but both send configured headers. The hooks beside them
+read the same values from the file `connect` wrote, so both halves of a
+session name one agent.
+**Rejected alternative:** requiring Codex 0.180.0 (two days old); the
+query string (it ends up in access logs); the resource winning (Gemini CLI
+always sends its own `host.name`, and another program's
+`OTEL_RESOURCE_ATTRIBUTES` can set a flavor); reading the agent's own
+content switch as the declaration (it is on by default); refusing a
+request whose header does not parse (exporters drop refused records).
+
+## D-M33.5 -- A heartbeat may ask for a run's sub-agents, and a sub-agent's budget stop then stops the run
+
+**Date:** 2026-12-25
+**Decision:** `POST /v1/heartbeat` takes `include_sub_agents`. The answer is
+the oldest directive pending for the session or for any session below it that
+is not closed, and names its addressee. A client that asks this way, as
+Gemini CLI's hook will, applies the directive to the whole run.
+**Why:** a sub-agent is a session with its own token total, and Gemini CLI's
+hooks carry only the root's id, so the client can neither list the sub-agent
+(`directive_session_ids`) nor hold it alone. Without this a budget would bind
+only the main agent, while the sub-agents do most of the reading.
+**Rejected alternative:** budgets for the main agent only (a runaway sub-agent
+is the case a budget is for); adding sub-agents' tokens to the root's total
+(changes what a budget means for every client); returning sub-agents'
+directives on every request (a tree walk on the busiest path, for one client,
+and older clients would act on a stop that is not theirs).
+
+## D-M19b -- A Claude model id loses its context-window tag when canonicalised
+
+**Date:** 2026-12-25
+**Decision:** for an id containing `claude`, canonicalisation drops a
+trailing `[<digits>k]` or `[<digits>m]` before every other rule and again
+after them, since a routing suffix can follow it, in the worker and in the
+API's twin: `claude-opus-5-5[1m]` and `claude-opus-5-5[1m]:beta` are stored
+as `claude-opus-5-5`. `model_requested` keeps the id as sent.
+**Why:** Claude Code's hooks carry the tag and its transcripts do not, so
+one session alternated between two models and the model facets listed both.
+**Rejected alternative:** stripping it in the plugin only (installed
+plugins stay old until updated, and other clients can send such ids);
+keeping it as a separate model (it is the same model, and any long-prompt
+price follows the token count); dropping it from every vendor's ids (what
+a bracket means there is unknown); rewriting rows already stored (a full
+scan of events on both databases for a cosmetic gain).
+
+## D-M30.10 -- A late call of an agent that exports after its own end counts by its date
+
+**Date:** 2026-12-25
+**Decision:** extends D212. For `codex` and `gemini_cli` sessions the
+worker adds a call's tokens to a closed session when the call is dated at
+or before the session's latest stored `session_end`. While that end is not
+stored, the event is redelivered. An end the reaper wrote is not compared.
+**Why:** both agents flush their telemetry after their session-end hook,
+so the last call of nearly every run arrives late. D212 refused to compare
+dates because two clocks differ; here both dates come from the user's
+machine and the server's clock is never read.
+**Rejected alternative:** `ended_at` for an end not stored yet (the
+server's clock); a tolerance after the end (a call inside it is a resume
+to ingestion and late to the worker); delaying the end in a detached
+process (killed with the agent on Windows); re-opening the session (a
+re-attach mark on every run); the rule for every client (old plugins send
+calls again under new ids, which would count twice).
+
+## D-M19a -- A plugin gate is one command for two shells, and lets the call through when it fails
+
+**Date:** 2026-12-25
+**Decision:** the enforcement gate's command in `hooks.json` is valid in
+POSIX shells and in PowerShell, answers `{}` in PowerShell when
+enforcement is off, and both `PreToolUse` handlers set
+`onFailure: "continue"`.
+**Why:** on Windows without Git Bash, Claude Code runs hooks in PowerShell.
+The POSIX-only command was a syntax error there, and a failing
+`PreToolUse` hook blocks the call on such a machine, so the plugin stopped
+every built-in tool with enforcement off.
+**Rejected alternative:** exec form, `command` plus `args` (skipped
+silently before Claude Code 2.1.139, and starts Node on every tool call);
+`"shell": "bash"` (fails where there is no bash); a plain `node` command
+(about 0.2 s on every tool call with enforcement off).
+
+## D-M19c -- The Claude Code plugin does nothing under another host
+
+**Date:** 2026-12-25
+**Decision:** a hook sends nothing and decides nothing when its environment
+holds another `PLUGIN_ROOT` or `<NAME>_PLUGIN_ROOT` equal to
+`CLAUDE_PLUGIN_ROOT`, or when its payload carries `cursor_version` or a
+top-level `hookEventName`. Cursor is answered `{}`.
+**Why:** Codex, Copilot CLI, Grok Build and Factory Droid load Claude-format
+plugins, Grok Build straight from Claude Code's own list of installed
+plugins. Their runs would be stored as subscription Claude Code sessions
+with no tokens.
+**Rejected alternative:** reporting the host's own `client_type` from this
+plugin (its transcripts and payloads differ, so tokens and billing would be
+wrong); a fixed list of host names (the next host is missed until a
+release); requiring a Claude Code variable instead (a version that lacks it
+would go silent).
+
+## D-M12b -- A block by the MCP failsafe carries policy_id=local
+
+**Date:** 2026-12-25
+**Decision:** when `mcp_block_on_uncertainty` blocks a call because no
+policy could be fetched, the `policy_mcp_block` event carries
+`policy_id="local"` and `scope="local_failsafe"`. Ingestion keeps
+refusing a policy event with an empty `policy_id`.
+**Why:** the event was sent with an empty id and answered 400, so the one
+block an operator most needs to see never landed. `local` is the value the
+sensor's own token threshold already uses.
+**Rejected alternative:** accepting an empty id at ingestion. The check
+catches a client that forgot the policy, and every reader would then need a
+meaning for "no id".
+
+## D-M23a2 -- A Gemini interaction is one call per request, and an agent's id is its model
+
+**Date:** 2026-12-25
+**Decision:** the sensor patches the generated `Interactions.create` /
+`AsyncInteractions.create` of google-genai 2.9+. Each request of an answer
+the SDK continues is a call. The caller always gets the SDK's own stream
+or response object. An `agent=` run reports the agent id as its model,
+also under a degrade, which cannot apply to it. Input is the reported
+total less output and thoughts.
+**Why:** the public method merges the requests Google bills one by one; the
+catalogue prices the Deep Research agents by id; a Deep Research answer
+names no tool-use count, only a total that includes it (57% of the tokens
+in Google's own example). A live URL context call confirmed the sum.
+**Rejected alternative:** the public `create` (hides requests); a stream
+object of the sensor's (the SDK reads `stream.generator` and would bypass
+it); adding up the named token fields (loses that 57%); refusing an agent
+under a degrade (the policy asks for a cheaper model, not a refusal); a
+child session per managed agent (Google runs it, and it is one request
+here).
+
+## D-M23b -- A Gemini background run is counted when its result is read
+
+**Date:** 2026-12-25
+**Decision:** extends D-M23a2. A background `create` posts its `pre_call`;
+its `post_call` comes from the first `get`, or a `cancel` with usage, that
+returns the run finished, else from the session's end (or a 257th pending
+run) on the pre-call estimate. `latency_ms` is the run's `updated` less the
+`created` its `create` answered with, and null when that is not believable.
+**Why:** `create` returns before there is any usage, and Deep Research runs,
+which must be background runs, are the dearest calls there are. Live, a
+finished answer's `created` equals its `updated`, and a cancelled run has
+no usage, or one of zeros.
+**Rejected alternative:** reporting at `create` on the estimate; polling
+from the sensor (no background work of its own); the time until the result
+was read as latency (it measures the application's polling, and a deferred
+run can queue for a day).
+
+## D-M40a -- One written algorithm computes every MCP server identity, and a URL it cannot read is not guessed at
+
+**Date:** 2026-12-25
+**Decision:** extends D127 and D196. Identity follows one algorithm, held by
+`contracts/mcp_identity_vectors.json`, not each language's URL parser. A URL
+that common parsers read differently matches no entry and takes the
+strictest decision the policy holds; the API refuses to save one. The API
+stores `${NAME}` references as typed and never expands them; what leaves a
+process shows them unexpanded. A server known only by name is
+`named://<authority>/<name>`.
+**Why:** the three parsers disagreed on encoded, non-ASCII and IPv6 URLs, so
+a deny entry could match no client. For
+`https://evil.example\@allowed.example/mcp` Node connects to one host and
+httpx to the other, so either reading is a bypass somewhere. D127 rejected
+identity by name because an impostor inherits the decision; that stands
+wherever a URL is known.
+**Rejected alternative:** the WHATWG rules in all three languages (wrong for
+the Python clients, and they need an IDNA table the sensor does not ship);
+rewriting stored entries in a migration (older clients would stop matching
+them); matching a command as an exact argument list (invalidates every
+stored command, for a difference only an argument with a space can show).
+
+## D-M51a -- The API works out a run's turns on every read; the browser does not
+
+**Date:** 2026-12-25
+**Decision:** the query API arranges a run into turns, newest first, each
+with its calls, tools, sub-agent runs, latency, typed tokens and cost, priced
+by the expression every other cost uses. A sub-agent is counted per turn:
+each turn gets what the sub-agent spent in it. The answer holds ids, names
+and figures, never content, tool input or error text.
+**Why:** the run drawer holds at most 100 events of a run, so it would cut
+turns anywhere; it has no prices; and it would need a request per sub-agent.
+**Rejected alternative:** a cost field on every event of the list endpoints
+(prices every row of every page for one view); storing the tree (a second
+copy to keep in step with late and replayed events, while prices change); a
+sub-agent's whole total on the turn that started it (a later prompt's spend
+lands on an earlier one); a view built from OpenTelemetry spans (covers one
+source).
+
+## D-V2 -- An element of `context.mcp_servers` may be the server's name alone
+
+**Date:** 2026-12-25
+**Decision:** a string in `context.mcp_servers` counts as that server's
+name wherever an object with a `name` does. Any other JSON there is
+accepted, stored as sent and names no server. The API's and the worker's
+SQL looks at an element's type before it reads a key of it.
+**Why:** the released Claude Agent SDK interceptor sends names. On SQLite
+one such session made `GET /v1/sessions` answer 500 for every session; on
+Postgres its servers were missing.
+**Rejected alternative:** refusing the shape at ingestion (a 400 loses the
+`session_start` of every installed sensor that sends it); rewriting names
+into objects in the worker (rows stored before it would still fail the
+list, and the stored context would no longer be what the client sent);
+fixing the sensor only (installed sensors keep sending names).
+
+## D-V1 -- Ingestion refuses an event the worker cannot decode, by running the worker's decode
+
+**Date:** 2026-12-25
+**Decision:** ingestion declares the event with the worker's Go types and
+decodes every event and heartbeat body into it. A value that does not
+decode is a 400 naming the field, on every event type.
+**Why:** a wrong JSON type in most optional fields was answered 200, and the
+worker then dropped the whole event. Go's decoder has rules a hand-written
+type table misses: `5.0` is no integer, a number can overflow, a repeated
+or case-folded key is decoded too.
+**Rejected alternative:** a check per field (each new field starts
+unchecked); converting the value, `5.0` to `5` (a client's defect would
+stay hidden, and `POST /v1/events` publishes what was sent); a worker that
+skips the bad field (the event is stored with a hole and its sender is never
+told); one struct in a module both services import (the worker's struct
+would leave its package for the sake of one check; a test that reads its
+source pins the copy).
+
+## D-M32.3 -- An OpenCode session is one Flightdeck session for its whole life
+
+**Date:** 2026-12-25
+**Decision:** the session id is derived from OpenCode's. The session ends
+when it is archived or deleted and whenever OpenCode closes the plugin, for
+whatever reason, and the next activity sends a `session_start` that re-opens
+it.
+**Why:** OpenCode keeps conversations for days on a background server, so
+there is no invocation to key on, and tokens sent to a closed session do not
+count.
+**Rejected alternative:** a new Flightdeck session per run (one conversation
+becomes dozens of rows); never sending an end (every session, `opencode run`
+included, stays lost until the reaper closes it); working out why the plugin
+is closed, to keep sessions open over a reload (OpenCode's shutdown event
+reaches the wrong instance or comes too late).
+
+## D-M13a -- A tool's outcome in an Agent SDK run comes from the stream, its time and that it ran from hook callbacks
+
+**Date:** 2026-12-25
+**Decision:** extends D221 and D222. The result and whether it is an error
+are read from the message stream; `PostToolUse` and `PostToolUseFailure`
+callbacks give the time and confirm a failure; MCP calls are sent as
+`mcp_tool_call`. A call is a refusal, with a `permission_denied` signal
+and no `error`, only on positive evidence. `max_buffer_size` is raised
+when unset, and the callbacks are left out when the application set it or
+passed a custom transport.
+**Why:** the stream has a result for every call, refused ones included;
+only the callbacks say how long it ran. A tool's output on the callback's
+line can pass the SDK's line limit, which ends the application's run.
+**Rejected alternative:** callbacks alone (they miss refused and rejected
+calls); the stream alone (a time measured there includes permission
+prompts, and a failure looks like a refusal); overriding a limit the
+application set, or registering the callbacks on a transport whose limit
+cannot be raised; reading a missing failure callback as a refusal (a late
+one would hide a failure); counting refusals as errors.
+
+## D-M13b -- An Agent SDK run's tokens are settled against its results, and calls the stream hides are one unlisted call per model
+
+**Date:** 2026-12-25
+**Decision:** extends D221. A call's output is estimated and marked
+(`provider_metadata.output_tokens_source`), the turn's last call takes what
+the result leaves, capped by its model's total, and what `model_usage`
+states beyond that is one `post_call` per model with `query_source=unlisted`.
+**Why:** an assistant message's output count is a placeholder, and
+sub-agents' text replies, compaction and titles never reach the stream, so
+runs, their cost and token budgets were undercounted.
+**Rejected alternative:** turning on partial messages (100 unread ones stop
+the SDK from answering hooks); reading the transcript (not in step with the
+stream, or absent); Claude Code's own telemetry (takes over the
+application's settings); holding calls until the result (no live view);
+remembering totals between runs (counts another worker's spend twice).
+
+## D-M13c -- An Agent SDK turn's reported cost is kept on `turn_ended` and never enters the estimated cost
+
+**Date:** 2026-12-25
+**Decision:** extends D219. An Agent SDK turn's result is a `turn_ended` signal. On
+a metered run it carries the turn's share of `total_cost_usd` as
+`cost_reported` with `cost_source=agent`. No `post_call` of such a run
+carries a reported cost, and a subscription or local run sends none.
+**Why:** the figure is per turn and is Claude Code's own list-price
+estimate, not a bill. Exact running totals at each turn make it useful to
+compare with Flightdeck's estimate, which adds up across agents.
+**Rejected alternative:** splitting it over the turn's calls (invents
+per-call figures); using it as the cost of single-call turns only (one run
+priced from two tables); showing it on a subscription (nothing is billed at
+it).
+
+## D-M30.1 -- A connector may write files of its own, edit the agent's settings, and compare a version when nothing else tells
+
+**Date:** 2026-12-25
+**Decision:** extends D275 and D279. A connector whose agent has no command
+that installs an integration writes files: its own in the data dir's
+`agents` folder, and the agent's settings, keeping comments and every
+other key. What it replaces is saved and restored. It compares a version
+only when no help text shows the need and the agent's documentation names
+the version. Its status and its removal read files and work after the agent
+was uninstalled.
+**Why:** only Claude Code has a command that installs an integration. A
+connector that could not remove without its agent would leave a saved token
+in the settings of a program that is gone.
+**Rejected alternative:** printing instructions for the user to follow; a
+minimum version for every agent (D279's reasons); removing through the
+agent's own command only (`flightdeck uninstall` would stop at an agent
+that is gone).
+
+## D-M30.2 -- What `flightdeck connect` saved decides; a variable can only make a run report or enforce less
+
+**Date:** 2026-12-25
+**Decision:** hooks and plugins of the coding agents other than Claude Code
+take the server, the token, the user, the host, capture and stops from one
+file per agent in the built-in data dir. Connect reads the environment
+once. During a run a variable can turn content or stops off, nothing else.
+**Why:** `FLIGHTDECK_SERVER` and `FLIGHTDECK_CAPTURE_PROMPTS=true` are
+exported for the Python sensor. Followed by a hook, they would send a
+developer's own chats to the company's server, or content that was turned
+off. An agent's own telemetry cannot follow a variable, so half a run would
+go elsewhere.
+**Rejected alternative:** the Claude Code plugin's rule, where variables win
+(it predates connect and has no other place for some settings); the data
+dir from `FLIGHTDECK_DATA_DIR` (the server, the shell and the desktop that
+starts the agent often differ).
+
+## D-M30.4b -- A coding agent is read from its own record, and Flightdeck's hooks add structure and control
+
+**Date:** 2026-12-25
+**Decision:** numbers and content come from what the agent itself writes:
+its OpenTelemetry logs (Codex, Gemini CLI), its session log (Copilot), its
+hooks' payloads (Cursor), or a plugin in its process (OpenCode). Each fact
+has one source. Hooks of agents other than Claude Code are a subcommand of
+the binary, `flightdeck agent-hook`, which always exits 0 behind a command
+string that turns any failure into "no decision". A hook the agent waits
+for sends its own event first and gives events kept from an outage at most
+100 ms; one that can only report sends the kept ones first. Supersedes D179: the
+order is Codex, OpenCode, Gemini CLI, Copilot, Cursor, and Cursor needs no
+Admin API for tokens.
+**Why:** telemetry needs no approval and no code in the agent. The binary
+is on every machine that ran connect; Node is not. With 60 kept events and
+a server that answered in 60 ms, a tool call waited over two seconds.
+**Rejected alternative:** hook packages on the JavaScript core for every
+agent (needs Node; a second copy of what telemetry says); one event from
+two sources, merged on the server (counted twice whenever the merge
+misses); a plain command string (the previous release answers it with exit
+2, on which Codex blocked every prompt and repeated model calls without
+end).
+
+## D-M30.8 -- An uncompressed OTLP body may be 16 MiB, and two large ones are read at a time
+
+**Date:** 2026-12-25
+**Decision:** an uncompressed OTLP body may be 16 MiB instead of 4. A gzip
+body stays at 4 MiB as sent and 16 inflated. Reading past the first 4 MiB
+takes one of two places, waited for at most 2 seconds, then 503 with
+`Retry-After`. Proxies in front must let 16 MiB through on `/ingest/`.
+**Why:** Gemini CLI can neither compress nor split an export and repeats
+the conversation in every model call, so one image cost a session its
+token counts. Two places bound the extra memory at 32 MiB.
+**Rejected alternative:** 16 MiB for every body without places (memory
+grows with the connections); a decode slot taken before reading (slow
+uploads would hold all three and stop every export); a place taken from
+the `Content-Length` (a client that declares 16 MiB and sends nothing
+would hold it); 16 MiB for gzip as sent (it may inflate to 16 MiB,
+and OTLP compresses several times over).
+
+## D-M18d -- Claude Code is recognised over OTLP by its instrumentation scope
+
+**Date:** 2026-12-25
+**Decision:** a resource with a scope under `com.anthropic.claude_code` is
+Claude Code's whatever its `service.name`, except `cowork`. A
+`service.name` the user chose becomes the flavor, below
+`flightdeck.flavor`. The Claude Code version is the scope's.
+**Why:** Claude Desktop reports its Code tab as `claude-code-desktop` with
+the Desktop app's version, and Anthropic's Agent SDK guide tells users to
+rename the service. Every such session was refused.
+**Rejected alternative:** a list of known service names (the next rename
+drops sessions again, and a user's own name can never be on it); keeping
+`service.name=claude-code` as a second way in (a framework's spans sent
+from a shell that exports that name would be refused, though their scope
+says whose they are).
+
+## D-M18d-2 -- A Claude Code reply that was cut short stays a post_call; its start-up checks are not calls
+
+**Date:** 2026-12-25
+**Decision:** over OTLP, `request_status` maps to
+`streaming.final_outcome=aborted` with `client_aborted` or
+`error_mid_stream`, on the `post_call`. An `api_request` or `api_error` of
+`model_validation`, `quota_check` or `verify_api_key` is counted as
+rejected. An `api_error` is `terminal` only for the session's own
+conversation.
+**Why:** the record carries the cache split and Claude Code's cost, which
+an `llm_error` cannot, and a failure Claude Code gives up on arrives as an
+`api_error` of its own. The checks are a few tokens on a model the user
+did not choose, once per start.
+**Rejected alternative:** an `llm_error` with partial tokens, as the sensor
+sends (prices cache reads as input and counts the failure twice); mapping
+the checks (a session per start, with a wrong model on it); `terminal` on
+every `api_error` (a failed background request would mark the session).
+
+## D-S1 -- The Fleet's context facets are the nine runtime-context keys, fifty values each
+
+**Date:** 2026-12-25
+**Decision:** supersedes the "every key" part of D097; sessions of every
+state still count. `context_facets` on `GET /v1/fleet` holds `os`, `arch`,
+`hostname`, `user`, `git_branch`, `git_repo`, `orchestration`,
+`python_version` and `process_name`, the keys `/events` filters by, the 50
+highest counts of each. `frameworks`, which D097 gives as an example, goes
+too: Analytics answers it (`sessions` by `framework`), and no page showed
+it here.
+**Why:** a context also holds a process id, a commit and a client's session
+id, so the answer grew with every run ever recorded, and the count took
+more than half of the Fleet request at 1,000,000 events. The dashboard
+shows five of the nine.
+**Rejected alternative:** a cache in the API (a slow first load, old
+counts, the same size); counting recent runs only (the panel is about
+composition, not live agents).
+
+## D-S2 -- Estimated cost finds a price once per model and platform, inside the query
+
+**Date:** 2026-12-25
+**Decision:** extends D211. The formula is still summed per event at query
+time, but the price row is resolved once per model and platform: on
+Postgres by a cached lateral lookup whose only inputs are the two, on
+SQLite by a short list joined to the events. Unpriced models and billing
+modes come from the same rows. A request's statements run one after another.
+**Why:** at 1,000,000 events a 90-day chart took 2.4 to 3.4 s. The
+failed-stream filter had put the token count into Postgres' cache key, so
+half the lookups missed.
+**Rejected alternative:** a price key stored per event (a column, and a
+backfill on every alias or override change, to save about 150 ms); a daily
+rollup (nine dimensions, the filters and repricing need a key close to one
+row per run and model); a cost stored per event (prices freeze, see D208);
+a request's statements side by side (faster for one chart, slower for the
+Analytics page on SQLite, 3.3-3.9 s against 2.3-3.4 s).
+
+## D-S3 -- A page asks for its rows' data once, never once per row
+
+**Date:** 2026-12-25
+**Decision:** the run rows of `/v1/fleet` and `/v1/sessions` carry
+`attachments` (the newest 100), and the swimlane draws from them, the
+window's events and the live stream. They carry `end_reason`, that of the
+run's newest `session_end`, the same way: one statement per listing.
+`GET /v1/agents/summaries` answers for up to 100 named agents. The Fleet
+loads its window's events, and nothing else, once more when the live
+stream first opens, for the events stored between the load and the open.
+**Why:** the Fleet sent about 320 requests per load and the Agents page
+61. The Fleet's went to runs with nothing in view, and the runs in view
+got no attachment times, so a re-attached start was not marked.
+**Rejected alternative:** a cap on the per-run fetch (as many requests); a
+batched events endpoint (the window load has those events); summaries
+inside `/v1/fleet` (every Fleet load pays for them); a full resync on the
+first open (it sends the roster, the run list and the directives twice).
+
+## D-M18d2 -- A background request of Claude Code never replaces its session's model
+
+**Date:** 2026-12-25
+**Decision:** an event whose `provider_metadata.query_source` is outside its
+session's conversation (not `sdk` or `repl_main_thread*` in a root session,
+not `agent:*` in a sub-agent's) fills an empty `sessions.model` and never
+replaces one. Every other event that names a model still replaces it. The
+rule is the worker's, so it covers the plugin's `compact` call too.
+**Why:** since 2.1.349 Claude Code also reports its background requests,
+often on a small model, and one of them can be the session's last.
+**Rejected alternative:** never taking a model from such a request (a
+session would have none if Claude Code renamed its conversation's
+requests); a list of background sources (Anthropic does not publish one);
+leaving the model off the event (its tokens are priced by it).
+
+## D-R1 -- A committed Claude Code recording holds structure and usage, not the text of a session
+
+**Date:** 2026-12-25
+**Decision:** a recording under `plugin/tests/fixtures/` keeps the fields the
+plugin reads, the prompts the recorder sends, the texts its tests assert on
+and the starts of text the plugin matches. A placeholder with a length stands
+for every other text. The recorder writes only this form, and a test refuses
+any other. Recordings of other agents and of telemetry are not covered.
+**Why:** a transcript carries far more than the plugin reads: Claude Code's
+own instructions, the model's prose, tool output. One held an account id
+inside a thinking signature, where no search of the text finds it. The
+plugin's events from the reduced recordings differ only in the text.
+**Rejected alternative:** whole transcripts with known identifiers scrubbed
+(a list of what to remove misses what the next version adds); transcripts
+written by hand (they show what we expect, not what Claude Code writes);
+rewriting published history to drop the earlier files.
+
+## D-M34.1b -- GitHub Copilot's session logs are committed under the same rule as Claude Code's
+
+**Date:** 2026-12-25
+**Decision:** D-R1 holds for `tests/fixtures/agents/copilot-*` too, logs and
+hook payloads alike. `tests/agents/copilot_contract.py` lists the record
+types, fields and texts that stay. A record no reader needs keeps only its
+place in the log, and a type nobody listed stops the recording.
+**Why:** the log is what a connected Copilot is read from, so its reader needs
+real ones to be tested with, in CI too. A raw log holds Copilot's system
+prompt, the model's prose and opaque reasoning that can name an account.
+**Rejected alternative:** logs kept outside git (no test in CI); leaving out
+the records nobody reads (a reader must pass over them, and the counts a
+manifest states would not add up); one list for both agents (their records
+share neither names nor shape).
+
+## D-M10 -- Flightdeck's own Postgres settings are set after connecting, not at startup
+
+**Date:** 2026-12-25
+**Decision:** every Postgres connection runs `set_config` for `jit` and
+`lock_timeout` right after it is up; the `storage` module takes both out
+of the startup packet. Parameters the operator put in the URL stay there.
+**Why:** PgBouncer refuses a connection whose startup packet holds a
+parameter it does not track, so with its default settings Flightdeck could
+not connect through one, while the guide and the chart suggest a pooler.
+**Rejected alternative:** documenting `ignore_startup_parameters` alone: the
+pooler then drops both settings without a word, so the workers wait on a row
+lock past their own deadline and Postgres compiles every analytics query.
+Moving every URL parameter after the connection was rejected too: `options`
+cannot be set that way, and some settings are accepted only at startup.
+
+## D-M11 -- Capture off wins over the plugin's tool-input knob
+
+**Date:** 2026-12-25
+**Decision:** `captureToolInputs` only narrows a run whose capture is on.
+When the run's stored capture is off, the worker drops the tool input a
+`permission_requested`, `permission_denied` or `skill_command_requested`
+signal carries, as it does a `tool_call`'s, and keeps a fixed list of
+metadata keys. This supersedes the two-knob amendment of D103, which
+allowed tool inputs with `capturePrompts=false`.
+**Why:** capture off means that no prompt and no tool input or output is
+stored. A command line can hold a secret as a prompt can, and one setting
+that settles it can be checked on the server for every client.
+**Rejected alternative:** two independent knobs (the tool inputs of a run
+with capture off were already dropped everywhere but here); withholding
+the fields in the plugin alone (installed versions, and other clients,
+would still send them); a list of input keys to remove (a key a newer
+client adds would be stored until the list caught up).
+
+## D-M02A -- Retention removes captured content by event age and sessions by whole tree, on by default
+
+**Date:** 2026-12-25
+**Decision:** captured content goes 30 days after its event, inline copies
+in the payload included, with a marker on the event; a session goes 365
+days after the last sign of life in its sub-agent tree. Both windows can
+be set, 0 keeps everything, and a database that already holds events loses
+nothing for seven days, by a date the migration stores.
+`events.holds_content`, set by the worker, says which rows to look at.
+**Why:** content is most of the bytes and the sensitive part; metadata
+keeps a year of cost analytics.
+**Rejected alternative:** content per finished session (an agent that runs
+for months would keep its content for ever); keeping everything by
+default, or a size cap (deletes unpredictably); deleting single events of
+a kept session (its totals would no longer add up); an index condition
+that lists the JSON fields (each new field needs a migration, and rows of
+runs with capture off never leave the index); a few minutes of notice
+after each start (nobody reads a service's log).
+
+## D-PC3 -- A sub-agent's calls are recorded on its child session, which a Stop can halt alone
+
+**Date:** 2026-12-25
+**Decision:** supersedes the "calls stay on the sensor's session" part of
+D259 (CrewAI, LangGraph, OpenAI Agents) and D282 (Google ADK), wrap by wrap
+as each asks for it. An event follows the child's scope, pinned when the
+call is made; once the child has ended, it goes on the nearest open
+ancestor. A Stop covers the session it names and what runs inside it, and
+raises `DirectiveError` there. A child takes calls only on a server whose
+responses list `child_directives`.
+**Why:** per-agent tokens, cost and control are what child sessions are
+for, and the server can now deliver a parent's directive on a child's event.
+**Rejected alternative:** a made-up result so the run goes on (a crew would
+publish work an agent never did); a `Session` object per child (two queues
+and policy caches in one process); the call on both sessions (every total
+counts it twice); an option to keep the old attribution (two shapes of data).
+
+## D-M15b -- The default price overrides are in the binary, and an operator's file replaces them whole
+
+**Date:** 2026-12-25
+**Decision:** supersedes D210's fallback to the catalogue alone and D102's
+place for the file. The default `pricing.yaml` is embedded beside the
+litellm catalogue (`api/internal/store/pricing.yaml`). An operator's file,
+found where it always was, replaces it as a whole. One that cannot be used
+is ignored, and the default file applies as if there were none.
+**Why:** only the Docker image packed the file, so every other install left
+six retired Claude models unpriced, and each new way of installing could
+forget it again. Whole replacement is what a file at
+`/etc/flightdeck/pricing.yaml` in the image already meant.
+**Rejected alternative:** packing the file into the archives, the formula
+and the wheels (four places to keep right, and `go build` has none); laying
+the operator's file over the default one (an entry could then not be removed,
+and an alias could clash with an entry the operator never wrote); a copy at
+the repository root (two files that must agree).
+
+## D-T6 -- A reported cost is rounded to eight decimal places by the worker, on both databases
+
+**Date:** 2026-12-25
+**Decision:** the worker rounds `cost_reported` to the eight places
+Postgres' `NUMERIC(14, 8)` keeps before it inserts the event, half away
+from zero on the number's shortest decimal form. A cost the column cannot
+hold is dropped with its source and the event is stored without it.
+**Why:** SQLite has no scale and stored the number whole, so the API
+returned a different cost for one event on each database. Ingestion
+refuses a cost that large; should one arrive, the call's tokens are worth
+more than a figure nobody can use.
+**Rejected alternative:** an unscaled Postgres column (a schema change to
+keep digits below a millionth of a cent; stored costs are already
+rounded); rounding when the API reads (every query that sums costs would
+have to do the same); `math.Round(v * 1e8) / 1e8` (inexact: some halves
+go the other way than in Postgres); refusing the event (Postgres did, and
+the call was lost after its redeliveries).
+
+## D-M30.11 -- A stop is acknowledged at once, and the session's end follows its last call
+
+**Date:** 2026-12-25
+**Decision:** for the coding agents other than Claude Code,
+`directive_result` goes out when the stop is learned. `session_end` waits
+for the last call that can still be reported, except where the agent's
+calls are counted by date (D-M30.10). After the end nothing is sent until
+the agent's own start, or until stops are turned off in an agent whose
+conversations have no end.
+**Why:** the worker leaves out a call published after the end, and those
+calls are paid for. A refused prompt or tool causes one more event, which
+must not reopen the run.
+**Rejected alternative:** ending at once, as the Claude Code plugin does
+(its hooks can end the turn); counting calls after the end (every late
+duplicate would count).
+
+## D-T7 -- An interrupted sub-agent's end is owed first and marked second, and a sub-agent's end has an id of its own
+
+**Date:** 2026-12-26
+**Decision:** a Claude Code hook that finds an interrupted sub-agent
+records its `session_end` as owed, under the lock of the session's owed
+ends and in its process's name, and only then leaves the ended marker. A
+sub-agent's `session_end` carries an event id derived from the child
+session and the end's time.
+**Why:** an end nobody sends is worse than one sent twice: the run stays
+open until the reaper closes it, while the worker drops a second event of
+one id. With this order every point at which a hook can be killed leaves
+either no trace, so the next hook starts again, or an owed end, which the
+next hook takes over from a dead process.
+**Rejected alternative:** creating the marker with the `wx` flag as the
+claim, its creator alone owing the end (a hook killed between the two
+steps left a marker that kept every later hook away, and no end); letting
+both hooks send and relying on the id alone (the end would no longer follow
+the calls the other hook is still sending).
+
+## D-T13 -- A variable that holds an MCP server's whole address, or its scheme and host, leaves the server without one
+
+**Date:** 2026-12-26
+**Decision:** the OpenCode plugin takes the values of variables out of a
+server's address before the URL is read, and sends the shown form of what is
+left (ARCHITECTURE, "Plugin (OpenCode)", MCP servers). When one value covers
+the beginning of the host and what stands before it, the server is sent with
+its name and transport and no `server_url`. A value in the host is taken out
+when its variable is named like a secret, and shown otherwise.
+**Why:** OpenCode gives a plugin the address with `{env:NAME}` filled in, and
+hook addresses carry their secret in the path. A `${NAME}` typed in the same
+place gives no URL by the identity algorithm, so both spellings are sent alike.
+**Rejected alternative:** sending the scheme and host of such an address: the
+two spellings would then be sent differently, and the host can be the secret.
+Looking for the values after the URL was read: its escapes are rewritten and
+its query is cut off by then, and a value with an escape or a `?` was sent.
+
+## D-RX1 -- One rule says what the texts of every coding agent's recording may be
+
+**Date:** 2026-12-26
+**Decision:** a committed recording of a coding agent, transcript, log, hook
+payload or telemetry alike, holds structure, usage and our own texts. The
+agent's system prompt, what its tools and their parameters are for and a real
+model's prose are placeholders with a kind and a length. Recorders reduce
+before they write, and one test covers every tree. This replaces D-R1's
+last sentence, which left telemetry and other agents out.
+**Why:** with a rule per agent, the recordings of OpenCode, Codex, Gemini CLI
+and Claude Code's telemetry held what the transcripts and Copilot's had
+dropped. No mapping reads it: reducing 65 scenarios changed only texts in the
+events made of them, and nothing with capture off.
+**Rejected alternative:** a list of what to remove (it misses what the next
+version adds); keeping prompts that are public anyway (a rule with exceptions
+needs a judgement for each recording); recording everything again (it costs
+model calls and changes ids and counts that tests rely on); reducing the
+frameworks too (their prompts, tools and programs are ours).
+
+## D-M35.1 -- Cursor's test payloads are written by hand from public pages until a person records their own
+
+**Date:** 2026-12-26
+**Decision:** no Cursor runs here or in CI. Its fixtures are written by hand
+from the documentation of its hooks and, for what that leaves out, from other
+public pages. Each manifest names its pages with the date they were read and
+says that nothing ran. The recorder a person can run beside their own Cursor
+writes only the reduced form D-R1 and D-M34.1b ask for, from one list that a
+test also holds the committed payloads to.
+**Why:** there is no account to run Cursor with. A page can be opened and
+checked by anybody; it shows what Cursor says it sends, not what it sends, so
+nothing tested only this way is called supported.
+**Rejected alternative:** committing the payloads other projects recorded
+(another person's session, and a copy ages without anybody noticing); writing
+from the vendor's program code (a reader of the fixture cannot check it); a
+recorder that keeps whole payloads and cleans them later (the raw text would
+be on disk, and a cleaner misses what it does not know).

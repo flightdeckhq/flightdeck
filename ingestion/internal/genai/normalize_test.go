@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/otlpstage"
 )
 
@@ -410,6 +410,10 @@ func TestE23IdentityFromResource(t *testing.T) {
 		if p[k] != v {
 			t.Errorf("%s = %v, want %v", k, p[k], v)
 		}
+	}
+	// flightdeck.user is the user before any the framework names.
+	if p := mk(map[string]string{attrFlightdeckUser: "ana", attrUserID: "u-1", attrUserName: "ann"}); p["user"] != "ana" {
+		t.Errorf("user %v, want flightdeck.user's", p["user"])
 	}
 	// service.name names the app when it is meaningful; an invalid agent
 	// type falls back to production; user.name stands in for user.id.
@@ -838,5 +842,25 @@ func TestE23Deterministic(t *testing.T) {
 	}
 	if got := Resolve(rev); !reflect.DeepEqual(got, want) {
 		t.Error("reordered facts mapped differently")
+	}
+}
+
+// A tool's name is kept with capture off, so an event carries at most 256
+// bytes of it, cut between characters.
+func TestLongToolNameIsCut(t *testing.T) {
+	s := newSynth(t, "pydantic-ai")
+	root := s.span(nil, "invoke_agent a", opInvokeAgent, "a", 300, nil)
+	s.span(&root, "execute_tool", opExecuteTool, "a", 10, map[string]any{attrToolName: strings.Repeat("ü", 200)})
+	evs := Resolve(s.input(LabelPydanticAI, nil))
+	if got := ofType(evs, "tool_call")[0]["tool_name"]; got != strings.Repeat("ü", 128) {
+		t.Errorf("tool_name %v", got)
+	}
+}
+
+// Labels names every framework of the scope table once, in its order.
+func TestLabels(t *testing.T) {
+	want := []string{LabelPydanticAI, LabelStrands, LabelOpenAIAgents, LabelGoogleADK}
+	if got := Labels(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Labels() = %v, want %v", got, want)
 	}
 }

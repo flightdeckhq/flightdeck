@@ -57,6 +57,7 @@ from .conftest import (
     DB_TIMESTAMP_RESOLUTION_US,
     INGESTION_URL,
     auth_headers,
+    delete_flavor_data,
     exec_sql,
     query_rows,
     wait_until,
@@ -232,6 +233,8 @@ def test_every_recorded_genai_scenario_has_a_want() -> None:
 class Replay:
     """One recorded scenario rewritten for a replay of its own."""
 
+    declared: str | None = None  # X-Flightdeck-Attributes
+
     def __init__(
         self, framework: str, scenario: str, flavor: str, capture: bool = False
     ) -> None:
@@ -290,7 +293,9 @@ class Replay:
         """Post requests [first, last) in recorded order and check each
         answer: spans and log records all used, metrics all rejected."""
         for r, body in list(zip(self.requests, self.bodies, strict=True))[first:last]:
-            status, rejected, message = post(r["path"], r["content_type"], body)
+            status, rejected, message = post(
+                r["path"], r["content_type"], body, self.declared
+            )
             assert status == 200, (r["file"], status, message)
             if r["path"] == "/v1/metrics":
                 assert rejected > 0 and "metrics repeat span usage" in message, (
@@ -302,14 +307,16 @@ class Replay:
                 assert rejected == 0, (r["file"], rejected, message)
 
 
-def post(path: str, content_type: str, body: bytes) -> tuple[int, int, str]:
+def post(
+    path: str, content_type: str, body: bytes, declared: str | None = None
+) -> tuple[int, int, str]:
     """POST one export; returns the status and the partial_success's
     rejected count and message."""
+    headers = {**auth_headers(), "Content-Type": content_type}
+    if declared is not None:
+        headers["X-Flightdeck-Attributes"] = declared
     req = urllib.request.Request(
-        f"{INGESTION_URL}{path}",
-        data=body,
-        method="POST",
-        headers={**auth_headers(), "Content-Type": content_type},
+        f"{INGESTION_URL}{path}", data=body, method="POST", headers=headers
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -349,7 +356,7 @@ def stored_sessions(flavor: str) -> list[dict[str, Any]]:
     microseconds since the epoch (``started_us``, ``ended_us``)."""
     rows = query_rows(
         "SELECT session_id, agent_name, agent_role, parent_session_id, state, client_type,"
-        " framework, capture_prompts, context, started_at, ended_at"
+        " framework, host, capture_prompts, context, started_at, ended_at"
         " FROM sessions WHERE flavor = :'flavor'",
         flavor=flavor,
     )
@@ -493,52 +500,20 @@ def wait_assembled(
 
 
 # ---------------------------------------------------------------------------
-# Cleanup, by the ids this test created
+# Cleanup
 
 
 def delete_replay(flavor: str, trace_ids: set[str]) -> None:
-    ids = [s["session_id"] for s in stored_sessions(flavor)]
-    if ids:
-        joined = ",".join(ids)
-        # Each statement with its SQLite spelling. The last removes the
-        # sessions and the agents they leave without one: SQLite has no
-        # data-modifying CTE, so there the agents whose every session is
-        # listed go first, in a transaction that checks its foreign keys
-        # at commit, and the sessions after them.
-        for sql, sqlite in (
-            (
-                "DELETE FROM event_content WHERE session_id = ANY(string_to_array(:'ids', ',')::uuid[])",
-                "DELETE FROM event_content WHERE instr(:ids, session_id) > 0",
-            ),
-            (
-                "DELETE FROM events WHERE session_id = ANY(string_to_array(:'ids', ',')::uuid[])",
-                "DELETE FROM events WHERE instr(:ids, session_id) > 0",
-            ),
-            (
-                (
-                    "WITH gone AS (DELETE FROM sessions WHERE session_id = ANY(string_to_array(:'ids', ',')::uuid[])"
-                    " RETURNING agent_id) DELETE FROM agents a USING (SELECT DISTINCT agent_id FROM gone) g"
-                    " WHERE a.agent_id = g.agent_id AND NOT EXISTS (SELECT 1 FROM sessions o WHERE o.agent_id = a.agent_id)"
-                ),
-                (
-                    "PRAGMA defer_foreign_keys = ON",
-                    (
-                        "DELETE FROM agents WHERE agent_id IN"
-                        " (SELECT agent_id FROM sessions WHERE instr(:ids, session_id) > 0)"
-                        " AND NOT EXISTS (SELECT 1 FROM sessions o WHERE o.agent_id = agents.agent_id"
-                        " AND instr(:ids, o.session_id) = 0)"
-                    ),
-                    "DELETE FROM sessions WHERE instr(:ids, session_id) > 0",
-                ),
-            ),
-        ):
-            exec_sql(sql, sqlite=sqlite, ids=joined)
+    """Delete what a replay staged and stored. The staged traces go first,
+    so one that is still waiting is not assembled into sessions after
+    their rows are gone."""
     for tid in trace_ids:
         exec_sql(
             "DELETE FROM otlp_traces WHERE trace_id = decode(:'tid', 'hex')",
             sqlite="DELETE FROM otlp_traces WHERE trace_id = unhex(:tid)",
             tid=tid,
         )
+    delete_flavor_data(flavor)
 
 
 @pytest.fixture
@@ -807,6 +782,27 @@ def test_captured_content_is_served(
         ), body
     for tid in replay.trace_ids():
         assert staged_rows(tid)[1] == 0, tid
+
+
+@pytest.mark.parametrize("captured", [True, False], ids=["true", "false"])
+def test_capture_declared_in_the_request_header(
+    captured: bool, replay_factory: Any
+) -> None:
+    """Capture declared in the header alone serves every call's content;
+    ``false`` there keeps it out though the resource says ``true``."""
+    key = (PY, "tool-protobuf")
+    replay = replay_factory(*key, capture=not captured)
+    replay.declared = (
+        f"flightdeck.capture_prompts={str(captured).lower()},host.name=header-host"
+    )
+    replay.send()
+    sessions, _ = wait_assembled(replay.flavor, SCENARIOS[key])
+    assert {s["host"] for s in sessions} == {"header-host"}, sessions
+    rows = stored_event_rows(replay.flavor)
+    calls = [r for r in rows if r["event_type"] in ("post_call", "tool_call")]
+    assert calls and all(r["has_content"] is captured for r in calls), calls
+    for r in calls:
+        assert fetch_content(r["id"])[0] == (200 if captured else 404), r
 
 
 def test_captured_content_waits_staged_until_assembly(replay_factory: Any) -> None:

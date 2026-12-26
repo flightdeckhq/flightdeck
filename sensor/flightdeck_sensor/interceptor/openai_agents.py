@@ -64,12 +64,10 @@ import dataclasses
 import functools
 import importlib.metadata
 import logging
-import os
 import threading
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from flightdeck_sensor.core.exceptions import DirectiveError
 from flightdeck_sensor.core.session import (
@@ -82,6 +80,7 @@ from flightdeck_sensor.core.session import (
     subagent_error,
 )
 from flightdeck_sensor.core.types import SubagentMessage
+from flightdeck_sensor.interceptor import _double_count
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -108,12 +107,6 @@ CONVERSATION_ID_KEY = "gen_ai_conversation_id"
 # distribution that installs it.
 _OTEL_PROCESSOR_MODULE = "opentelemetry.instrumentation.openai_agents"
 _OTEL_DISTRIBUTION = "opentelemetry-instrumentation-openai-agents-v2"
-# The issue that tracks a run reported both ways.
-_DOUBLE_COUNT_ISSUE = "https://github.com/flightdeckhq/flightdeck/issues/279"
-# The OpenTelemetry exporter's endpoint settings, the per-signal one first.
-_OTLP_ENDPOINT_ENV = ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT")
-# The port a URL without one names, by scheme.
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 # The guardrail classes this module patches, the module each lives in,
 # and the ``kind`` a guardrail_tripwire signal names for it.
@@ -720,16 +713,6 @@ def _tracing_disabled(provider: Any, run_config: Any) -> bool:
     return bool(disabled) or bool(getattr(provider, "_disabled", False))
 
 
-def _endpoint_host(url: str) -> tuple[str, int | None] | None:
-    try:
-        parts = urlsplit(url if "://" in url else f"http://{url}")
-        host = (parts.hostname or "").lower()
-        port = parts.port or _DEFAULT_PORTS.get(parts.scheme)
-    except ValueError:
-        return None
-    return (host, port) if host else None
-
-
 def _check_double_count(session: Session, run_config: Any) -> None:
     """Once per process, when a run's traces also go to the OpenTelemetry
     instrumentation's processor: warn that its exporter may report the
@@ -750,16 +733,14 @@ def _check_double_count(session: Session, run_config: Any) -> None:
             if _double_count_checked:
                 return
             _double_count_checked = True
-        endpoint = next((os.environ[k] for k in _OTLP_ENDPOINT_ENV if os.environ.get(k)), None)
-        if endpoint is not None:
-            exporter, sensor = _endpoint_host(endpoint), _endpoint_host(session.config.server)
-            if exporter is not None and sensor is not None and exporter != sensor:
-                _log.debug(
-                    "OpenAI Agents traces also go to an OpenTelemetry exporter at %s, "
-                    "not this sensor's server",
-                    endpoint,
-                )
-                return
+        endpoint = _double_count.endpoint_from_env()
+        if _double_count.is_another_server(endpoint, session.config.server):
+            _log.debug(
+                "OpenAI Agents traces also go to an OpenTelemetry exporter at %s, "
+                "not this sensor's server",
+                endpoint,
+            )
+            return
         where = (
             f"to {endpoint}" if endpoint is not None else "to an endpoint the sensor cannot read"
         )
@@ -770,7 +751,7 @@ def _check_double_count(session: Session, run_config: Any) -> None:
             "as an OTLP session. Report each run one way (see %s).",
             _OTEL_DISTRIBUTION,
             where,
-            _DOUBLE_COUNT_ISSUE,
+            _double_count.DOUBLE_COUNT_ISSUE,
         )
     except Exception:  # noqa: BLE001 - fail open
         _log.debug("double-count check failed", exc_info=True)

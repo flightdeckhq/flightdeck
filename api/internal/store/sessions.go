@@ -374,6 +374,16 @@ type SessionListItem struct {
 	// agent drawer Runs tab can render its "attached" pill from the
 	// listing without a per-row detail fetch.
 	AttachmentCount int `json:"attachment_count"`
+	// Attachments holds the times the run was re-attached, oldest
+	// first, always an array: the newest MaxListedAttachments of them,
+	// while AttachmentCount counts all. One query fills it for the
+	// whole page (attachmentsBySession).
+	Attachments []time.Time `json:"attachments"`
+	// EndReason is the end_reason of the run's newest session_end event,
+	// absent when the run has no end or that end names none. A resumed
+	// run still open keeps the reason of the end before the resume. One
+	// query fills it for the whole page (endReasonsBySession).
+	EndReason string `json:"end_reason,omitempty"`
 }
 
 // SessionsResponse is the paginated response for GET /v1/sessions.
@@ -398,6 +408,7 @@ func (s *Store) sessionListProjection() string {
 	estimatedVia := d.JSONText("e.payload", "estimated_via")
 	matchedEntry := d.JSONText("e.payload", "policy_decision", "matched_entry_id")
 	callContext := d.JSONText("e.payload", "originating_call_context")
+	serverName := mcpServerNameSQL(d, "srv")
 	return `
 		SELECT
 			CAST(s.session_id AS TEXT),
@@ -430,9 +441,9 @@ func (s *Store) sessionListProjection() string {
 					'policy_mcp_warn', 'policy_mcp_block',
 					'mcp_server_name_changed', 'mcp_policy_user_remembered'
 				)`) + ` AS policy_event_types,
-			` + s.distinctJSONArray(d.JSONText("srv.value", "name"), `FROM `+
+			` + s.distinctJSONArray(serverName, `FROM `+
 		d.JSONArrayElements(d.JSONArray("s.context", "mcp_servers"), "srv")+`
-				WHERE `+d.JSONText("srv.value", "name")+` IS NOT NULL`) + ` AS mcp_server_names,
+				WHERE `+serverName+` IS NOT NULL`) + ` AS mcp_server_names,
 			` + s.distinctJSONArray(errorType, `FROM events e
 				WHERE e.session_id = s.session_id
 				AND e.event_type LIKE 'mcp\_%' ESCAPE '\'
@@ -462,6 +473,15 @@ func (s *Store) sessionListProjection() string {
 			(SELECT COUNT(*) FROM session_attachments sa WHERE sa.session_id = s.session_id) AS attachment_count
 		FROM sessions s
 `
+}
+
+// mcpServerNameSQL is the server name of one context.mcp_servers
+// element, alias being its JSONArrayElements alias: an object's name, or
+// a string element itself (a client that knows only the names sends
+// those). NULL for an element that names no server.
+func mcpServerNameSQL(d storage.Dialect, alias string) string {
+	return "(CASE " + d.JSONElementType(alias) + " WHEN 'string' THEN " + d.JSONElementText(alias) +
+		" ELSE " + d.JSONElementField(alias, "name") + " END)"
 }
 
 // durationSQL is a session's duration in seconds: until its ended_at,
@@ -804,14 +824,14 @@ func (s *Store) GetSessions(ctx context.Context, params SessionsParams) (*Sessio
 
 	// MCP-server filter. Multi-value OR-within: a session
 	// passes when its context.mcp_servers list contains at least one
-	// entry whose ``name`` matches a supplied value. The aggregation
+	// entry whose name matches a supplied value. The aggregation
 	// reads sessions.context rather than touching events, so a
 	// session that bootstrapped an MCP fingerprint at session_start
 	// matches even when no MCP_* events have been emitted yet.
 	if len(params.MCPServers) > 0 {
 		conditions = append(conditions,
 			"EXISTS (SELECT 1 FROM "+d.JSONArrayElements(d.JSONArray("s.context", "mcp_servers"), "srv")+
-				" WHERE "+d.InArray(d.JSONText("srv.value", "name"), fmt.Sprintf("$%d", argIdx))+")")
+				" WHERE "+d.InArray(mcpServerNameSQL(d, "srv"), fmt.Sprintf("$%d", argIdx))+")")
 		args = append(args, d.ArrayArg(params.MCPServers))
 		argIdx++
 	}
@@ -965,6 +985,23 @@ func (s *Store) GetSessions(ctx context.Context, params SessionsParams) (*Sessio
 			}
 			sessions = append(sessions, parents...)
 		}
+	}
+
+	ids := make([]string, len(sessions))
+	for i := range sessions {
+		ids[i] = sessions[i].SessionID
+	}
+	attachments, err := s.attachmentsBySession(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	endReasons, err := s.endReasonsBySession(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range sessions {
+		sessions[i].Attachments = listedAttachments(attachments, sessions[i].SessionID)
+		sessions[i].EndReason = endReasons[sessions[i].SessionID]
 	}
 
 	if err := tx.Commit(); err != nil {

@@ -1,4 +1,4 @@
-import { formatCost } from "./agents-format";
+import { formatCost, formatDuration, formatLatencyMs } from "./agents-format";
 import type { AgentEvent, EventPayloadFields, ServerToolUse } from "./types";
 
 /* ---- Directive activity color helper ---- */
@@ -366,6 +366,10 @@ function modelParts(event: AgentEvent): string[] {
   return event.model ? [event.model] : [];
 }
 
+/** The ``provider_metadata.query_source`` of a call event that stands for
+ *  the calls a Claude Agent SDK run's message stream did not show. */
+const UNLISTED_CALLS = "unlisted";
+
 /** Joins detail segments, or a dash when there are none. */
 function joinDetail(parts: string[]): string {
   return parts.length > 0 ? parts.join(" · ") : NO_VALUE;
@@ -405,6 +409,10 @@ export function getEventDetail(event: AgentEvent): string {
       ) {
         parts.push(`rate-limit ${pm.ratelimit_remaining_tokens.toLocaleString()} left`);
       }
+      // A Claude Agent SDK run's calls: an event for the ones the SDK's
+      // stream left out, and an output count that is not Claude Code's own.
+      if (pm?.query_source === UNLISTED_CALLS) parts.push("calls not in the stream");
+      if (pm?.output_tokens_source) parts.push("output estimated");
       return joinDetail(parts);
     }
     case "pre_call": {
@@ -474,6 +482,7 @@ export function getEventDetail(event: AgentEvent): string {
       if (reason && reason !== "normal_exit") {
         return `run ended · ${reason}`;
       }
+      if (event.payload?.end_reason === INTERRUPTED) return "run ended · interrupted";
       return "run ended";
     }
     case "mcp_server_name_changed": {
@@ -747,8 +756,11 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
     }
     case "session_start":
       return [["Event", "run started"]];
-    case "session_end":
-      return [["Event", "run ended"]];
+    case "session_end": {
+      const rows: [string, string][] = [["Event", "run ended"]];
+      if (event.payload?.end_reason) rows.push(["End reason", event.payload.end_reason]);
+      return rows;
+    }
     case "mcp_server_name_changed": {
       // Drawer view for the name-drift
       // event. Worker enriches policy_entries_orphaned when any
@@ -907,6 +919,32 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
   }
 }
 
+/* ---- interrupted runs and turns ---- */
+
+/** The ``end_reason`` of a sub-agent's run, and the ``outcome`` of a
+ *  turn, that someone cut off. */
+const INTERRUPTED = "interrupted";
+
+/**
+ * Whether a run was cut off by an interrupt, from the ``session_end``
+ * events among ``events`` (in any order): its latest end says so. An
+ * interrupted sub-agent that was resumed and then finished was not.
+ */
+export function endedInterrupted(events: readonly AgentEvent[]): boolean {
+  let latest: AgentEvent | null = null;
+  for (const event of events) {
+    if (event.event_type !== "session_end") continue;
+    if (!latest || Date.parse(event.occurred_at) >= Date.parse(latest.occurred_at)) latest = event;
+  }
+  return latest?.payload?.end_reason === INTERRUPTED;
+}
+
+/** A run's state as its badge words it: a closed run that was cut off
+ *  says so. */
+export function runStateLabel(state: string, interrupted: boolean): string {
+  return state === "closed" && interrupted ? `${state} · ${INTERRUPTED}` : state;
+}
+
 /* ---- session_signal ---- */
 
 type SignalData = Record<string, string | number | boolean | null> | undefined;
@@ -923,6 +961,62 @@ const ELICITATION_OUTCOMES: Record<string, string> = {
   decline: "declined",
   cancel: "cancelled",
 };
+
+// Who stopped an interrupted turn, as the feed line words it.
+const INTERRUPTED_BY: Record<string, string> = {
+  user: "user",
+  session: "another session",
+  system: "a hook or service",
+};
+// The reasons of an interrupted turn that add nothing to its feed line;
+// the event's details list them.
+const PLAIN_INTERRUPT_REASONS: readonly string[] = ["stop", "other"];
+
+// The Claude Agent SDK's outcome of a turn that ran to its end, also when
+// a failed API call ended it (``is_error`` is true then).
+const SUCCESS = "success";
+
+/** A turn's time: `869ms`, `12.4s`, `3m 5s`, `2h 13m`. */
+function turnTime(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  // Compared in the tenths it prints: 59,960 ms is a minute, not `60.0s`.
+  if (Math.round(ms / 100) < 600) return formatLatencyMs(ms);
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return formatDuration(seconds);
+}
+
+/** What a turn took, as its feed line gives it: its time, its model turns
+ *  and the cost its client states, each when the signal has it. */
+function turnFigures(data: SignalData): string[] {
+  const parts: string[] = [];
+  if (typeof data?.duration_ms === "number") parts.push(turnTime(data.duration_ms));
+  const turns = data?.model_turns;
+  // None ran in a turn that only compacted the conversation.
+  if (typeof turns === "number" && turns > 0) {
+    parts.push(`${turns.toLocaleString()} model ${turns === 1 ? "turn" : "turns"}`);
+  }
+  if (typeof data?.cost_reported === "number") parts.push(`${formatCost(data.cost_reported)} reported`);
+  return parts;
+}
+
+/** The feed line of a turn_ended signal. */
+function turnEndedDetail(data: SignalData): string {
+  const outcome = typeof data?.outcome === "string" ? data.outcome : null;
+  const parts: string[] = [];
+  if (outcome === INTERRUPTED) {
+    parts.push("turn interrupted");
+    const by = data?.interrupted_by;
+    if (typeof by === "string") parts.push(`by ${INTERRUPTED_BY[by] ?? signalWords(by)}`);
+    const reason = data?.reason;
+    if (typeof reason === "string" && !PLAIN_INTERRUPT_REASONS.includes(reason)) parts.push(signalWords(reason));
+  } else {
+    parts.push("turn ended");
+    if (outcome && outcome !== SUCCESS) parts.push(outcome);
+    else if (data?.is_error === true) parts.push("failed");
+  }
+  return [...parts, ...turnFigures(data)].join(" · ");
+}
 
 /** The feed line of a session_signal event. */
 function signalDetail(signal: string | undefined, data: SignalData): string {
@@ -955,6 +1049,11 @@ function signalDetail(signal: string | undefined, data: SignalData): string {
       const label = data?.expansion_type === "mcp_prompt" ? "MCP prompt" : "command";
       return name ? `${label} · /${name.replace(/^\//, "")}` : label;
     }
+    case "skill_command_requested": {
+      const name = typeof data?.command_name === "string" ? ` · /${data.command_name.replace(/^\//, "")}` : "";
+      const tool = typeof data?.tool_name === "string" ? ` · ${data.tool_name}` : "";
+      return `skill command${name}${tool}`;
+    }
     case "task_created":
     case "task_completed": {
       const verb = signal === "task_created" ? "task created" : "task completed";
@@ -965,6 +1064,10 @@ function signalDetail(signal: string | undefined, data: SignalData): string {
       return typeof data?.teammate_name === "string" ? `teammate idle · ${data.teammate_name}` : "teammate idle";
     case "cwd_changed":
       return typeof data?.new_cwd === "string" ? `cwd → ${data.new_cwd}` : "cwd changed";
+    case "directory_added":
+      return typeof data?.directory === "string" ? `directory added · ${data.directory}` : "directory added";
+    case "turn_ended":
+      return turnEndedDetail(data);
     case "config_changed":
       return typeof data?.source === "string" ? `settings changed · ${signalWords(data.source)}` : "settings changed";
     case "agent_handoff": {
@@ -1038,15 +1141,41 @@ const SIGNAL_DATA_LABELS: Record<string, string> = {
   guardrail: "Guardrail",
   kind: "Kind",
   agent: "Agent",
+  outcome: "Outcome",
+  interrupted_by: "Stopped by",
+  via: "Via",
+  invoked_by: "Invoked by",
+  directory: "Directory",
+  is_error: "Failed",
+  terminal_reason: "Terminal reason",
+  stop_reason: "Stop reason",
+  api_error_status: "HTTP status",
+  model_turns: "Model turns",
+  duration_ms: "Duration",
+  duration_api_ms: "API time",
+  permission_denials: "Permission denials",
+  cost_reported: "Reported cost",
+  cost_source: "Cost source",
+  cost_basis: "Cost basis",
 };
+
+// How the numbers that are not plain counts read. A Map, because the client
+// names the keys: a plain object also has a member named `constructor`.
+const SIGNAL_NUMBER_FORMATS = new Map<string, (value: number) => string>([
+  ["estimated_cache_write_usd", (usd) => `$${usd.toFixed(4)}`],
+  ["duration_ms", turnTime],
+  ["duration_api_ms", turnTime],
+  ["cost_reported", formatCost],
+]);
 
 function signalValue(key: string, value: string | number | boolean | null): string {
   if (value === null) return "—";
   if (typeof value === "boolean") return value ? "yes" : "no";
-  if (key === "estimated_cache_write_usd" && typeof value === "number") return `$${value.toFixed(4)}`;
+  if (typeof value === "number") return SIGNAL_NUMBER_FORMATS.get(key)?.(value) ?? value.toLocaleString();
   // A guardrail's kind reads as words, as its feed line does: tool_input -> tool input.
-  if (key === "kind" && typeof value === "string") return signalWords(value);
-  if (typeof value === "number") return value.toLocaleString();
+  if (key === "kind") return signalWords(value);
+  // Who computed the cost, in the words a call's reported cost has.
+  if (key === "cost_source") return COST_SOURCE_LABEL[value] ?? value;
   return value;
 }
 

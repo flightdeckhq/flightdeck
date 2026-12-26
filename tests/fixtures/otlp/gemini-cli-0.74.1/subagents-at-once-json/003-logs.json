@@ -1,0 +1,6430 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.name",
+      "value": {
+       "stringValue": "host"
+      }
+     },
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "process.pid",
+      "value": {
+       "intValue": 3273020
+      }
+     },
+     {
+      "key": "process.executable.name",
+      "value": {
+       "stringValue": "/usr/local/bin/node"
+      }
+     },
+     {
+      "key": "process.executable.path",
+      "value": {
+       "stringValue": "/usr/local/bin/node"
+      }
+     },
+     {
+      "key": "process.command_args",
+      "value": {
+       "arrayValue": {
+        "values": [
+         {
+          "stringValue": "/usr/local/bin/node"
+         },
+         {
+          "stringValue": "--max-old-space-size=4096"
+         },
+         {
+          "stringValue": "/usr/local/bin/gemini"
+         },
+         {
+          "stringValue": "-m"
+         },
+         {
+          "stringValue": "gemini-3.5-flash-lite"
+         },
+         {
+          "stringValue": "--approval-mode"
+         },
+         {
+          "stringValue": "yolo"
+         },
+         {
+          "stringValue": "-o"
+         },
+         {
+          "stringValue": "stream-json"
+         },
+         {
+          "stringValue": "-p"
+         },
+         {
+          "stringValue": "Use the line-reader agent on the file note.txt, then reply with its answer only"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "key": "process.runtime.version",
+      "value": {
+       "stringValue": "24.15.0"
+      }
+     },
+     {
+      "key": "process.runtime.name",
+      "value": {
+       "stringValue": "nodejs"
+      }
+     },
+     {
+      "key": "process.runtime.description",
+      "value": {
+       "stringValue": "Node.js"
+      }
+     },
+     {
+      "key": "process.command",
+      "value": {
+       "stringValue": "/usr/local/bin/gemini"
+      }
+     },
+     {
+      "key": "process.owner",
+      "value": {
+       "stringValue": "user"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "gemini-cli"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "v24.15.0"
+      }
+     },
+     {
+      "key": "session.id",
+      "value": {
+       "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "gemini-cli"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798205225733000000",
+       "observedTimeUnixNano": "1798205225733000000",
+       "body": {
+        "stringValue": "CLI configuration loaded."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.config"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.732Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "embedding_model",
+         "value": {
+          "stringValue": "gemini-embedding-001"
+         }
+        },
+        {
+         "key": "sandbox_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "core_tools_enabled",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "approval_mode",
+         "value": {
+          "stringValue": "yolo"
+         }
+        },
+        {
+         "key": "api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "vertex_ai_enabled",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "log_user_prompts_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "file_filtering_respect_git_ignore",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "debug_mode",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "mcp_servers",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "mcp_servers_count",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "mcp_tools",
+         "value": {}
+        },
+        {
+         "key": "mcp_tools_count",
+         "value": {}
+        },
+        {
+         "key": "output_format",
+         "value": {
+          "stringValue": "stream-json"
+         }
+        },
+        {
+         "key": "extensions",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "extensions_count",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "extension_ids",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "worktree_active",
+         "value": {
+          "boolValue": false
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225746000000",
+       "observedTimeUnixNano": "1798205225746000000",
+       "body": {
+        "stringValue": "Switching to grep as fallback."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.ripgrep_fallback"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.745Z"
+         }
+        },
+        {
+         "key": "error",
+         "value": {}
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225801000000",
+       "observedTimeUnixNano": "1798205225801000000",
+       "body": {
+        "stringValue": "Startup stats: 9 phases recorded."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.startup_stats"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.800Z"
+         }
+        },
+        {
+         "key": "phases",
+         "value": {
+          "stringValue": "[{\"name\":\"cli_startup\",\"duration_ms\":169,\"cpu_usage_user_usec\":252988,\"cpu_usage_system_usec\":48410,\"start_time_usec\":1798205225567739,\"end_time_usec\":1798205225736582},{\"name\":\"load_settings\",\"duration_ms\":10,\"cpu_usage_user_usec\":13230,\"cpu_usage_system_usec\":0,\"start_time_usec\":1798205225568245,\"end_time_usec\":1798205225577981},{\"name\":\"cleanup_ops\",\"duration_ms\":213,\"cpu_usage_user_usec\":289709,\"cpu_usage_system_usec\":61707,\"start_time_usec\":1798205225578232,\"end_time_usec\":1798205225791103},{\"name\":\"parse_arguments\",\"duration_ms\":45,\"cpu_usage_user_usec\":124379,\"cpu_usage_system_usec\":15141,\"start_time_usec\":1798205225579381,\"end_time_usec\":1798205225624123},{\"name\":\"load_cli_config\",\"duration_ms\":24,\"cpu_usage_user_usec\":19321,\"cpu_usage_system_usec\":11140,\"start_time_usec\":1798205225700025,\"end_time_usec\":1798205225724063},{\"name\":\"setup_terminal\",\"duration_ms\":1,\"cpu_usage_user_usec\":895,\"cpu_usage_system_usec\":187,\"start_time_usec\":1798205225730724,\"end_time_usec\":1798205225731674},{\"name\":\"initialize_app\",\"duration_ms\":3,\"cpu_usage_user_usec\":3037,\"cpu_usage_system_usec\":91,\"start_time_usec\":1798205225731719,\"end_time_usec\":1798205225734568},{\"name\":\"authenticate\",\"duration_ms\":0,\"cpu_usage_user_usec\":348,\"cpu_usage_system_usec\":72,\"start_time_usec\":1798205225731823,\"end_time_usec\":1798205225732222},{\"name\":\"discover_tools\",\"duration_ms\":22,\"cpu_usage_user_usec\":12329,\"cpu_usage_system_usec\":10605,\"start_time_usec\":1798205225738098,\"end_time_usec\":1798205225759941}]"
+         }
+        },
+        {
+         "key": "os_platform",
+         "value": {
+          "stringValue": "linux"
+         }
+        },
+        {
+         "key": "os_release",
+         "value": {
+          "stringValue": "6.6.0"
+         }
+        },
+        {
+         "key": "is_docker",
+         "value": {
+          "boolValue": false
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225842000000",
+       "observedTimeUnixNano": "1798205225842000000",
+       "body": {
+        "stringValue": "Hook call SessionStart.flightdeck succeeded in 39ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.842Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "SessionStart"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 39
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"SessionStart\",\n  \"timestamp\": \"2026-12-25T13:27:05.801Z\",\n  \"source\": \"startup\"\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225843000000",
+       "observedTimeUnixNano": "1798205225843000000",
+       "body": {
+        "stringValue": "User prompt. Length: 79."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.user_prompt"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.843Z"
+         }
+        },
+        {
+         "key": "prompt_length",
+         "value": {
+          "intValue": 79
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "prompt",
+         "value": {
+          "stringValue": "Use the line-reader agent on the file note.txt, then reply with its answer only"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225886000000",
+       "observedTimeUnixNano": "1798205225886000000",
+       "body": {
+        "stringValue": "Hook call BeforeAgent.flightdeck succeeded in 40ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.886Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeAgent"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeAgent\",\n  \"timestamp\": \"2026-12-25T13:27:05.846Z\",\n  \"prompt\": \"Use the line-reader agent on the file note.txt, then reply with its answer only\"\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225890000000",
+       "observedTimeUnixNano": "1798205225890000000",
+       "body": {
+        "stringValue": "Model routing decision. Model: gemini-3.5-flash-lite, Source: agent-router/override"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.model_routing"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.890Z"
+         }
+        },
+        {
+         "key": "decision_model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "decision_source",
+         "value": {
+          "stringValue": "agent-router/override"
+         }
+        },
+        {
+         "key": "routing_latency_ms",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "failed",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "approval_mode",
+         "value": {
+          "stringValue": "yolo"
+         }
+        },
+        {
+         "key": "reasoning",
+         "value": {
+          "stringValue": "[Gemini CLI text: 72 characters]"
+         }
+        },
+        {
+         "key": "enable_numerical_routing",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "classifier_threshold",
+         "value": {
+          "stringValue": "90"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225933000000",
+       "observedTimeUnixNano": "1798205225933000000",
+       "body": {
+        "stringValue": "Hook call BeforeModel.flightdeck succeeded in 36ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.932Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeModel"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 36
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\"session_id\":\"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\"transcript_path\":\"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\"cwd\":\"/home/user/project\",\"hook_event_name\":\"BeforeModel\",\"timestamp\":\"2026-12-25T13:27:05.896Z\",\"llm_request\":{\"model\":\"gemini-3.5-flash-lite\",\"messages\":[{\"role\":\"user\",\"content\":\"[Gemini CLI text: 663 characters]\"}],\"config\":{\"temperature\":1,\"topP\":0.95,\"topK\":64}}}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205225936000000",
+       "observedTimeUnixNano": "1798205225936000000",
+       "body": {
+        "stringValue": "API request to gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.936Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "request_text",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"[Gemini CLI text: 584 characters]\"},{\"text\":\"Use the line-reader agent on the file note.txt, then reply with its answer only\"}]}]"
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "main"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "169623f6a0af795ca6c932210bd2141b",
+       "spanId": "f5bbf3fd186acda2"
+      },
+      {
+       "timeUnixNano": "1798205225937000000",
+       "observedTimeUnixNano": "1798205225937000000",
+       "body": {
+        "stringValue": "GenAI operation request details from gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:05.936Z"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[dropped by the recorder]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "169623f6a0af795ca6c932210bd2141b",
+       "spanId": "f5bbf3fd186acda2"
+      },
+      {
+       "timeUnixNano": "1798205226006000000",
+       "observedTimeUnixNano": "1798205226006000000",
+       "body": {
+        "stringValue": "API response from stub-model. Status: 200. Duration: 69ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.005Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 69
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "intValue": 7
+         }
+        },
+        {
+         "key": "cached_content_token_count",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "thoughts_token_count",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "total_token_count",
+         "value": {
+          "intValue": 115
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 200
+         }
+        },
+        {
+         "key": "finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "main"
+         }
+        },
+        {
+         "key": "response_text",
+         "value": {
+          "stringValue": "[{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"invoke_agent\",\"args\":{\"agent_name\":\"line-reader\",\"prompt\":\"Read note.txt\"},\"id\":\"invoke_agent__invoke_agent_1798205225959_0\"}},{\"functionCall\":{\"name\":\"invoke_agent\",\"args\":{\"agent_name\":\"line-reader\",\"prompt\":\"Read note.txt\"},\"id\":\"invoke_agent__invoke_agent_1798205225985_1\"}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":40,\"toolUsePromptTokenCount\":3,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":5,\"totalTokenCount\":115},\"responseId\":\"response_0001\",\"modelVersion\":\"stub-model\"}]"
+         }
+        },
+        {
+         "key": "http.status_code",
+         "value": {
+          "intValue": 200
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205226006000000",
+       "observedTimeUnixNano": "1798205226006000000",
+       "body": {
+        "stringValue": "GenAI operation details from stub-model. Status: 200. Duration: 69ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.005Z"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "response_0001"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[dropped by the recorder]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": 7
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205226051000000",
+       "observedTimeUnixNano": "1798205226051000000",
+       "body": {
+        "stringValue": "Hook call BeforeTool.flightdeck succeeded in 37ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.050Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeTool"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 37
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeTool\",\n  \"timestamp\": \"2026-12-25T13:27:06.013Z\",\n  \"tool_name\": \"invoke_agent\",\n  \"tool_input\": {\n    \"agent_name\": \"line-reader\",\n    \"prompt\": \"Read note.txt\"\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "ef2270843f7533b7"
+      },
+      {
+       "timeUnixNano": "1798205226055000000",
+       "observedTimeUnixNano": "1798205226055000000",
+       "body": {
+        "stringValue": "Hook call BeforeTool.flightdeck succeeded in 38ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.055Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeTool"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 38
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeTool\",\n  \"timestamp\": \"2026-12-25T13:27:06.017Z\",\n  \"tool_name\": \"invoke_agent\",\n  \"tool_input\": {\n    \"agent_name\": \"line-reader\",\n    \"prompt\": \"Read note.txt\"\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "ef2270843f7533b7"
+      },
+      {
+       "timeUnixNano": "1798205226060000000",
+       "observedTimeUnixNano": "1798205226060000000",
+       "body": {
+        "stringValue": "Agent line-reader started. ID: 0519ea9d-cba4-42bc-ad4a-e678f8863aa6"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.060Z"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6"
+         }
+        },
+        {
+         "key": "agent_name",
+         "value": {
+          "stringValue": "line-reader"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.agent.start"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226061000000",
+       "observedTimeUnixNano": "1798205226061000000",
+       "body": {
+        "stringValue": "Agent line-reader started. ID: a7d74aa1-08aa-4901-a4e8-f9f9c61507f9"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.060Z"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9"
+         }
+        },
+        {
+         "key": "agent_name",
+         "value": {
+          "stringValue": "line-reader"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.agent.start"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226103000000",
+       "observedTimeUnixNano": "1798205226103000000",
+       "body": {
+        "stringValue": "Hook call BeforeModel.flightdeck succeeded in 38ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.103Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeModel"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 38
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeModel\",\n  \"timestamp\": \"2026-12-25T13:27:06.064Z\",\n  \"llm_request\": {\n    \"model\": \"gemini-3.5-flash-lite\",\n    \"messages\": [\n      {\n        \"role\": \"user\",\n        \"content\": \"Read note.txt\"\n      }\n    ],\n    \"config\": {\n      \"temperature\": 1,\n      \"topP\": 0.95,\n      \"topK\": 64\n    }\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226104000000",
+       "observedTimeUnixNano": "1798205226104000000",
+       "body": {
+        "stringValue": "API request to gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.104Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6#0"
+         }
+        },
+        {
+         "key": "request_text",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"Read note.txt\"}]}]"
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "b2febb73576d042b"
+      },
+      {
+       "timeUnixNano": "1798205226104000000",
+       "observedTimeUnixNano": "1798205226104000000",
+       "body": {
+        "stringValue": "GenAI operation request details from gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.104Z"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "b2febb73576d042b"
+      },
+      {
+       "timeUnixNano": "1798205226109000000",
+       "observedTimeUnixNano": "1798205226109000000",
+       "body": {
+        "stringValue": "Hook call BeforeModel.flightdeck succeeded in 39ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.109Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeModel"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 39
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeModel\",\n  \"timestamp\": \"2026-12-25T13:27:06.070Z\",\n  \"llm_request\": {\n    \"model\": \"gemini-3.5-flash-lite\",\n    \"messages\": [\n      {\n        \"role\": \"user\",\n        \"content\": \"Read note.txt\"\n      }\n    ],\n    \"config\": {\n      \"temperature\": 1,\n      \"topP\": 0.95,\n      \"topK\": 64\n    }\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226110000000",
+       "observedTimeUnixNano": "1798205226110000000",
+       "body": {
+        "stringValue": "API request to gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.110Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9#0"
+         }
+        },
+        {
+         "key": "request_text",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"Read note.txt\"}]}]"
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "a9411699dd445646"
+      },
+      {
+       "timeUnixNano": "1798205226110000000",
+       "observedTimeUnixNano": "1798205226110000000",
+       "body": {
+        "stringValue": "GenAI operation request details from gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.110Z"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "a9411699dd445646"
+      },
+      {
+       "timeUnixNano": "1798205226114000000",
+       "observedTimeUnixNano": "1798205226114000000",
+       "body": {
+        "stringValue": "API response from stub-model. Status: 200. Duration: 4ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.114Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 4
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "intValue": 7
+         }
+        },
+        {
+         "key": "cached_content_token_count",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "thoughts_token_count",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "total_token_count",
+         "value": {
+          "intValue": 115
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9#0"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 200
+         }
+        },
+        {
+         "key": "finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        },
+        {
+         "key": "response_text",
+         "value": {
+          "stringValue": "[{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"file_path\":\"note.txt\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":40,\"toolUsePromptTokenCount\":3,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":5,\"totalTokenCount\":115},\"responseId\":\"response_0002\",\"modelVersion\":\"stub-model\"}]"
+         }
+        },
+        {
+         "key": "http.status_code",
+         "value": {
+          "intValue": 200
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226114000000",
+       "observedTimeUnixNano": "1798205226114000000",
+       "body": {
+        "stringValue": "GenAI operation details from stub-model. Status: 200. Duration: 4ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.114Z"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "response_0002"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": 7
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226130000000",
+       "observedTimeUnixNano": "1798205226130000000",
+       "body": {
+        "stringValue": "API response from stub-model. Status: 200. Duration: 25ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.129Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 25
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "intValue": 7
+         }
+        },
+        {
+         "key": "cached_content_token_count",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "thoughts_token_count",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "total_token_count",
+         "value": {
+          "intValue": 115
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6#0"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 200
+         }
+        },
+        {
+         "key": "finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        },
+        {
+         "key": "response_text",
+         "value": {
+          "stringValue": "[{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"file_path\":\"note.txt\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":40,\"toolUsePromptTokenCount\":3,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":5,\"totalTokenCount\":115},\"responseId\":\"response_0003\",\"modelVersion\":\"stub-model\"}]"
+         }
+        },
+        {
+         "key": "http.status_code",
+         "value": {
+          "intValue": 200
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226130000000",
+       "observedTimeUnixNano": "1798205226130000000",
+       "body": {
+        "stringValue": "GenAI operation details from stub-model. Status: 200. Duration: 25ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.129Z"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "response_0003"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": 7
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226161000000",
+       "observedTimeUnixNano": "1798205226161000000",
+       "body": {
+        "stringValue": "Hook call BeforeTool.flightdeck succeeded in 38ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.161Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeTool"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 38
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeTool\",\n  \"timestamp\": \"2026-12-25T13:27:06.123Z\",\n  \"tool_name\": \"read_file\",\n  \"tool_input\": {\n    \"file_path\": \"note.txt\"\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "5cbe6a51553725a9"
+      },
+      {
+       "timeUnixNano": "1798205226166000000",
+       "observedTimeUnixNano": "1798205226166000000",
+       "body": {
+        "stringValue": "File operation: read. Lines: 4."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.file_operation"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.166Z"
+         }
+        },
+        {
+         "key": "tool_name",
+         "value": {
+          "stringValue": "read_file"
+         }
+        },
+        {
+         "key": "operation",
+         "value": {
+          "stringValue": "read"
+         }
+        },
+        {
+         "key": "lines",
+         "value": {
+          "intValue": 4
+         }
+        },
+        {
+         "key": "mimetype",
+         "value": {
+          "stringValue": "text/plain"
+         }
+        },
+        {
+         "key": "extension",
+         "value": {
+          "stringValue": ".txt"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "31a27a0dc27ee3a8"
+      },
+      {
+       "timeUnixNano": "1798205226169000000",
+       "observedTimeUnixNano": "1798205226169000000",
+       "body": {
+        "stringValue": "Tool call: read_file. Decision: accept. Success: true. Duration: 45ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.tool_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.169Z"
+         }
+        },
+        {
+         "key": "function_name",
+         "value": {
+          "stringValue": "read_file"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 45
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "decision",
+         "value": {
+          "stringValue": "accept"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9#0"
+         }
+        },
+        {
+         "key": "tool_type",
+         "value": {
+          "stringValue": "native"
+         }
+        },
+        {
+         "key": "content_length",
+         "value": {
+          "intValue": 35
+         }
+        },
+        {
+         "key": "mcp_server_name",
+         "value": {}
+        },
+        {
+         "key": "extension_name",
+         "value": {}
+        },
+        {
+         "key": "extension_id",
+         "value": {}
+        },
+        {
+         "key": "start_time",
+         "value": {}
+        },
+        {
+         "key": "end_time",
+         "value": {}
+        },
+        {
+         "key": "function_args",
+         "value": {
+          "stringValue": "{\n  \"file_path\": \"note.txt\"\n}"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "5cbe6a51553725a9"
+      },
+      {
+       "timeUnixNano": "1798205226177000000",
+       "observedTimeUnixNano": "1798205226177000000",
+       "body": {
+        "stringValue": "Hook call BeforeTool.flightdeck succeeded in 44ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.177Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeTool"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 44
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeTool\",\n  \"timestamp\": \"2026-12-25T13:27:06.133Z\",\n  \"tool_name\": \"read_file\",\n  \"tool_input\": {\n    \"file_path\": \"note.txt\"\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "10ea2c3227968cc4"
+      },
+      {
+       "timeUnixNano": "1798205226180000000",
+       "observedTimeUnixNano": "1798205226180000000",
+       "body": {
+        "stringValue": "File operation: read. Lines: 4."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.file_operation"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.180Z"
+         }
+        },
+        {
+         "key": "tool_name",
+         "value": {
+          "stringValue": "read_file"
+         }
+        },
+        {
+         "key": "operation",
+         "value": {
+          "stringValue": "read"
+         }
+        },
+        {
+         "key": "lines",
+         "value": {
+          "intValue": 4
+         }
+        },
+        {
+         "key": "mimetype",
+         "value": {
+          "stringValue": "text/plain"
+         }
+        },
+        {
+         "key": "extension",
+         "value": {
+          "stringValue": ".txt"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "118fbdc43aee27d2"
+      },
+      {
+       "timeUnixNano": "1798205226181000000",
+       "observedTimeUnixNano": "1798205226181000000",
+       "body": {
+        "stringValue": "Tool call: read_file. Decision: accept. Success: true. Duration: 48ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.tool_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.181Z"
+         }
+        },
+        {
+         "key": "function_name",
+         "value": {
+          "stringValue": "read_file"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 48
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "decision",
+         "value": {
+          "stringValue": "accept"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6#0"
+         }
+        },
+        {
+         "key": "tool_type",
+         "value": {
+          "stringValue": "native"
+         }
+        },
+        {
+         "key": "content_length",
+         "value": {
+          "intValue": 35
+         }
+        },
+        {
+         "key": "mcp_server_name",
+         "value": {}
+        },
+        {
+         "key": "extension_name",
+         "value": {}
+        },
+        {
+         "key": "extension_id",
+         "value": {}
+        },
+        {
+         "key": "start_time",
+         "value": {}
+        },
+        {
+         "key": "end_time",
+         "value": {}
+        },
+        {
+         "key": "function_args",
+         "value": {
+          "stringValue": "{\n  \"file_path\": \"note.txt\"\n}"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "10ea2c3227968cc4"
+      },
+      {
+       "timeUnixNano": "1798205226216000000",
+       "observedTimeUnixNano": "1798205226216000000",
+       "body": {
+        "stringValue": "Hook call BeforeModel.flightdeck succeeded in 44ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.215Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeModel"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 44
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeModel\",\n  \"timestamp\": \"2026-12-25T13:27:06.171Z\",\n  \"llm_request\": {\n    \"model\": \"gemini-3.5-flash-lite\",\n    \"messages\": [\n      {\n        \"role\": \"user\",\n        \"content\": \"Read note.txt\"\n      }\n    ],\n    \"config\": {\n      \"temperature\": 1,\n      \"topP\": 0.95,\n      \"topK\": 64\n    }\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226217000000",
+       "observedTimeUnixNano": "1798205226217000000",
+       "body": {
+        "stringValue": "API request to gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.217Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9#1"
+         }
+        },
+        {
+         "key": "request_text",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"Read note.txt\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"file_path\":\"note.txt\"},\"id\":\"call_1798205226116_0\"},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1798205226116_0\",\"name\":\"read_file\",\"response\":{\"output\":\"alpha line\\nbravo line\\ncharlie line\\n\"}}}]}]"
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "6062ec966aa44e60"
+      },
+      {
+       "timeUnixNano": "1798205226217000000",
+       "observedTimeUnixNano": "1798205226217000000",
+       "body": {
+        "stringValue": "GenAI operation request details from gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.217Z"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "6062ec966aa44e60"
+      },
+      {
+       "timeUnixNano": "1798205226221000000",
+       "observedTimeUnixNano": "1798205226221000000",
+       "body": {
+        "stringValue": "Hook call BeforeModel.flightdeck succeeded in 38ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.221Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeModel"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 38
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeModel\",\n  \"timestamp\": \"2026-12-25T13:27:06.183Z\",\n  \"llm_request\": {\n    \"model\": \"gemini-3.5-flash-lite\",\n    \"messages\": [\n      {\n        \"role\": \"user\",\n        \"content\": \"Read note.txt\"\n      }\n    ],\n    \"config\": {\n      \"temperature\": 1,\n      \"topP\": 0.95,\n      \"topK\": 64\n    }\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226222000000",
+       "observedTimeUnixNano": "1798205226222000000",
+       "body": {
+        "stringValue": "API request to gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.221Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6#1"
+         }
+        },
+        {
+         "key": "request_text",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"Read note.txt\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"file_path\":\"note.txt\"},\"id\":\"call_1798205226131_0\"},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1798205226131_0\",\"name\":\"read_file\",\"response\":{\"output\":\"alpha line\\nbravo line\\ncharlie line\\n\"}}}]}]"
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "7ccd46ecd90c0b9e"
+      },
+      {
+       "timeUnixNano": "1798205226222000000",
+       "observedTimeUnixNano": "1798205226222000000",
+       "body": {
+        "stringValue": "GenAI operation request details from gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.221Z"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "7ccd46ecd90c0b9e"
+      },
+      {
+       "timeUnixNano": "1798205226225000000",
+       "observedTimeUnixNano": "1798205226225000000",
+       "body": {
+        "stringValue": "API response from stub-model. Status: 200. Duration: 4ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.225Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 4
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "intValue": 7
+         }
+        },
+        {
+         "key": "cached_content_token_count",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "thoughts_token_count",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "total_token_count",
+         "value": {
+          "intValue": 115
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6#1"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 200
+         }
+        },
+        {
+         "key": "finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        },
+        {
+         "key": "response_text",
+         "value": {
+          "stringValue": "[{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"complete_task\",\"args\":{\"result\":\"bravo line\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":40,\"toolUsePromptTokenCount\":3,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":5,\"totalTokenCount\":115},\"responseId\":\"response_0004\",\"modelVersion\":\"stub-model\"}]"
+         }
+        },
+        {
+         "key": "http.status_code",
+         "value": {
+          "intValue": 200
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226225000000",
+       "observedTimeUnixNano": "1798205226225000000",
+       "body": {
+        "stringValue": "GenAI operation details from stub-model. Status: 200. Duration: 4ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.225Z"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "response_0004"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": 7
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226236000000",
+       "observedTimeUnixNano": "1798205226236000000",
+       "body": {
+        "stringValue": "API response from stub-model. Status: 200. Duration: 19ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.236Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 19
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "intValue": 7
+         }
+        },
+        {
+         "key": "cached_content_token_count",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "thoughts_token_count",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "total_token_count",
+         "value": {
+          "intValue": 115
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9#1"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 200
+         }
+        },
+        {
+         "key": "finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "subagent"
+         }
+        },
+        {
+         "key": "response_text",
+         "value": {
+          "stringValue": "[{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"complete_task\",\"args\":{\"result\":\"bravo line\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":40,\"toolUsePromptTokenCount\":3,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":5,\"totalTokenCount\":115},\"responseId\":\"response_0005\",\"modelVersion\":\"stub-model\"}]"
+         }
+        },
+        {
+         "key": "http.status_code",
+         "value": {
+          "intValue": 200
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226236000000",
+       "observedTimeUnixNano": "1798205226236000000",
+       "body": {
+        "stringValue": "GenAI operation details from stub-model. Status: 200. Duration: 19ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.236Z"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "response_0005"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[system prompt: 1414 characters]\"}]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": 7
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226265000000",
+       "observedTimeUnixNano": "1798205226265000000",
+       "body": {
+        "stringValue": "Hook call BeforeTool.flightdeck succeeded in 35ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.264Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeTool"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 35
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeTool\",\n  \"timestamp\": \"2026-12-25T13:27:06.229Z\",\n  \"tool_name\": \"complete_task\",\n  \"tool_input\": {\n    \"result\": \"bravo line\"\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "e1471e899da9e14b"
+      },
+      {
+       "timeUnixNano": "1798205226267000000",
+       "observedTimeUnixNano": "1798205226267000000",
+       "body": {
+        "stringValue": "Tool call: complete_task. Decision: accept. Success: true. Duration: 37ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.tool_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.266Z"
+         }
+        },
+        {
+         "key": "function_name",
+         "value": {
+          "stringValue": "complete_task"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 37
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "decision",
+         "value": {
+          "stringValue": "accept"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6#1"
+         }
+        },
+        {
+         "key": "tool_type",
+         "value": {
+          "stringValue": "native"
+         }
+        },
+        {
+         "key": "content_length",
+         "value": {
+          "intValue": 36
+         }
+        },
+        {
+         "key": "mcp_server_name",
+         "value": {}
+        },
+        {
+         "key": "extension_name",
+         "value": {}
+        },
+        {
+         "key": "extension_id",
+         "value": {}
+        },
+        {
+         "key": "start_time",
+         "value": {}
+        },
+        {
+         "key": "end_time",
+         "value": {}
+        },
+        {
+         "key": "function_args",
+         "value": {
+          "stringValue": "{\n  \"result\": \"bravo line\"\n}"
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{\n  \"taskCompleted\": true,\n  \"submittedOutput\": \"bravo line\"\n}"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "e1471e899da9e14b"
+      },
+      {
+       "timeUnixNano": "1798205226269000000",
+       "observedTimeUnixNano": "1798205226269000000",
+       "body": {
+        "stringValue": "Agent line-reader finished. Reason: GOAL. Duration: 208ms. Turns: 2."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.268Z"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "0519ea9d-cba4-42bc-ad4a-e678f8863aa6"
+         }
+        },
+        {
+         "key": "agent_name",
+         "value": {
+          "stringValue": "line-reader"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.agent.finish"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 208
+         }
+        },
+        {
+         "key": "turn_count",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "terminate_reason",
+         "value": {
+          "stringValue": "GOAL"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "d09290067f993aaa"
+      },
+      {
+       "timeUnixNano": "1798205226279000000",
+       "observedTimeUnixNano": "1798205226279000000",
+       "body": {
+        "stringValue": "Hook call BeforeTool.flightdeck succeeded in 39ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.279Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeTool"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 39
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"BeforeTool\",\n  \"timestamp\": \"2026-12-25T13:27:06.240Z\",\n  \"tool_name\": \"complete_task\",\n  \"tool_input\": {\n    \"result\": \"bravo line\"\n  }\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "4f3ab067f25c6a41"
+      },
+      {
+       "timeUnixNano": "1798205226280000000",
+       "observedTimeUnixNano": "1798205226280000000",
+       "body": {
+        "stringValue": "Tool call: complete_task. Decision: accept. Success: true. Duration: 40ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.tool_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.280Z"
+         }
+        },
+        {
+         "key": "function_name",
+         "value": {
+          "stringValue": "complete_task"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "decision",
+         "value": {
+          "stringValue": "accept"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9#1"
+         }
+        },
+        {
+         "key": "tool_type",
+         "value": {
+          "stringValue": "native"
+         }
+        },
+        {
+         "key": "content_length",
+         "value": {
+          "intValue": 36
+         }
+        },
+        {
+         "key": "mcp_server_name",
+         "value": {}
+        },
+        {
+         "key": "extension_name",
+         "value": {}
+        },
+        {
+         "key": "extension_id",
+         "value": {}
+        },
+        {
+         "key": "start_time",
+         "value": {}
+        },
+        {
+         "key": "end_time",
+         "value": {}
+        },
+        {
+         "key": "function_args",
+         "value": {
+          "stringValue": "{\n  \"result\": \"bravo line\"\n}"
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{\n  \"taskCompleted\": true,\n  \"submittedOutput\": \"bravo line\"\n}"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "4f3ab067f25c6a41"
+      },
+      {
+       "timeUnixNano": "1798205226281000000",
+       "observedTimeUnixNano": "1798205226281000000",
+       "body": {
+        "stringValue": "Agent line-reader finished. Reason: GOAL. Duration: 221ms. Turns: 2."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.281Z"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a7d74aa1-08aa-4901-a4e8-f9f9c61507f9"
+         }
+        },
+        {
+         "key": "agent_name",
+         "value": {
+          "stringValue": "line-reader"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.agent.finish"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 221
+         }
+        },
+        {
+         "key": "turn_count",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "terminate_reason",
+         "value": {
+          "stringValue": "GOAL"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "fb0fba65f01a7fb4"
+      },
+      {
+       "timeUnixNano": "1798205226281000000",
+       "observedTimeUnixNano": "1798205226281000000",
+       "body": {
+        "stringValue": "Tool call: invoke_agent. Decision: accept. Success: true. Duration: 258ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.tool_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.281Z"
+         }
+        },
+        {
+         "key": "function_name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 258
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "decision",
+         "value": {
+          "stringValue": "accept"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "tool_type",
+         "value": {
+          "stringValue": "native"
+         }
+        },
+        {
+         "key": "content_length",
+         "value": {}
+        },
+        {
+         "key": "mcp_server_name",
+         "value": {}
+        },
+        {
+         "key": "extension_name",
+         "value": {}
+        },
+        {
+         "key": "extension_id",
+         "value": {}
+        },
+        {
+         "key": "start_time",
+         "value": {}
+        },
+        {
+         "key": "end_time",
+         "value": {}
+        },
+        {
+         "key": "function_args",
+         "value": {
+          "stringValue": "{\n  \"agent_name\": \"line-reader\",\n  \"prompt\": \"Read note.txt\"\n}"
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{\n  \"agentId\": \"0519ea9d-cba4-42bc-ad4a-e678f8863aa6\"\n}"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "ef2270843f7533b7"
+      },
+      {
+       "timeUnixNano": "1798205226281000000",
+       "observedTimeUnixNano": "1798205226281000000",
+       "body": {
+        "stringValue": "Tool call: invoke_agent. Decision: accept. Success: true. Duration: 269ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.tool_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.281Z"
+         }
+        },
+        {
+         "key": "function_name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 269
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "decision",
+         "value": {
+          "stringValue": "accept"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "tool_type",
+         "value": {
+          "stringValue": "native"
+         }
+        },
+        {
+         "key": "content_length",
+         "value": {}
+        },
+        {
+         "key": "mcp_server_name",
+         "value": {}
+        },
+        {
+         "key": "extension_name",
+         "value": {}
+        },
+        {
+         "key": "extension_id",
+         "value": {}
+        },
+        {
+         "key": "start_time",
+         "value": {}
+        },
+        {
+         "key": "end_time",
+         "value": {}
+        },
+        {
+         "key": "function_args",
+         "value": {
+          "stringValue": "{\n  \"agent_name\": \"line-reader\",\n  \"prompt\": \"Read note.txt\"\n}"
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{\n  \"agentId\": \"a7d74aa1-08aa-4901-a4e8-f9f9c61507f9\"\n}"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "2b9cedf7c37ea5af293959835712377a",
+       "spanId": "ef2270843f7533b7"
+      },
+      {
+       "timeUnixNano": "1798205226322000000",
+       "observedTimeUnixNano": "1798205226322000000",
+       "body": {
+        "stringValue": "Hook call BeforeModel.flightdeck succeeded in 39ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.322Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "BeforeModel"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 39
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\"session_id\":\"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\"transcript_path\":\"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\"cwd\":\"/home/user/project\",\"hook_event_name\":\"BeforeModel\",\"timestamp\":\"2026-12-25T13:27:06.283Z\",\"llm_request\":{\"model\":\"gemini-3.5-flash-lite\",\"messages\":[{\"role\":\"user\",\"content\":\"[Gemini CLI text: 663 characters]\"}],\"config\":{\"temperature\":1,\"topP\":0.95,\"topK\":64}}}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205226324000000",
+       "observedTimeUnixNano": "1798205226324000000",
+       "body": {
+        "stringValue": "API request to gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.323Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "request_text",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"text\":\"[Gemini CLI text: 584 characters]\"},{\"text\":\"Use the line-reader agent on the file note.txt, then reply with its answer only\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"invoke_agent\",\"args\":{\"agent_name\":\"line-reader\",\"prompt\":\"Read note.txt\"},\"id\":\"invoke_agent_1798205225959_0\"},\"thoughtSignature\":\"skip_thought_signature_validator\"},{\"functionCall\":{\"name\":\"invoke_agent\",\"args\":{\"agent_name\":\"line-reader\",\"prompt\":\"Read note.txt\"},\"id\":\"invoke_agent_1798205225985_1\"}}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"id\":\"invoke_agent_1798205225959_0\",\"name\":\"invoke_agent\",\"response\":{\"output\":\"[tool output: 65 characters]\\nbravo line\"}}},{\"functionResponse\":{\"id\":\"invoke_agent_1798205225985_1\",\"name\":\"invoke_agent\",\"response\":{\"output\":\"[tool output: 65 characters]\\nbravo line\"}}}]}]"
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "main"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "848f3d2da27b9ab3fffb5fb265049271",
+       "spanId": "6d3d056e7f4edce0"
+      },
+      {
+       "timeUnixNano": "1798205226324000000",
+       "observedTimeUnixNano": "1798205226324000000",
+       "body": {
+        "stringValue": "GenAI operation request details from gemini-3.5-flash-lite."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.323Z"
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[dropped by the recorder]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gemini-3.5-flash-lite"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "848f3d2da27b9ab3fffb5fb265049271",
+       "spanId": "6d3d056e7f4edce0"
+      },
+      {
+       "timeUnixNano": "1798205226329000000",
+       "observedTimeUnixNano": "1798205226329000000",
+       "body": {
+        "stringValue": "API response from stub-model. Status: 200. Duration: 6ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.api_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.329Z"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 6
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "intValue": 7
+         }
+        },
+        {
+         "key": "cached_content_token_count",
+         "value": {
+          "intValue": 40
+         }
+        },
+        {
+         "key": "thoughts_token_count",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "total_token_count",
+         "value": {
+          "intValue": 115
+         }
+        },
+        {
+         "key": "prompt_id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 200
+         }
+        },
+        {
+         "key": "finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "role",
+         "value": {
+          "stringValue": "main"
+         }
+        },
+        {
+         "key": "response_text",
+         "value": {
+          "stringValue": "[{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"bravo line\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":100,\"cachedContentTokenCount\":40,\"toolUsePromptTokenCount\":3,\"candidatesTokenCount\":7,\"thoughtsTokenCount\":5,\"totalTokenCount\":115},\"responseId\":\"response_0006\",\"modelVersion\":\"stub-model\"}]"
+         }
+        },
+        {
+         "key": "http.status_code",
+         "value": {
+          "intValue": 200
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205226330000000",
+       "observedTimeUnixNano": "1798205226330000000",
+       "body": {
+        "stringValue": "GenAI operation details from stub-model. Status: 200. Duration: 6ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gen_ai.client.inference.operation.details"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.329Z"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "response_0006"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.request.temperature",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "gen_ai.request.top_p",
+         "value": {
+          "doubleValue": 0.95
+         }
+        },
+        {
+         "key": "gen_ai.request.top_k",
+         "value": {
+          "intValue": 64
+         }
+        },
+        {
+         "key": "gen_ai.request.choice.count",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.seed",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.frequency_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.presence_penalty",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.max_tokens",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.request.stop_sequences",
+         "value": {}
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[dropped by the recorder]"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "generate_content"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "gcp.gen_ai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "generativelanguage.googleapis.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": 443
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": 100
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": 7
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205226370000000",
+       "observedTimeUnixNano": "1798205226370000000",
+       "body": {
+        "stringValue": "Hook call SessionEnd.flightdeck succeeded in 39ms"
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.hook_call"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.370Z"
+         }
+        },
+        {
+         "key": "hook_event_name",
+         "value": {
+          "stringValue": "SessionEnd"
+         }
+        },
+        {
+         "key": "hook_type",
+         "value": {
+          "stringValue": "command"
+         }
+        },
+        {
+         "key": "hook_name",
+         "value": {
+          "stringValue": "flightdeck"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 39
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "exit_code",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "hook_input",
+         "value": {
+          "stringValue": "{\n  \"session_id\": \"ed75184e-1771-4a88-ab33-11b70ef30ef4\",\n  \"transcript_path\": \"/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-ed75184e.jsonl\",\n  \"cwd\": \"/home/user/project\",\n  \"hook_event_name\": \"SessionEnd\",\n  \"timestamp\": \"2026-12-25T13:27:06.331Z\",\n  \"reason\": \"exit\"\n}"
+         }
+        },
+        {
+         "key": "hook_output",
+         "value": {}
+        },
+        {
+         "key": "stdout",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "stderr",
+         "value": {
+          "stringValue": ""
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      },
+      {
+       "timeUnixNano": "1798205226371000000",
+       "observedTimeUnixNano": "1798205226371000000",
+       "body": {
+        "stringValue": "Approval mode yolo was active for 647.7867880000001ms."
+       },
+       "attributes": [
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "ed75184e-1771-4a88-ab33-11b70ef30ef4"
+         }
+        },
+        {
+         "key": "installation.id",
+         "value": {
+          "stringValue": "00000000-0000-4000-8000-000000000004"
+         }
+        },
+        {
+         "key": "interactive",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth_type",
+         "value": {
+          "stringValue": "gemini-api-key"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "gemini_cli.plan.approval_mode_duration"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T13:27:06.371Z"
+         }
+        },
+        {
+         "key": "mode",
+         "value": {
+          "stringValue": "yolo"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "doubleValue": 647.7867880000001
+         }
+        }
+       ],
+       "droppedAttributesCount": 0
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

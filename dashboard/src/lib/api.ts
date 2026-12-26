@@ -285,6 +285,15 @@ export const DIRECTIVE_COUNT_HEADER = "X-Directive-Count";
 async function postDirective(
   data: DirectiveRequest | CustomDirectiveRequest,
 ): Promise<DirectiveCreated> {
+  // The API reads an empty id as an absent one, and a custom directive
+  // that also names a flavor would then go to every live run of it that
+  // is not a sub-agent.
+  if (
+    ("session_id" in data && !data.session_id) ||
+    ("agent_id" in data && !data.agent_id)
+  ) {
+    throw new Error("The directive was not sent: the run or agent it is for has no ID.");
+  }
   const res = await apiFetch(`/v1/directives`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -361,7 +370,7 @@ export async function fetchCustomDirectives(flavor?: string): Promise<CustomDire
 }
 
 /** Send a custom directive to one session, every live session of a
- *  flavor, or the live runs of an agent that run it (see
+ *  flavor that is not a sub-agent, or the live runs of an agent that run it (see
  *  CustomDirectiveRequest). */
 export function triggerCustomDirective(
   data: CustomDirectiveRequest,

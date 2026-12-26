@@ -77,6 +77,11 @@ describe("session_signal", () => {
     ]);
   });
 
+  it("prints the number of a key that is also a member of every object", () => {
+    const rows = getSummaryRows(signal("brand_new_signal", { constructor: 5, valueOf: 1200 } as never));
+    expect(rows.slice(1).map(([, value]) => value)).toEqual(["5", (1200).toLocaleString()]);
+  });
+
   it("names notifications and permission signals in the feed line", () => {
     expect(getEventDetail(signal("notification", { notification_type: "idle_prompt" }))).toBe(
       "notification · idle prompt",
@@ -179,6 +184,154 @@ describe("session_signal", () => {
       ["Reason", "[Data Exfiltration]"],
       ["Command", "x"],
     ]);
+  });
+});
+
+describe("turn_ended, skill_command_requested and directory_added", () => {
+  const interrupted = (data: Record<string, string>) =>
+    getEventDetail(signal("turn_ended", { outcome: "interrupted", ...data }));
+
+  it("says who interrupted a turn", () => {
+    expect(interrupted({ interrupted_by: "user", reason: "stop", via: "terminal" })).toBe("turn interrupted · by user");
+    expect(interrupted({ interrupted_by: "session", reason: "stop" })).toBe("turn interrupted · by another session");
+    expect(interrupted({ interrupted_by: "system", reason: "stop" })).toBe("turn interrupted · by a hook or service");
+    expect(interrupted({ interrupted_by: "remote_peer" })).toBe("turn interrupted · by remote peer");
+    expect(interrupted({})).toBe("turn interrupted");
+  });
+
+  it("adds the reason when it says more than a stop", () => {
+    expect(interrupted({ interrupted_by: "user", reason: "permission_denied" })).toBe(
+      "turn interrupted · by user · permission denied",
+    );
+    expect(interrupted({ interrupted_by: "user", reason: "rewind" })).toBe("turn interrupted · by user · rewind");
+    expect(interrupted({ reason: "rewind" })).toBe("turn interrupted · rewind");
+    expect(interrupted({ interrupted_by: "user", reason: "other" })).toBe("turn interrupted · by user");
+    expect(interrupted({ interrupted_by: "user", reason: "budget_reached" })).toBe(
+      "turn interrupted · by user · budget reached",
+    );
+  });
+
+  it("shows any other outcome in the source's own words", () => {
+    expect(getEventDetail(signal("turn_ended", { outcome: "error_max_turns" }))).toBe("turn ended · error_max_turns");
+    expect(getEventDetail(signal("turn_ended", { outcome: "completed", interrupted_by: "user" }))).toBe(
+      "turn ended · completed",
+    );
+    expect(getEventDetail(signal("turn_ended"))).toBe("turn ended");
+  });
+
+  it("gives what the turn took: its time, its model turns and its reported cost", () => {
+    const ended = (data: Record<string, string | number | boolean | null>) =>
+      getEventDetail(signal("turn_ended", { outcome: "success", is_error: false, ...data }));
+    expect(ended({ duration_ms: 12_430, model_turns: 3, cost_reported: 0.0123 })).toBe(
+      "turn ended · 12.4s · 3 model turns · $0.012 reported",
+    );
+    // A subscription's turn has no cost.
+    expect(ended({ duration_ms: 869, model_turns: 1 })).toBe("turn ended · 869ms · 1 model turn");
+    // A turn that only compacted the conversation ran no model turn.
+    expect(ended({ duration_ms: 4217, model_turns: 0, cost_reported: 0.00078573 })).toBe(
+      "turn ended · 4.2s · <$0.001 reported",
+    );
+    expect(ended({ duration_ms: 185_400 })).toBe("turn ended · 3m 5s");
+    expect(ended({ duration_ms: 119_700 })).toBe("turn ended · 2m 0s");
+    // Never sixty seconds: what rounds to them is a minute.
+    expect(ended({ duration_ms: 59_949 })).toBe("turn ended · 59.9s");
+    expect(ended({ duration_ms: 59_950 })).toBe("turn ended · 1m 0s");
+    expect(ended({ duration_ms: 7_980_000 })).toBe("turn ended · 2h 13m");
+    expect(ended({})).toBe("turn ended");
+  });
+
+  it("leads with how a turn went when it did not go well", () => {
+    const took = { duration_ms: 65_000, model_turns: 20 };
+    expect(getEventDetail(signal("turn_ended", { outcome: "error_max_turns", is_error: true, ...took }))).toBe(
+      "turn ended · error_max_turns · 1m 5s · 20 model turns",
+    );
+    // The SDK says success of a turn that ended on an API failure too.
+    expect(getEventDetail(signal("turn_ended", { outcome: "success", is_error: true, ...took }))).toBe(
+      "turn ended · failed · 1m 5s · 20 model turns",
+    );
+    expect(getEventDetail(signal("turn_ended", { is_error: true }))).toBe("turn ended · failed");
+    expect(interrupted({ interrupted_by: "user" })).toBe("turn interrupted · by user");
+    expect(
+      getEventDetail(signal("turn_ended", { outcome: "interrupted", is_error: true, ...took, cost_reported: 0.25 })),
+    ).toBe("turn interrupted · 1m 5s · 20 model turns · $0.250 reported");
+  });
+
+  it("names a skill's shell command and an added directory", () => {
+    expect(getEventDetail(signal("skill_command_requested", { command_name: "pr-summary", tool_name: "Bash" }))).toBe(
+      "skill command · /pr-summary · Bash",
+    );
+    expect(getEventDetail(signal("skill_command_requested", { command_name: "/pr-summary" }))).toBe(
+      "skill command · /pr-summary",
+    );
+    expect(getEventDetail(signal("skill_command_requested", { tool_name: "Bash" }))).toBe("skill command · Bash");
+    expect(getEventDetail(signal("skill_command_requested"))).toBe("skill command");
+    expect(getEventDetail(signal("directory_added", { directory: "/work/other-repo" }))).toBe(
+      "directory added · /work/other-repo",
+    );
+    expect(getEventDetail(signal("directory_added"))).toBe("directory added");
+  });
+
+  it("labels their metadata", () => {
+    expect(
+      getSummaryRows(
+        signal("turn_ended", { outcome: "interrupted", interrupted_by: "user", reason: "other", via: "client" }),
+      ),
+    ).toEqual([
+      ["Signal", "turn ended"],
+      ["Outcome", "interrupted"],
+      ["Stopped by", "user"],
+      ["Reason", "other"],
+      ["Via", "client"],
+    ]);
+    // Every key the Claude Agent SDK interceptor sends.
+    expect(
+      getSummaryRows(
+        signal("turn_ended", {
+          outcome: "success",
+          is_error: true,
+          terminal_reason: "api_error",
+          stop_reason: "stop_sequence",
+          api_error_status: 404,
+          model_turns: 1200,
+          duration_ms: 95_000,
+          duration_api_ms: 846,
+          permission_denials: 2,
+          trigger: "task-notification",
+          cost_reported: 0.0123,
+          cost_source: "agent",
+          cost_basis: "list",
+        }),
+      ),
+    ).toEqual([
+      ["Signal", "turn ended"],
+      ["Outcome", "success"],
+      ["Failed", "yes"],
+      ["Terminal reason", "api_error"],
+      ["Stop reason", "stop_sequence"],
+      ["HTTP status", "404"],
+      ["Model turns", (1200).toLocaleString()],
+      ["Duration", "1m 35s"],
+      ["API time", "846ms"],
+      ["Permission denials", "2"],
+      ["Trigger", "task-notification"],
+      ["Reported cost", "$0.012"],
+      ["Cost source", "computed by the client"],
+      ["Cost basis", "list"],
+    ]);
+    expect(
+      getSummaryRows(signal("skill_command_requested", { invoked_by: "claude", command: "gh pr diff" })),
+    ).toEqual([
+      ["Signal", "skill command requested"],
+      ["Invoked by", "claude"],
+      ["Command", "gh pr diff"],
+    ]);
+    expect(getSummaryRows(signal("directory_added", { source: "slash_command", directory: "/work/other-repo" }))).toEqual(
+      [
+        ["Signal", "directory added"],
+        ["Source", "slash_command"],
+        ["Directory", "/work/other-repo"],
+      ],
+    );
   });
 });
 

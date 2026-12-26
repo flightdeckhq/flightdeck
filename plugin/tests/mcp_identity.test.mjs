@@ -1,11 +1,10 @@
-// Node twin of sensor/tests/unit/test_mcp_identity.py. Both
-// files load the same cross-language fixture vectors so a drift
-// between the Python and Node implementations fails loudly in CI.
-//
-// Plus standalone tests for edge cases not in fixtures: empty
-// inputs, Unicode in name, type errors.
+// contracts/mcp_identity_vectors.json holds the MCP identity algorithm's
+// cases. The sensor (sensor/tests/unit/test_mcp_identity.py) and the Go
+// package (api/mcpidentity) pass the same ones, so an implementation that
+// drifts fails its own suite.
 
-import { describe, it, before, after } from "node:test";
+import "./clean_env.mjs";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -13,65 +12,59 @@ import {
   canonicalizeUrl,
   fingerprint,
   fingerprintShort,
+  matchForm,
+  shownForm,
 } from "../hooks/scripts/mcp_identity.mjs";
 
-// Locate the cross-language fixture file relative to this test
-// file. `import.meta.url` is `.../plugin/tests/mcp_identity.test.mjs`;
-// the fixture lives at `<repo>/tests/fixtures/mcp_identity_vectors.json`.
-const VECTORS_URL = new URL(
-  "../../tests/fixtures/mcp_identity_vectors.json",
-  import.meta.url,
+const DOC = JSON.parse(
+  readFileSync(new URL("../../contracts/mcp_identity_vectors.json", import.meta.url), "utf8"),
 );
-const VECTORS_DOC = JSON.parse(readFileSync(VECTORS_URL, "utf8"));
-const VECTORS = VECTORS_DOC.vectors;
+const envOf = (vec) => vec.env ?? DOC.env;
 
-// Save / restore process.env so the env-var-resolution vectors run
-// against the same overrides the Python suite uses.
-const SAVED_ENV = {};
-
-before(() => {
-  for (const [key, val] of Object.entries(VECTORS_DOC.env_overrides)) {
-    SAVED_ENV[key] = process.env[key];
-    process.env[key] = val;
-  }
-  // Ensure the missing-var vector's variable really is missing so
-  // the "stays literal" assertion is deterministic.
-  SAVED_ENV.FLIGHTDECK_TEST_MISSING = process.env.FLIGHTDECK_TEST_MISSING;
-  delete process.env.FLIGHTDECK_TEST_MISSING;
-});
-
-after(() => {
-  for (const [key, val] of Object.entries(SAVED_ENV)) {
-    if (val === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = val;
-    }
-  }
-});
-
-describe("cross-language vectors", () => {
-  for (const vec of VECTORS) {
-    describe(vec.id, () => {
-      it("canonicalizeUrl matches fixture", () => {
-        assert.equal(canonicalizeUrl(vec.raw_url), vec.canonical_url);
-      });
-
-      it("fingerprint full matches fixture", () => {
-        assert.equal(
-          fingerprint(vec.canonical_url, vec.name),
-          vec.fingerprint_full,
-        );
-      });
-
-      it("fingerprint short matches fixture", () => {
-        assert.equal(
-          fingerprintShort(vec.canonical_url, vec.name),
-          vec.fingerprint_short,
-        );
-      });
+describe("contracts/mcp_identity_vectors.json", () => {
+  for (const vec of DOC.vectors) {
+    it(vec.id, () => {
+      assert.equal(matchForm(vec.text, vec.kind, envOf(vec)), vec.match_form);
+      const shown = shownForm(vec.text, vec.kind, DOC.server_name);
+      assert.equal(shown, vec.shown_form);
+      assert.ok(!shown.includes(DOC.secret));
+      if (vec.stored_form == null) return;
+      // An entry the API returns matches and is shown as the text typed.
+      assert.equal(matchForm(vec.stored_form, "entry", envOf(vec)), vec.match_form);
+      assert.equal(shownForm(vec.stored_form, "entry", DOC.server_name), vec.shown_form);
     });
   }
+
+  for (const vec of DOC.fingerprints) {
+    it(`fingerprint of ${vec.id}`, () => {
+      assert.equal(fingerprint(vec.address, vec.name), vec.full);
+      assert.equal(fingerprintShort(vec.address, vec.name), vec.short);
+    });
+  }
+});
+
+describe("canonicalizeUrl", () => {
+  it("reads an entry in the process environment", () => {
+    process.env.FLIGHTDECK_TEST_HOST = "h.example";
+    try {
+      assert.equal(
+        canonicalizeUrl("HTTPS://${FLIGHTDECK_TEST_HOST}:443/x"),
+        "https://h.example/x",
+      );
+    } finally {
+      delete process.env.FLIGHTDECK_TEST_HOST;
+    }
+  });
+
+  it("does not throw on an unreadable URL", () => {
+    assert.equal(canonicalizeUrl("https://example.com:99999/mcp"), "named://unreadable/unnamed");
+  });
+});
+
+it("an unreadable URL is shown under the server's name", () => {
+  const text = "https://u:p@ex\u00e4mple.com/mcp";
+  assert.equal(shownForm(text, "url", " Maps \t two "), "named://unreadable/Maps two");
+  assert.equal(shownForm(text, "url", ""), "named://unreadable/unnamed");
 });
 
 describe("standalone edge cases", () => {

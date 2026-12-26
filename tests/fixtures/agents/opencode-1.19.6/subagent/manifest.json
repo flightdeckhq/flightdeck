@@ -1,0 +1,71 @@
+{
+ "scenario": "subagent",
+ "about": "a session that starts one sub-agent, which answers it",
+ "agent": "opencode",
+ "version": "1.19.6",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "go"
+  ]
+ ],
+ "config": {
+  "autoupdate": false,
+  "share": "disabled",
+  "permission": {
+   "*": "allow",
+   "read": "allow"
+  },
+  "mcp": {},
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "Stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     },
+     "small": {
+      "name": "small",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     }
+    }
+   }
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 	"github.com/flightdeckhq/flightdeck/internal/connect"
 	"github.com/flightdeckhq/flightdeck/internal/connect/fakeclaude"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
@@ -107,6 +110,7 @@ func TestMain(m *testing.M) {
 		if os.Getenv(agentCheckEnv) != "1" {
 			agentRegistry = func([]string) connect.Registry { return nil }
 		}
+		hookAgents = []agenthook.Agent{testHookAgent}
 		main() // exits the process
 		return
 	}
@@ -315,6 +319,13 @@ func (c *child) dashboardToken(t *testing.T) string {
 // postEvent sends one event and requires ingestion to accept it.
 func (c *child) postEvent(t *testing.T, token, sessionID, agentID, flavor, eventType string) {
 	t.Helper()
+	c.postEventWith(t, token, sessionID, agentID, flavor, eventType, nil)
+}
+
+// postEventWith is postEvent with fields of the caller's laid over the
+// event.
+func (c *child) postEventWith(t *testing.T, token, sessionID, agentID, flavor, eventType string, fields map[string]any) {
+	t.Helper()
 	// The event carries an id, as every event of the sensor and the
 	// plugin does: the worker drops a redelivered copy of an event it
 	// has stored by that id.
@@ -334,6 +345,7 @@ func (c *child) postEvent(t *testing.T, token, sessionID, agentID, flavor, event
 		event["tokens_input"], event["tokens_output"], event["tokens_total"] = 10, 5, 15
 		event["latency_ms"] = 12
 	}
+	maps.Copy(event, fields)
 	body, err := json.Marshal(event)
 	if err != nil {
 		t.Fatal(err)
@@ -1011,6 +1023,43 @@ func TestBinary_KeepsItsTemporaryFilesInTheDataDir(t *testing.T) {
 	}
 	if _, err := os.Stat(foreign); err != nil {
 		t.Errorf("a file in tmp that is not SQLite's was removed: %v", err)
+	}
+}
+
+// Nothing but the binary is needed to price a model only the default
+// overrides know: the child finds no pricing.yaml in its directory.
+func TestBinary_PricesARetiredModelWithNoPricingFile(t *testing.T) {
+	port := freePort(t)
+	c := start(t, "127.0.0.1:"+port, port, tempDir(t))
+	token := c.dashboardToken(t)
+	session, agent := newUUID(t), newUUID(t)
+	const flavor = "binary-pricing"
+	c.postEvent(t, token, session, agent, flavor, "session_start")
+	c.postEventWith(t, token, session, agent, flavor, "post_call", map[string]any{
+		// Not now: the range below ends before the moment it is asked for,
+		// which is this one when the clock has not moved since.
+		"timestamp": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano),
+		"model":     "claude-opus-4-1-20250805", "billing_mode": "metered",
+		"tokens_input": 1_000_000, "tokens_output": 0, "tokens_total": 1_000_000,
+	})
+	waitFor(t, "both events stored", storeTimeout, func() bool {
+		return c.storedEvents(t, token, flavor) == 2
+	})
+
+	var cost struct {
+		Totals struct {
+			GrandTotal float64 `json:"grand_total"`
+		} `json:"totals"`
+		ModelsUnpriced []string `json:"models_unpriced"`
+	}
+	path := "/api/v1/analytics?metric=estimated_cost&group_by=model&range=7d&filter_flavor=" + flavor
+	if code := c.get(t, path, token, &cost); code != http.StatusOK {
+		t.Fatalf("GET %s: %d", path, code)
+	}
+	// The default overrides price the model at USD 15 per million input
+	// tokens; the catalogue does not list it.
+	if math.Abs(cost.Totals.GrandTotal-15) > 0.001 || len(cost.ModelsUnpriced) != 0 {
+		t.Errorf("estimated cost = %v, unpriced %v; want 15 and none\n%s", cost.Totals.GrandTotal, cost.ModelsUnpriced, c.out.String())
 	}
 }
 

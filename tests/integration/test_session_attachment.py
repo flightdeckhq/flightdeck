@@ -2,20 +2,28 @@
 
 Covers the full end-to-end loop: sensor-facing POST /v1/events
 envelope, Postgres state under session_attachments, worker
-re-processing of session_start on a terminal row, and the
-GET /v1/sessions/:id response shape consumers rely on.
+re-processing of session_start on a terminal row, the attachments of
+the GET /v1/sessions/:id response and of the run rows on
+GET /v1/sessions and GET /v1/fleet, and the end_reason of those rows
+across a run's ends and resumes.
 
 Requires the live stack (`make dev`).
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import urllib.request
 import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 
 from .conftest import (
+    API_URL,
+    auth_headers,
     get_session_detail,
     instant,
     make_event,
@@ -122,6 +130,119 @@ def test_session_attachment_multiple() -> None:
     # Chronological: first attachment strictly before second, compared
     # as times (instant: the API trims the fraction's trailing zeros).
     assert instant(attachments[0]) < instant(attachments[1]), attachments
+
+
+def test_run_rows_carry_the_attachment_times() -> None:
+    """The run's row on GET /v1/sessions and on GET /v1/fleet carries the
+    same attachment times as the session detail: an empty array before a
+    re-attach, the recorded time after it. The run has an agent of its
+    own, so its row is among the agent's recent sessions whatever the
+    other tests post."""
+    sid = _new_session_id()
+    flavor = "attach-rows-flavor"
+    hostname = f"attach-rows-{sid[:8]}"
+
+    def post(event_type: str) -> dict:
+        return post_event(make_event(sid, flavor, event_type, hostname=hostname))
+
+    post("session_start")
+    detail = wait_for_state(sid, "active", timeout=10.0)
+    agent_id = detail["session"]["agent_id"]
+    assert _row_attachments(sid, agent_id) == {"sessions": [], "fleet": []}
+
+    post("session_end")
+    wait_for_state(sid, "closed", timeout=10.0)
+    assert post("session_start")["attached"] is True
+
+    recorded = get_session_detail(sid)["attachments"]
+    assert len(recorded) == 1, recorded
+    assert _row_attachments(sid, agent_id) == {"sessions": recorded, "fleet": recorded}
+
+
+def test_run_rows_carry_the_newest_ends_reason() -> None:
+    """The run's row on GET /v1/sessions and on GET /v1/fleet carries the
+    end_reason of the run's newest session_end: no field before an end,
+    the first end's after it and still while the run is resumed, and the
+    later end's after that, also once an older end arrives late."""
+    sid = _new_session_id()
+    hostname = f"end-reason-{sid[:8]}"
+    began = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+    def post(event_type: str, minute: int, **extra: str) -> None:
+        # Minutes apart: which end is the newest is decided by the
+        # client's timestamps, not by the order of arrival.
+        at = (began + timedelta(minutes=minute)).isoformat()
+        event = make_event(
+            sid,
+            "end-reason-flavor",
+            event_type,
+            client_type="claude_code",
+            hostname=hostname,
+            timestamp=at,
+            **extra,
+        )
+        post_event(event)
+
+    def reasons() -> dict[str, str | None]:
+        rows = _run_rows(sid, agent_id)
+        # A row without a reason has no field, not a null one.
+        assert all(row.get("end_reason", "absent") for row in rows.values()), rows
+        return {name: row.get("end_reason") for name, row in rows.items()}
+
+    def expect(reason: str | None) -> None:
+        assert reasons() == {"sessions": reason, "fleet": reason}
+
+    post("session_start", 0)
+    agent_id = wait_for_state(sid, "active")["session"]["agent_id"]
+    expect(None)
+
+    post("session_end", 2, end_reason="interrupted")
+    wait_for_state(sid, "closed")
+    expect("interrupted")
+
+    post("session_start", 3)
+    wait_for_state(sid, "active")
+    expect("interrupted")
+
+    post("session_end", 5, close_reason="normal_exit", end_reason="clear")
+    wait_for_state(sid, "closed")
+    expect("clear")
+
+    def ends() -> int:
+        events = get_session_detail(sid)["events"]
+        return sum(e["event_type"] == "session_end" for e in events)
+
+    post("session_end", 1, end_reason="logout")
+    wait_until(lambda: ends() == 3, msg=f"the late end of {sid} was not stored")
+    expect("clear")
+
+
+# The API's per_page cap on /v1/fleet, which lists the most recently seen
+# agents first.
+_FLEET_PAGE_MAX = 200
+
+
+def _run_rows(session_id: str, agent_id: str) -> dict[str, dict[str, Any]]:
+    """The run's row on /v1/sessions and on /v1/fleet."""
+    listed = _get_json(f"/v1/sessions?agent_id={agent_id}")["sessions"]
+    agents = _get_json(f"/v1/fleet?per_page={_FLEET_PAGE_MAX}")["agents"]
+    recent = next(a for a in agents if a["agent_id"] == agent_id)["recent_sessions"]
+    return {
+        name: next(r for r in runs if r["session_id"] == session_id)
+        for name, runs in (("sessions", listed), ("fleet", recent))
+    }
+
+
+def _row_attachments(session_id: str, agent_id: str) -> dict[str, list[str]]:
+    """The attachments of the run's row on /v1/sessions and on /v1/fleet."""
+    rows = _run_rows(session_id, agent_id)
+    return {name: row["attachments"] for name, row in rows.items()}
+
+
+def _get_json(path: str) -> dict:
+    req = urllib.request.Request(f"{API_URL}{path}", headers=auth_headers())
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return json.loads(resp.read())
 
 
 def test_session_attachment_invalid_uuid_warns(

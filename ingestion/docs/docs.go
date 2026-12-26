@@ -27,6 +27,9 @@ const docTemplate = `{
                     },
                     "reason": {
                         "type": "string"
+                    },
+                    "session_id": {
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -51,6 +54,13 @@ const docTemplate = `{
                     "directive": {
                         "$ref": "#/components/schemas/handlers.DirectiveResponse"
                     },
+                    "features": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
                     "status": {
                         "type": "string"
                     }
@@ -58,7 +68,18 @@ const docTemplate = `{
                 "type": "object"
             },
             "handlers.HeartbeatRequest": {
-                "additionalProperties": {},
+                "properties": {
+                    "include_sub_agents": {
+                        "description": "Also return a directive pending for one of the session's sub-agents,\nat any depth, that is not closed. Default false.",
+                        "type": "boolean"
+                    },
+                    "session_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "session_id"
+                ],
                 "type": "object"
             },
             "handlers.OTLPExportLogsRequest": {
@@ -171,6 +192,12 @@ const docTemplate = `{
                 },
                 "type": "object"
             }
+        },
+        "securitySchemes": {
+            "BearerAuth": {
+                "scheme": "bearer",
+                "type": "http"
+            }
         }
     },
     "info": {
@@ -209,7 +236,7 @@ const docTemplate = `{
         },
         "/v1/events": {
             "post": {
-                "description": "Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row.",
+                "description": "Validates bearer token, publishes event to NATS, returns directive envelope. On session_start events, also reports whether the session was attached to a pre-existing row. An event may list up to 16 other session ids in directive_session_ids; the response then carries the oldest directive pending for the event's own session or any of them, and directive.session_id names the one it is for. features lists what this server supports: child_directives means it honours directive_session_ids. An event may name the turn of its run it belongs to in turn_id, a string of 1 to 128 printable ASCII characters without spaces.",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -294,7 +321,7 @@ const docTemplate = `{
         },
         "/v1/heartbeat": {
             "post": {
-                "description": "Validates bearer token, publishes heartbeat to NATS, returns directive envelope",
+                "description": "Validates bearer token, publishes heartbeat to NATS, returns directive envelope. A directive names the session it was addressed to in session_id: the heartbeat's own or, with include_sub_agents, one of its open sub-agents. The oldest pending directive is returned, one per heartbeat. An include_sub_agents that is not a boolean is refused with 400.",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -312,11 +339,11 @@ const docTemplate = `{
                             "schema": {
                                 "$ref": "#/components/schemas/handlers.HeartbeatRequest",
                                 "summary": "heartbeat",
-                                "description": "Heartbeat payload with session_id"
+                                "description": "Heartbeat payload with session_id and optionally include_sub_agents"
                             }
                         }
                     },
-                    "description": "Heartbeat payload with session_id",
+                    "description": "Heartbeat payload with session_id and optionally include_sub_agents",
                     "required": true
                 },
                 "responses": {
@@ -370,7 +397,7 @@ const docTemplate = `{
         },
         "/v1/logs": {
             "post": {
-                "description": "OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).",
+                "description": "OTLP/HTTP logs receiver. Accepts an ExportLogsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). An uncompressed body may be 16 MiB; a gzip body may be 4 MiB as sent and inflate to 16 MiB. Answers 200 with an ExportLogsServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the log records Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Bodies over 4 MiB are read two at a time, and inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when neither comes free within 2 seconds).",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -385,6 +412,14 @@ const docTemplate = `{
                         "description": "gzip, identity or none (absent) for an uncompressed body",
                         "in": "header",
                         "name": "Content-Encoding",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why",
+                        "in": "header",
+                        "name": "X-Flightdeck-Attributes",
                         "schema": {
                             "type": "string"
                         }
@@ -467,7 +502,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "body over 4 MiB, over 16 MiB decompressed, past the decode memory limit, or mapping to more events than the token's minute budget"
+                        "description": "gzip body over 4 MiB as sent or 16 MiB decompressed, uncompressed body over 16 MiB, request past the decode memory limit, or mapping to more events than the token's minute budget"
                     },
                     "415": {
                         "content": {
@@ -535,10 +570,10 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "no decode slot free, a session read failed or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry",
+                        "description": "no decode slot or place for a large body free, a session read failed or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry",
                         "headers": {
                             "Retry-After": {
-                                "description": "seconds to wait when no decode slot was free, a session read failed or staging failed",
+                                "description": "seconds to wait when no decode slot or place for a large body was free, a session read failed or staging failed",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -554,7 +589,7 @@ const docTemplate = `{
         },
         "/v1/metrics": {
             "post": {
-                "description": "OTLP/HTTP metrics receiver. Accepts an ExportMetricsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportMetricsServiceResponse in the request's encoding whenever the body decodes; Flightdeck maps no metrics into events, because they repeat what the usage spans and logs report, so partialSuccess counts every data point as rejected, with a message naming why, and nothing is published or charged. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).",
+                "description": "OTLP/HTTP metrics receiver. Accepts an ExportMetricsServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). An uncompressed body may be 16 MiB; a gzip body may be 4 MiB as sent and inflate to 16 MiB. Answers 200 with an ExportMetricsServiceResponse in the request's encoding whenever the body decodes; Flightdeck maps no metrics into events, because they repeat what the usage spans and logs report, so partialSuccess counts every data point as rejected, with a message naming why, and nothing is published or charged. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent. Bodies over 4 MiB are read two at a time, and inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when neither comes free within 2 seconds).",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -569,6 +604,14 @@ const docTemplate = `{
                         "description": "gzip, identity or none (absent) for an uncompressed body",
                         "in": "header",
                         "name": "Content-Encoding",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why",
+                        "in": "header",
+                        "name": "X-Flightdeck-Attributes",
                         "schema": {
                             "type": "string"
                         }
@@ -651,7 +694,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "body over 4 MiB, over 16 MiB decompressed, or past the decode memory limit"
+                        "description": "gzip body over 4 MiB as sent or 16 MiB decompressed, uncompressed body over 16 MiB, or request past the decode memory limit"
                     },
                     "415": {
                         "content": {
@@ -719,10 +762,10 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "no decode slot free; see Retry-After",
+                        "description": "no decode slot or place for a large body free; see Retry-After",
                         "headers": {
                             "Retry-After": {
-                                "description": "seconds to wait when no decode slot was free",
+                                "description": "seconds to wait when no decode slot or place for a large body was free",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -738,7 +781,7 @@ const docTemplate = `{
         },
         "/v1/traces": {
             "post": {
-                "description": "OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when none is free).",
+                "description": "OTLP/HTTP traces receiver. Accepts an ExportTraceServiceRequest as protobuf (application/x-protobuf) or OTLP JSON (application/json; the protobuf body is the same message the JSON schema shows), optionally gzip-compressed (Content-Encoding: gzip; identity or no header for an uncompressed body). An uncompressed body may be 16 MiB; a gzip body may be 4 MiB as sent and inflate to 16 MiB. Answers 200 with an ExportTraceServiceResponse in the request's encoding whenever the body decodes; partialSuccess counts the spans Flightdeck did not map, with a message naming why. On a server that keeps no OTLP content (FLIGHTDECK_OTLP_CONTENT=off) an exporter that declares flightdeck.capture_prompts=true is told so in partialSuccess: the message carries a warning, with a count of 0 when every record was used. Error responses carry a google.rpc.Status in the request's encoding. The request is refused with 429 before it is read when the token's per-minute budget is spent; its mapped events, and each GenAI record it stages (one more unit for an agent span), are charged one unit each before anything is published or staged (429 when they do not fit in what is left, 413 when they exceed the whole budget). Records of the OpenTelemetry GenAI frameworks Flightdeck maps (Pydantic AI, Strands Agents, the OpenAI Agents SDK, Google ADK) are staged durably and assembled into events once their trace is complete; the request is answered 200 only after they are staged, and 503 with Retry-After when staging fails. Bodies over 4 MiB are read two at a time, and inflating and decoding run under a global limit of concurrent decodes (503 with Retry-After when neither comes free within 2 seconds).",
                 "parameters": [
                     {
                         "description": "Bearer token",
@@ -753,6 +796,14 @@ const docTemplate = `{
                         "description": "gzip, identity or none (absent) for an uncompressed body",
                         "in": "header",
                         "name": "Content-Encoding",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "attributes of every resource in the request, in the syntax of OTEL_RESOURCE_ATTRIBUTES (comma-separated key=value, percent-encoded, at most 2 KiB): flightdeck.capture_prompts, flightdeck.flavor, flightdeck.billing_mode, flightdeck.user and host.name; other keys are ignored. Each replaces the resource's own, except that flightdeck.capture_prompts=false on either side keeps capture off. A header that does not parse is ignored whole, capture is then off, and partialSuccess says why",
+                        "in": "header",
+                        "name": "X-Flightdeck-Attributes",
                         "schema": {
                             "type": "string"
                         }
@@ -835,7 +886,7 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "body over 4 MiB, over 16 MiB decompressed, past the decode memory limit, or mapping to more events than the token's minute budget"
+                        "description": "gzip body over 4 MiB as sent or 16 MiB decompressed, uncompressed body over 16 MiB, request past the decode memory limit, or mapping to more events than the token's minute budget"
                     },
                     "415": {
                         "content": {
@@ -903,10 +954,10 @@ const docTemplate = `{
                                 }
                             }
                         },
-                        "description": "no decode slot free or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry",
+                        "description": "no decode slot or place for a large body free, or staging GenAI records failed (see Retry-After), or publishing the mapped events failed; retry",
                         "headers": {
                             "Retry-After": {
-                                "description": "seconds to wait when no decode slot was free or staging failed",
+                                "description": "seconds to wait when no decode slot or place for a large body was free or staging failed",
                                 "schema": {
                                     "type": "integer"
                                 }
@@ -922,9 +973,14 @@ const docTemplate = `{
         }
     },
     "openapi": "3.1.0",
+    "security": [
+        {
+            "BearerAuth": []
+        }
+    ],
     "servers": [
         {
-            "url": "localhost:8080/"
+            "url": "/ingest"
         }
     ]
 }`

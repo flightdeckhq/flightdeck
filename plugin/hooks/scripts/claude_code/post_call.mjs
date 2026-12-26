@@ -10,7 +10,7 @@ import {
   readAuthStatus,
   usageDetailFields,
 } from "../billing.mjs";
-import { sendEvent } from "../core/poster.mjs";
+import { INGESTION_MAX_PAST_MS, refusedForGood, sendEvent } from "../core/poster.mjs";
 import {
   cacheSessionModel,
   isTurnEmitted,
@@ -26,6 +26,8 @@ import {
 } from "../core/state.mjs";
 import { uuid5 } from "../uuid5.mjs";
 import { computeLatencyMs, isRealModel, readLatestTurn, tokensFromUsage } from "./transcript.mjs";
+
+export { INGESTION_MAX_PAST_MS, refusedForGood };
 
 // ---------------------------------------------------------------------
 // Session endpoint -- the billing mode, platform and Vertex AI scope
@@ -89,24 +91,27 @@ function endpointOf(record) {
 /**
  * The token, model and cost fields of one transcript turn's post_call
  * (ARCHITECTURE.md, POST /v1/events): the vendor, the session's billing
- * mode and platform, the model id (Claude Code exposes no separate
- * served id, so requested and served are the same), the API request id
- * and reasoning effort, and what the turn's usage and stop reason
- * report.
+ * mode and platform, the model asked for (``model`` on a Claude Code
+ * version that does not record it) and the one that answered
+ * (``model``), the API request id and reasoning effort, and what the
+ * turn's usage and stop reason report. A call Claude Code made for itself
+ * (compaction_calls.mjs) also names its ``query_source``.
  */
 export function turnTokenCostFields(turn, model, endpoint) {
   const providerMetadata = { platform: endpoint.platform };
   if (fitsDetailString(turn.requestId)) providerMetadata.request_id = turn.requestId;
+  if (turn.querySource) providerMetadata.query_source = turn.querySource;
   const fields = {
     provider: "anthropic",
     billing_mode: endpoint.billingMode,
     provider_metadata: providerMetadata,
     ...usageDetailFields(turn.usage || {}),
   };
-  if (fitsDetailString(model)) {
-    fields.model_requested = model;
-    fields.model_served = model;
-  }
+  const requested = turn.requestedModel || model;
+  if (fitsDetailString(requested)) fields.model_requested = requested;
+  // The record of a call Claude Code made for itself does not say which
+  // model answered.
+  if (!turn.querySource && fitsDetailString(model)) fields.model_served = model;
   if (endpoint.inferenceScope) fields.inference_scope = endpoint.inferenceScope;
   if (fitsDetailString(turn.stopReason)) fields.stop_reason = turn.stopReason;
   if (fitsDetailString(turn.effort)) fields.effort = turn.effort;
@@ -183,9 +188,10 @@ function buildContent(turn) {
 // ---------------------------------------------------------------------
 // Emit one post_call per un-emitted transcript turn.
 //
-// Called from Stop, StopFailure, PostToolUse, PostToolUseFailure,
-// SubagentStop and the SessionEnd worker. markEmittedTurn dedup (per
-// assistant message.id) keeps emission idempotent across them.
+// Called from Stop, StopFailure, Interrupt, PostToolUse,
+// PostToolUseFailure, PostCompact, SubagentStop and the SessionEnd worker.
+// markEmittedTurn dedup (per assistant message.id) keeps emission
+// idempotent across them.
 // PostToolUse flushes mid-turn so the dashboard shows LLM activity in
 // real time instead of waiting for the turn to end at Stop.
 //
@@ -234,34 +240,21 @@ export function readTurnsBounded(read, laterMint = null) {
   return { turns, notAfter: found.length > 0 ? Math.min(...found) : null };
 }
 
-// How far in the past ingestion accepts an event's timestamp (its
-// maxClockSkewPast). Ingestion answers an event outside its clock-skew
-// window with one error, too old or too far in the future alike: an event
-// younger than this was refused because the clocks disagree, and is
-// accepted once they agree, so it is retried; an older one never will be.
-export const INGESTION_MAX_PAST_MS = 48 * 60 * 60 * 1000;
-
-/**
- * Whether the server refused an event (``sent``, from sendEvent) dated
- * ``timestamp`` for good: ingestion refused it as invalid, and not for a
- * clock-skew window the event is still inside of on this clock.
- */
-export function refusedForGood(sent, timestamp, now = Date.now()) {
-  if (sent.accepted || sent.retryable) return false;
-  if (!sent.clockSkew) return true;
-  const at = Date.parse(timestamp);
-  return Number.isFinite(at) && now - at > INGESTION_MAX_PAST_MS;
-}
-
 /**
  * The event id of the ``post_call`` for one model call, derived from the
- * provider's message id. Every copy of the same call carries the same id
+ * provider's message id, or for a compaction's call from the uuid of the
+ * record of its outcome. Every copy of the same call carries the same id
  * (a hook that re-reads the transcript after a reboot cleared the sent
  * markers sends it again), and the worker stores an event id once, so a
  * call is counted once.
  */
 export function postCallEventId(messageId) {
   return uuid5(NAMESPACE_FLIGHTDECK, `flightdeck://claude-code/post_call/${messageId}`);
+}
+
+/** The turn of ``turns`` (readTurns) whose call asked for the tool use ``toolUseId``. */
+export function callOfToolUse(turns, toolUseId) {
+  return turns.find((turn) => turn.contentBlocks.some((block) => block?.type === "tool_use" && block.id === toolUseId));
 }
 
 // A hook starts no new transcript-turn POST after this long and leaves
@@ -351,7 +344,8 @@ export async function flushPostCallTurns({
     }
     const tokens = tokensFromUsage(turn.usage);
     const latencyMs = computeLatencyMs(turn.userTurn, turn.lastTimestamp);
-    const hasContent = capturePrompts;
+    // Claude Code records no response for a call it made for itself.
+    const hasContent = capturePrompts && !turn.querySource;
     const content = hasContent ? buildContent(turn) : null;
     // Both sources are already synthetic-filtered (``readTurns``
     // skips synthetic records when assigning a group's model;
@@ -360,10 +354,13 @@ export async function flushPostCallTurns({
     // upstream change does not silently bypass the filter — the
     // upstream gates are the contract.
     const resolvedModel = turn.model || basePayload.model;
-    cacheSessionModel(sessionId, resolvedModel);
+    if (!turn.querySource) cacheSessionModel(sessionId, resolvedModel);
     const sent = await sendEvent(cfg.server, cfg.token, sessionId, {
       ...basePayload,
       id: postCallEventId(turn.messageId),
+      // The prompt the call answered, not the hook's: a flush can send
+      // the calls of an earlier prompt.
+      turn_id: turn.userTurn?.promptId,
       event_type: "post_call",
       model: resolvedModel,
       tool_name: null,

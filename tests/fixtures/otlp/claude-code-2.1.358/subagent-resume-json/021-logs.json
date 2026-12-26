@@ -1,0 +1,589 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code.events",
+      "version": "2.1.358"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798197583330000000",
+       "observedTimeUnixNano": "1798197583330000000",
+       "body": {
+        "stringValue": "claude_code.api_request"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "3ef12016-ef4b-401f-830d-c4be5e87492f"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:43.330Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 33
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "8af8a5d2-a1d2-49fb-ac8d-cb598774fb92"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "input_tokens",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "output_tokens",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "cache_read_tokens",
+         "value": {
+          "intValue": 10818
+         }
+        },
+        {
+         "key": "cache_creation_tokens",
+         "value": {
+          "intValue": 251
+         }
+        },
+        {
+         "key": "cache_creation_5m_tokens",
+         "value": {
+          "intValue": 251
+         }
+        },
+        {
+         "key": "cache_creation_1h_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cost_usd",
+         "value": {
+          "doubleValue": 0.00014225499999999999
+         }
+        },
+        {
+         "key": "cost_usd_micros",
+         "value": {
+          "intValue": 142
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 712
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": 705
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMUGcJW1UixpBBx3jqH"
+         }
+        },
+        {
+         "key": "client_request_id",
+         "value": {
+          "stringValue": "c8917127-7562-4d6a-a213-ed7d25ea25e8"
+         }
+        },
+        {
+         "key": "context_window_size",
+         "value": {
+          "intValue": 1000000
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "agent:builtin:general-purpose"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "medium"
+         }
+        },
+        {
+         "key": "agent.name",
+         "value": {
+          "stringValue": "general-purpose"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a2151aa10cd200a09"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "e63930397516611e04b08cf27b00f595",
+       "spanId": "a05920e6bd460e55"
+      },
+      {
+       "timeUnixNano": "1798197583331000000",
+       "observedTimeUnixNano": "1798197583331000000",
+       "body": {
+        "stringValue": "claude_code.assistant_response"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "3ef12016-ef4b-401f-830d-c4be5e87492f"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "assistant_response"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:43.331Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 34
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "8af8a5d2-a1d2-49fb-ac8d-cb598774fb92"
+         }
+        },
+        {
+         "key": "response_length",
+         "value": {
+          "intValue": 10
+         }
+        },
+        {
+         "key": "response",
+         "value": {
+          "stringValue": "[model text: 10 characters]"
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMUGcJW1UixpBBx3jqH"
+         }
+        },
+        {
+         "key": "message.uuid",
+         "value": {
+          "stringValue": "a838cd77-746c-46e6-bbcd-4be96f407ec2"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "agent:builtin:general-purpose"
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a2151aa10cd200a09"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "e63930397516611e04b08cf27b00f595",
+       "spanId": "a05920e6bd460e55"
+      },
+      {
+       "timeUnixNano": "1798197583335000000",
+       "observedTimeUnixNano": "1798197583335000000",
+       "body": {
+        "stringValue": "claude_code.subagent_completed"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "3ef12016-ef4b-401f-830d-c4be5e87492f"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "subagent_completed"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:43.335Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 35
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "8af8a5d2-a1d2-49fb-ac8d-cb598774fb92"
+         }
+        },
+        {
+         "key": "agent_type",
+         "value": {
+          "stringValue": "general-purpose"
+         }
+        },
+        {
+         "key": "agent.source",
+         "value": {
+          "stringValue": "built-in"
+         }
+        },
+        {
+         "key": "is_built_in",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "is_async",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "total_tokens",
+         "value": {
+          "intValue": 11076
+         }
+        },
+        {
+         "key": "total_tool_uses",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 5894
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "final_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "model_swapped",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "agent_id",
+         "value": {
+          "stringValue": "a2151aa10cd200a09"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "e63930397516611e04b08cf27b00f595",
+       "spanId": "a05920e6bd460e55"
+      },
+      {
+       "timeUnixNano": "1798197583346000000",
+       "observedTimeUnixNano": "1798197583346000000",
+       "body": {
+        "stringValue": "claude_code.user_prompt"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "3ef12016-ef4b-401f-830d-c4be5e87492f"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "user_prompt"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:19:43.346Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 36
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "b5f2c906-71e3-4284-af45-0ce569081911"
+         }
+        },
+        {
+         "key": "prompt_length",
+         "value": {
+          "stringValue": "740"
+         }
+        },
+        {
+         "key": "prompt",
+         "value": {
+          "stringValue": "<task-notification>\n<task-id>a2151aa10cd200a09</task-id>\n[prompt: 640 characters]"
+         }
+        },
+        {
+         "key": "prompt_text",
+         "value": {
+          "stringValue": "<task-notification>\n<task-id>a2151aa10cd200a09</task-id>\n[prompt: 640 characters]"
+         }
+        },
+        {
+         "key": "message.uuid",
+         "value": {
+          "stringValue": "d42e1da8-5cdc-4ec2-87a7-585bd789cb6c"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "352160f92a8f30427a91f67b38b8f28e",
+       "spanId": "d6a5019ec61e9a06"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -90,8 +90,9 @@ export interface LLMErrorPayload {
  *  field is omitted on non-streaming calls to keep the wire shape
  *  identical to the legacy behaviour. Only ``ttft_ms`` is always sent:
  *  a Claude Code session reported over OTLP sends ``ttft_ms`` and
- *  ``final_outcome`` alone, since Claude Code reports neither chunk
- *  counts nor gaps, so every other field may be absent. */
+ *  ``final_outcome`` (and ``abort_reason`` on an aborted call), since
+ *  Claude Code reports neither chunk counts nor gaps, so every other
+ *  field may be absent. */
 export interface StreamingMetrics {
   ttft_ms: number | null;
   chunk_count?: number;
@@ -356,6 +357,14 @@ export interface ProviderMetadata {
   /** Endpoint that served the call (`anthropic`, `bedrock`, `vertex`,
    *  `azure`, a gateway host, ...). Also on the event as `platform`. */
   platform?: string;
+  /** The Claude Code call site a call came from (`sdk`, `compact`, ...);
+   *  `unlisted` on an event that stands for the calls a Claude Agent SDK
+   *  run's message stream did not show. */
+  query_source?: string;
+  /** Set on a Claude Agent SDK call whose `tokens_output` is not Claude
+   *  Code's own count: `estimated` from its text, or `split`, the rest of
+   *  the turn's stated output. */
+  output_tokens_source?: "estimated" | "split";
 }
 
 /** Server-side tool request counters an LLM call reports. */
@@ -386,6 +395,10 @@ export interface EventPayloadFields {
   // Operator-actionable enrichment.
   policy_decision?: PolicyDecisionBlock;
   originating_event_id?: string;
+  /** The turn of the run the event belongs to, an opaque id shared with
+   * the events of the sub-agents that turn started. Absent on events of a
+   * client that does not report turns. */
+  turn_id?: string;
   originating_call_context?: OriginatingCallContext;
 
   // Session lifecycle + MCP server attach enrichment.
@@ -400,6 +413,12 @@ export interface EventPayloadFields {
     };
   };
   close_reason?: CloseReason;
+  /**
+   * session_end, Claude Code plugin only: Claude Code's own exit reason
+   * as sent (``clear``, ``logout``, ...), or ``interrupted`` on a
+   * sub-agent's run that someone cut off.
+   */
+  end_reason?: string;
   policy_actions_summary?: PolicyActionsSummary;
   last_event_id?: string;
   policy_decision_at_attach?: PolicyDecisionBlock;
@@ -772,6 +791,11 @@ export interface RecentSession {
    *  events. The swimlane reads ``orphan_timeout`` here as a reaped
    *  close: such a run is older than the 24 h sessions page. */
   close_reasons?: string[];
+  /** The ``end_reason`` of the run's newest ``session_end`` event.
+   *  Absent when the run has no end or that end names none. A resumed
+   *  run still open keeps the reason of the end before the resume, so
+   *  read it together with ``state``. */
+  end_reason?: string;
 }
 
 /**
@@ -909,10 +933,10 @@ export interface DirectiveRequest {
 
 /** POST /v1/directives body for a custom directive. Targets one
  *  session (``session_id``; a ``flavor`` beside it only narrows the
- *  fingerprint check), every live session of a ``flavor``, or the live
- *  runs of an agent that run custom handlers under a flavor that
- *  registered the directive (``agent_id``, which a ``flavor`` narrows
- *  to that flavor's runs). */
+ *  fingerprint check), every live session of a ``flavor`` that is not a
+ *  sub-agent, or the live runs of an agent that run custom handlers
+ *  under a flavor that registered the directive (``agent_id``, which a
+ *  ``flavor`` narrows to that flavor's runs). */
 export interface CustomDirectiveRequest {
   action: "custom";
   directive_name: string;
@@ -1288,6 +1312,13 @@ export interface SessionListItem {
    * Runs tab renders its "attached" pill when this is > 0.
    */
   attachment_count?: number;
+  /**
+   * The ``end_reason`` of the run's newest ``session_end`` event.
+   * Absent when the run has no end or that end names none. A resumed
+   * run still open keeps the reason of the end before the resume, so
+   * read it together with ``state``.
+   */
+  end_reason?: string;
 }
 
 /** Paginated response from GET /v1/sessions. */

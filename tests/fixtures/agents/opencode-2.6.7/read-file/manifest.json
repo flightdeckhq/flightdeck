@@ -1,0 +1,54 @@
+{
+ "scenario": "read-file",
+ "about": "two model calls with one built-in tool between them, and the call for the title",
+ "agent": "opencode",
+ "version": "2.6.7",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "anthropic",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--standalone",
+   "--format",
+   "json",
+   "--model",
+   "anthropic/claude-haiku-4-5",
+   "Read the file notes.txt and tell me its second line, nothing else."
+  ]
+ ],
+ "config": {
+  "update": "disable",
+  "share": "disabled",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "deny"
+   },
+   {
+    "action": "read",
+    "resource": "notes.txt",
+    "effect": "allow"
+   }
+  ],
+  "mcp": {
+   "servers": {}
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

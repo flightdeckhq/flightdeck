@@ -53,6 +53,7 @@ class DirectiveResponseSchema(BaseModel):
     grace_period_ms: int = _DEFAULT_GRACE_PERIOD_MS
     degrade_to: str | None = None
     payload: dict[str, Any] | None = None
+    session_id: str | None = None
 
 
 class SyncResponseSchema(BaseModel):

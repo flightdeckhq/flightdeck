@@ -1,8 +1,12 @@
 // @title       Flightdeck Query API
 // @version     0.11.0
 // @description Fleet visibility, session history, and control plane for AI agent fleets
-// @host        localhost:8081
-// @BasePath    /
+// @BasePath    /api
+// @security    BearerAuth
+// @securityDefinitions.apikey BearerAuth
+// @in          header
+// @name        Authorization
+// @description An access token, sent as "Bearer <token>": type the word Bearer, a space and the token.
 
 // Entry point for the standalone Flightdeck query API: reads the
 // service's environment and runs api/app until SIGTERM or SIGINT.

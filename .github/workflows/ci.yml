@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     defaults:
       run:
         working-directory: sensor
@@ -77,8 +77,8 @@ jobs:
       # onnxruntime/protobuf chain pulled in transitively via crewai).
       # UV_PROJECT_ENVIRONMENT pointed at that interpreter's prefix makes
       # uv install there; --inexact leaves the runner's own packages in
-      # place. On 3.14 crewai is not installed (it does not support
-      # 3.14 yet) and its tests skip.
+      # place. On 3.14 and 3.15 crewai is not installed (it does not
+      # support them yet) and its tests skip.
       - name: Install dependencies
         env:
           UV_PROJECT_ENVIRONMENT: ${{ env.pythonLocation }}
@@ -135,14 +135,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.14", "3.15"]
     # The job above installs the framework packages, whose pins hold the
     # provider SDKs below their current majors. This lane installs the
     # sensor with the newest anthropic, openai and google-genai releases
     # (2.x / 3.x / 3.x and later, built on httpx2), mcp 2.x and no frameworks (the lock's
     # sdk-majors group), so a fresh
     # `pip install flightdeck-sensor[anthropic,openai]` is tested too, on
-    # the oldest and newest supported Python. Framework tests skip here;
+    # the oldest supported Python and the two newest. Framework tests skip here;
     # tests/conftest.py aliases httpx to httpx2 so the HTTP mocks see the
     # new SDKs.
     defaults:
@@ -184,7 +184,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.14", "3.15"]
     # The oldest openai release the sensor supports (the lock's
     # openai-floor group, the openai extra's floor), with no other SDK.
     # Before 1.78 the client builds its resources in the constructor, a
@@ -230,7 +230,9 @@ jobs:
     # a newer SDK, or a sensor read that works on only some releases,
     # passes there and fails in a user's install of an older one. One
     # Python version: the SDK floors, not the interpreter, are what this
-    # lane varies.
+    # lane varies. It cannot be installed on 3.15: litellm 1.83.0 needs
+    # fastuuid, whose newest release (0.14.0) has no wheel for 3.15 and
+    # does not build there.
     defaults:
       run:
         working-directory: sensor
@@ -259,15 +261,20 @@ jobs:
         run: pytest tests/unit -q -n auto
 
   sensor-llama-index-floor:
-    name: Sensor (Python 3.11, LlamaIndex floor)
+    name: Sensor (Python ${{ matrix.python-version }}, LlamaIndex floor)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.15"]
     # The oldest LlamaIndex the agent-workflow wrap supports (the lock's
     # llama-index-floor group: llama-index-core 0.14.0 on
     # llama-index-workflows 2.0.0). The framework lane installs the newest
     # releases, so a span the wrap reads differently on an older release
-    # passes there and fails here. Only the wrap's tests run: the rest of
-    # the suite is the other lanes'.
+    # passes there and fails here. Only the wrap's tests run, on the
+    # oldest and newest supported Python: the rest of the suite is the
+    # other lanes'.
     defaults:
       run:
         working-directory: sensor
@@ -276,7 +283,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
@@ -302,14 +309,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.14", "3.15"]
     # The Google ADK wrap's lane (the lock's google-adk group, with litellm
     # and the provider SDKs). Every google-adk 2.x release holds websockets
     # below 16, and 2.16 holds OpenTelemetry at 1.45, older than the
     # framework lane resolves, so ADK is not in the dev extra: it would move
     # both for every framework test there. The whole unit suite runs, on
-    # the oldest and newest supported Python; the other frameworks' tests
-    # skip. The integration job runs the ADK integration test from the same
+    # the oldest supported Python and the two newest; the other frameworks'
+    # tests skip. The integration job runs the ADK integration test from the same
     # group.
     defaults:
       run:
@@ -418,6 +425,15 @@ jobs:
       - name: Lint api
         working-directory: api
         run: golangci-lint run ./... --timeout=5m
+
+      # The scale check (build tag scale, make test-scale) is run by hand,
+      # not here; vetting it with its tag keeps it and the storage
+      # module's scale-only hooks compiling as the stores change.
+      - name: Vet the scale check (storage, api, build tag scale)
+        run: |
+          for m in storage api; do
+            (cd "$m" && go vet -tags scale ./...)
+          done
 
       - name: Install govulncheck
         # A module version is immutable once the Go checksum database
@@ -772,6 +788,33 @@ jobs:
       - name: Plugin unit tests (Node 24)
         run: make test-plugin
 
+  # The plugin's hook commands on Windows, where Claude Code runs them in
+  # Git Bash, or in PowerShell when Git Bash is missing. hook_commands
+  # runs every command of hooks.json in sh, bash, Windows PowerShell 5.1
+  # and PowerShell 7, the last two with the rewrite and the statements
+  # Claude Code adds, and fails when one of the four is not installed;
+  # quiet_hooks runs every registered handler through PowerShell against a
+  # broken server; remembered_decisions writes the approvals file under a
+  # Windows path. No Claude Code runs here.
+  plugin-windows:
+    name: Plugin hook commands on Windows
+    runs-on: windows-2022
+    # The files take about half a minute; ten minutes ends a hung hook.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Hook commands in every shell, quiet hooks, and the approvals file
+        shell: pwsh
+        working-directory: plugin
+        run: node --test tests/hook_commands.test.mjs tests/quiet_hooks.test.mjs tests/remembered_decisions.test.mjs
+
   # Known-vulnerability scan of the npm (dashboard, plugin) and pip
   # (sensor) dependencies; the Go job's govulncheck covers the Go
   # modules and the release workflow's Trivy scan covers the images.
@@ -1000,7 +1043,7 @@ jobs:
       - name: Google ADK integration test (from the google-adk group's environment)
         id: google_adk
         if: ${{ !cancelled() && matrix.stack != 'split' && steps.boot.outcome == 'success' }}
-        # The sync and one test take a minute or two; ten turn a hang into a
+        # The sync and the tests take a minute or two; ten turn a hang into a
         # failure with its output.
         timeout-minutes: 10
         # Google ADK holds websockets and OpenTelemetry below the dev
@@ -1015,12 +1058,15 @@ jobs:
             SENSOR_ADK_PYTHON="$RUNNER_TEMP/sensor-adk-venv/bin/python" PYTEST_ADDOPTS=-rs \
             2>&1 | tee "$RUNNER_TEMP/evidence/test-output-google-adk.log"
           # A skip (ADK not importable in that environment) is not a pass:
-          # the test must be reported PASSED by name.
-          id=tests/integration/test_google_adk.py::test_sub_agents_hand_off_and_error_land_as_designed
-          if ! grep -Fq "$id PASSED" "$RUNNER_TEMP/evidence/test-output-google-adk.log"; then
-            echo "::error::$id was not reported PASSED"
-            exit 1
-          fi
+          # each of these tests must be reported PASSED by name.
+          for id in \
+            tests/integration/test_google_adk.py::test_sub_agents_hand_off_and_error_land_as_designed \
+            tests/integration/test_google_adk.py::test_interactions_mode_is_metered; do
+            if ! grep -Fq "$id PASSED" "$RUNNER_TEMP/evidence/test-output-google-adk.log"; then
+              echo "::error::$id was not reported PASSED"
+              exit 1
+            fi
+          done
 
       # What a failure leaves behind, kept before anything else runs:
       # the test output, and the log of the stack (the binary's, or the
@@ -1089,8 +1135,11 @@ jobs:
         timeout-minutes: 5
         run: |
           if [ "${{ matrix.stack }}" = split ]; then
-            docker compose -p flightdeck-split -f docker/docker-compose.split.yml ps -a || true
-            docker compose -p flightdeck-split -f docker/docker-compose.split.yml logs --tail=300 || true
+            # Bounded and cut as scripts/dev-stack.sh dump does it: the
+            # runner takes minutes over one line of a megabyte, and
+            # Postgres quotes a failed statement's values whole.
+            timeout -k 2 10 docker compose -p flightdeck-split -f docker/docker-compose.split.yml ps -a || true
+            timeout -k 2 10 docker compose -p flightdeck-split -f docker/docker-compose.split.yml logs --tail=300 2>&1 | cut -c 1-2000 || true
           else
             scripts/dev-stack.sh dump || true
           fi
@@ -1357,9 +1406,12 @@ jobs:
   helm:
     name: Helm chart lint
     runs-on: ubuntu-24.04
-    # Under a minute: lint, and the chart test's renders and refusals.
-    # Ten bounds a download of Helm that hangs.
+    # A minute or two: lint, the chart test's renders and refusals, and
+    # the schema check's self-test. Ten bounds a download that hangs and
+    # leaves room for the pauses between tries of a schema download.
     timeout-minutes: 10
+    env:
+      KUBECONFORM_VERSION: v0.8.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -1374,7 +1426,6 @@ jobs:
       # release publishes before anything in it runs.
       - name: Install kubeconform
         env:
-          KUBECONFORM_VERSION: v0.8.0
           KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
         run: |
           curl -sSfL -o "$RUNNER_TEMP/kubeconform.tar.gz" \
@@ -1384,9 +1435,31 @@ jobs:
           tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C "$RUNNER_TEMP/bin" kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # A schema download that fails is tried again, and nothing else
+      # is: the rules, against a stand-in kubeconform.
+      - name: The schema check against a stand-in kubeconform
+        run: scripts/test-helm-schema-check.sh
+
+      # The Kubernetes schemas kubeconform downloads, kept between runs
+      # so a run needs raw.githubusercontent.com only for a schema it
+      # has not seen. The key changes with what decides which schemas
+      # are needed: the kubeconform version, the chart test (it holds
+      # the Kubernetes versions) and the templates (the kinds). A new
+      # key starts from the newest older cache of the same kubeconform:
+      # each file is named after its schema's URL, Kubernetes version
+      # included, so an old one is never used for another version. The
+      # cache is saved only when the job passes.
+      - name: Kubernetes schemas from earlier runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kubernetes-schemas
+          key: kubernetes-schemas-kubeconform-${{ env.KUBECONFORM_VERSION }}-${{ hashFiles('scripts/helm-chart-test.sh', 'helm/templates/**') }}
+          restore-keys: kubernetes-schemas-kubeconform-${{ env.KUBECONFORM_VERSION }}-
+
       - name: helm lint, every supported shape and every refusal, and their schemas
         env:
           REQUIRE_KUBECONFORM: "1"
+          KUBECONFORM_CACHE: ${{ runner.temp }}/kubernetes-schemas
         run: scripts/helm-chart-test.sh
 
   # Schema-validate the Claude Code plugin marketplace manifest. The
@@ -1445,7 +1518,8 @@ jobs:
           shellcheck -s sh install.sh
           shellcheck scripts/install-gate.sh scripts/test-install-gate.sh scripts/test-install-sh.sh \
             scripts/check-script-modes.sh scripts/test-check-script-modes.sh scripts/fake-claude.sh \
-            scripts/service-gate.sh scripts/installer-service-gate.sh
+            scripts/service-gate.sh scripts/installer-service-gate.sh \
+            plugin/tests/tools/claude-sandbox.sh scripts/record-claude-plugin-cli.sh
           shellcheck scripts/check-installer-copies.sh scripts/test-check-installer-copies.sh
 
       # A script the Makefile or a workflow runs by its path must be
@@ -1474,7 +1548,8 @@ jobs:
       - name: shellcheck on the dev stack, chart and compose scripts
         run: |
           shellcheck scripts/dev-stack.sh scripts/test-dev-stack.sh scripts/go-db-tests.sh \
-            scripts/helm-chart-test.sh scripts/compose-smoke.sh scripts/check-compose-projects.sh
+            scripts/helm-chart-test.sh scripts/helm-schema-check.sh scripts/test-helm-schema-check.sh \
+            scripts/compose-smoke.sh scripts/check-compose-projects.sh
 
       # The dev stack script on the paths where a mistake costs a
       # running stack or a database: a failing build, the move from the
@@ -1662,18 +1737,20 @@ jobs:
   # whole process tree (taskkill /T) so a child it started does not
   # outlive the step. The Linux jobs run the same tests against the shell
   # stand-in, scripts/fake-claude.sh; here they drive the Go stand-in
-  # (internal/connect/fakeclaude) and a real claude.cmd. internal/connect
+  # (internal/connect/fakeclaude) and a real claude.cmd. The other agents
+  # have a Go stand-in on every system (fakeagent). internal/connect
   # runs under the race detector (cgo, with the runner's MinGW gcc); the
-  # two command-line tests of cmd/flightdeck run without it, since a race
+  # command-line tests of cmd/flightdeck run without it, since a race
   # build of the whole binary with its pure-Go SQLite takes minutes on a
-  # Windows runner for two tests whose subject is the command line.
+  # Windows runner for tests whose subject is the command line.
   connect-windows:
     name: flightdeck connect on Windows
     runs-on: windows-2022
-    # The connect tests take under a minute; the time is the module
-    # download and the build of the cmd/flightdeck test binary. Twenty
-    # fails a hung test long before the six-hour default.
-    timeout-minutes: 20
+    # The connect tests take under a minute and the start-up times of a
+    # hook two; the rest is the module download and the build of the
+    # binary and of the cmd/flightdeck test binary. Twenty-five fails a
+    # hung test long before the six-hour default.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1690,17 +1767,32 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/connect, race detector
+      # internal/agenthook/hookcmd runs every command string a coding
+      # agent's settings hold through cmd.exe and both PowerShells.
+      - name: internal/connect, internal/agenthook, internal/channel, internal/jsonfile and internal/agentfiles, race detector
         shell: pwsh
         env:
           CGO_ENABLED: "1"
         run: |
           gcc --version | Select-Object -First 1
-          go test -race -count=1 ./internal/connect/...
+          go test -race -count=1 ./internal/connect/... ./internal/agenthook/... ./internal/channel/... ./internal/jsonfile/... ./internal/agentfiles/...
 
-      - name: The connect command through the binary
+      - name: The connect command and a coding agent's hooks through the binary
         shell: pwsh
-        run: go test -count=1 -run '^TestBinary_(ConnectCommand|HelpNamesConnect)$' ./cmd/flightdeck/
+        run: go test -count=1 -run '^TestBinary_(ConnectCommand|HelpNamesConnect|AgentHook.*)$' ./cmd/flightdeck/
+
+      # What a hook costs an agent on Windows, where each starts a shell: the
+      # log has one line per shell, "agent-hook start-up on windows, ...".
+      # The numbers are for a person to judge; no limit fails the job.
+      - name: The start-up time of a coding agent's hook
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -trimpath -ldflags "-s -w" -o bin/flightdeck.exe ./cmd/flightdeck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:FLIGHTDECK_HOOK_BINARY = "$PWD\bin\flightdeck.exe"
+          go test -count=1 -v -run '^TestStartUpTime$' ./internal/agenthook/hookcmd/
 
       # flightdeck backup and restore on Windows, which ships no sqlite3
       # and refuses to rename a file another handle holds open: the
@@ -1754,11 +1846,22 @@ jobs:
             workers/go.sum
             api/go.sum
 
-      - name: internal/service, internal/cli and internal/datadir on macOS
-        run: go test -count=1 ./internal/service/... ./internal/cli/... ./internal/datadir/...
+      - name: internal/service, internal/channel, internal/cli, internal/datadir, internal/jsonfile and internal/agentfiles on macOS
+        run: go test -count=1 ./internal/service/... ./internal/channel/... ./internal/cli/... ./internal/datadir/... ./internal/jsonfile/... ./internal/agentfiles/...
+
+      # flightdeck connect and the hooks it installs, with macOS's own sh,
+      # bash and zsh: every command string an agent's settings hold runs in
+      # each of them.
+      - name: internal/connect and internal/agenthook on macOS
+        run: go test -count=1 ./internal/connect/... ./internal/agenthook/...
 
       - name: Build bin/flightdeck
         run: CGO_ENABLED=0 go build -trimpath -o bin/flightdeck ./cmd/flightdeck
+
+      # What a hook costs an agent on macOS: the log has one line per shell,
+      # "agent-hook start-up on darwin, ...". No limit fails the job.
+      - name: The start-up time of a coding agent's hook
+        run: FLIGHTDECK_HOOK_BINARY="$PWD/bin/flightdeck" go test -count=1 -v -run '^TestStartUpTime$' ./internal/agenthook/hookcmd/
 
       - name: flightdeck service against launchd
         run: scripts/service-gate.sh ./bin/flightdeck 4100 4101

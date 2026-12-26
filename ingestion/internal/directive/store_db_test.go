@@ -78,7 +78,7 @@ func TestLookupPendingOnBothBackends(t *testing.T) {
 		seedSession(t, db, mine, flavor)
 		seedSession(t, db, other, flavor)
 
-		if d, err := s.LookupPending(ctx, mine); err != nil || d != nil {
+		if d, err := s.LookupPending(ctx, []string{mine}); err != nil || d != nil {
 			t.Fatalf("LookupPending with nothing pending = %+v, %v; want nil, nil", d, err)
 		}
 
@@ -91,7 +91,7 @@ func TestLookupPendingOnBothBackends(t *testing.T) {
 
 		var got []string
 		for range 3 {
-			d, err := s.LookupPending(ctx, strings.ToUpper(mine))
+			d, err := s.LookupPending(ctx, []string{strings.ToUpper(mine)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,6 +99,11 @@ func TestLookupPendingOnBothBackends(t *testing.T) {
 				t.Fatalf("LookupPending returned nil after %d directives", len(got))
 			}
 			got = append(got, d.ID)
+			// The flavor's directive included: it names the session that
+			// took it.
+			if d.SessionID != strings.ToUpper(mine) {
+				t.Errorf("directive %s names session %q, want the id as asked, %q", d.ID, d.SessionID, strings.ToUpper(mine))
+			}
 			switch d.ID {
 			case shutdown:
 				if d.Action != "shutdown" || d.Reason != "test" || d.GracePeriodMs != 1500 || d.Payload != nil {
@@ -114,12 +119,12 @@ func TestLookupPendingOnBothBackends(t *testing.T) {
 		if want := []string{shutdown, forFlavor, custom}; strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Fatalf("delivered %v, want the oldest first: %v", got, want)
 		}
-		if d, err := s.LookupPending(ctx, mine); err != nil || d != nil {
+		if d, err := s.LookupPending(ctx, []string{mine}); err != nil || d != nil {
 			t.Fatalf("LookupPending after all were delivered = %+v, %v; want nil", d, err)
 		}
 
 		// The other session's directive was left for its own lookup.
-		d, err := s.LookupPending(ctx, other)
+		d, err := s.LookupPending(ctx, []string{other})
 		if err != nil || d == nil || d.ID != theirs {
 			t.Fatalf("the other session's lookup = %+v, %v; want its own directive %s", d, err, theirs)
 		}
@@ -173,7 +178,7 @@ func TestLookupPendingBreaksAnIssuedAtTie(t *testing.T) {
 
 		got := make([]string, 0, len(want))
 		for range want {
-			d, err := s.LookupPending(ctx, session)
+			d, err := s.LookupPending(ctx, []string{session})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,7 +215,7 @@ func TestLookupPendingConcurrentLookupsDeliverOnce(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					d, err := s.LookupPending(ctx, mine)
+					d, err := s.LookupPending(ctx, []string{mine})
 					if err != nil {
 						t.Errorf("LookupPending: %v", err)
 					}
@@ -228,6 +233,343 @@ func TestLookupPendingConcurrentLookupsDeliverOnce(t *testing.T) {
 			}
 			if len(delivered) != 1 || delivered[0] != id {
 				t.Fatalf("%d lookups delivered %v, want exactly one delivery of %s", lookups, delivered, id)
+			}
+		}
+	})
+}
+
+// A lookup over an event's session and its ancestors takes the oldest
+// directive pending for any of them, the event's own included, and says
+// which session it is for. The flavor branch is the event's own session's
+// only, and a stranger's directive is never taken, whatever its age.
+func TestLookupPendingCoversTheListedSessions(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		s := NewStore(db)
+		run := randomUUID(t)[:8]
+		childFlavor, rootFlavor := "directive-child-"+run, "directive-root-"+run
+		child, parent, root, stranger := randomUUID(t), randomUUID(t), randomUUID(t), randomUUID(t)
+		seedSession(t, db, child, childFlavor)
+		seedSession(t, db, parent, childFlavor)
+		seedSession(t, db, root, rootFlavor)
+		seedSession(t, db, stranger, childFlavor)
+
+		base := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+		strangers := seedDirective(t, db, stranger, childFlavor, "shutdown", base.Add(-time.Hour), "")
+		rootFlavors := seedDirective(t, db, "", rootFlavor, "degrade", base.Add(-time.Hour), "")
+		type taken struct{ id, session string }
+		want := []taken{
+			{seedDirective(t, db, root, rootFlavor, "shutdown", base, ""), root},
+			{seedDirective(t, db, child, childFlavor, "shutdown", base.Add(time.Minute), ""), child},
+			{seedDirective(t, db, parent, childFlavor, "warn", base.Add(2*time.Minute), ""), parent},
+			{seedDirective(t, db, "", childFlavor, "degrade", base.Add(3*time.Minute), ""), child},
+			{seedDirective(t, db, root, rootFlavor, "custom", base.Add(4*time.Minute), `{"directive_name":"reload"}`), root},
+		}
+
+		asked := []string{child, parent, root}
+		var got []taken
+		for range want {
+			d, err := s.LookupPending(ctx, asked)
+			if err != nil || d == nil {
+				t.Fatalf("after %d directives: %+v, %v", len(got), d, err)
+			}
+			got = append(got, taken{d.ID, d.SessionID})
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("delivered\n%v\nwant\n%v", got, want)
+		}
+		if d, err := s.LookupPending(ctx, asked); err != nil || d != nil {
+			t.Fatalf("a directive nobody asked for was taken: %+v, %v", d, err)
+		}
+		if d, err := s.LookupPending(ctx, []string{stranger}); err != nil || d == nil || d.ID != strangers {
+			t.Fatalf("the stranger's own lookup = %+v, %v; want %s", d, err, strangers)
+		}
+		if d, err := s.LookupPending(ctx, []string{root}); err != nil || d == nil || d.ID != rootFlavors || d.SessionID != root {
+			t.Fatalf("the root's own lookup = %+v, %v; want its flavor's %s", d, err, rootFlavors)
+		}
+	})
+}
+
+// Every list length up to MaxLookupSessions has a statement that reads
+// all of its ids: a directive for the last one is found. A longer list,
+// and an empty one, is an error.
+func TestLookupPendingListLengths(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		s := NewStore(db)
+		flavor := "directive-lengths-" + randomUUID(t)[:8]
+		last := randomUUID(t)
+		seedSession(t, db, last, flavor)
+		for n := 1; n <= MaxLookupSessions; n++ {
+			asked := make([]string, 0, n)
+			for range n - 1 {
+				asked = append(asked, randomUUID(t))
+			}
+			asked = append(asked, last)
+			id := seedDirective(t, db, last, flavor, "shutdown", time.Now().UTC(), "")
+			d, err := s.LookupPending(ctx, asked)
+			if err != nil || d == nil || d.ID != id || d.SessionID != last {
+				t.Fatalf("%d sessions: %+v, %v; want directive %s of %s", n, d, err, id, last)
+			}
+		}
+		for _, n := range []int{0, MaxLookupSessions + 1} {
+			asked := make([]string, n)
+			for i := range asked {
+				asked[i] = randomUUID(t)
+			}
+			if d, err := s.LookupPending(ctx, asked); err == nil || d != nil {
+				t.Errorf("%d sessions: %+v, %v; want an error", n, d, err)
+			}
+		}
+	})
+}
+
+// Children of one root, each asking for the root's directive with an
+// event of its own at the same moment, get it once between them.
+func TestLookupPendingSiblingsDeliverTheRootsDirectiveOnce(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		s := NewStore(db)
+		flavor := "directive-siblings-" + randomUUID(t)[:8]
+		root := randomUUID(t)
+		seedSession(t, db, root, flavor)
+		const rounds, siblings = 5, 8
+		children := make([]string, siblings)
+		for i := range children {
+			children[i] = randomUUID(t)
+			seedSession(t, db, children[i], flavor)
+		}
+		for range rounds {
+			id := seedDirective(t, db, root, flavor, "shutdown", time.Now().UTC(), "")
+			start := make(chan struct{})
+			got := make(chan *Directive, siblings)
+			var wg sync.WaitGroup
+			for _, child := range children {
+				wg.Go(func() {
+					<-start
+					d, err := s.LookupPending(ctx, []string{child, root})
+					if err != nil {
+						t.Errorf("LookupPending: %v", err)
+					}
+					got <- d
+				})
+			}
+			close(start)
+			wg.Wait()
+			close(got)
+			var delivered []string
+			for d := range got {
+				if d != nil {
+					delivered = append(delivered, d.ID+" for "+d.SessionID)
+				}
+			}
+			if len(delivered) != 1 || delivered[0] != id+" for "+root {
+				t.Fatalf("delivered %v, want exactly one: %s for %s", delivered, id, root)
+			}
+		}
+	})
+}
+
+// seedSubAgent stores a session under parent, in state.
+func seedSubAgent(t *testing.T, db *storage.DB, parent, flavor, state string) string {
+	t.Helper()
+	id := randomUUID(t)
+	seedSession(t, db, id, flavor)
+	if _, err := db.ExecContext(context.Background(),
+		`UPDATE sessions SET parent_session_id = $1, state = $2 WHERE session_id = $3`, parent, state, id); err != nil {
+		t.Fatalf("seed sub-agent: %v", err)
+	}
+	// Before the parent's own cleanup deletes the row this one references.
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `UPDATE sessions SET parent_session_id = NULL WHERE session_id = $1`, id)
+	})
+	return id
+}
+
+// A run's lookup takes, oldest first, what is pending for the root, its
+// flavor and every sub-agent that is not closed, at any depth and also
+// under a closed one, and names the addressee. A closed sub-agent's, a
+// sub-agent's flavor's, the parent's, and another run's stay pending. The
+// plain lookup for the root sees none of its sub-agents'.
+func TestLookupPendingForRun(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		s := NewStore(db)
+		run := randomUUID(t)[:8]
+		flavor, childFlavor := "directive-run-"+run, "directive-run-child-"+run
+		above, stranger := randomUUID(t), randomUUID(t)
+		seedSession(t, db, above, flavor+"-above")
+		seedSession(t, db, stranger, flavor)
+		root := seedSubAgent(t, db, above, flavor, "active")
+		quiet := seedSubAgent(t, db, root, childFlavor, "lost")
+		closed := seedSubAgent(t, db, root, childFlavor, "closed")
+		underClosed := seedSubAgent(t, db, closed, childFlavor, "active")
+		deep := seedSubAgent(t, db, underClosed, childFlavor, "idle")
+		strangersChild := seedSubAgent(t, db, stranger, childFlavor, "active")
+
+		base := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+		older := base.Add(-time.Hour)
+		left := []string{
+			seedDirective(t, db, above, flavor, "shutdown", older, ""),
+			seedDirective(t, db, closed, childFlavor, "shutdown", older, ""),
+			seedDirective(t, db, stranger, flavor, "shutdown", older, ""),
+			seedDirective(t, db, strangersChild, childFlavor, "shutdown", older, ""),
+			seedDirective(t, db, "", childFlavor, "degrade", older, ""),
+		}
+
+		childs := seedDirective(t, db, deep, childFlavor, "shutdown", base, "")
+		if d, err := s.LookupPending(ctx, []string{root}); err != nil || d != nil {
+			t.Fatalf("the root's plain lookup = %+v, %v; want nothing", d, err)
+		}
+
+		type taken struct{ id, session string }
+		asked := strings.ToUpper(root)
+		want := []taken{
+			{childs, deep},
+			{seedDirective(t, db, root, flavor, "warn", base.Add(time.Minute), ""), asked},
+			{seedDirective(t, db, quiet, childFlavor, "warn", base.Add(2*time.Minute), ""), quiet},
+			{seedDirective(t, db, "", flavor, "degrade", base.Add(3*time.Minute), ""), asked},
+			{seedDirective(t, db, underClosed, childFlavor, "shutdown", base.Add(4*time.Minute), ""), underClosed},
+		}
+		var got []taken
+		for range want {
+			d, err := s.LookupPendingForRun(ctx, asked)
+			if err != nil || d == nil {
+				t.Fatalf("after %d directives: %+v, %v", len(got), d, err)
+			}
+			got = append(got, taken{d.ID, d.SessionID})
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("delivered\n%v\nwant\n%v", got, want)
+		}
+		if d, err := s.LookupPendingForRun(ctx, asked); err != nil || d != nil {
+			t.Fatalf("a directive that is not the run's was taken: %+v, %v", d, err)
+		}
+		for i, id := range left {
+			var pending bool
+			if err := db.Reader().QueryRowContext(ctx,
+				`SELECT delivered_at IS NULL FROM directives WHERE id = $1`, id).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			if !pending {
+				t.Errorf("directive %d of those that are not the run's was marked delivered", i)
+			}
+		}
+	})
+}
+
+// A session without a row of its own still gets what is addressed to it,
+// and parents that form a cycle do not keep the walk going.
+func TestLookupPendingForRunWithoutATree(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s := NewStore(db)
+		flavor := "directive-notree-" + randomUUID(t)[:8]
+
+		unknown := randomUUID(t)
+		id := seedDirective(t, db, unknown, flavor, "shutdown", time.Now().UTC(), "")
+		t.Cleanup(func() {
+			_, _ = db.ExecContext(context.Background(), `DELETE FROM directives WHERE session_id = $1`, unknown)
+		})
+		if d, err := s.LookupPendingForRun(ctx, unknown); err != nil || d == nil || d.ID != id {
+			t.Fatalf("unknown session: %+v, %v; want %s", d, err, id)
+		}
+
+		root := randomUUID(t)
+		seedSession(t, db, root, flavor)
+		child := seedSubAgent(t, db, root, flavor, "active")
+		if _, err := db.ExecContext(ctx,
+			`UPDATE sessions SET parent_session_id = $1 WHERE session_id = $2`, child, root); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.ExecContext(context.Background(), `UPDATE sessions SET parent_session_id = NULL WHERE session_id = $1`, root)
+		})
+		id = seedDirective(t, db, child, flavor, "shutdown", time.Now().UTC(), "")
+		if d, err := s.LookupPendingForRun(ctx, root); err != nil || d == nil || d.ID != id || d.SessionID != child {
+			t.Fatalf("cycle: %+v, %v; want %s of %s", d, err, id, child)
+		}
+		if d, err := s.LookupPendingForRun(ctx, root); err != nil || d != nil {
+			t.Fatalf("cycle, taken twice: %+v, %v", d, err)
+		}
+	})
+}
+
+// Directives issued at the same instant come in the dialect's order, as
+// in the plain lookup, whichever session of the run they are for.
+func TestLookupPendingForRunBreaksAnIssuedAtTie(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		s := NewStore(db)
+		flavor := "directive-run-tie-" + randomUUID(t)[:8]
+		root := randomUUID(t)
+		seedSession(t, db, root, flavor)
+		addressees := []string{seedSubAgent(t, db, root, flavor, "active"), root, ""}
+		issuedAt := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+		var want, got []string
+		for i := range 12 {
+			want = append(want, seedDirective(t, db, addressees[i%3], flavor, "warn", issuedAt, ""))
+		}
+		if db.Backend == storage.Postgres {
+			slices.Sort(want)
+		}
+		for range want {
+			d, err := s.LookupPendingForRun(ctx, root)
+			if err != nil || d == nil {
+				t.Fatalf("after %d directives: %+v, %v", len(got), d, err)
+			}
+			got = append(got, d.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("delivered\n%v\nwant\n%v", got, want)
+		}
+	})
+}
+
+// Heartbeats for the run and an event of the sub-agent itself race for the
+// sub-agent's one directive: it is delivered once between them.
+func TestLookupPendingForRunDeliversOnce(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		ctx := context.Background()
+		s := NewStore(db)
+		flavor := "directive-run-race-" + randomUUID(t)[:8]
+		root := randomUUID(t)
+		seedSession(t, db, root, flavor)
+		child := seedSubAgent(t, db, root, flavor, "active")
+		const rounds, lookups = 5, 8
+		for range rounds {
+			id := seedDirective(t, db, child, flavor, "shutdown", time.Now().UTC(), "")
+			start := make(chan struct{})
+			got := make(chan *Directive, lookups)
+			var wg sync.WaitGroup
+			for i := range lookups {
+				wg.Go(func() {
+					<-start
+					var d *Directive
+					var err error
+					if i == 0 {
+						d, err = s.LookupPending(ctx, []string{child})
+					} else {
+						d, err = s.LookupPendingForRun(ctx, root)
+					}
+					if err != nil {
+						t.Errorf("lookup: %v", err)
+					}
+					got <- d
+				})
+			}
+			close(start)
+			wg.Wait()
+			close(got)
+			var delivered []string
+			for d := range got {
+				if d != nil {
+					delivered = append(delivered, d.ID+" for "+d.SessionID)
+				}
+			}
+			if len(delivered) != 1 || delivered[0] != id+" for "+child {
+				t.Fatalf("delivered %v, want exactly one: %s for %s", delivered, id, child)
 			}
 		}
 	})

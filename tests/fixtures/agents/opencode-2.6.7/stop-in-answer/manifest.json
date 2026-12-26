@@ -1,0 +1,116 @@
+{
+ "scenario": "stop-in-answer",
+ "about": "a run interrupted in the middle of an answer: its step has no tokens",
+ "agent": "opencode",
+ "version": "2.6.7",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--standalone",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "Reply with the single word ok"
+  ]
+ ],
+ "config": {
+  "update": "disable",
+  "share": "disabled",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "deny"
+   },
+   {
+    "action": "read",
+    "resource": "notes.txt",
+    "effect": "allow"
+   }
+  ],
+  "mcp": {
+   "servers": {}
+  },
+  "providers": {
+   "stub": {
+    "name": "Stub",
+    "package": "@opencode/ai/providers/openai-compatible",
+    "settings": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     },
+     "small": {
+      "name": "small",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "acts": [
+  {
+   "on": "event session.text.started",
+   "do": "interrupt"
+  }
+ ],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 1,
+   "errors": [
+    {
+     "type": "aborted",
+     "message": "[error: 25 characters]"
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

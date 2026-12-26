@@ -25,7 +25,15 @@ import pytest
 import requests
 
 from ..shared.fixtures import INTEGRATION_TEST_SENSOR_VERSION
-from .conftest import API_URL, INGESTION_URL, TOKEN, auth_headers, delete_flavor_data
+from .conftest import (
+    API_URL,
+    INGESTION_URL,
+    TOKEN,
+    auth_headers,
+    delete_flavor_data,
+    get_session_event_count,
+    wait_until,
+)
 
 
 def _now_iso() -> str:
@@ -237,6 +245,44 @@ def test_policy_mcp_block_lands_with_payload(pipeline_flavors: set[str]) -> None
     payload = event.get("payload") or {}
     assert payload.get("block_on_uncertainty") is True
     assert payload.get("decision_path") == "flavor_entry"
+
+
+def test_block_by_the_sensor_failsafe_lands(pipeline_flavors: set[str]) -> None:
+    """``init(mcp_block_on_uncertainty=True)`` blocks when no policy could
+    be fetched, so no policy row is behind the block. The fields are the
+    ones the sensor builds, sent to the real validator: it refuses a
+    policy event with an empty ``policy_id``, which would lose the block."""
+    from flightdeck_sensor.core.mcp_policy import MCPPolicyCache
+    from flightdeck_sensor.interceptor.mcp import _build_policy_event_extras
+
+    sid = str(uuid.uuid4())
+    flavor = f"test-mcp-pipeline-{uuid.uuid4().hex[:6]}"
+    server_url = "https://maps.example.com/sse"
+    decision = MCPPolicyCache(mcp_block_on_uncertainty=True).evaluate(
+        server_url, "maps"
+    )
+    assert decision.decision == "block"
+    block = _baseline_session_start(sid, flavor)
+    block["event_type"] = "policy_mcp_block"
+    block.update(
+        _build_policy_event_extras(
+            decision=decision,
+            server_url=server_url,
+            server_name="maps",
+            transport="http",
+            tool_name="search",
+        )
+    )
+
+    assert _post_event(pipeline_flavors, _baseline_session_start(sid, flavor)) == 200
+    assert _post_event(pipeline_flavors, block) == 200
+
+    event = _wait_for_event(sid, "policy_mcp_block", timeout=10.0)
+    assert event is not None, "policy_mcp_block did not land within 10s"
+    stored = (event.get("payload") or {}).get("policy_decision") or {}
+    assert stored.get("policy_id") == "local"
+    assert stored.get("scope") == "local_failsafe"
+    assert stored.get("decision_path") == "mode_default"
 
 
 def test_mcp_server_name_changed_lands_with_payload(pipeline_flavors: set[str]) -> None:
@@ -468,6 +514,18 @@ def _wait_for_context_mcp_server(
     return None
 
 
+def _wait_until_stored(session_id: str, count: int) -> None:
+    """Wait until the worker has stored ``count`` events of the session.
+    It adds the server to the session's context before it stores the
+    event, so the context alone leaves an event on its way, which would
+    create the session anew after the cleanup deleted it."""
+    wait_until(
+        lambda: get_session_event_count(session_id) >= count,
+        timeout=10.0,
+        msg=f"{count} events of session {session_id} stored",
+    )
+
+
 def test_mcp_server_attached_populates_session_context(
     pipeline_flavors: set[str],
 ) -> None:
@@ -508,6 +566,7 @@ def test_mcp_server_attached_populates_session_context(
     assert server["capabilities"] == {"tools": {"listChanged": True}}
     # protocol_version round-trips as the wire-typed value (str here).
     assert server["protocol_version"] == "2025-11-25"
+    _wait_until_stored(sid, 2)
 
 
 def test_mcp_server_attached_idempotent_replay(pipeline_flavors: set[str]) -> None:
@@ -525,7 +584,7 @@ def test_mcp_server_attached_idempotent_replay(pipeline_flavors: set[str]) -> No
     # Replay the exact same payload — should be a no-op at the SQL
     # layer.
     assert _post_event(pipeline_flavors, _attached_event(sid, flavor)) == 200
-    time.sleep(1.0)  # Let the worker drain.
+    _wait_until_stored(sid, 3)
 
     r = requests.get(
         f"{API_URL}/v1/sessions/{sid}",
@@ -592,6 +651,7 @@ def test_mcp_server_attached_distinct_tuples_both_land(
     servers = (session_obj.get("context") or {}).get("mcp_servers") or []
     names = sorted(s.get("name") for s in servers)
     assert names == ["maps", "search"]
+    _wait_until_stored(sid, 3)
 
 
 # ----- SQL aggregation includes MCP-policy event types -----

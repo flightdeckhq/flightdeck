@@ -433,17 +433,17 @@ func rawEvent(eventType, fields string) []byte {
 // decimal of 20, reach the bus as they were sent when a replaced value
 // makes ingestion rewrite the event.
 func TestStreamingFields_ReplacementKeepsEveryNumberLiteral(t *testing.T) {
-	body := rawEvent("post_call", `"tokens_input":5.0,"tokens_output":1e2,"tokens_total":105,`+
+	body := rawEvent("post_call", `"tokens_input":5,"tokens_output":100,"tokens_total":105,`+
 		`"streaming":{"final_outcome":"truncated","ttft_ms":142.000000000000001,"chunk_count":38},`+
 		`"has_content":true,"content":{"messages":[{"role":"user","content":"hi",`+
-		`"metadata":{"channel_id":1234567890123456789,"ratio":0.30000000000000001665}}]}`)
+		`"metadata":{"channel_id":1234567890123456789,"ratio":0.30000000000000001665,"load":5.0,"cap":1e2}}]}`)
 	code, resp, published := postCapturing(t, body)
 	if code != http.StatusOK {
 		t.Fatalf("status %d, want 200 (body %s)", code, resp)
 	}
 	for _, literal := range []string{
-		`1234567890123456789`, `0.30000000000000001665`, `"tokens_input":5.0`,
-		`"tokens_output":1e2`, `142.000000000000001`, `"final_outcome":"other"`,
+		`1234567890123456789`, `0.30000000000000001665`, `"load":5.0`,
+		`"cap":1e2`, `142.000000000000001`, `"final_outcome":"other"`,
 	} {
 		if !bytes.Contains(published, []byte(literal)) {
 			t.Errorf("published body lacks %s: %s", literal, published)

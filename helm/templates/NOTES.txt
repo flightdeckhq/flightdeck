@@ -18,6 +18,13 @@ Flightdeck is starting as the StatefulSet {{ $sts }} in namespace {{ .Release.Na
 
   Database  {{ if eq (include "flightdeck.database" .) "sqlite" }}SQLite, on each pod's own volume{{ else if include "flightdeck.postgresExternal" . }}Postgres outside the chart{{ else }}Postgres (the chart's own StatefulSet){{ end }}
   Bus       {{ if include "flightdeck.natsExternal" . }}NATS outside the chart{{ else if include "flightdeck.natsEnabled" . }}NATS (the chart's cluster of {{ .Values.nats.replicas }}){{ else }}embedded in the pod{{ end }}
+{{- if include "flightdeck.postgresExternal" . }}
+
+Each pod opens at most 80 connections to that Postgres. If its address
+is a pooler's (PgBouncer), the pooler needs pool_mode = session and a
+default_pool_size of 80 for every pod; a release up to v0.11.0 also
+needs ignore_startup_parameters = jit,lock_timeout there.
+{{- end }}
 
 The dashboard{{ if .Values.ingress.enabled }} is at http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}. Without the Ingress, forward the Service:{{ else }}, once the pod is ready (a first start creates the database), through a port-forward:{{ end }}
 

@@ -510,7 +510,7 @@ def _enforce_mcp_policy(
         try:
             event_type = EventType.POLICY_MCP_WARN
             payload = sensor_session._build_payload(event_type, **payload_extras)
-            sensor_session.event_queue.enqueue(payload)
+            sensor_session.send(payload)
         except Exception:
             _log.exception("flightdeck_sensor: failed to emit policy_mcp_warn event")
         return None
@@ -521,7 +521,7 @@ def _enforce_mcp_policy(
     try:
         event_type = EventType.POLICY_MCP_BLOCK
         payload = sensor_session._build_payload(event_type, **payload_extras)
-        sensor_session.event_queue.enqueue(payload)
+        sensor_session.send(payload)
         sensor_session.event_queue.flush(timeout=_MCP_BLOCK_FLUSH_TIMEOUT_SECS)
     except Exception:
         _log.exception("flightdeck_sensor: failed to emit/flush policy_mcp_block event")
@@ -637,6 +637,11 @@ def _build_mcp_policy_reason(decision: Any, server_name: str) -> str:
     if path == "global_entry":
         return f"Server {label} {verb} by global entry, enforcement={decision.decision}"
     # mode_default
+    if decision.scope == "local_failsafe":
+        return (
+            f"Server {label} {verb} by init(mcp_block_on_uncertainty=True); "
+            f"no MCP policy could be fetched"
+        )
     if decision.decision == "block" and decision.block_on_uncertainty:
         return (
             f"Server {label} {verb} by allow-list mode default; "
@@ -724,7 +729,7 @@ def _emit_mcp_server_attached(
             EventType.MCP_SERVER_ATTACHED,
             **extras,
         )
-        sensor_session.event_queue.enqueue(payload)
+        sensor_session.send(payload)
     except Exception:
         _log.exception(
             "flightdeck_sensor: failed to emit mcp_server_attached event",
@@ -782,7 +787,7 @@ def _emit_name_drift_if_any(
         extras["transport"] = transport
     try:
         payload = sensor_session._build_payload(EventType.MCP_SERVER_NAME_CHANGED, **extras)
-        sensor_session.event_queue.enqueue(payload)
+        sensor_session.send(payload)
     except Exception:
         _log.exception("flightdeck_sensor: failed to emit mcp_server_name_changed event")
 
@@ -1145,7 +1150,13 @@ def _make_async_wrapper(
         sensor_session = _current_session()
         if sensor_session is None:
             return await orig_method(self, *args, **kwargs)
+        # The policy event, the call's report and its content go on the
+        # sub-agent that made the call, even when a framework moves the
+        # scope on while the call is in flight.
+        with sensor_session.pinned_scope():
+            return await _reported(sensor_session, self, *args, **kwargs)
 
+    async def _reported(sensor_session: Session, self: Any, *args: Any, **kwargs: Any) -> Any:
         server_name = getattr(self, _INSTANCE_SERVER_NAME_ATTR, None)
         transport = getattr(self, _INSTANCE_TRANSPORT_ATTR, None)
         server_url = getattr(self, _INSTANCE_SERVER_URL_ATTR, None)
@@ -1208,10 +1219,10 @@ def _make_async_wrapper(
                 latency_ms=latency_ms,
                 error=error,
                 capture_prompts=sensor_session.config.capture_prompts,
-                session_id=sensor_session.config.session_id,
+                session_id=sensor_session.current_session_id(),
             )
             payload = sensor_session._build_payload(event_type, **extras)
-            sensor_session.event_queue.enqueue(payload)
+            sensor_session.send(payload)
         except Exception:
             _log.exception(
                 "flightdeck_sensor: failed to emit %s event for ClientSession.%s",

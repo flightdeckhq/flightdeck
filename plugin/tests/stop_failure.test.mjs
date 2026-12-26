@@ -1,6 +1,7 @@
 // claude_code/stop_failure.mjs: a StopFailure hook becomes an llm_error
 // in the shared taxonomy, with Claude Code's own error code kept.
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 

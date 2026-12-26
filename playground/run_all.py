@@ -21,9 +21,9 @@ import sys
 import time
 from pathlib import Path
 
-# Python-version gate: 3.11–3.13. The sensor supports 3.11–3.14
+# Python-version gate: 3.11–3.13. The sensor supports 3.11–3.15
 # (sensor/pyproject.toml requires-python), but crewai 1.x metadata bars
-# 3.14, so a run on the wrong interpreter would silently SKIP every
+# 3.14 and later, so a run on the wrong interpreter would silently SKIP every
 # crewai-touching demo and mask real coverage gaps -- the failure mode
 # the single-venv discipline exists to eliminate. Refuse to run instead of producing a
 # misleading green matrix.
@@ -37,6 +37,11 @@ if sys.version_info < (3, 11) or sys.version_info >= (3, 14):
     sys.exit(1)
 
 
+# How long one script may run: a script that makes a few provider calls
+# ends well inside a minute, and one that makes many, or calls a model
+# that can be slow, gets three (main() says which and why).
+DEFAULT_TIMEOUT_S = 60
+LONG_TIMEOUT_S = 180
 SKIP_RC = 2  # each example exits 2 when its framework / API key is missing
 
 # The OpenTelemetry GenAI scripts (``*_genai_*.py``) run the framework
@@ -107,20 +112,25 @@ def main() -> int:
     rows: list[tuple[str, int, float, str]] = []
     for path in files:
         name = path.name
-        # Per-script subprocess timeout. 60s covers single-call
+        # Per-script subprocess timeout. DEFAULT_TIMEOUT_S covers single-call
         # demos comfortably; the multi-agent demos
         # (16_subagents_crewai, 17_subagents_langgraph) make
         # multiple sequential real-API calls and routinely run
         # 30–90s end-to-end (network jitter, model warm-up,
-        # post-call drain). 180s caps them while still flagging a
+        # post-call drain). LONG_TIMEOUT_S caps them while still flagging a
         # genuinely stuck run loud and early. The GenAI scripts make
         # four model calls, then wait up to 90s for the receiver to
         # assemble the trace. 40_openai_agents runs four multi-agent
         # runs, about ten model calls; 41_langgraph_runnable_nodes three
         # graph runs, five or more; 42_deepagents two Deep Agent runs,
         # four or more model calls each; 38_google_adk two runs per
-        # provider, about eight model calls each; 43_google_genai a dozen
-        # Gemini calls, one of them on a thinking model (up to 20s).
+        # section (two of its sections on Gemini), about eight model calls
+        # each; 43_google_genai a dozen Gemini calls, one of them on a
+        # thinking model (up to 20s).
+        # 03_langchain, 04_langgraph, 06_crewai, 44_litellm_router,
+        # 45_litellm_callback_sdk_calls and 52_google_interactions make
+        # several Gemini calls in a row, and a busy Gemini model has taken
+        # 15 to 37s over one.
         if (
             "subagents" in name
             or "_genai_" in name
@@ -128,16 +138,22 @@ def main() -> int:
             or "mcp_policy_llamaindex" in name
             or name
             in (
+                "03_langchain.py",
+                "04_langgraph.py",
+                "06_crewai.py",
                 "38_google_adk.py",
                 "40_openai_agents.py",
                 "41_langgraph_runnable_nodes.py",
                 "42_deepagents.py",
                 "43_google_genai.py",
+                "44_litellm_router.py",
+                "45_litellm_callback_sdk_calls.py",
+                "52_google_interactions.py",
             )
         ):
-            timeout_s = 180
+            timeout_s = LONG_TIMEOUT_S
         else:
-            timeout_s = 60
+            timeout_s = DEFAULT_TIMEOUT_S
         print(f"\n=== {name} ===", flush=True)
         python = _interpreter(name)
         if python is None:

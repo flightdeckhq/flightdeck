@@ -2,7 +2,8 @@
 // MAX_EVENT_BODY_BYTES, the 1 MiB ingestion and NATS limit less
 // headroom, by cutting the strings of its captured content.
 
-import { describe, it } from "node:test";
+import "./clean_env.mjs";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
@@ -14,8 +15,10 @@ import {
   truncationMarker,
   TIMEOUT_MS,
   postEvent,
+  sendEvent,
   setDirectiveSink,
 } from "../hooks/scripts/core/poster.mjs";
+import { mockClock } from "./mock_clock.mjs";
 
 function bytes(text) {
   return Buffer.byteLength(text, "utf8");
@@ -168,6 +171,91 @@ describe("serializeEvent", () => {
   });
 });
 
+describe("the turn of an event on its way out", () => {
+  let server;
+  const bodies = [];
+  before(async () => {
+    server = createServer((req, res) => {
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        bodies.push(JSON.parse(body));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"status":"ok"}');
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  });
+  after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  /** The turn_id the server got; undefined only when the event had no such key. */
+  async function turnSent(fields) {
+    const payload = Object.freeze({ session_id: "s", turn_id: "turn-1", ...fields });
+    const sent = await sendEvent(`http://127.0.0.1:${server.address().port}`, "t", "s", payload);
+    assert.equal(sent.accepted, true);
+    const { turn_id: turn, ...rest } = bodies.at(-1);
+    const { turn_id: _, ...others } = payload;
+    assert.deepEqual(rest, others, "nothing else changes");
+    return turn;
+  }
+
+  // The table of ARCHITECTURE.md, Turn and call links.
+  for (const type of [
+    "pre_call",
+    "post_call",
+    "embeddings",
+    "llm_error",
+    "tool_call",
+    "mcp_tool_call",
+    "policy_warn",
+    "policy_mcp_block",
+    "mcp_policy_user_remembered",
+    "session_signal",
+  ]) {
+    it(`stays on a ${type}`, async () => assert.equal(await turnSent({ event_type: type }), "turn-1"));
+  }
+  for (const type of ["session_end", "directive_result", "mcp_server_attached", "mcp_server_name_changed"]) {
+    it(`is taken off a ${type}, a child's too`, async () => {
+      assert.equal(await turnSent({ event_type: type }), undefined);
+      assert.equal(await turnSent({ event_type: type, parent_session_id: "above" }), undefined);
+    });
+  }
+  it("stays on the session_start of a child and is taken off a root's", async () => {
+    assert.equal(await turnSent({ event_type: "session_start", parent_session_id: "above" }), "turn-1");
+    for (const parent of [null, "", undefined]) {
+      const root = parent === undefined ? {} : { parent_session_id: parent };
+      assert.equal(await turnSent({ event_type: "session_start", ...root }), undefined);
+    }
+  });
+  it("is taken off when ingestion would refuse the event for it", async () => {
+    for (const turn of [null, "", "two words", "line\n", "caf\u00e9", "x".repeat(129), 7, true, ["turn-1"], {}]) {
+      assert.equal(await turnSent({ event_type: "tool_call", turn_id: turn }), undefined, JSON.stringify(turn));
+    }
+    for (const turn of ["!", "~", "x".repeat(128)]) assert.equal(await turnSent({ event_type: "tool_call", turn_id: turn }), turn);
+  });
+});
+
+describe("the time a POST has", () => {
+  it("starts once the body is written, however long cutting it took", async (t) => {
+    mockClock(t, ["setTimeout"]);
+    t.mock.method(globalThis, "fetch", async (_, { signal }) => {
+      signal.throwIfAborted();
+      return new Response("{}", { status: 200 });
+    });
+    const payload = {
+      toJSON() {
+        t.mock.timers.tick(TIMEOUT_MS);
+        return { event_type: "post_call" };
+      },
+    };
+    const sent = await sendEvent("http://127.0.0.1:1", "t", "s", payload, () => {});
+    assert.deepEqual([sent.accepted, sent.reason], [true, null]);
+  });
+});
+
 describe("directives in responses", () => {
   // A server that sends headers and then never finishes the body.
   async function stallingServer(declaredLength) {
@@ -186,10 +274,10 @@ describe("directives in responses", () => {
     setDirectiveSink(null);
     const server = await stallingServer();
     try {
-      const started = Date.now();
+      const started = performance.now();
       const ok = await postEvent(`http://127.0.0.1:${server.address().port}`, "t", "s", { event_type: "heartbeat" });
       assert.equal(ok, true);
-      assert.ok(Date.now() - started < TIMEOUT_MS, "an unread body must not hold the hook");
+      assert.ok(performance.now() - started < TIMEOUT_MS, "an unread body must not hold the hook");
     } finally {
       server.closeAllConnections();
       server.close();
@@ -217,9 +305,9 @@ describe("directives in responses", () => {
     await new Promise((resolve) => big.listen(0, "127.0.0.1", resolve));
     await new Promise((resolve) => good.listen(0, "127.0.0.1", resolve));
     try {
-      const started = Date.now();
+      const started = performance.now();
       await postEvent(`http://127.0.0.1:${stalled.address().port}`, "t", "s1", { event_type: "heartbeat" });
-      assert.ok(Date.now() - started < TIMEOUT_MS + 1000);
+      assert.ok(performance.now() - started < TIMEOUT_MS + 1000);
       await postEvent(`http://127.0.0.1:${big.address().port}`, "t", "s2", { event_type: "heartbeat" });
       await postEvent(`http://127.0.0.1:${good.address().port}`, "t", "s3", { event_type: "heartbeat" });
       assert.deepEqual(seen, [["s3", "shutdown"]]);

@@ -124,7 +124,8 @@ func (f *costFixture) cost(ev costEvent) *float64 {
 	}
 	var got *float64
 	if err := f.s.db.Reader().QueryRowContext(ctx,
-		`SELECT CAST((`+costRowSQL(f.s.d, f.settings)+`) AS DOUBLE PRECISION) FROM events e `+f.s.q.priceJoin()+` WHERE e.id = $1`,
+		withCTEs(`SELECT CAST((`+costRowSQL(f.s.d, f.settings)+`) AS DOUBLE PRECISION) FROM events e `+f.s.q.priceJoin()+` WHERE e.id = $1`,
+			f.s.q.priceCTE()),
 		id).Scan(&got); err != nil {
 		f.t.Fatalf("cost query: %v", err)
 	}

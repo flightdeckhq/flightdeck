@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -48,8 +49,8 @@ func (q *stubQuerier) UpdateMCPPolicy(ctx context.Context, scope, scopeValue str
 func (q *stubQuerier) DeleteMCPPolicy(ctx context.Context, flavor string, actor *string) error {
 	return q.deleteFlavor(ctx, flavor, actor)
 }
-func (q *stubQuerier) ResolveMCPPolicy(ctx context.Context, flavor, canonicalURL, fingerprint string) (*store.MCPPolicyResolveResult, error) {
-	q.resolvedURL = canonicalURL
+func (q *stubQuerier) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerprint string) (*store.MCPPolicyResolveResult, error) {
+	q.resolvedURL = shownForm
 	if q.resolveFlavor == nil {
 		return &store.MCPPolicyResolveResult{Decision: "allow", DecisionPath: "mode_default"}, nil
 	}
@@ -473,5 +474,100 @@ func TestUpdateGlobalMCPPolicyHandlerInvalidJSON(t *testing.T) {
 	UpdateGlobalMCPPolicyHandler(q)(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}
+
+// putGlobalEntries saves entries through the handler and returns the
+// response and what the store was given.
+func putGlobalEntries(t *testing.T, addresses ...string) (*httptest.ResponseRecorder, []store.MCPPolicyEntry) {
+	t.Helper()
+	mode := "blocklist"
+	mut := store.MCPPolicyMutation{Mode: &mode}
+	for _, address := range addresses {
+		mut.Entries = append(mut.Entries, store.MCPPolicyEntryMutation{
+			ServerURL: address, ServerName: "srv", EntryKind: "deny",
+		})
+	}
+	body, err := json.Marshal(mut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []store.MCPPolicyEntry
+	q := &stubQuerier{
+		updateScope: func(_ context.Context, _, _ string, _ store.MCPPolicyMutation, entries []store.MCPPolicyEntry, _ *string, _ map[string]any) (*store.MCPPolicy, error) {
+			saved = entries
+			return &store.MCPPolicy{Entries: entries}, nil
+		},
+	}
+	rec := httptest.NewRecorder()
+	UpdateGlobalMCPPolicyHandler(q)(rec, httptest.NewRequest(http.MethodPut, "/v1/mcp-policies/global", bytes.NewReader(body)))
+	return rec, saved
+}
+
+func TestMCPPolicyEntriesAreSavedInTheirStoredForm(t *testing.T) {
+	// Set on the server, which must not matter: the agent's environment
+	// decides what a reference stands for.
+	t.Setenv("MCP_HOST", "server.example.com")
+	rec, saved := putGlobalEntries(t,
+		"https://${MCP_HOST}/mcp?key=1",
+		"https://h.example.com/a%20b/mcp",
+		"npx srv $MCP_HOST",
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	for i, want := range []string{
+		"https://${MCP_HOST}/mcp",
+		"https://h.example.com/a%20b/mcp",
+		"stdio://npx srv $MCP_HOST",
+	} {
+		if got := saved[i].ServerURLCanonical; got != want {
+			t.Errorf("entry %d stored as %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestMCPPolicyEntryRefusals(t *testing.T) {
+	const good = "https://h.example.com/mcp"
+	for name, tc := range map[string]struct{ address, want string }{
+		"unreadable URL":          {"https://exämple.com/mcp", "entry[1]: server_url cannot be read for certain"},
+		"two readings":            {`https://evil.example\@allowed.example/mcp`, "https://host/path"},
+		"unknown named authority": {"named://example/x", "entry[1]: a named:// address is"},
+		"unreadable as an entry":  {"named://unreadable/srv", "entry[1]: a named:// address is"},
+		"the same server twice":   {"https://H.example.com:443/x/../mcp", "entry[1]: the same server and name as entry[0]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, saved := putGlobalEntries(t, good, tc.address)
+			if rec.Code != http.StatusBadRequest || saved != nil {
+				t.Fatalf("status = %d, saved %v, want 400 and nothing saved", rec.Code, saved)
+			}
+			var body ErrorResponse
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(body.Error, tc.want) {
+				t.Errorf("error = %q, want it to hold %q", body.Error, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveMCPPolicyHandlerSendsTheStoreTheShownForm(t *testing.T) {
+	t.Setenv("MCP_HOST", "server.example.com")
+	for address, want := range map[string]string{
+		"https://${MCP_HOST:-mcp.example.com}/mcp?key=1": "https://${MCP_HOST}/mcp",
+		"https://u:p@exämple.com/mcp":                    "named://unreadable/maps",
+		"npx  srv":                                       "stdio://npx srv",
+	} {
+		q := &stubQuerier{}
+		target := "/v1/mcp-policies/resolve?" + url.Values{"server_url": {address}, "server_name": {"maps"}}.Encode()
+		rec := httptest.NewRecorder()
+		ResolveMCPPolicyHandler(q)(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("%q: status = %d, want 200", address, rec.Code)
+		}
+		if q.resolvedURL != want {
+			t.Errorf("%q: store received %q, want %q", address, q.resolvedURL, want)
+		}
 	}
 }

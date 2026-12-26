@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { getSummaryRows } from "@/lib/events";
-import type { AgentEvent } from "@/lib/types";
+import { getEventDetail, getSummaryRows } from "@/lib/events";
+import type { AgentEvent, ProviderMetadata } from "@/lib/types";
 
 const base: AgentEvent = {
   id: "e1",
@@ -25,6 +25,41 @@ const BASE_ROWS = ["Model", "Tokens input", "Tokens output", "Total tokens", "La
 const labels = (event: AgentEvent) => getSummaryRows(event).map(([k]) => k);
 const row = (event: AgentEvent, label: string) =>
   getSummaryRows(event).find(([k]) => k === label)?.[1];
+
+describe("getEventDetail — a Claude Agent SDK run's post_call", () => {
+  const line = (provider_metadata: ProviderMetadata, fields: Partial<AgentEvent> = {}) =>
+    getEventDetail({ ...base, ...fields, payload: { provider_metadata, ...fields.payload } });
+
+  it("says an event stands for calls the stream left out", () => {
+    expect(line({ query_source: "unlisted" }, { model: "claude-haiku-5-5", latency_ms: null })).toBe(
+      "claude-haiku-5-5 · 3,300 tok · calls not in the stream",
+    );
+  });
+
+  it("marks an output count that is not Claude Code's own, whichever way it was worked out", () => {
+    for (const output_tokens_source of ["estimated", "split"] as const) {
+      expect(line({ platform: "anthropic", output_tokens_source })).toBe(
+        "claude-sonnet-4-5-20250929 · 3,300 tok · 5200ms · output estimated",
+      );
+    }
+  });
+
+  it("marks neither on any other call", () => {
+    // An exact output, and Claude Code's own name for where a call came from.
+    for (const query_source of [undefined, "sdk", "compact", "agent:builtin:general-purpose"]) {
+      expect(line({ platform: "anthropic", query_source })).toBe("claude-sonnet-4-5-20250929 · 3,300 tok · 5200ms");
+    }
+  });
+
+  it("leaves the mark of the estimate before a call as it was", () => {
+    expect(line({ output_tokens_source: "split" }, { payload: { estimated_via: "heuristic" } })).toBe(
+      "claude-sonnet-4-5-20250929 · 3,300 tok · 5200ms · est:heuristic · output estimated",
+    );
+    expect(line({}, { payload: { estimated_via: "heuristic" } })).toBe(
+      "claude-sonnet-4-5-20250929 · 3,300 tok · 5200ms · est:heuristic",
+    );
+  });
+});
 
 describe("getSummaryRows — per-call detail on post_call", () => {
   it("renders every per-call field the client reported, in order", () => {

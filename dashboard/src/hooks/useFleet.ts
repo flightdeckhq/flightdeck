@@ -33,8 +33,10 @@ const WS_BASE_URL =
 /**
  * Load fleet state via REST, then keep it live via WebSocket.
  * onEvent callback fires when a new event arrives via WebSocket.
+ * onFirstOpen fires once, when the live stream first opens; the fleet
+ * itself is refetched only after a reconnect.
  */
-export function useFleet(onEvent?: (event: AgentEvent) => void) {
+export function useFleet(onEvent?: (event: AgentEvent) => void, onFirstOpen?: () => void) {
   // Per-field selectors so a fleet-store mutation
   // that does not change one of the consumed fields skips this
   // hook's downstream consumers (and thus their re-render).
@@ -113,7 +115,7 @@ export function useFleet(onEvent?: (event: AgentEvent) => void) {
         : `${WS_BASE_URL}?${wsAccessTokenQuery()}`,
     [],
   );
-  useWebSocket(wsUrl, handleMessage, handleReconnect);
+  useWebSocket(wsUrl, handleMessage, handleReconnect, onFirstOpen);
 
   return { flavors, loading, error };
 }

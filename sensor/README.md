@@ -112,7 +112,7 @@ The sensor reports over HTTP on background daemon threads. Control plane downtim
 ## Local development venv
 
 Flightdeck pins **Python 3.12** for local development. The sensor
-supports `3.11 ≤ x < 3.15` (pyproject `requires-python`); `sensor/.venv`
+supports `3.11 ≤ x < 3.16` (pyproject `requires-python`); `sensor/.venv`
 is the canonical interpreter for every Make target that runs Python.
 
 Recreate from a fresh clone or after a `rm -rf sensor/.venv`:
@@ -131,18 +131,24 @@ cd sensor && uv sync --locked --python 3.12 --extra dev --extra anthropic --extr
 
 CI installs from `sensor/uv.lock` into the `actions/setup-python`
 interpreter and overrides via env (`PYTHON=python make -C sensor
-test`). The lock covers Python 3.11 to 3.14 and every CI lane: the
+test`). The lock covers Python 3.11 to 3.15 and every CI lane: the
 framework lane (`dev` extra), the newest-SDK lane (`sdk-majors`
 dependency group), the oldest-openai lane (`openai-floor` dependency
 group, openai 1.26.0, which runs `tests/unit/test_openai_constructed_resources.py`)
 and the SDK-floors lane (`sdk-floors` dependency group: anthropic
 0.86.0, openai 2.8.0, litellm 1.83.0 and mcp 1.30.0 on Python 3.11,
-which runs the unit suite). pydantic 2.10 is the declared core floor;
+which runs the unit suite; on 3.15 it cannot be installed, because
+litellm 1.83.0 needs `fastuuid`, which has no release for 3.15). CrewAI
+does not support Python 3.14 or 3.15 yet, so the framework lane goes
+without it there. pydantic 2.10 is the declared core floor;
 the mcp extra lifts it to 2.11 (mcp 1.30 requires it), and the
 SDK-floors lane resolves a newer pydantic, so 2.10 itself is not tested
 in CI.
 `uv lock` resolves only releases at least 14 days
 old, anthropic a day old (`[tool.uv]` in `pyproject.toml`).
+
+The test suite ignores the `FLIGHTDECK_*` variables in your shell, so a
+test run never reports to the Flightdeck you use.
 
 ## Optional `session_id` hint
 
@@ -159,38 +165,89 @@ precedence.
 The value MUST parse as a canonical UUID (any version) -- the
 sessions table column is UUID-typed. If you pass a non-UUID the
 sensor logs a warning and falls back to auto-generating one.
-Orchestrators that use string identifiers (Temporal workflow_id,
-Airflow dag_run_id) should hash the identifier into a deterministic
-UUID with `uuid.uuid5`.
+Orchestrators that use string identifiers (a Temporal Workflow ID, an
+Airflow DAG id and run id) should hash the identifier into a
+deterministic UUID with `uuid.uuid5`.
 
-### Temporal workflow example
+### Temporal example
+
+Call `init()` in the activity, where the model calls are made. It cannot
+go in the workflow: Temporal's sandbox refuses it there
+(`RestrictedWorkflowAccessError`), and workflow code is replayed.
 
 ```python
 import uuid
-import flightdeck_sensor as fd
-from temporalio import workflow
 
-# Pick any fixed namespace UUID for your deployment. The same
-# workflow_id + namespace always produces the same session UUID,
-# so re-runs of the same workflow all map to the same sessions row.
+import openai
+from temporalio import activity
+
+import flightdeck_sensor as fd
+
+# Any fixed UUID of your own, the same on every worker: the same
+# Workflow ID then always gives the same session id.
 FLIGHTDECK_NS = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
-@workflow.defn
-class MyWorkflow:
-    @workflow.run
-    async def run(self, input):
-        ctx = workflow.info()
-        fd.init(
-            server="http://flightdeck.internal/ingest",
-            token="ftd_...",
-            session_id=str(uuid.uuid5(FLIGHTDECK_NS, ctx.workflow_id)),
+@activity.defn
+def summarize(text: str) -> str:
+    info = activity.info()
+    run = f"{info.namespace}/{info.workflow_id}"
+    fd.init(
+        server="https://flightdeck.internal/ingest",
+        token="ftd_...",
+        session_id=str(uuid.uuid5(FLIGHTDECK_NS, run)),
+    )
+    try:
+        fd.patch()
+        reply = openai.OpenAI().chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": f"Summarize: {text}"}],
         )
-        # If this workflow_id has run before, the backend attaches
-        # this execution to the existing session automatically; the
-        # sensor logs INFO on the first response that confirms it.
-        ...
+        return reply.choices[0].message.content or ""
+    finally:
+        fd.teardown()  # ends the session and unpatches
 ```
+
+The workflow's activities, and an activity that is tried again on another
+worker, all land in one session: each `init()` after the first attaches
+to it. That holds while they run one after another. The sensor keeps one
+session per process, so run one activity at a time in each worker
+process:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+from temporalio.worker import Worker
+
+worker = Worker(
+    client,
+    task_queue="summaries",
+    workflows=[SummaryWorkflow],
+    activities=[summarize],
+    activity_executor=ThreadPoolExecutor(1),
+    max_concurrent_activities=1,
+)
+```
+
+When a workflow starts activities in parallel and more than one worker
+process takes them, they run at the same time, and the first to finish
+would end the session of the others. Give each activity its own session
+instead, by hashing its id as well (it stays the same when the activity
+is tried again):
+
+```python
+run = f"{info.namespace}/{info.workflow_id}/{info.activity_id}"
+```
+
+A Stop from the dashboard raises `DirectiveError` in the activity, and a
+spent token budget raises `BudgetExceededError` or `DirectiveError`. List
+both names in the `non_retryable_error_types` of the activity's
+`RetryPolicy`, or Temporal tries the activity again and the run goes on.
+
+"Durable execution" in ARCHITECTURE.md has the identifier to use in
+Prefect and Airflow and for an activity that no workflow started (its
+`workflow_id` is `None`), an attempt that overlaps its retry, and what a
+retry does to the token counts and to a spent budget.
 
 The sensor logs a single WARNING at `init()` time whenever a custom
 `session_id` is in play so the behaviour is visible in operational
@@ -265,7 +322,7 @@ is imported) only if your application imports it. `unpatch()` (and
 | CrewAI (sub-agent sessions) | `patch_crewai_classes` | `crewai.Agent.execute_task` / `.aexecute_task` — each Crew member's turn lands as a child session (`session_start` / `session_end`) with `parent_session_id`, `agent_role` taken from `Agent.role`, and incoming / outgoing message capture gated on `capture_prompts` |
 | LangGraph and Deep Agents (sub-agent sessions) | `patch_langgraph_classes` (`patch_langgraph_runs` patches the graph runs alone; `patch()` applies it on the import of `langgraph.pregel`, so a functional-API application is covered) | `langgraph.graph.StateGraph.add_node` — each node of a graph you build, a function or a Runnable (`RunnableLambda`, `RunnableCallable`, an LCEL pipe, your own `ToolNode`), lands as a child session per run with `agent_role` taken from the node name; every such node is treated as agent-bearing unless narrowed with `init(langgraph_agent_node_pattern=...)`. The nodes `create_agent` and `create_react_agent` register (model, tools, middleware and model hooks) and generator nodes are not wrapped. `langgraph.pregel.Pregel.stream` / `astream` — a graph run started inside another graph run or a child (a compiled graph used as a node, a graph or an agent invoked from a node or a tool, each Deep Agents `task` sub-agent) lands as one child session, `agent_role` the run's name (`create_agent(name=...)`, the Deep Agents sub-agent's name), else the node it runs in (unless that node is one of `create_agent`'s own steps), else `subgraph`; a top-level run opens none. Each child nests under the child it runs in. An interrupt closes the child normally; async runs post their child's start and end off the event loop |
 | LlamaIndex agent workflows (sub-agent sessions, `llama-index-core>=0.14`) | `patch_llama_index` | A span handler on LlamaIndex's root instrumentation dispatcher (no LlamaIndex method is replaced): each agent of a `FunctionAgent`, `ReActAgent`, `CodeActAgent` or `AgentWorkflow` run lands as a child session with `agent_role` the agent's name (the agent's model, tool and MCP calls stay on the sensor's session, as for CrewAI and LangGraph); an `AgentWorkflow` hand-off ends one child, records an `agent_handoff` signal on it and opens the next; a tool call the model wrote as text (ReAct, CodeAct) is reported once as a `tool_call`, its arguments and output under `capture_prompts` |
-| Claude Agent SDK (`claude-agent-sdk>=0.2.168,<0.3`) | `patch_claude_agent_sdk` | `query()` (however it was imported) and `ClaudeSDKClient` — each run lands as its own `claude_agent_sdk` session keyed by the Claude Code session id, with a `post_call` per assistant message (tokens, cache split, billing mode) and a `tool_call` per tool use, read from the SDK's message stream; a Claude Code plugin loaded into the run stays silent. `PreToolUse` and `UserPromptSubmit` callbacks added after the caller's hooks apply the run's directives (a stop denies the next tool call and blocks prompts; budget warnings reach the run) and the MCP Protection Policy. Install with `pip install flightdeck-sensor[claude-agent-sdk]`. |
+| Claude Agent SDK (`claude-agent-sdk>=0.2.168,<0.3`) | `patch_claude_agent_sdk` | `query()` (however it was imported) and `ClaudeSDKClient` — each run lands as its own `claude_agent_sdk` session keyed by the Claude Code session id (a client that connects again and resumes its session is reported in the same session, which it re-opens), with a `post_call` per assistant message (tokens, cache split, billing mode; output settled against the turn's result, and one more per model, `query_source=unlisted`, for the calls the stream leaves out) and a `tool_call` per tool use (`mcp_tool_call` for an MCP tool) with its result under `capture_prompts`, its failure and its time, read from the SDK's message stream and its `PostToolUse` / `PostToolUseFailure` callbacks; a call Claude Code refused is a `permission_denied` signal, not an error. Each call the stream shows has its `latency_ms`; each turn's result is a `turn_ended` signal (outcome, duration, and the cost Claude Code states on a metered run, which never enters the estimated cost), after an `llm_error` when a failed model call ended the turn; a compaction is a `context_compacted` signal. The sensor raises the SDK's `max_buffer_size` to 256 MiB when you leave it unset, because those callbacks repeat a tool's output on one line; when you set it, or pass a custom transport, it adds neither callback and tool times are absent. A Claude Code plugin loaded into the run stays silent. `PreToolUse` and `UserPromptSubmit` callbacks added after the caller's hooks apply the run's directives (a stop denies the next tool call and blocks prompts; budget warnings reach the run) and the MCP Protection Policy. Install with `pip install flightdeck-sensor[claude-agent-sdk]`. |
 | OpenAI Agents SDK (`openai-agents>=0.6`, sub-agent sessions) | `patch_openai_agents` | `AgentRunner.run` / `.run_streamed` (so `Runner.run`, `run_sync` and `run_streamed`) and the `run` of the four guardrail classes — each agent that runs lands as a child session with `agent_role` taken from `Agent.name`, an agent used as a tool nests under the agent that called it, a hand-off posts `agent_handoff` on the agent handing off, a guardrail that fires posts `guardrail_tripwire` (names only), and the run's conversation id lands in the child's context as `gen_ai_conversation_id`. Model, tool and MCP calls stay on the sensor's session (the OpenAI and MCP interceptors meter them); a shutdown also stops the run when the next agent starts or hands off. Patched only when `agents` comes from the `openai-agents` distribution. Install with `pip install flightdeck-sensor[openai-agents]`. |
 | Google ADK (`google-adk>=2.13`, sub-agent sessions) | `patch_google_adk` | `google.adk.runners.Runner.__init__`, which puts the sensor's plugin first in every runner built afterwards (your plugins are kept; an `AgentTool`'s runner gets it with `include_plugins=False` too), and `Runner.run_async` / `run_live` (so `Runner.run`) — each sub-agent run lands as a child session with `agent_role` the agent's name: an agent reached by `transfer_to_agent`, each sub-agent of a `SequentialAgent`, `ParallelAgent` or `LoopAgent` (one child per iteration; the workflow agents open none), and an `AgentTool`'s agent, nested under its caller. The root agent is the sensor's session. A transfer posts `agent_handoff` on the agent handing off. Model, tool and MCP calls stay on the sensor's session (ADK's default `Gemini` model through the google-genai interceptor, `LiteLlm` through the litellm one, `AnthropicLlm` / `Claude` through the Anthropic one); a shutdown also stops a run before it starts. Call `patch()` before building runners and before the first `LiteLlm` call: a runner built earlier is not observed, and `LiteLlm` keeps the `litellm` function it found on its first call. |
 

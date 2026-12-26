@@ -20,9 +20,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	// Postgres through pgx's database/sql adapter: the "pgx" driver name.
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // Backend names a storage engine.
@@ -166,6 +163,9 @@ type DB struct {
 	// checkpointer resets the write-ahead log of a SQLite database
 	// (sqlite_checkpoint.go); nil on Postgres and on a shared handle.
 	checkpointer *walCheckpointer
+	// optimizer refreshes the planner statistics of a SQLite database
+	// (sqlite_optimize.go); nil on Postgres and on a shared handle.
+	optimizer *sqliteOptimizer
 	// shared marks a SQLite handle made by Share: the writer belongs to
 	// the handle it was made from, which closes it.
 	shared bool
@@ -280,7 +280,7 @@ func openPostgres(rawURL string) (*DB, error) {
 		// left out.
 		return nil, ErrInvalidURL
 	}
-	pool, err := sql.Open("pgx", rawURL)
+	pool, err := openPostgresHandle(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("storage: open postgres: %w", err)
 	}
@@ -315,6 +315,7 @@ func openSQLite(rawURL string) (*DB, error) {
 	}
 	db.reader = reader
 	db.checkpointer = startWALCheckpointer(writer, path)
+	db.optimizer = startSQLiteOptimizer(writer)
 	return db, nil
 }
 
@@ -326,7 +327,9 @@ func openSQLiteReaders(path string) (*sql.DB, error) {
 	}
 	reader.SetMaxOpenConns(sqliteReaderConns)
 	reader.SetMaxIdleConns(sqliteReaderConns)
-	reader.SetConnMaxLifetime(0)
+	// Replaced now and then so a connection uses the planner
+	// statistics the writer refreshes (sqlite_optimize.go).
+	reader.SetConnMaxLifetime(sqliteReaderMaxLifetime)
 	reader.SetConnMaxIdleTime(0)
 	return reader, nil
 }
@@ -397,6 +400,8 @@ func sqliteDSN(path string, writer bool) string {
 	}
 	if writer {
 		q.Set("_txlock", "immediate")
+		// ANALYZE runs on the writer only, sampled (sqlite_optimize.go).
+		q["_pragma"] = append(q["_pragma"], fmt.Sprintf("analysis_limit(%d)", sqliteAnalysisLimit))
 	} else {
 		q["_pragma"] = append(q["_pragma"], "query_only(1)")
 	}
@@ -454,6 +459,9 @@ func (db *DB) Close() error {
 	if db.shared {
 		// The writer is not this handle's to close; its read pool is.
 		return db.reader.Close()
+	}
+	if db.optimizer != nil {
+		db.optimizer.Stop()
 	}
 	if db.checkpointer != nil {
 		db.checkpointer.Stop()

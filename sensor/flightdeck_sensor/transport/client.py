@@ -26,7 +26,7 @@ from flightdeck_sensor.core.exceptions import DirectiveError
 # responses on the drain thread, where nothing may load a module (see the
 # same note on the interceptor base in core/session.py).
 from flightdeck_sensor.core.schemas import DirectiveResponseSchema, SyncResponseSchema
-from flightdeck_sensor.core.types import Directive, DirectiveAction
+from flightdeck_sensor.core.types import Directive, DirectiveAction, SubagentScope
 from flightdeck_sensor.transport.body_limit import serialize_event
 from flightdeck_sensor.transport.retry import with_retry
 
@@ -50,6 +50,19 @@ _STARTUP_TIMEOUT_SECS = 3
 # the tool call for long (the poll then fails open).
 _HEARTBEAT_TIMEOUT_SECS = 2
 
+# What a server lists in a response's ``features`` when it delivers the
+# directives of the sessions an event names in ``directive_session_ids``.
+CHILD_DIRECTIVES_FEATURE = "child_directives"
+
+
+def _listed_features(body: object) -> frozenset[str]:
+    """The features a response to an event lists; none for a server that
+    sends no list."""
+    listed = body.get("features") if isinstance(body, dict) else None
+    if not isinstance(listed, list):
+        return frozenset()
+    return frozenset(name for name in listed if isinstance(name, str))
+
 
 class ControlPlaneClient:
     """Fire-and-forget HTTP client for sensor → control plane communication.
@@ -59,6 +72,11 @@ class ControlPlaneClient:
     * ``"continue"`` -- log a warning, return ``None``, agent proceeds.
     * ``"halt"`` -- raise :class:`DirectiveError`, agent must stop.
     """
+
+    # What the server listed in its last answer to an event. Nothing until
+    # it has answered one; a request it refused or never answered changes
+    # nothing.
+    server_features: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -277,6 +295,7 @@ class ControlPlaneClient:
                 req, timeout=_TIMEOUT_SECS if timeout is None else timeout
             ) as resp:
                 body: dict[str, Any] = json.loads(resp.read().decode())
+                self.server_features = _listed_features(body)
                 return body
         except HTTPError as exc:
             if exc.code >= 500:
@@ -323,6 +342,7 @@ class ControlPlaneClient:
                 reason=parsed.reason or "",
                 grace_period_ms=parsed.grace_period_ms,
                 payload=payload,
+                session_id=parsed.session_id,
             )
         except (KeyError, ValueError) as exc:
             _log.warning("Malformed directive in response: %s (%s)", raw, exc)
@@ -667,9 +687,11 @@ class EventQueue:
     def __init__(
         self,
         client: ControlPlaneClient,
-        directive_handler: Callable[[Directive], None] | None = None,
+        directive_handler: Callable[..., None] | None = None,
         directive_session_id: str | None = None,
         directive_router: Callable[[str, Directive], bool] | None = None,
+        directive_child: Callable[[str], SubagentScope | None] | None = None,
+        on_drop: Callable[[], None] | None = None,
     ) -> None:
         self._client = client
         self._directive_handler = directive_handler
@@ -677,12 +699,20 @@ class EventQueue:
         # SDK run the sensor reports): returns True when that session's
         # reporter took it.
         self._directive_router = directive_router
-        # When set, a directive goes to the handler only when the event
-        # whose response carried it belongs to this session or to one of
-        # its sub-agent children: the queue also carries the events of
-        # sessions the sensor reports for other agents (Agent SDK runs),
-        # whose directives are not this session's to act on.
+        # When set, a directive goes to the handler only when it is
+        # addressed to this session or to one of its sub-agent children:
+        # the queue also carries the events of sessions the sensor reports
+        # for other agents (Agent SDK runs), whose directives are not this
+        # session's to act on.
         self._directive_session_id = directive_session_id
+        # The scope of the child session with this id, or None for no
+        # child of ours. Its directives go to the handler with the scope.
+        # Called on the drain thread, which must not wait for a lock.
+        self._directive_child = directive_child
+        # Called in place of the warning when a full queue drops an event,
+        # by a caller that enqueues under a lock of its own and so cannot
+        # log there; it then logs with warn_dropped().
+        self._on_drop = on_drop
         self._queue = _EventStore(maxsize=_MAX_QUEUE_SIZE)
         # Set, with a plain attribute write, by shutdown_on_drain_thread;
         # the drain loop checks it before each wait for an event.
@@ -704,7 +734,7 @@ class EventQueue:
         # Directive queue + handler thread are only spun up when there
         # is a handler to invoke. Tests that build EventQueue directly
         # (no Session) get the legacy "discard directives" behaviour.
-        self._directive_queue: queue.Queue[Directive | object] | None = None
+        self._directive_queue: queue.Queue[tuple[Any, ...] | object] | None = None
         self._directive_thread: threading.Thread | None = None
         if directive_handler is not None:
             self._directive_queue = queue.Queue(
@@ -746,10 +776,18 @@ class EventQueue:
                 pass
             with contextlib.suppress(queue.Full):
                 self._queue.put_nowait(payload)
-            _log.warning(
-                "Event queue full (%d), dropped oldest event",
-                _MAX_QUEUE_SIZE,
-            )
+            if self._on_drop is not None:
+                self._on_drop()
+            else:
+                self.warn_dropped()
+
+    @staticmethod
+    def warn_dropped() -> None:
+        """Log one event a full queue dropped."""
+        _log.warning(
+            "Event queue full (%d), dropped oldest event",
+            _MAX_QUEUE_SIZE,
+        )
 
     def flush(self, timeout: float = _FLUSH_TIMEOUT_SECS) -> None:
         """Block until every currently-queued event has been processed.
@@ -914,27 +952,40 @@ class EventQueue:
     # Internals
     # ------------------------------------------------------------------
 
-    def _directive_is_ours(self, item: object) -> bool:
-        """Whether a directive in the response to ``item`` is for this
-        queue's session: always when no session is set; otherwise when the
-        event is the session's own or one of its sub-agent children's."""
-        if self._directive_session_id is None or not isinstance(item, dict):
-            return True
-        return self._directive_session_id in (item.get("session_id"), item.get("parent_session_id"))
+    def _directive_for_handler(self, item: object, directive: Directive) -> tuple[Any, ...] | None:
+        """The handler's arguments for a directive in the response to
+        ``item``, or None when it is another session's (then handed to
+        that session's reporter, or dropped when none takes it).
 
-    def _route_directive(self, item: object, directive: Directive) -> None:
-        """Hand a directive for another session's event to that
-        session's reporter; drop it when none takes it."""
-        session_id = item.get("session_id") if isinstance(item, dict) else None
+        The directive is for the session it names, or, from a server that
+        names none, for the event's own. The event's parent is no
+        evidence: a directive for a child must not act on the whole
+        process."""
+        own = self._directive_session_id
+        if own is None or not isinstance(item, dict):
+            return (directive,)
+        target = directive.session_id or item.get("session_id")
+        if target == own:
+            return (directive,)
+        if isinstance(target, str):
+            scope = self._directive_child(target) if self._directive_child is not None else None
+            if scope is not None:
+                return (directive, scope)
+            self._route_directive(target, directive)
+        return None
+
+    def _route_directive(self, session_id: str, directive: Directive) -> None:
+        """Hand a directive for another session to that session's
+        reporter; drop it when none takes it."""
         taken = False
-        if self._directive_router is not None and isinstance(session_id, str):
+        if self._directive_router is not None:
             try:
                 taken = self._directive_router(session_id, directive)
             except Exception:
                 _log.debug("drain: routing a directive failed", exc_info=True)
         if not taken:
             _log.debug(
-                "drain: directive %s for another session's event ignored",
+                "drain: directive %s for another session ignored",
                 directive.action.value,
             )
 
@@ -1023,12 +1074,12 @@ class EventQueue:
                 )
         if directive is not None and self._shutdown is not None:
             return  # the session it would act on is ending
-        if directive is not None and not self._directive_is_ours(item):
-            self._route_directive(item, directive)
-            directive = None
-        if directive is not None and self._directive_queue is not None:
+        if directive is None:
+            return
+        handled = self._directive_for_handler(item, directive)
+        if handled is not None and self._directive_queue is not None:
             try:
-                self._directive_queue.put_nowait(directive)
+                self._directive_queue.put_nowait(handled)
             except queue.Full:
                 # Pathological case: a hung handler is blocking
                 # the directive thread for so long that 1000
@@ -1123,7 +1174,7 @@ class EventQueue:
                 if item is _SENTINEL:
                     return
                 try:
-                    self._directive_handler(item)  # type: ignore[arg-type]
+                    self._directive_handler(*item)  # type: ignore[misc]
                 except BaseException as exc:  # noqa: BLE001
                     _log.warning(
                         "directive handler raised %s, ignoring: %s",

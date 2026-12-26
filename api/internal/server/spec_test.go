@@ -1,0 +1,111 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+
+	apidocs "github.com/flightdeckhq/flightdeck/api/docs"
+	"github.com/flightdeckhq/flightdeck/api/internal/auth"
+)
+
+type apiSpec struct {
+	Host     string                `json:"host"`
+	BasePath string                `json:"basePath"`
+	Security []map[string][]string `json:"security"`
+	Paths    map[string]map[string]struct {
+		Responses map[string]json.RawMessage `json:"responses"`
+	} `json:"paths"`
+	SecurityDefinitions map[string]struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+		In   string `json:"in"`
+	} `json:"securityDefinitions"`
+}
+
+func loadSpec(t *testing.T) apiSpec {
+	t.Helper()
+	var spec apiSpec
+	if err := json.Unmarshal(apidocs.SwaggerJSON, &spec); err != nil {
+		t.Fatalf("decode swagger.json: %v", err)
+	}
+	return spec
+}
+
+// "Try it out" in the Swagger UI sends its request to the spec's host
+// and base path. With no host named it is the origin that served the UI,
+// whatever that is, and the base path must be one the server answers.
+// The spec also names the header the token goes in, or every call would
+// be refused 401.
+func TestSpecSendsRequestsToTheServerThatServesIt(t *testing.T) {
+	spec := loadSpec(t)
+	if spec.Host != "" {
+		t.Errorf("the spec names the host %q; the UI must call the origin it was served from", spec.Host)
+	}
+	srv := httptest.NewServer(NewForTesting(":0", nil, nil, "*", nil).Handler)
+	defer srv.Close()
+	resp, err := srv.Client().Get(srv.URL + spec.BasePath + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if spec.BasePath != publicPathPrefix || resp.StatusCode != http.StatusOK {
+		t.Errorf("GET %s/health: %d; want the base path %s and 200", spec.BasePath, resp.StatusCode, publicPathPrefix)
+	}
+
+	if len(spec.Security) != 1 {
+		t.Fatalf("security = %v, want one requirement", spec.Security)
+	}
+	for name := range spec.Security[0] {
+		if d := spec.SecurityDefinitions[name]; d.Type != "apiKey" || d.In != "header" || d.Name != "Authorization" {
+			t.Errorf("securityDefinitions[%q] = %+v, want the Authorization header", name, d)
+		}
+	}
+}
+
+// Every answer the stream route gives a request that is not a WebSocket
+// handshake is in the spec.
+func TestStreamRefusalsAreInTheSpec(t *testing.T) {
+	documented := loadSpec(t).Paths["/v1/stream"]["get"].Responses
+	noAuth := httptest.NewServer(NewForTesting(":0", nil, nil, "*", nil).Handler)
+	defer noAuth.Close()
+	withAuth := httptest.NewServer(New(":0", nil, nil, auth.NewValidator(nil), "*", nil).Handler)
+	defer withAuth.Close()
+
+	for name, tc := range map[string]struct {
+		url    string
+		header map[string]string
+		want   int
+	}{
+		"a plain GET":                 {noAuth.URL, nil, http.StatusBadRequest},
+		"an upgrade to nothing named": {noAuth.URL, map[string]string{"Connection": "Upgrade"}, http.StatusUpgradeRequired},
+		"another WebSocket version": {noAuth.URL, map[string]string{"Connection": "Upgrade", "Upgrade": "websocket",
+			"Sec-WebSocket-Version": "8"}, http.StatusBadRequest},
+		"no key": {noAuth.URL, map[string]string{"Connection": "Upgrade", "Upgrade": "websocket",
+			"Sec-WebSocket-Version": "13"}, http.StatusBadRequest},
+		"no token": {withAuth.URL, nil, http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, tc.url+"/api/v1/stream", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tc.header {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("status %d, want %d", resp.StatusCode, tc.want)
+			}
+			if _, ok := documented[strconv.Itoa(resp.StatusCode)]; !ok {
+				t.Errorf("status %d is not in the spec", resp.StatusCode)
+			}
+		})
+	}
+}

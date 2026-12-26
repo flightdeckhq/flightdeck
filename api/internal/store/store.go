@@ -57,6 +57,10 @@ type Querier interface {
 	// LIMIT N`` and the result is re-sorted ASC before returning so the
 	// response shape stays chronological).
 	GetSessionEvents(ctx context.Context, sessionID string, limit int) ([]Event, error)
+	// GetSessionTurns returns a page of a run arranged into turns; nil
+	// when the run does not exist, ErrTurnNotFound when a key in params
+	// names no turn of it. See turns.go.
+	GetSessionTurns(ctx context.Context, params TurnsParams) (*SessionTurns, error)
 	GetEvent(ctx context.Context, eventID string) (*Event, error)
 	GetSessionAttachments(ctx context.Context, sessionID string) ([]time.Time, error)
 	GetEventContent(ctx context.Context, eventID string) (*EventContent, error)
@@ -77,6 +81,7 @@ type Querier interface {
 	CreateDirectives(ctx context.Context, tmpl Directive, sessionIDs []string) ([]Directive, error)
 	GetDirectiveTargetsForAgent(ctx context.Context, q AgentDirectiveTargetQuery) ([]string, error)
 	GetActiveSessionIDsByFlavor(ctx context.Context, flavor string) ([]string, error)
+	GetCustomDirectiveTargetsForFlavor(ctx context.Context, flavor string) ([]string, error)
 	SyncDirectives(ctx context.Context, flavor string, fingerprints []string) ([]string, error)
 	RegisterDirectives(ctx context.Context, directives []CustomDirective) error
 	GetCustomDirectives(ctx context.Context, flavor string) ([]CustomDirective, error)
@@ -124,6 +129,10 @@ type Querier interface {
 	// returns zero-valued totals / empty series for an unknown
 	// agent rather than a sentinel.
 	AgentSummary(ctx context.Context, params AgentSummaryParams) (*AgentSummaryResponse, error)
+	// AgentSummaries powers GET /v1/agents/summaries: AgentSummary for
+	// several agents at once, in the order of agentIDs. An id that
+	// names no agent is left out.
+	AgentSummaries(ctx context.Context, agentIDs []string, period, bucket string) (*AgentSummariesResponse, error)
 
 	// MCP Protection Policy methods. Implemented in
 	// mcp_policy_store.go; the SQL all lives in that file per
@@ -134,7 +143,7 @@ type Querier interface {
 	CreateMCPPolicy(ctx context.Context, flavor string, mut MCPPolicyMutation, resolvedEntries []MCPPolicyEntry, actorTokenID *string) (*MCPPolicy, error)
 	UpdateMCPPolicy(ctx context.Context, scope, scopeValue string, mut MCPPolicyMutation, resolvedEntries []MCPPolicyEntry, actorTokenID *string, auditPayloadExtras map[string]any) (*MCPPolicy, error)
 	DeleteMCPPolicy(ctx context.Context, flavor string, actorTokenID *string) error
-	ResolveMCPPolicy(ctx context.Context, flavor, canonicalURL, fingerprint string) (*MCPPolicyResolveResult, error)
+	ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerprint string) (*MCPPolicyResolveResult, error)
 	ListMCPPolicyAuditLog(ctx context.Context, scope, scopeValue, eventType string, from, to *time.Time, limit, offset int) ([]MCPPolicyAuditLog, error)
 	GetMCPPolicyMetrics(ctx context.Context, scope, scopeValue, period string) (*MCPPolicyMetrics, error)
 }
@@ -180,6 +189,15 @@ func (s *Store) readTx(ctx context.Context) (*sql.Tx, error) {
 // the canonical lower-case form.
 func uuidArg(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
+}
+
+// uuidArgs is uuidArg for each of ids.
+func uuidArgs(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = uuidArg(id)
+	}
+	return out
 }
 
 // jsonArg binds JSON for a JSON column: the document as text (SQLite
@@ -236,9 +254,12 @@ func (j jsonStrings) strings() []string {
 // distinctJSONArray is a scalar subquery that collects the distinct
 // values of expr over fromWhere ("FROM ... WHERE ...") as a JSON array
 // of strings, '[]' when there are none. It replaces Postgres'
-// ARRAY(SELECT DISTINCT ...) with a shape both engines produce.
+// ARRAY(SELECT DISTINCT ...) with a shape both engines produce. The CAST
+// keeps the elements strings when a client sent a number where a string
+// belongs: SQLite would otherwise collect a JSON number, which
+// jsonStrings refuses, failing the whole list.
 func (s *Store) distinctJSONArray(expr, fromWhere string) string {
-	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT " + expr + " AS v " + fromWhere + ") dv)"
+	return "(SELECT " + s.q.jsonArrayAgg("v") + " FROM (SELECT DISTINCT CAST(" + expr + " AS TEXT) AS v " + fromWhere + ") dv)"
 }
 
 // Session represents a session row for API responses.
@@ -290,7 +311,10 @@ type Session struct {
 	DegradeTo        *string `json:"degrade_to"`
 	BlockAtPct       *int    `json:"block_at_pct"`
 
-	// HasPendingDirective is true when an undelivered shutdown directive exists.
+	// HasPendingDirective is true when an undelivered shutdown will reach
+	// this session: one addressed to it, or to its flavor with no
+	// session. One addressed to another session of the flavor does not
+	// count.
 	HasPendingDirective bool `json:"has_pending_directive"`
 
 	// CaptureEnabled is true when at least one event in this session
@@ -499,7 +523,24 @@ type RecentSession struct {
 	// A run the reaper closed is older than the Fleet's 24 h sessions
 	// page, so this rollup is where the dashboard learns it was reaped.
 	CloseReasons []string `json:"close_reasons"`
+	// Attachments holds the times the run was re-attached, oldest
+	// first, always an array: the newest MaxListedAttachments of them.
+	// A page can mark each one's session_start without asking for the
+	// run.
+	Attachments []time.Time `json:"attachments"`
+	// EndReason is the end_reason of the run's newest session_end event,
+	// absent when the run has no end or that end names none. A resumed
+	// run still open keeps the reason of the end before the resume.
+	EndReason string `json:"end_reason,omitempty"`
 }
+
+// MaxListedAttachments caps the attachment times of one run row on
+// GET /v1/fleet and GET /v1/sessions, newest kept. A scheduled job that
+// re-attaches one session id every few minutes for months has thousands,
+// and both listings are read on every page load. A page can only draw the
+// starts of the events it loaded, and 100 re-attachments of one run are
+// more than a readable window holds. GET /v1/sessions/{id} returns all.
+const MaxListedAttachments = 100
 
 // closeReasonsSQL is the distinct close_reason values of a session's
 // session_end events, sorted, as a JSON array that is never NULL.
@@ -773,60 +814,53 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 		ids[i] = uuidArg(id)
 	}
 
+	// The inner query ranks each agent's runs and keeps the columns
+	// the ranking needs; the outer query computes the per-run columns
+	// (capture_enabled, the parent's agent_id, close_reasons) for the
+	// perAgent runs it keeps only, not for every run of the agents. A
+	// busy agent has thousands of runs, and computing those columns
+	// before the rank filter cost a probe of events per run (and on
+	// Postgres a hashed scan of every event with content).
+	//
 	// LEFT JOIN sessions back on parent_session_id to project the
 	// parent's agent_id directly. The join is on the UUID PK so it's
-	// cheap; per agent the inner SELECT yields perAgent rows max,
-	// so the total join fan-out is bounded by perAgent × len(agentIDs).
-	// parent_s.agent_id is NULL when the session has no parent OR
-	// when the parent session was deleted (FK ON DELETE SET NULL).
+	// cheap, and it runs for the kept rows only. parent_s.agent_id is
+	// NULL when the session has no parent OR when the parent session
+	// was deleted (FK ON DELETE SET NULL).
 	query := `
 		SELECT
-			t.session_id, t.flavor, t.agent_type, t.agent_id,
+			CAST(t.session_id AS TEXT), t.flavor, t.agent_type, CAST(t.agent_id AS TEXT),
 			t.agent_name, t.client_type, t.host, t.model, t.framework,
 			t.state,
 			t.started_at, t.ended_at, t.last_seen_at, t.tokens_used,
-			t.token_limit, t.capture_enabled,
-			t.parent_session_id, t.parent_agent_id, t.agent_role,
-			` + s.closeReasonsSQL("t.session_key") + ` AS close_reasons
+			t.token_limit,
+			` + captureEnabledSQL("t.session_id") + ` AS capture_enabled,
+			CAST(t.parent_session_id AS TEXT), CAST(parent_s.agent_id AS TEXT), t.agent_role,
+			` + s.closeReasonsSQL("t.session_id") + ` AS close_reasons
 		FROM (
 			SELECT
-				s.session_id AS session_key,
-				CAST(s.session_id AS TEXT) AS session_id,
-				s.flavor,
-				s.agent_type,
-				CAST(s.agent_id AS TEXT) AS agent_id,
-				s.agent_name,
-				s.client_type,
-				s.host,
-				s.model,
-				s.framework,
-				s.state,
-				s.started_at,
-				s.ended_at,
-				s.last_seen_at,
-				s.tokens_used,
-				s.token_limit,
-				` + captureEnabledSQL("s.session_id") + ` AS capture_enabled,
-				CAST(s.parent_session_id AS TEXT) AS parent_session_id,
-				CAST(parent_s.agent_id AS TEXT) AS parent_agent_id,
-				s.agent_role,
+				s.session_id, s.flavor, s.agent_type, s.agent_id,
+				s.agent_name, s.client_type, s.host, s.model, s.framework,
+				s.state, s.started_at, s.ended_at, s.last_seen_at, s.tokens_used,
+				s.token_limit, s.parent_session_id, s.agent_role,
 				ROW_NUMBER() OVER (
 					PARTITION BY s.agent_id
 					ORDER BY s.started_at DESC, s.session_id ASC
 				) AS rn
 			FROM sessions s
-			LEFT JOIN sessions parent_s
-				ON parent_s.session_id = s.parent_session_id
 			WHERE ` + s.d.InUUIDArray("s.agent_id", "$1") + `
 		) t
+		LEFT JOIN sessions parent_s
+			ON parent_s.session_id = t.parent_session_id
 		WHERE t.rn <= $2
-		ORDER BY t.agent_id, t.started_at DESC, t.session_id ASC
+		ORDER BY CAST(t.agent_id AS TEXT), t.started_at DESC, CAST(t.session_id AS TEXT) ASC
 	`
 	rows, err := s.reader().QueryContext(ctx, query, s.d.ArrayArg(ids), perAgent)
 	if err != nil {
 		return nil, fmt.Errorf("recent sessions by agent ids: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	var sessionIDs []string
 	for rows.Next() {
 		var r RecentSession
 		var closeReasons jsonStrings
@@ -844,10 +878,25 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 		r.CloseReasons = closeReasons.strings()
 		if r.AgentID != nil {
 			out[*r.AgentID] = append(out[*r.AgentID], r)
+			sessionIDs = append(sessionIDs, r.SessionID)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("recent sessions rows: %w", err)
+	}
+	attachments, err := s.attachmentsBySession(ctx, s.reader(), sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	endReasons, err := s.endReasonsBySession(ctx, s.reader(), sessionIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, runs := range out {
+		for i := range runs {
+			runs[i].Attachments = listedAttachments(attachments, runs[i].SessionID)
+			runs[i].EndReason = endReasons[runs[i].SessionID]
+		}
 	}
 	return out, nil
 }
@@ -910,13 +959,16 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (*Session, err
 		}
 	}
 
-	// Check for pending shutdown directive.
+	// Check for a pending shutdown directive, by the rule ingestion
+	// delivers with (LookupPending in ingestion/internal/directive): a row
+	// that names a session is that session's alone, though a flavor or
+	// budget stop stores the flavor on it too.
 	// Log but do not fail the request on error -- default to false
 	// so the kill switch button remains usable.
 	if pdErr := s.reader().QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM directives
-			WHERE (session_id = $1 OR flavor = $2)
+			WHERE (session_id = $1 OR (session_id IS NULL AND flavor = $2))
 			AND delivered_at IS NULL
 			AND action IN ('shutdown', 'shutdown_flavor')
 		)
@@ -1154,6 +1206,112 @@ func (s *Store) GetSessionAttachments(ctx context.Context, sessionID string) ([]
 	return out, nil
 }
 
+// queryer is what attachmentsBySession and endReasonsBySession read
+// through: the reader pool, or the transaction whose snapshot the rows
+// came from.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// attachmentsBySession returns the attachment times of the named
+// sessions, oldest first, the newest MaxListedAttachments of each: one
+// query for a whole listing, on session_attachments_session_idx. A
+// session that was never re-attached has no entry.
+func (s *Store) attachmentsBySession(ctx context.Context, q queryer, sessionIDs []string) (map[string][]time.Time, error) {
+	out := make(map[string][]time.Time)
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT CAST(sa.session_id AS TEXT), sa.attached_at
+		FROM session_attachments sa
+		WHERE `+s.d.InUUIDArray("sa.session_id", "$1")+`
+		ORDER BY sa.session_id, sa.attached_at
+	`, s.d.ArrayArg(sessionIDs))
+	if err != nil {
+		return nil, fmt.Errorf("attachments by session: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, fmt.Errorf("scan attachment by session: %w", err)
+		}
+		out[id] = append(out[id], at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("attachments by session rows: %w", err)
+	}
+	for id, times := range out {
+		if len(times) > MaxListedAttachments {
+			out[id] = times[len(times)-MaxListedAttachments:]
+		}
+	}
+	return out, nil
+}
+
+// listedAttachments is one row's attachments field: never nil, so a run
+// that was never re-attached encodes as an empty array.
+func listedAttachments(bySession map[string][]time.Time, sessionID string) []time.Time {
+	if times := bySession[sessionID]; times != nil {
+		return times
+	}
+	return []time.Time{}
+}
+
+// endReasonsBySession returns the end_reason of the newest session_end
+// event of each of the named sessions: one query for a whole listing, on
+// events_session_idx (Postgres may combine it with events_type_idx). The
+// newest is the first one GET /v1/events lists newest first (by
+// occurred_at, then id). A session without an end, or whose newest end
+// names no reason, has no entry.
+//
+// It ranks the ends of all the sessions in one read. A subquery per
+// session that stops at its first end (ORDER BY occurred_at DESC LIMIT 1)
+// saves about 20 ms on a page of the 100 longest runs of 1,000,000 events
+// and next to nothing on other pages, but SQLite without planner
+// statistics answers it from the event_type index, through every
+// session_end of the fleet once per session: seconds, where this read
+// stays under 0.3 s.
+func (s *Store) endReasonsBySession(ctx context.Context, q queryer, sessionIDs []string) (map[string]string, error) {
+	out := make(map[string]string)
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT session_id, end_reason
+		FROM (
+			SELECT
+				CAST(e.session_id AS TEXT) AS session_id,
+				`+s.d.JSONText("e.payload", "end_reason")+` AS end_reason,
+				ROW_NUMBER() OVER (
+					PARTITION BY e.session_id
+					ORDER BY e.occurred_at DESC, e.id DESC
+				) AS rn
+			FROM events e
+			WHERE `+s.d.InUUIDArray("e.session_id", "$1")+`
+			AND e.event_type = 'session_end'
+		) ends
+		WHERE rn = 1 AND end_reason IS NOT NULL
+	`, s.d.ArrayArg(sessionIDs))
+	if err != nil {
+		return nil, fmt.Errorf("end reasons by session: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, reason string
+		if err := rows.Scan(&id, &reason); err != nil {
+			return nil, fmt.Errorf("scan end reason by session: %w", err)
+		}
+		out[id] = reason
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("end reasons by session rows: %w", err)
+	}
+	return out, nil
+}
+
 // GetPolicies returns all policies ordered by creation date (newest
 // first); policies created at the same instant keep that order among
 // themselves through the dialect's insertion order.
@@ -1275,12 +1433,29 @@ type CustomDirective struct {
 	LastSeenAt   time.Time `json:"last_seen_at"`
 }
 
-// GetActiveSessionIDsByFlavor returns session IDs for active/idle sessions of a flavor.
+// GetActiveSessionIDsByFlavor returns the ids of a flavor's live (active
+// or idle) sessions, sub-agents included: the sessions a flavor stop
+// reaches.
 func (s *Store) GetActiveSessionIDsByFlavor(ctx context.Context, flavor string) ([]string, error) {
+	return s.liveSessionIDsByFlavor(ctx, flavor, true)
+}
+
+// GetCustomDirectiveTargetsForFlavor returns the ids of a flavor's live
+// sessions that are not sub-agents: the sessions a custom directive
+// addressed to the flavor reaches. A sub-agent runs in its parent's
+// process, so reaching it too would run the handler there once more.
+func (s *Store) GetCustomDirectiveTargetsForFlavor(ctx context.Context, flavor string) ([]string, error) {
+	return s.liveSessionIDsByFlavor(ctx, flavor, false)
+}
+
+// liveSessionIDsByFlavor returns the ids of a flavor's live sessions, with
+// or without its sub-agents (the sessions that have a parent).
+func (s *Store) liveSessionIDsByFlavor(ctx context.Context, flavor string, subAgents bool) ([]string, error) {
 	rows, err := s.reader().QueryContext(ctx, `
 		SELECT CAST(session_id AS TEXT) FROM sessions
 		WHERE flavor = $1 AND state IN ('active', 'idle')
-	`, flavor)
+		  AND ($2 OR parent_session_id IS NULL)
+	`, flavor, subAgents)
 	if err != nil {
 		return nil, fmt.Errorf("get active sessions for %s: %w", flavor, err)
 	}
@@ -1603,31 +1778,17 @@ func (s *Store) GetCustomDirectives(ctx context.Context, flavor string) ([]Custo
 	return directives, nil
 }
 
-// GetContextFacets aggregates the runtime context dicts from every
-// session the fleet view surfaces into a (key -> [(value, count)])
-// map. The result powers the dashboard CONTEXT sidebar facet panel.
+// GetContextFacets counts the sessions per value of each runtime-context
+// key (runtimeContextKeys), the facetTopN highest counts of a key, by
+// count descending and then by value. The result powers the dashboard's
+// CONTEXT sidebar. A key no session has is absent.
 //
-// State filter: the only excluded rows are those with an empty
-// context (no runtime data to contribute). Closed and lost sessions
-// are INCLUDED -- the CONTEXT panel describes the composition of
-// the fleet (what frameworks/OSes/git branches this deployment has
-// ever run) rather than a snapshot of live agents. An earlier
-// version of the query restricted to
-// “state IN ('active', 'idle', 'stale')“ which caused the whole
-// panel to vanish the moment every session closed -- a surprising
-// UX that hid useful composition data from operators running
-// post-hoc investigations.
-//
-// Array-typed JSON values (e.g. “frameworks: ["langchain/0.1.12",
-// "crewai/0.42.0"]“) are unnested element-by-element so each
-// framework becomes its own facet entry; a stringified array as one
-// value would show as one bogus facet instead of two distinct
-// framework versions.
-//
-// Within each key, values are ordered by count descending so the
-// most common value sits at the top of its facet group.
+// Closed and lost sessions count: the panel describes the composition of
+// the fleet (the machines, users and repositories this deployment has
+// run on), not a snapshot of its live agents, and must not vanish when
+// the last session closes.
 func (s *Store) GetContextFacets(ctx context.Context) (map[string][]ContextFacetValue, error) {
-	rows, err := s.reader().QueryContext(ctx, s.q.contextFacets())
+	rows, err := s.reader().QueryContext(ctx, s.contextFacetsSQL())
 	if err != nil {
 		return nil, fmt.Errorf("get context facets: %w", err)
 	}
@@ -1646,4 +1807,20 @@ func (s *Store) GetContextFacets(ctx context.Context) (map[string][]ContextFacet
 		return nil, fmt.Errorf("context facets scan: %w", err)
 	}
 	return facets, nil
+}
+
+// contextFacetsSQL is the statement behind GetContextFacets: (key,
+// value, count), one grouped count per key. On SQLite each one walks the
+// key's partial index and reads almost no context.
+func (s *Store) contextFacetsSQL() string {
+	members := make([]string, len(runtimeContextKeys))
+	for i, key := range runtimeContextKeys {
+		members[i] = fmt.Sprintf(`SELECT * FROM (
+			SELECT '%[1]s' AS key, %[2]s AS value, COUNT(*) AS count
+			FROM sessions s WHERE %[2]s IS NOT NULL
+			GROUP BY %[2]s ORDER BY count DESC, value ASC LIMIT %[3]d
+		) x_%[1]s`, key, s.contextKeyExpr(key), facetTopN)
+	}
+	return strings.Join(members, "\n\t\tUNION ALL\n\t\t") + `
+		ORDER BY key, count DESC, value ASC`
 }

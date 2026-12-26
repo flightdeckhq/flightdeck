@@ -1,0 +1,1162 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "rust"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "0.31.0"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "codex_exec"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "host.name",
+      "value": {
+       "stringValue": "host"
+      }
+     },
+     {
+      "key": "env",
+      "value": {
+       "stringValue": "dev"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "0.180.0"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0,
+    "entityRefs": []
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "codex_otel.log_only",
+      "version": "",
+      "attributes": [],
+      "droppedAttributesCount": 0
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192722797376593",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": {
+        "stringValue": "[Codex text: 25 characters]"
+       },
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.guardian_probe_comparison"
+         }
+        },
+        {
+         "key": "stage",
+         "value": {
+          "stringValue": "tool"
+         }
+        },
+        {
+         "key": "thread_id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "turn_id",
+         "value": {
+          "stringValue": "01a2aca3-6694-7ac3-bfe7-10e02f1a9447"
+         }
+        },
+        {
+         "key": "call_id",
+         "value": {
+          "stringValue": "call_c1f5fb27fa674d748768820a7a00955d"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "guardian_context_mode",
+         "value": {
+          "stringValue": "thread_owned"
+         }
+        },
+        {
+         "key": "scope",
+         "value": {
+          "stringValue": "tool_item"
+         }
+        },
+        {
+         "key": "probe_review",
+         "value": {
+          "stringValue": "not_reported"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event core/src/tools/registry.rs:991"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192722803196722",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.sse_event"
+         }
+        },
+        {
+         "key": "event.kind",
+         "value": {
+          "stringValue": "response.completed"
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "stringValue": "9191"
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "stringValue": "72"
+         }
+        },
+        {
+         "key": "cached_token_count",
+         "value": {
+          "intValue": "8675"
+         }
+        },
+        {
+         "key": "cache_write_token_count",
+         "value": {
+          "intValue": "513"
+         }
+        },
+        {
+         "key": "reasoning_token_count",
+         "value": {
+          "intValue": "19"
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "stringValue": "9263"
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": "308"
+         }
+        },
+        {
+         "key": "model_reasoning_effort",
+         "value": {
+          "stringValue": "low"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:42.803Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1213"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192722904677012",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": {
+        "stringValue": "[Codex text: 25 characters]"
+       },
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.guardian_probe_comparison"
+         }
+        },
+        {
+         "key": "stage",
+         "value": {
+          "stringValue": "tool"
+         }
+        },
+        {
+         "key": "thread_id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "turn_id",
+         "value": {
+          "stringValue": "01a2aca3-6694-7ac3-bfe7-10e02f1a9447"
+         }
+        },
+        {
+         "key": "call_id",
+         "value": {
+          "stringValue": "exec-e9b1e5df-b24a-43e6-82c9-1be684844e9f"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "guardian_context_mode",
+         "value": {
+          "stringValue": "thread_owned"
+         }
+        },
+        {
+         "key": "scope",
+         "value": {
+          "stringValue": "enclosing_item"
+         }
+        },
+        {
+         "key": "probe_review",
+         "value": {
+          "stringValue": "not_reported"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event core/src/tools/registry.rs:991"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192722923595679",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.tool_result"
+         }
+        },
+        {
+         "key": "tool_result_seq",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "tool_name",
+         "value": {
+          "stringValue": "echo"
+         }
+        },
+        {
+         "key": "tool_namespace",
+         "value": {
+          "stringValue": "mcp__reference"
+         }
+        },
+        {
+         "key": "call_id",
+         "value": {
+          "stringValue": "exec-e9b1e5df-b24a-43e6-82c9-1be684844e9f"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "18"
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "stringValue": "true"
+         }
+        },
+        {
+         "key": "output_truncated",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "agent_name",
+         "value": {
+          "stringValue": "/root"
+         }
+        },
+        {
+         "key": "arguments",
+         "value": {
+          "stringValue": "{\"text\":\"one\"}"
+         }
+        },
+        {
+         "key": "output",
+         "value": {
+          "stringValue": "Wall time: 0.0183 seconds\nOutput:\n{\"result\":\"one\"}"
+         }
+        },
+        {
+         "key": "mcp_server",
+         "value": {
+          "stringValue": "reference"
+         }
+        },
+        {
+         "key": "mcp_server_origin",
+         "value": {
+          "stringValue": "stdio"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:42.923Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/tool_result.rs:54"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192723128123293",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": {
+        "stringValue": "[Codex text: 25 characters]"
+       },
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.guardian_probe_comparison"
+         }
+        },
+        {
+         "key": "stage",
+         "value": {
+          "stringValue": "tool"
+         }
+        },
+        {
+         "key": "thread_id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "turn_id",
+         "value": {
+          "stringValue": "01a2aca3-6694-7ac3-bfe7-10e02f1a9447"
+         }
+        },
+        {
+         "key": "call_id",
+         "value": {
+          "stringValue": "exec-e6159477-60e6-4ec4-a710-339b68eae259"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "guardian_context_mode",
+         "value": {
+          "stringValue": "thread_owned"
+         }
+        },
+        {
+         "key": "scope",
+         "value": {
+          "stringValue": "enclosing_item"
+         }
+        },
+        {
+         "key": "probe_review",
+         "value": {
+          "stringValue": "not_reported"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event core/src/tools/registry.rs:991"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192723141559901",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.tool_result"
+         }
+        },
+        {
+         "key": "tool_result_seq",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "tool_name",
+         "value": {
+          "stringValue": "echo"
+         }
+        },
+        {
+         "key": "tool_namespace",
+         "value": {
+          "stringValue": "mcp__reference"
+         }
+        },
+        {
+         "key": "call_id",
+         "value": {
+          "stringValue": "exec-e6159477-60e6-4ec4-a710-339b68eae259"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "13"
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "stringValue": "true"
+         }
+        },
+        {
+         "key": "output_truncated",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "agent_name",
+         "value": {
+          "stringValue": "/root"
+         }
+        },
+        {
+         "key": "arguments",
+         "value": {
+          "stringValue": "{\"text\":\"three\"}"
+         }
+        },
+        {
+         "key": "output",
+         "value": {
+          "stringValue": "Wall time: 0.0131 seconds\nOutput:\n{\"result\":\"three\"}"
+         }
+        },
+        {
+         "key": "mcp_server",
+         "value": {
+          "stringValue": "reference"
+         }
+        },
+        {
+         "key": "mcp_server_origin",
+         "value": {
+          "stringValue": "stdio"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:43.141Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/tool_result.rs:54"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192723207649762",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.tool_result"
+         }
+        },
+        {
+         "key": "tool_result_seq",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "tool_name",
+         "value": {
+          "stringValue": "exec"
+         }
+        },
+        {
+         "key": "tool_namespace",
+         "value": {
+          "stringValue": "functions"
+         }
+        },
+        {
+         "key": "call_id",
+         "value": {
+          "stringValue": "call_c1f5fb27fa674d748768820a7a00955d"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "410"
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "stringValue": "true"
+         }
+        },
+        {
+         "key": "output_truncated",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "agent_name",
+         "value": {
+          "stringValue": "/root"
+         }
+        },
+        {
+         "key": "arguments",
+         "value": {
+          "stringValue": "[model text: 139 characters]\n"
+         }
+        },
+        {
+         "key": "output",
+         "value": {
+          "stringValue": "Script completed\nWall time 0.4 seconds\nOutput:\n"
+         }
+        },
+        {
+         "key": "mcp_server",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "mcp_server_origin",
+         "value": {
+          "stringValue": ""
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:43.207Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/tool_result.rs:54"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192723225331944",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.websocket_request"
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "success",
+         "value": {
+          "stringValue": "true"
+         }
+        },
+        {
+         "key": "auth.env_openai_api_key_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_present",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_codex_api_key_enabled",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "auth.env_refresh_token_url_override_present",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "auth.connection_reused",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:43.225Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:980"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192723522468005",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.sse_event"
+         }
+        },
+        {
+         "key": "event.kind",
+         "value": {
+          "stringValue": "response.completed"
+         }
+        },
+        {
+         "key": "input_token_count",
+         "value": {
+          "stringValue": "9286"
+         }
+        },
+        {
+         "key": "output_token_count",
+         "value": {
+          "stringValue": "5"
+         }
+        },
+        {
+         "key": "cached_token_count",
+         "value": {
+          "intValue": "9188"
+         }
+        },
+        {
+         "key": "cache_write_token_count",
+         "value": {
+          "intValue": "95"
+         }
+        },
+        {
+         "key": "reasoning_token_count",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "tool_token_count",
+         "value": {
+          "stringValue": "9291"
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": "262"
+         }
+        },
+        {
+         "key": "model_reasoning_effort",
+         "value": {
+          "stringValue": "low"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:43.522Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/events/session_telemetry.rs:1213"
+      },
+      {
+       "timeUnixNano": "0",
+       "observedTimeUnixNano": "1798192723530749294",
+       "severityNumber": 9,
+       "severityText": "INFO",
+       "body": null,
+       "attributes": [
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "codex.agent_response"
+         }
+        },
+        {
+         "key": "agent.type",
+         "value": {
+          "stringValue": "main"
+         }
+        },
+        {
+         "key": "turn.id",
+         "value": {
+          "stringValue": "01a2aca3-6694-7ac3-bfe7-10e02f1a9447"
+         }
+        },
+        {
+         "key": "item.id",
+         "value": {
+          "stringValue": "msg_00000000000000000000000000000001"
+         }
+        },
+        {
+         "key": "root.turn.id",
+         "value": {
+          "stringValue": "01a2aca3-6694-7ac3-bfe7-10e02f1a9447"
+         }
+        },
+        {
+         "key": "response",
+         "value": {
+          "stringValue": "ok"
+         }
+        },
+        {
+         "key": "response_length",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "response_truncated",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T09:58:43.530Z"
+         }
+        },
+        {
+         "key": "conversation.id",
+         "value": {
+          "stringValue": "01a2aca3-651d-7d11-b0e0-dd2bcd49e0b7"
+         }
+        },
+        {
+         "key": "app.version",
+         "value": {
+          "stringValue": "0.180.0"
+         }
+        },
+        {
+         "key": "auth_mode",
+         "value": {
+          "stringValue": "ApiKey"
+         }
+        },
+        {
+         "key": "originator",
+         "value": {
+          "stringValue": "codex_exec"
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        },
+        {
+         "key": "slug",
+         "value": {
+          "stringValue": "gpt-5.6-luna"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 0,
+       "traceId": "",
+       "spanId": "",
+       "eventName": "event otel/src/agent_response.rs:96"
+      }
+     ],
+     "schemaUrl": ""
+    }
+   ],
+   "schemaUrl": ""
+  }
+ ]
+}

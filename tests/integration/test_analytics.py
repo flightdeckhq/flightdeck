@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
+import pytest
 from flightdeck_sensor.core.agent_id import derive_agent_id
 
 from .conftest import (
@@ -109,6 +111,50 @@ def test_analytics_filter_flavor() -> None:
     assert flavor_b not in dims, (
         f"expected only {flavor_a} in results, but found {dims}"
     )
+
+
+def test_default_price_overrides_reach_the_estimated_cost() -> None:
+    """The stack has no pricing.yaml of its own, so these prices come from
+    the overrides inside the binary: a retired model the catalogue does
+    not list, and a fast-mode price it lacks."""
+    flavor = f"analytics-prices-{uuid.uuid4().hex[:6]}"
+    sid = str(uuid.uuid4())
+    million = 1_000_000
+    post_event(make_event(sid, flavor, "session_start"))
+    for model, extra in (
+        ("claude-opus-4-1-20250805", {}),
+        (
+            "claude-opus-5-6",
+            {"speed": "fast", "provider_metadata": {"platform": "google-cloud"}},
+        ),
+    ):
+        post_event(
+            make_event(
+                sid,
+                flavor,
+                "post_call",
+                model=model,
+                billing_mode="metered",
+                tokens_input=million,
+                tokens_output=million,
+                tokens_total=2 * million,
+                **extra,
+            )
+        )
+    wait_until(
+        lambda: get_session_event_count(sid) >= 3,
+        timeout=10,
+        msg=f"the calls were not processed for session {sid}",
+    )
+
+    resp = _get_analytics(
+        metric="estimated_cost", group_by="model", range="7d", filter_flavor=flavor
+    )
+    cost = {s["dimension"]: s["total"] for s in resp["series"]}
+    assert cost == {
+        "claude-opus-4-1-20250805": pytest.approx(15 + 75),
+        "claude-opus-5-6": pytest.approx(8 + 40),
+    }
 
 
 def test_analytics_invalid_metric_returns_400() -> None:
@@ -317,3 +363,40 @@ def test_agent_summary_400_on_malformed_uuid() -> None:
         assert False, "expected 400 on malformed agent_id"
     except urllib.error.HTTPError as e:
         assert e.code == 400, f"expected 400, got {e.code}"
+
+
+def _get_agent_summaries(agent_ids: list[str], **params: str) -> dict:
+    qs = urllib.parse.urlencode({"agent_id": ",".join(agent_ids), **params})
+    req = urllib.request.Request(
+        f"{API_URL}/v1/agents/summaries?{qs}", headers=auth_headers()
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return json.loads(resp.read())
+
+
+def test_agent_summaries_equal_the_single_summaries() -> None:
+    """GET /v1/agents/summaries answers for several agents in the order
+    asked for, each with what its own summary says, and leaves out an id
+    that names no agent."""
+    agent_a, _ = _setup_unique_agent_fixture(1500)
+    agent_b, _ = _setup_unique_agent_fixture(4000)
+
+    resp = _get_agent_summaries(
+        [agent_b, str(uuid.uuid4()), agent_a, agent_b], period="24h"
+    )
+
+    assert (resp["period"], resp["bucket"]) == ("24h", "hour")
+    assert [s["agent_id"] for s in resp["summaries"]] == [agent_b, agent_a]
+    for summary, tokens in zip(resp["summaries"], (4000, 1500), strict=True):
+        assert summary["totals"]["tokens"] >= tokens
+        assert summary == _get_agent_summary(summary["agent_id"], period="24h")
+
+
+def test_agent_summaries_refuses_a_bad_request() -> None:
+    """No id, a malformed one and more than 100 are a 400."""
+    for ids in ([], ["not-a-uuid"], [str(uuid.uuid4()) for _ in range(101)]):
+        try:
+            _get_agent_summaries(ids)
+            raise AssertionError(f"expected 400 for {len(ids)} ids")
+        except urllib.error.HTTPError as e:
+            assert e.code == 400, f"expected 400, got {e.code}"

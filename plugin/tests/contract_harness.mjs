@@ -13,6 +13,7 @@ import { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CI_PROVIDER_ENV } from "../hooks/scripts/observe_cli.mjs";
+import { NO_SERVER } from "./clean_env.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "hooks", "scripts", "observe_cli.mjs");
 
@@ -81,14 +82,25 @@ export function assertIngestionContract(p) {
     `agent_type must be coding|production (got ${p.agent_type})`,
   );
   assert.ok(
-    ["claude_code", "flightdeck_sensor"].includes(p.client_type),
-    `client_type must be claude_code|flightdeck_sensor (got ${p.client_type})`,
+    ["claude_code", "flightdeck_sensor", "opencode"].includes(p.client_type),
+    `client_type must be claude_code|flightdeck_sensor|opencode (got ${p.client_type})`,
   );
   if (p.parent_session_id != null) {
     assert.equal(typeof p.parent_session_id, "string", "parent_session_id must be a string");
     if (p.parent_session_id !== "") {
       assert.match(p.parent_session_id, UUID_RE, "parent_session_id must be a canonical UUID");
     }
+  }
+  if (p.directive_session_ids != null) {
+    assert.ok(Array.isArray(p.directive_session_ids), "directive_session_ids must be a list");
+    assert.ok(p.directive_session_ids.length <= 16, "directive_session_ids exceeds 16 entries");
+    for (const id of p.directive_session_ids) {
+      assert.match(id, UUID_RE, "directive_session_ids must hold canonical UUIDs");
+    }
+  }
+  if (p.turn_id != null) {
+    assert.equal(typeof p.turn_id, "string", "turn_id must be a string");
+    assert.match(p.turn_id, /^[!-~]{1,128}$/, "turn_id must be 1 to 128 printable ASCII characters without spaces");
   }
   if (p.agent_role != null) {
     assert.equal(typeof p.agent_role, "string", "agent_role must be a string");
@@ -289,7 +301,7 @@ export function assertTokenCostContract(p) {
 
 export function runScript(stdinData, env, extraArgs = []) {
   return new Promise((resolve) => {
-    const started = Date.now();
+    const started = performance.now();
     const child = execFile(
       process.execPath,
       [SCRIPT, ...extraArgs],
@@ -299,7 +311,7 @@ export function runScript(stdinData, env, extraArgs = []) {
           code: error ? error.code ?? 1 : 0,
           stdout,
           stderr,
-          wallMs: Date.now() - started,
+          wallMs: performance.now() - started,
         });
       },
     );
@@ -326,6 +338,7 @@ export function hookEnv(recordEnv, overrides) {
   return {
     ...base,
     ...recordEnv,
+    FLIGHTDECK_SERVER: NO_SERVER,
     FLIGHTDECK_QUIET: "1",
     TMPDIR: privateTmp,
     TEMP: privateTmp,
@@ -504,11 +517,11 @@ export function startGatedServer() {
 // value. The deadline is a safety bound against a hung worker, not a
 // wait -- the loop returns the moment the condition holds.
 export async function pollUntil(predicate, label, deadlineMs = 15000) {
-  const start = Date.now();
+  const start = performance.now();
   for (;;) {
     const value = predicate();
     if (value) return value;
-    if (Date.now() - start > deadlineMs) {
+    if (performance.now() - start > deadlineMs) {
       throw new Error(`pollUntil(${label}): condition not met within ${deadlineMs} ms`);
     }
     await new Promise((r) => setTimeout(r, 20));

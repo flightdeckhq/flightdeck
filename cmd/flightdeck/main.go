@@ -24,6 +24,7 @@ import (
 
 	apiapp "github.com/flightdeckhq/flightdeck/api/app"
 	ingestionapp "github.com/flightdeckhq/flightdeck/ingestion/app"
+	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 	"github.com/flightdeckhq/flightdeck/internal/backup"
 	"github.com/flightdeckhq/flightdeck/internal/bootstrap"
 	"github.com/flightdeckhq/flightdeck/internal/cli"
@@ -110,7 +111,24 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// hookAgents are the coding agents whose hooks `flightdeck agent-hook` can
+// handle. No agent has a handler yet; the tests add one of their own.
+var hookAgents []agenthook.Agent
+
 func run(args []string, stdout, stderr *os.File) int {
+	if len(args) > 0 && args[0] == agenthook.Subcommand {
+		// First and apart: a coding agent runs it before every tool call and
+		// reads any other exit status as a refusal.
+		agenthook.Main(args[1:], agenthook.IO{
+			Agents:  hookAgents,
+			Version: version,
+			Getenv:  os.Getenv,
+			Stdin:   os.Stdin,
+			Stdout:  stdout,
+			Exit:    os.Exit,
+		})
+		return 0
+	}
 	if len(args) > 0 && args[0] == cli.ConnectCommand {
 		// Ctrl+C or SIGTERM cancels the command, which ends the agent CLI
 		// it runs: that CLI is in a process group of its own, which the
@@ -119,6 +137,7 @@ func run(args []string, stdout, stderr *os.File) int {
 		defer stop()
 		return connect.Main(ctx, args[1:], connect.IO{
 			Registry: connect.Default(),
+			Version:  version,
 			Getenv:   os.Getenv,
 			Stdin:    os.Stdin,
 			Stdout:   stdout,
@@ -387,6 +406,10 @@ func bind(opts cli.Options) (*listeners, error) {
 }
 
 func serveAll(opts cli.Options, stdout *os.File) error {
+	// Before the first line is written, and before the data dir's lock: a
+	// service that fails and is started again for ever fills its log too.
+	serviceLog := outputLog{stdout: stdout, stderr: os.Stderr, path: filepath.Join(opts.DataDir, datadir.ServiceLogFile)}
+	serviceLog.capAndReport()
 	dev := bootstrap.DevMode(opts.Listen, opts.Domain)
 	// Read before setServiceEnv adds the services' variables: the check
 	// of the agents runs their commands in this, without the server's own.
@@ -536,6 +559,8 @@ func serveAll(opts cli.Options, stdout *os.File) error {
 		}
 	}()
 
+	defer serviceLog.keepCapped(logCapInterval)()
+
 	// What is opened from here on is closed by the defers in reverse:
 	// the storage bus, the services' database handles and the database,
 	// the NATS connections, the embedded NATS server. The database
@@ -597,6 +622,15 @@ func serveAll(opts cli.Options, stdout *os.File) error {
 		return migrateFailed(err, database, layout)
 	}
 	slog.Info("database schema is current", "backend", database.backend)
+	// The planner's statistics after the migrations, so an index one
+	// created is analyzed, and before the handle is shared, so every
+	// service's read connections plan with them. Nothing writes yet, so
+	// it takes as long as the file needs, up to 30 s: a moment when the
+	// statistics are current, seconds on a large database read from disk.
+	statistics, err := db.GatherStatistics(ctx)
+	if err != nil {
+		slog.Warn("database statistics not gathered; queries plan without them until the hourly refresh", "err", err)
+	}
 	// Each service gets a handle of its own on that database, so the
 	// dashboard's listing queries cannot take the connections the
 	// workers need for every event: on SQLite the handles share the
@@ -679,7 +713,7 @@ func serveAll(opts cli.Options, stdout *os.File) error {
 		// by, written before the start-up block says it serves.
 		defer recordInstance(layout.Root, lns.plain.Addr().String(), os.Getpid())()
 	}
-	printBanner(stdout, opts, dev, token, hosts, layout, database, embedded != nil, before)
+	printBanner(stdout, opts, dev, token, hosts, layout, database, embedded != nil, before, statistics)
 	if dev {
 		// Where the coding agents on this machine report, beside serving
 		// and never in its way; the first signal cancels it, and the stop
@@ -890,6 +924,9 @@ func setServiceEnv(opts cli.Options, databaseURL string, dev bool, secrets *data
 		// the URL of either backend.
 		"FLIGHTDECK_POSTGRES_URL": databaseURL,
 		"FLIGHTDECK_JWT_SECRET":   secrets.JWTSecret,
+		// Set whatever it is, so a variable the flag overrode does not
+		// reach the services.
+		cli.OTLPContentEnv: opts.OTLPContent,
 	}
 	if opts.NatsURL != "" {
 		set["FLIGHTDECK_NATS_URL"] = opts.NatsURL
@@ -921,7 +958,7 @@ func setServiceEnv(opts cli.Options, databaseURL string, dev bool, secrets *data
 }
 
 func printBanner(w *os.File, opts cli.Options, dev bool, token bootstrap.Result, hosts router.HostPolicy, layout datadir.Layout, db database,
-	embedded bool, before *migrationCopy) {
+	embedded bool, before *migrationCopy, statistics time.Duration) {
 	base, anyInterface := publicURL(opts)
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
 	p("\nFlightdeck %s\n\n", version)
@@ -965,8 +1002,20 @@ func printBanner(w *os.File, opts cli.Options, dev bool, token bootstrap.Result,
 	default:
 		p("  Backup      %s   (schema version %d, kept before this start migrated it to %d)\n", before.Copy.Path, before.from, before.to)
 	}
+	if statistics >= statisticsNoticeAfter {
+		p("  Statistics  gathered for the query planner in %s   (once: after an upgrade, or when a table has grown tenfold)\n",
+			statistics.Round(100*time.Millisecond))
+	}
 	p("\nPress Ctrl+C to stop.\n\n")
 }
+
+// statisticsNoticeAfter is how long gathering the database's planner
+// statistics may take at start before the start-up block says so. When
+// they are current it takes about a millisecond; two seconds is past
+// any warm gathering of a million events (0.15 s), so the line explains
+// a start that read a large database from disk (14 s for a cold file of
+// 1,000,000 events) and is absent otherwise.
+const statisticsNoticeAfter = 2 * time.Second
 
 // publicHint is the line under the development token in the start-up
 // block: how to let other machines in, and what that exposes.

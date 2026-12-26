@@ -1,0 +1,12 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "7c9bcbc9-7765-4409-a485-91c4cc02b9f7",
+ "timestamp": 1798209898843,
+ "cwd": "/home/user/project",
+ "toolName": "bash",
+ "toolInput": {
+  "command": "[dropped by the recorder]"
+ },
+ "permissionSuggestions": [],
+ "traceparent": "00-5c110370ce1f7e7abc8d4ab11ec365fb-13d7ca228b69b928-01"
+}

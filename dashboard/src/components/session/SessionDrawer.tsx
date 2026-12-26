@@ -6,7 +6,6 @@ import { TruncatedText } from "@/components/ui/TruncatedText";
 import { useKeyedFetch } from "@/hooks/useKeyedFetch";
 import { invalidateSessionCache, useSession } from "@/hooks/useSession";
 import { useFleetStore, type SessionChange } from "@/store/fleet";
-import { SHUTDOWN_GRACE_PERIOD_MS, SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
 import {
   CLIENT_TYPE_LABEL,
   ClientType,
@@ -21,35 +20,33 @@ import {
 } from "@/lib/agent-identity";
 import { DirectiveCard } from "@/components/directives/DirectiveCard";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogTrigger,
-  DialogContent,
-  DialogTitle,
-  DialogClose,
-} from "@/components/ui/dialog";
 import { TokenUsageBar } from "./TokenUsageBar";
 import { EMBEDDINGS_EVENT_TYPE, PromptViewer } from "./PromptViewer";
 import { NoEventContent, NoRunContent } from "./NoEventContent";
 import { SignalPromptsPanel } from "./SignalContentViewer";
+import { StopAgentControl } from "./StopAgentControl";
 import { SubAgentsTab } from "./SubAgentsTab";
 import { EnrichmentSummary } from "@/components/events/EnrichmentSummary";
 import { SurroundingEventsList } from "@/components/events/SurroundingEventsList";
 import { EventRow } from "./EventRow";
-import { createDirective, fetchBulkEvents, fetchOlderEvents, fetchSession, fetchSessions, resolveMCPPolicy } from "@/lib/api";
+import { fetchBulkEvents, fetchOlderEvents, fetchSession, fetchSessions, resolveMCPPolicy } from "@/lib/api";
 import {
   MCPServerDecisionText,
   type MCPServerDecision,
 } from "@/components/policy/MCPServerDecisionText";
-import {
-  sessionRunsCustomDirectives,
-  sessionSupportsDirectives,
-} from "@/lib/directives";
+import { sessionRunsCustomDirectives } from "@/lib/directives";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 import { CodingAgentBadge } from "@/components/ui/coding-agent-badge";
 import { RelationshipPill } from "@/components/facets/RelationshipPill";
 import { getClaudeCodeVersion, isClaudeCodeSession } from "@/lib/models";
-import { attachmentStartIds, getBadge, getSummaryRows, truncateSessionId } from "@/lib/events";
+import {
+  attachmentStartIds,
+  endedInterrupted,
+  getBadge,
+  getSummaryRows,
+  runStateLabel,
+  truncateSessionId,
+} from "@/lib/events";
 import { oldestEvent } from "@/lib/event-order";
 import { getProvider } from "@/lib/models";
 import { ProviderLogo } from "@/components/ui/provider-logo";
@@ -74,6 +71,15 @@ export function tabContentView(tab: DrawerTab, selectedPromptEventId: string | n
   if (tab !== "prompts") return tab;
   return selectedPromptEventId ? `prompts-call:${selectedPromptEventId}` : "prompts-list";
 }
+
+/** The Back button of a call open in the Prompts tab, which the drawer
+ *  finds by this id to give it focus when the call opens. */
+const PROMPTS_CALL_BACK_TEST_ID = "prompts-call-back";
+/** An event's "← Back to run", the "Open full detail →" that opens it and
+ *  the prefix of the drawer's tabs, found the same way. */
+const DETAIL_BACK_TEST_ID = "back-to-session";
+const OPEN_DETAIL_TEST_ID = "open-full-detail";
+const DRAWER_TAB_TEST_ID_PREFIX = "drawer-tab-";
 
 /** The Prompts list's row of the call ``eventId`` in the tab content
  *  ``container``, when the list shows it. */
@@ -101,38 +107,30 @@ export const DEFAULT_EVENTS_LIMIT: (typeof EVENTS_LIMIT_OPTIONS)[number] = 100;
 
 type StateBadge = { bg: string; color: string; border: string };
 
+/** A state's badge: its hue as the tint and border, and a badge text
+ *  token for the label, which reads over the tint in both themes where
+ *  the hue itself may not (closed's is almost the dark drawer's own
+ *  surface). */
+function stateBadgeOf(hue: string, text: string): StateBadge {
+  return {
+    bg: `color-mix(in srgb, var(${hue}) 15%, transparent)`,
+    color: `var(${text})`,
+    border: `color-mix(in srgb, var(${hue}) 30%, transparent)`,
+  };
+}
+
 // Closed-state badge serves double duty as the safe-default when an
 // unrecognised state string slips in (the lookup misses and we fall
 // through to this object). Declared standalone so the fallback at
 // `stateBadge` doesn't return `undefined` under noUncheckedIndexedAccess.
-const CLOSED_STATE_BADGE: StateBadge = {
-  bg: "color-mix(in srgb, var(--status-closed) 15%, transparent)",
-  color: "var(--status-closed)",
-  border: "color-mix(in srgb, var(--status-closed) 30%, transparent)",
-};
+const CLOSED_STATE_BADGE = stateBadgeOf("--status-closed", "--event-lifecycle-badge-text");
 
 const stateBadgeStyles: Record<string, StateBadge> = {
-  active: {
-    bg: "color-mix(in srgb, var(--status-active) 15%, transparent)",
-    color: "var(--status-active)",
-    border: "color-mix(in srgb, var(--status-active) 30%, transparent)",
-  },
-  idle: {
-    bg: "color-mix(in srgb, var(--status-idle) 15%, transparent)",
-    color: "var(--status-idle)",
-    border: "color-mix(in srgb, var(--status-idle) 30%, transparent)",
-  },
-  stale: {
-    bg: "color-mix(in srgb, var(--status-stale) 15%, transparent)",
-    color: "var(--status-stale)",
-    border: "color-mix(in srgb, var(--status-stale) 30%, transparent)",
-  },
+  active: stateBadgeOf("--status-active", "--success-badge-text"),
+  idle: stateBadgeOf("--status-idle", "--warning-badge-text"),
+  stale: stateBadgeOf("--status-stale", "--event-degrade-badge-text"),
   closed: CLOSED_STATE_BADGE,
-  lost: {
-    bg: "color-mix(in srgb, var(--status-lost) 15%, transparent)",
-    color: "var(--status-lost)",
-    border: "color-mix(in srgb, var(--status-lost) 30%, transparent)",
-  },
+  lost: stateBadgeOf("--status-lost", "--danger-badge-text"),
 };
 
 /** Whether a live change reports a state or ended_at other than
@@ -407,19 +405,15 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
     });
   }, [sessionId]);
 
-  const { data, loading } = useSession(sessionId, eventsLimit, revalidationKey);
+  // Read anew each time a run is opened: one read before may have ended
+  // since, and must not show as active with a Stop Agent button.
+  const { data, loading, outdated } = useSession(sessionId, eventsLimit, revalidationKey, true);
   useEffect(() => {
-    shownRunRef.current = data?.session
+    shownRunRef.current = data?.session && !outdated
       ? { state: data.session.state, ended_at: data.session.ended_at ?? null }
       : null;
-  }, [data?.session]);
+  }, [data?.session, outdated]);
   const customDirectives = useFleetStore((s) => s.customDirectives);
-  const shuttingDown = useFleetStore((s) => s.shuttingDown);
-  const markShuttingDown = useFleetStore((s) => s.markShuttingDown);
-  const [killLoading, setKillLoading] = useState(false);
-  const [killSent, setKillSent] = useState(false);
-  const [killError, setKillError] = useState<string | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DrawerTab>(initialTab ?? "timeline");
 
   // Re-apply the caller-supplied initial tab whenever the drawer is
@@ -443,6 +437,34 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
   const [focusedPromptEventId, setFocusedPromptEventId] = useState<
     string | null
   >(null);
+  // Internal detail event — set when user clicks "Open full detail" within the drawer
+  const [internalDetailEvent, setInternalDetailEvent] = useState<AgentEvent | null>(null);
+  // When user clicks back, dismiss the direct event detail locally
+  const [directDismissed, setDirectDismissed] = useState(false);
+  // What is open belongs to its run: a call or an event's detail left
+  // open would show under the next run's header. Adjusted during render,
+  // so no frame of the next run shows it.
+  const [openedInSessionId, setOpenedInSessionId] = useState(sessionId);
+  if (sessionId !== openedInSessionId) {
+    setOpenedInSessionId(sessionId);
+    setSelectedEventId(null);
+    setFocusedPromptEventId(null);
+    setInternalDetailEvent(null);
+    setDirectDismissed(false);
+  }
+  // Back dismisses the event the parent passed, not the next one: another
+  // circle of the same run opens its own.
+  const directEventId = directEventDetail?.id ?? null;
+  const [passedEventId, setPassedEventId] = useState(directEventId);
+  if (directEventId !== passedEventId) {
+    setPassedEventId(directEventId);
+    setDirectDismissed(false);
+  }
+  // Derive active detail event from props OR internal state
+  const activeDetailEvent = directDismissed
+    ? internalDetailEvent
+    : (directEventDetail ?? internalDetailEvent);
+  const detailOpen = activeDetailEvent !== null;
   const [runtimeExpanded, setRuntimeExpanded] = useState(false);
   const [mcpServersExpanded, setMcpServersExpanded] = useState(false);
 
@@ -463,6 +485,26 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
       if (tabContentRef.current === el) tabContentRef.current = null;
     };
   }, []);
+  // The mounted panels by run (the one of a run switched away from is
+  // still sliding out), and the open run's. By run, because a quick
+  // return to a run brings its panel back without mounting it again.
+  const panels = useRef<Map<string, HTMLElement>>(new Map());
+  const openPanel = useRef<HTMLElement | null>(null);
+  const attachPanel = useCallback((el: HTMLDivElement | null) => {
+    const run = el?.dataset.sessionId;
+    if (!el || !run) return;
+    const mounted = panels.current;
+    mounted.set(run, el);
+    return () => {
+      if (mounted.get(run) === el) mounted.delete(run);
+    };
+  }, []);
+  const keepFocusInDrawer = useCallback((control: HTMLElement | null): boolean => {
+    const panel = openPanel.current;
+    if (!panel || panel.contains(control)) return false;
+    panel.focus({ preventScroll: true });
+    return true;
+  }, []);
   const scrollPositions = useRef<Map<string, number>>(new Map());
   // The call open in the Prompts tab, and, when it was opened from the
   // list, its row's distance from the top of the tab content then. "←
@@ -473,6 +515,11 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
   // Prompts →", scrolls its highlighted row into view; then focuses it,
   // or the Prompts tab when the row is no longer in the list.
   const openedPromptRow = useRef<{ id: string; offsetTop: number | null } | null>(null);
+  // Set while a call the user just opened waits to be shown: the control
+  // that opened it goes away with the view it was in, so focus moves to
+  // the call's Back button instead of falling to the page. Not set when
+  // the user returns to the Prompts tab with a call still open.
+  const focusOpenedCall = useRef(false);
   const promptsTabRef = useRef<HTMLButtonElement | null>(null);
   // As the tab content's ref: the previous run's drawer, animating out,
   // must not clear the next run's tab.
@@ -483,15 +530,37 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
       if (promptsTabRef.current === el) promptsTabRef.current = null;
     };
   }, []);
+  // Set when the user opens an event's full detail or goes back from it:
+  // the control they pressed goes away with the view it was in. The
+  // return names the event, whose row has the control that opened it.
+  const focusOpenedDetail = useRef(false);
+  const returnFromDetail = useRef<string | null>(null);
   const contentView = tabContentView(activeTab, selectedEventId);
   useLayoutEffect(() => {
     scrollPositions.current = new Map();
     openedPromptRow.current = null;
+    focusOpenedCall.current = false;
+    focusOpenedDetail.current = false;
+    returnFromDetail.current = null;
+    // The control the user pressed to switch runs slides out with the
+    // previous run's panel and is then removed: focus goes to the next
+    // run's. Focus outside the drawer stays where it is.
+    const previous = openPanel.current;
+    openPanel.current = sessionId ? (panels.current.get(sessionId) ?? null) : null;
+    if (previous !== openPanel.current && previous?.contains(document.activeElement)) {
+      openPanel.current?.focus({ preventScroll: true });
+    }
   }, [sessionId]);
   useLayoutEffect(() => {
     const el = tabContentRef.current;
     if (!el) return;
     el.scrollTop = scrollPositions.current.get(contentView) ?? 0;
+    if (focusOpenedCall.current) {
+      focusOpenedCall.current = false;
+      const back = el.querySelector<HTMLElement>(`[data-testid="${PROMPTS_CALL_BACK_TEST_ID}"]`);
+      (back ?? promptsTabRef.current)?.focus({ preventScroll: true });
+      return;
+    }
     const opened = openedPromptRow.current;
     if (contentView !== tabContentView("prompts", null) || !opened) return;
     openedPromptRow.current = null;
@@ -509,7 +578,26 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
     const box = row.getBoundingClientRect();
     const view = el.getBoundingClientRect();
     if (box.top < view.top || box.bottom > view.bottom) row.scrollIntoView({ block: "nearest" });
-  }, [contentView]);
+    // An event's detail replaces the tab content: back from it, the view
+    // is a new container, and returns to its position too.
+  }, [contentView, detailOpen]);
+  useLayoutEffect(() => {
+    const panel = openPanel.current;
+    if (!panel) return;
+    const control = (testId: string) => panel.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+    if (detailOpen) {
+      if (focusOpenedDetail.current) control(DETAIL_BACK_TEST_ID)?.focus({ preventScroll: true });
+      focusOpenedDetail.current = false;
+      return;
+    }
+    const returned = returnFromDetail.current;
+    returnFromDetail.current = null;
+    if (returned === null) return;
+    // One row is expanded at a time; it is the opened event's unless the
+    // event was opened from outside the drawer.
+    const opener = returned === expandedEventId ? control(OPEN_DETAIL_TEST_ID) : null;
+    (opener ?? control(DRAWER_TAB_TEST_ID_PREFIX + activeTab) ?? panel).focus();
+  }, [detailOpen]); // eslint-disable-line react-hooks/exhaustive-deps -- acts on the change alone, with that render's row and tab
 
   // Filter the fleet-wide custom directive list down to ones
   // registered for this session's flavor. The Directives tab button
@@ -572,16 +660,6 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
   const showSubAgentsTab =
     !!data?.session.parent_session_id || hasChildren;
 
-  // Internal detail event — set when user clicks "Open full detail" within the drawer
-  const [internalDetailEvent, setInternalDetailEvent] = useState<AgentEvent | null>(null);
-  // When user clicks back, dismiss the direct event detail locally
-  const [directDismissed, setDirectDismissed] = useState(false);
-
-  // Derive active detail event from props OR internal state
-  const activeDetailEvent = directDismissed
-    ? internalDetailEvent
-    : (directEventDetail ?? internalDetailEvent);
-
   // Get events: prefer eventsCache (live), fall back to REST data.
   // ``eventsCache`` is a module-level Map read inside the memo body.
   // The memo intentionally re-runs on every ``version`` /
@@ -600,6 +678,10 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
     }
     return data?.events ?? [];
   }, [sessionId, version, paginationVersion, data?.events]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Whether the run's latest end says it was cut off, for the state badge.
+  const lastEndInterrupted = useMemo(() => endedInterrupted(drawerEvents), [drawerEvents]);
+  const endedByInterrupt = drawerSession?.state === "closed" && lastEndInterrupted;
 
   // Reverse once, memoized — newest first
   const displayEvents = useMemo(
@@ -666,42 +748,6 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
   }, [sessionId, loadingOlder, hasMoreOlder, eventsLimit]);
 
   const session = data?.session;
-  const isTerminal = session?.state === "closed" || session?.state === "lost";
-  const isShuttingDown =
-    !!session && shuttingDown.has(session.session_id);
-  const hasPending =
-    session?.has_pending_directive || killSent || isShuttingDown;
-  // Hide the Stop Agent button for observer-only sessions (Claude Code
-  // and any future hook-based plugin). Those sessions never poll for
-  // directives, so the kill switch would silently no-op and mislead
-  // the operator. See dashboard/src/lib/directives.ts.
-  const supportsStop = !session || sessionSupportsDirectives(session);
-  const showButton = session && !isTerminal && supportsStop;
-
-  async function handleKill() {
-    if (!session) return;
-    setKillLoading(true);
-    setKillError(null);
-    try {
-      await createDirective({
-        action: "shutdown",
-        session_id: session.session_id,
-        reason: "manual_kill_switch",
-        grace_period_ms: SHUTDOWN_GRACE_PERIOD_MS,
-      });
-      // Mark in the fleet store so every view (not just this drawer)
-      // sees the pending shutdown until the session transitions to
-      // closed via a WebSocket update.
-      markShuttingDown(session.session_id);
-      setKillSent(true);
-      setDialogOpen(false);
-      setTimeout(() => setKillSent(false), SUCCESS_MESSAGE_DISPLAY_MS);
-    } catch (e) {
-      setKillError((e as Error).message);
-    } finally {
-      setKillLoading(false);
-    }
-  }
 
   function handleViewPrompts(eventId: string) {
     setActiveTab("prompts");
@@ -717,6 +763,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
     // is no place in it to return to).
     scrollPositions.current.delete(tabContentView("prompts", eventId));
     openedPromptRow.current = { id: eventId, offsetTop: null };
+    focusOpenedCall.current = true;
     setSelectedEventId(eventId);
     setFocusedPromptEventId(eventId);
   }
@@ -728,9 +775,13 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
       {sessionId && (
         <motion.div
           key={sessionId}
+          ref={attachPanel}
           data-testid="session-drawer"
           data-session-id={sessionId}
-          className="fixed right-0 top-0 z-40 flex h-full w-[520px] flex-col"
+          role="group"
+          aria-label={`Run ${truncateSessionId(sessionId)}`}
+          tabIndex={-1}
+          className="fixed right-0 top-0 z-40 flex h-full w-[520px] flex-col focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent)"
           style={{
             background: "var(--surface)",
             borderLeft: "1px solid var(--border)",
@@ -784,83 +835,28 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                       </Tooltip>
                     </TooltipProvider>
                   )}
-                  <span
-                    data-testid="session-drawer-state"
-                    data-state={session.state}
-                    className="rounded-sm font-mono text-[10px] px-1.5 py-0.5"
-                    style={{
-                      background: stateBadge.bg,
-                      color: stateBadge.color,
-                      border: `1px solid ${stateBadge.border}`,
-                      borderRadius: 3,
-                    }}
-                  >
-                    {session.state}
-                  </span>
+                  {!outdated && (
+                    <span
+                      data-testid="session-drawer-state"
+                      data-state={session.state}
+                      className="rounded-sm font-mono text-[10px] px-1.5 py-0.5"
+                      style={{
+                        background: stateBadge.bg,
+                        color: stateBadge.color,
+                        border: `1px solid ${stateBadge.border}`,
+                        borderRadius: 3,
+                      }}
+                    >
+                      {runStateLabel(session.state, endedByInterrupt)}
+                    </span>
+                  )}
                 </>
               )}
               {!session && <span className="text-[13px]" style={{ color: "var(--text)" }}>Run</span>}
             </div>
             <div className="flex items-center gap-2">
-              {showButton && (
-                <>
-                  {hasPending ? (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            size="sm"
-                            disabled
-                            data-testid="shutdown-pending-indicator"
-                            aria-label="Shutdown in progress"
-                            className="opacity-80 pointer-events-none animate-pulse"
-                            style={{
-                              background: "var(--status-lost)",
-                              color: "white",
-                            }}
-                          >
-                            Shutdown pending
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Shutdown in progress</TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  ) : (
-                    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                      <DialogTrigger asChild>
-                        <Button
-                          size="sm"
-                          data-testid="session-drawer-stop-agent"
-                          className="bg-(--danger) text-white hover:bg-(--danger)/90"
-                        >
-                          Stop Agent
-                        </Button>
-                      </DialogTrigger>
-                      <DialogContent>
-                        <DialogTitle>Stop this agent?</DialogTitle>
-                        <p className="text-sm text-text-muted">
-                          The agent will receive the shutdown directive on its next LLM call and terminate gracefully.
-                        </p>
-                        <div className="flex justify-end gap-2 pt-4">
-                          <DialogClose asChild>
-                            <Button variant="ghost" size="sm">Cancel</Button>
-                          </DialogClose>
-                          <Button
-                            size="sm"
-                            className="bg-(--danger) text-white hover:bg-(--danger)/90"
-                            onClick={handleKill}
-                            disabled={killLoading}
-                          >
-                            {killLoading ? "Sending..." : "Stop Agent"}
-                          </Button>
-                        </div>
-                      </DialogContent>
-                    </Dialog>
-                  )}
-                </>
-              )}
-              {killError && (
-                <span className="text-xs" style={{ color: "var(--danger)" }}>{killError}</span>
+              {session && !outdated && (
+                <StopAgentControl session={session} keepFocusInDrawer={keepFocusInDrawer} />
               )}
               <button
                 onClick={onClose}
@@ -878,7 +874,12 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
             <EventDetailView
               event={activeDetailEvent}
               session={session ?? null}
-              onBack={() => { setInternalDetailEvent(null); setDirectDismissed(true); onClearDirectEvent?.(); }}
+              onBack={() => {
+                returnFromDetail.current = activeDetailEvent.id;
+                setInternalDetailEvent(null);
+                setDirectDismissed(true);
+                onClearDirectEvent?.();
+              }}
             />
           )}
 
@@ -1059,7 +1060,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                   label above a mono value; OS / orchestration icons
                   sit inline with the Platform field, the provider
                   logo sits inline with the Model field. */}
-              <MetadataBar session={data.session} />
+              <MetadataBar session={data.session} outdated={outdated} />
 
 
               {/* Runtime context panel — only renders when the session
@@ -1111,7 +1112,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                   <button
                     key={tab}
                     ref={tab === "prompts" ? attachPromptsTab : undefined}
-                    data-testid={`drawer-tab-${tab}`}
+                    data-testid={DRAWER_TAB_TEST_ID_PREFIX + tab}
                     className="pb-2 text-xs font-medium capitalize transition-colors"
                     style={activeTab === tab
                       ? { color: "var(--text)", borderBottom: "2px solid var(--accent)" }
@@ -1157,7 +1158,10 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                     expandedEventId={expandedEventId}
                     onToggleExpand={(id) => setExpandedEventId(expandedEventId === id ? null : id)}
                     onViewPrompts={handleViewPrompts}
-                    onOpenDetail={setInternalDetailEvent}
+                    onOpenDetail={(event) => {
+                      focusOpenedDetail.current = true;
+                      setInternalDetailEvent(event);
+                    }}
                     eventsLimit={eventsLimit}
                     onLimitChange={handleLimitChange}
                     hasMoreOlder={hasMoreOlder}
@@ -1179,6 +1183,7 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                         const el = tabContentRef.current;
                         const row = el ? promptsRowIn(el, id) : null;
                         openedPromptRow.current = { id, offsetTop: el && row ? offsetIn(el, row) : null };
+                        focusOpenedCall.current = true;
                       }
                       setSelectedEventId(id);
                       // Clear the focused-row treatment only when
@@ -1938,7 +1943,14 @@ function MetadataCell({ label, children, title, testId }: MetadataCellProps) {
  * with no data render an em-dash so the column structure stays
  * legible across sessions with mixed context coverage.
  */
-function MetadataBar({ session }: { session: SessionType }) {
+function MetadataBar({
+  session,
+  outdated = false,
+}: {
+  session: SessionType;
+  /** ``session`` was read before this opening of the run. */
+  outdated?: boolean;
+}) {
   const ctx = session.context as Record<string, unknown> | undefined;
   const os = ctxString(ctx, "os");
   const archStr = ctxString(ctx, "arch");
@@ -2025,7 +2037,11 @@ function MetadataBar({ session }: { session: SessionType }) {
 
       <MetadataCell label="Duration">
         <span data-testid="metadata-duration">
-          {formatDuration(session.started_at, session.ended_at)}
+          {/* A run last read as open may have ended since, so its
+              duration waits for the new read, as its state does. */}
+          {outdated && !session.ended_at
+            ? "—"
+            : formatDuration(session.started_at, session.ended_at)}
         </span>
       </MetadataCell>
 
@@ -2257,7 +2273,7 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       <div className="flex h-8 shrink-0 items-center px-3" style={{ background: "var(--bg-elevated)", borderBottom: "1px solid var(--border-subtle)" }}>
-        <button className="text-xs" style={{ color: "var(--accent)" }} onClick={onBack} data-testid="back-to-session">← Back to run</button>
+        <button className="text-xs" style={{ color: "var(--accent)" }} onClick={onBack} data-testid={DETAIL_BACK_TEST_ID}>← Back to run</button>
       </div>
       <div className="flex h-14 shrink-0 items-center gap-2 px-4" style={{ borderBottom: "1px solid var(--border)" }}>
         <span className="flex h-[18px] min-w-[88px] shrink-0 items-center justify-center whitespace-nowrap rounded-sm px-2 font-mono text-[10px] font-semibold uppercase"
@@ -2296,7 +2312,7 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
         )}
         {activeTab === "prompts" && (
           event.event_type === "session_signal"
-            ? <SignalPromptsPanel event={event} />
+            ? <SignalPromptsPanel event={event} session={session} />
             : event.has_content
               ? (
                 <PromptViewer
@@ -2380,7 +2396,15 @@ export function PromptsTab({
     return (
       <div className="flex flex-col">
         <div className="px-3 py-2" style={{ borderBottom: "1px solid var(--border)" }}>
-          <Button variant="ghost" size="sm" className="text-xs" onClick={() => onSelectEvent(null)}>← Back to event list</Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-xs"
+            data-testid={PROMPTS_CALL_BACK_TEST_ID}
+            onClick={() => onSelectEvent(null)}
+          >
+            ← Back to event list
+          </Button>
         </div>
         <PromptViewer
           eventId={selectedEventId}

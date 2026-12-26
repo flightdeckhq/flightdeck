@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
 )
@@ -49,13 +51,17 @@ const (
 	// stateOutdated: found, too old to connect (Detection.Outdated); the
 	// installers ask nothing and print the hint to update it.
 	stateOutdated = "outdated"
+	// fieldPreview is the fourth field of an agent whose integration is a
+	// preview. Every other line has three.
+	fieldPreview = "preview"
 )
 
 // IO is what one run of the command reads and writes.
 type IO struct {
 	// Registry is the connectors the command knows.
 	Registry Registry
-	// Getenv reads a variable ("" when unset): FLIGHTDECK_TOKEN.
+	// Getenv reads a variable ("" when unset): FLIGHTDECK_TOKEN and those
+	// of readShell.
 	Getenv func(string) string
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -63,6 +69,9 @@ type IO struct {
 	// Interactive is true when stdin and stdout are a terminal: the
 	// command then asks before it changes anything, unless --yes.
 	Interactive bool
+	// Version is this binary's version, which a connector writes into the
+	// file it saves.
+	Version string
 	// Answers reports whether a Flightdeck answers at a server on this
 	// machine; nil is the health check of the binary (flightdeckAnswers).
 	Answers AnswersFunc
@@ -82,8 +91,13 @@ func Main(ctx context.Context, args []string, rt IO) int {
 	var yes bool
 	fs.BoolVar(&yes, "yes", false, "do not ask before changing anything")
 	fs.BoolVar(&yes, "y", false, "shorthand for --yes")
-	detected := fs.Bool("detected", false, "print one line per agent found on this machine: id, connected, not-connected or outdated, name, separated by tabs (for scripts)")
+	detected := fs.Bool("detected", false, "print one line per agent found on this machine: id, connected, not-connected or outdated, name and, for a preview, the word preview, separated by tabs (for scripts)")
 	dryRun := fs.Bool("dry-run", false, "print what connecting (or with --remove, disconnecting) would change and what the integration records, and change nothing")
+	enforce := fs.Bool("enforce", false, "let Flightdeck stop the agent and hold it to token budgets (saved; off until turned on)")
+	noEnforce := fs.Bool("no-enforce", false, "turn that off again")
+	capture := fs.Bool("capture", false, "record content: prompts, answers, tool inputs and results (saved; on until turned off)")
+	noCapture := fs.Bool("no-capture", false, "keep content back; tokens, models and tool names are still recorded")
+	billing := fs.String("billing-mode", "", "how the agent's calls are paid for, when it cannot tell: `mode` is "+strings.Join(billingModes, ", ")+" (saved)")
 	fs.Usage = func() { usage(rt.Stderr, rt.Registry, fs) }
 
 	// Flags may come before or after the agent's id.
@@ -143,9 +157,31 @@ func Main(ctx context.Context, args []string, rt IO) int {
 	if !ok {
 		return fail("no agent named %q; the agents are %s (flightdeck connect lists them)", positional[0], strings.Join(rt.Registry.IDs(), ", "))
 	}
+	asked := Choices{Billing: *billing}
+	for _, pair := range []struct {
+		name    string
+		on, off *bool
+		choice  **bool
+	}{{"enforce", enforce, noEnforce, &asked.Enforce}, {"capture", capture, noCapture, &asked.Capture}} {
+		switch onGiven, offGiven := given[pair.name], given["no-"+pair.name]; {
+		case onGiven && offGiven:
+			return fail("--%s and --no-%s were both given; give one of them", pair.name, pair.name)
+		case onGiven:
+			*pair.choice = pair.on
+		case offGiven:
+			value := !*pair.off
+			*pair.choice = &value
+		}
+	}
+	if given["billing-mode"] && !slices.Contains(billingModes, *billing) {
+		return fail("--billing-mode takes one of %s", strings.Join(billingModes, ", "))
+	}
 	if *remove {
 		if given["server"] || given["port"] || given["token-file"] {
 			return fail("--remove takes no --server, --port or --token-file")
+		}
+		if asked != (Choices{}) {
+			return fail("--remove takes no --enforce, --capture or --billing-mode: what was saved goes with the integration")
 		}
 		plan, err := c.PlanDisconnect(ctx)
 		if err != nil {
@@ -177,7 +213,15 @@ func Main(ctx context.Context, args []string, rt IO) int {
 		}
 		*server, given["server"] = "http://localhost:"+strconv.Itoa(n), true
 	}
-	var target Target
+	choices, err := checkChoices(c, asked)
+	if err != nil {
+		return report(rt, c, err)
+	}
+	getenv := rt.Getenv
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	target := Target{Choices: choices, Shell: readShell(getenv, rt.Version)}
 	var choice serverChoice
 	if given["server"] {
 		s, local, err := CheckServer(*server)
@@ -197,8 +241,8 @@ func Main(ctx context.Context, args []string, rt IO) int {
 			if warning := TokenFileWarning(*tokenFile); warning != "" {
 				_, _ = fmt.Fprintln(rt.Stderr, warning)
 			}
-		} else if rt.Getenv != nil {
-			token = strings.TrimSpace(rt.Getenv("FLIGHTDECK_TOKEN"))
+		} else {
+			token = strings.TrimSpace(getenv("FLIGHTDECK_TOKEN"))
 		}
 		if token != "" {
 			if err := CheckToken(token); err != nil {
@@ -210,6 +254,7 @@ func Main(ctx context.Context, args []string, rt IO) int {
 			}
 			target.Token = token
 		}
+		target.Shell.API = strings.TrimSpace(getenv(apiVar))
 	} else if given["token-file"] {
 		return fail("--token-file goes with --server: the token belongs to the server it was minted on")
 	} else {
@@ -218,12 +263,17 @@ func Main(ctx context.Context, args []string, rt IO) int {
 		// connector can connect.
 		target.Choose = func(ctx context.Context, st Status) Target {
 			choice = chooseServer(ctx, c, st, dir, answers)
-			return choice.target
+			chosen := choice.target
+			chosen.Choices, chosen.Shell = target.Choices, target.Shell
+			return chosen
 		}
 	}
 	plan, err := c.PlanConnect(ctx, target)
 	if err != nil {
 		return report(rt, c, err)
+	}
+	for _, warning := range plan.Warnings {
+		_, _ = fmt.Fprintf(rt.Stderr, "warning: %s\n", warning)
 	}
 	if given["server"] {
 		// The server named is probed only once the agent can be connected.
@@ -295,7 +345,11 @@ func ask(rt IO, defaultYes bool) bool {
 
 // report prints err as one line and returns its exit status.
 func report(rt IO, c Connector, err error) int {
+	var elsewhere elsewhereError
 	switch {
+	case errors.As(err, &elsewhere):
+		_, _ = fmt.Fprintf(rt.Stderr, "flightdeck connect %s: %s is %s\n", c.ID(), c.Name(), elsewhere)
+		return ExitNotFound
 	case errors.Is(err, ErrNotFound):
 		_, _ = fmt.Fprintf(rt.Stderr, "flightdeck connect %s: %s is not on this machine (%s); install it, then run flightdeck connect %s again\n",
 			c.ID(), c.Name(), errorText(err), c.ID())
@@ -325,78 +379,205 @@ func errorText(err error) string {
 	return text
 }
 
+// reading is what one connector answered: its agent, and its status when
+// that was read.
+type reading struct {
+	det    Detection
+	detErr error
+	// asked is true when Status was called: for an agent that is found,
+	// and, by a connector that reads files, for one that is gone.
+	asked bool
+	st    Status
+	stErr error
+	// noAnswer is unansweredNote's line for a connected agent, "" for
+	// none or when it was not asked for.
+	noAnswer string
+}
+
+// leftBehind reports whether an agent that was not found left something
+// of the integration on this machine, or something that cannot be read.
+func (r reading) leftBehind() bool {
+	return !r.det.Found && r.asked && (r.st.Installed || r.stErr != nil)
+}
+
+// readAgents asks every connector of reg side by side and returns the
+// answers in reg's order: each starts its agent's command, which takes
+// up to a second or more, and one that hangs costs its own timeout and
+// not the sum. note, when not nil, is unansweredNote for the listing,
+// which may wait for a server.
+func readAgents(ctx context.Context, reg Registry, note func(Connector, Status) string) []reading {
+	readings := make([]reading, len(reg))
+	var wg sync.WaitGroup
+	for i, c := range reg {
+		wg.Go(func() {
+			r := &readings[i]
+			if r.det, r.detErr = c.Detect(ctx); r.detErr != nil {
+				return
+			}
+			if r.asked = r.det.Found || !c.Traits().StatusRunsCLI; !r.asked {
+				return
+			}
+			r.st, r.stErr = c.Status(ctx)
+			if note != nil && r.det.Found && r.stErr == nil && r.st.Connected() && !r.st.ServerUnknown {
+				r.noAnswer = note(c, r.st)
+			}
+		})
+	}
+	wg.Wait()
+	return readings
+}
+
 // printDetected is the installers' query: one tab-separated line per
-// agent found, id, state and name. Fields may be added at the end of a
-// line, never reordered.
+// agent found, id, state and name, and for a preview a fourth field that
+// says so. Fields may be added at the end of a line, never reordered.
 func printDetected(ctx context.Context, rt IO) {
-	for _, c := range rt.Registry {
-		det, err := c.Detect(ctx)
-		if err != nil || !det.Found {
+	for i, r := range readAgents(ctx, rt.Registry, nil) {
+		c := rt.Registry[i]
+		if r.detErr != nil || !r.det.Found {
 			continue
 		}
 		// An outdated agent whose integration is installed and turned on
 		// (from inside it) is connected: there is nothing to do for it.
 		state := stateNotConnected
-		if st, err := c.Status(ctx); err == nil && st.Connected() {
+		if r.stErr == nil && r.st.Connected() {
 			state = stateConnected
-		} else if det.Outdated != "" {
+		} else if r.det.Outdated != "" {
 			state = stateOutdated
 		}
-		_, _ = fmt.Fprintf(rt.Stdout, "%s\t%s\t%s\n", c.ID(), state, c.Name())
+		line := c.ID() + "\t" + state + "\t" + c.Name()
+		if c.Traits().Preview != "" {
+			line += "\t" + fieldPreview
+		}
+		_, _ = fmt.Fprintln(rt.Stdout, line)
 	}
+}
+
+// label is the agent as the listing names it: "Claude Code
+// (claude-code)", "Cursor (cursor, preview)".
+func label(c Connector) string {
+	if c.Traits().Preview != "" {
+		return fmt.Sprintf("%s (%s, preview)", c.Name(), c.ID())
+	}
+	return fmt.Sprintf("%s (%s)", c.Name(), c.ID())
 }
 
 // printList is `flightdeck connect` with no agent: every connector, what
 // was found and whether it is connected, and for one connected to a
-// server on this machine where nothing answers, what to do about it.
+// server on this machine where nothing answers, what to do about it. The
+// agents that are not here and left nothing share the last line.
 func printList(ctx context.Context, rt IO, dataDir string, answers AnswersFunc) {
 	w := rt.Stdout
 	_, _ = fmt.Fprintln(w, "Coding agents flightdeck connect can connect:")
-	for _, c := range rt.Registry {
-		_, _ = fmt.Fprintf(w, "\n  %s (%s)\n", c.Name(), c.ID())
-		line := func(label, format string, a ...any) {
-			_, _ = fmt.Fprintf(w, "    %-14s "+format+"\n", append([]any{label}, a...)...)
-		}
-		det, err := c.Detect(ctx)
-		switch {
-		case err != nil:
-			line("found", "%s, but it does not answer: %v", det.Path, err)
-			continue
-		case !det.Found:
-			line("not found", "%s; install %s, then run flightdeck connect %s", det.Missing, c.Name(), c.ID())
+	readings := readAgents(ctx, rt.Registry, func(c Connector, st Status) string {
+		return unansweredNote(ctx, c, st, dataDir, answers)
+	})
+	var absent []string
+	for i, r := range readings {
+		c := rt.Registry[i]
+		if r.detErr == nil && !r.det.Found && r.det.Elsewhere == "" && !r.leftBehind() {
+			absent = append(absent, label(c))
 			continue
 		}
-		line("found", "%s at %s", det.Version, det.Path)
-		st, err := c.Status(ctx)
-		switch {
-		case err == nil && st.Connected() && st.ServerUnknown:
-			line("connected", "plugin %s; this version of %s cannot show the server it reports to: update %s to see or change it",
-				st.Version, c.Name(), c.Name())
-		case det.Outdated != "" && err == nil && st.Installed:
-			// Installed from inside it and turned off: turning it on there
-			// needs nothing this version lacks.
-			line("turned off", "the plugin is installed but turned off, and this version of %s is too old for flightdeck connect: "+
-				"turn the plugin on from inside %s (/plugin), or update %s and run flightdeck connect %s", c.Name(), c.Name(), c.Name(), c.ID())
-		case det.Outdated != "":
-			line("too old", "%s", det.Outdated)
-		case err != nil:
-			line("status unknown", "%s", errorText(err))
-		case st.Connected():
-			token := "no token saved"
-			if st.TokenSaved {
-				token = "a token saved"
-			}
-			line("connected", "plugin %s, reporting to %s, %s", st.Version, describeServer(st.Server), token)
-			if note := unansweredNote(ctx, c, st, dataDir, answers); note != "" {
-				line("no answer", "%s", note)
-			}
-		case st.Installed:
-			line("turned off", "the plugin is installed but disabled; flightdeck connect %s turns it on", c.ID())
-		default:
-			line("not connected", "connect it with: flightdeck connect %s", c.ID())
-		}
+		_, _ = fmt.Fprintf(w, "\n  %s\n", label(c))
+		printAgent(w, c, r)
+	}
+	if len(absent) > 0 {
+		_, _ = fmt.Fprintf(w, "\n  Not found here: %s\n", strings.Join(absent, ", "))
 	}
 	_, _ = fmt.Fprintln(w, "\nflightdeck connect <agent> connects one, --remove disconnects it; flightdeck connect --help has the flags.")
+}
+
+// printAgent writes the lines of one agent's block in the listing.
+func printAgent(w io.Writer, c Connector, r reading) {
+	line := func(label, format string, a ...any) {
+		_, _ = fmt.Fprintf(w, "    %-14s "+format+"\n", append([]any{label}, a...)...)
+	}
+	det, st := r.det, r.st
+	switch {
+	case r.detErr != nil:
+		line("found", "%s, but it does not answer: %v", det.Path, r.detErr)
+		return
+	case !det.Found:
+		if det.Elsewhere != "" {
+			line("elsewhere", "%s", det.Elsewhere)
+		} else {
+			line("not found", "%s", det.Missing)
+		}
+		switch {
+		case r.stErr != nil:
+			line("status unknown", "%s", errorText(r.stErr))
+		case st.Installed:
+			line("left behind", "%s", leftBehindText(c, st))
+		}
+		return
+	}
+	line("found", "%s at %s", det.Version, det.Path)
+	switch {
+	case r.stErr == nil && st.Connected() && st.ServerUnknown:
+		line("connected", "%s; this version of %s cannot show the server it reports to: update %s to see or change it",
+			integration(st), c.Name(), c.Name())
+	case det.Outdated != "" && det.OutdatedTurnOn != "" && r.stErr == nil && st.Installed && !st.Enabled:
+		line("turned off", "%s", det.OutdatedTurnOn)
+	case det.Outdated != "" && (r.stErr != nil || !st.Connected()):
+		line("too old", "%s", det.Outdated)
+	case r.stErr != nil:
+		line("status unknown", "%s", errorText(r.stErr))
+	case st.Connected():
+		token := "no token saved"
+		if st.TokenSaved {
+			token = "a token saved"
+		}
+		line("connected", "%s, reporting to %s, %s%s", integration(st), describeServer(st.Server), token, choicesText(st))
+		if r.noAnswer != "" {
+			line("no answer", "%s", r.noAnswer)
+		}
+		if st.Note != "" {
+			line("to do", "%s", st.Note)
+		}
+		if st.Update != "" {
+			line("update due", "%s; flightdeck connect %s installs it", st.Update, c.ID())
+		}
+	case st.Installed:
+		line("turned off", "%s", st.TurnOn)
+	default:
+		line("not connected", "connect it with: flightdeck connect %s", c.ID())
+	}
+}
+
+// integration is what is installed, with its version when it has one.
+func integration(st Status) string {
+	if st.Version == "" {
+		return st.Integration
+	}
+	return st.Integration + " " + st.Version
+}
+
+// choicesText is the end of the listing's connected line: the saved
+// choices of an integration that reports them. Content is the rule, so
+// only its absence is said.
+func choicesText(st Status) string {
+	text := ""
+	if st.Enforcement != nil {
+		text = ", stops off"
+		if *st.Enforcement {
+			text = ", stops on"
+		}
+	}
+	if st.Capture != nil && !*st.Capture {
+		text += ", content kept back"
+	}
+	return text
+}
+
+// leftBehindText says what is left of the integration of an agent that
+// is gone, where, and how to take it out.
+func leftBehindText(c Connector, st Status) string {
+	is, it := "is", "it"
+	if strings.HasSuffix(st.Integration, "hooks") {
+		is, it = "are", "them"
+	}
+	return fmt.Sprintf("Flightdeck's %s %s still in %s; take %s out with: flightdeck connect %s --remove",
+		st.Integration, is, st.Location, it, c.ID())
 }
 
 func usage(w io.Writer, reg Registry, fs *flag.FlagSet) {
@@ -406,6 +587,7 @@ func usage(w io.Writer, reg Registry, fs *flag.FlagSet) {
 	}
 	_, _ = fmt.Fprintf(w, `Usage: flightdeck connect                       list the coding agents and whether each is connected
        flightdeck connect <agent> [flags]        connect one to Flightdeck
+       flightdeck connect <agent> --enforce      let Flightdeck stop the agent and hold it to token budgets
        flightdeck connect <agent> --remove       disconnect it
        flightdeck connect --detected             one line per agent found, for scripts
 
@@ -421,6 +603,12 @@ server read is the one saved in the integration; a FLIGHTDECK_SERVER in the agen
 own environment overrides it there and is not seen here. With --server, the token
 is read from --token-file, else from FLIGHTDECK_TOKEN; no flag takes the token
 itself, since a command line is visible to every user of the machine.
+
+--enforce, --capture and --billing-mode are saved with the agent, and one that is
+not given keeps what was saved. Claude Code's plugin has no option for the last
+two: --no-capture and --billing-mode are refused for it, and the message names the
+variable to set where Claude Code starts. FLIGHTDECK_ENFORCEMENT in its environment
+overrides --enforce.
 
 On a terminal the command lists what it will change and asks first; --yes skips
 that. Without a terminal, connecting goes ahead (a script asked for it) and

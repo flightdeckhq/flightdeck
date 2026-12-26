@@ -1,0 +1,15 @@
+{
+ "sessionId": "ff76a208-6ab1-45c2-a5c4-3f80dbcdb9c8",
+ "timestamp": 1798209649779,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "sleep 1; cat note.txt",
+  "description": "Read"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "alpha line\nbravo line\ncharlie line\n[tool output: 39 characters]"
+ }
+}

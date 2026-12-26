@@ -24,7 +24,9 @@ from flightdeck_sensor.core.errors import (
     ErrorPayload,
     ErrorType,
     classify_exception,
+    classify_failure_code,
     classify_stop_reason,
+    is_timeout_code,
 )
 
 # ---------------------------------------------------------------------------
@@ -763,6 +765,83 @@ def test_billing_message_text_lands_nowhere_when_capture_is_off(
     assert sentinel not in caplog.text
 
 
+# ----- errors litellm raises in place of the provider's ------------------------
+
+
+def _litellm_error(name: str, status: int | None, **attrs: Any) -> Exception:
+    exc = _mk(name, module="litellm.exceptions", status=status)
+    for key, value in attrs.items():
+        setattr(exc, key, value)
+    return exc
+
+
+def _raised_while_handling(exc: Exception, handled: Exception) -> Exception:
+    try:
+        try:
+            raise handled
+        except Exception:
+            raise exc  # noqa: B904 - litellm raises its own with no cause
+    except Exception as caught:
+        return caught
+
+
+def test_a_404_is_not_found_whatever_class_it_came_in() -> None:
+    c = classify_exception(_litellm_error("APIError", 404))
+    assert (c.error_type, c.http_status, c.is_retryable) == (ErrorType.NOT_FOUND, 404, False)
+    assert classify_exception(_mk("MaskedHTTPStatusError", status=404)).error_type is (
+        ErrorType.NOT_FOUND
+    )
+
+
+def test_litellms_fallback_error_is_classified_as_the_error_it_carries() -> None:
+    original = _litellm_error("RateLimitError", 429, request_id="req_1")
+    exc = _litellm_error("MidStreamFallbackError", 503, original_exception=original)
+    c = classify_exception(exc, provider_hint="litellm")
+    assert (c.error_type, c.http_status, c.request_id) == (ErrorType.RATE_LIMIT, 429, "req_1")
+    assert c.error_message == "MidStreamFallbackError"
+    # Carrying none, it is itself.
+    bare = _litellm_error("MidStreamFallbackError", 503, original_exception=None)
+    assert classify_exception(bare).error_type is ErrorType.OTHER
+
+
+@pytest.mark.parametrize(
+    ("name", "status", "expected", "retryable"),
+    [
+        ("Timeout", 408, ErrorType.TIMEOUT, True),
+        ("ContextWindowExceededError", 400, ErrorType.CONTEXT_OVERFLOW, False),
+        ("ContentPolicyViolationError", 400, ErrorType.CONTENT_FILTER, False),
+        ("UnsupportedParamsError", 400, ErrorType.INVALID_REQUEST, False),
+    ],
+)
+def test_litellms_own_error_classes_have_their_type(
+    name: str, status: int, expected: ErrorType, retryable: bool
+) -> None:
+    c = classify_exception(_litellm_error(name, status))
+    assert (c.error_type, c.http_status, c.is_retryable) == (expected, status, retryable)
+
+
+def test_a_404_litellm_raised_as_a_connection_error_is_not_found() -> None:
+    handled = _mk("OllamaError", module="litellm.llms.ollama.common_utils", status=404)
+    exc = _raised_while_handling(_litellm_error("APIConnectionError", 500), handled)
+    c = classify_exception(exc)
+    assert (c.error_type, c.http_status) == (ErrorType.NOT_FOUND, 404)
+    assert c.error_message == "APIConnectionError"
+
+
+@pytest.mark.parametrize(
+    "handled",
+    [
+        _mk("OllamaError", module="litellm.llms.ollama.common_utils", status=503),
+        _mk("LookupFailed", module="my_app", status=404),
+    ],
+    ids=["another status", "the application's own"],
+)
+def test_a_connection_error_raised_over_anything_else_stays_one(handled: Exception) -> None:
+    exc = _raised_while_handling(_litellm_error("APIConnectionError", 500), handled)
+    c = classify_exception(exc)
+    assert (c.error_type, c.http_status) == (ErrorType.API_ERROR, 500)
+
+
 def test_exception_request_id_is_capped_on_attribute_and_header_paths() -> None:
     """A hostile gateway can answer with a megabyte-long request id; the
     classifier keeps at most ``REQUEST_ID_MAX_LEN`` characters from either
@@ -776,3 +855,138 @@ def test_exception_request_id_is_capped_on_attribute_and_header_paths() -> None:
     assert from_header.request_id == "r" * REQUEST_ID_MAX_LEN
     short = classify_exception(_mk("RateLimitError", status=429, request_id="req_abc"))
     assert short.request_id == "req_abc"
+
+
+# ---------------------------------------------------------------------------
+# Failure codes (Google's Interactions API): the same table for the body of an
+# HTTP error, an error event of a stream and the errors of a failed answer.
+# ---------------------------------------------------------------------------
+
+_CODES: dict[ErrorType, tuple[str, ...]] = {
+    ErrorType.AUTHENTICATION: ("authentication", "unauthenticated"),
+    ErrorType.PERMISSION: ("permission_denied",),
+    ErrorType.NOT_FOUND: ("not_found", "model_not_found"),
+    ErrorType.RATE_LIMIT: ("rate_limit_exceeded", "too_many_requests", "resource_exhausted"),
+    ErrorType.QUOTA_EXCEEDED: ("quota_exceeded", "payment_required"),
+    ErrorType.OVERLOADED: ("service_unavailable", "unavailable"),
+    ErrorType.TIMEOUT: ("deadline_exceeded", "gateway_timeout"),
+    ErrorType.API_ERROR: ("api_error", "internal"),
+    ErrorType.CONTENT_FILTER: (
+        "safety",
+        "recitation",
+        "prohibited_content",
+        "spii",
+        "blocklist",
+        "content_blocked",
+        "image_safety",
+        "image_prohibited_content",
+        "image_recitation",
+    ),
+    ErrorType.INVALID_REQUEST: (
+        "invalid_request",
+        "invalid_argument",
+        "failed_precondition",
+        "out_of_range",
+        "parameter_unknown",
+        "already_exists",
+        "aborted",
+        "unimplemented",
+    ),
+}
+_CODE_CASES = [(code, kind) for kind, codes in _CODES.items() for code in codes]
+_GAOS_MODULE = "google.genai._gaos.errors.createinteraction"
+
+
+@pytest.mark.parametrize(("code", "error_type"), _CODE_CASES)
+def test_a_failure_code_gives_the_type_in_all_three_places(
+    code: str, error_type: ErrorType
+) -> None:
+    # An HTTP error keeps its body as text, or parsed on the class the SDK
+    # raises in its place. The status here is one no code maps by.
+    body: dict[str, Any] = {"error": {"code": code, "message": "SECRET"}}
+    generated = _mk("CreateInteractionClientError", module=_GAOS_MODULE, status=418)
+    generated.body = json.dumps(body)  # type: ignore[attr-defined]
+    public = _mk(
+        "APIStatusError", module="google.genai._interactions_errors", status=418, body=body
+    )
+    for exc in (generated, public):
+        c = classify_exception(exc)
+        assert (c.error_type, c.provider_error_code) == (error_type, code)
+        assert "SECRET" not in json.dumps(c.to_payload())
+    # A failed answer names it as gRPC does, in upper case.
+    failed = classify_failure_code(code.upper(), provider="google")
+    assert (failed.error_type, failed.http_status) == (error_type, 200)
+    assert failed.provider_error_code == code.upper()
+    assert failed.is_retryable is classify_exception(generated).is_retryable
+    # An event that fails a stream before anything else arrived.
+    event = classify_failure_code(code, provider="google", http_status=None)
+    assert (event.error_type, event.http_status) == (error_type, None)
+    assert is_timeout_code(code) is (error_type is ErrorType.TIMEOUT)
+
+
+def test_an_unknown_failure_code() -> None:
+    c = classify_failure_code("brand_new", provider="google", request_id="req_1")
+    assert c.to_payload() == {
+        "error_type": "other",
+        "provider": "google",
+        "http_status": 200,
+        "provider_error_code": "brand_new",
+        "error_message": "error_code=brand_new",
+        "request_id": "req_1",
+        "retry_after": None,
+        "is_retryable": False,
+    }
+    mid_stream = classify_failure_code("unavailable", provider="google", is_stream_error=True)
+    assert (mid_stream.error_type, mid_stream.is_retryable) == (ErrorType.STREAM_ERROR, False)
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "error_type"),
+    [
+        (
+            429,
+            {
+                "code": "rate_limit_exceeded",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [{"quotaId": "GenerateRequestsPerDayPerProject"}],
+                    }
+                ],
+            },
+            ErrorType.QUOTA_EXCEEDED,
+        ),
+        (
+            400,
+            {
+                "code": "invalid_request",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                        "reason": "API_KEY_INVALID",
+                    }
+                ],
+            },
+            ErrorType.AUTHENTICATION,
+        ),
+        # A generateContent body: the code is the status, a number, and the
+        # status name is not looked up in the table.
+        (404, {"code": 404, "status": "RESOURCE_EXHAUSTED"}, ErrorType.NOT_FOUND),
+        (503, {"code": "brand_new"}, ErrorType.OVERLOADED),
+    ],
+    ids=["daily quota", "rejected key", "number", "unknown code"],
+)
+def test_a_google_errors_details_come_first_and_its_status_last(
+    status: int, error: dict[str, Any], error_type: ErrorType
+) -> None:
+    exc = _mk("APIError", module="google.genai.errors", status=status)
+    exc.details = {"error": error}  # type: ignore[attr-defined]
+    assert classify_exception(exc).error_type is error_type
+
+
+@pytest.mark.parametrize("body", ["not json", "{broken", "[1]", "", None, 7])
+def test_a_google_error_body_that_cannot_be_read_leaves_the_status(body: Any) -> None:
+    exc = _mk("GenAiDefaultError", module=_GAOS_MODULE, status=503)
+    exc.body = body  # type: ignore[attr-defined]
+    c = classify_exception(exc)
+    assert (c.error_type, c.provider_error_code) == (ErrorType.OVERLOADED, None)

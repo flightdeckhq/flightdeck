@@ -2,6 +2,7 @@
 // assert the same locked fixture vector so a drift between the
 // Python and Node implementations fails loudly in CI.
 
+import "./clean_env.mjs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 

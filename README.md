@@ -113,7 +113,7 @@ flightdeck_sensor.init()
 flightdeck_sensor.patch()
 ```
 
-Those two lines go at the top of your entrypoint; nothing else in your code changes. Every call your agent makes through the Anthropic or OpenAI SDK or litellm, directly or inside a framework, is reported, with prompt capture off until you turn it on. [sensor/README.md](sensor/README.md) has the agent identity model, the environment variables and the known limitations.
+Those two lines go at the top of your entrypoint; nothing else in your code changes. Every call your agent makes through the Anthropic, OpenAI or google-genai SDK or litellm, directly or inside a framework, is reported, with prompt capture off until you turn it on. [sensor/README.md](sensor/README.md) has the agent identity model, the environment variables and the known limitations.
 
 For a Flightdeck on another machine, set `FLIGHTDECK_SERVER` to its address (`https://flightdeck.example.com`; the ingestion URL its start-up block prints works too) and `FLIGHTDECK_TOKEN` to a token minted under **Settings → Access tokens**: the plugin and the sensor take the same two values. For Claude Code, `flightdeck connect claude-code --server <address> --token-file <file>` saves both in the plugin's options instead. Runs that neither reaches (`claude --bare`, CI without the plugin, agents in other languages) can report over [OpenTelemetry](guides/opentelemetry.md).
 
@@ -218,7 +218,7 @@ Compose runs that image as one container on SQLite, and with [`docker-compose.po
 
 ## Roadmap
 
-Planned work is tracked as [GitHub issues labelled `roadmap`](https://github.com/flightdeckhq/flightdeck/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap), grouped by release milestone. React with :+1: on the ones you need; that is how they get prioritised.
+Planned work is tracked as [GitHub issues labelled `roadmap`](https://github.com/flightdeckhq/flightdeck/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap); an issue planned for a release carries that release's milestone. React with :+1: on the ones you need; that is how they get prioritised.
 
 ## Contributing
 

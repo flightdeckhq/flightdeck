@@ -248,7 +248,7 @@ playground-openai: ## Rule 40d playground: OpenAI SDK. Requires OPENAI_API_KEY.
 playground-google-genai: ## Rule 40d playground: google-genai (Gemini API): generate, stream, async, chat, automatic function calling, thinking, embeddings and a policy block. Requires GEMINI_API_KEY.
 	$(PYTHON) playground/43_google_genai.py
 
-playground-google-interactions: ## Rule 40d playground: google-genai's Interactions API: whole, streamed, async, raw view, a second turn, a function call, Google Search, URL context and a policy block. Requires GEMINI_API_KEY.
+playground-google-interactions: ## Rule 40d playground: google-genai's Interactions API: whole, streamed, async, raw view, a second turn, a function call, Google Search, URL context, a policy block and background runs. Requires GEMINI_API_KEY.
 	$(PYTHON) playground/52_google_interactions.py
 
 playground-openai-floor: ## Rule 40d playground: chat, streams and embeddings on the oldest supported openai (built-in-constructor resources). Requires the OpenAI floor venv + OPENAI_API_KEY.

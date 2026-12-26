@@ -7,16 +7,17 @@ the raw view, a second turn that names ``previous_interaction_id``, a
 function call answered in a second request, a Google Search call, a URL
 context call, an ``input`` given as one content object, a model that does
 not exist, a policy block, and three background runs: one read to its end,
-one cancelled, one still running when the session ends. Checked through the API: one ``pre_call``
-per request and one outcome each; every ``post_call``'s tokens, status and
-model against the interaction the SDK returned, and input plus output equal
-to Google's own ``total_tokens`` (the tokens of a tool Google runs, the
-page the URL context tool reads, are input); a ``tool_call`` per call step;
-the stored content as the request sent; the failed call as an ``llm_error``
-of type ``not_found``; the background run read to its end with its tokens,
-the other two on the estimate, as Google counts nothing for them. A key
-with no quota for Google Search has that call refused (429), which is then
-checked as an ``llm_error`` of its own.
+one cancelled, one still running when the session ends. Checked through the
+API: one ``pre_call`` per request and one outcome each; every
+``post_call``'s tokens, status and model against the interaction the SDK
+returned, and input plus output equal to Google's own ``total_tokens`` (the
+tokens of a tool Google runs, the page the URL context tool reads, are
+input); a ``tool_call`` per call step; the stored content as the request
+sent; the failed call as an ``llm_error`` of type ``not_found``; the
+background run read to its end with its tokens, the other two on the
+estimate, as Google counts nothing for them. A key with no quota for Google
+Search has that call refused (429), which is then checked as an
+``llm_error`` of its own.
 
 A Deep Research agent is not run: it costs dollars and takes minutes. The
 ``agent=`` path is covered by the sensor's unit tests and the integration
@@ -355,8 +356,8 @@ def main() -> None:
             "a background run read to its end",
             (accepted.status, run.status) == ("in_progress", "completed"),
             t0,
-            f"accepted {accepted.created}, finished {run.updated},"
-            f" total tokens {run.usage.total_tokens}",
+            f"accepted {accepted.created}, last {run.status} at {run.updated},"
+            f" total tokens {getattr(run.usage, 'total_tokens', None)}",
         )
 
         t0 = time.monotonic()

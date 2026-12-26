@@ -188,7 +188,8 @@ describe("the tokens OpenCode does not announce", () => {
   const seen = (run, type, data = {}) =>
     take(run, { id: `evt_${(events += 1)}`, type, created: 1000 + events, data: { sessionID: session, ...data } }, { settings, parentTurn: null });
   const begun = () => newRun(session, { ...usage(100), model: { id: "m", providerID: "p" } }, "/f");
-  const tokens = (reports) => reports.map(({ fields }) => [fields.tokens_total, fields.provider_metadata.query_source]);
+  const tokens = (reports) =>
+    reports.filter(({ type }) => type === "post_call").map(({ fields }) => [fields.tokens_total, fields.provider_metadata.query_source]);
 
   it("start from what the session had, and a total that went down is a new base", () => {
     const run = begun();
@@ -215,7 +216,7 @@ describe("the tokens OpenCode does not announce", () => {
     assert.deepEqual(tokens(ahead), [[400, "compaction"]]);
     assert.deepEqual([ahead[0].fields.model, ahead[0].fields.cost_reported], ["c", 4]);
     seen(run, "session.compaction.started");
-    assert.deepEqual(seen(run, "session.compaction.ended", usage(400, 4)), []);
+    assert.deepEqual(tokens(seen(run, "session.compaction.ended", usage(400, 4))), []);
     assert.deepEqual(tokens(seen(run, "session.usage.updated", usage(550, 5))), [[50, undefined]]);
     assert.equal(run.totals.input, 550);
   });
@@ -261,7 +262,7 @@ describe("the tokens OpenCode does not announce", () => {
     const run = begun();
     assert.deepEqual(seen(run, "session.step.ended", { assistantMessageID: "msg_x", ...usage(20) }), []);
     assert.deepEqual(tokens(seen(run, "session.usage.updated", usage(120))), [[20, undefined]]);
-    assert.deepEqual(seen(run, "session.compaction.ended", usage(20)), []);
+    assert.deepEqual(tokens(seen(run, "session.compaction.ended", usage(20))), []);
     assert.deepEqual(seen(run, "session.usage.updated", usage(120)), []);
   });
 
@@ -357,7 +358,7 @@ describe("a tool call", () => {
   });
 
   it("that failed says so, and whether it was stopped", async (t) => {
-    const [refused] = ofType((await report(t, server, "2.6.7/mcp-refused")).events, "tool_call");
+    const [refused] = ofType((await report(t, server, "2.6.7/mcp-refused")).events, "mcp_tool_call");
     assert.deepEqual([refused.error.message, refused.error.interrupted], ["Flightdeck: refused for the recording", false]);
     const [stopped] = ofType((await report(t, server, "2.6.7/stop-in-tool")).events, "tool_call");
     assert.equal(stopped.error.interrupted, true);

@@ -58,13 +58,18 @@ plugin, its first start in a new home installs an npm package.
 | `prompt` | 2.6.7 | one model call, and the one for the title |
 | `read-file` | 1.19.6 P, 2.0.32, 2.6.7 P | two model calls with a built-in tool between them; 2.0.32 reports no first token |
 | `reasoning` | 1.19.6 P, 2.6.7 P | reasoning tokens apart from the output, at the variant `high` |
-| `subagent` | 1.19.6, 2.6.7 P | a sub-agent: its session, its prompt and its answer. In 2.6.7 it works in the background and its result is a new message |
+| `subagent` | 1.19.6, 2.0.32, 2.6.7 P | a sub-agent: its session, its prompt and its answer. In 2.6.7 it works in the background and its result is a new message; in 2.0.32 the parent waits for it |
+| `subagent-nested` | 2.6.7 | a sub-agent that starts one of its own. The outer one ends its run while the inner one works, and is woken by its result |
+| `subagent-twice` | 2.6.7 | a sub-agent called again after it answered: one session, two runs |
+| `subagent-stopped` | 2.6.7 | a sub-agent interrupted in its answer; the parent is told that it was cancelled |
 | `retry` | 2.6.7 | HTTP 500 once, then an answer |
 | `auth-error` | 1.19.6, 2.6.7 | HTTP 401. OpenCode 1 says it in `session.error` and in the message, and sends `session.idle` twice |
 | `no-route` | 2.6.7 | a model that does not exist: `session.execution.failed` and no step |
 | `mcp-code-mode` | 2.0.32, 2.3.2, 2.6.7 | two calls of an MCP tool inside one `execute`, beside a built-in tool. The server is configured as `demo.srv`, its tool is `demo_srv_echo`. In 2.0.32 both calls have the id of the `execute`; only 2.6.7 has `info` and `codemode` |
 | `mcp-direct` | 1.19.6, 2.6.7 | the same tool called directly |
 | `mcp-one-namespace` | 2.6.7 | `demo.srv` and `demo_srv`: one tool name, and nothing says which server ran |
+| `mcp-asked`, `mcp-asked-rejected` | 2.6.7 | two calls inside one `execute` whose permission is a question, answered `once` by `--auto` and `reject` without it. The question names the `execute` and the call's tool and input. Rejected, both calls end before the events with the answers |
+| `mcp-cut-short` | 2.6.7 | the first of two calls inside one `execute` is refused by a throw, which ends the script and cuts the second one short: neither has a `tool.execute.after` |
 | `mcp-refused` | 1.19.6, 2.6.7 | a throw in `tool.execute.before`: the tool does not run and the model gets the message |
 | `permission-asked-auto`, `permission-asked-rejected` | 2.6.7 | `permission.evaluate` set to `ask`: `--auto` answers `once`, `opencode run` without it `reject` |
 | `stop-in-answer`, `stop-in-tool` | 2.6.7 | `session.interrupt`. In an answer the failed step has no tokens; in a tool it has them, and they come after the interrupt |
@@ -97,6 +102,12 @@ OpenCode 1 loads the plugin twice: `server()`, and `setup()` with a context
 that has no events and no sessions.
 
 `[opaque]` stands for a provider's own blob, such as encrypted reasoning.
+`[dropped by the recorder]` stands for OpenCode's own words to the model (its
+system prompts, and what it says of a sub-agent at work) and for the history
+in the hook of a model call; of the tools in that hook only the names are
+kept. The recordings `mcp-asked`, `mcp-asked-rejected`, `mcp-cut-short`,
+`subagent` of 2.0.32, `subagent-nested`, `subagent-twice` and
+`subagent-stopped` are made so; the others were made before and hold them.
 
 Not recorded: a login with a plan, OpenCode Desktop, `session.generate`, a
 session that is forked.

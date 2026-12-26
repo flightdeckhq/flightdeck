@@ -30,7 +30,7 @@ const KEPT_LOG_BYTES = MAX_LOG_BYTES / 2;
 // What a closing instance leaves the next one of its folder. The number
 // changes with the shape of the data: a reload can bring other code.
 const LEFT_BEHIND = Symbol.for("flightdeck.opencode");
-const LEFT_BEHIND_VERSION = 1;
+const LEFT_BEHIND_VERSION = 2;
 
 // How long it stays. OpenCode opens the next instance within milliseconds of
 // the last one's end, so a minute is ample for a busy machine. After that
@@ -44,7 +44,7 @@ export const LEFT_BEHIND_LIMIT_MS = 60_000;
 // Settings and Queue, and with the shape of a session (v2.mjs) or its run
 // (runs.mjs).
 const SHARED = Symbol.for("flightdeck.opencode.shared");
-const SHARED_VERSION = 2;
+const SHARED_VERSION = 3;
 
 /**
  * Where an installed plugin's files are, from the place of this one:

@@ -1,19 +1,25 @@
 // What is known of one OpenCode session while it goes on: its open steps and
 // tools, its turn, and the tokens reported of it (ARCHITECTURE.md, Plugin
 // (OpenCode) > Events). A run is plain data, because a reload hands it to
-// the next instance. Nothing here sends anything: `take` answers with what
-// there is to report.
+// the next instance. Nothing here sends anything: `take` and `toolOver`
+// answer with what there is to report.
+
+import { createHash } from "node:crypto";
 
 import {
   callFields,
   errorFields,
   least,
+  mcpCallFields,
+  messageContent,
   messageOf,
   minus,
+  permissionFields,
   plus,
   promptContent,
   signalFields,
   stepContent,
+  summaryContent,
   tokensIn,
   toolCallFields,
   usageOf,
@@ -24,6 +30,9 @@ import {
 // does not tell. Ten minutes is what the providers' own SDKs wait for an
 // answer at most.
 export const ASIDE_LIMIT_MS = 10 * 60 * 1000;
+
+// OpenCode's tool that runs code the model wrote, which can call tools.
+const EXECUTE = "execute";
 
 /** The run of a session OpenCode answered `info` for (null: no answer), seen from `folder`. */
 export function newRun(id, info, folder) {
@@ -54,11 +63,24 @@ export function newRun(id, info, folder) {
     system: null,
     messages: [],
     inbox: {},
+    // Of a sub-agent: the last prompt a hook gave it, until a start or a
+    // pre_call has carried it ({ id, message }), the id of the one its start
+    // carried, and the texts of its last answer.
+    prompt: null,
+    told: null,
+    answer: [],
     // Per assistant message id, and per message and call id.
     steps: {},
     tools: {},
-    // Per permission request, the key of the tool that waits for it.
+    // The calls only the tool hooks see, made by the code of an `execute`:
+    // the open ones by what their event's id is made from, and how many
+    // began, per message and call id.
+    calls: {},
+    begun: {},
+    // Per permission request, what waits for the answer.
     asked: {},
+    // The names of the MCP servers whose address is not known, once told.
+    unresolved: {},
     // Kept by v2.mjs: what the last session_start was made from, when the
     // last event was sent, and the folder's Git state.
     started: null,
@@ -74,6 +96,12 @@ export function forgetContent(run) {
   for (const item of Object.values(run.inbox)) item.message = null;
   for (const step of Object.values(run.steps)) step.content = null;
   for (const tool of Object.values(run.tools)) tool.input = null;
+  if (run.prompt) run.prompt.message = null;
+  run.answer = [];
+  for (const call of Object.values(run.calls)) {
+    call.input = null;
+    if (call.ended) Object.assign(call.ended, { parts: null, error: call.ended.error && { type: call.ended.error.type } });
+  }
 }
 
 /** Whether the call the last such hook was for may still be running. */
@@ -87,17 +115,33 @@ export function handOver(run, { capture, at }) {
   return copy;
 }
 
-/** Take in a session hook: `note` is { model, system, at }, `system` null without capture. */
-export function takeHook(run, name, { model, system, at }) {
+/** Take in a session hook: `note` is { model, system, prompt, at }, without content when capture is off. */
+export function takeHook(run, name, { model, system, prompt, at }) {
   if (name === "context") {
+    // A step is about to begin, also of a run that was going on before the
+    // plugin saw the session.
+    run.running = true;
     run.model = model;
     run.system = system;
-  } else if (name === "title" || name === "generate" || name === "compaction") {
+  } else if (name === "prompt") {
+    if (run.parent) run.prompt = prompt;
+  } else {
     run.aside = { source: name, model, at };
   }
 }
 
+/** The prompt a sub-agent's start carries, which then has no pre_call. */
+export function takePrompt(run) {
+  const { prompt } = run;
+  run.prompt = null;
+  run.told = prompt?.id ?? null;
+  return prompt?.message ?? null;
+}
+
 const toolKey = (messageID, id) => `${messageID} ${id}`;
+
+/** What tells two calls of one tool apart without keeping their inputs. */
+export const digestOf = (input) => createHash("sha256").update(JSON.stringify(input) ?? "").digest("hex");
 
 /** What is left of OpenCode's running total, once nothing announced can explain it. */
 function unexplained(run, settings) {
@@ -154,19 +198,116 @@ function failure(run, settings, { model, error, usage = null, latency, terminal,
   return { type: "llm_error", unique, at, turn, ...errorFields(run, settings, { model, error, usage, latency, terminal, attempt }) };
 }
 
-function toolEnded(run, settings, { data, unique, at }) {
+/** The reports of a tool call that ended, and before it that its server's address is not known. */
+function callEnded(run, model, call, { unique, at, turn, settings, servers }) {
+  const server = servers.of(call.name, call.info);
+  if (!server) return [{ type: "tool_call", unique, at, turn, ...toolCallFields(model, call, settings.capturePrompts) }];
+  const report = { type: "mcp_tool_call", unique, at, turn, ...mcpCallFields(server, call, settings.capturePrompts) };
+  if (server.known || run.unresolved[server.name]) return [report];
+  run.unresolved[server.name] = true;
+  const data = { server_name: server.name, tool_name: server.tool, source: "unknown" };
+  return [{ type: "session_signal", unique, at, turn, fields: signalFields("mcp_server_unresolved", data) }, report];
+}
+
+const modelOf = (run, messageID) => run.steps[messageID]?.model ?? run.model;
+
+function toolEnded(run, { data, unique, at, settings, servers }) {
   const key = toolKey(data.assistantMessageID, data.id);
   const tool = run.tools[key];
   // One the plugin did not see begin has no name.
   if (!tool) return [];
   delete run.tools[key];
+  const { name, info, input, turn } = tool;
+  // What the hooks said of this very call, when they did not say it was one.
+  for (const [open, { message, id, tool: called }] of Object.entries(run.calls)) {
+    if (message === data.assistantMessageID && id === data.id && called === name) delete run.calls[open];
+  }
+  const cut = name === EXECUTE && !executing(run, data.assistantMessageID) ? cutShort(run, { data, at, settings, servers }) : [];
   const duration = tool.called === null ? null : Math.max(0, at - tool.called - tool.waited);
-  const call = { id: data.id, name: tool.name, input: tool.input, duration, parts: data.content, error: data.error };
-  const model = run.steps[data.assistantMessageID]?.model ?? run.model;
-  return [{ type: "tool_call", unique, at, turn: tool.turn, ...toolCallFields(model, call, settings.capturePrompts) }];
+  const call = { id: data.id, name, info, input, duration, parts: data.content, error: data.error };
+  return [...cut, ...callEnded(run, modelOf(run, data.assistantMessageID), call, { unique, at, turn, settings, servers })];
 }
 
-// By event type: (run, { data, unique, at, settings, parentTurn }) => reports.
+// ---------------------------------------------------------------------
+// Calls made by the code of an `execute`, which only the tool hooks see.
+// ---------------------------------------------------------------------
+
+/** Whether an `execute` of this message is running. */
+const executing = (run, messageID) =>
+  Object.entries(run.tools).some(([key, { name }]) => name === EXECUTE && key.startsWith(`${messageID} `));
+
+/** Whether a call without word from the hook is made by an `execute`: no event gave its id to another tool. */
+function isInside(run, { message, id }) {
+  const named = run.tools[toolKey(message, id)]?.name ?? EXECUTE;
+  return named === EXECUTE && executing(run, message);
+}
+
+/** The key of the oldest open call `match` is true for, one with this input before any other. */
+function openCall(run, digest, match) {
+  const open = Object.entries(run.calls).filter(([, call]) => !call.ended && match(call));
+  return (open.find(([, call]) => call.digest === digest) ?? open[0])?.[0];
+}
+
+/** What there is to report of the call `key`, which has ended. */
+function insideEnded(run, key, { settings, servers }) {
+  const { message, id, tool, info, input, turn, began, waited, ended } = run.calls[key];
+  delete run.calls[key];
+  const duration = began === null ? null : Math.max(0, ended.at - began - waited);
+  const call = { id, name: tool, info, input, duration, parts: ended.parts, error: ended.error };
+  return callEnded(run, modelOf(run, message), call, { unique: key, at: ended.at, turn, settings, servers });
+}
+
+/** The calls that are still open when the last `execute` of their message ends: no hook tells of their end. */
+function cutShort(run, { data, at, settings, servers }) {
+  const said = data.metadata?.toolCalls ?? [];
+  const reports = [];
+  for (const [key, call] of Object.entries(run.calls)) {
+    // One that an event named is no call of an `execute`.
+    if (call.message !== data.assistantMessageID || call.ended || run.tools[toolKey(call.message, call.id)]) continue;
+    const cut =
+      data.error?.type === "aborted" || said.some(({ input, status }) => status === "interrupted" && digestOf(input) === call.digest);
+    call.ended = { at, parts: null, error: { type: cut ? "aborted" : "refused" } };
+    reports.push(...insideEnded(run, key, { settings, servers }));
+  }
+  return reports;
+}
+
+/**
+ * Take in that a tool begins: `note` is what the hook said, { message, id,
+ * tool, info, inside, input, digest, at }; `info` and `inside` are null
+ * before OpenCode 2.4.0, `input` without capture.
+ */
+export function toolBegan(run, { message, id, tool, info, inside, input, digest, at }) {
+  const key = toolKey(message, id);
+  if (run.tools[key]?.name === tool) run.tools[key].info = info;
+  if (inside === false || tool === EXECUTE) return;
+  const n = run.begun[key] ?? 0;
+  run.begun[key] = n + 1;
+  run.calls[`${message}/${id}/${n}`] = { message, id, tool, info, digest, input, turn: run.turn, began: at, waited: 0, since: null, ended: null };
+}
+
+/**
+ * Take in that a tool ended: `note` as above, with { parts, error }. Returns
+ * what there is to report as `take` does: nothing for a call that OpenCode's
+ * events tell of, and later for one whose question has no answer yet.
+ */
+export function toolOver(run, note, { settings, servers }) {
+  const { message, id, tool, inside, digest, at, parts, error } = note;
+  if (inside === false || tool === EXECUTE) return [];
+  const find = () => openCall(run, digest, (call) => call.message === message && call.id === id && call.tool === tool);
+  // It began before the plugin was there to see it.
+  if (!find()) toolBegan(run, { ...note, at: null });
+  const key = find();
+  if (!(inside ?? isInside(run, note))) {
+    delete run.calls[key];
+    return [];
+  }
+  const call = run.calls[key];
+  call.ended = { at, parts, error };
+  return call.since === null ? insideEnded(run, key, { settings, servers }) : [];
+}
+
+// By event type: (run, { data, unique, at, settings, parentTurn, servers }) => reports.
 const TAKE = {
   "session.inbox.enqueued": (run, { data: { inboxID, item }, settings }) => {
     const spoken = item.type === "user" || item.type === "synthetic";
@@ -180,27 +321,42 @@ const TAKE = {
     delete run.inbox[inboxID];
     if (!run.parent) run.turn ??= inboxID;
     if (item?.message) run.messages.push(item.message);
-    if (item?.type !== "user") return [];
+    if (item?.type !== "user" || inboxID === run.told) return [];
+    if (inboxID === run.prompt?.id) run.prompt = null;
     const fields = { model: run.model?.id };
     return [{ type: "pre_call", unique, at, turn: run.turn, fields, content: item.message && promptContent(run.model, item.message) }];
   },
-  "session.execution.started": (run, { parentTurn }) => {
+  "session.execution.started": (run, { unique, at, parentTurn }) => {
     run.running = true;
     run.failed = false;
     run.turn = run.parent ? parentTurn : null;
+    // Its session is open while it works, also when the hook that came first
+    // found it still open from the run before.
+    return run.parent ? [{ type: "session_start", unique, at }] : [];
   },
-  "session.execution.succeeded": over,
-  "session.execution.interrupted": over,
+  "session.execution.succeeded": (run, { unique, at }) => {
+    const { answer } = run;
+    over(run);
+    return run.parent ? [endOf("subagent_finished", unique, at, answer.join("\n\n"))] : [];
+  },
+  "session.execution.interrupted": (run, { unique, at }) => {
+    over(run);
+    return run.parent ? [endOf("interrupted", unique, at)] : [];
+  },
   "session.execution.failed": (run, { data, unique, at, settings }) => {
     const { failed, turn, model } = run;
     over(run);
-    return failed ? [] : [failure(run, settings, { model, error: data.error, terminal: true, turn, unique, at })];
+    return [
+      ...(failed ? [] : [failure(run, settings, { model, error: data.error, terminal: true, turn, unique, at })]),
+      ...(run.parent ? [endOf("subagent_finished", unique, at)] : []),
+    ];
   },
   "session.step.started": (run, { data, settings }) => {
     // A retry begins the same step again.
     const again = run.steps[data.assistantMessageID]?.content?.messages ?? [];
     const messages = [...again, ...run.messages];
     run.messages = [];
+    run.answer = [];
     run.steps[data.assistantMessageID] = {
       model: data.model,
       turn: run.turn,
@@ -246,13 +402,20 @@ const TAKE = {
     run.total = { usage: usageOf(data), unique, at };
     return unexplained(run, settings);
   },
-  "session.compaction.started": (run, { at }) => {
+  "session.compaction.started": (run, { data, unique, at }) => {
     run.compacting = { at };
+    const fields = signalFields("context_compaction_started", { trigger: data.reason });
+    return [{ type: "session_signal", unique, at, turn: run.turn, fields }];
   },
-  "session.compaction.ended": compacted,
+  "session.compaction.ended": (run, event) => {
+    const { data, unique, at, settings } = event;
+    const fields = signalFields("context_compacted", { trigger: data.reason });
+    const content = settings.capturePrompts ? summaryContent(data.text) : null;
+    return [...compacted(run, event), { type: "session_signal", unique, at, turn: run.turn, fields, content }];
+  },
   "session.compaction.failed": compacted,
   "session.tool.input.started": (run, { data }) => {
-    const tool = { name: data.name, turn: run.turn, called: null, input: null, waited: 0, asking: 0, since: 0 };
+    const tool = { name: data.name, info: null, turn: run.turn, called: null, input: null, waited: 0, asking: 0, since: 0 };
     run.tools[toolKey(data.assistantMessageID, data.id)] = tool;
   },
   "session.tool.called": (run, { data, at, settings }) => {
@@ -262,20 +425,51 @@ const TAKE = {
     if (settings.capturePrompts) tool.input = data.input;
     run.steps[data.assistantMessageID]?.content?.calls.push({ id: data.id, name: tool.name, input: data.input });
   },
-  "session.tool.success": (run, { settings, ...event }) => toolEnded(run, settings, event),
-  "session.tool.failed": (run, { settings, ...event }) => toolEnded(run, settings, event),
-  "permission.asked": (run, { data, at }) => {
-    const key = toolKey(data.source?.messageID, data.source?.id);
-    const tool = run.tools[key];
-    if (!tool) return;
-    run.asked[data.id] = key;
+  "session.tool.success": toolEnded,
+  "session.tool.failed": toolEnded,
+  "permission.asked": (run, { data, unique, at, servers }) => {
+    const { messageID, id } = data.source ?? {};
+    const toolId = toolKey(messageID, id);
+    const tool = run.tools[toolId];
     // Calls inside one `execute` can ask at the same time.
-    if (tool.asking++ === 0) tool.since = at;
+    if (tool && tool.asking++ === 0) tool.since = at;
+    // The question of a call inside names the `execute`, and the call's tool
+    // as the action. Of two such calls the one with the input asks.
+    const inside = tool?.name === EXECUTE && data.action !== EXECUTE;
+    const callId =
+      inside &&
+      openCall(run, digestOf(data.metadata?.input), (c) => c.message === messageID && c.tool === data.action && c.since === null);
+    const call = callId ? run.calls[callId] : null;
+    if (call) call.since = at;
+    const name = tool && !inside ? tool.name : data.action;
+    const server = servers.of(name, (inside ? call : tool)?.info ?? null);
+    const about = { tool_name: server?.tool ?? name, mcp_server: server?.name };
+    const builtIn = !server && !inside;
+    run.asked[data.id] = { tool: toolId, call: call && callId, id: call?.id ?? id, about, builtIn };
+    return [
+      { type: "session_signal", unique, at, turn: tool?.turn ?? run.turn, ...permissionFields("permission_requested", about, builtIn && tool?.input) },
+    ];
   },
-  "permission.replied": (run, { data, at }) => {
-    const tool = run.tools[run.asked[data.requestID]];
+  "permission.replied": (run, { data, unique, at, settings, servers }) => {
+    const asked = run.asked[data.requestID];
+    if (!asked) return [];
     delete run.asked[data.requestID];
+    const tool = run.tools[asked.tool];
     if (tool && --tool.asking === 0) tool.waited += at - tool.since;
+    const reports = [];
+    if (data.reply === "reject") {
+      const about = { ...asked.about, tool_use_id: asked.id };
+      const fields = permissionFields("permission_denied", about, asked.builtIn && tool?.input);
+      reports.push({ type: "session_signal", unique, at, turn: tool?.turn ?? run.turn, ...fields });
+    }
+    const call = run.calls[asked.call];
+    if (call) {
+      call.waited += at - call.since;
+      call.since = null;
+      // The hook that ends a call can come before the event with the answer.
+      if (call.ended) reports.push(...insideEnded(run, asked.call, { settings, servers }));
+    }
+    return reports;
   },
   "session.model.selected": (run, { data: { model, previous }, unique, at }) => {
     run.model = model;
@@ -294,17 +488,24 @@ const TAKE = {
   "session.archived": (run, { unique, at }) => [endOf("archived", unique, at)],
 };
 
+/** A run of the session ended. */
 function over(run) {
   run.running = false;
   run.messages = [];
+  run.answer = [];
   run.steps = {};
   run.tools = {};
+  run.calls = {};
+  run.begun = {};
   run.asked = {};
 }
 
 function answered(run, { assistantMessageID, text }, type) {
+  const content = run.steps[assistantMessageID]?.content;
   // A provider that keeps its reasoning to itself sends an empty one.
-  if (text) run.steps[assistantMessageID]?.content?.response.push({ type, text });
+  if (!text || !content) return;
+  content.response.push({ type, text });
+  if (run.parent && type === "text") run.answer.push(text);
 }
 
 function compacted(run, { data, unique, at, settings }) {
@@ -320,8 +521,14 @@ function compacted(run, { data, unique, at, settings }) {
   return [{ type: "post_call", unique, at, turn: run.turn, fields: callFields(run, settings, call) }, ...unexplained(run, settings)];
 }
 
-/** The end of a session. */
-export const endOf = (reason, unique, at) => ({ type: "session_end", unique, at, fields: { close_reason: "normal_exit", end_reason: reason } });
+/** The end of a session, for a sub-agent's with its `answer`. */
+export const endOf = (reason, unique, at, answer) => ({
+  type: "session_end",
+  unique,
+  at,
+  fields: { close_reason: "normal_exit", end_reason: reason },
+  content: messageContent(answer, "outgoing", at),
+});
 
 /** Whether `take` does anything with events of `type`. */
 export const taken = (type) => Object.hasOwn(TAKE, type);
@@ -329,8 +536,10 @@ export const taken = (type) => Object.hasOwn(TAKE, type);
 /**
  * Take in an event of OpenCode. Returns what there is to report, in order:
  * { type, unique, at, turn, fields, content, toolInput }, `unique` being what
- * the event's id is made from and the last two what Queue.push takes.
+ * the event's id is made from and the last two what Queue.push takes. A
+ * session_start has only the first three: a session that is not open starts
+ * there. `servers` are the folder's MCP servers (mcp.mjs).
  */
-export function take(run, { id, type, created, data }, { settings, parentTurn }) {
-  return TAKE[type](run, { data, unique: id, at: created, settings, parentTurn }) ?? [];
+export function take(run, { id, type, created, data }, { settings, parentTurn, servers }) {
+  return TAKE[type](run, { data, unique: id, at: created, settings, parentTurn, servers }) ?? [];
 }

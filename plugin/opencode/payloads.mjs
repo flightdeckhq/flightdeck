@@ -2,8 +2,10 @@
 // (OpenCode) > Sessions, Events). Nothing here remembers or sends anything.
 
 import { deriveAgentId, NAMESPACE_FLIGHTDECK, trimRole } from "../hooks/scripts/agent_id.mjs";
-import { boundedToken, MAX_MCP_IDENTITY_BYTES, truncateUtf8 } from "../hooks/scripts/core/config.mjs";
+import { boundedIdentity, boundedToken, MAX_MCP_IDENTITY_BYTES, truncateUtf8 } from "../hooks/scripts/core/config.mjs";
 import { withTruncated } from "../hooks/scripts/core/cut.mjs";
+import { cutValue, signalContent, toolInputData } from "../hooks/scripts/core/signal_data.mjs";
+import { subagentMessageFields } from "../hooks/scripts/core/subagent_message.mjs";
 import { boundToolOutput, buildToolErrorBlock, sanitizeToolInput } from "../hooks/scripts/core/tool_content.mjs";
 import { uuid5 } from "../hooks/scripts/uuid5.mjs";
 
@@ -16,8 +18,7 @@ const OPENCODE = "opencode";
 // role with every parent.
 const UNNAMED_ROLE = "subagent";
 
-// Ingestion's bound on a value of signal_data, and on a role in characters.
-const MAX_SIGNAL_VALUE_BYTES = 256;
+// Ingestion's bound on a role, there in characters.
 const MAX_ROLE_BYTES = 256;
 
 // How much of a provider's error message is kept, the length the Python
@@ -249,11 +250,19 @@ export function stepContent(model, { system, messages, response, calls }) {
   };
 }
 
+/** A sub-agent's prompt (`incoming`) or answer (`outgoing`), laid over its session's start or end. */
+export const messageContent = (body, direction, at) =>
+  body ? subagentMessageFields(body, direction, new Date(at).toISOString()) : null;
+
+/** A compaction's summary, laid over its signal. */
+export const summaryContent = (text) =>
+  text ? { has_content: true, content: signalContent({ compact_summary: text }) } : null;
+
 /** OpenCode's input under the names of the shared whitelist. */
-function toolInputOf(input) {
+function sharedNames(input) {
   if (!input || typeof input !== "object") return null;
   const { path, filePath, code, ...rest } = input;
-  return sanitizeToolInput({ ...rest, file_path: input.file_path ?? filePath ?? path, command: input.command ?? code });
+  return { ...rest, file_path: input.file_path ?? filePath ?? path, command: input.command ?? code };
 }
 
 /** What a tool returned: its text when it is only text, else OpenCode's list of parts. */
@@ -264,29 +273,58 @@ function outputOf(parts) {
   return withTruncated({ type: "tool_result", content }, truncated ?? []);
 }
 
+const toolUseId = (id) => boundedToken(id, MAX_MCP_IDENTITY_BYTES) ?? undefined;
+
+/** The error block of a failed call, with its text only for `text`; no field for a call that went well. */
+const failureFields = (error, text) =>
+  error && { error: buildToolErrorBlock({ error: error.message, is_interrupt: error.type === "aborted" }, text, AGENT_NAME) };
+
+/** `fields` to lay over a call while tool inputs are captured, or null for none. */
+const anyOf = (fields) => (Object.keys(fields).length > 0 ? fields : null);
+
 /** The fields of a tool_call, and what is laid over them with content. */
 export function toolCallFields(model, { id, name, input, duration, parts, error }, capture) {
-  const failure = error && { error: error.message, is_interrupt: error.type === "aborted" };
   const fields = {
     model: model?.id,
     tool_name: name,
     tool_input: null,
-    tool_use_id: boundedToken(id, MAX_MCP_IDENTITY_BYTES) ?? undefined,
+    tool_use_id: toolUseId(id),
     is_subagent_call: name === "subagent",
     latency_ms: duration,
     duration_ms: duration,
-    ...(failure && { error: buildToolErrorBlock(failure, false, AGENT_NAME) }),
+    ...failureFields(error, false),
   };
   if (!capture) return { fields, content: null, toolInput: null };
   const output = outputOf(parts);
-  const safe = toolInputOf(input);
+  const safe = sanitizeToolInput(sharedNames(input));
   const use = { type: "tool_use", name };
   const over = (tool) => ({ has_content: true, content: contentOf(model, { tools: [tool], response: output ? [output] : [] }) });
   const toolInput = {
-    ...(failure && { error: buildToolErrorBlock(failure, true, AGENT_NAME) }),
+    ...failureFields(error, true),
     ...(safe && { tool_input: JSON.stringify(safe.input), ...over(withTruncated({ ...use, input: safe.input }, safe.truncated)) }),
   };
-  return { fields, content: output && over(use), toolInput: Object.keys(toolInput).length > 0 ? toolInput : null };
+  return { fields, content: output && over(use), toolInput: anyOf(toolInput) };
+}
+
+/** The same of an mcp_tool_call to `server`, as Servers.of() gives it. */
+export function mcpCallFields(server, { id, input, duration, parts, error }, capture) {
+  const fields = {
+    server_name: boundedIdentity(server.name),
+    transport: server.transport,
+    tool_name: boundedIdentity(server.tool),
+    duration_ms: duration,
+    tool_use_id: toolUseId(id),
+    ...failureFields(error, false),
+  };
+  if (!capture) return { fields, content: null, toolInput: null };
+  const output = Array.isArray(parts) && parts.length > 0 ? { content: parts } : null;
+  // The worker keeps both in columns of their own; `response` is empty
+  // because every stored content has one.
+  const over = (asked) => ({
+    has_content: true,
+    content: { provider: "mcp", model: fields.server_name, system: null, messages: [], tools: null, response: {}, input: null, tool_input: asked, tool_output: output },
+  });
+  return { fields, content: output && over(null), toolInput: anyOf({ ...failureFields(error, true), ...(input && over(input)) }) };
 }
 
 /** The fields of a session_signal. */
@@ -294,8 +332,15 @@ export const signalFields = (signal, data, model) => ({
   signal,
   signal_data: Object.fromEntries(
     Object.entries(data)
-      .filter(([, value]) => typeof value === "string")
-      .map(([key, value]) => [key, truncateUtf8(value, MAX_SIGNAL_VALUE_BYTES)]),
+      .map(([key, value]) => [key, cutValue(value)])
+      .filter(([, value]) => value !== undefined),
   ),
   model,
 });
+
+/** The signal of a permission question or its refusal, and with it a built-in tool's `input`. */
+export function permissionFields(signal, data, input) {
+  const fields = signalFields(signal, data);
+  const asked = anyOf(toolInputData(sharedNames(input)));
+  return { fields, toolInput: asked && { signal_data: { ...fields.signal_data, ...asked } } };
+}

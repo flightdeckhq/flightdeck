@@ -15,31 +15,13 @@ import { LOST_AFTER_MS, Reporter } from "../opencode/v2.mjs";
 import { startFaultyServer } from "./contract_harness.mjs";
 import { until } from "./opencode_home.mjs";
 import { load } from "./opencode_replay.mjs";
-import { bySession, ofType, report, reporting, reportServer } from "./opencode_report.mjs";
+import { bySession, changed, delayed, ofType, report, reporting, reportServer } from "./opencode_report.mjs";
 
 const server = reportServer();
 
 const types = (events) => events.map((event) => event.event_type);
 const ends = (events) => ofType(events, "session_end").map((event) => event.end_reason);
 const tokens = (events) => events.reduce((sum, event) => sum + (event.tokens_total ?? 0), 0);
-
-/** `recording` with its records changed by `change(record)`; one it answers false for is left out. */
-function changed(name, change) {
-  const recording = load(name);
-  recording.records = recording.records.filter((record) => change(record) !== false);
-  return recording;
-}
-
-/** `recording` with the records from the first that `match` is true for `later` ms on. */
-function delayed(name, match, later) {
-  const recording = load(name);
-  const from = recording.records.findIndex(match);
-  for (const record of recording.records.slice(from)) {
-    record.t += later;
-    if (record.kind === "event") record.data.created += later;
-  }
-  return recording;
-}
 
 /** A new repository on the branch `topic`, cloned from `remote`. */
 function repository(t, remote) {
@@ -156,7 +138,8 @@ describe("a session", () => {
     const recording = delayed("2.6.7/compaction-and-delete", (r) => r.name === "session.compact", LOST_AFTER_MS + 60_000);
     const { events } = await report(t, server, recording);
     assert.deepEqual(types(events), [
-      "session_start", "pre_call", "post_call", "post_call", "session_start", "post_call", "session_end",
+      "session_start", "pre_call", "post_call", "post_call",
+      "session_start", "session_signal", "post_call", "session_signal", "session_end",
     ]);
     assert.equal(ofType(events, "post_call").at(-1).provider_metadata.query_source, "compaction");
   });

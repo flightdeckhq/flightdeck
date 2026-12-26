@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { until } from "./opencode_home.mjs";
 import { load, recordings } from "./opencode_replay.mjs";
-import { ofType, report, reporting, reportServer } from "./opencode_report.mjs";
+import { ofType, report, reporting, reportServer, sharedBy } from "./opencode_report.mjs";
 
 const RECORDINGS = recordings().filter((name) => load(name).major === 2);
 const server = reportServer();
@@ -25,6 +25,7 @@ const TEXTS = {
   "session.retry.scheduled": { error: ["error", "message"], body: ["error", "response", "body"] },
   "session.compaction.failed": { error: ["error", "message"] },
   "session.execution.failed": { error: ["error", "message"], body: ["error", "response", "body"] },
+  "permission.asked": { question: ["message"], resource: ["resources", 0] },
 };
 
 const mark = (what) => `<<${what}>>`;
@@ -35,22 +36,31 @@ function replace(data, [key, ...rest], text) {
   return undefined;
 }
 
+/** Mark every value of a tool's input. */
+function inputs(input) {
+  for (const key of Object.keys(input)) input[key] = mark("input");
+}
+
 /** The recording with every content in it marked. */
 function marked(name) {
   const recording = load(name);
   for (const { kind, name: type, data } of recording.records) {
     if (kind === "event") {
       for (const [what, path] of Object.entries(TEXTS[type] ?? {})) replace(data.data, path, mark(what));
-      if (type === "session.tool.called") {
-        for (const key of Object.keys(data.data.input)) data.data.input[key] = mark("input");
-      }
+      if (type === "session.tool.called") inputs(data.data.input);
+      if (data.data?.metadata?.input) inputs(data.data.metadata.input);
+      for (const call of data.data?.metadata?.toolCalls ?? []) inputs(call.input);
       if (type === "session.tool.success") {
         for (const part of data.data.content) part.text = mark("output");
-        data.data.metadata = { all: mark("output") };
+        Object.assign((data.data.metadata ??= {}), { all: mark("output") });
       }
       if (type === "session.created") data.data.title = mark("title");
     } else if (kind === "hook") {
-      const { system, messages, prompt } = data.event;
+      const { system, messages, prompt, input, result, error, metadata } = data.event;
+      if (input) inputs(input);
+      if (metadata?.input) inputs(metadata.input);
+      if (result) Object.assign(result, { output: mark("output"), content: [{ type: "text", text: mark("output") }] });
+      if (error) error.message = mark("error");
       for (const part of system ?? []) Object.assign(part, { text: mark("system"), metadata: { text: mark("metadata") } });
       if (messages) data.event.messages = [{ role: "user", content: [{ type: "text", text: mark("history") }] }];
       if (prompt) prompt.text = mark("prompt");
@@ -59,18 +69,14 @@ function marked(name) {
   return recording;
 }
 
-/** What the instances of all folders share, for the settings file of `box`. */
-const sharedBy = ({ box }) =>
-  [...globalThis[Symbol.for("flightdeck.opencode.shared")].values()].map((sets) => sets.get(box.files.settings)).find(Boolean);
-
 /** The kinds of content in what was sent. */
 const found = (sent) => [...new Set([...JSON.stringify(sent).matchAll(/<<(\w+)>>/g)].map((m) => m[1]))].sort();
 
 describe("with capture on", () => {
-  it("prompts, system prompts, answers, tool inputs and outputs and error texts are sent, and nothing else", async (t) => {
+  it("prompts, system prompts, answers, summaries, tool inputs and outputs and error texts are sent, and nothing else", async (t) => {
     const all = new Set();
     for (const name of RECORDINGS) for (const what of found((await report(t, server, marked(name))).events)) all.add(what);
-    assert.deepEqual([...all].sort(), ["answer", "error", "input", "output", "prompt", "system"]);
+    assert.deepEqual([...all].sort(), ["answer", "error", "input", "output", "prompt", "summary", "system"]);
   });
 });
 
@@ -92,7 +98,7 @@ describe("with capture off", () => {
 
   it("a tool's error is there, without its text", async (t) => {
     const { events } = await report(t, server, "2.6.7/mcp-refused", { saved: { capture_prompts: false } });
-    assert.equal(ofType(events, "tool_call")[0].error.message, "<redacted>");
+    assert.equal(ofType(events, "mcp_tool_call")[0].error.message, "<redacted>");
     const failed = (await report(t, server, "2.6.7/auth-error", { saved: { capture_prompts: false } })).events;
     assert.equal(ofType(failed, "llm_error")[0].error.error_message, "OpenCode API error");
   });
@@ -123,7 +129,7 @@ describe("with tool inputs off", () => {
     const [tool] = ofType(events, "tool_call");
     assert.deepEqual([tool.tool_input, tool.content.tools], [null, [{ type: "tool_use", name: "read" }]]);
     const failed = (await report(t, server, marked("2.6.7/mcp-refused"), { saved })).events;
-    assert.equal(ofType(failed, "tool_call")[0].error.message, "<redacted>");
+    assert.equal(ofType(failed, "mcp_tool_call")[0].error.message, "<redacted>");
   });
 });
 
@@ -199,7 +205,7 @@ describe("capture turned off in the middle of a run", () => {
     it(`nothing of it stays in the process once an instance finds that ${what}`, async (t) => {
       let played;
       for (const [moment, held] of [
-        ["event session.step.started", () => [...sharedBy(played).sessions.values()].map(({ run }) => run)],
+        ["event session.step.started", () => [...sharedBy(played.box).sessions.values()].map(({ run }) => run)],
         ["cleanup end", () => globalThis[Symbol.for("flightdeck.opencode")]],
       ]) {
         played = await reporting(t, server, marked("2.6.7/reload-in-answer"));
@@ -207,7 +213,7 @@ describe("capture turned off in the middle of a run", () => {
         assert.deepEqual(found(held()), ["prompt", "system"], moment);
         change(played);
         // Any folder's look: they share the settings.
-        await sharedBy(played).settings.current();
+        await sharedBy(played.box).settings.current();
         assert.deepEqual(found(held()), [], moment);
         played.save();
         const before = played.sent().length;
@@ -221,7 +227,7 @@ describe("capture turned off in the middle of a run", () => {
   it("a session's title, which OpenCode tells with the session, is not kept, whatever the settings", async (t) => {
     const played = await reporting(t, server, marked("2.6.7/subagent"));
     await played.replay.until("event session.step.ended");
-    const held = [...sharedBy(played).sessions.values()];
+    const held = [...sharedBy(played.box).sessions.values()];
     assert.deepEqual(held.map(({ info }) => info), [null, null]);
     assert.equal(found(held.map(({ run }) => run)).includes("title"), false);
     await played.replay.run();

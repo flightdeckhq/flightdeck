@@ -22,13 +22,19 @@ export function reportServer() {
   return server;
 }
 
+/** What the instances of all folders share, for the settings file of `box`, once one opened. */
+export const sharedBy = (box) =>
+  [...(globalThis[Symbol.for("flightdeck.opencode.shared")]?.values() ?? [])].map((sets) => sets.get(box.files.settings)).find(Boolean);
+
 /**
  * A recording about to be played to an installed plugin that reports to
  * `server`. The clock is the recording's. `recording` is a name, or one that
  * `load` returned and the test changed; `given` changes the ctx the plugin
- * gets. Every instance gets modules of its own, as OpenCode 2 gives it.
+ * gets. Every instance gets modules of its own, as OpenCode 2 gives it. With
+ * `behind` the replay goes on while the plugin still works on an event, as
+ * OpenCode does.
  */
-export async function reporting(t, server, recording, { saved = {}, given = (ctx) => ctx } = {}) {
+export async function reporting(t, server, recording, { saved = {}, given = (ctx) => ctx, behind = false } = {}) {
   const box = opencodeHome(t);
   const save = (settings = {}) => box.save({ server: server.url, ...saved, ...settings });
   save();
@@ -38,7 +44,8 @@ export async function reporting(t, server, recording, { saved = {}, given = (ctx
     const installed = await box.load(`copy-${inst}`);
     copies.set(inst, { ...installed, setup: (ctx) => installed.setup(ctx.session ? given(ctx) : ctx) });
   }
-  const replay = new Replay(played, (inst) => copies.get(inst));
+  const settled = () => Promise.all([...(sharedBy(box)?.sessions.values() ?? [])].map(({ owner }) => owner.settled()));
+  const replay = new Replay(played, (inst) => copies.get(inst), behind ? {} : { settled });
   t.mock.method(Date, "now", () => replay.now);
   // What the last instance left for a next one is not the next test's.
   t.after(() => delete globalThis[Symbol.for("flightdeck.opencode")]);
@@ -61,6 +68,24 @@ export async function report(t, server, recording, options) {
   const played = await reporting(t, server, recording, options);
   await played.replay.run();
   return { ...played, events: played.sent() };
+}
+
+/** The recording `name` with its records changed by `change(record)`; one it answers false for is left out. */
+export function changed(name, change) {
+  const recording = load(name);
+  recording.records = recording.records.filter((record) => change(record) !== false);
+  return recording;
+}
+
+/** The recording `name` with the records from the first that `match` is true for `later` ms on. */
+export function delayed(name, match, later) {
+  const recording = load(name);
+  const from = recording.records.findIndex(match);
+  for (const record of recording.records.slice(from)) {
+    record.t += later;
+    if (record.kind === "event") record.data.created += later;
+  }
+  return recording;
 }
 
 export const ofType = (events, ...types) => events.filter((event) => types.includes(event.event_type));

@@ -7,7 +7,8 @@
 //
 // Every record reaches the plugin in the recorded order, on the plugin
 // instance it was recorded on, and is finished with before the next one: a
-// hook has returned, an event was taken in. Three kinds of record are
+// hook has returned, an event was taken in and what `settled` waits for is
+// over. Three kinds of record are
 // answers or what the recording's own plugin did, and are not played.
 //
 // What the plugin asks OpenCode is answered from the recording. What it does
@@ -145,17 +146,22 @@ export class Replay {
   #next = 0;
   #instances = new Map();
   #pluginOf;
+  #settled;
   #stallMs;
 
   /**
    * `plugin` is the plugin's default export, or a function from an instance's
    * number to one, for a recording in which the plugin is loaded twice.
-   * A record the plugin is not done with after `stallMs` fails the replay.
+   * `settled` resolves when the plugin has dealt with the events it took in:
+   * one that takes the next event before that would else make a test differ
+   * from run to run. A record the plugin is not done with after `stallMs`
+   * fails the replay.
    */
-  constructor(recording, plugin, { stallMs = STALL_MS } = {}) {
+  constructor(recording, plugin, { settled = () => {}, stallMs = STALL_MS } = {}) {
     this.recording = recording;
     this.now = recording.records[0].t;
     this.#pluginOf = typeof plugin === "function" ? plugin : () => plugin;
+    this.#settled = settled;
     this.#stallMs = stallMs;
   }
 
@@ -200,6 +206,7 @@ export class Replay {
       // OpenCode itself does not wait here. A test has to, to be the same
       // every time.
       await Promise.all(instance.subscriptions.map((s) => s.deliver(copy(data))));
+      await this.#settled();
     } else if (kind === "hook") {
       await this.#hook(record, instance);
     } else if (kind === "answer" && name === "mcp.transform") {

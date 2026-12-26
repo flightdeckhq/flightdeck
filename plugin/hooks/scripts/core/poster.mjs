@@ -215,6 +215,31 @@ export function serializeEvent(payload) {
   return bare;
 }
 
+// The form ingestion accepts for a turn_id: an id, never running text. It
+// refuses the whole event for any other value.
+const TURN_ID_RE = /^[!-~]{1,128}$/;
+
+// The event types that belong to no turn (ARCHITECTURE.md, Turn and call
+// links); nor does the session_start of a root session.
+const TURNLESS_EVENT_TYPES = new Set(["session_end", "directive_result", "mcp_server_attached", "mcp_server_name_changed"]);
+
+/** ``value`` when it can be a turn's id, else undefined. */
+export function turnIdOf(value) {
+  return typeof value === "string" && TURN_ID_RE.test(value) ? value : undefined;
+}
+
+/**
+ * ``payload`` as the contract lets it name its turn: without its
+ * ``turn_id`` when the event belongs to none, or when the value cannot be
+ * one.
+ */
+function withLegalTurn(payload) {
+  const { turn_id: turn, ...rest } = payload;
+  const type = payload.event_type;
+  const inTurn = type === "session_start" ? Boolean(payload.parent_session_id) : !TURNLESS_EVENT_TYPES.has(type);
+  return inTurn && turnIdOf(turn) ? payload : rest;
+}
+
 // How the server's refusal of an event is told apart from a failure a
 // later attempt can get past. A 413 (a proxy's body-size limit, which
 // MAX_EVENT_BODY_BYTES keeps every body far below) refuses the event
@@ -271,8 +296,8 @@ export async function postEvent(server, token, sessionId, payload) {
 
 /**
  * POST one event to ``server``, the server's base URL (config.mjs
- * serverBaseUrl). Returns ``{accepted, retryable, status, clockSkew,
- * reason}``: accepted on a 2xx; otherwise retryable unless the server
+ * serverBaseUrl), without a ``turn_id`` it may not carry. Returns
+ * ``{accepted, retryable, status, clockSkew, reason}``: accepted on a 2xx; otherwise retryable unless the server
  * refused the event itself (see CLOCK_SKEW_ERROR_RE above),
  * ``clockSkew`` when that refusal was ingestion's clock-skew one,
  * ``status`` the HTTP status, null when no answer came, and ``reason``
@@ -294,7 +319,7 @@ export async function sendEvent(server, token, sessionId, payload, report = logU
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: serializeEvent(payload),
+        body: serializeEvent(withLegalTurn(payload)),
         signal: controller.signal,
       });
     } catch (err) {

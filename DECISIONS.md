@@ -2167,6 +2167,7 @@ for, and the server can now deliver a parent's directive on a child's event.
 publish work an agent never did); a `Session` object per child (two queues
 and policy caches in one process); the call on both sessions (every total
 counts it twice); an option to keep the old attribution (two shapes of data).
+
 ## D-M15b -- The default price overrides are in the binary, and an operator's file replaces them whole
 
 **Date:** 2026-12-25

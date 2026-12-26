@@ -379,6 +379,13 @@ All notable changes to Flightdeck are documented here.
   The floor sat at 1.28 because CrewAI pinned `mcp~=1.28.1`; CrewAI
   requires `mcp>=1.30,<2` since 1.15.29, so the extra needs that CrewAI or
   a later one beside it. mcp 1.x and 2.x are both still supported.
+- **The sensor supports Python 3.15.** Releases 0.5 to 0.11 do not
+  admit it, so on 3.15 `pip install flightdeck-sensor` passed them over
+  and installed 0.3.1, the newest release with no upper limit: if
+  `pip show flightdeck-sensor` names that version, upgrade. CI runs
+  the sensor's tests on 3.15 with the agent frameworks, with the newest
+  provider SDKs and with Google ADK. CrewAI (Python 3.13 at most) and
+  litellm before 1.109 do not support 3.15.
 - The sensor is tested against current SDK releases, google-genai 3
   among them: anthropic 2.25, openai 2.54 and 3.66, google-genai 3.9 (the
   floor stays 1.64), litellm 1.113, mcp 1.30 and 2.3, CrewAI 1.15.51,

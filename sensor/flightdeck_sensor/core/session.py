@@ -876,8 +876,9 @@ class Session:
         Called by the MCP interceptor's patched ``ClientSession.initialize``
         once per server handshake. Order of arrival is preserved so the
         dashboard can render servers in the order the agent connected.
-        Duplicates (same name + transport) are de-duplicated in case a
-        framework reconstructs a session against the same server.
+        Duplicates (same name + address) are de-duplicated in case a
+        framework reconstructs a session against the same server. Two
+        servers that report one name differ in their address.
 
         Returns ``True`` when the fingerprint is a new addition,
         ``False`` when it was de-duplicated. The interceptor uses
@@ -890,7 +891,7 @@ class Session:
             for existing in self._mcp_servers:
                 if (
                     existing.name == fingerprint.name
-                    and existing.transport == fingerprint.transport
+                    and existing.server_url == fingerprint.server_url
                 ):
                     return False
             self._mcp_servers.append(fingerprint)

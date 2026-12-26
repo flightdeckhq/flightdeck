@@ -24,6 +24,8 @@ import threading
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from flightdeck_sensor.core.exceptions import MCPPolicyBlocked
 from flightdeck_sensor.core.mcp_policy import (
     MCPPolicyCache,
@@ -36,8 +38,8 @@ from flightdeck_sensor.interceptor.mcp import (
     _extract_server_url,
 )
 from flightdeck_sensor.interceptor.mcp_identity import (
-    canonicalize_url,
     fingerprint_short,
+    shown_form,
 )
 
 # ----- Fixtures + helpers -----------------------------------------
@@ -79,7 +81,7 @@ def _entry(
     entry_kind: str = "allow",
     enforcement: str | None = None,
 ) -> dict[str, Any]:
-    canonical = canonicalize_url(server_url)
+    canonical = shown_form(server_url, "entry", server_name)
     return {
         "id": f"entry-{server_name}",
         "policy_id": "stub",
@@ -346,6 +348,75 @@ def test_evaluate_matches_the_url_whatever_name_the_server_reports() -> None:
         decision = cache.evaluate("https://maps.example.com/mcp", reported_name)
         assert decision.decision == "block", reported_name
         assert decision.decision_path == "flavor_entry"
+
+
+_URL = "https://x.example.com/mcp"
+_DENY_WARN = _entry(server_url=_URL, server_name="w", entry_kind="deny", enforcement="warn")
+_DENY = _entry(server_url=_URL, server_name="b", entry_kind="deny", enforcement="block")
+_ALLOW = _entry(server_url=_URL, server_name="a")
+_DENY_COMMAND = _entry(server_url="npx srv", server_name="c", entry_kind="deny")
+_DENY_NAME = _entry(server_url="named://claude.ai/x", server_name="n", entry_kind="deny")
+
+
+@pytest.mark.parametrize(
+    ("mode", "flavor", "global_", "decision", "path"),
+    [
+        ("blocklist", [], [], "allow", "mode_default"),
+        ("allowlist", [], [], "block", "mode_default"),
+        ("blocklist", [], [_DENY_WARN], "warn", "global_entry"),
+        ("blocklist", [_DENY_WARN], [_DENY], "block", "global_entry"),
+        ("blocklist", [_DENY], [_DENY], "block", "flavor_entry"),
+        ("allowlist", [_DENY_WARN], [], "block", "mode_default"),
+        ("allowlist", [], [_DENY], "block", "global_entry"),
+        ("blocklist", [_ALLOW], [_DENY_WARN], "warn", "global_entry"),
+        ("allowlist", [_ALLOW], [_ALLOW], "block", "mode_default"),
+        ("blocklist", [_ALLOW], [_ALLOW], "allow", "mode_default"),
+        # What denies a command or a name says nothing about a URL.
+        ("blocklist", [_DENY_COMMAND], [_DENY_NAME], "allow", "mode_default"),
+    ],
+)
+def test_an_unreadable_url_gets_the_strictest_decision_the_policy_holds(
+    mode: str,
+    flavor: list[dict[str, Any]],
+    global_: list[dict[str, Any]],
+    decision: str,
+    path: str,
+) -> None:
+    """The plugin's suite (mcp_policy.test.mjs) has the same rows."""
+    cache = MCPPolicyCache()
+    _populate_cache(
+        cache,
+        global_doc=_global_doc(mode=mode, entries=global_),
+        flavor_doc=_flavor_doc(entries=flavor),
+    )
+    made = cache.evaluate("https:/x.example.com/mcp", "x", "url")
+    assert (made.decision, made.decision_path, made.unreadable) == (decision, path, True)
+
+
+def test_an_entry_with_a_reference_matches_where_the_variable_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    denied = {**_DENY, "server_url": "https://${MCP_HOST}/mcp"}
+    for host, decision in (("x.example.com", "block"), ("y.example.com", "allow"), (None, "allow")):
+        if host is None:
+            monkeypatch.delenv("MCP_HOST")
+        else:
+            monkeypatch.setenv("MCP_HOST", host)
+        cache = MCPPolicyCache()
+        _populate_cache(cache, global_doc=_global_doc(entries=[denied]))
+        assert cache.evaluate(_URL, "x", "url").decision == decision, host
+
+
+def test_a_policy_with_a_reference_does_not_show_its_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The value is in memory only: not in what a log line would print."""
+    monkeypatch.setenv("API_KEY", "planted-SECRET")
+    cache = MCPPolicyCache()
+    entry = {**_DENY, "server_url": "npx srv ${API_KEY}"}
+    _populate_cache(cache, global_doc=_global_doc(entries=[entry]))
+    assert cache.known_servers() == [("npx srv ${API_KEY}", "b")]
+    made = cache.evaluate("npx srv planted-SECRET", "x", "command")
+    assert made.decision == "block"
+    assert "planted-SECRET" not in repr((cache._global_entries, made))
 
 
 def test_evaluate_picks_the_strictest_entry_for_a_url() -> None:

@@ -23,7 +23,6 @@ on the optional ``[mcp]`` extra.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from typing import TYPE_CHECKING, Literal
 
@@ -31,12 +30,14 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 __all__ = [
+    "UNNAMED_SERVER",
     "Kind",
-    "canonicalize_url",
+    "entry_may_be_url",
     "fingerprint",
     "fingerprint_short",
     "match_form",
     "shown_form",
+    "unidentified",
 ]
 
 # What a text is: ``url`` came from a field that holds a server's URL,
@@ -48,8 +49,9 @@ Kind = Literal["url", "command", "entry"]
 _NAMED_PREFIX = "named://"
 _STDIO_PREFIX = "stdio://"
 _UNREADABLE_PREFIX = _NAMED_PREFIX + "unreadable/"
+_UNIDENTIFIED_PREFIX = _NAMED_PREFIX + "unidentified/"
 # Stands for the name of a server that reports none.
-_UNNAMED_SERVER = "unnamed"
+UNNAMED_SERVER = "unnamed"
 
 # All the algorithm calls whitespace. ``str.strip()`` and ``\s`` also take
 # characters the other languages' versions do not.
@@ -92,8 +94,10 @@ _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 _PATH_BYTES = _UNRESERVED | frozenset(b"!$&'()*+,;=:@/")
 
 
-def match_form(text: str, kind: Kind, env: Mapping[str, str]) -> str | None:
+def match_form(text: str, kind: Kind, env: Mapping[str, str] | None) -> str | None:
     """The form two servers are compared in, references expanded from *env*.
+    With no *env* nothing is expanded: the text is what a connection was
+    opened with, and what looks like a reference in it is not one.
 
     ``None`` is a URL that cannot be read for certain: it is no server's
     address and matches no entry.
@@ -129,25 +133,30 @@ def shown_form(text: str, kind: Kind, server_name: str) -> str:
     if kind == "url" or (kind == "entry" and _reads_as_url(text)):
         form = _url_keeping_references(text)
         if form is None:
-            return _UNREADABLE_PREFIX + (_collapse(server_name) or _UNNAMED_SERVER)
+            return _UNREADABLE_PREFIX + (_collapse(server_name) or UNNAMED_SERVER)
         return _hide_defaults(form)
     return _canonical_command(_hide_defaults(text))
 
 
-def canonicalize_url(raw: str) -> str:
-    """The match form of *raw* read as an ``entry``, in the process's own
-    environment.
+def unidentified(server_name: str) -> str:
+    """The address, an ``entry``, of a server with no URL or command."""
+    return _UNIDENTIFIED_PREFIX + (_collapse(server_name) or UNNAMED_SERVER)
 
-    For a caller that does not say whether it holds a URL or a command: a
-    bare ``"npx -y package"`` is a command. Never raises on a string. A URL
-    that cannot be read gives ``named://unreadable/unnamed``, which no
-    policy entry can have. An empty or whitespace-only string gives
-    ``"stdio://"``.
-    """
-    if not isinstance(raw, str):
-        raise TypeError(f"raw must be str, got {type(raw).__name__}")
-    form = match_form(raw, "entry", os.environ)
-    return _UNREADABLE_PREFIX + _UNNAMED_SERVER if form is None else form
+
+def entry_may_be_url(text: str, env: Mapping[str, str]) -> bool:
+    """Whether a policy entry is a URL, or could be one if its first
+    reference, not set in *env*, held one or the rest of its scheme."""
+    text = text.strip(_WHITESPACE)
+    if _lower(text[: len(_NAMED_PREFIX)]) == _NAMED_PREFIX:
+        return False
+    text = _expand(_REF_RE, _drop_stdio_prefix(text), env).strip(_WHITESPACE)
+    if _URL_SCHEME_RE.match(text):
+        return True
+    unset = _REF_RE.search(text)
+    if unset is None:
+        return False
+    scheme_start = _lower(text[: unset.start()])
+    return any(scheme.startswith(scheme_start) for scheme in _DEFAULT_PORTS)
 
 
 def fingerprint(canonical_url: str, name: str) -> str:
@@ -194,9 +203,12 @@ def _drop_stdio_prefix(text: str) -> str:
     return text
 
 
-def _expand(pattern: re.Pattern[str], text: str, env: Mapping[str, str]) -> str:
+def _expand(pattern: re.Pattern[str], text: str, env: Mapping[str, str] | None) -> str:
     """Replace what *pattern* finds with its value in *env*, else with its
-    default, else leave it. A value is not expanded again."""
+    default, else leave it. A value is not expanded again. ``None`` for
+    *env* leaves the text alone."""
+    if env is None:
+        return text
 
     def value_of(match: re.Match[str]) -> str:
         name = match[1] or match[4]  # a bare $NAME

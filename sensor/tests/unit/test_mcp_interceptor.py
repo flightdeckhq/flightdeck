@@ -597,10 +597,8 @@ async def test_initialize_records_server_fingerprint_and_emits_attached(
     # attached_at is an ISO 8601 timestamp.
     assert "T" in payload["attached_at"]
     assert payload["attached_at"].endswith("+00:00")
-    # server_url_canonical present (empty string when transport
-    # didn't expose a URL marker — matches MCPServerFingerprint
-    # default; canonicalize_url("") returns "").
-    assert "server_url_canonical" in payload
+    # The transport showed no address, so the server's name stands in.
+    assert payload["server_url_canonical"] == "named://unidentified/demo-server"
 
 
 @pytest.mark.asyncio
@@ -608,7 +606,7 @@ async def test_initialize_dedup_does_not_re_emit_attached(
     install_session: Session,
 ) -> None:
     """Idempotency at the source — a second initialize on the
-    same (name, transport) pair must not re-broadcast the attached
+    same (name, address) pair must not re-broadcast the attached
     event. Worker dedups again at the sink, but suppressing the
     duplicate at the source keeps the wire quiet."""
     fake_caps = SimpleNamespace()
@@ -649,7 +647,7 @@ def test_record_mcp_server_returns_true_for_new_server() -> None:
         version="1.0.0",
     )
     assert session.record_mcp_server(fp) is True
-    # Same (name, transport) tuple — dedup hit.
+    # Same (name, server_url) tuple — dedup hit.
     fp_dup = MCPServerFingerprint(
         name="demo",
         transport="stdio",
@@ -657,17 +655,18 @@ def test_record_mcp_server_returns_true_for_new_server() -> None:
         version="2.0.0",  # different version — still dedups
     )
     assert session.record_mcp_server(fp_dup) is False
-    # Different transport — distinct entry.
+    # Different address — distinct entry.
     fp_other = MCPServerFingerprint(
         name="demo",
-        transport="http",
+        transport="stdio",
         protocol_version="2025-03-26",
         version="1.0.0",
+        server_url="stdio://npx other",
     )
     assert session.record_mcp_server(fp_other) is True
 
 
-def test_session_records_mcp_server_dedup_by_name_transport() -> None:
+def test_session_records_mcp_server_dedup_by_name_and_address() -> None:
     session = _make_sensor_session()
     fp1 = MCPServerFingerprint(
         name="demo",
@@ -686,10 +685,11 @@ def test_session_records_mcp_server_dedup_by_name_transport() -> None:
         transport="sse",
         protocol_version="2025-03-26",
         version="1.0.0",
+        server_url="https://demo.example/sse",
     )
     session.record_mcp_server(fp1)
-    session.record_mcp_server(fp2)  # dedup -- same name + transport as fp1
-    session.record_mcp_server(fp3)  # different transport -- distinct entry
+    session.record_mcp_server(fp2)  # dedup -- same name + address as fp1
+    session.record_mcp_server(fp3)  # different address -- distinct entry
     assert len(session._mcp_servers) == 2
     assert session._mcp_servers[0].version == "1.0.0"  # original wins on dedup
     assert session._mcp_servers[1].transport == "sse"

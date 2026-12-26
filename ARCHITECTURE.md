@@ -325,7 +325,7 @@ flightdeck/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
 │   └── tests/
 │       ├── conftest.py         # Mock control plane + provider fixtures
-│       └── unit/               # 50 test files, plus the child-process helpers some of them run
+│       └── unit/               # The unit tests, plus the child-process helpers some of them run
 │           ├── _child_process.py
 │           ├── _lazy_patch_child.py
 │           ├── _signal_child.py

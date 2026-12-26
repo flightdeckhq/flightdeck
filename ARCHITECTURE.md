@@ -5770,6 +5770,18 @@ token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a 400
 with its error, a 413) is dropped, and so is one kept for another server
 than the saved one.
 
+**An event can be sent twice and is stored once.** Its file is deleted
+after the server answered, so a hook that is ended in between, or gives a
+request up when its time is over, loses no event: a later hook sends it
+again under the same id, and the worker drops a copy of an event it has
+stored before anything is counted. What a request given up does lose is
+its answer, and with it a directive, which the server hands out once. So no
+hook starts a kept event when less is left of its time than the longest of
+its requests took so far, the connection not counted. On Windows a file
+cannot be deleted while a virus scanner or another hook has it open: the
+hook tries again for a tenth of a second, then passes over that event, which
+holds up nothing and is sent once more by the next hook.
+
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:
 

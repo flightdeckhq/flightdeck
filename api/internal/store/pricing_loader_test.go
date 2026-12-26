@@ -174,6 +174,20 @@ overrides:
 models:
   - model_id: claude-sonnet-4-5
     output: -1`},
+		"negative rate after empty items": {9, `
+overrides:
+  -
+  - model_id: gpt-5.1
+    output: 1
+  - ~
+  - model_id: claude-sonnet-4-5
+    input: 1
+    output: -1`},
+		"alias to an unpriced model after an empty item": {5, `
+aliases:
+  -
+  - alias: my-route
+    model_id: not-a-model`},
 		"duplicate override": {5, `
 overrides:
   - model_id: claude-sonnet-4-5
@@ -298,6 +312,12 @@ func TestParsePricingFile_NamesTheLineOfASyntaxError(t *testing.T) {
 		"open quote":               {4, "version: 2\noverrides:\n  - model_id: x\n    notes: \"a\n    input: 1\naliases: []\n"},
 		"no colon":                 {4, "version: 2\noverrides:\n  - model_id: x\n    input 1\n    output: 2\n"},
 		"tab":                      {3, "version: 2\noverrides:\n\t- model_id: x\n"},
+		"tab after a value":        {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n\toutput: 2\n"},
+		"tab after spaces":         {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n  \toutput: 2\n"},
+		"tab before an item":       {5, "version: 2\noverrides:\n  - model_id: x\n    input: 1\n\t- model_id: y\n"},
+		"tab before a multiplier":  {5, "version: 2\nmultipliers:\n  service_tier:\n    batch: 0.5\n\tflex: 0.5\n"},
+		"inside a bracket":         {5, "version: 2\naliases: [\n  {alias: a, model_id: x},\n\n  {alias: b, model_id: @y}\n]\n"},
+		"in a long file":           {404, "version: 2\noverrides:\n" + strings.Repeat("  - model_id: x\n    input: 1\n", 200) + "  - model_id: x\n   input: 1\n" + strings.Repeat("  - model_id: x\n    input: 1\n", 200)},
 		"undefined anchor":         {4, "version: 2\noverrides:\n  - model_id: x\n    input: *rate\n"},
 		"first line":               {1, "}{\n"},
 		"text for a number":        {4, "version: 2\noverrides:\n  - model_id: x\n    input: two\n"},
@@ -436,6 +456,7 @@ func TestLoadPricing_ABadFileLeavesTheDefaultOverrides(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
 		"not YAML":      {"version: 2\noverrides:\n\t- model_id: x\n", "line 3"},
 		"wrong indent":  {"version: 2\noverrides:\n  - model_id: claude-sonnet-4-5\n    input: 1\n   output: 2\n", "line 5"},
+		"tab":           {"version: 2\noverrides:\n  - model_id: claude-sonnet-4-5\n    input: 1\n\toutput: 2\n", "line 5"},
 		"misspelt key":  {"version: 2\noverrides:\n  - model_id: gpt-4o\n    inptu: 1\n", "line 4"},
 		"invalid entry": {"version: 2\noverrides:\n  - model_id: claude-sonnet-4-5\n    input: 1\n    output: -1\n", "line 5"},
 	} {

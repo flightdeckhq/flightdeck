@@ -113,10 +113,17 @@ func (l yamlLines) add(path string, n *yaml.Node) {
 			l.add(key, n.Content[i+1])
 		}
 	case yaml.SequenceNode:
-		for i, c := range n.Content {
+		i := 0
+		for _, c := range n.Content {
+			// The library leaves an empty item ("-" alone) out of the
+			// list it decodes, so the items after it move up.
+			if c.ShortTag() == "!!null" {
+				continue
+			}
 			key := child(strconv.Itoa(i))
 			l[key] = c.Line
 			l.add(key, c)
+			i++
 		}
 	}
 }
@@ -340,28 +347,30 @@ func parsePricingFile(name string, data []byte) (pricingFile, error) {
 }
 
 // withSyntaxLine corrects the line in an error of the YAML library. The
-// library has the right line for a value of the wrong type, and for what
-// its scanner rejects (a tab, an open quote). For what its parser rejects
-// ("did not find expected key") it names the start of the block around
-// the mistake, counted from zero, and for some errors it names no line.
-// Those get the first line with which the file no longer parses.
+// library has the right line for a value of the wrong type. For a mistake
+// in the syntax it can name a line too far up (where the value before a
+// tab starts, or the start of the block around the mistake, counted from
+// zero) or none, and the first line with which the file no longer parses
+// is right. Inside a bracket that spans several lines it is the other way
+// round: that line is where the bracket opens, and the library is at the
+// mistake or nearer to it. So the later of the two is named. Inside such a
+// bracket it can still be above the mistake, for example when a comma is
+// missing; the library does not say where that is.
 func withSyntaxLine(data []byte, err error) error {
 	var wrongType *yaml.TypeError
 	if errors.As(err, &wrongType) {
 		return err
 	}
-	msg := strings.TrimPrefix(err.Error(), "yaml: ")
-	if strings.HasPrefix(msg, "line ") {
-		if !strings.Contains(msg, "did not find expected") {
-			return err
-		}
-		_, msg, _ = strings.Cut(msg, ": ")
-	}
 	line := unparsableFrom(data)
 	if line == 0 {
 		return err
 	}
-	return fmt.Errorf("yaml: line %d: %s", line, msg)
+	msg := strings.TrimPrefix(err.Error(), "yaml: ")
+	var named int
+	if n, _ := fmt.Sscanf(msg, "line %d:", &named); n == 1 {
+		_, msg, _ = strings.Cut(msg, ": ")
+	}
+	return fmt.Errorf("yaml: line %d: %s", max(line, named), msg)
 }
 
 // unparsableFrom returns the first line of data from which on the text up
@@ -370,6 +379,13 @@ func withSyntaxLine(data []byte, err error) error {
 // also stops parsing for a while inside a bracket that is closed on a
 // later line.
 func unparsableFrom(data []byte) int {
+	// The library stops reading soon after the mistake. Without what it
+	// did not read the error is the same, and a long file does not cost
+	// one attempt for each line below the mistake.
+	r := bytes.NewReader(data)
+	if yaml.NewDecoder(r).Decode(&yaml.Node{}) != nil {
+		data = data[:len(data)-r.Len()]
+	}
 	line := 0
 	for len(data) > 0 && yaml.Unmarshal(data, &yaml.Node{}) != nil {
 		data = data[:bytes.LastIndexByte(data[:len(data)-1], '\n')+1]

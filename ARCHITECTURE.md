@@ -3267,7 +3267,7 @@ only under `capture_prompts`:
 | Field | Capture on | Capture off |
 |---|---|---|
 | `error.message` of a `tool_call` or `mcp_tool_call` | the failed tool's error text | `<redacted>` |
-| `error.error_message` of an `llm_error` | `Claude Code API error: <error value, else HTTP status>`, then the result's text | the same without the text |
+| `error.error_message` of an `llm_error` | `Claude Code API error: <error value, else HTTP status>`, then the result's text, cut at 200 characters | the same without the text |
 | `error.message` of a `session_end` | the result's `errors`, or its text when an API call failed with an HTTP status, cut at 1000 characters | absent |
 
 An event's other strings are names, ids, the run's context and Claude

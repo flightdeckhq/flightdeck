@@ -43,6 +43,7 @@ from .conftest import (
     make_event,
     post_event,
     session_exists_in_fleet,
+    wait_for_state,
     wait_until,
 )
 
@@ -153,6 +154,8 @@ def test_include_parents_on_brings_in_parent_for_orphaned_child() -> None:
 
     _seed_parent_outside_window(flavor=flavor, parent_sid=parent_sid)
     _seed_child_in_window(flavor=flavor, parent_sid=parent_sid, child_sid=child_sid)
+    post_event(make_event(parent_sid, flavor, "session_end", end_reason="interrupted"))
+    wait_for_state(parent_sid, "closed")
 
     since = (
         datetime.now(timezone.utc) - timedelta(minutes=_FROM_WINDOW_MINUTES)
@@ -184,6 +187,12 @@ def test_include_parents_on_brings_in_parent_for_orphaned_child() -> None:
     # a serialization bug worth flagging, so assert strict None.
     parent_row = next(s for s in sessions if s["session_id"] == parent_sid)
     assert parent_row.get("parent_session_id") is None
+
+    # It says why it ended, as a row of the page does; its child, still
+    # running, has no such field.
+    assert parent_row.get("end_reason") == "interrupted"
+    child_row = next(s for s in sessions if s["session_id"] == child_sid)
+    assert "end_reason" not in child_row
 
     # Total counts only the FILTERED rows (no parent inflation) so
     # the pagination UI in the Events page stays correct. The

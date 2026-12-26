@@ -40,11 +40,11 @@ import flightdeck_sensor
 from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
 from flightdeck_sensor.core.policy import PolicyCache
 from flightdeck_sensor.core.session import Session
-from flightdeck_sensor.core.types import SensorConfig
+from flightdeck_sensor.core.types import SensorConfig, SubagentScope, SubagentScopeCell
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.interceptor import google_genai as models_interceptor
 from flightdeck_sensor.interceptor import google_interactions as interceptor
-from flightdeck_sensor.transport.client import ControlPlaneClient
+from flightdeck_sensor.transport.client import CHILD_DIRECTIVES_FEATURE, ControlPlaneClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -1167,6 +1167,121 @@ def test_a_run_is_reported_in_the_child_that_created_it(sensor: Sensor, gemini: 
     client.interactions.get(RUN)
     assert session.tool_call_reported(scope, "c1")
     assert session.active_subagent_scope() is None
+
+
+def _agent(session: Session, name: str, parent: SubagentScope | None = None) -> SubagentScope:
+    """A child whose calls are reported on it."""
+    session.client.server_features = frozenset({CHILD_DIRECTIVES_FEATURE})
+    return session.new_subagent_scope(
+        child_session_id=name,
+        child_agent_id=name,
+        child_agent_name=name,
+        agent_role=name,
+        parent=parent,
+        carries_calls=True,
+    )
+
+
+def _create_as_the_agent_changes(
+    session: Session, gemini: Gemini, is_async: bool, view: str | None
+) -> tuple[genai.Client, SubagentScope, SubagentScope]:
+    """Agent ``a`` creates a background run, and agent ``b`` is the one
+    working by the time it is answered, so a view's answer is parsed in
+    ``b``. The client, ``a`` and ``b``."""
+    a, b = _agent(session, "a"), _agent(session, "b")
+    cell = SubagentScopeCell(current=a)
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        cell.current = b
+        return gemini(request)
+
+    client = _client(_answer)
+    token = session.enter_subagent_scope(cell)
+    try:
+        _create_background(client, gemini, is_async, view)
+    finally:
+        session.exit_subagent_scope(token)
+    return client, a, b
+
+
+@each_client
+@pytest.mark.parametrize("view", [None, "with_raw_response", "with_streaming_response"])
+@pytest.mark.parametrize("then", ["get", "stream", "cancel", "another run", "session end"])
+def test_a_run_s_report_is_its_creator_s_whoever_settles_it(
+    sensor: Sensor,
+    gemini: Gemini,
+    monkeypatch: pytest.MonkeyPatch,
+    is_async: bool,
+    view: str | None,
+    then: str,
+) -> None:
+    session = sensor.start()
+    client, a, b = _create_as_the_agent_changes(session, gemini, is_async, view)
+    gemini.later = [_finished()]
+    token = session.enter_subagent_scope(b)
+    try:
+        if then == "another run":
+            monkeypatch.setattr(interceptor, "MAX_PENDING_RUNS", 1)
+            _create_background(client, gemini, is_async, None)
+        elif then == "stream":
+            _read_stream(client, is_async)
+        elif then != "session end":
+            _read(client, is_async, then, RUN)
+    finally:
+        session.exit_subagent_scope(token)
+    if then == "session end":
+        session.client.post_event.return_value = (None, False)  # type: ignore[attr-defined]
+        session.end()
+    ours = [e for e in sensor.events if e["session_id"] == "a"]
+    assert [e["event_type"] for e in ours] == ["pre_call", "post_call"]
+    assert ours[1]["content"]["session_id"] == "a"
+    counted = ours[1]["tokens_total"]
+    assert ours[1]["tokens_used_session"] == a.tokens_used == counted > 0
+    # Nothing of it is on the agent that settled it, or on the root.
+    others = [e for e in sensor.events if e["session_id"] != "a"]
+    assert [e["event_type"] for e in others] == (["pre_call"] if then == "another run" else [])
+    assert (b.tokens_used, session._own_tokens) == (0, 0)
+
+
+def _read_stream(client: genai.Client, is_async: bool) -> None:
+    """Read the run's result as an event stream, to its end."""
+    if not is_async:
+        list(client.interactions.get(RUN, stream=True))
+        return
+
+    async def _run() -> None:
+        async for _event in await client.aio.interactions.get(RUN, stream=True):
+            pass
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("then", ["get", "session end"])
+def test_a_run_whose_creator_has_ended_is_reported_on_the_agent_above_it(
+    sensor: Sensor, gemini: Gemini, then: str
+) -> None:
+    session = sensor.start()
+    client = _client(gemini)
+    parent = _agent(session, "parent")
+    child = _agent(session, "child", parent)
+    token = session.enter_subagent_scope(child)
+    try:
+        _start_run(client, gemini)
+    finally:
+        session.exit_subagent_scope(token)
+    session.emit_subagent_session_end(**child.identity())
+    gemini.later = [_finished()]
+    if then == "get":
+        client.interactions.get(RUN)
+    else:
+        base.settle_open_guards(session)
+    assert [(e["event_type"], e["session_id"]) for e in sensor.events] == [
+        ("pre_call", "child"),
+        ("session_end", "child"),
+        ("post_call", "parent"),
+    ]
+    assert parent.tokens_used == sensor.events[2]["tokens_total"] > 0
+    assert (child.tokens_used, session._own_tokens) == (0, 0)
 
 
 def test_two_threads_reading_the_same_result_report_it_once(sensor: Sensor, gemini: Gemini) -> None:

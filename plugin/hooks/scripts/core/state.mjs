@@ -477,7 +477,9 @@ export function clearSessionStarted(sessionId) {
 // the session's session_start, the SessionStart hook's own attempts and
 // a later hook's backstop alike, carries the ``id`` and ``timestamp``
 // kept here, so the worker, which stores an event once per id and time,
-// drops the copies instead of storing a second session_start. The record
+// drops the copies instead of storing a second session_start. The
+// ``turnId`` kept beside them is the turn the first send was made in: a
+// child's start belongs to that one, whichever hook sends it. The record
 // goes once a session_start is acknowledged (markSessionStarted).
 // ---------------------------------------------------------------------
 
@@ -502,13 +504,18 @@ function usablePendingStart(record, now) {
   }
   const age = now - Date.parse(record.timestamp);
   if (!(age < PENDING_START_REUSE_MAX_MS && age >= -PENDING_START_FUTURE_TOLERANCE_MS)) return null;
-  return { id: record.id, timestamp: record.timestamp };
+  return pendingStartOf(record);
+}
+
+/** A pending session_start's fields; ``turnId`` only when there is one. */
+function pendingStartOf({ id, timestamp, turnId }) {
+  return { id, timestamp, ...(turnId && { turnId }) };
 }
 
 /**
- * The ``{id, timestamp}`` every send of ``sessionId``'s session_start
- * carries: the pending record when there is a usable one, else
- * ``fresh``, recorded as the pending one first. A usable record is
+ * The ``{id, timestamp, turnId}`` every send of ``sessionId``'s
+ * session_start carries: the pending record when there is a usable one,
+ * else ``fresh``, recorded as the pending one first. A usable record is
  * read without a lock: it changes only once it is cleared or too old.
  * Recording one, in place of none or of an unusable one (too old,
  * unreadable), runs under the record's lock directory and re-reads the
@@ -521,7 +528,7 @@ function usablePendingStart(record, now) {
  */
 export function pendingSessionStart(sessionId, fresh, now = Date.now()) {
   const path = join(stateDir(), `${PENDING_START_PREFIX}${sessionId}.json`);
-  const mine = { id: fresh.id, timestamp: fresh.timestamp };
+  const mine = pendingStartOf(fresh);
   const existing = usablePendingStart(readJsonObject(path), now);
   if (existing) return existing;
   const recorded = updateJsonObject(path, (current) => usablePendingStart(current, now) ?? mine);

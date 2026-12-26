@@ -71,10 +71,10 @@ function noticeFor(directive) {
 /**
  * Record ``directive``, delivered for ``sessionId``, in the session's
  * control state. A stop takes effect at once; the events it owes wait in
- * ``pending`` for a hook that can send them. Ignored with enforcement
- * off.
+ * ``pending`` for a hook that can send them, with ``turnId``, the turn the
+ * directive arrived in. Ignored with enforcement off.
  */
-export function recordDirective(enforcement, sessionId, directive) {
+export function recordDirective(enforcement, sessionId, directive, turnId) {
   if (!enforcement || !sessionId || typeof directive?.action !== "string") return;
   const id = directiveText(directive.id) ?? "";
   updateControlState(sessionId, (state) => {
@@ -88,6 +88,7 @@ export function recordDirective(enforcement, sessionId, directive) {
         action: directive.action,
         reason: directiveText(directive.reason) ?? "",
         degrade_to: directiveText(directive.degrade_to),
+        turnId,
       },
     ];
     if (STOP_ACTIONS.has(directive.action) && !state.stopped) {
@@ -109,7 +110,8 @@ export function eventsForDirective(directive, basePayload) {
  * Send, once, the events the session's recorded directives owe. A
  * directive whose event the server did not accept goes back to
  * ``pending``, remembering the events already sent, so a later hook sends
- * the rest in order and none twice.
+ * the rest in order and none twice. They have the turn the directive
+ * arrived in, not that of the hook sending them.
  */
 export async function sendPendingControlEvents({ cfg, sessionId, basePayload }) {
   if (!cfg.enforcement) return;
@@ -122,7 +124,7 @@ export async function sendPendingControlEvents({ cfg, sessionId, basePayload }) 
   const unsent = [];
   for (const directive of taken) {
     const sent = new Set(Array.isArray(directive.sent) ? directive.sent : []);
-    for (const payload of eventsForDirective(directive, basePayload)) {
+    for (const payload of eventsForDirective(directive, { ...basePayload, turn_id: directive.turnId })) {
       if (sent.has(payload.event_type)) continue;
       if (!(await postEvent(cfg.server, cfg.token, sessionId, payload))) {
         unsent.push({ ...directive, sent: [...sent] });

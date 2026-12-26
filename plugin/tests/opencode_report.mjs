@@ -92,6 +92,14 @@ export function delayed(name, match, ms) {
   return later(recording, recording.records.findIndex(match), ms);
 }
 
+/** Set variables of the process OpenCode runs in, until the test `t` ends. */
+export function setEnv(t, variables) {
+  Object.assign(process.env, variables);
+  t.after(() => {
+    for (const name of Object.keys(variables)) delete process.env[name];
+  });
+}
+
 export const ofType = (events, ...types) => events.filter((event) => types.includes(event.event_type));
 
 /** By OpenCode's session, in the order they began: [id, events]. */

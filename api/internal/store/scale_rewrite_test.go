@@ -139,9 +139,10 @@ func TestRecentSessionsRewrite_ReturnsTheSameRows(t *testing.T) {
 				if n == 0 {
 					t.Fatal("the old query returned no rows")
 				}
-				// The old query had no attachments: each run's own history,
-				// one read per run, is what the batched read must equal.
-				reattached := 0
+				// The old query had no attachments and no end reason: each
+				// run's own history and its newest end, one read per run,
+				// are what the batched reads must equal.
+				reattached, ended, withReason := 0, 0, 0
 				for _, runs := range want {
 					for i := range runs {
 						all, err := s.GetSessionAttachments(ctx, runs[i].SessionID)
@@ -152,10 +153,27 @@ func TestRecentSessionsRewrite_ReturnsTheSameRows(t *testing.T) {
 							reattached++
 						}
 						runs[i].Attachments = append([]time.Time{}, all[max(0, len(all)-MaxListedAttachments):]...)
+
+						newest, err := s.GetEvents(ctx, EventsParams{
+							SessionID: runs[i].SessionID, EventTypes: []string{"session_end"}, Order: "desc", Limit: 1,
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, e := range newest.Events {
+							ended++
+							if reason, ok := e.Payload["end_reason"].(string); ok {
+								withReason++
+								runs[i].EndReason = reason
+							}
+						}
 					}
 				}
 				if reattached == 0 {
 					t.Fatal("no run was re-attached")
+				}
+				if withReason == 0 || withReason == ended {
+					t.Fatalf("%d of %d newest ends name a reason, want some with one and some without", withReason, ended)
 				}
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("perAgent=%d: the rewritten query returns other rows than the old one", perAgent)

@@ -667,13 +667,18 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
   if (isSessionStarted(childSessionId) || !claimSessionStart(childSessionId)) return;
   try {
     // The child's pending session_start, as for any session's (state.mjs
-    // pendingSessionStart): one id and time for every send of it, this
-    // one and a child hook's backstop after a POST the server stored but
-    // answered late, so the worker keeps one. A resume cleared the
+    // pendingSessionStart): one id, time and turn for every send of it,
+    // this one and a child hook's backstop after a POST the server stored
+    // but answered late, so the worker keeps one. A resume cleared the
     // previous execution's above, so its start is a new event.
-    const pending = pendingSessionStart(childSessionId, { id: randomUUID(), timestamp: payload.timestamp });
+    const pending = pendingSessionStart(childSessionId, {
+      id: randomUUID(),
+      timestamp: payload.timestamp,
+      turnId: payload.turn_id,
+    });
     payload.id = pending.id;
     payload.timestamp = pending.timestamp;
+    payload.turn_id = pending.turnId;
     const sent = await sendEvent(cfg.server, cfg.token, childSessionId, payload);
     if (sent.accepted) markSessionStarted(childSessionId);
     // Refused for its time: that id and time can never be stored.

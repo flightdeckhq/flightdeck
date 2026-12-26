@@ -24,6 +24,7 @@ import urllib.request
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -54,6 +55,17 @@ from .test_sensor_e2e import (
 claude_agent_sdk = pytest.importorskip("claude_agent_sdk")
 
 PROMPT = "list the repository"
+SECRET = "captured-content-mark"
+# The signals the interceptor sends, each with its metadata keys.
+LISTED_SIGNALS = {
+    name: set(entry["sources"]["sensor_claude_agent_sdk"])
+    for name, entry in json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "session_signals.json").read_text(
+            encoding="utf-8"
+        )
+    )["signals"].items()
+    if "sensor_claude_agent_sdk" in entry["sources"]
+}
 
 
 @pytest.fixture
@@ -516,6 +528,96 @@ def test_a_tools_outcome_is_stored_with_its_call(
             "server_url": "",
         }
     ]
+
+
+def _signals_script(sdk_session: str) -> list[Any]:
+    """A turn with one of each signal the interceptor sends, every key of
+    them known, and text no signal may hold beside it."""
+    sdk = claude_agent_sdk
+    call = {"tool_name": "mcp__files__read", "tool_use_id": "t_no"}
+    init = _messages(sdk_session)[0]
+    init.data["apiKeySource"] = "ANTHROPIC_API_KEY"
+    init.data["mcp_servers"] = [{"name": "files", "status": "connected"}]
+    return [
+        init,
+        sdk.SystemMessage(
+            subtype="compact_boundary",
+            data={"compact_metadata": {"trigger": "manual", "pre_tokens": 150_000}},
+        ),
+        sdk.AssistantMessage(
+            content=[
+                sdk.ToolUseBlock(
+                    id="t_no", name=call["tool_name"], input={"path": SECRET}
+                )
+            ],
+            model="claude-sonnet-4-6",
+            message_id="msg_t_no",
+            usage={"input_tokens": 10, "output_tokens": 5},
+        ),
+        sdk.SystemMessage(
+            subtype="permission_denied",
+            data={**call, "decision_reason_type": "rule", "message": SECRET},
+        ),
+        sdk.UserMessage(
+            content=[
+                sdk.ToolResultBlock(tool_use_id="t_no", content=SECRET, is_error=True)
+            ]
+        ),
+        sdk.ResultMessage(
+            subtype="success",
+            duration_ms=1200,
+            duration_api_ms=1000,
+            is_error=True,
+            num_turns=1,
+            session_id=sdk_session,
+            stop_reason="end_turn",
+            total_cost_usd=0.25,
+            model_usage={"claude-sonnet-4-6": {"costBasis": "list"}},
+            permission_denials=[{**call, "tool_input": {"path": SECRET}}],
+            result=SECRET,
+            api_error_status=529,
+            terminal_reason="api_error",
+            origin={"kind": "task-notification"},
+        ),
+    ]
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
+def test_a_signals_metadata_is_stored_whatever_the_capture(
+    fake_cli: dict[str, Any], unique_flavor: str, capture_prompts: bool
+) -> None:
+    """The worker drops a key it does not know from a refused call's signal
+    when capture is off, so every key the interceptor sends has to arrive."""
+    sdk_session = fake_cli["session"]
+    fake_cli["script"] = _signals_script(sdk_session)
+    _run(capture_prompts=capture_prompts, messages=len(fake_cli["script"]))
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    signals = {
+        e["payload"]["signal"]: e
+        for e in _sdk_events(unique_flavor, sdk_session)
+        if e["event_type"] == "session_signal"
+    }
+    assert {
+        name: set(e["payload"]["signal_data"]) for name, e in signals.items()
+    } == LISTED_SIGNALS
+    assert signals["permission_denied"]["payload"]["signal_data"] == {
+        "tool_name": "mcp__files__read",
+        "tool_use_id": "t_no",
+        "reason": "rule",
+        "mcp_server": "files",
+    }
+    for event in signals.values():
+        assert (event["has_content"], event["holds_content"]) == (False, False)
+        assert SECRET not in repr(event)
 
 
 MAIN_MODEL = "claude-sonnet-4-6"

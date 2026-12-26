@@ -2039,10 +2039,11 @@ Analytics page on SQLite, 3.3-3.9 s against 2.3-3.4 s).
 **Date:** 2026-12-25
 **Decision:** the run rows of `/v1/fleet` and `/v1/sessions` carry
 `attachments` (the newest 100), and the swimlane draws from them, the
-window's events and the live stream. `GET /v1/agents/summaries` answers
-for up to 100 named agents. The Fleet loads its window's events, and
-nothing else, once more when the live stream first opens, for the events
-stored between the load and the open.
+window's events and the live stream. They carry `end_reason`, that of the
+run's newest `session_end`, the same way: one statement per listing.
+`GET /v1/agents/summaries` answers for up to 100 named agents. The Fleet
+loads its window's events, and nothing else, once more when the live
+stream first opens, for the events stored between the load and the open.
 **Why:** the Fleet sent about 320 requests per load and the Agents page
 61. The Fleet's went to runs with nothing in view, and the runs in view
 got no attachment times, so a re-attached start was not marked.
@@ -2150,6 +2151,22 @@ that lists the JSON fields (each new field needs a migration, and rows of
 runs with capture off never leave the index); a few minutes of notice
 after each start (nobody reads a service's log).
 
+## D-PC3 -- A sub-agent's calls are recorded on its child session, which a Stop can halt alone
+
+**Date:** 2026-12-25
+**Decision:** supersedes the "calls stay on the sensor's session" part of
+D259 (CrewAI, LangGraph, OpenAI Agents) and D282 (Google ADK), wrap by wrap
+as each asks for it. An event follows the child's scope, pinned when the
+call is made; once the child has ended, it goes on the nearest open
+ancestor. A Stop covers the session it names and what runs inside it, and
+raises `DirectiveError` there. A child takes calls only on a server whose
+responses list `child_directives`.
+**Why:** per-agent tokens, cost and control are what child sessions are
+for, and the server can now deliver a parent's directive on a child's event.
+**Rejected alternative:** a made-up result so the run goes on (a crew would
+publish work an agent never did); a `Session` object per child (two queues
+and policy caches in one process); the call on both sessions (every total
+counts it twice); an option to keep the old attribution (two shapes of data).
 ## D-M15b -- The default price overrides are in the binary, and an operator's file replaces them whole
 
 **Date:** 2026-12-25
@@ -2220,6 +2237,23 @@ claim, its creator alone owing the end (a hook killed between the two
 steps left a marker that kept every later hook away, and no end); letting
 both hooks send and relying on the id alone (the end would no longer follow
 the calls the other hook is still sending).
+
+## D-T13 -- A variable that holds an MCP server's whole address, or its scheme and host, leaves the server without one
+
+**Date:** 2026-12-26
+**Decision:** the OpenCode plugin takes the values of variables out of a
+server's address before the URL is read, and sends the shown form of what is
+left (ARCHITECTURE, "Plugin (OpenCode)", MCP servers). When one value covers
+the beginning of the host and what stands before it, the server is sent with
+its name and transport and no `server_url`. A value in the host is taken out
+when its variable is named like a secret, and shown otherwise.
+**Why:** OpenCode gives a plugin the address with `{env:NAME}` filled in, and
+hook addresses carry their secret in the path. A `${NAME}` typed in the same
+place gives no URL by the identity algorithm, so both spellings are sent alike.
+**Rejected alternative:** sending the scheme and host of such an address: the
+two spellings would then be sent differently, and the host can be the secret.
+Looking for the values after the URL was read: its escapes are rewritten and
+its query is cut off by then, and a value with an escape or a `?` was sent.
 
 ## D-M35.1 -- Cursor's test payloads are written by hand from public pages until a person records their own
 

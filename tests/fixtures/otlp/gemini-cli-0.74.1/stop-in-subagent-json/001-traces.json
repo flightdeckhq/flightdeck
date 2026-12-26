@@ -156,13 +156,13 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "\"You are Gemini CLI, an autonomous CLI agent specializing in software engineering tasks. You are currently operating in **YOLO** mode. Your primary goal is to help users safely and effectively.\\n\\n# C[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
          "key": "gen_ai.tool.definitions",
          "value": {
-          "stringValue": "[{\"functionDeclarations\":[{\"name\":\"update_topic\",\"description\":\"Manages your narrative flow. Include `title` and `summary` only when starting a new Chapter (logical phase) or shifting strategic intent[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
@@ -186,7 +186,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -224,13 +224,13 @@
         {
          "key": "gen_ai.system_instructions",
          "value": {
-          "stringValue": "\"Read the file you are given with read_file, then call complete_task with its\\nsecond line and nothing else.\\n\\n# Environment Context\\n- **Workspace Directories:**\\n  - /home/user/project\\n- **Directory Structure:**\\n\\nShowing up to 200 items (files + folders). Folders or files indicated with ... contain more items not shown, were ignored, or the display limit (200 items) was reached.\\n\\n/home/user/project/\\n\u251c\u2500\u2500\u2500note.txt\\n\u2514\u2500\u2500\u2500.git/...\\nImportant Rules:\\n* You are running in a non-interactive mode. You CANNOT ask the user for input or clarification.\\n* Work systematically using available tools to complete your task.\\n* Always use absolute paths for file operations. Construct them using the provided \\\"Environment Context\\\".\\n* If a tool call is rejected by the user, acknowledge the rejection, rethink your strategy, and try a different approach. Do not repeatedly attempt the same rejected operation.\\n* When you have completed your task, you MUST call the `complete_task` tool.\\n* You MUST include your final findings in the \\\"result\\\" parameter. This is how you return the necessary results for the task to be marked complete.\\n* Ensure your findings are comprehensive and follow any specific formatting requirements provided in your instructions.\\n* Do not call any other tools in the same turn as `complete_task`.\\n* This is the ONLY way to complete your mission. If you stop calling tools without calling this, you have failed.\""
+          "stringValue": "\"[system prompt: 1414 characters]\""
          }
         },
         {
          "key": "gen_ai.tool.definitions",
          "value": {
-          "stringValue": "[{\"functionDeclarations\":[{\"name\":\"read_file\",\"description\":\"Reads and returns the content of a specified file. To maintain context efficiency, you MUST use 'start_line' and 'end_line' for targeted, s[cut by the recorder]"
+          "stringValue": "[dropped by the recorder]"
          }
         },
         {
@@ -254,7 +254,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -298,7 +298,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -330,7 +330,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         },
         {
@@ -380,7 +380,7 @@
         {
          "key": "gen_ai.tool.description",
          "value": {
-          "stringValue": "Invoke a subagent to perform a specific task or investigation."
+          "stringValue": "[tool description: 62 characters]"
          }
         },
         {
@@ -404,7 +404,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],
@@ -447,7 +447,7 @@
         {
          "key": "gen_ai.agent.description",
          "value": {
-          "stringValue": "Gemini CLI is an open-source AI agent that brings the power of Gemini directly into your terminal. It is designed to be a terminal-first, extensible, and powerful tool for developers, engineers, SREs, and beyond."
+          "stringValue": "[Gemini CLI text: 212 characters]"
          }
         }
        ],

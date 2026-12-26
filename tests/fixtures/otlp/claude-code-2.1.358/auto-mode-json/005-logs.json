@@ -143,7 +143,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"mkdir made-here\",\"description\":\"Create made-here directory\"}"
+          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"mkdir made-here\",\"description\":\"[model text: 26 characters]\"}"
          }
         },
         {
@@ -451,13 +451,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"mkdir made-here\",\"description\":\"Create made-here directory\"}"
+          "stringValue": "{\"bash_command\":\"mkdir\",\"full_command\":\"mkdir made-here\",\"description\":\"[model text: 26 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"mkdir made-here\",\"description\":\"Create made-here directory\"}"
+          "stringValue": "{\"command\":\"mkdir made-here\",\"description\":\"[model text: 26 characters]\"}"
          }
         },
         {

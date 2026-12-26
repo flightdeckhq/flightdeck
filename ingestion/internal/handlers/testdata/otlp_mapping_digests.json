@@ -48,25 +48,25 @@
     "published": "6233ba477b30f792a654f20c2dc19ea703850fcbd82177426ab5ded93e653516"
   },
   "claude-code-2.1.358/auto-mode-json (capture)": {
-    "published": "34ada0ef7fbf19de57f823dcab3afd291f5950c8dbb81c9c23ec5f1dd62254f1"
+    "published": "2ca84c66efeb3c88cbb2579f60a73a5621258fab795544490f2ecfe66f908fa2"
   },
   "claude-code-2.1.358/auto-mode-json (no capture)": {
     "published": "446ed28a0fbabd9f17ea787885801a0f9a2fc2afa81ea167db5afa0a8879f8d9"
   },
   "claude-code-2.1.358/background-calls-json (capture)": {
-    "published": "a74e7cc0ab4e74e361da0068ff6adf8bf675659bd43f5f5b12b3b7e064356f9d"
+    "published": "8ff7b21571c9222e9f96bca56fd1b5335397dfa807b297baa34c8c18af0d3ec1"
   },
   "claude-code-2.1.358/background-calls-json (no capture)": {
     "published": "fb1167c86a2642bd573840a28e6b661caebba5211ab8ea40d47f8602e3490d04"
   },
   "claude-code-2.1.358/bash-json-prompts (capture)": {
-    "published": "3b3567a15632cc8b25becbb1ff48fe3af25ce685a53325efaecefec2c981d884"
+    "published": "3f8336f2785d9046660a1f781d0acd1f25fb57f32b05d1f709ad6c1d75eca10b"
   },
   "claude-code-2.1.358/bash-json-prompts (no capture)": {
     "published": "5f53bef9c8824886d915612fe8a919fc7368fde56f81f916f3af5e7b13a0d8bc"
   },
   "claude-code-2.1.358/bash-protobuf-gzip (capture)": {
-    "published": "f62f38594614bbd8359c6d248604eb043c6140b792af8da8ae614f55de8b4bcb"
+    "published": "6f2b49d1209fc458fb318bf0e908e123d09126fd586e2d7046b3f8842e44623a"
   },
   "claude-code-2.1.358/bash-protobuf-gzip (no capture)": {
     "published": "8b93ef816f6a3d376100d44489569f3b85bf4f4d6a39d0f23bb06728e18eff75"
@@ -84,7 +84,7 @@
     "published": "53ed1db19716ced08001a4675c09c29e4bb291d6851e2bfb3d9b563c075e452a"
   },
   "claude-code-2.1.358/effort-json (capture)": {
-    "published": "0d5bfbe8b2cb5ada80ed3da2a0117191f6566eea86594908373a853d2433d36a"
+    "published": "b11770cfa6aeadb5519f3da88ab81f0a8d96319a92fe5e1c20e8d07342a6662b"
   },
   "claude-code-2.1.358/effort-json (no capture)": {
     "published": "819992f456edd8b043384d8dde3dfabaf9083fe5da129cb2184a9810d68ca309"
@@ -114,19 +114,19 @@
     "published": "5c7dbce5336fbcd6c64604ad8d6d0c3b42f5b2f0a32b2ba05ddb32cf715cc116"
   },
   "claude-code-2.1.358/subagent-json (capture)": {
-    "published": "bba1742ad9e119079be8eb4b6d225049847cd862b33fab604cbdae18fde4252f"
+    "published": "081449987e38288509ce5779ca115e885549fb6c62a5d8888a110b18e6bcf7e5"
   },
   "claude-code-2.1.358/subagent-json (no capture)": {
     "published": "1a75bc3b71a514c11812402db3366fd422da1f40192a20c3ff3613fc5a84dce1"
   },
   "claude-code-2.1.358/subagent-resume-json (capture)": {
-    "published": "756034857196d788c8820cd8b16aa83da5d0c0218bec66645e8e5cc971157b9e"
+    "published": "6ae146465e80fb42d057cff92741f7ff329e5a5e9859bf7a75d4aa69e8343afa"
   },
   "claude-code-2.1.358/subagent-resume-json (no capture)": {
     "published": "54cc06edcbc2dabc1d26b78cc012c4e7da1538ff75a4779dda3c2b25639cf329"
   },
   "claude-code-2.1.358/subagent-wake-json (capture)": {
-    "published": "5e0bd93eb12ccddd20ca7056b1a677daf57fa18af2468c379105d1de81dcf6b0"
+    "published": "e17cb743d42706d94321f74cc823f5b8f9275148b5afc7de9cd7e2bb6d462713"
   },
   "claude-code-2.1.358/subagent-wake-json (no capture)": {
     "published": "6d5440f08b99a583b39d6ec18f52c301b914610b15f72a6d9e60124b1050684e"

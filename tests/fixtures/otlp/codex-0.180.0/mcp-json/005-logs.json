@@ -64,7 +64,7 @@
        "severityNumber": 9,
        "severityText": "INFO",
        "body": {
-        "stringValue": "Guardian probe comparison"
+        "stringValue": "[Codex text: 25 characters]"
        },
        "attributes": [
         {
@@ -256,7 +256,7 @@
        "severityNumber": 9,
        "severityText": "INFO",
        "body": {
-        "stringValue": "Guardian probe comparison"
+        "stringValue": "[Codex text: 25 characters]"
        },
        "attributes": [
         {
@@ -466,7 +466,7 @@
        "severityNumber": 9,
        "severityText": "INFO",
        "body": {
-        "stringValue": "Guardian probe comparison"
+        "stringValue": "[Codex text: 25 characters]"
        },
        "attributes": [
         {
@@ -734,7 +734,7 @@
         {
          "key": "arguments",
          "value": {
-          "stringValue": "const echo = tools.mcp__reference__echo;\nfor (const value of [\"one\", \"two\", \"three\"]) {\n  try { await echo({text: value}); } catch (_) {}\n}\n"
+          "stringValue": "[model text: 139 characters]\n"
          }
         },
         {

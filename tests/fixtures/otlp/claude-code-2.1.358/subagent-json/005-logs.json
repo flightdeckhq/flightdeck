@@ -270,7 +270,7 @@
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"description\":\"Run echo from-child\",\"prompt\":\"Use the Bash tool to run exactly this command: echo from-child\\n\\nThen report the output it printed. Do nothing else.\",\"subagent_type\":\"general-purpose\"}"
+          "stringValue": "{\"description\":\"[model text: 19 characters]\",\"prompt\":\"[model text: 115 characters]\",\"subagent_type\":\"general-purpose\"}"
          }
         },
         {
@@ -578,7 +578,7 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo from-child\",\"description\":\"Print from-child text\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo from-child\",\"description\":\"[model text: 21 characters]\"}"
          }
         },
         {

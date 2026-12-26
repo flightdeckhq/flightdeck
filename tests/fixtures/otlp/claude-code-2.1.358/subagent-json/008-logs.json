@@ -137,13 +137,13 @@
         {
          "key": "tool_parameters",
          "value": {
-          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo from-child\",\"description\":\"Print from-child text\"}"
+          "stringValue": "{\"bash_command\":\"echo\",\"full_command\":\"echo from-child\",\"description\":\"[model text: 21 characters]\"}"
          }
         },
         {
          "key": "tool_input",
          "value": {
-          "stringValue": "{\"command\":\"echo from-child\",\"description\":\"Print from-child text\"}"
+          "stringValue": "{\"command\":\"echo from-child\",\"description\":\"[model text: 21 characters]\"}"
          }
         },
         {
@@ -433,7 +433,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "The command printed: `from-child`"
+          "stringValue": "[model text: 33 characters]"
          }
         },
         {
@@ -874,7 +874,7 @@
         {
          "key": "response",
          "value": {
-          "stringValue": "The sub-agent is still running, so I don't have its output yet. I'll reply with one word once it reports back."
+          "stringValue": "[model text: 110 characters]"
          }
         },
         {
@@ -983,13 +983,13 @@
         {
          "key": "prompt",
          "value": {
-          "stringValue": "<task-notification>\n<task-id>aaf19f8280b5eed79</task-id>\n<tool-use-id>toolu_01UbmcQFLt5iaqPoey2NNbCy</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user-project/9b4176f9-3d82-4084-9657-6cbb4264f5c4/tasks/aaf19f8280b5eed79.output</output-file>\n<status>completed</status>\n<summary>Agent \"Run echo from-child\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>The command printed: `from-child`</result>\n<usage><subagent_tokens>10754</subagent_tokens><tool_uses>1</tool_uses><duration_ms>1705</duration_ms></usage>\n</task-notification>"
+          "stringValue": "<task-notification>\n<task-id>aaf19f8280b5eed79</task-id>\n[prompt: 664 characters]"
          }
         },
         {
          "key": "prompt_text",
          "value": {
-          "stringValue": "<task-notification>\n<task-id>aaf19f8280b5eed79</task-id>\n<tool-use-id>toolu_01UbmcQFLt5iaqPoey2NNbCy</tool-use-id>\n<output-file>/tmp/claude-1000/-home-user-project/9b4176f9-3d82-4084-9657-6cbb4264f5c4/tasks/aaf19f8280b5eed79.output</output-file>\n<status>completed</status>\n<summary>Agent \"Run echo from-child\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>The command printed: `from-child`</result>\n<usage><subagent_tokens>10754</subagent_tokens><tool_uses>1</tool_uses><duration_ms>1705</duration_ms></usage>\n</task-notification>"
+          "stringValue": "<task-notification>\n<task-id>aaf19f8280b5eed79</task-id>\n[prompt: 664 characters]"
          }
         },
         {

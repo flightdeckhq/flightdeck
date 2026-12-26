@@ -1,7 +1,7 @@
 // The MCP servers of a folder's OpenCode, and which one a tool belongs to
 // (ARCHITECTURE.md, Plugin (OpenCode) > MCP servers).
 
-import { canonicalizeUrl } from "../hooks/scripts/mcp_identity.mjs";
+import { shownForm } from "../hooks/scripts/mcp_identity.mjs";
 
 // OpenCode's kinds of server, as Flightdeck names their transport.
 const TRANSPORTS = { local: "stdio", remote: "http" };
@@ -25,37 +25,96 @@ const flat = (name) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Whether the value of the variable `name` may stand in an address. */
-function harmless(name, value) {
-  if (SECRET_NAME.test(name)) return value.length < MIN_SECRET_CHARS;
-  return value.length < MIN_VALUE_CHARS || FILE_PATH.test(value);
+/**
+ * The variables of `env` whose values may not stand in an address, each as
+ * { name, value, secret }: `secret` is whether its name says that it is one.
+ * `names` are values that may.
+ */
+function hiddenVariables(env, names) {
+  return Object.entries(env)
+    .map(([name, value]) => ({ name, value, secret: SECRET_NAME.test(name) }))
+    .filter(({ value, secret }) => {
+      if (names.includes(value)) return false;
+      if (secret) return value.length >= MIN_SECRET_CHARS;
+      return value.length >= MIN_VALUE_CHARS && !FILE_PATH.test(value);
+    });
 }
 
 /**
- * What puts `${NAME}` where the value of a variable of `env` stands in a
- * text. OpenCode has filled in `{env:NAME}` when a plugin sees its settings.
+ * Where values of `variables` stand in a text, in order, as { start, end,
+ * name }. Values that overlap are one place, with the name of the first.
  */
-function hider(env, names) {
-  const hidden = new Map();
-  for (const [name, value] of Object.entries(env)) {
-    if (harmless(name, value) || names.includes(value)) continue;
-    // In a URL's path the parser has escaped some characters.
-    for (const form of [value, encodeURI(value.toWellFormed())]) hidden.set(form, `\${${name}}`);
+function placesOf(variables, text) {
+  const names = new Map();
+  for (const { name, value } of variables) {
+    // OpenCode fills a value in as it is. The second form is for an address
+    // that was escaped as a URL before it came here.
+    for (const form of [value, encodeURI(value.toWellFormed())]) names.set(form, name);
   }
-  if (hidden.size === 0) return (text) => text;
+  const places = [];
+  if (names.size === 0) return places;
   // The longest first, for a value that begins another.
-  const forms = [...hidden.keys()].sort((a, b) => b.length - a.length);
-  const values = new RegExp(forms.map(literal).join("|"), "g");
-  return (text) => text.replace(values, (value) => hidden.get(value));
+  const forms = [...names.keys()].sort((a, b) => b.length - a.length);
+  // Only looked at and not consumed, so that one that begins inside another
+  // is found too.
+  const values = new RegExp(`(?=(${forms.map(literal).join("|")}))`, "g");
+  for (const { index: start, 1: value } of text.matchAll(values)) {
+    const end = start + value.length;
+    const last = places.at(-1);
+    if (last && start < last.end) last.end = Math.max(last.end, end);
+    else places.push({ start, end, name: names.get(value) });
+  }
+  return places;
 }
 
-/** The address of a server as it may be sent, or undefined for one that cannot be read. */
-function shownAddress({ url, command }, hide) {
+/** The text with `${NAME}` in each of these places. */
+function hide(text, places) {
+  let shown = "";
+  let from = 0;
+  for (const { start, end, name } of places) {
+    shown += `${text.slice(from, start)}\${${name}}`;
+    from = end;
+  }
+  return shown + text.slice(from);
+}
+
+/** The shown form of a URL, or undefined when it cannot be read or is no http URL. */
+function readUrl(url) {
+  const form = shownForm(url, "url", "");
+  return /^https?:\/\//.test(form) ? form : undefined;
+}
+
+/**
+ * A URL as it may be sent, or undefined when nothing of it may. The values
+ * are looked for in the text OpenCode gave: a URL that has been read has its
+ * escapes rewritten and its query cut off, and no longer holds them as they
+ * are.
+ */
+function shownUrl(url, variables) {
+  // One that cannot be read is not guessed at, also when it could be read
+  // without a value.
+  if (!readUrl(url)) return undefined;
+  const [origin, authority] = /^\s*https?:\/\/([^/?#]*)/i.exec(url);
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  const hostStart = origin.length - host.length;
+  const queryStart = url.search(/[?#]/);
+  // The host is shown, unless it holds a secret.
+  const places = placesOf(variables.filter(({ value, secret }) => secret || !host.includes(value)), url);
+  // A value on both sides of where the host or the query starts: without it,
+  // the part that is shown cannot be told from the one that is not.
+  const covered = (at) => places.some(({ start, end }) => start < at && at < end);
+  if (covered(hostStart) || covered(queryStart)) return undefined;
+  // Before the host are the scheme, which is no secret, and the user, whom
+  // reading drops.
+  return readUrl(hide(url, places.filter(({ start }) => start >= hostStart)));
+}
+
+/** The address of a server as it may be sent, or undefined for one that cannot be. */
+function shownAddress({ url, command }, variables) {
   try {
-    if (command) return hide(command.join(" "));
-    // Anything but an http URL is taken for a command there, and kept whole.
-    const [, origin, path] = /^(https?:\/\/[^/]*)(.*)$/s.exec(canonicalizeUrl(url));
-    return origin + hide(path);
+    if (!command) return shownUrl(url, variables);
+    const line = command.join(" ");
+    return hide(line, placesOf(variables, line));
   } catch {
     return undefined;
   }
@@ -112,9 +171,9 @@ export class Servers {
 
   /** The servers that are not turned off, for a session's context. `names` are no secret in an address. */
   shown(env, names) {
-    const hide = hider(env, names);
+    const variables = hiddenVariables(env, names);
     return this.#configured
       .filter(({ off }) => !off)
-      .map((server) => ({ name: server.name, transport: server.transport, server_url: shownAddress(server, hide) }));
+      .map((server) => ({ name: server.name, transport: server.transport, server_url: shownAddress(server, variables) }));
   }
 }

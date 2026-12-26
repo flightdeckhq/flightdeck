@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import { Servers } from "../opencode/mcp.mjs";
 import { load, recordings } from "./opencode_replay.mjs";
-import { changed, delayed, later, ofType, report, reporting, reportServer } from "./opencode_report.mjs";
+import { changed, delayed, later, ofType, report, reporting, reportServer, setEnv } from "./opencode_report.mjs";
 
 const server = reportServer();
 
@@ -335,14 +335,6 @@ describe("the servers of a session's context", () => {
       assert.equal(shown({ type: "local", command: ["srv", "jonathan"] }, { [name]: "jonathan" }, ["jonathan"]), "srv jonathan");
     }
   });
-
-  /** Set variables of the process OpenCode runs in, until the test ends. */
-  const setEnv = (t, variables) => {
-    Object.assign(process.env, variables);
-    t.after(() => {
-      for (const name of Object.keys(variables)) delete process.env[name];
-    });
-  };
 
   it("are cleaned of the variables of OpenCode's own environment before they are sent", async (t) => {
     const value = "playground._mcp_reference_server";

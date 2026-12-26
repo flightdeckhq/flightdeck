@@ -18629,12 +18629,26 @@ what it was and how long: `[system prompt: 1806 characters]`. The lists say
 what stays, so a text a new version adds is left out until somebody lists it.
 
 `tests/otlp/content_rule.py` is the rule in code, and
-`tests/otlp/recorded_words.py` has the lists. A recorder of the first two trees
-reduces what a coding agent sent before it writes, and writes nothing that
-breaks the rule. `tests/otlp/reduce_recording.py <folder>` does the same to a recording
-that is there. `tests/integration/test_recorded_content.py` holds every
+`tests/otlp/recorded_words.py` has the lists of Claude Code's telemetry, Codex,
+Gemini CLI, OpenCode and the frameworks. Copilot's is
+`tests/agents/copilot_contract.py`, and Cursor's is the Go package
+`internal/connect/cursorpayload`. A recorder of the first two trees reduces what a
+coding agent sent, by its agent's list, before it writes, and all of them but
+Cursor's write nothing that breaks the rule. `tests/otlp/reduce_recording.py <folder>`
+does the same to a recording that is there, for the coding agents of
+`recorded_words.py`. `tests/integration/test_recorded_content.py` holds every
 committed recording of all three trees to the rule, and shows for each kind of
-text that it is found when it comes back. The frameworks are no coding agents:
+text that it is found when it comes back.
+
+Cursor's scenarios are written by hand. The rule asks nothing of those, and the
+test of the Go package holds them to its list. A scenario of Cursor that is
+`recorded` is refused by the test of the rule: `recorded_words.py` has no entry
+for Cursor, and Cursor's recorder names some placeholders by kinds that
+`content_rule.py` does not know (`path`, `id`, `name`, `server address`,
+`not listed`). An entry that makes the rule know them comes before the first
+recording.
+
+The frameworks are no coding agents:
 what runs is a program of ours, on a real model. Their recordings are not
 reduced, and the same test holds them to the list of what they have, which
 includes the models' one-sentence answers and, for Google ADK, its own

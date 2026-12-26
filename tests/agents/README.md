@@ -142,6 +142,13 @@ For a person who has Cursor. It works in a folder of its own and leaves
    and a number stay as they were. If the file is not there, no hook ran:
    Cursor's output panel "Hooks" says why.
 
-A recording that is committed becomes scenarios under
-`tests/fixtures/agents/cursor-<version>/`, each with a manifest whose
-`source` is `recorded`.
+You can make a recording and give it to somebody at any time. **Before the
+first one is committed, the rule for recorded texts has to know Cursor:**
+`tests/otlp/recorded_words.py` needs an entry for it, one that also makes the
+rule know the kinds of placeholder only this recorder writes, `path`, `id`,
+`name`, `server address` and `not listed`. Until then
+`tests/integration/test_recorded_content.py` refuses every recorded scenario of
+Cursor ([the rule](../fixtures/agents/README.md#what-the-texts-may-say)). With
+that entry in place, a recording that is committed becomes scenarios under
+`tests/fixtures/agents/cursor-<version>/`, each with a manifest whose `source`
+is `recorded`.

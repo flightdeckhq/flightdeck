@@ -50,15 +50,31 @@ Never in a recording: the agent's own system prompt, what its tools and their
 parameters are for, a real model's prose, and any other text nobody listed. A
 placeholder says what was there and its length in characters, without the white
 space around it: `[system prompt: 1806 characters]`. The kinds are `system
-prompt`, `tool description`, `prompt`, `model text`, `tool output`, `error` and
-the agent's name with `text` (`[OpenCode text: 13 characters]`).
+prompt`, `tool description`, `prompt`, `model text`, `tool output`, `error`,
+`image data` and the agent's name with `text` (`[OpenCode text: 13
+characters]`). Cursor's list has others, below.
 
-`tests/otlp/recorded_words.py` has the lists, one for each agent, with the
-reason for each fixed word. Copilot's are in `tests/agents/copilot_contract.py`
-and those of the Claude Code transcripts in
-`plugin/tests/tools/hook-recorder/contract.mjs`. When a test needs another
-text, add it there and record the scenario again: a text that was left out does
-not come back.
+`tests/otlp/recorded_words.py` has the lists of Claude Code's telemetry, Codex,
+Gemini CLI and OpenCode, with the reason for each fixed word. The others are
+elsewhere:
+
+| Of | List |
+|---|---|
+| Copilot | `tests/agents/copilot_contract.py` |
+| The Claude Code transcripts | `plugin/tests/tools/hook-recorder/contract.mjs` |
+| Cursor | the Go package `internal/connect/cursorpayload` |
+
+When a test needs another text, add it there and record the scenario again: a
+text that was left out does not come back.
+
+**A recording of Cursor cannot be committed yet.** Its scenarios are written by
+hand, so the rule asks nothing of them, and the Go package's own test holds them
+to [Cursor's list](#what-a-committed-cursor-payload-holds). One that is
+`recorded` is refused by `tests/integration/test_recorded_content.py`, because
+`recorded_words.py` has no entry for Cursor. The first recording needs one, and
+the entry has to make the rule know five kinds of placeholder that Cursor's
+recorder writes and `content_rule.py` does not know: `path`, `id`, `name`,
+`server address` and `not listed`. That comes before the recording is committed.
 
 The recorders reduce before they write. **A recording made with an older
 recorder is reduced by**

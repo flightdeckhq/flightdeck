@@ -482,6 +482,24 @@ All notable changes to Flightdeck are documented here.
   event that arrived meanwhile waited for it. The write took about 0.4 s
   on a fast machine and could outlast the Claude Code plugin's two
   seconds on a slow or busy one; it now takes about a tenth of that.
+- **The session list no longer fails because of one session's MCP
+  servers.** A Claude Agent SDK run that uses MCP servers reports them by
+  name. On SQLite, once one such run was stored, `GET /v1/sessions`
+  answered 500 and the dashboard listed no sessions at all; on Postgres
+  the run showed no MCP servers. The names now count, in the list, its
+  `mcp_server` filter and the agent drawer, for the runs stored before
+  too. No other value a client puts in its context fails the list, or
+  keeps a server attached later out of the session.
+- **An event the server cannot read is refused, not lost.** A field of
+  the wrong JSON type, for example a number in `originating_event_id`, was
+  answered 200 and the event was then dropped. `POST /v1/events` and
+  `POST /v1/heartbeat` now answer 400 and name the field and the type it
+  takes; `POST /v1/events` also refuses `5.0` in an integer field such as
+  `latency_ms`. What the released sensor and Claude Code plugin send is
+  accepted as before.
+- **A request the query API fails is in the log.** The sessions list, the
+  events list and its facets, and search answered 500 without a word
+  about why.
 - **A compaction's tokens count in a Claude Code session.** The model call
   that writes a compaction's summary is in no transcript, so the plugin
   missed it: about 20,000 tokens for a short session, more for a long

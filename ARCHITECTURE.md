@@ -395,6 +395,7 @@ flightdeck/
 │   │   ├── handlers/
 │   │   │   ├── events.go       # POST /v1/events: validate, publish NATS, return directive
 │   │   │   ├── event_fields.go # Exact-case field-name check on every event key (the worker's decoder ignores case)
+│   │   │   ├── event_types.go  # The event with the worker's Go types; a body that does not decode into it is a 400
 │   │   │   ├── streaming_fields.go # Streaming and llm_error sub-object validation; out-of-vocabulary diagnostic values kept as a catch-all
 │   │   │   ├── token_cost.go   # Validation of the token, model and cost fields
 │   │   │   ├── heartbeat.go    # POST /v1/heartbeat
@@ -5841,6 +5842,20 @@ context of each of their events into the stored one key by key, and a
 later `session_start` from their hooks replaces the keys it carries (see
 Session state machine > A context from two sources).
 
+`context.mcp_servers` is an array with one element per MCP server of the
+run. An element is an object whose `name` is the server's name (the
+server fingerprint MCP event types describes, or fewer of its keys), or a
+string, which is the server's name alone: the Claude Agent SDK
+interceptor sends the names only. A `name` that is a number or a boolean
+counts as its text. Ingestion does not check the context's
+values, so a reader takes any JSON there. An element of another type, or
+an object without a `name`, names no server; a value that is not an array
+lists none. The stored document keeps what the client sent, except that a
+value that is not an array is replaced by one when the worker adds a
+server from an `mcp_server_attached` event. SQL that walks a
+client-supplied array, this one or `context.frameworks`, never fails on
+an element of an unexpected type.
+
 #### Token, model and cost fields
 
 LLM events (`post_call`, `embeddings`) carry these fields; every one is
@@ -5912,6 +5927,7 @@ may send it on:
 The ingestion handler rejects events with 400 when:
 
 - A key differs from a field name only in case (see below).
+- A field holds a JSON type the worker cannot decode into it (see below).
 - `agent_id` is missing or not a UUID.
 - `agent_type` is outside `{coding, production}`.
 - `client_type` is outside the client type registry (see Identity model).
@@ -6022,6 +6038,47 @@ in `streaming` and its `inter_chunk_ms`, and in an `llm_error`'s
 `error`. A key that folds to no field name is published as sent. Tests
 read the field names from the worker's event structure and from the
 sensor's stream and error builders.
+
+Every field has a JSON type, on every event type. The worker drops an
+event it cannot decode, for good, so a value of the wrong type is refused
+with a 400 that names the field and the type it takes
+(`originating_event_id must be a string`). Ingestion runs the worker's own
+decode: its handlers package declares the event with the Go types of the
+worker's `EventPayload` and `SubagentMessage`, and decodes each body into
+it. What that means for a client:
+
+- An integer field (`tokens_input`, `latency_ms`, `count`, ...) takes a
+  whole number written without a fraction or an exponent, that fits 64
+  bits: `5`, not `5.0`, `5e0` or `"5"`.
+- `server_tool_use`, `policy_actions_summary` and `output_dimensions` hold
+  integers, `interceptor_versions` strings, `item_names` a list of
+  strings, and `context`, `provider_metadata`, `policy_snapshot` and
+  `policy_entries_orphaned` are objects whose values are not checked, so
+  `context.mcp_servers` may hold objects, names or anything else.
+- In `incoming_message` and `outgoing_message`, `captured_at` is a string,
+  `has_content` a boolean and `content_bytes` an integer; `body` is any
+  JSON.
+- The fields the worker keeps as raw JSON (`content`, `error`, `result`,
+  `arguments`, `rendered`, `streaming`, `mcp_server`, `signal_data`,
+  `protocol_version`, `capabilities` and the `policy_decision` blocks)
+  take any type here; the other rules in this section narrow some of them.
+- Null is accepted in every field the event may leave out. In a field with
+  a type it counts as absent; a field kept as raw JSON may be stored as
+  null. Eight optional fields are exceptions and answer null with a 400 on
+  the event types that check them: `close_reason` on `session_end`;
+  `estimated_via` on `pre_call`, `post_call` and `embeddings`;
+  `policy_decision_pre` on `pre_call`; `policy_decision_post` and
+  `provider_metadata` on `post_call` and `embeddings`; `output_dimensions`
+  on `embeddings`; `retry_attempt` and `terminal` on `llm_error`.
+
+The same check runs on the events the OTLP receiver builds and on the body
+of `POST /v1/heartbeat`, which reaches the worker the same way. A
+heartbeat is checked as ingestion publishes it, with `event_type` set and
+the body encoded again, so a whole number written `5.0` or `5e0` passes
+there and is published as `5`. A test builds the worker's types from its
+source, sends every field values of every JSON type, and fails when
+ingestion accepts one the worker cannot decode, so a field added to the
+worker's structure is covered or the test fails.
 
 A `session_end` for a `session_id` Flightdeck has never seen (an orphan
 `session_end`) is **not** rejected at ingestion — the event is accepted and
@@ -6258,7 +6315,9 @@ the `session_id` it was addressed to. It takes no
 `directive_session_ids` and returns no `features`. The
 Claude Code plugin's enforcement gate calls it to fetch a stop for a
 quiet session; the sensor does not (its post_call events give the same
-signal at the cadence it produces them).
+signal at the cadence it produces them). The body needs a `session_id`;
+any event field beside it must have its JSON type (see Validation rules),
+or the answer is 400.
 
 `GET /health` returns `{"status":"ok","service":"ingestion"}`.
 `GET /docs/index.html` serves the Swagger UI. Request latency is served
@@ -8180,7 +8239,9 @@ the same result:
 | `JSONNumber(col, keys…)` | `CAST(col->>'k' AS NUMERIC)` | `CAST(json_extract(…) AS NUMERIC)` |
 | `JSONArray(col, keys…)` | the array at the path, `'[]'::jsonb` when absent or not an array | same with `json_type` / `json_extract` |
 | `JSONArrayElements(arr, alias)` | `jsonb_array_elements(arr) AS alias(value)` (a FROM item; may reference a preceding table) | `json_each(arr) AS alias` |
-| `JSONElementText(alias)` | `alias.value #>> '{}'` | `alias.value` |
+| `JSONElementText(alias)` (an element as text, whatever its type; NULL for a JSON null) | `alias.value #>> '{}'` | a `CASE` on `alias.type`: a boolean as `'true'` / `'false'`, else `CAST(alias.value AS TEXT)` |
+| `JSONElementType(alias)` | `jsonb_typeof(alias.value)` | `alias.type`, mapped onto Postgres' names |
+| `JSONElementField(alias, keys…)` (a key of an object element as text; NULL for an element of another type) | `alias.value->>'k'` | `JSONBoolText` of `alias.value` when `alias.type` is `'object'` |
 | `Least(a, b)` / `Greatest(a, b)` | `LEAST` / `GREATEST` | the scalar `MIN` / `MAX` |
 
 Case-insensitive matching uses `lower()` on both sides on both engines
@@ -8198,6 +8259,10 @@ and text of another shape is cut wrongly without an error. A bare
 placeholder has no type on Postgres either (`CAST($n AS TIMESTAMPTZ)`).
 `JSONText` is for string-valued keys: Postgres `->>` yields text for
 every scalar, SQLite `json_extract` yields the JSON value's own type.
+An array element is never read with it: `json_each` yields a string
+element as plain text, which `json_extract` refuses as malformed JSON and
+so fails the whole query. `JSONElementField` looks at the element's type
+first.
 
 **SQL functions the SQLite connections carry** so the common SQL can
 name them as Postgres does: `regexp_like(text, pattern)` and
@@ -9317,6 +9382,10 @@ schema this history reaches at 000036.
 Each endpoint carries full swaggo annotations on the handler; the Swagger
 UI at `/api/docs/index.html` (and `/ingest/docs/index.html`) is the
 authoritative parameter-level reference.
+
+A query API request that fails on the server's side is answered 500 with
+a generic message, and the cause goes to the log first (`slog.Error`), so
+no 500 leaves the operator without a reason.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -14721,9 +14790,11 @@ entries.
   `protocol_version`, `version`, `capabilities`, `instructions`,
   `attached_at`. The worker projects it into
   `sessions.context.mcp_servers` via an idempotent UPSERT-with-dedup
-  on `(name, server_url)`; the dashboard's SessionDrawer re-fetches
-  the session detail when one arrives so the MCP SERVERS panel
-  populates live for in-flight sessions.
+  on `(name, server_url)`, compared with the object elements only: an
+  element that is a name alone does not keep the fingerprint out. The
+  dashboard's SessionDrawer re-fetches the session detail when one
+  arrives so the MCP SERVERS panel populates live for in-flight
+  sessions.
 - **`mcp_policy_user_remembered`** — emitted by the Claude Code
   plugin when it records a remembered approval (see Plugin
   remembered decisions). Payload: `fingerprint`,

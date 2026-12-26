@@ -456,6 +456,9 @@ func (w *Writer) UpgradeSessionContext(ctx context.Context, sessionID string, co
 
 // AppendMCPServerToContext UPSERTs a single MCP server fingerprint
 // dict into “sessions.context.mcp_servers“.
+// The list is client-supplied: an element that is not an object (a
+// server given by name alone) stays and matches nothing, and a value
+// that is not an array is replaced by one.
 // Idempotent dedup by (name, server_url) tuple — re-emitted
 // “mcp_server_attached“ events from a framework reconnecting to
 // the same server become no-ops at the row level. Drives live

@@ -160,6 +160,7 @@ func GetGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			// means a manual delete from the DB. Treat as 500 so an
 			// operator notices and re-runs the boot init (or the
 			// API restarts).
+			slog.Error("global mcp policy missing")
 			writeError(w, http.StatusInternalServerError, "global policy missing; restart API to auto-create")
 			return
 		}

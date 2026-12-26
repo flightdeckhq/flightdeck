@@ -269,8 +269,8 @@ OPENCODE = Words(
             "a sub-agent's answer as its parent gets it",
         ),
         Kept(
-            r'<background-result kind="\w+" sessionID="\w+" state="\w+" '
-            r'description="|">(?=\n)|</background-result>',
+            r'<background-result kind="\w+" sessionID="\w+" state="\w+"'
+            r'(?: description="say (?:ok|it again)">)?|</background-result>',
             "the same for a sub-agent that worked in the background",
         ),
         Kept(
@@ -432,6 +432,15 @@ FRAMEWORK = Words(
             r"\A(?s:Traceback \(most recent call last\):\n  File .*\Z)",
             "where in the packages an error was raised",
         ),
+    ),
+    # Fixed words may stand in these, as in any other text of a framework.
+    fields=dict.fromkeys(
+        (
+            "gen_ai.system_instructions",
+            "gen_ai.tool.definitions",
+            "gen_ai.tool.description",
+        ),
+        "framework text",
     ),
 )
 

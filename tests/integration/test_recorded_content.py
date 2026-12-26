@@ -613,6 +613,15 @@ def test_of_a_real_model_only_what_it_was_asked_for_stays() -> None:
         assert real.text(text, rule.MODEL) == said
 
 
+def test_of_a_system_prompt_nothing_stays() -> None:
+    """Also when one of our texts stands in it: it is one text, of one length."""
+    reducer = rule.Reducer(SMALL, scripted=True)
+    text = "Be kind. Flightdeck: no. Say one line."
+    for kind in (rule.SYSTEM, rule.TOOL):
+        assert reducer.text(text, kind) == f"[{kind}: {len(text)} characters]"
+    assert reducer.text(text, rule.PROMPT) != f"[prompt: {len(text)} characters]"
+
+
 def test_one_word_of_a_real_model_stays_only_as_an_argument() -> None:
     """An answer can come one word at a time."""
     stub, real = (rule.Reducer(SMALL, scripted=s) for s in (True, False))

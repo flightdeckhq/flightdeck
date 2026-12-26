@@ -44,6 +44,9 @@ OUTPUT = "tool output"
 ERROR = "error"
 IMAGE = "image data"
 KINDS = (SYSTEM, TOOL, PROMPT, MODEL, OUTPUT, ERROR, IMAGE)
+# Of these nothing stays but a text that is listed whole: no fixed word of the
+# program in the middle, whose place would only cut the length in pieces.
+_WHOLE = {SYSTEM, TOOL}
 
 # In the place of a text whose length nobody knows any more, or of a whole
 # tree. The recordings made before a placeholder said more have it too.
@@ -178,7 +181,7 @@ class Reducer:
         real = kind == MODEL and not self._scripted
         if text.strip() in (self.words.asked if real else self._listed):
             return text
-        if real:
+        if real or kind in _WHOLE:
             return self._replaced(text, kind, self._one_word_stays and not said)
         out, end = "", 0
         for match in self._inside.finditer(text):

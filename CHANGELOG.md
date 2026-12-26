@@ -296,7 +296,10 @@ All notable changes to Flightdeck are documented here.
   tool inputs and prompts are both captured, and a directory that joins the ones Claude may work
   in is a `directory_added` signal. Interrupts need Claude Code 2.1.335
   or later, the tool call an interrupt stopped 2.1.339, skill commands
-  2.1.332.
+  2.1.332. In the dashboard they are lines of the run's Timeline, of the
+  Live feed and of the Events page, such as `turn interrupted · by user`,
+  `skill command · /pr-summary · Bash` and `directory added ·
+  /work/other-repo`.
 - **Claude Code over OpenTelemetry says more about each call.** A reply
   that was interrupted or whose stream broke is marked `ABORTED` instead
   of completed, with its tokens and cost (Claude Code reports these since
@@ -305,11 +308,6 @@ All notable changes to Flightdeck are documented here.
   requests it makes to check a key, a quota or a model when it starts are
   not counted as calls. Totals can step up when you update Claude Code to
   2.1.349 or later: it then also reports stopped and retried replies and
-  background requests, which were billed before and never reported.
-  2.1.332. In the dashboard they are lines of the run's Timeline, of the
-  Live feed and of the Events page, such as `turn interrupted · by user`,
-  `skill command · /pr-summary · Bash` and `directory added ·
-  /work/other-repo`.
   background requests, which were billed before and never reported. Such a
   background request, often on a smaller model, is not taken for the
   session's model, and neither is the plugin's compaction call.

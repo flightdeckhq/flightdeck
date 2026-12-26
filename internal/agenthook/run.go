@@ -110,8 +110,10 @@ type Run struct {
 	// on kept events, of gateOwed.
 	reports   bool
 	gateSpent time.Duration
-	// passed holds the names of kept events that cannot be read.
+	// passed holds the names of kept events that cannot be read or deleted.
 	passed map[string]bool
+	// longest is the longest a request of this run took to be answered.
+	longest time.Duration
 }
 
 // Main runs one hook. args is the command line after the subcommand. The

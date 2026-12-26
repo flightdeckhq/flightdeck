@@ -164,16 +164,15 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 		if age < unreadableFor {
 			return false
 		}
-		if age < owedFor || gone(os.Remove(r.owedPath(name))) != nil {
-			if r.passed == nil {
-				r.passed = map[string]bool{}
-			}
-			r.passed[name] = true
+		if age < owedFor {
+			r.pass(name)
+		} else {
+			r.drop(ctx, name)
 		}
 		return true
 	}
 	if found && o.Server == r.base && time.Since(o.At) < owedFor {
-		if !r.maySend(ctx) {
+		if !r.maySend(ctx) || !r.inTime(ctx) {
 			return false
 		}
 		switch r.send(ctx, o.Session, eventsPath, o.Event) {
@@ -187,5 +186,31 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 			}
 		}
 	}
-	return gone(os.Remove(r.owedPath(name))) == nil
+	r.drop(ctx, name)
+	return true
+}
+
+// inTime reports whether a request that takes as long as the longest of this
+// run is answered before ctx ends. The server may have taken one that is
+// given up: the event goes again, and a directive in its answer is lost.
+func (r *Run) inTime(ctx context.Context) bool {
+	end, limited := ctx.Deadline()
+	return !limited || time.Until(end) > r.longest
+}
+
+// drop deletes a kept event that is done with. One whose file stays is
+// passed over, not held against the others: the next hook sends it again,
+// and by its id the server stores it once.
+func (r *Run) drop(ctx context.Context, name string) {
+	if r.state.remove(ctx, filepath.Join(owedDir, name)) != nil {
+		r.pass(name)
+	}
+}
+
+// pass leaves a kept event to later hooks.
+func (r *Run) pass(name string) {
+	if r.passed == nil {
+		r.passed = map[string]bool{}
+	}
+	r.passed[name] = true
 }

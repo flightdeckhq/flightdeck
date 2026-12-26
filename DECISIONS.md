@@ -1989,3 +1989,22 @@ a kept session (its totals would no longer add up); an index condition
 that lists the JSON fields (each new field needs a migration, and rows of
 runs with capture off never leave the index); a few minutes of notice
 after each start (nobody reads a service's log).
+
+## D-T7 -- An interrupted sub-agent's end is owed first and marked second, and a sub-agent's end has an id of its own
+
+**Date:** 2026-12-26
+**Decision:** a Claude Code hook that finds an interrupted sub-agent
+records its `session_end` as owed, under the lock of the session's owed
+ends and in its process's name, and only then leaves the ended marker. A
+sub-agent's `session_end` carries an event id derived from the child
+session and the end's time.
+**Why:** an end nobody sends is worse than one sent twice: the run stays
+open until the reaper closes it, while the worker drops a second event of
+one id. With this order every point at which a hook can be killed leaves
+either no trace, so the next hook starts again, or an owed end, which the
+next hook takes over from a dead process.
+**Rejected alternative:** creating the marker with the `wx` flag as the
+claim, its creator alone owing the end (a hook killed between the two
+steps left a marker that kept every later hook away, and no end); letting
+both hooks send and relying on the id alone (the end would no longer follow
+the calls the other hook is still sending).

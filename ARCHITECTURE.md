@@ -4611,7 +4611,15 @@ the process working on it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
 `Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
 the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
-turn's claim, an entry whose process is alive is left to it. An end still owed
+turn's claim, an entry whose process is alive is left to it. No hook comes
+after the worker, and a hook still running can be killed when Claude Code
+exits, so the worker waits up to three seconds for a live process that
+holds an end, and sends the end itself when that process dies or lets go
+of it. The end's event `id` is derived from the child's session id and the
+end's time (`uuid5(NAMESPACE_FLIGHTDECK,
+"flightdeck://claude-code/subagent_end/<child session id>/<time>")`), so
+every send of one end is the same event, which the worker stores once: the
+end of a hook killed after the server accepted it is sent again. An end still owed
 when its subagent is resumed is sent before the resume's
 `session_start`, and dropped if that fails, so that it cannot close the
 resumed child.
@@ -4656,8 +4664,7 @@ started and not ended, and one whose transcript ends in that marker is ended as 
 have ended it: its unsent turns, the tool events it owes, then a child
 `session_end`, dated when the marker was written, with `end_reason`
 `interrupted` and no `outgoing_message`, since it reported nothing.
-When two of them find the same subagent at once, the one that creates the
-ended marker owes the end. `Interrupt` waits up to a second for the marker
+`Interrupt` waits up to a second for the marker
 while a subagent is still running. A background subagent the interrupt left alone gets no marker
 and stays open for its own `SubagentStop`. An interrupted subagent that
 is resumed later is a resume like any other. The end is owed like any
@@ -4665,6 +4672,16 @@ other too, so a failed POST is sent by a later hook. A subagent stopped
 with `TaskStop` and sent a message in the same turn, before any `Stop`, has
 no ended marker yet: its two executions stay one, with neither an
 `interrupted` end nor an `incoming_message` between them.
+
+Two of these hooks can find the same subagent at once, and either can be
+killed at any point; the subagent still gets one end. A hook records the
+end as owed first, held by its process, and leaves the ended marker
+second. Each step runs under the lock of the session's owed ends, and the
+first is skipped when the marker is there or a live process holds the
+subagent's end. So the marker is never there before the end is owed. A hook
+that dies before the marker leaves a subagent that is not ended, which the
+next of these hooks finds and ends; one that dies after it leaves an owed
+end, which the next flush takes over.
 
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child
@@ -13459,13 +13476,15 @@ call-window-independent types (`session_start`, `session_end`,
 `mcp_server_attached`, `mcp_server_name_changed`,
 `directive_result`) skip the chain stamp.
 
-The Claude Code plugin sets an id only where Claude Code names the
+The Claude Code plugin derives an id where Claude Code names the
 thing reported: `post_call` (from the model call's message id),
 `llm_error` (from the failed turn's message id, when the transcript
-holds that turn), and `tool_call` and `mcp_tool_call` (from the
-`tool_use_id`, when the hook carries one). Its other events carry no
-id, so the worker generates one, and it stamps no
-`originating_event_id`.
+holds that turn), `tool_call` and `mcp_tool_call` (from the
+`tool_use_id`, when the hook carries one), and a subagent's `session_end`
+(from the child's session id and the end's time). A `session_start`
+carries an id the plugin mints and keeps until the server acknowledges
+it. Its other events carry no id, so the worker generates one, and it
+stamps no `originating_event_id`.
 
 The field may name an event of another run: a sub-agent's `session_start`
 can name the event of its parent's run that started it (see `POST

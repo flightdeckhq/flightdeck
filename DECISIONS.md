@@ -1569,9 +1569,9 @@ stored calls unpriced (the refresh of 2026-12-25 would have dropped 30), and
 dropping a multiplier halves stored fast-mode calls (claude-opus-4-8). The
 priority rate is not carried: one that vanished was an upstream error.
 **Rejected alternative:** adding each dropped model to `pricing.yaml` by
-hand, as D210 did for six. The file is not in the release archives and an
-operator's own file replaces it, so most installs would lose the prices, and
-every refresh would need the step remembered.
+hand, as D210 did for six. An operator's own file replaces it, so an install
+with one would lose the prices, and every refresh would need the step
+remembered.
 
 ## D-M18a -- An operator can turn OTLP content off for the whole server; an exporter's declaration can only ask
 
@@ -1854,10 +1854,11 @@ after each start (nobody reads a service's log).
 ## D-M15b -- The default price overrides are in the binary, and an operator's file replaces them whole
 
 **Date:** 2026-12-25
-**Decision:** the default `pricing.yaml` is embedded beside the litellm
-catalogue (`api/internal/store/pricing.yaml`). An operator's file, found
-where it always was, replaces it as a whole. One that cannot be used is
-ignored, and the default file applies as if there were none.
+**Decision:** supersedes D210's fallback to the catalogue alone and D102's
+place for the file. The default `pricing.yaml` is embedded beside the
+litellm catalogue (`api/internal/store/pricing.yaml`). An operator's file,
+found where it always was, replaces it as a whole. One that cannot be used
+is ignored, and the default file applies as if there were none.
 **Why:** only the Docker image packed the file, so every other install left
 six retired Claude models unpriced, and each new way of installing could
 forget it again. Whole replacement is what a file at

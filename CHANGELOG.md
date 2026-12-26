@@ -422,14 +422,15 @@ All notable changes to Flightdeck are documented here.
   the calls the SDK showed. Runs already stored keep their low output
   counts: there is nothing to correct them from.
 - **A failed Claude Agent SDK run with `capture_prompts` off stores no
-  text.** The sensor sent the failed run's result as `error.message` of
-  its `session_end` whatever the setting, up to 1,000 characters: the
-  model's own words when it refused, else Claude Code's error message.
-  With capture off the event now says what failed and quotes nothing:
-  `error.type`, such as `max_turns`, and `error.http_status` when an API
-  call failed. With capture on, a refusal's words are in the content of
-  the run's last model call only. Runs stored before the upgrade keep the
-  text they hold.
+  text.** The sensor sent the failed run's result, Claude Code's own
+  message about the failure, as `error.message` of its `session_end`
+  whatever the setting, up to 1,000 characters. With capture off the event
+  now says what failed and quotes nothing: `error.type`, such as
+  `max_turns`, and `error.http_status` when an API call failed with one.
+  With capture on, the message about a failed model call is in the run's
+  `llm_error`; for a call that failed without an HTTP status, such as a
+  refusal, it is there only. Runs stored before the upgrade keep the text
+  they hold.
 - **Claude Agent SDK runs: three corrections.** A `ClaudeSDKClient` run
   with the SDK's `wait_for_background_agents` option is reported; it was
   missing. A model call is dated when it ended, not when the next message

@@ -651,9 +651,10 @@ class SdkRun:
             _log.debug("claude_agent_sdk: ending a run failed", exc_info=True)
 
     def _run_error(self, result: Any) -> dict[str, Any]:
-        """``session_end.error`` of a failed run. The result's text is the
-        model's own words (a refusal, for one) unless an API error is what
-        it holds, and any text ships only under capture."""
+        """``session_end.error`` of a failed run. Its ``message`` ships only
+        under capture: the result's ``errors``, or its text when an API call
+        failed with a status. Any other failed model call, a refusal for one,
+        is quoted by the turn's ``llm_error`` alone."""
         status = getattr(result, "api_error_status", None)
         reason = getattr(result, "terminal_reason", None) or getattr(result, "subtype", None)
         error: dict[str, Any] = {"type": str(reason or "error")}

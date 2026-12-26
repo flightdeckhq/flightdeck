@@ -3069,9 +3069,12 @@ the run does: the `query()` stream is exhausted or closed, or the
 an `error` with `type` (the result's `terminal_reason`, else its
 `subtype`), `http_status` when an API call failed with one, and, only
 under `capture_prompts`, `message`: the result's `errors`, or its text
-when an API error is what it holds. The result's text is otherwise the
-model's own words (a refusal, for one), which the run's last `post_call`
-already carries under capture.
+when an API call failed with an HTTP status. A model call that failed
+without one is quoted by its `llm_error` alone. A refusal is such a call:
+Claude Code closes the turn with a message of its own (`error`
+`invalid_request`, `stop_reason` `refusal`) and repeats its text as the
+result, and what the model wrote before it stopped is in the call's
+content like any reply.
 
 A client's messages are read from `receive_messages()` and from
 `receive_response()`, both wrapped: with the SDK's
@@ -3265,7 +3268,7 @@ only under `capture_prompts`:
 |---|---|---|
 | `error.message` of a `tool_call` or `mcp_tool_call` | the failed tool's error text | `<redacted>` |
 | `error.error_message` of an `llm_error` | `Claude Code API error: <error value, else HTTP status>`, then the result's text | the same without the text |
-| `error.message` of a `session_end` | the result's `errors`, or its text when an API error is what it holds, cut at 1000 characters | absent |
+| `error.message` of a `session_end` | the result's `errors`, or its text when an API call failed with an HTTP status, cut at 1000 characters | absent |
 
 An event's other strings are names, ids, the run's context and Claude
 Code's own fixed values: a result's `subtype`, `terminal_reason` and
@@ -3274,8 +3277,9 @@ Code's own fixed values: a result's `subtype`, `terminal_reason` and
 of the SDK's text is read in neither mode: the wording of a
 `permission_denied` message (`message`, `decision_reason`), the inputs in
 a result's `permission_denials`, its `structured_output`, a background
-task's summary, and what the CLI writes to stderr, which the SDK hands to
-the application.
+task's summary, and what the CLI writes to stderr, which goes to the
+application's `stderr` callback when it set one and else to the process's
+own stderr.
 
 The billing mode follows the plugin's precedence, over the CLI's
 environment (the process's, overlaid by the options' `env`): an explicit

@@ -16,7 +16,9 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("opentelemetry.proto")
+from . import _otlp_proto
+
+_otlp_proto.require()
 
 ROOT = Path(__file__).resolve().parents[2]
 FOLDER = ROOT / "tests" / "agents"

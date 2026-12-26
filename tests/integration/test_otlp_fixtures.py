@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +63,8 @@ except ImportError:
     _EXPORTS = {}
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "otlp"
+# Long enough to start pytest on a loaded machine.
+TIMEOUT_SECS = 90.0
 
 # Per OTLP route: the JSON names of the resource, scope and record lists.
 # The protobuf messages nest the same way, each list in field 1 (resource
@@ -114,6 +119,35 @@ def test_every_fixture_passes_the_privacy_checks() -> None:
 
 def test_every_fixture_says_where_it_came_from() -> None:
     assert [p for scenario in scenarios() for p in manifest_problems(scenario)] == []
+
+
+@pytest.mark.parametrize("module", ["test_recorded_content", "test_opencode_recorder"])
+def test_a_module_that_needs_opentelemetry_proto_fails_without_it(
+    tmp_path: Path, module: str
+) -> None:
+    """A skip would leave a green run that checked no recording."""
+    # Found before the installed package, and without the part that is needed.
+    (tmp_path / "opentelemetry").mkdir()
+    (tmp_path / "opentelemetry" / "__init__.py").touch()
+    ran = subprocess.run(
+        [
+            *(sys.executable, "-m", "pytest", f"tests/integration/{module}.py"),
+            *("--noconftest", "-p", "no:cacheprovider"),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env={
+            **os.environ,
+            "PYTHONPATH": str(tmp_path),
+            "PYTEST_ADDOPTS": "",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        },
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_SECS,
+        check=False,
+    )
+    assert ran.returncode == pytest.ExitCode.INTERRUPTED, ran.stdout + ran.stderr
+    assert "uv pip install opentelemetry-proto" in ran.stdout
 
 
 def test_the_agents_a_fixture_can_be_of_are_the_registry_s() -> None:

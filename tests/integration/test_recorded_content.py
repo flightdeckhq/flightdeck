@@ -25,8 +25,9 @@ from ..agents import copilot_contract
 from ..otlp import content_rule as rule
 from ..otlp import fixture_checks as checks
 from ..otlp import recorded_words as words
+from . import _otlp_proto
 
-pytest.importorskip("opentelemetry.proto")
+_otlp_proto.require()
 
 from google.protobuf.json_format import MessageToDict, ParseDict  # noqa: E402
 

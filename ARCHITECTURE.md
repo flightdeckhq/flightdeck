@@ -13639,16 +13639,27 @@ its `post_call` content).
 
 **A new signal.** `tests/fixtures/session_signals.json` lists every signal
 the product sends: for each, whether its `signal_data` can hold a tool's
-input, and, per source that sends it (`claude_code_plugin`,
-`otlp_claude_code`, `otlp_genai`, `sensor`), the keys that are metadata and
-stay whatever the capture setting. A new signal, a new source of one, or a
-new `signal_data` key is added there first. The worker's gate, the plugin's
-hook table, the two OTLP dialects and the sensor each have a test that
-compares their code with the file, so a signal that carries a tool's input
-fails a test until the worker drops that input from a run whose capture is
-off. No service reads the file at run time: the worker's own list is
-`ToolInputSignals` and `ToolInputSignalMetadata`
-(`workers/internal/writer/inline_content.go`).
+input, and, per source that sends it, the keys that are metadata and stay
+whatever the capture setting. The sources are `claude_code_plugin`,
+`otlp_claude_code`, `otlp_genai`, `sensor` (the methods of the sensor's
+`Session`) and `sensor_claude_agent_sdk` (its Claude Agent SDK
+interceptor). A new signal, a new source of one, or a new `signal_data` key
+is added there first. The worker's gate, the plugin's hook table, the two
+OTLP dialects and the sensor each have a test that compares their code with
+the file, so a signal that carries a tool's input fails a test until the
+worker drops that input from a run whose capture is off. No service reads
+the file at run time: the worker's own list is `ToolInputSignals` and
+`ToolInputSignalMetadata` (`workers/internal/writer/inline_content.go`).
+
+The tests differ in what they can see. The plugin's runs every signal
+hook. The sensor's reads the signal's name out of every call in the package
+that posts one, and fails on a name it cannot read; the keys it takes from
+a run. The two OTLP dialects' tests see only what a recording or a test
+produces: every signal of the framework recordings for the GenAI dialect,
+and every signal any of its tests maps for the Claude Code dialect. A
+signal or a key that a dialect sends in a case none of them holds passes
+unseen, so a change that adds one to a dialect adds the recording or the
+test that produces it.
 
 Claude Code runs a plugin's `CwdChanged` hook only when the user's
 settings register a `CwdChanged` hook too, so the plugin also detects a

@@ -3876,6 +3876,10 @@ place of the cut text. Keys, block structure and the metadata outside
 `content` are untouched. When no cut fits (the structure alone is over
 the limit), the event is sent with `has_content=false` and no content.
 Either case writes one warning line to the hook's stderr.
+The body is written before the POST's two seconds (`TIMEOUT_MS`) start:
+cutting content of a few MiB takes about half a second, and several seconds
+on a busy machine. An event whose cutting used up the time would fail the
+same way in every later hook, and hold back the turns behind it.
 
 ### Other hosts
 
@@ -4701,7 +4705,12 @@ first is skipped when the marker is there or a live process holds the
 subagent's end. So the marker is never there before the end is owed. A hook
 that dies before the marker leaves a subagent that is not ended, which the
 next of these hooks finds and ends; one that dies after it leaves an owed
-end, which the next flush takes over.
+end, which the next flush takes over. A flush that takes an end without its
+marker drops it, because an end is without one when its subagent was
+resumed. The `SessionEnd` worker, which no hook follows, can therefore pass
+over a subagent whose end is held and then see that end dropped, by its own
+flush or another hook's. So it looks for interrupted subagents once more as
+the last step of its pass.
 
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child

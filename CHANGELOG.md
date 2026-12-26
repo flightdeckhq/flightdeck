@@ -425,6 +425,12 @@ All notable changes to Flightdeck are documented here.
 
 ### Fixed
 
+- **A Claude Code call with very long content is no longer lost on a busy
+  machine.** The plugin cuts captured content that is over the event size
+  limit, and did so inside the two seconds a POST has. When the cutting
+  alone took that long, every attempt failed as `cannot reach <server>:
+  timeout`, and the session's later calls waited behind that one. The two
+  seconds now start once the event is ready to send.
 - **Every install prices the retired Claude models.** The price
   overrides that ship with Flightdeck, among them six Claude models
   Anthropic has retired, were only in the Docker image, so an instance

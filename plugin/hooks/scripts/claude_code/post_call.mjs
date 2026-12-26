@@ -353,6 +353,9 @@ export async function flushPostCallTurns({
     const sent = await sendEvent(cfg.server, cfg.token, sessionId, {
       ...basePayload,
       id: postCallEventId(turn.messageId),
+      // The prompt the call answered, not the hook's: a flush can send
+      // the calls of an earlier prompt.
+      turn_id: turn.userTurn?.promptId,
       event_type: "post_call",
       model: resolvedModel,
       tool_name: null,

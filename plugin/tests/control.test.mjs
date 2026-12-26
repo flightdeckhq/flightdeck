@@ -21,6 +21,7 @@ import {
 } from "../hooks/scripts/claude_code/control.mjs";
 import { setDirectiveSink } from "../hooks/scripts/core/poster.mjs";
 import { readControlState, updateControlState } from "../hooks/scripts/core/state.mjs";
+import { startFaultyServer } from "./contract_harness.mjs";
 
 let root;
 let savedData;
@@ -205,6 +206,28 @@ describe("sendPendingControlEvents", () => {
     } finally {
       server.closeAllConnections();
       server.close();
+    }
+  });
+});
+
+describe("the turn of a directive's events", () => {
+  it("is the one the directive arrived in, on a second attempt too, and none for a record without one", async () => {
+    const capture = await startFaultyServer();
+    try {
+      const cfg = { enforcement: true, server: `http://127.0.0.1:${capture.port}`, token: "t" };
+      const warn = { action: "warn", reason: "token_budget_warning" };
+      recordDirective(true, "s1", { id: "a", ...warn }, "prompt-1");
+      // As an earlier plugin release recorded it.
+      recordDirective(true, "s1", { id: "b", ...warn });
+      capture.fail(() => true);
+      for (const turn of ["prompt-2", "prompt-3"]) {
+        await sendPendingControlEvents({ cfg, sessionId: "s1", basePayload: { ...base, turn_id: turn } });
+      }
+      assert.deepEqual(capture.attempts().map((b) => b.turn_id), ["prompt-1", undefined, "prompt-1"]);
+      assert.deepEqual(readControlState("s1").pending, []);
+    } finally {
+      capture.server.closeAllConnections();
+      capture.server.close();
     }
   });
 });

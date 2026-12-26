@@ -41,6 +41,7 @@ export function owedToolCallEntry({ payload, hookName, hookEvent, toolName, tran
     mcpServer: payload.mcp_server ?? null,
     transport: payload.event_type === "mcp_tool_call" ? (payload.transport ?? null) : null,
     at: payload.timestamp,
+    turnId: payload.turn_id,
     transcript: typeof transcriptPath === "string" && transcriptPath ? transcriptPath : null,
   };
 }
@@ -112,8 +113,8 @@ function hookFieldsFor(toolUseId, entry, use) {
 /**
  * Rebuild and send the tool events ``sessionId`` owes whose POST failed
  * (or whose hook died), each from its owed record and the transcript,
- * with the id and the time the hook gave it. An event a live hook is
- * still sending is left to it. When capture needs the transcript's
+ * with the id, the time and the turn the hook gave it. An event a live
+ * hook is still sending is left to it. When capture needs the transcript's
  * records and they are not there yet, a regular flush leaves the event
  * for a later one; ``lastChance`` (SubagentStop, the SessionEnd worker)
  * sends it without its content. Returns ``{complete, failed}`` as
@@ -148,6 +149,9 @@ export async function sendOwedToolCalls({ cfg, sessionId, basePayload, lastChanc
       continue;
     }
     const hookEvent = hookFieldsFor(toolUseId, entry, use);
+    // Not this hook's turn. An entry an earlier release wrote names none;
+    // the tool's result does.
+    const base = { ...basePayload, turn_id: entry.turnId ?? use?.result?.promptId };
     let payload;
     if (entry.eventType === "mcp_tool_call") {
       const mcpIdentity = resolveMcpToolIdentity(hookEvent, entry.toolName);
@@ -158,7 +162,7 @@ export async function sendOwedToolCalls({ cfg, sessionId, basePayload, lastChanc
       payload = buildMcpToolCallPayload({
         cfg,
         sessionId,
-        basePayload,
+        basePayload: base,
         hookEvent,
         hookName: entry.hook,
         mcpIdentity,
@@ -171,7 +175,7 @@ export async function sendOwedToolCalls({ cfg, sessionId, basePayload, lastChanc
         hookName: entry.hook,
         hookEvent,
         toolName: entry.toolName,
-        basePayload,
+        basePayload: base,
         sessionId,
         timestamp: entry.at,
       });

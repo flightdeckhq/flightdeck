@@ -4681,7 +4681,12 @@ first is skipped when the marker is there or a live process holds the
 subagent's end. So the marker is never there before the end is owed. A hook
 that dies before the marker leaves a subagent that is not ended, which the
 next of these hooks finds and ends; one that dies after it leaves an owed
-end, which the next flush takes over.
+end, which the next flush takes over. A flush that takes an end without its
+marker drops it, because an end is without one when its subagent was
+resumed. The `SessionEnd` worker, which no hook follows, can so pass over a
+subagent whose end is held and then see that end dropped, by its own flush
+or another hook's; it looks for interrupted subagents once more as the last
+step of its pass.
 
 `PostToolUseFailure` on a Task tool emits the parent's `tool_call`
 event with the structured error block; it does NOT emit a child

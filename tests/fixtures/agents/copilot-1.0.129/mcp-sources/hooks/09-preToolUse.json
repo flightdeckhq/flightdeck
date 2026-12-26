@@ -1,0 +1,10 @@
+{
+ "sessionId": "bc52777d-ffb7-4b9d-95cc-1928d76ad57b",
+ "timestamp": 1798211099548,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_3",
+ "toolName": "plugged-echo",
+ "toolArgs": {
+  "text": "plugged"
+ }
+}

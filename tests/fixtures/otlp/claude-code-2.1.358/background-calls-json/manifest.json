@@ -1,0 +1,72 @@
+{
+ "scenario": "background-calls-json",
+ "about": "background requests before and after the conversation's own calls, on another model; no recording holds one",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "edited recording",
+ "edited_from": [
+  "effort-json",
+  "call-gives-up-json"
+ ],
+ "edits": [
+  "001-logs.json is 002-logs.json of effort-json with a background request before the prompt; 002-logs.json is its 004-logs.json, unchanged; its metrics and traces are left out",
+  "003-logs.json is made up: a background request, and one Claude Code gave up on",
+  "the two background api_request are copies of the last api_request of effort-json and the api_error is that of call-gives-up-json, with query_source set to compact, model to claude-haiku-4-5-20251001 and canonical_model to claude-haiku-4-5, prompt.id and effort removed, the session, trace and base URL flag of effort-json, and times and sequence numbers of their own; tokens, cost and request ids are the copies'"
+ ],
+ "content": true,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "Run `echo recorded` with the Bash tool. Reply with one word.",
+   "--model",
+   "claude-haiku-5-5",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project",
+   "--effort",
+   "high",
+   "--allowedTools",
+   "Bash(echo:*)"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+  "OTEL_LOG_TOOL_DETAILS": "1",
+  "OTEL_LOG_USER_PROMPTS": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"
+ },
+ "requests": [
+  {
+   "file": "001-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197633061068785"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197633768462570"
+  },
+  {
+   "file": "003-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197634351000000"
+  }
+ ]
+}

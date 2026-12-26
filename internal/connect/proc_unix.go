@@ -20,6 +20,10 @@ func killTreeOnCancel(cmd *exec.Cmd) {
 	}
 }
 
+// endGroup kills what a CLI that ended left behind in its process group. The
+// group's id stays taken while one of it runs.
+func endGroup(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+
 // processAlive reports whether a process of this user with that pid
 // still runs: one this process may signal. A process of another user,
 // which refuses the signal (EPERM), is not one this user started, so it

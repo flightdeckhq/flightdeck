@@ -102,7 +102,28 @@ func (h *hookTest) hook(handle func(ctx context.Context, r *Run) []byte) string 
 	h.Helper()
 	// A limit no slow runner reaches: the tests of the limits set their own.
 	limit := func(string) time.Duration { return time.Minute }
-	return h.main(Agent{ID: "codex", Limit: limit, Handle: handle}, `{}`, "codex", ConfigFlag, h.place.File)
+	reports := func(string) bool { return true }
+	return h.main(Agent{ID: "codex", Limit: limit, Reports: reports, Handle: handle}, `{}`, "codex", ConfigFlag, h.place.File)
+}
+
+// gate runs one hook that somebody waits for, which posts the events, and
+// returns how long it took.
+func (h *hookTest) gate(events ...Event) time.Duration {
+	h.Helper()
+	start := time.Now()
+	h.main(Agent{
+		ID:    "codex",
+		Limit: func(string) time.Duration { return time.Minute },
+		Handle: func(ctx context.Context, r *Run) []byte {
+			for _, e := range events {
+				if _, err := r.Post(ctx, e); err != nil {
+					h.Error(err)
+				}
+			}
+			return nil
+		},
+	}, `{}`, "codex", ConfigFlag, h.place.File)
+	return time.Since(start)
 }
 
 func (h *hookTest) main(agent Agent, stdin string, args ...string) string {
@@ -356,7 +377,8 @@ func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 	if err := os.Rename(path, path+".away"); err != nil {
 		t.Fatal(err)
 	}
-	owedFile := h.path(owedDir, "1.json")
+	owedName := fmt.Sprintf("%020d-1-000001.json", time.Now().UnixNano())
+	owedFile := h.path(owedDir, owedName)
 	for _, dir := range []string{path, owedFile} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -367,7 +389,7 @@ func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 		if err := r.Update(ctx, "s", &n, func() { t.Error("changed what could not be read") }); err == nil {
 			t.Error("want an error")
 		}
-		if r.sendOne(ctx, "1.json") {
+		if r.sendOne(ctx, owedName) {
 			t.Error("a kept event that could not be read counts as done")
 		}
 		return nil

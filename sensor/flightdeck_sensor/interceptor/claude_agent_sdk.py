@@ -11,12 +11,19 @@ SDK's message stream (ARCHITECTURE.md, Sensor > Claude Agent SDK):
   session whose id is the Claude Code session id the ``init`` message
   reports, under a ``claude_agent_sdk`` agent;
 * ``init`` -> ``session_start``; each assistant message (by message id)
-  -> ``post_call`` plus one ``tool_call`` per ``tool_use`` block; the
-  end of the run (the ``query()`` stream, or the client's disconnect)
-  -> ``session_end``;
+  -> ``post_call``, its tokens settled at the turn's result, with one
+  more per model for the calls the stream does not show; each
+  ``tool_use`` block -> one ``tool_call`` (an ``mcp_tool_call`` for an
+  MCP tool) once its result is read; a refused call -> a
+  ``permission_denied`` signal; a compaction -> ``context_compacted``;
+  a turn's result -> ``turn_ended``, after an ``llm_error`` when a failed
+  model call ended the turn; the end of the run (the ``query()`` stream,
+  or the client's disconnect) -> ``session_end``;
 * ``PreToolUse`` and ``UserPromptSubmit`` callbacks, added after the
   caller's hooks, apply the run's directives (stop, warn, advisory
-  degrade) and the MCP Protection Policy.
+  degrade) and the MCP Protection Policy; ``PostToolUse`` and
+  ``PostToolUseFailure`` callbacks give a tool's time and say that it
+  ran and failed.
 
 It adds ``FLIGHTDECK_SDK_OBSERVED=1`` to the CLI's environment so a
 Claude Code plugin the CLI loads does nothing for the run, and never
@@ -37,7 +44,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -45,6 +52,9 @@ from urllib.parse import urlsplit
 from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.context import framework_label
 from flightdeck_sensor.core.session import _sensor_version
+from flightdeck_sensor.core.types import MCPServerFingerprint
+from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
+from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
 from flightdeck_sensor.interceptor.platform import (
     PLATFORM_ANTHROPIC,
     PLATFORM_INVALID_HOST,
@@ -54,7 +64,7 @@ from flightdeck_sensor.interceptor.platform import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncIterator, Iterable, Mapping
 
     from flightdeck_sensor.core.session import Session
 
@@ -101,9 +111,138 @@ _MAX_MCP_NAME_CHARS = 256
 # for, as the plugin does: deeper than any real checkout.
 _MCP_JSON_WALK_LIMIT = 32
 
+# The SDK's cap on one line of the CLI's output while the PostToolUse
+# callback is registered. A PostToolUse request repeats the tool's input
+# and its structured output on one line, and the SDK ends the run at a
+# line over its 1 MiB default. Nothing documents an upper bound on a
+# tool's output, so this is 256 times the default, far above what a tool
+# returns in practice, and still finite, so a CLI writing one endless
+# line cannot take all memory. It is a ceiling, not an allocation.
+_STDOUT_LINE_CAP_BYTES = 256 * 1024 * 1024
+# Bound on tool_use_id, the fields of mcp_server and every string of
+# signal_data: ingestion refuses an event with a longer one, and counts
+# bytes.
+_MAX_FIELD_BYTES = 256
+# Bound on a tool's or a server's name on its event, as the plugin's.
+_MAX_NAME_CHARS = 256
+# Bound on a failed tool's error text, which is stored inline on the
+# event: the plugin's.
+_MAX_ERROR_CHARS = 1000
+_REDACTED = "<redacted>"
+_NO_ERROR_DETAIL = "tool failed (the Claude Agent SDK reported no error detail)"
+# The CLI's flags that continue an earlier session, which an application
+# can pass through the options' extra_args.
+_RESUME_FLAGS = frozenset({"resume", "continue", "r", "c", "from-pr"})
+# Fields of a message's usage that change the call's price.
+_PRICE_FIELDS = ("service_tier", "speed", "inference_geo")
+# provider_metadata.query_source of an event for calls the SDK's stream
+# did not show.
+_UNLISTED = "unlisted"
+# The tool that starts a sub-agent, by its current and its former name.
+_AGENT_TOOLS = frozenset({"Agent", "Task"})
+# What the SDK's transport sets CLAUDE_CODE_ENTRYPOINT to unless the
+# options' env overrides it.
+_ENTRYPOINT_ENV = "CLAUDE_CODE_ENTRYPOINT"
+_DEFAULT_ENTRYPOINT = "sdk-py"
+# Bound on context.entrypoint; a longer value is dropped, not cut, by
+# every client that sends one.
+_MAX_ENTRYPOINT_BYTES = 64
+# How far apart two events of a run are dated at least, when one follows
+# from the other at once: a tool after the call that asked for it, a turn's
+# end after its last call. With the same date they would list in any order,
+# and SQLite keeps milliseconds.
+_DATE_STEP = timedelta(milliseconds=1)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _ticks() -> float:
+    """The monotonic clock that durations are measured on."""
+    return time.monotonic()
+
 
 def _flatten(name: str) -> str:
     return _TOOL_NAME_UNSAFE.sub("_", name)
+
+
+def _longest_prefix(names: Iterable[str], rest: str) -> str | None:
+    """The name whose tool-name form is the longest prefix of ``rest``, an
+    MCP tool's name after ``mcp__``."""
+    matches = (
+        n for n in names if rest.startswith(f"{_flatten(n)}__") and len(rest) > len(_flatten(n)) + 2
+    )
+    return max(matches, key=lambda n: len(_flatten(n)), default=None)
+
+
+def _cut_bytes(text: str) -> str:
+    """``text`` within the server's 256-byte bound, cut at a character
+    boundary; a lone surrogate becomes "?"."""
+    return text.encode("utf-8", "replace")[:_MAX_FIELD_BYTES].decode("utf-8", "ignore")
+
+
+def _result_text(output: Any) -> str:
+    """The text of a tool result: a string, or its text blocks joined."""
+    if isinstance(output, str):
+        return output
+    if not isinstance(output, list):
+        return ""
+    texts = (b.get("text") for b in output if isinstance(b, dict) and b.get("type") == "text")
+    return "\n".join(t for t in texts if isinstance(t, str))
+
+
+def _hook_mcp_server(data: dict[str, Any]) -> dict[str, Any] | None:
+    """The hook input's ``mcp_server`` as Claude Code sent it, when
+    ingestion accepts it: a name and a string or null source, each within
+    the bound."""
+    hint = data.get("mcp_server")
+    if not isinstance(hint, dict):
+        return None
+
+    def fits(value: Any) -> bool:
+        return isinstance(value, str) and len(value.encode("utf-8", "replace")) <= _MAX_FIELD_BYTES
+
+    name, source = hint.get("name"), hint.get("source")
+    if not name or not fits(name) or not (source is None or fits(source)):
+        return None
+    return {k: hint[k] for k in ("name", "source") if k in hint}
+
+
+@dataclasses.dataclass
+class _Tool:
+    """What the callbacks and the stream have said of one tool call, kept
+    until its event is sent."""
+
+    # The Claude Code session a callback named.
+    session: str | None = None
+    # Monotonic time of the PreToolUse callback; None when it never fired.
+    started: float | None = None
+    # Monotonic time of the PostToolUse or PostToolUseFailure callback.
+    ended: float | None = None
+    # When the result arrived; None until it does.
+    at: datetime | None = None
+    # The result as the model received it, kept only under capture.
+    output: Any = None
+    is_error: bool = False
+    # PostToolUseFailure fired: the tool ran and failed.
+    failed: bool = False
+    # Claude Code named the call as refused, or Flightdeck denied it.
+    refused: bool = False
+    duration_ms: int | None = None
+    interrupted: bool | None = None
+    error_text: str | None = None
+    mcp_server: dict[str, Any] | None = None
+    cwd: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class _Call:
+    """A ``post_call`` that was sent."""
+
+    event_id: str
+    model: str | None
+    at: datetime
 
 
 def _configured_mcp_servers(cwd: str) -> dict[str, Any]:
@@ -250,32 +389,31 @@ def _block_dict(block: Any) -> dict[str, Any]:
     return {"type": kind, **fields}
 
 
-def _usage_tokens(usage: Any) -> dict[str, Any]:
-    """Token fields of a post_call from an Anthropic ``usage`` mapping:
-    input counts the cache reads and writes, as the sensor's Anthropic
-    provider does."""
-    u = usage if isinstance(usage, dict) else {}
-
-    def count(key: str) -> int:
-        value = u.get(key)
-        return value if isinstance(value, int) and value >= 0 else 0
-
-    uncached = count("input_tokens")
-    cache_read = count("cache_read_input_tokens")
-    cache_creation = count("cache_creation_input_tokens")
-    output = count("output_tokens")
+def _token_fields(counts: usage.Counts, output: int, *, one_hour_stated: bool) -> dict[str, Any]:
+    """Token fields of a post_call: input counts the cache reads and
+    writes, as the sensor's Anthropic provider does."""
+    tokens_input = counts.uncached + counts.cache_read + counts.cache_write
     fields: dict[str, Any] = {
-        "tokens_input": uncached + cache_read + cache_creation,
+        "tokens_input": tokens_input,
         "tokens_output": output,
-        "tokens_total": uncached + cache_read + cache_creation + output,
-        "tokens_cache_read": cache_read,
-        "tokens_cache_creation": cache_creation,
+        "tokens_total": tokens_input + output,
+        "tokens_cache_read": counts.cache_read,
+        "tokens_cache_creation": counts.cache_write,
     }
-    split = u.get("cache_creation")
-    one_hour = split.get("ephemeral_1h_input_tokens") if isinstance(split, dict) else None
-    if isinstance(one_hour, int) and 0 <= one_hour <= cache_creation:
-        fields["tokens_cache_creation_1h"] = one_hour
+    if one_hour_stated:
+        fields["tokens_cache_creation_1h"] = counts.cache_write_1h
     return fields
+
+
+def _resumes(options: Any) -> bool:
+    """Whether the run continues an earlier session, whose totals its
+    results then include."""
+    extra = getattr(options, "extra_args", None) or {}
+    return bool(
+        getattr(options, "resume", None)
+        or getattr(options, "continue_conversation", False)
+        or any(str(flag).partition("=")[0] in _RESUME_FLAGS for flag in extra)
+    )
 
 
 def _truthy(value: str | None) -> bool:
@@ -336,9 +474,12 @@ class SdkRun:
         *,
         env: Mapping[str, str],
         mcp_servers: Any = None,
+        entrypoint: str | None = None,
+        resumed: bool = False,
     ) -> None:
         self._session = session
         self._env = env
+        self._entrypoint = entrypoint
         self._platform = _platform(env)[0]
         # The options' MCP servers by name; a file path (not a dict)
         # leaves this empty, and the CLI's config files are read instead.
@@ -349,12 +490,15 @@ class SdkRun:
         # ~/.claude.json can be large, and a hook callback runs on the
         # SDK's event loop.
         self._configured: dict[str, dict[str, Any]] = {}
-        # Control state, written by the event queue's drain thread and
-        # read by the hook callbacks on the SDK's event loop.
+        # Guards what the event queue's drain thread and the SDK's event
+        # loop share: the control state, written by the one and read by
+        # the other's hook callbacks, and the latest date, set by both.
         self._lock = threading.Lock()
         self._stopped: str | None = None
         self._notices: list[str] = []
+        # The main loop's model, and the one its next call is to use.
         self._model: str | None = None
+        self._model_asked: str | None = None
         self._last_request = time.monotonic()
         cfg = session.config
         self._agent_id = str(
@@ -378,6 +522,12 @@ class SdkRun:
         )
         self._prompt: str | None = None
         self._tokens_used = 0
+        self._resumed = resumed
+        self._ledger = usage.UsageLedger(resumed=resumed)
+        # With partial messages: the message each chain is streaming, and
+        # the usage each message ended with.
+        self._streaming: dict[str | None, Any] = {}
+        self._final_usage: dict[Any, Any] = {}
         self._last_result: Any = None
         # The assistant message being collected in each chain: the run's
         # own (key None) and each sub-agent's (its parent_tool_use_id).
@@ -388,8 +538,46 @@ class SdkRun:
         # CLI runs tools while the message is still streaming, so a
         # result can arrive between two of its blocks.
         self._pending: dict[str | None, dict[str, Any]] = {}
-        # Message ids already reported, so a message is counted once.
-        self._reported: set[str] = set()
+        # The latest date an event of the run carries.
+        self._latest: datetime | None = None
+        # When the model last sent a block, in any chain.
+        self._last_block: datetime | None = None
+        # Message ids already reported, so a message is counted once, with
+        # the call each became (None for Claude Code's own messages).
+        self._reported: dict[str, _Call | None] = {}
+        # Tool calls by tool_use_id. All of it is written on the SDK's
+        # event loop, by the stream and by the hook callbacks, which can
+        # run ahead of an application that reads the stream slowly.
+        self._tools: dict[str, _Tool] = {}
+        # tool_use blocks whose post_call was sent and whose own event
+        # was not, with that call.
+        self._waiting: dict[str, tuple[dict[str, Any], _Call]] = {}
+        self._sent_tools: set[str] = set()
+        # Refused calls that owe no further permission_denied signal: it
+        # was sent, or Flightdeck denied the call itself.
+        self._denials: set[str] = set()
+        # When each sub-agent's tool call started (monotonic): the start
+        # of the sub-agent's first model call.
+        self._agent_started: dict[str, float] = {}
+        # When each chain's next model call had what it needed (monotonic):
+        # its tools' results, or for the main loop the prompt. None once a
+        # message took it; no entry before a chain's first message.
+        self._ready: dict[str | None, float | None] = {}
+        # The UserPromptSubmit callback's time, until the turn's init
+        # message is read: an application that reads the stream slowly can
+        # still be reading the turn before.
+        self._prompted: float | None = None
+        # The ``error`` value of the main loop's last message, when that is
+        # Claude Code's own report of an API error.
+        self._api_error: str | None = None
+        # Refused calls an earlier result of the run listed.
+        self._listed_denials: set[str] = set()
+        # From the init message.
+        self._server_names: list[str] = []
+        self._cwd: str | None = None
+        # A client's message can come through receive_messages() and
+        # receive_response(); the second sight of it is skipped.
+        self._last_message: Any = None
 
     # -- feeding -----------------------------------------------------
 
@@ -398,6 +586,9 @@ class SdkRun:
         self._prompt = prompt if isinstance(prompt, str) else None
 
     def on_message(self, message: Any) -> None:
+        if message is self._last_message:
+            return
+        self._last_message = message
         try:
             self._on_message(message)
         except Exception:
@@ -407,11 +598,32 @@ class SdkRun:
         kind = type(message).__name__
         if kind == "SystemMessage" and getattr(message, "subtype", None) == "init":
             self._start(getattr(message, "data", None) or {})
+            # Every turn has an init message, right after its prompt.
+            self._ready[None] = _ticks() if self._prompted is None else self._prompted
+            self._prompted = None
+        elif kind == "SystemMessage" and getattr(message, "subtype", None) == "permission_denied":
+            self._permission_denied(getattr(message, "data", None) or {})
+        elif kind == "SystemMessage" and getattr(message, "subtype", None) == "compact_boundary":
+            self._compacted(getattr(message, "data", None) or {})
         elif kind == "AssistantMessage":
             self._assistant(message)
-        elif kind == "ResultMessage":
+        elif kind == "UserMessage":
+            self._tool_results(message)
+        elif kind == "StreamEvent":
+            self._partial(message)
+        elif kind == "ConversationResetMessage":
+            # Claude Code's running totals start again at zero.
             self._flush_all()
+            self._ledger.reset()
+        elif kind == "ResultMessage":
+            # The result of the turn that cleared the conversation names
+            # the next session, before its init message.
+            if getattr(message, "session_id", None) != self.session_id:
+                return
+            unlisted = self._close_turn(message)
+            denials = self._settle_turn(message)
             self._last_result = message
+            self._end_turn(message, denials=denials, unlisted=unlisted)
 
     def end(self) -> None:
         """End the run's session, once; its state is the last result's."""
@@ -419,6 +631,9 @@ class SdkRun:
             self._flush_all()
             if self.session_id is None or self._ended:
                 return
+            for tool_use_id in list(self._waiting):
+                self._send_tool(tool_use_id)
+            self._tools.clear()
             self._ended = True
             with _runs_lock:
                 if _runs.get(self.session_id) is self:
@@ -430,28 +645,56 @@ class SdkRun:
             )
             if result is not None and getattr(result, "is_error", False):
                 payload["state"] = "error"
-                errors = getattr(result, "errors", None)
-                message = getattr(result, "result", None) or (
-                    ", ".join(map(str, errors)) if errors else ""
-                )
-                payload["error"] = {
-                    "type": str(getattr(result, "subtype", "error")),
-                    "message": str(message)[:1000],
-                }
+                payload["error"] = self._run_error(result)
             self._post(payload)
         except Exception:
             _log.debug("claude_agent_sdk: ending a run failed", exc_info=True)
 
+    def _run_error(self, result: Any) -> dict[str, Any]:
+        """``session_end.error`` of a failed run. The result's text is the
+        model's own words (a refusal, for one) unless an API error is what
+        it holds, and any text ships only under capture."""
+        status = getattr(result, "api_error_status", None)
+        reason = getattr(result, "terminal_reason", None) or getattr(result, "subtype", None)
+        error: dict[str, Any] = {"type": str(reason or "error")}
+        if status is not None:
+            error["http_status"] = status
+        if self._session.config.capture_prompts:
+            errors = getattr(result, "errors", None)
+            text = ", ".join(map(str, errors)) if errors else ""
+            if not text and status is not None:
+                text = str(getattr(result, "result", None) or "")
+            if text:
+                error["message"] = text[:_MAX_ERROR_CHARS]
+        return error
+
     # -- events ------------------------------------------------------
 
     def _start(self, data: dict[str, Any]) -> None:
+        model = data.get("model")
+        self._model_asked = model if isinstance(model, str) and model else None
         session_id = data.get("session_id")
         if not isinstance(session_id, str) or not session_id or session_id == self.session_id:
             return
         if self.session_id is not None:
             # A new Claude Code session on the same client: the previous
-            # one ends here.
+            # one ends here. A callback of the new one can have run
+            # before its init message was read.
+            early = {k: t for k, t in self._tools.items() if t.session == session_id}
+            # A client that disconnected and connects again starts the CLI
+            # with the same options.
+            reconnected = self._ended
             self.end()
+            self._ledger.reset(resumed=self._resumed and reconnected)
+            self._tools = early
+            self._waiting.clear()
+            self._sent_tools.clear()
+            self._denials.intersection_update(early)
+            self._agent_started.clear()
+            self._listed_denials.clear()
+            self._ready.clear()
+            self._api_error = None
+            self._model = None
         self.session_id = session_id
         self._ended = False
         self._tokens_used = 0
@@ -461,9 +704,17 @@ class SdkRun:
         with _runs_lock:
             _runs[session_id] = self
         self._last_result = None
+        self._last_block = None
         self._reported.clear()
         self._billing_mode = billing_mode(self._env, data.get("apiKeySource"))
         servers = data.get("mcp_servers")
+        self._server_names = [
+            s["name"]
+            for s in (servers if isinstance(servers, list) else [])
+            if isinstance(s, dict) and isinstance(s.get("name"), str) and s["name"]
+        ]
+        cwd = data.get("cwd")
+        self._cwd = cwd if isinstance(cwd, str) and cwd else None
         process_context = self._session._context or {}
         context: dict[str, Any] = {
             # The process's runtime context (os, user, git, ...), as a
@@ -479,13 +730,19 @@ class SdkRun:
                 ),
             ],
             "claude_code_version": data.get("claude_code_version"),
+            "entrypoint": self._entrypoint,
             "model": data.get("model"),
             "permission_mode": data.get("permissionMode"),
             "working_dir": data.get("cwd"),
             "api_key_source": data.get("apiKeySource"),
-            "mcp_servers": [s.get("name") for s in servers if isinstance(s, dict)]
-            if isinstance(servers, list)
-            else [],
+            # The object every client sends, of which the init message
+            # states the name only.
+            "mcp_servers": [
+                MCPServerFingerprint(
+                    name=name, transport=None, protocol_version="", version=None
+                ).to_dict()
+                for name in self._server_names
+            ],
             "supports_directives": True,
         }
         payload = self._payload("session_start")
@@ -498,7 +755,12 @@ class SdkRun:
     def _assistant(self, message: Any) -> None:
         message_id = getattr(message, "message_id", None) or getattr(message, "uuid", None)
         if isinstance(message_id, str) and message_id in self._reported:
-            _log.debug("claude_agent_sdk: message %s already reported", message_id)
+            # A result closes every chain, so a background sub-agent's
+            # message can go on after it was reported. Its tokens are
+            # counted; a tool it goes on to ask for is not yet reported.
+            call = self._reported[message_id]
+            if call is not None:
+                self._await_tools(map(_block_dict, getattr(message, "content", None) or []), call)
             return
         chain = getattr(message, "parent_tool_use_id", None)
         pending = self._pending.get(chain)
@@ -507,6 +769,7 @@ class SdkRun:
             pending = None
         if pending is None:
             pending = {
+                "started": self._call_started(chain),
                 "id": message_id,
                 "model": None,
                 "blocks": [],
@@ -514,6 +777,19 @@ class SdkRun:
                 "stop_reason": None,
             }
             self._pending[chain] = pending
+        # The last block's arrival is when the model finished the message.
+        pending["at"] = _now()
+        pending["ended"] = _ticks()
+        if self._ready.get(chain) is not None:
+            # A tool of this message was done before the message was, so the
+            # next call waits for the message.
+            self._ready[chain] = pending["ended"]
+        synthetic = getattr(message, "model", None) == _SYNTHETIC_MODEL
+        if not synthetic:
+            self._last_block = pending["at"]
+        if chain is None:
+            error = getattr(message, "error", None)
+            self._api_error = _cut_bytes(error) if synthetic and isinstance(error, str) else None
         pending["model"] = getattr(message, "model", None) or pending["model"]
         pending["blocks"].extend(getattr(message, "content", None) or [])
         if getattr(message, "usage", None):
@@ -521,24 +797,166 @@ class SdkRun:
         if getattr(message, "stop_reason", None):
             pending["stop_reason"] = message.stop_reason
 
+    def _call_started(self, chain: str | None) -> float | None:
+        """When the model had what it needed for the message a chain now
+        starts, on the monotonic clock; None when that is not known."""
+        if chain in self._ready:
+            ready = self._ready[chain]
+        else:
+            # A sub-agent's first call: when the tool that runs it started.
+            tool = self._tools.get(chain or "")
+            ready = tool.started if tool else self._agent_started.get(chain or "")
+        self._ready[chain] = None
+        return ready
+
     def _flush_all(self) -> None:
         for chain in list(self._pending):
             self._flush_chain(chain)
 
     def _flush_chain(self, chain: str | None) -> None:
+        """Report a chain's message with the best numbers there are now."""
+        taken = self._take(chain)
+        if taken is None:
+            return
+        pending, call = taken
+        try:
+            output = self._ledger.record(call, main_loop=chain is None)
+        except Exception:
+            _log.debug("claude_agent_sdk: counting a call failed", exc_info=True)
+            output = usage.Output(call.counts.output, usage.ESTIMATED)
+        self._send_call(chain, pending, call, output)
+
+    def _close_turn(self, result: Any) -> bool:
+        """At a turn's result: report every message still collected, the
+        main loop's last, whose output the result settles, and then what
+        the result counts beyond the calls the stream showed; whether it
+        counted any."""
+        for chain in list(self._pending):
+            if chain is not None:
+                self._flush_chain(chain)
+        if self.session_id is None or self._ended:
+            return False
+        taken = self._take(None)
+        call = taken[1] if taken else None
+        output: usage.Output | None = None
+        unlisted: list[usage.Unlisted] = []
+        try:
+            output, unlisted = self._ledger.close_turn(result, call)
+        except Exception:
+            _log.debug("claude_agent_sdk: settling a turn's tokens failed", exc_info=True)
+        self._streaming.clear()
+        self._final_usage.clear()
+        if taken is not None:
+            pending, call = taken
+            pending["stop_reason"] = pending["stop_reason"] or getattr(result, "stop_reason", None)
+            self._send_call(
+                None, pending, call, output or usage.Output(call.counts.output, usage.ESTIMATED)
+            )
+        for rest in unlisted:
+            self._post(
+                self._model_call(
+                    rest.model,
+                    _token_fields(
+                        rest.counts, rest.counts.output, one_hour_stated=rest.one_hour_stated
+                    ),
+                    query_source=_UNLISTED,
+                )
+            )
+        return bool(unlisted)
+
+    def _end_turn(self, result: Any, *, denials: int, unlisted: bool) -> None:
+        """The events of a turn's end: the failed model call that ended
+        it, if one did, and ``turn_ended``."""
+        code, self._api_error = self._api_error, None
+        self._ready[None] = None
+        cost, api_ms = self._ledger.turn_shares(result)
+        error = turn.api_error(result, code, capture_prompts=self._session.config.capture_prompts)
+        if error is not None:
+            self._post(
+                self._control_event(
+                    "llm_error", model=self._model_asked or self._model, terminal=True, error=error
+                )
+            )
+        ran = getattr(result, "num_turns", None) != 0 or getattr(result, "is_error", False)
+        if not (ran or unlisted or denials or cost):
+            # Nothing happened: a blocked prompt, a local command, or a
+            # background notice answered in the turn of another.
+            return
+        data = turn.turn_data(
+            result,
+            stopped=self._stopped is not None,
+            denials=denials,
+            cost=cost if self._billing_mode == "metered" else None,
+            api_ms=api_ms,
+        )
+        self._signal("turn_ended", data, model=self._model or self._model_asked)
+
+    def _compacted(self, data: dict[str, Any]) -> None:
+        """Claude Code compacted the conversation: the next call starts
+        from there."""
+        self._ready[None] = _ticks()
+        details = data.get("compact_metadata")
+        details = details if isinstance(details, dict) else {}
+        self._signal(
+            "context_compacted",
+            {"trigger": details.get("trigger"), "context_tokens": details.get("pre_tokens")},
+        )
+
+    def _signal(self, signal: str, data: dict[str, Any], **fields: Any) -> None:
+        """Send a ``session_signal`` with what of ``data`` is known, its
+        strings within the server's bound."""
+        kept = {
+            k: _cut_bytes(v) if isinstance(v, str) else v
+            for k, v in data.items()
+            if v != "" and isinstance(v, (str, bool, int, float))
+        }
+        self._post(self._control_event("session_signal", signal=signal, signal_data=kept, **fields))
+
+    def _partial(self, message: Any) -> None:
+        """A partial message, which the application turned on: the one
+        place the stream states a message's own output."""
+        event = getattr(message, "event", None)
+        if not isinstance(event, dict):
+            return
+        chain = getattr(message, "parent_tool_use_id", None)
+        if event.get("type") == "message_start":
+            self._streaming[chain] = (event.get("message") or {}).get("id")
+        elif event.get("type") == "message_delta" and self._streaming.get(chain):
+            self._final_usage[self._streaming[chain]] = event.get("usage")
+
+    def _take(self, chain: str | None) -> tuple[dict[str, Any], usage.Call] | None:
+        """Take the message collected in ``chain`` to report it, with what
+        it says of its tokens; None when there is none, or it is Claude
+        Code's own."""
         pending = self._pending.pop(chain, None)
         if pending is None or self.session_id is None or self._ended:
-            return
+            return None
         if isinstance(pending["id"], str):
-            self._reported.add(pending["id"])
+            self._reported[pending["id"]] = None
         if pending["model"] == _SYNTHETIC_MODEL:
-            return
-        tokens = _usage_tokens(pending["usage"])
+            return None
+        pending["blocks"] = [_block_dict(b) for b in pending["blocks"]]
+        counts, one_hour_stated = usage.usage_counts(pending["usage"])
+        call = usage.Call(
+            model=pending["model"] if isinstance(pending["model"], str) else None,
+            counts=counts,
+            one_hour_stated=one_hour_stated,
+            estimate=usage.estimate_output(pending["blocks"]),
+            exact=usage.exact_output(self._final_usage.pop(pending["id"], None)),
+        )
+        return pending, call
+
+    def _model_call(
+        self,
+        model: str | None,
+        tokens: dict[str, Any],
+        *,
+        at: datetime | None = None,
+        **metadata: str | None,
+    ) -> dict[str, Any]:
+        """A ``post_call`` with its tokens, counted into the session's."""
         self._tokens_used += tokens["tokens_total"]
-        model = pending["model"] if isinstance(pending["model"], str) else None
-        if model:
-            self._model = model
-        payload = self._payload("post_call")
+        payload = self._payload("post_call", at=at)
         payload.update(tokens)
         payload.update(
             {
@@ -547,12 +965,37 @@ class SdkRun:
                 "model_served": model,
                 "provider": "anthropic",
                 "billing_mode": self._billing_mode,
-                "provider_metadata": {"platform": self._platform},
+                "provider_metadata": {
+                    "platform": self._platform,
+                    **{k: v for k, v in metadata.items() if v is not None},
+                },
             }
         )
+        return payload
+
+    def _send_call(
+        self, chain: str | None, pending: dict[str, Any], stated: usage.Call, output: usage.Output
+    ) -> None:
+        model = stated.model
+        if model and chain is None:
+            self._model = model
+        payload = self._model_call(
+            model,
+            _token_fields(stated.counts, output.tokens, one_hour_stated=stated.one_hour_stated),
+            at=pending["at"],
+            output_tokens_source=output.source,
+        )
+        if pending["started"] is not None and pending["ended"] >= pending["started"]:
+            payload["latency_ms"] = round((pending["ended"] - pending["started"]) * 1000)
+        if output.reasoning is not None:
+            payload["tokens_reasoning"] = output.reasoning
+        for field in _PRICE_FIELDS:
+            value = (pending["usage"] or {}).get(field)
+            if isinstance(value, str) and value:
+                payload[field] = _cut_bytes(value)
         if isinstance(pending["stop_reason"], str):
             payload["stop_reason"] = pending["stop_reason"]
-        blocks = [_block_dict(b) for b in pending["blocks"]]
+        blocks = pending["blocks"]
         if self._session.config.capture_prompts:
             payload["has_content"] = True
             payload["content"] = {
@@ -565,24 +1008,213 @@ class SdkRun:
                 "input": None,
             }
             self._prompt = None
-        post_call_id = payload["id"]
+        call = _Call(event_id=payload["id"], model=model, at=pending["at"])
+        if isinstance(pending["id"], str):
+            self._reported[pending["id"]] = call
         self._post(payload)
-        for block in blocks:
-            if block.get("type") == "tool_use":
-                self._tool_call(block, model, post_call_id)
+        self._await_tools(blocks, call)
 
-    def _tool_call(self, block: dict[str, Any], model: str | None, origin: str) -> None:
+    # -- tools -------------------------------------------------------
+
+    def _tool(self, tool_use_id: Any) -> _Tool | None:
+        """The state of a tool call whose event is still to be sent."""
+        if not isinstance(tool_use_id, str) or not tool_use_id or tool_use_id in self._sent_tools:
+            return None
+        return self._tools.setdefault(tool_use_id, _Tool())
+
+    def _hook_tool(self, data: dict[str, Any], tool_use_id: Any) -> _Tool | None:
+        """:meth:`_tool` for a hook callback, with what every tool hook's
+        input says of the call."""
+        tool = self._tool(tool_use_id or data.get("tool_use_id"))
+        if tool is not None:
+            session, cwd = data.get("session_id"), data.get("cwd")
+            tool.session = session if isinstance(session, str) else tool.session
+            tool.cwd = cwd if isinstance(cwd, str) and cwd else tool.cwd
+            tool.mcp_server = _hook_mcp_server(data) or tool.mcp_server
+        return tool
+
+    def _await_tools(self, blocks: Iterable[dict[str, Any]], call: _Call) -> None:
+        """Queue the tools a reported message asked for, and send those
+        whose outcome is known already."""
+        for block in blocks:
+            tool_use_id = block.get("id")
+            if block.get("type") != "tool_use" or not isinstance(tool_use_id, str):
+                continue
+            if tool_use_id in self._sent_tools or tool_use_id in self._waiting:
+                continue
+            self._waiting[tool_use_id] = (block, call)
+            self._settle(tool_use_id)
+
+    def _tool_results(self, message: Any) -> None:
+        content = getattr(message, "content", None)
+        chain = getattr(message, "parent_tool_use_id", None)
+        for block in content if isinstance(content, list) else []:
+            if type(block).__name__ != "ToolResultBlock":
+                continue
+            tool = self._tool(block.tool_use_id)
+            if tool is None or tool.at is not None:
+                continue
+            tool.at = _now()
+            # The chain's next call waits for the last of its tools.
+            ended = _ticks() if tool.ended is None else tool.ended
+            self._ready[chain] = max(self._ready.get(chain) or ended, ended)
+            tool.is_error = bool(block.is_error)
+            if self._session.config.capture_prompts:
+                tool.output = block.content
+            self._settle(block.tool_use_id)
+
+    def _settle(self, tool_use_id: str) -> None:
+        """Send a waiting tool's event if its outcome is known. An error
+        with no word yet on whether the tool ran or was refused waits for
+        a callback, a ``permission_denied`` message or the result."""
+        tool = self._tools.get(tool_use_id)
+        if tool is None or tool.at is None or tool_use_id not in self._waiting:
+            return
+        if not tool.is_error or tool.refused or tool.failed:
+            self._send_tool(tool_use_id)
+
+    def _settle_turn(self, result: Any) -> int:
+        """At a turn's result: report the refusals it lists, then send
+        every tool that has its result. An error nothing explained is a
+        failure. A tool still running (a background sub-agent's) waits.
+        Returns how many refusals no earlier result listed."""
+        listed = set()
+        for denial in getattr(result, "permission_denials", None) or []:
+            if isinstance(denial, dict):
+                self._refused(denial.get("tool_use_id"), denial.get("tool_name"))
+                listed.add(str(denial.get("tool_use_id")))
+        fresh = len(listed - self._listed_denials)
+        self._listed_denials |= listed
+        aborted = getattr(result, "terminal_reason", None) in usage.ABORTED_REASONS
+        for tool_use_id in list(self._waiting):
+            tool = self._tools.get(tool_use_id)
+            if tool is not None and tool.at is not None:
+                # A result the model wrote on after was in before the
+                # interrupt.
+                over = self._last_block is not None and tool.at < self._last_block
+                self._send_tool(tool_use_id, aborted=aborted and not over)
+        # A result no message of the stream asked for has no event.
+        self._tools = {k: t for k, t in self._tools.items() if t.at is None}
+        return fresh
+
+    def _permission_denied(self, data: dict[str, Any]) -> None:
+        tool_use_id = data.get("tool_use_id")
+        # The call's own message may still be streaming, so keep the mark.
+        self._tool(tool_use_id)
+        self._refused(tool_use_id, data.get("tool_name"), data.get("decision_reason_type"))
+
+    def _refused(self, tool_use_id: Any, tool_name: Any, reason: Any = None) -> None:
+        """Claude Code says it refused a call: a ``permission_denied``
+        signal, once per call, and no error on the call's own event."""
+        if not isinstance(tool_use_id, str) or not tool_use_id:
+            return
+        tool = self._tools.get(tool_use_id)
+        if tool is None and tool_use_id in self._waiting:
+            tool = self._tool(tool_use_id)
+        if tool is not None:
+            tool.refused = True
+        if tool_use_id not in self._denials:
+            self._denials.add(tool_use_id)
+            name = tool_name if isinstance(tool_name, str) else ""
+            mcp = self._mcp_identity(name, tool or _Tool())
+            self._signal(
+                "permission_denied",
+                {
+                    "tool_name": name,
+                    "tool_use_id": tool_use_id,
+                    "reason": reason,
+                    "mcp_server": mcp[0] if mcp else None,
+                },
+            )
+        self._settle(tool_use_id)
+
+    def _denied_here(self, tool_use_id: Any) -> None:
+        """Flightdeck denied the call: ``policy_mcp_block`` or
+        ``directive_result`` says so, and no signal repeats it."""
+        tool = self._tool(tool_use_id)
+        if tool is not None:
+            tool.refused = True
+            self._denials.add(tool_use_id)
+
+    def _mcp_identity(self, tool_name: str, tool: _Tool) -> tuple[str, str] | None:
+        """The server and the tool's own name of an
+        ``mcp__<server>__<tool>`` name; None for any other tool."""
+        rest = tool_name.removeprefix(_MCP_TOOL_PREFIX)
+        head, _, tail = rest.partition("__")
+        if rest == tool_name or not head or not tail:
+            return None
+        server = (tool.mcp_server or {}).get("name") or _longest_prefix(self._server_names, rest)
+        if server is None:
+            return head, tail
+        prefix = f"{_flatten(server)}__"
+        return server, rest[len(prefix) :] if rest.startswith(prefix) else tail
+
+    def _mcp_transport(self, tool_name: str, tool: _Tool, server: str) -> str | None:
+        """The transport in the server's definition, when the sensor can
+        read one."""
+        try:
+            resolved = self._resolve_mcp_server(
+                tool_name, {"cwd": tool.cwd or self._cwd, "mcp_server": tool.mcp_server}
+            )
+        except Exception:
+            _log.debug("claude_agent_sdk: no definition read for %s", tool_name, exc_info=True)
+            return None
+        if resolved is None or _flatten(resolved[0]) != _flatten(server):
+            return None
+        return _server_identity(resolved[2])[1] if isinstance(resolved[2], dict) else None
+
+    def _tool_error(self, tool: _Tool, *, aborted: bool) -> dict[str, Any]:
+        rejected = tool.started is None and not tool.failed
+        message = _REDACTED
+        if self._session.config.capture_prompts:
+            message = tool.error_text or _result_text(tool.output) or _NO_ERROR_DETAIL
+            if len(message) > _MAX_ERROR_CHARS:
+                message = f"{message[:_MAX_ERROR_CHARS]}…"
+        error: dict[str, Any] = {
+            "error_type": "other",
+            "error_class": "AgentSdkToolRejected" if rejected else "AgentSdkToolError",
+            "message": message,
+        }
+        if tool.interrupted is not None or aborted:
+            error["interrupted"] = aborted if tool.interrupted is None else tool.interrupted
+        return error
+
+    def _send_tool(self, tool_use_id: str, *, aborted: bool = False) -> None:
+        """Send a waiting tool's event with what is known of it, and drop
+        its state."""
         from flightdeck_sensor.core.tool_capture import build_tool_capture_content
 
-        payload = self._payload("tool_call")
-        payload["model"] = model
-        payload["tool_name"] = block.get("name")
-        payload["originating_event_id"] = origin
+        block, call = self._waiting.pop(tool_use_id)
+        tool = self._tools.pop(tool_use_id, None) or _Tool()
+        self._sent_tools.add(tool_use_id)
+        name = str(block.get("name") or "")
+        if name in _AGENT_TOOLS and tool.started is not None:
+            self._agent_started[tool_use_id] = tool.started
+        # The CLI can run a tool while its message is still streaming.
+        at = max(tool.at or _now(), call.at + _DATE_STEP)
+        mcp = self._mcp_identity(name, tool)
+        payload = self._payload("mcp_tool_call" if mcp else "tool_call", at=at)
+        payload["originating_event_id"] = call.event_id
+        payload["tool_use_id"] = _cut_bytes(tool_use_id)
+        payload["duration_ms"] = tool.duration_ms
+        if mcp:
+            server, tool_name = mcp
+            payload["server_name"] = server[:_MAX_NAME_CHARS]
+            payload["tool_name"] = tool_name[:_MAX_NAME_CHARS]
+            payload["transport"] = self._mcp_transport(name, tool, server)
+            if tool.mcp_server is not None:
+                payload["mcp_server"] = tool.mcp_server
+        else:
+            payload["model"] = call.model
+            payload["tool_name"] = name[:_MAX_NAME_CHARS]
+            payload["latency_ms"] = tool.duration_ms
+        if (tool.is_error or tool.failed) and not tool.refused:
+            payload["error"] = self._tool_error(tool, aborted=aborted)
         if self._session.config.capture_prompts:
             content = build_tool_capture_content(
                 tool_input=block.get("input"),
-                tool_output=None,
-                server_name=model or "",
+                tool_output=tool.output,
+                server_name=mcp[0] if mcp else call.model or "",
                 session_id=self.session_id or "",
             )
             if content is not None:
@@ -592,8 +1224,15 @@ class SdkRun:
 
     # -- wire --------------------------------------------------------
 
-    def _payload(self, event_type: str) -> dict[str, Any]:
+    def _payload(self, event_type: str, *, at: datetime | None = None) -> dict[str, Any]:
+        """An event dated ``at``, or now and after every event so far."""
         cfg = self._session.config
+        # A directive's events are made on the event queue's drain thread.
+        with self._lock:
+            latest = self._latest
+            if at is None:
+                at = _now() if latest is None else max(_now(), latest + _DATE_STEP)
+            self._latest = at if latest is None else max(at, latest)
         return {
             "id": str(uuid.uuid4()),
             "session_id": self.session_id,
@@ -609,7 +1248,7 @@ class SdkRun:
             "framework": self._framework,
             "tokens_used_session": self._tokens_used,
             "token_limit_session": None,
-            "timestamp": datetime.now(UTC).isoformat(),
+            "timestamp": at.isoformat(),
             "model": None,
             "tokens_input": None,
             "tokens_output": None,
@@ -773,6 +1412,15 @@ class SdkRun:
     async def pre_tool_use(self, input_data: Any, tool_use_id: Any, context: Any) -> dict[str, Any]:
         """PreToolUse callback: a stopped run's tool call is denied and
         ends the turn; an MCP tool call is held to the MCP policy."""
+        started = _ticks()
+        data = input_data if isinstance(input_data, dict) else {}
+        tool_use_id = tool_use_id or data.get("tool_use_id")
+        try:
+            tool = self._hook_tool(data, tool_use_id)
+            if tool is not None:
+                tool.started = started
+        except Exception:
+            _log.debug("claude_agent_sdk: noting a tool call failed", exc_info=True)
         try:
             await self._poll_if_idle()
         except Exception:
@@ -781,6 +1429,7 @@ class SdkRun:
             stopped = self._stopped
             if stopped is not None:
                 message = _stop_message(stopped)
+                self._denied_here(tool_use_id)
                 return {
                     "continue_": False,
                     "stopReason": message,
@@ -790,7 +1439,6 @@ class SdkRun:
                         "permissionDecisionReason": message,
                     },
                 }
-            data = input_data if isinstance(input_data, dict) else {}
             tool_name = data.get("tool_name")
             denial = None
             if isinstance(tool_name, str) and tool_name.startswith(_MCP_TOOL_PREFIX):
@@ -799,6 +1447,7 @@ class SdkRun:
             # notices for the next callback.
             output = self._take_notices("PreToolUse")
             if denial is not None:
+                self._denied_here(tool_use_id)
                 specific = output.setdefault("hookSpecificOutput", {"hookEventName": "PreToolUse"})
                 specific["permissionDecision"] = "deny"
                 specific["permissionDecisionReason"] = denial
@@ -807,10 +1456,47 @@ class SdkRun:
             _log.debug("claude_agent_sdk: PreToolUse callback failed; allowing", exc_info=True)
             return {}
 
+    async def post_tool_use(
+        self, input_data: Any, tool_use_id: Any, context: Any
+    ) -> dict[str, Any]:
+        """PostToolUse callback: the time a tool took."""
+        self._tool_ran(input_data, tool_use_id, failed=False)
+        return {}
+
+    async def post_tool_use_failure(
+        self, input_data: Any, tool_use_id: Any, context: Any
+    ) -> dict[str, Any]:
+        """PostToolUseFailure callback: a tool ran and failed."""
+        self._tool_ran(input_data, tool_use_id, failed=True)
+        return {}
+
+    def _tool_ran(self, input_data: Any, tool_use_id: Any, *, failed: bool) -> None:
+        try:
+            data = input_data if isinstance(input_data, dict) else {}
+            tool_use_id = tool_use_id or data.get("tool_use_id")
+            tool = self._hook_tool(data, tool_use_id)
+            if tool is None:
+                return
+            tool.ended = _ticks()
+            duration = data.get("duration_ms")
+            if isinstance(duration, (int, float)) and duration >= 0:
+                tool.duration_ms = round(duration)
+            if failed:
+                tool.failed = True
+                interrupted, text = data.get("is_interrupt"), data.get("error")
+                tool.interrupted = interrupted if isinstance(interrupted, bool) else None
+                if self._session.config.capture_prompts and isinstance(text, str):
+                    tool.error_text = text
+            # The result may have been read first.
+            self._settle(tool_use_id)
+        except Exception:
+            _log.debug("claude_agent_sdk: a tool callback failed", exc_info=True)
+
     async def user_prompt_submit(
         self, input_data: Any, tool_use_id: Any, context: Any
     ) -> dict[str, Any]:
         """UserPromptSubmit callback: a stopped run's prompt is blocked."""
+        self._prompted = _ticks()
         try:
             stopped = self._stopped
             if stopped is not None:
@@ -845,11 +1531,7 @@ class SdkRun:
             key = _flatten(hint_name)
             name = hint_name if hint_name in known else by_key.get(key)
         else:
-            key = max(
-                (k for k in by_key if rest.startswith(f"{k}__") and len(rest) > len(k) + 2),
-                key=len,
-                default="",
-            )
+            key = _longest_prefix(by_key, rest) or ""
             name = by_key.get(key)
         if name is None:
             return None
@@ -968,10 +1650,22 @@ def _patch_query_path() -> None:
     _internal_client.process_query = process_query
 
 
-def _with_hooks(options: Any, run: SdkRun) -> Any:
+def _entrypoint(options: Any) -> str | None:
+    """``CLAUDE_CODE_ENTRYPOINT`` as the SDK gives it to the CLI. The
+    process's own value is not it: an application started from inside
+    Claude Code inherits ``cli``, which the SDK overrides."""
+    value = str((getattr(options, "env", None) or {}).get(_ENTRYPOINT_ENV, _DEFAULT_ENTRYPOINT))
+    if not value.isprintable() or not 0 < len(value.encode()) <= _MAX_ENTRYPOINT_BYTES:
+        return None
+    return value
+
+
+def _with_hooks(options: Any, run: SdkRun, *, observe_results: bool) -> Any:
     """``options`` with the run's PreToolUse and UserPromptSubmit
-    callbacks after the caller's own hooks; the caller's dict and lists
-    are copied, never changed."""
+    callbacks after the caller's own hooks, and with
+    ``observe_results`` its PostToolUse and PostToolUseFailure ones and
+    the higher line cap they need; the caller's dict and lists are
+    copied, never changed."""
     hooks: dict[str, list[Any]] = {
         event: list(matchers) for event, matchers in (getattr(options, "hooks", None) or {}).items()
     }
@@ -981,7 +1675,15 @@ def _with_hooks(options: Any, run: SdkRun) -> Any:
     hooks.setdefault("UserPromptSubmit", []).append(
         _sdk.HookMatcher(matcher=None, hooks=[run.user_prompt_submit])
     )
-    return dataclasses.replace(options, hooks=hooks)
+    if not observe_results:
+        return dataclasses.replace(options, hooks=hooks)
+    hooks.setdefault("PostToolUse", []).append(
+        _sdk.HookMatcher(matcher=None, hooks=[run.post_tool_use])
+    )
+    hooks.setdefault("PostToolUseFailure", []).append(
+        _sdk.HookMatcher(matcher=None, hooks=[run.post_tool_use_failure])
+    )
+    return dataclasses.replace(options, hooks=hooks, max_buffer_size=_STDOUT_LINE_CAP_BYTES)
 
 
 def _observe(options: Any, transport: Any) -> tuple[SdkRun | None, Any]:
@@ -996,8 +1698,21 @@ def _observe(options: Any, transport: Any) -> tuple[SdkRun | None, Any]:
             session,
             env=run_env(observed),
             mcp_servers=getattr(observed, "mcp_servers", None),
+            entrypoint=_entrypoint(observed) if transport is None else None,
+            # A custom transport holds options of its own, which may resume a
+            # session: taking its first totals for the run's own could
+            # count that session's past again.
+            resumed=transport is not None or _resumes(observed),
         )
-        observed = _with_hooks(observed, run)
+        # The callbacks for a tool's result put its output on one line of
+        # the CLI's output, which can end the run where the line cap
+        # cannot be raised: the caller set one, or built the transport,
+        # which holds its own.
+        observed = _with_hooks(
+            observed,
+            run,
+            observe_results=transport is None and observed.max_buffer_size is None,
+        )
     except Exception:
         _log.debug("claude_agent_sdk: run not observed", exc_info=True)
         return None, options
@@ -1013,7 +1728,14 @@ def _observe(options: Any, transport: Any) -> tuple[SdkRun | None, Any]:
     return run, observed
 
 
-_CLIENT_METHODS = ("__init__", "connect", "query", "receive_messages", "disconnect")
+_CLIENT_METHODS = (
+    "__init__",
+    "connect",
+    "query",
+    "receive_messages",
+    "receive_response",
+    "disconnect",
+)
 
 
 def _patch_client(client_cls: Any) -> None:
@@ -1023,6 +1745,7 @@ def _patch_client(client_cls: Any) -> None:
     original_connect = _originals["client.connect"]
     original_client_query = _originals["client.query"]
     original_receive = _originals["client.receive_messages"]
+    original_receive_response = _originals["client.receive_response"]
     original_disconnect = _originals["client.disconnect"]
 
     def client_init(self: Any, options: Any = None, transport: Any = None) -> None:
@@ -1049,6 +1772,15 @@ def _patch_client(client_cls: Any) -> None:
                 run.on_message(message)
             yield message
 
+    # Usually goes through receive_messages(), but not while the SDK waits
+    # for background agents; the run skips a message it has just seen.
+    async def receive_response(self: Any) -> AsyncIterator[Any]:
+        run = getattr(self, "_flightdeck_run", None)
+        async for message in original_receive_response(self):
+            if run is not None:
+                run.on_message(message)
+            yield message
+
     async def disconnect(self: Any) -> None:
         run = getattr(self, "_flightdeck_run", None)
         if run is not None:
@@ -1059,6 +1791,7 @@ def _patch_client(client_cls: Any) -> None:
     client_cls.connect = connect
     client_cls.query = client_query
     client_cls.receive_messages = receive_messages
+    client_cls.receive_response = receive_response
     client_cls.disconnect = disconnect
 
 

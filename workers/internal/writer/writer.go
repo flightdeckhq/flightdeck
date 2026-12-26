@@ -766,7 +766,8 @@ func insertEventContent(ctx context.Context, q querier, eventID, sessionID strin
 // HandlePostCall's path (a call, tool call, error or signal) on its
 // session. Idempotent and backward-compatible: an empty *model* keeps the
 // stored one (NULLIF maps "" to NULL, and COALESCE keeps the prior value),
-// so sessions with no post_call keep model = NULL.
+// so sessions with no post_call keep model = NULL. With *replaceModel*
+// false the model only fills a session that has none.
 //
 // *framework* fills sessions.framework only while it is NULL: the
 // session_start carried none because the sensor detected the framework
@@ -787,11 +788,11 @@ func insertEventContent(ctx context.Context, q querier, eventID, sessionID strin
 // carries its version as context.claude_code_version and no frameworks
 // entry. Nothing is written when the call brings neither a model nor a
 // framework to fill.
-func (w *Writer) UpdateSessionFromCall(ctx context.Context, sessionID, model, framework string) error {
+func (w *Writer) UpdateSessionFromCall(ctx context.Context, sessionID, model, framework string, replaceModel bool) error {
 	if model == "" && framework == "" {
 		return nil
 	}
-	_, err := w.db.ExecContext(ctx, w.q.updateSessionFromCall, canonicalUUID(sessionID), model, framework)
+	_, err := w.db.ExecContext(ctx, w.q.updateSessionFromCall, canonicalUUID(sessionID), model, framework, replaceModel)
 	if err != nil {
 		return fmt.Errorf("update model and framework for %s: %w", sessionID, err)
 	}

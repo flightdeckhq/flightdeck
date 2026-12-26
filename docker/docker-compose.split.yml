@@ -144,8 +144,6 @@ services:
     volumes:
       - ../api:/app
       - ../storage:/storage:ro
-      # Where the query API looks for the price overrides.
-      - ../pricing.yaml:/etc/flightdeck/pricing.yaml:ro
     environment:
       GOFLAGS: ${GOFLAGS:-}
       FLIGHTDECK_PORT: "8081"

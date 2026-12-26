@@ -628,7 +628,8 @@ cmd_up() {
   # bash 3.2 (macOS).
   local -a extra=()
   read -r -a extra <<<"${FLIGHTDECK_DEV_ARGS:-}"
-  # The binary reads ./pricing.yaml from its working directory.
+  # The binary's working directory is where it looks for an operator's
+  # ./pricing.yaml: this checkout, not wherever make was called from.
   cd "$ROOT"
   FLIGHTDECK_RATE_LIMIT_PER_MINUTE="${FLIGHTDECK_RATE_LIMIT_PER_MINUTE:-1000000}" \
     FLIGHTDECK_RECONCILER_INTERVAL_SECS="${FLIGHTDECK_RECONCILER_INTERVAL_SECS:-5}" \

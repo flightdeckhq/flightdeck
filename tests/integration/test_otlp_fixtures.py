@@ -124,10 +124,12 @@ def test_the_agents_a_fixture_can_be_of_are_the_registry_s() -> None:
     } == AGENTS
 
 
-def _agent_scenario(root: Path, **changes: Any) -> Path:
+def _agent_scenario(
+    root: Path, folder: str = "copilot-1.0.129", **changes: Any
+) -> Path:
     """A scenario of a coding agent with a complete manifest, changed; a
     change to None takes the key out."""
-    scenario = root / "copilot-1.0.129" / "ok"
+    scenario = root / folder / "ok"
     scenario.mkdir(parents=True)
     manifest: dict[str, Any] = {
         "scenario": "ok",
@@ -158,6 +160,15 @@ def _agent_scenario(root: Path, **changes: Any) -> Path:
         ({"source": WRITTEN}, "written_from"),
         ({"source": WRITTEN, "written_from": "x", "commands": None}, "its system"),
         ({"source": WRITTEN, "written_from": "x", "system": None}, "its commands"),
+        (
+            {
+                "source": WRITTEN,
+                "written_from": "x",
+                "system": None,
+                "commands": None,
+            },
+            "only a scenario under cursor-docs-<date>/ can be",
+        ),
         ({"source": "edited recording", "edits": ["x"]}, "edited_from"),
         ({"source": "edited recording", "edited_from": ["ok"]}, "edits"),
     ],
@@ -177,9 +188,16 @@ def test_a_complete_manifest_of_each_source_passes(tmp_path: Path) -> None:
         "edited_from": ["ok"],
         "edits": ["one record's status"],
     }
+    by_hand = {
+        "folder": "cursor-docs-2026-12-26",
+        "agent": "cursor",
+        "version": "docs-2026-12-26",
+        "system": None,
+        "commands": None,
+    }
     for i, source in enumerate(SOURCES):
-        ran = {"system": None, "commands": None} if source == WRITTEN else {}
-        scenario = _agent_scenario(tmp_path / str(i), source=source, **stated, **ran)
+        of = by_hand if source == WRITTEN else {}
+        scenario = _agent_scenario(tmp_path / str(i), source=source, **stated, **of)
         assert manifest_problems(scenario) == []
 
 

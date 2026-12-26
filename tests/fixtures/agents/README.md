@@ -31,6 +31,11 @@ Every scenario of a coding agent, in either tree, has a `manifest.json`:
 **Only a `recorded` scenario lets a guide or the changelog call a
 behaviour supported.**
 
+Only Cursor's scenarios can be `written from source`, and only under
+`cursor-docs-<date>/` (`HAND_WRITTEN` in `tests/otlp/fixture_checks.py`). The rule
+below asks nothing of such a scenario, so a recording of another agent must not
+pass as one.
+
 `tests/otlp/fixture_checks.py` checks every file and manifest of both
 trees. `tests/integration/test_otlp_fixtures.py` runs it.
 
@@ -88,8 +93,9 @@ Gemini CLI or OpenCode, and changes nothing the second time. Run it on a copy
 outside the repository and commit the result only: a commit stays in the
 history. `tests/integration/test_recorded_content.py` fails on a committed
 recording that holds more. It names the file and the field, never the text.
-A scenario whose `source` is `written from source` is its author's own words,
-and the rule asks nothing of it.
+A scenario that is `written from source` is its author's own words, and the rule
+asks nothing of it. That holds under `cursor-docs-<date>/` only: anywhere else
+the manifest is refused and the texts are held to the rule all the same.
 
 ## OpenCode
 

@@ -23,8 +23,8 @@ import pytest
 
 from ..agents import copilot_contract
 from ..otlp import content_rule as rule
+from ..otlp import fixture_checks as checks
 from ..otlp import recorded_words as words
-from ..otlp.fixture_checks import WRITTEN
 
 pytest.importorskip("opentelemetry.proto")
 
@@ -45,8 +45,6 @@ VERSIONS = sorted(
     for p in tree.iterdir()
     if p.is_dir() and p != BEFORE_THE_RULE
 )
-# Nobody's program said what is in a scenario of these; its author wrote it.
-NOT_RECORDED = {WRITTEN}
 TIMEOUT_SECS = 90.0
 
 
@@ -72,7 +70,8 @@ def _reducer(scenario: Path) -> rule.Reducer | None:
 def _outside(scenario: Path) -> list[str]:
     """What a scenario holds beside the texts that stay: the file and the
     field, never the text."""
-    if _manifest(scenario).get("source") in NOT_RECORDED:
+    if checks.written_by_hand(scenario):
+        # Nobody's program said what is in it; its author wrote it.
         return []
     reducer = _reducer(scenario)
     if reducer is None:
@@ -199,7 +198,7 @@ def test_every_text_is_a_placeholder_or_listed(version: Path) -> None:
     unknown = set()
     for scenario in _scenarios(version):
         reducer = _reducer(scenario)
-        if reducer is None or _manifest(scenario).get("source") in NOT_RECORDED:
+        if reducer is None or checks.written_by_hand(scenario):
             continue
         kept = reducer.words
         listed = kept.ours | kept.stub | kept.asked
@@ -536,11 +535,18 @@ BACK: dict[str, tuple[str, Callable[[Path], None], str]] = {
 }
 
 
+def _copy(source: str, to: Path) -> Path:
+    """A copy of a committed scenario in ``to``, below its version's folder."""
+    committed = ROOT / "tests" / "fixtures" / source
+    scenario = to / committed.parent.name / committed.name
+    shutil.copytree(committed, scenario)
+    return scenario
+
+
 @pytest.mark.parametrize("kind", BACK)
 def test_a_text_that_comes_back_is_found(tmp_path: Path, kind: str) -> None:
     source, put, says = BACK[kind]
-    scenario = tmp_path / Path(source).parent.name / Path(source).name
-    shutil.copytree(ROOT / "tests" / "fixtures" / source, scenario)
+    scenario = _copy(source, tmp_path)
     assert _outside(scenario) == []
     put(scenario)
     [found] = _outside(scenario)
@@ -549,15 +555,75 @@ def test_a_text_that_comes_back_is_found(tmp_path: Path, kind: str) -> None:
 
 
 def test_an_agent_without_a_list_is_found(tmp_path: Path) -> None:
-    scenario = tmp_path / "cursor-1" / "a"
-    scenario.mkdir(parents=True)
-    for stated, found in (
-        ({"source": "recorded", "commands": []}, True),
-        ({"source": WRITTEN}, False),
+    for version, stated, found in (
+        ("cursor-1", {"source": "recorded", "commands": []}, True),
+        ("cursor-docs-1", {"source": checks.WRITTEN}, False),
     ):
+        scenario = tmp_path / version / "a"
+        scenario.mkdir(parents=True)
         manifest = {"agent": "cursor", **stated}
         (scenario / "manifest.json").write_text(json.dumps(manifest))
         assert bool(_outside(scenario)) == found, stated
+
+
+# -- a recording that says its author wrote it ---------------------------------
+
+
+def _state(scenario: Path, **changes: Any) -> None:
+    """Change the manifest; a change to None takes the key out."""
+    manifest = {**_manifest(scenario), **changes}
+    manifest = {k: v for k, v in manifest.items() if v is not None}
+    (scenario / "manifest.json").write_text(json.dumps(manifest))
+
+
+@pytest.mark.parametrize("agent", sorted(checks.AGENTS - checks.HAND_WRITTEN))
+def test_a_recording_cannot_pass_as_written_by_hand(tmp_path: Path, agent: str) -> None:
+    """Nothing is asked of the texts of a scenario that nobody recorded. A
+    recording that says it is one is refused, however complete its manifest
+    is, and its texts are still held to the rule."""
+    source, put, _ = next(BACK[k] for k in BACK if k.startswith(f"{agent}: "))
+    scenario = _copy(source, tmp_path)
+    where = f"{scenario.parent.name}/{scenario.name}: manifest"
+    put(scenario)
+    [text] = _outside(scenario)
+    assert checks.manifest_problems(scenario) == []
+
+    _state(scenario, source=checks.WRITTEN)
+    assert text in _outside(scenario)
+    refused = checks.manifest_problems(scenario)
+    assert (
+        f"{where} is a {checks.WRITTEN} and does not state its written_from" in refused
+    )
+    assert f"{where} is {checks.WRITTEN} and states its commands" in refused
+
+    _state(scenario, written_from=["a page"], system=None, commands=None)
+    assert text in _outside(scenario)
+    [refusal] = checks.manifest_problems(scenario)
+    assert refusal == (
+        f"{where} is {checks.WRITTEN}, which only a scenario under cursor-docs-<date>/ "
+        "can be: the rule for recorded texts asks nothing of one"
+    )
+
+
+def test_a_scenario_of_cursor_passes_only_as_written_by_hand(tmp_path: Path) -> None:
+    """And only in the folder for these, not in that of a version of Cursor."""
+    scenario = _copy("agents/cursor-docs-2026-12-26/turns", tmp_path)
+    assert _outside(scenario) == []
+    assert checks.manifest_problems(scenario) == []
+
+    _state(scenario, source="recorded")
+    [found] = _outside(scenario)
+    assert "no list in recorded_words.py" in found
+    assert any("has no commands" in p for p in checks.manifest_problems(scenario))
+
+    moved = tmp_path / "cursor-3.9" / scenario.name
+    moved.parent.mkdir()
+    scenario.rename(moved)
+    _state(moved, source=checks.WRITTEN, version="3.9")
+    [found] = _outside(moved)
+    assert "no list in recorded_words.py" in found
+    [refused] = checks.manifest_problems(moved)
+    assert "only a scenario under cursor-docs-<date>/ can be" in refused
 
 
 # -- the reducer ---------------------------------------------------------------

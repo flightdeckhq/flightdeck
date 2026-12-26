@@ -18678,14 +18678,18 @@ whether content was on, and `source`: `recorded` (this repository's
 recorder ran the real program), `edited recording` (with the scenarios
 it was `edited_from` and what the `edits` are), `third-party capture`
 (with the project and its licence) or `written from source` (with what it
-was written from, and no system and no command, since nothing ran). A guide or a changelog calls a behaviour supported only when a
-scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
+was written from, and no system and no command, since nothing ran). Only
+Cursor's scenarios under `cursor-docs-<date>/` can be `written from source`: the
+rule for texts asks nothing of such a scenario, so a recording of another agent
+must not pass as one. A guide or a changelog calls a behaviour supported only
+when a scenario that is `recorded` shows it. `claude-code-2.1.316` is the one
 recording without these fields; it is older than they are.
 
 `tests/otlp/fixture_checks.py` walks those two trees, in the recorder before
 it keeps a scenario and in `tests/integration/test_otlp_fixtures.py` over
 the committed files. It refuses an unlisted file, an incomplete
-manifest, a home path, an email address, a provider's request id, a Google
+manifest, one that is `written from source` where it cannot be, a home path,
+an email address, a provider's request id, a Google
 Cloud project's number, a command line the manifest does not state and
 anything shaped like a credential. The recorder also refuses the host
 name and the user name of its own machine, and the value of any

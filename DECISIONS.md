@@ -1698,6 +1698,57 @@ wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
 
+## D-M12b -- A block by the MCP failsafe carries policy_id=local
+
+**Date:** 2026-12-25
+**Decision:** when `mcp_block_on_uncertainty` blocks a call because no
+policy could be fetched, the `policy_mcp_block` event carries
+`policy_id="local"` and `scope="local_failsafe"`. Ingestion keeps
+refusing a policy event with an empty `policy_id`.
+**Why:** the event was sent with an empty id and answered 400, so the one
+block an operator most needs to see never landed. `local` is the value the
+sensor's own token threshold already uses.
+**Rejected alternative:** accepting an empty id at ingestion. The check
+catches a client that forgot the policy, and every reader would then need a
+meaning for "no id".
+
+## D-M23a2 -- A Gemini interaction is one call per request, and an agent's id is its model
+
+**Date:** 2026-12-25
+**Decision:** the sensor patches the generated `Interactions.create` /
+`AsyncInteractions.create` of google-genai 2.9+. Each request of an answer
+the SDK continues is a call. The caller always gets the SDK's own stream
+or response object. An `agent=` run reports the agent id as its model,
+also under a degrade, which cannot apply to it. Input is the reported
+total less output and thoughts.
+**Why:** the public method merges the requests Google bills one by one; the
+catalogue prices the Deep Research agents by id; a Deep Research answer
+names no tool-use count, only a total that includes it (57% of the tokens
+in Google's own example). A live URL context call confirmed the sum.
+**Rejected alternative:** the public `create` (hides requests); a stream
+object of the sensor's (the SDK reads `stream.generator` and would bypass
+it); adding up the named token fields (loses that 57%); refusing an agent
+under a degrade (the policy asks for a cheaper model, not a refusal); a
+child session per managed agent (Google runs it, and it is one request
+here).
+
+## D-M23b -- A Gemini background run is counted when its result is read
+
+**Date:** 2026-12-25
+**Decision:** extends D-M23a2. A background `create` posts its `pre_call`;
+its `post_call` comes from the first `get`, or a `cancel` with usage, that
+returns the run finished, else from the session's end (or a 257th pending
+run) on the pre-call estimate. `latency_ms` is the run's `updated` less the
+`created` its `create` answered with, and null when that is not believable.
+**Why:** `create` returns before there is any usage, and Deep Research runs,
+which must be background runs, are the dearest calls there are. Live, a
+finished answer's `created` equals its `updated`, and a cancelled run has
+no usage, or one of zeros.
+**Rejected alternative:** reporting at `create` on the estimate; polling
+from the sensor (no background work of its own); the time until the result
+was read as latency (it measures the application's polling, and a deferred
+run can queue for a day).
+
 ## D-M40a -- One written algorithm computes every MCP server identity, and a URL it cannot read is not guessed at
 
 **Date:** 2026-12-25

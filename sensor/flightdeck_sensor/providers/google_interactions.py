@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
@@ -235,6 +236,26 @@ def _call_of(step: Any) -> ToolInvocation | None:
         tool_input=arguments if isinstance(arguments, dict) else {},
         tool_id=_text(_field(step, "id")),
         server_name=server,
+    )
+
+
+def _only(value: Any, *names: str) -> dict[str, Any]:
+    return {name: _field(value, name) for name in names}
+
+
+def _without_content(interaction: Any) -> Any:
+    """What the report of an interaction reads of it when content is not
+    captured: its status, model, tier and counts, the codes of its errors
+    and the names of its calls. An answer about a background run repeats
+    the request's ``input`` among its steps."""
+    return SimpleNamespace(
+        **_only(interaction, "status", "model", "service_tier", "usage"),
+        errors=[_only(error, "code") for error in _field(interaction, "errors") or ()],
+        steps=[
+            _only(step, "type", "id", "name", "server_name")
+            for step in _field(interaction, "steps") or ()
+            if _call_of(step) is not None
+        ],
     )
 
 

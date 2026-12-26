@@ -48,6 +48,7 @@ SDK_MODULES = (
     "claude_agent_sdk",
     "agents",
     "google.genai.models",
+    "google.genai._gaos.interactions",
     "google.adk.runners",
 )
 # Bound for the in-process waits on another thread.
@@ -66,6 +67,7 @@ TIKTOKEN_ENCODINGS_HOST = "openaipublic.blob.core.windows.net"
 
 # The namespace package whose own subpackage is the distribution's.
 _NAMESPACE_PACKAGE = "google"
+_INTERACTIONS_MODULE = "google.genai._gaos.interactions"
 
 
 def _installed(module: str) -> bool:
@@ -79,9 +81,13 @@ def _installed(module: str) -> bool:
     # ``google`` package at all).
     top = ".".join(parts[:2]) if parts[0] == _NAMESPACE_PACKAGE else parts[0]
     try:
-        return importlib.util.find_spec(top) is not None
+        found = importlib.util.find_spec(top)
     except ModuleNotFoundError:
         return False
+    if found is None or module != _INTERACTIONS_MODULE:
+        return found is not None
+    # google-genai has it since 2.9, and the SDK-floors lane an older one.
+    return any(Path(p, "_gaos").is_dir() for p in found.submodule_search_locations or ())
 
 
 def _run_child(
@@ -118,7 +124,13 @@ def _run_child(
 def _assert_metered(sdk: str, session_id: str, events: list[dict[str, Any]]) -> None:
     """The one call the child made through ``sdk`` reached the capture
     server as the sensor reports it."""
-    if sdk in ("openai", "anthropic", "litellm", "google.genai.models"):
+    if sdk in (
+        "openai",
+        "anthropic",
+        "litellm",
+        "google.genai.models",
+        _INTERACTIONS_MODULE,
+    ):
         post_calls = [e for e in events if e["event_type"] == "post_call"]
         assert len(post_calls) == 1, events
         assert (post_calls[0]["tokens_input"], post_calls[0]["tokens_output"]) == (7, 3)
@@ -541,12 +553,16 @@ def test_an_interceptor_module_imported_after_unpatch_patches_nothing(
 # ----------------------------------------------------------------------
 
 
-def test_every_provider_has_a_patch_target_and_only_langgraph_two() -> None:
+def test_every_provider_has_a_patch_target_and_two_have_a_second() -> None:
     """LangGraph's graph runs are patched from ``langgraph.pregel`` too: an
-    application on its functional API never imports ``langgraph.graph``."""
+    application on its functional API never imports ``langgraph.graph``.
+    google-genai loads its Interactions API at the first use of it."""
     providers = [t.provider for t in flightdeck_sensor._SDK_TARGETS]
     assert sorted(set(providers)) == sorted(Provider)
-    assert [p for p in Provider if providers.count(p) > 1] == [Provider.LANGGRAPH]
+    assert [p for p in Provider if providers.count(p) > 1] == [
+        Provider.LANGGRAPH,
+        Provider.GOOGLE_GENAI,
+    ]
     assert tuple(t.module for t in flightdeck_sensor._SDK_TARGETS) == SDK_MODULES
 
 

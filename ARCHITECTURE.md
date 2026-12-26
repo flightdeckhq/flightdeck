@@ -14963,10 +14963,14 @@ entry an older API stored (`stdio://wss://...`) matches, and an entry with a
 reference matches on each host the server the reference stands for there.
 
 `/resolve` knows neither the environment nor the kind of text, so a preview
-can differ from enforcement. In the client only, an entry with a reference
-matches a server whose address has the value, another reference with that
-value, or another spelling of the path around it. In `/resolve` only, an
-entry matches these, whose shown form reads as its own:
+can differ from enforcement. In the client only, an address with a reference
+and one with what the reference stands for match, whichever of the two is the
+entry: a deny entry `https://mcp.example/mcp` blocks a server configured as
+`https://${MCP_HOST}/mcp`, and a preview of that text does not find the entry.
+So do two references with the same value, and two spellings of the host, port
+or path around one. Also in the client only, a URL that cannot be read once
+its references are expanded meets every deny entry for a URL. In `/resolve`
+only, an entry matches these, whose shown form reads as its own:
 
 - a URL that cannot be read once its references are expanded, because of a
   value or because one is not set;

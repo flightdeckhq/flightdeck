@@ -1255,9 +1255,10 @@ func listedAttachments(bySession map[string][]time.Time, sessionID string) []tim
 
 // endReasonsBySession returns the end_reason of the newest session_end
 // event of each of the named sessions: one query for a whole listing, on
-// events_session_idx. The newest is the first one GET /v1/events lists
-// newest first (by occurred_at, then id). A session without an end, or
-// whose newest end names no reason, has no entry.
+// events_session_idx (Postgres may combine it with events_type_idx). The
+// newest is the first one GET /v1/events lists newest first (by
+// occurred_at, then id). A session without an end, or whose newest end
+// names no reason, has no entry.
 //
 // It ranks the ends of all the sessions in one read. A subquery per
 // session that stops at its first end (ORDER BY occurred_at DESC LIMIT 1)

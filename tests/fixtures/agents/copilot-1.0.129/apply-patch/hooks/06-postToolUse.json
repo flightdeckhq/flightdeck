@@ -1,0 +1,12 @@
+{
+ "sessionId": "330d2a5e-8622-496b-bca0-f4649dded38d",
+ "timestamp": 1798209368311,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "toolName": "apply_patch",
+ "toolArgs": "*** Begin Patch\n*** Add File: made.txt\n+planted-file-body\n*** End Patch\n",
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "[tool output: 44 characters]"
+ }
+}

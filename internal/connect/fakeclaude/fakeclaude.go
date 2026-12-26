@@ -291,7 +291,10 @@ func (s *stand) unconfigured() string {
 	if !s.has("token") {
 		words = append(words, "token")
 	}
-	return jsonList(append(words, "enforcement")...)
+	if !s.has("enforcement") {
+		words = append(words, "enforcement")
+	}
+	return jsonList(words...)
 }
 
 // The JSON the stand-in prints, as recorded from Claude Code 2.1.358. The
@@ -353,7 +356,7 @@ const (
   "inputs": {
     "server": "%s",
     "token": "",
-    "enforcement": "false"
+    "enforcement": "%s"
   },
   "choices": {
     "enforcement": [
@@ -466,7 +469,12 @@ func (s *stand) run(stdin io.Reader) int {
 		if s.has("token") {
 			configured = append(configured, "token")
 		}
-		s.printf(optionsObject, plugin, server, jsonList(configured...), s.unconfigured())
+		enforcement := "false"
+		if s.has("enforcement") {
+			enforcement = s.read("enforcement")
+			configured = append(configured, "enforcement")
+		}
+		s.printf(optionsObject, plugin, server, enforcement, jsonList(configured...), s.unconfigured())
 	case "configure":
 		// Refused before stdin is read, as the parser refuses it.
 		if s.old {
@@ -493,12 +501,16 @@ func (s *stand) run(stdin io.Reader) int {
 			s.write("token", token)
 			saved = append(saved, "token")
 		}
+		if enforcement, _ := jsonValue(body, "enforcement"); enforcement != "" {
+			s.write("enforcement", enforcement)
+			saved = append(saved, "enforcement")
+		}
 		s.printf(savedObject, plugin, jsonList(saved...), s.unconfigured())
 	case "uninstall":
 		if !s.has("installed") {
 			return s.fail(`Plugin "`+plugin+`" not found in installed plugins`, "not_installed")
 		}
-		s.remove("installed", "disabled", "server", "token")
+		s.remove("installed", "disabled", "server", "token", "enforcement")
 		s.printf("{\"command\":\"uninstall\",\"outcome\":\"ok\",\"plugin\":%q,\"pluginId\":%q,\"scope\":\"user\",\"keptData\":false,\"message\":\"Successfully uninstalled plugin: flightdeck (scope: user)\"}\n",
 			plugin, plugin)
 	}

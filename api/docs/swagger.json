@@ -408,6 +408,65 @@
                 }
             }
         },
+        "/v1/agents/summaries": {
+            "get": {
+                "description": "Returns the summary of `GET /v1/agents/{agent_id}/summary` for 1 to 100 agents at once, in the order asked for, so a page of agents asks once. `agent_id` accepts comma-separated values and repeated query params; an id given twice counts once. An agent with no activity in the window has zero totals and an empty series; an id that names no agent is left out. `period` and `bucket` are as on the single route.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agents"
+                ],
+                "summary": "Get the activity summaries of several agents",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent UUIDs (repeatable/comma), 1 to 100",
+                        "name": "agent_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Time window: 1h, 24h, 7d (default), 30d",
+                        "name": "period",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Series bucket granularity: hour, day, week. Defaults derived from period.",
+                        "name": "bucket",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/store.AgentSummariesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "No agent_id, a malformed one or more than 100, or an invalid period or bucket",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or invalid bearer token",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Database error",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/agents/{agent_id}/summary": {
             "get": {
                 "description": "Returns totals (tokens, errors, sessions, cost_usd, latency_p50_ms, latency_p95_ms) and a per-bucket time series for one agent over the requested period. Powers the per-agent landing page. `period` is one of `1h`, `24h`, `7d`, `30d` (default `7d`). `bucket` is one of `hour`, `day`, `week`; when omitted it is derived from period (1h/24h → hour, 7d/30d → day). Tokens sum `tokens_total` over `post_call` and `embeddings` events and over the `llm_error` events of streams that failed after the provider billed tokens, the events the session totals and cost count. Errors count `llm_error` events and failed `tool_call` events (a payload error object) — policy events are enforcement decisions, not failures, and MCP failures have their own mcp_error_types indicator. Sessions is `COUNT(DISTINCT session_id)` across events in the window. Latency percentiles use `event_type = 'post_call'` rows only, matching the analytics endpoint convention.",
@@ -1224,7 +1283,7 @@
         },
         "/v1/fleet": {
             "get": {
-                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (`agent_role` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; `topology` — one of `lone` / `parent` / `child`). Includes runtime context facets aggregated across all non-terminal sessions for the dashboard CONTEXT sidebar.",
+                "description": "Returns agents with aggregated state rollup and pagination. Each row also carries sub-agent rollup fields (`agent_role` — null for root agents, the framework-supplied role string when this agent represents a sub-agent identity; `topology` — one of `lone` / `parent` / `child`). `context_facets` counts the sessions, in every state, per value of nine runtime-context keys (`os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`, `orchestration`, `python_version`, `process_name`): the 50 highest counts of each key, highest first, then by value. A key no session has is absent. Each agent's `recent_sessions` holds its five newest runs, in every state, with `attachments`: the times the run was re-attached, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -2273,7 +2332,7 @@
         },
         "/v1/sessions": {
             "get": {
-                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. `q` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array.",
+                "description": "Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. `q` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array. Each row carries `attachment_count`, the number of times the run was re-attached, and `attachments`, those times, oldest first, always an array, the newest 100.",
                 "produces": [
                     "application/json"
                 ],
@@ -2910,6 +2969,23 @@
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "store.AgentSummariesResponse": {
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "type": "string"
+                },
+                "period": {
+                    "type": "string"
+                },
+                "summaries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/store.AgentSummaryResponse"
+                    }
                 }
             }
         },
@@ -3669,6 +3745,13 @@
                 "agent_type": {
                     "type": "string"
                 },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them.\nA page can mark each one's session_start without asking for the\nrun.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "capture_enabled": {
                     "type": "boolean"
                 },
@@ -4009,6 +4092,13 @@
                 "attachment_count": {
                     "description": "AttachmentCount is the number of recorded re-attachments to\nthis session (rows in ``session_attachments`` — the initial\nsession creation is not an attachment, so a run that has only\never run once reports 0). Surfaced via a correlated subquery\non the listing query — same pattern as ChildCount — so the\nagent drawer Runs tab can render its \"attached\" pill from the\nlisting without a per-row detail fetch.",
                     "type": "integer"
+                },
+                "attachments": {
+                    "description": "Attachments holds the times the run was re-attached, oldest\nfirst, always an array: the newest MaxListedAttachments of them,\nwhile AttachmentCount counts all. One query fills it for the\nwhole page (attachmentsBySession).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "capture_enabled": {
                     "type": "boolean"

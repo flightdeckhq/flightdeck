@@ -641,6 +641,13 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inser
 	if id == "" {
 		id = NewUUID()
 	}
+	cost, costSource := storedCost(row.CostReported), row.CostSource
+	if cost == nil && row.CostReported != nil {
+		// The columns are set together or not at all.
+		costSource = ""
+		slog.Warn("reported cost does not fit its column; storing the event without it",
+			"event_type", logcap.EventType(row.EventType), "session_id", logcap.ID(row.SessionID))
+	}
 	var eventID string
 	err = q.QueryRowContext(ctx, `
 		INSERT INTO events (
@@ -666,7 +673,7 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inser
 		row.TokensInput, row.TokensOutput, row.TokensTotal,
 		cacheRead, cacheCreation, row.TokensReasoning,
 		row.ModelRequested, row.ModelServed, row.Provider, row.BillingMode, row.Platform,
-		row.CostReported, row.CostSource,
+		cost, costSource,
 		row.LatencyMs, row.ToolName, row.HasContent, row.OccurredAt, jsonArg(row.Payload),
 		row.holdsContent(),
 	).Scan(&eventID)

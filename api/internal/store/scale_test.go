@@ -209,7 +209,7 @@ func runScale(t *testing.T, dir string, b storage.Backend, size scaleSize) []res
 
 	var out []result
 	measured := map[string]bool{}
-	for _, c := range dashboardRequests(man) {
+	for _, c := range dashboardRequests(man, fixtureAgents(t, handler)) {
 		r := result{Backend: string(b), Size: size.name, Name: c.name, Page: c.page, Path: c.path,
 			BudgetMS: ms(size.budget)}
 		var warm []time.Duration
@@ -285,22 +285,14 @@ type knownSlow struct {
 // knownOverBudget is every request over its budget on this checkout, and
 // every one at the line, measured by repeated runs of the check.
 var knownOverBudget = []knownSlow{
-	{storage.SQLite, "1m", "events 30d facets", 4500 * time.Millisecond, false,
-		"about 20 grouped scans of the window, one per facet (3.05-3.22 s)"},
-	{storage.SQLite, "1m", "estimated_cost by flavor 90d", 4500 * time.Millisecond, false,
-		"each metered call looks up its price row (2.87-3.16 s)"},
-	{storage.SQLite, "1m", "estimated_cost by model,provider 90d", 5 * time.Second, false,
-		"each metered call looks up its price row (3.00-3.37 s)"},
-	{storage.SQLite, "1m", "tokens by framework 90d", 2700 * time.Millisecond, false,
-		"every event joins its run and unnests context.frameworks (1.76-1.87 s)"},
-	{storage.SQLite, "1m", "fleet", 2200 * time.Millisecond, true,
-		"the context facets count every run's context (1.40-1.49 s, 1.53 s with other work on the machine)"},
-	{storage.Postgres, "1m", "estimated_cost by flavor 90d", 3600 * time.Millisecond, false,
-		"each metered call looks up its price row (2.34-2.49 s)"},
-	{storage.Postgres, "1m", "estimated_cost by model,provider 90d", 3800 * time.Millisecond, false,
-		"each metered call looks up its price row (2.46-2.53 s)"},
-	{storage.Postgres, "1m", "fleet", 1700 * time.Millisecond, true,
-		"the context facets count every run's context (1.33-1.46 s, 1.54 s with other work on the machine)"},
+	{storage.SQLite, "1m", "estimated_cost by framework 90d", 3300 * time.Millisecond, false,
+		"each metered call joins its run, counts under each of the run's frameworks and is priced (2.19-2.24 s)"},
+	{storage.SQLite, "1m", "estimated_cost by agent_role 90d", 2200 * time.Millisecond, true,
+		"each metered call joins its run and is priced (1.60-1.85 s on a shared machine)"},
+	{storage.SQLite, "1m", "latency_p95 by framework 90d", 2200 * time.Millisecond, true,
+		"every event joins its run and unnests context.frameworks, in both windows (1.27-1.99 s on a shared machine)"},
+	{storage.Postgres, "1m", "estimated_cost by framework 90d", 2200 * time.Millisecond, true,
+		"each metered call joins its run, counts under each of the run's frameworks and is priced (1.44-1.70 s on a shared machine)"},
 }
 
 func knownSlowFor(b storage.Backend, size, name string) *knownSlow {
@@ -577,14 +569,34 @@ type scaleCase struct {
 	page, name, path string
 }
 
+// fixtureAgents returns the ids of the fixture's agents, which fit in one
+// page of the listing.
+func fixtureAgents(t *testing.T, h http.Handler) []string {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/agents?limit=100", nil))
+	var page store.AgentListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("agents: %v", err)
+	}
+	if page.Total == 0 || page.Total != len(page.Agents) {
+		t.Fatalf("the listing has %d of the fixture's %d agents", len(page.Agents), page.Total)
+	}
+	ids := make([]string, len(page.Agents))
+	for i, a := range page.Agents {
+		ids[i] = a.AgentID
+	}
+	return ids
+}
+
 // iso renders a time as the dashboard sends it.
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // dashboardRequests lists the requests the dashboard's pages send, as
 // the browser sends them (captured from each page of a binary on a
-// seeded fixture), with the fixture's ids and "now" filled in, and the
+// seeded fixture), with the fixture's ids and "now" filled in (agents are
+// all of its agents), and the
 // variations a user reaches with the pages' filters, facets and paging.
-func dashboardRequests(man manifest) []scaleCase {
+func dashboardRequests(man manifest, agents []string) []scaleCase {
 	st := man.Stats
 	now := man.Spec.End
 	day := 24 * time.Hour
@@ -605,7 +617,9 @@ func dashboardRequests(man manifest) []scaleCase {
 	add("fleet", "run detail, daemon", "/v1/sessions/"+st.LongRunningActive)
 	add("fleet", "run detail, largest run", "/v1/sessions/"+st.LargestSession)
 
-	// Agents: the fleet roster, then one summary per agent row.
+	// Agents: the fleet roster, then the summaries of its rows, together
+	// and, for the per-agent modal, one agent's.
+	add("agents", "agent summaries 7d, every agent", "/v1/agents/summaries?agent_id="+strings.Join(agents, ",")+"&period=7d&bucket=day")
 	add("agents", "agent summary 7d", "/v1/agents/"+st.Agent+"/summary?period=7d&bucket=day")
 	add("agents", "agent summary 30d", "/v1/agents/"+st.Agent+"/summary?period=30d&bucket=day")
 	add("agents", "agents listing", "/v1/agents?sort=last_seen_at&order=desc&limit=25&offset=0")
@@ -662,10 +676,24 @@ func dashboardRequests(man manifest) []scaleCase {
 			add("analytics", m+" by "+two+" "+rng, "/v1/analytics?metric="+m+"&group_by="+q(two)+"&range="+rng+"&granularity=day")
 		}
 	}
-	// ...and every dimension over 90 days.
+	// ...every dimension over 90 days...
 	for _, dim := range []string{"flavor", "model", "framework", "host", "agent_type", "team", "provider", "agent_role", "parent_session_id"} {
 		add("analytics", "tokens by "+dim+" 90d", "/v1/analytics?metric=tokens&group_by="+dim+"&range=90d")
 	}
+	// The dimensions that join every event to its run, with the metrics
+	// that cost the most beside them: a price per call, a sort per
+	// percentile, a second axis.
+	for _, c := range []struct{ metric, by string }{
+		{"estimated_cost", "framework"},
+		{"estimated_cost", "agent_role"},
+		{"latency_p95", "framework"},
+		{"tokens", "framework,model"},
+	} {
+		add("analytics", c.metric+" by "+c.by+" 90d", "/v1/analytics?metric="+c.metric+"&group_by="+q(c.by)+"&range=90d")
+	}
+	// A filtered cost chart reads the whole window once more, for the
+	// unpriced models and billing modes, which ignore its filter.
+	add("analytics", "estimated_cost by model 90d, flavor", "/v1/analytics?metric=estimated_cost&group_by=model&range=90d&filter_flavor=claude-code")
 
 	// Search (the command palette, and its recent agents).
 	add("search", "search claude", "/v1/search?q=claude")

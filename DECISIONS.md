@@ -1698,6 +1698,113 @@ wrong); a fixed list of host names (the next host is missed until a
 release); requiring a Claude Code variable instead (a version that lacks it
 would go silent).
 
+## D-M13a -- A tool's outcome in an Agent SDK run comes from the stream, its time and that it ran from hook callbacks
+
+**Date:** 2026-12-25
+**Decision:** extends D221 and D222. The result and whether it is an error
+are read from the message stream; `PostToolUse` and `PostToolUseFailure`
+callbacks give the time and confirm a failure; MCP calls are sent as
+`mcp_tool_call`. A call is a refusal, with a `permission_denied` signal
+and no `error`, only on positive evidence. `max_buffer_size` is raised
+when unset, and the callbacks are left out when the application set it or
+passed a custom transport.
+**Why:** the stream has a result for every call, refused ones included;
+only the callbacks say how long it ran. A tool's output on the callback's
+line can pass the SDK's line limit, which ends the application's run.
+**Rejected alternative:** callbacks alone (they miss refused and rejected
+calls); the stream alone (a time measured there includes permission
+prompts, and a failure looks like a refusal); overriding a limit the
+application set, or registering the callbacks on a transport whose limit
+cannot be raised; reading a missing failure callback as a refusal (a late
+one would hide a failure); counting refusals as errors.
+
+## D-M13b -- An Agent SDK run's tokens are settled against its results, and calls the stream hides are one unlisted call per model
+
+**Date:** 2026-12-25
+**Decision:** extends D221. A call's output is estimated and marked
+(`provider_metadata.output_tokens_source`), the turn's last call takes what
+the result leaves, capped by its model's total, and what `model_usage`
+states beyond that is one `post_call` per model with `query_source=unlisted`.
+**Why:** an assistant message's output count is a placeholder, and
+sub-agents' text replies, compaction and titles never reach the stream, so
+runs, their cost and token budgets were undercounted.
+**Rejected alternative:** turning on partial messages (100 unread ones stop
+the SDK from answering hooks); reading the transcript (not in step with the
+stream, or absent); Claude Code's own telemetry (takes over the
+application's settings); holding calls until the result (no live view);
+remembering totals between runs (counts another worker's spend twice).
+
+## D-M13c -- An Agent SDK turn's reported cost is kept on `turn_ended` and never enters the estimated cost
+
+**Date:** 2026-12-25
+**Decision:** extends D219. An Agent SDK turn's result is a `turn_ended` signal. On
+a metered run it carries the turn's share of `total_cost_usd` as
+`cost_reported` with `cost_source=agent`. No `post_call` of such a run
+carries a reported cost, and a subscription or local run sends none.
+**Why:** the figure is per turn and is Claude Code's own list-price
+estimate, not a bill. Exact running totals at each turn make it useful to
+compare with Flightdeck's estimate, which adds up across agents.
+**Rejected alternative:** splitting it over the turn's calls (invents
+per-call figures); using it as the cost of single-call turns only (one run
+priced from two tables); showing it on a subscription (nothing is billed at
+it).
+## D-M30.1 -- A connector may write files of its own, edit the agent's settings, and compare a version when nothing else tells
+
+**Date:** 2026-12-25
+**Decision:** extends D275 and D279. A connector whose agent has no command
+that installs an integration writes files: its own in the data dir's
+`agents` folder, and the agent's settings, keeping comments and every
+other key. What it replaces is saved and restored. It compares a version
+only when no help text shows the need and the agent's documentation names
+the version. Its status and its removal read files and work after the agent
+was uninstalled.
+**Why:** only Claude Code has a command that installs an integration. A
+connector that could not remove without its agent would leave a saved token
+in the settings of a program that is gone.
+**Rejected alternative:** printing instructions for the user to follow; a
+minimum version for every agent (D279's reasons); removing through the
+agent's own command only (`flightdeck uninstall` would stop at an agent
+that is gone).
+
+## D-M30.2 -- What `flightdeck connect` saved decides; a variable can only make a run report or enforce less
+
+**Date:** 2026-12-25
+**Decision:** hooks and plugins of the coding agents other than Claude Code
+take the server, the token, the user, the host, capture and stops from one
+file per agent in the built-in data dir. Connect reads the environment
+once. During a run a variable can turn content or stops off, nothing else.
+**Why:** `FLIGHTDECK_SERVER` and `FLIGHTDECK_CAPTURE_PROMPTS=true` are
+exported for the Python sensor. Followed by a hook, they would send a
+developer's own chats to the company's server, or content that was turned
+off. An agent's own telemetry cannot follow a variable, so half a run would
+go elsewhere.
+**Rejected alternative:** the Claude Code plugin's rule, where variables win
+(it predates connect and has no other place for some settings); the data
+dir from `FLIGHTDECK_DATA_DIR` (the server, the shell and the desktop that
+starts the agent often differ).
+
+## D-M30.4b -- A coding agent is read from its own record, and Flightdeck's hooks add structure and control
+
+**Date:** 2026-12-25
+**Decision:** numbers and content come from what the agent itself writes:
+its OpenTelemetry logs (Codex, Gemini CLI), its session log (Copilot), its
+hooks' payloads (Cursor), or a plugin in its process (OpenCode). Each fact
+has one source. Hooks of agents other than Claude Code are a subcommand of
+the binary, `flightdeck agent-hook`, which always exits 0 behind a command
+string that turns any failure into "no decision". A hook the agent waits
+for sends its own event first and gives events kept from an outage at most
+100 ms; one that can only report sends the kept ones first. Supersedes D179: the
+order is Codex, OpenCode, Gemini CLI, Copilot, Cursor, and Cursor needs no
+Admin API for tokens.
+**Why:** telemetry needs no approval and no code in the agent. The binary
+is on every machine that ran connect; Node is not. With 60 kept events and
+a server that answered in 60 ms, a tool call waited over two seconds.
+**Rejected alternative:** hook packages on the JavaScript core for every
+agent (needs Node; a second copy of what telemetry says); one event from
+two sources, merged on the server (counted twice whenever the merge
+misses); a plain command string (the previous release answers it with exit
+2, on which Codex blocked every prompt and repeated model calls without
+end).
 ## D-M30.8 -- An uncompressed OTLP body may be 16 MiB, and two large ones are read at a time
 
 **Date:** 2026-12-25
@@ -1748,6 +1855,58 @@ did not choose, once per start.
 sends (prices cache reads as input and counts the failure twice); mapping
 the checks (a session per start, with a wrong model on it); `terminal` on
 every `api_error` (a failed background request would mark the session).
+## D-S1 -- The Fleet's context facets are the nine runtime-context keys, fifty values each
+
+**Date:** 2026-12-25
+**Decision:** supersedes the "every key" part of D097; sessions of every
+state still count. `context_facets` on `GET /v1/fleet` holds `os`, `arch`,
+`hostname`, `user`, `git_branch`, `git_repo`, `orchestration`,
+`python_version` and `process_name`, the keys `/events` filters by, the 50
+highest counts of each. `frameworks`, which D097 gives as an example, goes
+too: Analytics answers it (`sessions` by `framework`), and no page showed
+it here.
+**Why:** a context also holds a process id, a commit and a client's session
+id, so the answer grew with every run ever recorded, and the count took
+more than half of the Fleet request at 1,000,000 events. The dashboard
+shows five of the nine.
+**Rejected alternative:** a cache in the API (a slow first load, old
+counts, the same size); counting recent runs only (the panel is about
+composition, not live agents).
+
+## D-S2 -- Estimated cost finds a price once per model and platform, inside the query
+
+**Date:** 2026-12-25
+**Decision:** extends D211. The formula is still summed per event at query
+time, but the price row is resolved once per model and platform: on
+Postgres by a cached lateral lookup whose only inputs are the two, on
+SQLite by a short list joined to the events. Unpriced models and billing
+modes come from the same rows. A request's statements run one after another.
+**Why:** at 1,000,000 events a 90-day chart took 2.4 to 3.4 s. The
+failed-stream filter had put the token count into Postgres' cache key, so
+half the lookups missed.
+**Rejected alternative:** a price key stored per event (a column, and a
+backfill on every alias or override change, to save about 150 ms); a daily
+rollup (nine dimensions, the filters and repricing need a key close to one
+row per run and model); a cost stored per event (prices freeze, see D208);
+a request's statements side by side (faster for one chart, slower for the
+Analytics page on SQLite, 3.3-3.9 s against 2.3-3.4 s).
+
+## D-S3 -- A page asks for its rows' data once, never once per row
+
+**Date:** 2026-12-25
+**Decision:** the run rows of `/v1/fleet` and `/v1/sessions` carry
+`attachments` (the newest 100), and the swimlane draws from them, the
+window's events and the live stream. `GET /v1/agents/summaries` answers
+for up to 100 named agents. The Fleet loads its window's events, and
+nothing else, once more when the live stream first opens, for the events
+stored between the load and the open.
+**Why:** the Fleet sent about 320 requests per load and the Agents page
+61. The Fleet's went to runs with nothing in view, and the runs in view
+got no attachment times, so a re-attached start was not marked.
+**Rejected alternative:** a cap on the per-run fetch (as many requests); a
+batched events endpoint (the window load has those events); summaries
+inside `/v1/fleet` (every Fleet load pays for them); a full resync on the
+first open (it sends the roster, the run list and the directives twice).
 
 ## D-M18d2 -- A background request of Claude Code never replaces its session's model
 
@@ -1780,6 +1939,22 @@ plugin's events from the reduced recordings differ only in the text.
 (a list of what to remove misses what the next version adds); transcripts
 written by hand (they show what we expect, not what Claude Code writes);
 rewriting published history to drop the earlier files.
+
+## D-M34.1b -- GitHub Copilot's session logs are committed under the same rule as Claude Code's
+
+**Date:** 2026-12-25
+**Decision:** D-R1 holds for `tests/fixtures/agents/copilot-*` too, logs and
+hook payloads alike. `tests/agents/copilot_contract.py` lists the record
+types, fields and texts that stay. A record no reader needs keeps only its
+place in the log, and a type nobody listed stops the recording.
+**Why:** the log is what a connected Copilot is read from, so its reader needs
+real ones to be tested with, in CI too. A raw log holds Copilot's system
+prompt, the model's prose and opaque reasoning that can name an account.
+**Rejected alternative:** logs kept outside git (no test in CI); leaving out
+the records nobody reads (a reader must pass over them, and the counts a
+manifest states would not add up); one list for both agents (their records
+share neither names nor shape).
+
 ## D-M10 -- Flightdeck's own Postgres settings are set after connecting, not at startup
 
 **Date:** 2026-12-25
@@ -1831,3 +2006,39 @@ a kept session (its totals would no longer add up); an index condition
 that lists the JSON fields (each new field needs a migration, and rows of
 runs with capture off never leave the index); a few minutes of notice
 after each start (nobody reads a service's log).
+
+## D-T6 -- A reported cost is rounded to eight decimal places by the worker, on both databases
+
+**Date:** 2026-12-25
+**Decision:** the worker rounds `cost_reported` to the eight places
+Postgres' `NUMERIC(14, 8)` keeps before it inserts the event, half away
+from zero on the number's shortest decimal form. A cost the column cannot
+hold is dropped with its source and the event is stored without it.
+**Why:** SQLite has no scale and stored the number whole, so the API
+returned a different cost for one event on each database. Ingestion
+refuses a cost that large; should one arrive, the call's tokens are worth
+more than a figure nobody can use.
+**Rejected alternative:** an unscaled Postgres column (a schema change to
+keep digits below a millionth of a cent; stored costs are already
+rounded); rounding when the API reads (every query that sums costs would
+have to do the same); `math.Round(v * 1e8) / 1e8` (inexact: some halves
+go the other way than in Postgres); refusing the event (Postgres did, and
+the call was lost after its redeliveries).
+## D-T7 -- An interrupted sub-agent's end is owed first and marked second, and a sub-agent's end has an id of its own
+
+**Date:** 2026-12-26
+**Decision:** a Claude Code hook that finds an interrupted sub-agent
+records its `session_end` as owed, under the lock of the session's owed
+ends and in its process's name, and only then leaves the ended marker. A
+sub-agent's `session_end` carries an event id derived from the child
+session and the end's time.
+**Why:** an end nobody sends is worse than one sent twice: the run stays
+open until the reaper closes it, while the worker drops a second event of
+one id. With this order every point at which a hook can be killed leaves
+either no trace, so the next hook starts again, or an owed end, which the
+next hook takes over from a dead process.
+**Rejected alternative:** creating the marker with the `wx` flag as the
+claim, its creator alone owing the end (a hook killed between the two
+steps left a marker that kept every later hook away, and no end); letting
+both hooks send and relying on the id alone (the end would no longer follow
+the calls the other hook is still sending).

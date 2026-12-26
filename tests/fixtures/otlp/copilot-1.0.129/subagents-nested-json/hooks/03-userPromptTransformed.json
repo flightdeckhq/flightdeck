@@ -1,0 +1,8 @@
+{
+ "sessionId": "65a95b8c-e2a4-4d72-b6ff-1b8d0bc1e8c7",
+ "timestamp": 1798209972903,
+ "cwd": "/home/user/project",
+ "prompt": "main prompt",
+ "transformedPrompt": "<current_datetime>2026-12-25T14:46:12.900+00:00</current_datetime>\n\nmain prompt",
+ "traceparent": "00-a87a85d08b246d19d63c74eb67a079a7-c38c393bb33ba7fb-01"
+}

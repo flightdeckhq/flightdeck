@@ -13,11 +13,15 @@ runs for real.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -103,6 +107,11 @@ def _messages(sdk_session: str) -> list[Any]:
             usage=usage,
             stop_reason="tool_use",
         ),
+        sdk.UserMessage(
+            content=[
+                sdk.ToolResultBlock(tool_use_id="toolu_it_1", content="a.txt\nb.txt")
+            ]
+        ),
         sdk.AssistantMessage(
             content=[sdk.TextBlock(text="Two files.")],
             model="claude-sonnet-4-6",
@@ -122,6 +131,14 @@ def _messages(sdk_session: str) -> list[Any]:
     ]
 
 
+async def _pause() -> None:
+    """Let the clock pass two milliseconds, the least a model's messages
+    are apart: events are dated in whole ones, and listed by date."""
+    until = time.monotonic() + 0.002
+    while time.monotonic() < until:
+        await asyncio.sleep(0)
+
+
 @pytest.fixture
 def fake_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     """Replace the SDK's CLI-facing call before the sensor patches it."""
@@ -131,14 +148,26 @@ def fake_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
         self: Any, prompt: Any, options: Any, transport: Any = None
     ) -> Any:
         seen["options"] = options
+        if "script" in seen:
+            # A test's own run: messages, and steps that call the
+            # options' hook callbacks as the CLI does.
+            for item in seen["script"]:
+                if callable(item):
+                    await item(options)
+                else:
+                    await _pause()
+                    yield item
+            return
         messages = _messages(seen["session"])
         for message in messages[:2]:
+            await _pause()
             yield message
         # Between two messages the CLI may call the options' hook
         # callbacks; a test sets ``step`` to play that part.
         if "step" in seen:
             await seen["step"](options)
         for message in messages[2:]:
+            await _pause()
             yield message
 
     sdk_mod.unpatch_claude_agent_sdk()
@@ -160,7 +189,16 @@ def _content_status(event_id: str) -> int:
         return int(exc.code)
 
 
-def _run(capture_prompts: bool) -> None:
+def _content(event_id: str) -> dict[str, Any]:
+    req = urllib.request.Request(
+        f"{API_URL}/v1/events/{event_id}/content", headers=auth_headers()
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        body: dict[str, Any] = json.loads(resp.read())
+    return body
+
+
+def _run(capture_prompts: bool, messages: int = 6) -> None:
     flightdeck_sensor.init(
         server=INGESTION_URL, token=TOKEN, capture_prompts=capture_prompts
     )
@@ -169,7 +207,7 @@ def _run(capture_prompts: bool) -> None:
     async def go() -> int:
         return len([m async for m in claude_agent_sdk.query(prompt=PROMPT)])
 
-    assert asyncio.run(go()) == 5, "the caller sees every SDK message"
+    assert asyncio.run(go()) == messages, "the caller sees every SDK message"
     flightdeck_sensor.teardown()
 
 
@@ -201,13 +239,18 @@ def test_an_sdk_run_lands_as_its_own_claude_agent_sdk_session(
         "post_call",
         "tool_call",
         "post_call",
+        "session_signal",
         "session_end",
     ]
     assert fake_cli["options"].env["FLIGHTDECK_SDK_OBSERVED"] == "1"
 
     first_call, tool, second_call = events[1], events[2], events[3]
     assert first_call["tokens_input"] == 352
-    assert first_call["tokens_output"] == 9
+    assert first_call["tokens_output"] == 9, "the placeholder, above the estimate"
+    assert first_call["payload"]["provider_metadata"] == {
+        "platform": "anthropic",
+        "output_tokens_source": "estimated",
+    }
     assert first_call["model"] == "claude-sonnet-4-6"
     assert tool["tool_name"] == "Bash"
     # A logged-in Claude subscription is not metered.
@@ -227,6 +270,7 @@ def test_an_sdk_run_lands_as_its_own_claude_agent_sdk_session(
     assert session["state"] == "closed"
     assert session["context"]["supports_directives"] is True
     assert session["context"]["claude_code_version"] == "2.1.316"
+    assert session["context"]["entrypoint"] == "sdk-py"
     # The bare classifier label, with the version in context.frameworks.
     assert session["framework"] == "claude_agent_sdk"
     assert session["context"]["frameworks"][0] == (
@@ -311,3 +355,454 @@ def test_a_stop_from_the_api_reaches_the_runs_tool_gate(
     )
     assert rows[0]["context"]["supports_directives"] is True
     assert rows[0]["state"] == "closed"
+
+
+def _tool_script(sdk_session: str) -> list[Any]:
+    """One tool that works, one that fails, one Claude Code refuses and
+    an MCP call that fails, with the callbacks the CLI would run."""
+    sdk = claude_agent_sdk
+    mcp = "mcp__files__read"
+
+    def ask(tool_id: str, name: str, **tool_input: Any) -> Any:
+        return sdk.AssistantMessage(
+            content=[sdk.ToolUseBlock(id=tool_id, name=name, input=tool_input)],
+            model="claude-sonnet-4-6",
+            message_id=f"msg_{tool_id}",
+            usage={"input_tokens": 10, "output_tokens": 5},
+        )
+
+    def answer(tool_id: str, text: str, is_error: bool = False) -> Any:
+        block = sdk.ToolResultBlock(
+            tool_use_id=tool_id, content=text, is_error=is_error
+        )
+        return sdk.UserMessage(content=[block])
+
+    def hook(event: str, tool_id: str, name: str, **data: Any) -> Any:
+        async def step(options: Any) -> None:
+            callback = options.hooks[event][-1].hooks[0]
+            await callback({"tool_name": name, **data}, tool_id, None)
+
+        return step
+
+    init = _messages(sdk_session)[0]
+    init.data["mcp_servers"] = [{"name": "files", "status": "connected"}]
+    server = {"name": "files", "source": "user"}
+    return [
+        init,
+        ask("t_ok", "Bash", command="ls"),
+        hook("PreToolUse", "t_ok", "Bash"),
+        hook("PostToolUse", "t_ok", "Bash", duration_ms=41),
+        answer("t_ok", "a.txt"),
+        ask("t_bad", "Bash", command="cat missing"),
+        hook("PreToolUse", "t_bad", "Bash"),
+        hook(
+            "PostToolUseFailure", "t_bad", "Bash", duration_ms=9, error="no such file"
+        ),
+        answer("t_bad", "Exit code 1", is_error=True),
+        ask("t_no", "Bash", command="mkfifo x"),
+        hook("PreToolUse", "t_no", "Bash"),
+        sdk.SystemMessage(
+            subtype="permission_denied",
+            data={
+                "tool_name": "Bash",
+                "tool_use_id": "t_no",
+                "decision_reason_type": "rule",
+                "message": "needs approval",
+            },
+        ),
+        answer("t_no", "needs approval", is_error=True),
+        ask("t_mcp", mcp, path="a.txt"),
+        hook("PreToolUse", "t_mcp", mcp, mcp_server=server),
+        hook("PostToolUseFailure", "t_mcp", mcp, mcp_server=server, error="gone"),
+        answer("t_mcp", "gone", is_error=True),
+        _messages(sdk_session)[-1],
+    ]
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
+def test_a_tools_outcome_is_stored_with_its_call(
+    fake_cli: dict[str, Any], unique_flavor: str, capture_prompts: bool
+) -> None:
+    sdk_session = fake_cli["session"]
+    fake_cli["script"] = _tool_script(sdk_session)
+    yielded = sum(1 for item in fake_cli["script"] if not callable(item))
+    _run(capture_prompts=capture_prompts, messages=yielded)
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    events = _sdk_events(unique_flavor, sdk_session)
+    tools = {
+        e["payload"]["tool_use_id"]: e
+        for e in events
+        if e["event_type"] in ("tool_call", "mcp_tool_call")
+    }
+    assert set(tools) == {"t_ok", "t_bad", "t_no", "t_mcp"}
+
+    ok, bad = tools["t_ok"], tools["t_bad"]
+    assert (ok["payload"]["duration_ms"], ok["latency_ms"]) == (41, 41)
+    assert "error" not in ok["payload"]
+    assert bad["payload"]["duration_ms"] == 9
+    text = "no such file" if capture_prompts else "<redacted>"
+    assert bad["payload"]["error"] == {
+        "error_type": "other",
+        "error_class": "AgentSdkToolError",
+        "message": text,
+    }
+    assert "error" not in tools["t_no"]["payload"]
+    mcp = tools["t_mcp"]
+    assert mcp["event_type"] == "mcp_tool_call"
+    assert mcp["tool_name"] == "read"
+    assert mcp["payload"]["server_name"] == "files"
+    assert mcp["payload"]["mcp_server"] == {"name": "files", "source": "user"}
+    assert mcp["payload"]["error"]["error_class"] == "AgentSdkToolError"
+
+    signals = [e["payload"] for e in events if e["event_type"] == "session_signal"]
+    assert [
+        (s["signal"], s["signal_data"]) for s in signals if s["signal"] != "turn_ended"
+    ] == [
+        (
+            "permission_denied",
+            {"tool_name": "Bash", "tool_use_id": "t_no", "reason": "rule"},
+        )
+    ]
+
+    assert _content_status(str(ok["id"])) == (200 if capture_prompts else 404)
+    if capture_prompts:
+        content = _content(str(ok["id"]))
+        assert content["tool_input"] == {"command": "ls"}
+        assert content["tool_output"] == "a.txt"
+    else:
+        for secret in ("a.txt", "missing", "Exit code", "needs approval", "gone"):
+            assert secret not in repr([e["payload"] for e in events])
+
+    # The session list reads context.mcp_servers as objects, and counts
+    # the failure but not the refusal.
+    req = urllib.request.Request(
+        f"{API_URL}/v1/sessions?flavor={unique_flavor}&mcp_server=files"
+        "&from=2020-01-01T00:00:00Z",
+        headers=auth_headers(),
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        (listed,) = json.loads(resp.read())["sessions"]
+    assert listed["session_id"] == sdk_session
+    assert listed["mcp_server_names"] == ["files"]
+    assert listed["error_types"] == ["other"]
+    assert listed["mcp_error_types"] == ["other"]
+    rows = query_rows(
+        "SELECT * FROM sessions s WHERE session_id = :'sid'", sid=sdk_session
+    )
+    assert rows[0]["context"]["mcp_servers"] == [
+        {
+            "name": "files",
+            "transport": None,
+            "protocol_version": "",
+            "version": None,
+            "capabilities": {},
+            "instructions": None,
+            "server_url": "",
+        }
+    ]
+
+
+MAIN_MODEL = "claude-sonnet-4-6"
+HELPER_MODEL = "claude-haiku-4-5"
+# USD per million tokens, from the vendored catalogue.
+MAIN_INPUT, MAIN_OUTPUT = 3.0, 15.0
+HELPER_INPUT, HELPER_OUTPUT = 1.0, 5.0
+HELPER_CACHE_WRITE_1H = 2.0
+
+
+def _spending_script(sdk_session: str) -> tuple[list[Any], dict[str, Any]]:
+    """A turn of two calls and a sub-agent's, whose result counts more
+    than the stream showed, and the totals it states."""
+    sdk = claude_agent_sdk
+
+    def says(
+        message_id: str, model: str, tokens: int, text: str, chain: str | None
+    ) -> Any:
+        return sdk.AssistantMessage(
+            content=[sdk.TextBlock(text=text)],
+            model=model,
+            message_id=message_id,
+            usage={"input_tokens": tokens, "output_tokens": 3},
+            parent_tool_use_id=chain,
+        )
+
+    init = _messages(sdk_session)[0]
+    init.data["apiKeySource"] = "ANTHROPIC_API_KEY"
+    totals = {
+        MAIN_MODEL: {
+            "inputTokens": 2400,
+            "outputTokens": 900,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 0,
+        },
+        # Named as it was requested; the message names the snapshot.
+        f"{HELPER_MODEL}[1m]": {
+            "inputTokens": 1400,
+            "outputTokens": 510,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 4000,
+            "cacheCreationEphemeral1hInputTokens": 4000,
+        },
+    }
+    return [
+        init,
+        says("m1", MAIN_MODEL, 1000, "a" * 560, None),
+        says("c1", f"{HELPER_MODEL}-20251001", 500, "b" * 240, "toolu_agent"),
+        says("m2", MAIN_MODEL, 1400, "done", None),
+        sdk.ResultMessage(
+            subtype="success",
+            duration_ms=1200,
+            duration_api_ms=1000,
+            is_error=False,
+            num_turns=2,
+            session_id=sdk_session,
+            usage={"output_tokens": 900},
+            model_usage=totals,
+        ),
+    ], totals
+
+
+def _estimated_cost(flavor: str) -> float:
+    now = datetime.now(UTC)
+    params = {
+        "metric": "estimated_cost",
+        "group_by": "model",
+        "range": "custom",
+        "from": (now - timedelta(hours=1)).isoformat(),
+        "to": (now + timedelta(minutes=5)).isoformat(),
+        "granularity": "day",
+        "filter_flavor": flavor,
+    }
+    req = urllib.request.Request(
+        f"{API_URL}/v1/analytics?{urllib.parse.urlencode(params)}",
+        headers=auth_headers(),
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        total: float = json.loads(resp.read())["totals"]["grand_total"]
+    return total
+
+
+@pytest.mark.usefixtures("sensor_reset")
+def test_a_runs_stored_tokens_are_the_ones_claude_code_states(
+    fake_cli: dict[str, Any], unique_flavor: str
+) -> None:
+    sdk_session = fake_cli["session"]
+    fake_cli["script"], totals = _spending_script(sdk_session)
+    _run(capture_prompts=True, messages=len(fake_cli["script"]))
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    calls = [
+        e
+        for e in _sdk_events(unique_flavor, sdk_session)
+        if e["event_type"] == "post_call"
+    ]
+    unlisted = [
+        c
+        for c in calls
+        if c["payload"]["provider_metadata"].get("query_source") == "unlisted"
+    ]
+    marks = {
+        c["tokens_output"]: c["payload"]["provider_metadata"].get(
+            "output_tokens_source"
+        )
+        for c in calls
+        if c not in unlisted
+    }
+    assert marks == {140: "estimated", 60: "estimated", 760: "split"}
+
+    (hidden,) = unlisted
+    assert hidden["model"].startswith(HELPER_MODEL)
+    assert (hidden["tokens_input"], hidden["tokens_output"]) == (4900, 450)
+    assert hidden["tokens_cache_creation"] == 4000
+    assert hidden["payload"]["tokens_cache_creation_1h"] == 4000
+    assert hidden["latency_ms"] is None
+    assert hidden["has_content"] is False
+    assert _content_status(str(hidden["id"])) == 404
+
+    stated = sum(
+        t["inputTokens"] + t["outputTokens"] + t["cacheCreationInputTokens"]
+        for t in totals.values()
+    )
+    rows = query_rows(
+        "SELECT * FROM sessions s WHERE session_id = :'sid'", sid=sdk_session
+    )
+    assert rows[0]["tokens_used"] == stated
+    # The turn's end puts the main loop's model back after the helper's call.
+    assert rows[0]["model"] == MAIN_MODEL
+    # The hidden call's cache writes are priced as one-hour writes.
+    assert _estimated_cost(unique_flavor) == pytest.approx(
+        (
+            2400 * MAIN_INPUT
+            + 900 * MAIN_OUTPUT
+            + 1400 * HELPER_INPUT
+            + 510 * HELPER_OUTPUT
+            + 4000 * HELPER_CACHE_WRITE_1H
+        )
+        / 1_000_000
+    )
+
+
+def _turns_script(sdk_session: str) -> list[Any]:
+    """A turn that compacts the conversation and answers, one the
+    application interrupts, and one an overloaded API ends."""
+    sdk = claude_agent_sdk
+
+    def says(message_id: str, text: str, model: str = MAIN_MODEL, **fields: Any) -> Any:
+        return sdk.AssistantMessage(
+            content=[sdk.TextBlock(text=text)],
+            model=model,
+            message_id=message_id,
+            usage={"input_tokens": 100, "output_tokens": 3},
+            **fields,
+        )
+
+    def result(cost: float, **fields: Any) -> Any:
+        base = {
+            "subtype": "success",
+            "duration_ms": 1200,
+            "duration_api_ms": 1000,
+            "is_error": False,
+            "num_turns": 1,
+            "session_id": sdk_session,
+            "total_cost_usd": cost,
+            "model_usage": {MAIN_MODEL: {"costBasis": "list"}},
+        }
+        return sdk.ResultMessage(**{**base, **fields})
+
+    init = _messages(sdk_session)[0]
+    init.data["apiKeySource"] = "ANTHROPIC_API_KEY"
+    return [
+        init,
+        sdk.SystemMessage(
+            subtype="compact_boundary",
+            data={"compact_metadata": {"trigger": "auto", "pre_tokens": 150_000}},
+        ),
+        says("m1", "done"),
+        result(0.25, terminal_reason="completed", stop_reason="end_turn"),
+        init,
+        says("m2", "I was say"),
+        result(
+            0.375,
+            subtype="error_during_execution",
+            is_error=True,
+            duration_ms=300,
+            duration_api_ms=1250,
+            terminal_reason="aborted_streaming",
+        ),
+        init,
+        says("note", "API Error: 529 OVERLOADED", "<synthetic>", error="server_error"),
+        result(
+            0.375,
+            is_error=True,
+            duration_ms=20,
+            duration_api_ms=1250,
+            terminal_reason="api_error",
+            api_error_status=529,
+            result="API Error: 529 OVERLOADED",
+        ),
+    ]
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
+def test_how_each_turn_ended_is_stored(
+    fake_cli: dict[str, Any], unique_flavor: str, capture_prompts: bool
+) -> None:
+    sdk_session = fake_cli["session"]
+    fake_cli["script"] = _turns_script(sdk_session)
+    _run(capture_prompts=capture_prompts, messages=len(fake_cli["script"]))
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    events = _sdk_events(unique_flavor, sdk_session)
+    signals = [e for e in events if e["event_type"] == "session_signal"]
+    compacted, *turns = signals
+    assert compacted["payload"]["signal"] == "context_compacted"
+    assert compacted["payload"]["signal_data"] == {
+        "trigger": "auto",
+        "context_tokens": 150_000,
+    }
+    assert [t["payload"]["signal"] for t in turns] == ["turn_ended"] * 3
+    data = [t["payload"]["signal_data"] for t in turns]
+    assert data[0] == {
+        "outcome": "success",
+        "is_error": False,
+        "terminal_reason": "completed",
+        "stop_reason": "end_turn",
+        "model_turns": 1,
+        "duration_ms": 1200,
+        "duration_api_ms": 1000,
+        "permission_denials": 0,
+        "cost_reported": 0.25,
+        "cost_source": "agent",
+        "cost_basis": "list",
+    }
+    assert [
+        (d["outcome"], d["duration_ms"], d["duration_api_ms"], d["cost_reported"])
+        for d in data
+    ] == [
+        ("success", 1200, 1000, 0.25),
+        ("interrupted", 300, 250, 0.125),
+        ("success", 20, 0, 0),
+    ]
+    assert not any(s["has_content"] for s in signals)
+
+    calls = [e for e in events if e["event_type"] == "post_call"]
+    assert [c["payload"].get("cost_reported") for c in calls] == [None, None]
+    assert all(c["latency_ms"] is not None for c in calls)
+
+    (error,) = [e for e in events if e["event_type"] == "llm_error"]
+    text = ": API Error: 529 OVERLOADED" if capture_prompts else ""
+    assert error["payload"]["terminal"] is True
+    assert error["payload"]["error"] == {
+        "error_type": "overloaded",
+        "provider": "anthropic",
+        "http_status": 529,
+        "provider_error_code": "server_error",
+        "error_message": f"Claude Code API error: server_error{text}",
+        "request_id": None,
+        "retry_after": None,
+        "is_retryable": True,
+    }
+    if not capture_prompts:
+        assert "OVERLOADED" not in repr([e["payload"] for e in events])
+
+    req = urllib.request.Request(
+        f"{API_URL}/v1/sessions?flavor={unique_flavor}&error_type=overloaded"
+        "&from=2020-01-01T00:00:00Z",
+        headers=auth_headers(),
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        (listed,) = json.loads(resp.read())["sessions"]
+    assert listed["session_id"] == sdk_session
+    assert listed["error_types"] == ["overloaded"]
+    assert listed["has_terminal_error"] is True
+    assert listed["model"] == MAIN_MODEL
+    # The reported cost is no part of the estimate: two calls of 100 input
+    # and 3 output tokens at the catalogue's prices are.
+    assert _estimated_cost(unique_flavor) == pytest.approx(
+        (200 * MAIN_INPUT + 6 * MAIN_OUTPUT) / 1_000_000
+    )

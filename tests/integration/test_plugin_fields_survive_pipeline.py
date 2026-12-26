@@ -284,10 +284,25 @@ def test_a_malformed_session_signal_is_rejected() -> None:
     assert err.value.code == 400
 
 
-@pytest.mark.parametrize(
-    "signal",
-    ["permission_requested", "permission_denied", "skill_command_requested"],
-)
+# What each signal about a tool call says besides the call's input, in the
+# keys the plugin sends for it (tests/fixtures/session_signals.json).
+TOOL_INPUT_SIGNALS = {
+    "permission_requested": {"tool_name": "Bash"},
+    "permission_denied": {
+        "tool_name": "Bash",
+        "tool_use_id": TOOL_USE_ID,
+        "reason": "[Data Exfiltration]",
+    },
+    "skill_command_requested": {
+        "tool_name": "Bash",
+        "command_name": "pr-summary",
+        "command_source": "projectSettings",
+        "invoked_by": "user",
+    },
+}
+
+
+@pytest.mark.parametrize("signal", list(TOOL_INPUT_SIGNALS))
 @pytest.mark.parametrize("capture_prompts", [True, False])
 def test_signal_tool_input_follows_the_sessions_capture(
     signal: str, capture_prompts: bool
@@ -296,11 +311,7 @@ def test_signal_tool_input_follows_the_sessions_capture(
     tool-input knob; a session whose capture is off stores none of it."""
     sid = str(uuid.uuid4())
     flavor = f"test-permission-input-{uuid.uuid4().hex[:6]}"
-    metadata = {
-        "tool_name": "Bash",
-        "tool_use_id": TOOL_USE_ID,
-        "reason": "[Data Exfiltration]",
-    }
+    metadata = TOOL_INPUT_SIGNALS[signal]
     tool_input = {"command": "cat /srv/private/notes.txt…", "truncated": "command"}
     post_event(
         make_event(

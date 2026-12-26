@@ -1,0 +1,13 @@
+{
+ "sessionId": "84a2741a-01de-4d84-8b65-7f43cd62d6a7",
+ "timestamp": 1798210002532,
+ "cwd": "/home/user/project",
+ "errorContext": "model_call",
+ "recoverable": true,
+ "error": {
+  "message": "{\"message\":\"stub error text\",\"type\":\"invalid_request_error\",\"code\":null}",
+  "name": "Error",
+  "stack": "Error: {\"message\":\"stub error text\",\"type\":\"invalid_request_error\",\"code\":null}\n   0: <unknown>\n   1: <unknown>\n   2: <unknown>\n   3: <unknown>\n   4: <unknown>\n   5: <unknown>\n   6: <unknown>\n   7: <unknown>\n   8: <unknown>\n   9: <unknown>\n  10: <unknown>\n  11: <unknown>\n  12: <unknown>\n  13: <unknown>\n  14: <unknown>\n  15: <unknown>\n  16: <unknown>\n  17: <unknown>\n  18: <unknown>\n  19: <unknown>\n  20: <unknown>\n  21: <unknown>\n"
+ },
+ "traceparent": "00-f44e52b4439e5a9dbb079c0f92358915-8065b0c72fd08fee-01"
+}

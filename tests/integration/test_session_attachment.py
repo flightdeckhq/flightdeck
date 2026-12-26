@@ -3,19 +3,24 @@
 Covers the full end-to-end loop: sensor-facing POST /v1/events
 envelope, Postgres state under session_attachments, worker
 re-processing of session_start on a terminal row, and the
-GET /v1/sessions/:id response shape consumers rely on.
+attachments of the GET /v1/sessions/:id response and of the run rows
+on GET /v1/sessions and GET /v1/fleet.
 
 Requires the live stack (`make dev`).
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import urllib.request
 import uuid
 
 import pytest
 
 from .conftest import (
+    API_URL,
+    auth_headers,
     get_session_detail,
     instant,
     make_event,
@@ -122,6 +127,55 @@ def test_session_attachment_multiple() -> None:
     # Chronological: first attachment strictly before second, compared
     # as times (instant: the API trims the fraction's trailing zeros).
     assert instant(attachments[0]) < instant(attachments[1]), attachments
+
+
+def test_run_rows_carry_the_attachment_times() -> None:
+    """The run's row on GET /v1/sessions and on GET /v1/fleet carries the
+    same attachment times as the session detail: an empty array before a
+    re-attach, the recorded time after it. The run has an agent of its
+    own, so its row is among the agent's recent sessions whatever the
+    other tests post."""
+    sid = _new_session_id()
+    flavor = "attach-rows-flavor"
+    hostname = f"attach-rows-{sid[:8]}"
+
+    def post(event_type: str) -> dict:
+        return post_event(make_event(sid, flavor, event_type, hostname=hostname))
+
+    post("session_start")
+    detail = wait_for_state(sid, "active", timeout=10.0)
+    agent_id = detail["session"]["agent_id"]
+    assert _row_attachments(sid, agent_id) == {"sessions": [], "fleet": []}
+
+    post("session_end")
+    wait_for_state(sid, "closed", timeout=10.0)
+    assert post("session_start")["attached"] is True
+
+    recorded = get_session_detail(sid)["attachments"]
+    assert len(recorded) == 1, recorded
+    assert _row_attachments(sid, agent_id) == {"sessions": recorded, "fleet": recorded}
+
+
+# The API's per_page cap on /v1/fleet, which lists the most recently seen
+# agents first.
+_FLEET_PAGE_MAX = 200
+
+
+def _row_attachments(session_id: str, agent_id: str) -> dict[str, list[str]]:
+    """The attachments of the run's row on /v1/sessions and on /v1/fleet."""
+    listed = _get_json(f"/v1/sessions?agent_id={agent_id}")["sessions"]
+    agents = _get_json(f"/v1/fleet?per_page={_FLEET_PAGE_MAX}")["agents"]
+    recent = next(a for a in agents if a["agent_id"] == agent_id)["recent_sessions"]
+    return {
+        name: next(r for r in runs if r["session_id"] == session_id)["attachments"]
+        for name, runs in (("sessions", listed), ("fleet", recent))
+    }
+
+
+def _get_json(path: str) -> dict:
+    req = urllib.request.Request(f"{API_URL}{path}", headers=auth_headers())
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return json.loads(resp.read())
 
 
 def test_session_attachment_invalid_uuid_warns(

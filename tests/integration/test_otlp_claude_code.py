@@ -257,8 +257,9 @@ def test_bash_export_lands_as_a_claude_code_session(flavor: str) -> None:
     assert call["tokens_cache_read"] == 12026
     assert call["tokens_cache_creation"] == 6425
     assert call["cost_source"] == "agent"
-    # Postgres keeps eight decimal places of a cost.
-    assert call["cost_reported"] == pytest.approx(0.000962585, abs=1e-8)
+    # The client reports 0.000962585; a cost is stored to eight places,
+    # a half rounded away from zero, on both databases.
+    assert call["cost_reported"] == 0.00096259
     assert call["billing_mode"] == "subscription"
     assert call["provider"] == "anthropic"
     assert call["payload"]["speed"] == "standard"

@@ -20,10 +20,12 @@
 //     stays open when it was resumed meanwhile, and a stop for a subagent
 //     that never existed sends nothing;
 //   * a subagent that was interrupted, which gets no SubagentStop, is ended
-//     by the parent's Interrupt, Stop or SessionEnd.
+//     by the parent's Interrupt, Stop or SessionEnd: once, when two of them
+//     find it at the same moment and when one is killed at any step.
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
@@ -31,18 +33,21 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { INGESTION_MAX_PAST_MS, postCallEventId, refusedForGood } from "../hooks/scripts/claude_code/post_call.mjs";
 import {
   RESUME_PROMPT_WAIT_MS,
   SUBAGENT_FINAL_TURN_WAIT_MS,
   _subagentChildSessionId,
+  subagentEndEventId,
   subagentResumedAfterFinalTurn,
   subagentResumeMessage,
   waitForFinalTurn,
@@ -305,7 +310,8 @@ describe("a subagent across two coordinator sessions, a failed POST and two resu
       }
       // The failed turn and the failed end were each sent again once.
       assert.equal(callsOf(tried(), m2).length, 2);
-      assert.equal(ofSession(tried(), c1, "session_end").length, 2);
+      const ends = ofSession(tried(), c1, "session_end");
+      assert.deepEqual(ends.map((b) => b.id), Array(2).fill(subagentEndEventId(c1, ends[0].timestamp)), "the same event again");
       // S1's child: one execution, its end after its calls.
       assert.equal(ofSession(bodies, c1, "session_start").length, 1);
       assert.equal(ofSession(bodies, c1, "session_end").length, 1);
@@ -795,6 +801,20 @@ describe("the message a subagent is resumed with", () => {
     assert.equal(subagentResumeMessage(spawned), null);
   });
 
+  it("is found behind a closing message dated after the previous execution's end", async () => {
+    const since = Date.parse(at(-40));
+    const closing = assistantRecord(msgId(), at(-39));
+    const before = [userRecord("count the files", at(-60)), assistantRecord(msgId(), at(-50)), closing];
+    const waiting = { ...transcriptOf([...before, resumeRecord("again")]), since };
+    const answered = { ...transcriptOf([...before, resumeRecord("again"), assistantRecord(msgId()), resumeRecord("later")]), since };
+    const started = Date.now();
+    for (const run of [waiting, answered]) {
+      await waitForResumePrompt(run);
+      assert.equal(subagentResumeMessage(run), `${RESUME_PREFIX}again`);
+    }
+    assert.ok(Date.now() - started < RESUME_PROMPT_WAIT_MS);
+  });
+
   describe("in SubagentStart", () => {
     let capture;
     before(async () => {
@@ -1002,6 +1022,17 @@ describe("SubagentStop of a subagent that hands its report back", () => {
     assert.deepEqual(reports(), [REPORT, `turn ${second}`]);
   });
 
+  it("a resumed subagent whose last turn never reaches the disk reports the hook's text, not its earlier hand-back", async () => {
+    const { conv, box, bodies, stop } = await startedSubagent();
+    append(conv.sub, handbackRecords(msgId()));
+    await stop();
+    append(conv.sub, [resumeRecord("the capital of France?")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    await stop("Paris");
+    const reports = bodies().filter((b) => b.event_type === "session_end").map((b) => b.outgoing_message.body);
+    assert.deepEqual(reports, [REPORT, "Paris"]);
+  });
+
   /** The hand-back's PostToolUse, which Claude Code runs after SubagentStop. */
   const handbackHook = (conv, id) =>
     agentHook(conv, "PostToolUse", {
@@ -1135,6 +1166,146 @@ describe("a subagent that was interrupted", () => {
     append(conv.sub, [...cutOff(msgId()), markerRecord(), resumeRecord("go on")]);
     await hook("Stop");
     assert.deepEqual(events(), ["session_start"]);
+  });
+
+  /**
+   * Another interrupted subagent that has started: ``agent``, with its files
+   * beside those of ``parent``'s conversation. Returns its child session id.
+   */
+  function interruptedSubagent({ agent, agentType, parent, sid, stateDir }) {
+    const subagents = join(parent.replace(/\.jsonl$/, ""), "subagents");
+    mkdirSync(subagents, { recursive: true });
+    append(join(subagents, `agent-${agent}.jsonl`), [...cutOff(msgId()), markerRecord()]);
+    writeFileSync(join(subagents, `agent-${agent}.meta.json`), JSON.stringify({ agentType }));
+    const child = _subagentChildSessionId(sid, agent);
+    writeFileSync(join(stateDir, `started-${child}.txt`), now());
+    return child;
+  }
+  /** How many ends the server accepted for each of ``children``. */
+  const endCounts = (children) => children.map((child) => ofSession(capture.accepted(), child, "session_end").length);
+
+  it("is ended once when two hooks find it at the same moment", async () => {
+    const { conv, box, sid } = await working();
+    // Ten of them, each found by both processes at one agreed time.
+    const found = Array.from({ length: 10 }, (_, i) => {
+      const parent = join(conv.dir, `a${i}.jsonl`);
+      return { parent, child: interruptedSubagent({ agent: `a${i}`, agentType: conv.agentType, parent, sid, stateDir: box.stateDir }) };
+    });
+    const subagentModule = new URL("../hooks/scripts/claude_code/subagent.mjs", import.meta.url).href;
+    const hookScript = `
+      import { oweInterruptedSubagentEnds, sendOwedSubagentEnds } from ${JSON.stringify(subagentModule)};
+      const [sid, parents, start, server] = JSON.parse(process.argv[1]);
+      const session = { outerSessionId: sid, basePayload: { session_id: sid }, agentName: "a", identityUser: "u", identityHostname: "h" };
+      for (const [i, parentTranscript] of parents.entries()) {
+        while (Date.now() < start + i * 100);
+        await oweInterruptedSubagentEnds({ outerSessionId: sid, parentTranscript });
+        await sendOwedSubagentEnds({ cfg: { server, token: "tok_test" }, ...session });
+      }`;
+    // Late enough that both processes have loaded.
+    const args = [sid, found.map(({ parent }) => parent), Date.now() + 1500, box.env.FLIGHTDECK_SERVER];
+    const hook = () =>
+      promisify(execFile)(process.execPath, ["--input-type=module", "-e", hookScript, JSON.stringify(args)], {
+        env: box.env,
+        timeout: 20_000,
+      });
+    await Promise.all([hook(), hook()]);
+    assert.deepEqual(endCounts(found.map(({ child }) => child)), found.map(() => 1));
+  });
+
+  /** Where a hook started with signalledAt leaves its pid before it sends itself the signal. */
+  const signalledFile = (env) => join(env.TMPDIR, "signalled.txt");
+  /**
+   * The hook environment ``env`` in which the hook sends itself ``signal``
+   * at its ``nth`` call of node:fs's ``fn`` on a path that holds ``part``,
+   * before the call or, with ``done``, after it.
+   */
+  function signalledAt(env, { fn, part, nth = 1, done = false, signal = "SIGKILL" }) {
+    const preload = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const { ${fn}: real, writeFileSync, renameSync } = fs;
+      const file = ${JSON.stringify(signalledFile(env))};
+      const stop = () => {
+        writeFileSync(file + ".tmp", String(process.pid));
+        renameSync(file + ".tmp", file);
+        process.kill(process.pid, ${JSON.stringify(signal)});
+      };
+      let calls = 0;
+      fs.${fn} = (...args) => {
+        const hit = args.some((arg) => typeof arg === "string" && arg.includes(${JSON.stringify(part)})) && ++calls === ${nth};
+        if (hit && !${done}) stop();
+        const result = real(...args);
+        if (hit && ${done}) stop();
+        return result;
+      };
+      syncBuiltinESMExports();`;
+    return { ...env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
+  }
+
+  for (const [moment, call, sent, next, extra] of [
+    ["has owed the end and not left the marker", { fn: "renameSync", part: "subagent-ends-", done: true }, 0, "Stop", {}],
+    ["has left the marker", { fn: "writeFileSync", part: "subagent-ended-", done: true }, 0, "SessionEnd", { reason: "other" }],
+    ["has sent the end and not noted it", { fn: "unlinkSync", part: "subagent-ends-" }, 1, "Stop", {}],
+  ]) {
+    it(`is ended by the next ${next} when the hook that found it is killed once it ${moment}`, async () => {
+      const { conv, box, child, bodies, hook } = await working();
+      const marker = markerRecord();
+      append(conv.sub, [...cutOff(msgId()), marker]);
+      const killed = await runScript(JSON.stringify(rootHook(conv, "Stop")), signalledAt(box.env, call));
+      assert.notEqual(killed.code, 0, "the hook was killed");
+      assert.deepEqual(endCounts([child]), [sent]);
+      await hook(next, extra);
+      await hook("Stop");
+      const ends = ofSession(bodies(), child, "session_end");
+      assert.equal(ends.length, sent + 1);
+      // A copy is the same event, which the workers store once.
+      for (const end of ends) {
+        assertIngestionContract(end);
+        assert.equal(end.id, subagentEndEventId(child, marker.timestamp));
+        assert.equal(end.timestamp, marker.timestamp);
+        assert.equal(end.end_reason, "interrupted");
+      }
+    });
+  }
+
+  /**
+   * Run SessionEnd while the hook ``event``, which holds the end of the
+   * subagent of ``session`` (working()), stands still at ``call``, and kill
+   * that hook once the worker has passed the end over.
+   */
+  async function killedUnderSessionEnd({ conv, box, sid, child, hook }, event, call) {
+    const other = interruptedSubagent({ agent: "b1", agentType: conv.agentType, parent: conv.parent, sid, stateDir: box.stateDir });
+    const standing = runScript(JSON.stringify(event), signalledAt(box.env, { ...call, signal: "SIGSTOP" }));
+    await pollUntil(() => existsSync(signalledFile(box.env)), "the hook holding the end");
+    let ending;
+    try {
+      ending = hook("SessionEnd", { reason: "other" });
+      // The worker sends the other subagent's end in the same pass.
+      await pollUntil(() => endCounts([child, other]).includes(1), "the worker's first end");
+      assert.deepEqual(endCounts([child, other]).sort(), [0, 1]);
+    } finally {
+      process.kill(Number(readFileSync(signalledFile(box.env), "utf8")), "SIGKILL");
+    }
+    await Promise.all([standing, ending]);
+    assert.deepEqual(endCounts([child, other]), [1, 1]);
+  }
+  const TAKEN = ["has taken the end to send it", { fn: "openSync", part: "emitted-" }];
+
+  for (const [moment, call] of [["has owed the end and not left the marker", { fn: "mkdirSync", part: "subagent-ends-", nth: 2 }], TAKEN]) {
+    it(`is ended by the SessionEnd worker when the hook that found it is killed under it, once it ${moment}`, async () => {
+      const session = await working();
+      append(session.conv.sub, [...cutOff(msgId()), markerRecord()]);
+      await killedUnderSessionEnd(session, rootHook(session.conv, "Stop"), call);
+    });
+  }
+
+  it("beside one that stopped by itself, whose SubagentStop is killed under the SessionEnd worker, leaves neither open", async () => {
+    const session = await working();
+    const id = msgId();
+    append(session.conv.sub, [assistantRecord(id)]);
+    const stop = { agent_transcript_path: session.conv.sub, last_assistant_message: `turn ${id}` };
+    await killedUnderSessionEnd(session, agentHook(session.conv, "SubagentStop", stop), TAKEN[1]);
+    assert.deepEqual(session.events(), ["session_start", postCallEventId(id), "session_end"]);
   });
 
   it("keeps its reason when the end's POST fails, and can be resumed", async () => {

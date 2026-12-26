@@ -117,6 +117,8 @@ the swimlane↔table parity assertion). The current journeys:
 | `T199-a-run-s-stop-state-stays-with-its-run.spec.ts` | On an agent of its own, two active sensor runs, the stop request answered by the test: a refused stop's message, and the "Shutdown pending" of a run just stopped, do not show under the run opened next, which has its Stop Agent button; browser Back with the confirm dialog open closes it and leaves focus in the drawer |
 | `T200-the-run-drawer-keeps-keyboard-focus.spec.ts` | On agents of its own, a sub-agent run with twenty tool calls under a parent run: "Open full detail →" takes keyboard focus to "← Back to run", which returns it to the same control, in view; the header pill and the Sub-agents tab's link to the parent run take it to that run's panel, and Tab goes on inside it |
 | `T201-a-run-that-ended-while-its-drawer-was-closed-opens-as-closed.spec.ts` | On an agent of its own, a sensor run opened while active, its drawer closed, the run ended: opened again with the new read of the run held, the drawer shows its events but no state and no Stop Agent button, then `closed` |
+| `T202-directives-page-leaves-sub-agents-out.spec.ts` | On an agent of its own, a live sensor run with two live sub-agent runs and a custom directive of their flavor: the Directives page's flavor target says sub-agents are left out, the send names one run, and only that run's next heartbeat takes the directive; once the run has ended and only the sub-agents are live, a second send shows the API's reason |
+| `T203-an-interrupted-sub-agent-run-says-so.spec.ts` | On an agent of its own, a Claude Code run with two sub-agent runs, one ended with `end_reason=interrupted` and one that finished: the Sub-agents tab reads `closed · interrupted` on the first row and `closed` on the second; the interrupted run's own drawer says it in the state badge and in its Timeline's end row, whose details list the end reason |
 
 The `_fixtures.ts` helper exports shared fixture metadata (agent
 names, flavors, role timeline offsets) and locator helpers:
@@ -135,7 +137,7 @@ Responses and refusal `post_call`s, posted with `postPrivatePostCall`,
 and T188's and T193's `embeddings` calls, posted with `postPrivateEmbeddings`,
 which returns the id of the call it stored, so a run can take several).
 `startPrivateAgent` with the fields `PRIVATE_SENSOR_RUN` starts sensor
-runs, which have the Stop Agent button (T199, T201); `runDrawerOf` is the
+runs, which have the Stop Agent button (T199, T201, T202); `runDrawerOf` is the
 run drawer's panel of one run.
 `createPrivateSubAgent` makes a sub-agent of one, `<parent>/<role>`,
 each of its runs started under a run of the parent (T176). The spec keeps

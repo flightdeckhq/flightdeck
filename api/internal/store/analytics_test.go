@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -711,70 +712,84 @@ func TestQueryAnalytics_SubagentLatencySkipsChildlessParents(t *testing.T) {
 }
 
 // TestQueryAnalytics_PeriodChangeComparesPreviousWindow pins
-// period_change_pct: the previous-period total is the same series
-// query over the window before the requested one. Before the fix the
-// previous-period query referenced table aliases that did not exist
-// in its outer scope, failed on most metric / dimension pairs and
-// silently reported a 0% change.
+// period_change_pct against changes worked out by hand: the previous
+// window is read with the same joins, filters and prices as the
+// requested one, so a run with two frameworks counts under each in both.
 func TestQueryAnalytics_PeriodChangeComparesPreviousWindow(t *testing.T) {
 	eachStore(t, func(t *testing.T, s *Store) {
 
 		ctx := context.Background()
-		now := time.Now().UTC().Truncate(time.Millisecond)
+		// Noon, so neither window crosses midnight and each is one bucket.
+		now := time.Now().UTC().Truncate(24 * time.Hour).Add(-12 * time.Hour)
 		flavor := "test-period-change-" + randomUUID(t)[:8]
 		agentID := randomUUID(t)
-		seedAgent(t, s, agentID, now.Add(-3*time.Hour), now.Add(-30*time.Minute), 1, 400)
-		sessionID := randomUUID(t)
-		seedSessionRow(t, s, sessionID, agentID, flavor, nil, nil, `{}`, now.Add(-90*time.Minute), 400)
+		seedAgent(t, s, agentID, now.Add(-3*time.Hour), now.Add(-30*time.Minute), 2, 650)
+		one, two := randomUUID(t), randomUUID(t)
+		seedSessionRow(t, s, one, agentID, flavor, nil, nil, `{}`, now.Add(-90*time.Minute), 400)
+		seedSessionRow(t, s, two, agentID, flavor, nil, nil,
+			`{"frameworks": ["langchain/0.3.1", "crewai/0.5", "langchain/0.2"]}`, now.Add(-90*time.Minute), 250)
 		// The events name a model the test prices itself, so estimated
 		// cost does not depend on what the shared model_pricing table holds.
 		model := flavor + "-model"
 		seedPrice(t, s, model, 3, 15)
-		for _, ev := range []struct {
-			at     time.Time
-			tokens int
-		}{
-			{now.Add(-90 * time.Minute), 100}, // previous window
-			{now.Add(-30 * time.Minute), 300}, // current window
-		} {
+		previous, current := now.Add(-90*time.Minute), now.Add(-30*time.Minute)
+		event := func(session, eventType string, in, out int, at time.Time) {
+			t.Helper()
 			if _, err := s.db.ExecContext(ctx, `
 				INSERT INTO events (
 					id, session_id, flavor, event_type, model, tokens_total,
 					tokens_input, tokens_output, latency_ms, occurred_at, has_content,
 					billing_mode
 				) VALUES (
-					gen_random_uuid(), $1, $2, 'post_call', $5,
-					$3, $3, 0, 250, $4, false, 'metered'
+					gen_random_uuid(), $1, $2, $3, $4,
+					CAST($5 AS INTEGER) + CAST($6 AS INTEGER), CAST($5 AS INTEGER), CAST($6 AS INTEGER), 250, $7, false, 'metered'
 				)
-			`, sessionID, flavor, ev.tokens, ev.at, model); err != nil {
+			`, session, flavor, eventType, model, in, out, at); err != nil {
 				t.Fatalf("seed event: %v", err)
 			}
 		}
+		// Tokens: 100 then 300 in the first run, 50 then 200 in the
+		// second. Cost in units of 1e-6 USD: 300 then 900, and 150 then
+		// 100 * 3 + 100 * 15 = 1,800.
+		event(one, "post_call", 100, 0, previous)
+		event(one, "post_call", 300, 0, current)
+		event(two, "post_call", 50, 0, previous)
+		event(two, "post_call", 100, 100, current)
+		// Policy events: 1 then 1 in the first run, 1 then 4 in the second.
+		event(one, "policy_warn", 0, 0, previous)
+		event(one, "policy_block", 0, 0, current)
+		event(two, "policy_warn", 0, 0, previous)
+		for range 4 {
+			event(two, "policy_degrade", 0, 0, current)
+		}
 
-		for _, metric := range []string{"tokens", "latency_avg", "latency_p95", "estimated_cost"} {
-			for _, dim := range []string{"flavor", "model", "framework", "host", "agent_role"} {
+		change := func(before, after float64) float64 { return (after - before) / before * 100 }
+		for metric, want := range map[string]struct{ plain, framework float64 }{
+			"tokens":         {change(150, 500), change(100+2*50, 300+2*200)},
+			"estimated_cost": {change(450, 2700), change(300+2*150, 900+2*1800)},
+			"policy_events":  {change(2, 5), change(1+2*1, 1+2*4)},
+			// The same latency in both windows: no change.
+			"latency_avg": {0, 0},
+			"latency_p95": {0, 0},
+		} {
+			for _, by := range []struct{ dim, second string }{
+				{"flavor", ""}, {"model", ""}, {"framework", ""}, {"host", ""}, {"agent_role", ""},
+				{"model", "framework"}, {"framework", "model"}, {"flavor", "agent_role"},
+			} {
 				resp, err := s.QueryAnalytics(ctx, AnalyticsParams{
-					Metric: metric, GroupBy: dim, Range: "custom",
+					Metric: metric, GroupBy: by.dim, GroupBySecondary: by.second, Range: "custom",
 					From: now.Add(-time.Hour), To: now, Granularity: "day",
 					FilterFlavor: flavor,
 				})
 				if err != nil {
-					t.Fatalf("%s by %s: %v", metric, dim, err)
+					t.Fatalf("%s by %s,%s: %v", metric, by.dim, by.second, err)
 				}
-				switch metric {
-				case "tokens":
-					if resp.Totals.PeriodChangePct < 199.9 || resp.Totals.PeriodChangePct > 200.1 {
-						t.Fatalf("tokens by %s: expected +200%% change, got %v", dim, resp.Totals.PeriodChangePct)
-					}
-				case "latency_avg", "latency_p95":
-					// Same latency in both windows: no change.
-					if resp.Totals.PeriodChangePct != 0 {
-						t.Fatalf("%s by %s: expected 0%% change, got %v", metric, dim, resp.Totals.PeriodChangePct)
-					}
-				case "estimated_cost":
-					if resp.Totals.PeriodChangePct <= 0 {
-						t.Fatalf("estimated_cost by %s: expected a positive change, got %v", dim, resp.Totals.PeriodChangePct)
-					}
+				expected := want.plain
+				if by.dim == "framework" || by.second == "framework" {
+					expected = want.framework
+				}
+				if got := resp.Totals.PeriodChangePct; math.Abs(got-expected) > 1e-6 {
+					t.Errorf("%s by %s,%s: change = %v%%, want %v%%", metric, by.dim, by.second, got, expected)
 				}
 			}
 		}

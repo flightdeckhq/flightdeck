@@ -32,6 +32,7 @@ import {
   subagentEndedAt,
   takeOwedSubagentEnd,
 } from "../core/state.mjs";
+import { subagentMessageFields } from "../core/subagent_message.mjs";
 import { uuid5 } from "../uuid5.mjs";
 import { withCompactionCalls } from "./compaction_calls.mjs";
 import { finishControl } from "./control.mjs";
@@ -264,83 +265,6 @@ export function _subagentInteriorContext({
     agentId: childAgentId,
     agentName: childAgentName,
     subagentTranscriptPath,
-  };
-}
-
-// Sub-agent message routing thresholds. Mirror the
-// constants in sensor/flightdeck_sensor/core/session.py so the
-// plugin and Python sensor produce identical wire shapes for
-// equivalent body sizes — same inline / overflow / hard-reject
-// boundaries.
-//
-// Bodies up to SUBAGENT_INLINE_THRESHOLD_BYTES ride inline on the
-// payload's ``incoming_message`` / ``outgoing_message`` field;
-// bodies above the threshold but at or below SUBAGENT_HARD_CAP_BYTES
-// route through the existing event_content path
-// (has_content=true on the event, full body on payload.content
-// in the PromptContent envelope shape the worker's
-// InsertEventContent expects); bodies above the hard cap are
-// dropped with a stderr WARN.
-const SUBAGENT_INLINE_THRESHOLD_BYTES = 8 * 1024;
-const SUBAGENT_HARD_CAP_BYTES = 2 * 1024 * 1024;
-const SUBAGENT_OVERFLOW_PROVIDER = "flightdeck-subagent";
-
-/**
- * Resolve a sub-agent message into ``{stubOrInline, contentEnvelope}``
- * by body size. Mirrors :py:meth:`Session._route_subagent_message`
- * on the sensor side — same byte-size measurement (JSON-encoded
- * body), same threshold values, same wire shapes for inline / stub
- * / overflow envelopes.
- *
- * Returns ``{stubOrInline: null, contentEnvelope: null}`` when the
- * body is absent / capture is off / body exceeds the hard cap.
- */
-function _routeSubagentMessage(body, capturePrompts, direction) {
-  if (body == null || !capturePrompts) {
-    return { stubOrInline: null, contentEnvelope: null };
-  }
-  // JSON-encode once to size — same encoding the worker sees, so
-  // this byte count is the authoritative measure for the
-  // inline-vs-overflow decision.
-  const jsonBody = JSON.stringify(body);
-  const size = Buffer.byteLength(jsonBody, "utf8");
-  const capturedAt = new Date().toISOString();
-  if (size > SUBAGENT_HARD_CAP_BYTES) {
-    process.stderr.write(
-      `flightdeck: sub-agent ${direction}_message body exceeds ` +
-        `${SUBAGENT_HARD_CAP_BYTES}-byte hard cap (size=${size} ` +
-        `bytes); dropped.\n`,
-    );
-    return { stubOrInline: null, contentEnvelope: null };
-  }
-  if (size <= SUBAGENT_INLINE_THRESHOLD_BYTES) {
-    return {
-      stubOrInline: { body, captured_at: capturedAt },
-      contentEnvelope: null,
-    };
-  }
-  // Overflow → event_content via the existing prompt-capture path. The
-  // PromptContent envelope's NOT NULL columns
-  // (``messages`` default ``[]``, ``response`` JSONB NOT NULL) are
-  // satisfied by an empty messages list and a response object that
-  // carries the body + direction discriminator. ``provider`` =
-  // "flightdeck-subagent" lets the dashboard's content-fetch
-  // consumer pick the sub-agent renderer over PromptViewer.
-  return {
-    stubOrInline: {
-      has_content: true,
-      content_bytes: size,
-      captured_at: capturedAt,
-    },
-    contentEnvelope: {
-      provider: SUBAGENT_OVERFLOW_PROVIDER,
-      model: "",
-      system: null,
-      messages: [],
-      tools: null,
-      response: { direction, body, captured_at: capturedAt },
-      input: null,
-    },
   };
 }
 
@@ -700,11 +624,7 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
     capture_prompts: cfg.capturePrompts,
   };
 
-  // Sub-agent message routing. Body size decides
-  // whether the message lives inline on payload (≤ 8 KiB) or rides
-  // through the existing event_content path (> 8 KiB and ≤ 2
-  // MiB). _routeSubagentMessage handles capture-off + hard-cap
-  // rejection inline; here we just stamp whatever it returns.
+  // The message the parent gave it, read only while capture is on.
   let promptBody = null;
   if (cfg.capturePrompts) {
     const subagentTranscript = _subagentTranscriptPath(hookEvent.transcript_path, correlator);
@@ -733,14 +653,7 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
       });
     }
   }
-  const { stubOrInline, contentEnvelope } = _routeSubagentMessage(
-    promptBody, cfg.capturePrompts, "incoming",
-  );
-  if (stubOrInline) payload.incoming_message = stubOrInline;
-  if (contentEnvelope) {
-    payload.has_content = true;
-    payload.content = contentEnvelope;
-  }
+  Object.assign(payload, subagentMessageFields(promptBody, "incoming"));
 
   if (resumed) {
     // From here the child is live again: its hooks may start it (it is
@@ -1200,13 +1113,7 @@ function subagentEndPayload({ cfg, childBase, entry, hookEvent }) {
         role: entry.role,
       })
     : null;
-  const { stubOrInline, contentEnvelope } = _routeSubagentMessage(report, cfg.capturePrompts, "outgoing");
-  if (stubOrInline) payload.outgoing_message = stubOrInline;
-  if (contentEnvelope) {
-    payload.has_content = true;
-    payload.content = contentEnvelope;
-  }
-  return payload;
+  return { ...payload, ...subagentMessageFields(report, "outgoing") };
 }
 
 /**
@@ -1342,7 +1249,8 @@ export async function sendOwedSubagentEnds({
  * of every subagent transcript written since the session was minted (one
  * killed with the session has no SubagentStop to send them), then once
  * more any end left to a live hook, or waiting for a tool event one was
- * still sending. Only for a session with a mint time: without that bound the
+ * still sending, and that of an interrupted subagent that still has not
+ * ended. Only for a session with a mint time: without that bound the
  * pass could send an earlier session's turns under this session's
  * children. ``laterMint`` looks for a later session a resume has minted
  * meanwhile, whose turns the pass leaves to it.
@@ -1428,11 +1336,12 @@ export async function finishSubagentsAtSessionEnd({
     while (ends.pending.some(held) && Date.now() < waitUntil) {
       await new Promise((resolve) => setTimeout(resolve, SUBAGENT_RESUME_POLL_MS));
     }
-    // One killed while it recorded an interrupted subagent's end may have
-    // left no ended marker, without which the end is not sent.
-    await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript });
-    await sendOwedSubagentEnds(owedEnds);
   }
+  // The end of a hook killed before it left the ended marker is dropped by
+  // the flush that takes it, this pass's own or a live hook's, so an
+  // interrupted subagent can still be without its end when none is pending.
+  await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript });
+  await sendOwedSubagentEnds(owedEnds);
 }
 
 // How long a hook of an ended child waits for a resume's SubagentStart to

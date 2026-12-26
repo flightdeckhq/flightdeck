@@ -131,11 +131,14 @@ export const CLIENT_TYPE_LABEL = Object.fromEntries(
  *                         analytics provider palette rather than any
  *                         SDK brand.
  *
- *   every other type    → the muted ``--text-secondary`` treatment.
- *                         These types have no emitter yet, so they
- *                         render only once a client sends them; each
- *                         gets its own brand colour (a ``themes.css``
- *                         token) with its integration.
+ *   every other type    → the muted ``--text-secondary`` treatment,
+ *                         because none of them has a brand colour (a
+ *                         ``themes.css`` token) yet. Clients send
+ *                         ``claude_agent_sdk``, ``opencode`` and
+ *                         ``otlp`` today; ``codex``, ``copilot``,
+ *                         ``gemini_cli`` and ``cursor`` have no
+ *                         emitter yet, so they render only once a
+ *                         client sends them.
  *
  * Adding a new client in the future means adding an entry here. Use
  * existing theme tokens rather than raw hex so dark/light theme
@@ -152,8 +155,8 @@ export interface ClientTypeColor {
   border: string;
 }
 
-/** The muted pill treatment for a client type that has no emitter (and
- *  so no brand colour) yet. */
+/** The muted pill treatment for a client type that has no brand colour
+ *  yet, whether or not a client sends it. */
 const RESERVED_CLIENT_COLOR: ClientTypeColor = {
   bg: "color-mix(in srgb, var(--text-secondary) 14%, transparent)",
   fg: "var(--text-secondary)",

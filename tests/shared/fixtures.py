@@ -388,9 +388,9 @@ def post_event(payload: dict[str, Any]) -> dict[str, Any]:
     return body  # type: ignore[no-any-return]
 
 
-def post_heartbeat(session_id: str) -> dict[str, Any]:
-    """POST a heartbeat to the ingestion API."""
-    data = json.dumps({"session_id": session_id}).encode()
+def post_heartbeat(session_id: str, **extra: Any) -> dict[str, Any]:
+    """POST a heartbeat to the ingestion API, with extra fields in its body."""
+    data = json.dumps({"session_id": session_id, **extra}).encode()
     req = urllib.request.Request(
         f"{INGESTION_URL}/v1/heartbeat",
         data=data,

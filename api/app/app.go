@@ -164,9 +164,10 @@ type App struct {
 // nil), loads the price list and builds the handlers. It starts no
 // goroutine; Run does.
 func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
-	// Build the price list from the embedded catalogue and the
-	// pricing.yaml overrides. A bad pricing.yaml is logged and ignored:
-	// the service must not crash on a bad pricing file.
+	// Build the price list from the embedded catalogue and the price
+	// overrides: the operator's pricing.yaml, or the embedded one. A bad
+	// pricing.yaml is logged and ignored: the service must not crash on
+	// a bad pricing file.
 	store.LoadPricing()
 
 	a := &App{cfg: cfg, db: deps.DB, bus: deps.Bus}

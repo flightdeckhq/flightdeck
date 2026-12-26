@@ -162,38 +162,89 @@ precedence.
 The value MUST parse as a canonical UUID (any version) -- the
 sessions table column is UUID-typed. If you pass a non-UUID the
 sensor logs a warning and falls back to auto-generating one.
-Orchestrators that use string identifiers (Temporal workflow_id,
-Airflow dag_run_id) should hash the identifier into a deterministic
-UUID with `uuid.uuid5`.
+Orchestrators that use string identifiers (a Temporal Workflow ID, an
+Airflow DAG id and run id) should hash the identifier into a
+deterministic UUID with `uuid.uuid5`.
 
-### Temporal workflow example
+### Temporal example
+
+Call `init()` in the activity, where the model calls are made. It cannot
+go in the workflow: Temporal's sandbox refuses it there
+(`RestrictedWorkflowAccessError`), and workflow code is replayed.
 
 ```python
 import uuid
-import flightdeck_sensor as fd
-from temporalio import workflow
 
-# Pick any fixed namespace UUID for your deployment. The same
-# workflow_id + namespace always produces the same session UUID,
-# so re-runs of the same workflow all map to the same sessions row.
+import openai
+from temporalio import activity
+
+import flightdeck_sensor as fd
+
+# Any fixed UUID of your own, the same on every worker: the same
+# Workflow ID then always gives the same session id.
 FLIGHTDECK_NS = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
-@workflow.defn
-class MyWorkflow:
-    @workflow.run
-    async def run(self, input):
-        ctx = workflow.info()
-        fd.init(
-            server="http://flightdeck.internal/ingest",
-            token="ftd_...",
-            session_id=str(uuid.uuid5(FLIGHTDECK_NS, ctx.workflow_id)),
+@activity.defn
+def summarize(text: str) -> str:
+    info = activity.info()
+    run = f"{info.namespace}/{info.workflow_id}"
+    fd.init(
+        server="https://flightdeck.internal/ingest",
+        token="ftd_...",
+        session_id=str(uuid.uuid5(FLIGHTDECK_NS, run)),
+    )
+    try:
+        fd.patch()
+        reply = openai.OpenAI().chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": f"Summarize: {text}"}],
         )
-        # If this workflow_id has run before, the backend attaches
-        # this execution to the existing session automatically; the
-        # sensor logs INFO on the first response that confirms it.
-        ...
+        return reply.choices[0].message.content or ""
+    finally:
+        fd.teardown()  # ends the session and unpatches
 ```
+
+The workflow's activities, and an activity that is tried again on another
+worker, all land in one session: each `init()` after the first attaches
+to it. That holds while they run one after another. The sensor keeps one
+session per process, so run one activity at a time in each worker
+process:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+from temporalio.worker import Worker
+
+worker = Worker(
+    client,
+    task_queue="summaries",
+    workflows=[SummaryWorkflow],
+    activities=[summarize],
+    activity_executor=ThreadPoolExecutor(1),
+    max_concurrent_activities=1,
+)
+```
+
+When a workflow starts activities in parallel and more than one worker
+process takes them, they run at the same time, and the first to finish
+would end the session of the others. Give each activity its own session
+instead, by hashing its id as well (it stays the same when the activity
+is tried again):
+
+```python
+run = f"{info.namespace}/{info.workflow_id}/{info.activity_id}"
+```
+
+A Stop from the dashboard raises `DirectiveError` in the activity, and a
+spent token budget raises `BudgetExceededError` or `DirectiveError`. List
+both names in the `non_retryable_error_types` of the activity's
+`RetryPolicy`, or Temporal tries the activity again and the run goes on.
+
+"Durable execution" in ARCHITECTURE.md has the identifier to use in
+Prefect and Airflow and for an activity that no workflow started (its
+`workflow_id` is `None`), an attempt that overlaps its retry, and what a
+retry does to the token counts and to a spent budget.
 
 The sensor logs a single WARNING at `init()` time whenever a custom
 `session_id` is in play so the behaviour is visible in operational

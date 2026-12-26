@@ -59,6 +59,7 @@ PATCHABLE = (
     "claude_agent_sdk",
     "agents",
     "google.genai.models",
+    "google.genai._gaos.interactions",
     "google.adk.runners",
 )
 # Bound for the wait for litellm's price-list fetch, and its polling step.
@@ -212,6 +213,13 @@ def _use(sdk: str, server: str) -> bool:
         client = genai.Client(api_key="test-key", http_options={"base_url": server})
         client.models.generate_content(model="gemini-3.1-flash-lite", contents="hi")
         return "_flightdeck_patched" in models.Models.__dict__
+    if sdk == "google.genai._gaos.interactions":
+        from google import genai
+
+        client = genai.Client(api_key="test-key", http_options={"base_url": server})
+        client.interactions.create(model="gemini-3.1-flash-lite", input="hi")
+        # Loaded by the first ``client.interactions``.
+        return "_flightdeck_patched" in sys.modules[sdk].Interactions.__dict__
     if sdk == "google.adk.runners":
         return asyncio.run(_run_adk_agent(server))
     raise ValueError(sdk)

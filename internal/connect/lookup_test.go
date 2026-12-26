@@ -106,7 +106,7 @@ func TestLookup_LinksAreFollowed(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if det := d.finder(wslKernel, "9p").detect("codex", "codex"); det.Found || !strings.Contains(det.Elsewhere, link) {
+	if det := d.finder(wslKernel, "9p").detect("codex", "codex"); det.Found || !strings.HasPrefix(det.Elsewhere, "on Windows, at "+real+";") {
 		t.Errorf("a link here to a program there: %+v", det)
 	}
 }

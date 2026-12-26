@@ -61,6 +61,10 @@ func (f finder) look(command string) (path, windows string) {
 			}
 			if windows == "" {
 				windows = found
+				// A link in a Linux folder: name the program it leads to.
+				if real, err := filepath.EvalSymlinks(found); err == nil && !f.onWindowsDrive(dir) {
+					windows = real
+				}
 			}
 		}
 		if windows != "" || !f.onWindowsDrive(dir) {

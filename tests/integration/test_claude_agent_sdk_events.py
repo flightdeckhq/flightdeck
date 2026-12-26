@@ -6,8 +6,10 @@ protocol, so the CLI-facing ``InternalClient.process_query`` is the one
 thing replaced: the fake
 yields real SDK message objects (``SystemMessage`` init, streamed
 ``AssistantMessage`` blocks, ``ResultMessage``) exactly as the SDK
-parses them from the CLI. Everything from the interceptor to Postgres
-runs for real.
+parses them from the CLI. For a ``ClaudeSDKClient`` the subprocess
+transport is replaced instead, and the client's own code connects and
+disconnects. Everything from the interceptor to the database runs for
+real.
 """
 
 from __future__ import annotations
@@ -35,13 +37,18 @@ from .conftest import (
     INGESTION_URL,
     TOKEN,
     auth_headers,
+    create_policy,
     delete_flavor_data,
+    delete_policy,
+    get_session_detail,
     post_directive,
+    query_directives,
     query_rows,
     wait_until,
 )
 from .test_sensor_e2e import (
     _force_reset_sensor,
+    _query_event_content_for_session,
     _query_events_for_flavor,
 )
 
@@ -908,3 +915,322 @@ def test_how_each_turn_ended_is_stored(
     assert _estimated_cost(unique_flavor) == pytest.approx(
         (200 * MAIN_INPUT + 6 * MAIN_OUTPUT) / 1_000_000
     )
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
+@pytest.mark.parametrize(
+    ("notice", "failure", "error"),
+    [
+        # A refusal has no HTTP status: Claude Code's notice of it is the
+        # llm_error's text and no other event's.
+        (
+            {"error": "invalid_request", "stop_reason": "refusal"},
+            {
+                "terminal_reason": "api_error",
+                "stop_reason": "refusal",
+                "result": "API Error: SECRET notice",
+            },
+            {"type": "api_error"},
+        ),
+        (
+            {"error": "server_error"},
+            {
+                "terminal_reason": "api_error",
+                "api_error_status": 500,
+                "result": "API Error: 500 SECRET",
+            },
+            {
+                "type": "api_error",
+                "http_status": 500,
+                "message": "API Error: 500 SECRET",
+            },
+        ),
+        (
+            None,
+            {"subtype": "error_max_turns", "errors": ["SECRET: out of turns"]},
+            {"type": "error_max_turns", "message": "SECRET: out of turns"},
+        ),
+    ],
+    ids=["refusal", "api_error", "max_turns"],
+)
+def test_a_failed_runs_text_is_stored_only_under_capture(
+    fake_cli: dict[str, Any],
+    unique_flavor: str,
+    notice: dict[str, Any] | None,
+    failure: dict[str, Any],
+    error: dict[str, Any],
+    capture_prompts: bool,
+) -> None:
+    sdk = claude_agent_sdk
+    sdk_session = fake_cli["session"]
+    result = {
+        "subtype": "success",
+        "duration_ms": 900,
+        "duration_api_ms": 800,
+        "is_error": True,
+        "num_turns": 1,
+        "session_id": sdk_session,
+    }
+    fake_cli["script"] = [
+        _messages(sdk_session)[0],
+        sdk.AssistantMessage(
+            content=[sdk.TextBlock(text="SECRET reply")],
+            model=MAIN_MODEL,
+            message_id="msg_it_failed",
+            usage={"input_tokens": 100, "output_tokens": 3},
+        ),
+    ]
+    if notice is not None:
+        # Claude Code's own message about the failed call.
+        fake_cli["script"].append(
+            sdk.AssistantMessage(
+                content=[sdk.TextBlock(text=failure["result"])],
+                model="<synthetic>",
+                message_id="msg_it_notice",
+                **notice,
+            )
+        )
+    fake_cli["script"].append(sdk.ResultMessage(**{**result, **failure}))
+    _run(capture_prompts=capture_prompts, messages=len(fake_cli["script"]))
+
+    wait_until(
+        lambda: (
+            "session_end"
+            in [e["event_type"] for e in _sdk_events(unique_flavor, sdk_session)]
+        ),
+        timeout=15,
+        msg=f"no session_end for SDK session {sdk_session}",
+    )
+    events = _sdk_events(unique_flavor, sdk_session)
+    end = next(e for e in events if e["event_type"] == "session_end")
+    assert end["payload"]["state"] == "error"
+    quoted = []
+    if notice is not None:
+        said = f"Claude Code API error: {notice['error']}"
+        quoted = [f"{said}: {failure['result']}" if capture_prompts else said]
+    assert [
+        e["payload"]["error"]["error_message"]
+        for e in events
+        if e["event_type"] == "llm_error"
+    ] == quoted
+    contents = _query_event_content_for_session(sdk_session)
+    if capture_prompts:
+        assert end["payload"]["error"] == error
+        assert len(contents) == 1
+        assert "SECRET reply" in repr(contents)
+        assert "SECRET reply" not in repr(events)
+    else:
+        assert end["payload"]["error"] == {
+            k: v for k, v in error.items() if k != "message"
+        }
+        assert contents == []
+        assert "SECRET" not in repr(events)
+
+
+class _ClientCli:
+    """The CLI process of one ``ClaudeSDKClient`` connection: it answers
+    the SDK's control requests and plays one turn per prompt."""
+
+    def __init__(self, options: Any, turns: list[Any]) -> None:
+        self._options = options
+        self._turns = iter(turns)
+        self._out: asyncio.Queue[Any] = asyncio.Queue()
+
+    async def connect(self) -> None:
+        return None
+
+    async def write(self, data: str) -> None:
+        message = json.loads(data)
+        if message["type"] == "control_request":
+            answer = {
+                "subtype": "success",
+                "request_id": message["request_id"],
+                "response": {},
+            }
+            self._out.put_nowait({"type": "control_response", "response": answer})
+        else:
+            for frame in next(self._turns):
+                self._out.put_nowait(frame)
+
+    async def read_messages(self) -> Any:
+        while (frame := await self._out.get()) is not None:
+            if isinstance(frame, Exception):
+                raise frame
+            await _pause()
+            if callable(frame):
+                await frame(self._options)
+            else:
+                yield frame
+
+    async def close(self) -> None:
+        self._out.put_nowait(None)
+
+    async def end_input(self) -> None:
+        return None
+
+    def is_ready(self) -> bool:
+        return True
+
+
+def _client_turn(
+    sdk_session: str, message_ids: list[str], total: tuple[int, int], *steps: Any
+) -> list[Any]:
+    """What the CLI writes in a turn with a call of 90 input tokens per
+    message id; ``total`` is what its result states for the whole session,
+    in input and output tokens."""
+    calls = [
+        {
+            "type": "assistant",
+            "parent_tool_use_id": None,
+            "message": {
+                "id": message_id,
+                "model": MAIN_MODEL,
+                "content": [{"type": "text", "text": "ok"}],
+                "usage": {"input_tokens": 90, "output_tokens": 2},
+            },
+        }
+        for message_id in message_ids
+    ]
+    result = {
+        "type": "result",
+        "subtype": "success",
+        "duration_ms": 1200,
+        "duration_api_ms": 1000,
+        "is_error": False,
+        "num_turns": len(calls),
+        "session_id": sdk_session,
+        "usage": {"output_tokens": 10 * len(calls)},
+        "modelUsage": {MAIN_MODEL: {"inputTokens": total[0], "outputTokens": total[1]}},
+    }
+    init = {
+        "type": "system",
+        "subtype": "init",
+        "session_id": sdk_session,
+        "model": MAIN_MODEL,
+        "apiKeySource": "ANTHROPIC_API_KEY",
+    }
+    return [init, *calls, *steps, result]
+
+
+@pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("first_dies", [False, True])
+def test_a_client_that_connects_again_adds_to_its_session_and_its_budget(
+    unique_flavor: str, monkeypatch: pytest.MonkeyPatch, first_dies: bool
+) -> None:
+    """The first connection stays within the flavor's budget; the second
+    resumes its session, crosses the budget, and is stopped."""
+    from claude_agent_sdk._internal.transport import subprocess_cli
+
+    sdk_session = str(uuid.uuid4())
+    resumed_with: list[Any] = []
+    answers: list[Any] = []
+
+    async def over_budget(options: Any) -> None:
+        # In a thread, so that the application reads on meanwhile.
+        await asyncio.to_thread(
+            wait_until,
+            lambda: bool(query_directives(sdk_session)),
+            timeout=15,
+            msg=f"no directive for SDK session {sdk_session}",
+        )
+        gate = options.hooks["PreToolUse"][-1].hooks[0]
+        answers.append(await gate({"tool_name": "Bash", "tool_input": {}}, "t1", None))
+
+    # Poll at once rather than after the run has been idle.
+    monkeypatch.setattr(sdk_mod, "_POLL_IDLE_SECS", 0.0)
+    connections = iter(
+        [
+            [
+                _client_turn(sdk_session, ["m1"], (90, 10)),
+                [RuntimeError("the CLI died")],
+            ],
+            [_client_turn(sdk_session, ["m2", "m3"], (270, 30), over_budget)],
+        ]
+    )
+
+    def start(prompt: Any, options: Any) -> _ClientCli:
+        resumed_with.append(options.resume)
+        return _ClientCli(options, next(connections))
+
+    monkeypatch.setattr(subprocess_cli, "SubprocessCLITransport", start)
+
+    async def turn(client: Any) -> None:
+        await client.query(PROMPT)
+        async for _ in client.receive_response():
+            pass
+
+    async def go() -> None:
+        client = claude_agent_sdk.ClaudeSDKClient()
+        await client.connect()
+        await turn(client)
+        if first_dies:
+            with pytest.raises(Exception, match="the CLI died"):
+                await turn(client)
+        else:
+            await client.disconnect()
+        # A real CLI takes far longer to start than the worker to write
+        # the session's row.
+        await asyncio.to_thread(
+            wait_until,
+            lambda: bool(_sdk_events(unique_flavor, sdk_session)),
+            timeout=15,
+            msg=f"SDK session {sdk_session} never landed",
+        )
+        client.options.resume = sdk_session
+        await client.connect()
+        await turn(client)
+        await client.disconnect()
+
+    policy = create_policy("flavor", unique_flavor, token_limit=150, block_at_pct=100)
+    try:
+        flightdeck_sensor.init(server=INGESTION_URL, token=TOKEN)
+        flightdeck_sensor.patch()
+        asyncio.run(go())
+        flightdeck_sensor.teardown()
+
+        def ends() -> int:
+            events = _sdk_events(unique_flavor, sdk_session)
+            return sum(e["event_type"] == "session_end" for e in events)
+
+        wait_until(
+            lambda: ends() == 2,
+            timeout=15,
+            msg=f"SDK session {sdk_session} did not end twice",
+        )
+    finally:
+        delete_policy(policy["id"])
+
+    assert resumed_with == [None, sdk_session]
+    events = _sdk_events(unique_flavor, sdk_session)
+    assert [e["event_type"] for e in events] == [
+        "session_start",
+        "post_call",
+        "session_signal",
+        "session_end",
+        "session_start",
+        "post_call",
+        "post_call",
+        "directive_result",
+        "policy_block",
+        "session_signal",
+        "session_end",
+    ]
+    calls = [e for e in events if e["event_type"] == "post_call"]
+    assert [(c["tokens_input"], c["tokens_output"]) for c in calls] == [
+        (90, 10),
+        (90, 2),
+        (90, 18),
+    ]
+    closed = [
+        e["payload"]["close_reason"] for e in events if e["event_type"] == "session_end"
+    ]
+    assert closed == ["normal_exit", "directive_shutdown"]
+    assert "token budget" in answers[0]["stopReason"]
+    assert query_directives(sdk_session)[0]["reason"] == "token_budget_exceeded"
+
+    detail = get_session_detail(sdk_session)
+    assert detail["session"]["state"] == "closed"
+    # What Claude Code states for the session after both connections.
+    assert detail["session"]["tokens_used"] == 270 + 30
+    assert len(detail["attachments"]) == 1, "the second connection re-attached"

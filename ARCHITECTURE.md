@@ -327,7 +327,7 @@ flightdeck/
 │   │       └── crewai_mcp.py   # Opt-in fixup for the mcpadapt → CrewAI args_schema JSON Schema bug
 │   └── tests/
 │       ├── conftest.py         # Mock control plane + provider fixtures
-│       └── unit/               # 50 test files, plus the child-process helpers some of them run
+│       └── unit/               # The unit tests, plus the child-process helpers some of them run
 │           ├── _child_process.py
 │           ├── _lazy_patch_child.py
 │           ├── _signal_child.py
@@ -3231,9 +3231,9 @@ stream instead. The `query()` wrap sits on the SDK's internal
 so a caller that imported `query` before `patch()` ran is still
 observed; the SDK version is pinned below 0.3 for that reason.
 
-Each `query()` call, and each `ClaudeSDKClient` connection, is one
-Flightdeck session. Its id is the Claude Code session id the SDK's
-`init` message reports, and it belongs to a separate agent:
+Each `query()` call, and each `ClaudeSDKClient` connection, is one run,
+reported as a Flightdeck session. Its id is the Claude Code session id
+the SDK's `init` message reports, and it belongs to a separate agent:
 `client_type=claude_agent_sdk`, with the sensor's `agent_type`,
 `agent_name`, `user`, `hostname` and flavor (the agent id differs from
 the sensor session's because `client_type` is part of its derivation).
@@ -3260,9 +3260,31 @@ the run does: the `query()` stream is exhausted or closed, or the
 an `error` with `type` (the result's `terminal_reason`, else its
 `subtype`), `http_status` when an API call failed with one, and, only
 under `capture_prompts`, `message`: the result's `errors`, or its text
-when an API error is what it holds. The result's text is otherwise the
-model's own words (a refusal, for one), which the run's last `post_call`
-already carries under capture.
+when an API call failed with an HTTP status. A model call that failed
+without one is quoted by its `llm_error` alone. A refusal is such a call:
+Claude Code closes the turn with a message of its own (`error`
+`invalid_request`, `stop_reason` `refusal`) and repeats its text as the
+result, and what the model wrote before it stopped is in the call's
+content like any reply.
+
+A client can connect again after it disconnected, or after its connection
+failed. Each connection is observed on its own, when `connect()` is
+called: for the sensor session active then, from the client's options as
+they are then, and with callbacks of its own. So a client built before
+`init` or `patch` is observed from its next connection, a change to its
+options between two connections counts, and a stop or a budget notice
+ends with the run it came for. The options are copied for the connection:
+the client's `options` stay the application's own. A `connect()` on a
+client that never disconnected first ends the run before it.
+
+Claude Code keeps the session id when the new connection resumes the
+session (`resume` or `continue_conversation`) and gives another one
+otherwise, and with `fork_session`. The same id is the same Flightdeck
+session: another `session_start` re-opens it (see Session attachment
+flow), the run's events and tokens add to the ones before, and its
+`session_end` closes it again. A connection that resumes is counted like
+any resumed run (see Token counts), also when the same client reported
+the run before.
 
 A client's messages are read from `receive_messages()` and from
 `receive_response()`, both wrapped: with the SDK's
@@ -3447,6 +3469,27 @@ Control), else it is null.
 
 A tool's result and error text are held in memory only until its event is
 sent.
+
+**Text outside content.** Captured text goes in an event's `content`.
+Three fields outside it can hold text the SDK supplies too, and hold it
+only under `capture_prompts`:
+
+| Field | Capture on | Capture off |
+|---|---|---|
+| `error.message` of a `tool_call` or `mcp_tool_call` | the failed tool's error text | `<redacted>` |
+| `error.error_message` of an `llm_error` | `Claude Code API error: <error value, else HTTP status>`, then the result's text, cut at 200 characters | the same without the text |
+| `error.message` of a `session_end` | the result's `errors`, or its text when an API call failed with an HTTP status, cut at 1000 characters | absent |
+
+An event's other strings are names, ids, the run's context and Claude
+Code's own fixed values: a result's `subtype`, `terminal_reason` and
+`stop_reason`, the `error` value of a failed call, a refusal's
+`decision_reason_type`, and what started a turn or a compaction. Some
+of the SDK's text is read in neither mode: the wording of a
+`permission_denied` message (`message`, `decision_reason`), the inputs in
+a result's `permission_denials`, its `structured_output`, a background
+task's summary, and what the CLI writes to stderr, which goes to the
+application's `stderr` callback when it set one and else to the process's
+own stderr.
 
 The billing mode follows the plugin's precedence, over the CLI's
 environment (the process's, overlaid by the options' `env`): an explicit
@@ -12455,7 +12498,11 @@ Prompts tab shows its captured text instead, and without it the
 capture-disabled message for a signal whose text the plugin always
 sends while capture is on (`context_compacted`, `notification`,
 `task_created`, `task_completed`, `elicitation_requested`), otherwise
-"This event carries no captured text." An embeddings event's Prompts
+"This event carries no captured text." A `context_compacted` signal of a
+Claude Agent SDK run (`client_type` is `claude_agent_sdk`, on the event
+from `GET /v1/events` and otherwise on its run) reads the latter: the SDK
+does not give the summary, whatever the capture setting.
+An embeddings event's Prompts
 tab (the drawer passes `PromptViewer` the event's type and its
 `output_dimensions`) shows, under the provider header, the input its
 request sent, under the provider's name for it: Input for an OpenAI or
@@ -12784,7 +12831,11 @@ a call from a client that reports none keeps its base rows. An event
 that names no model (Claude Code's prompt record over OpenTelemetry
 carries none) shows `—` in its Model row and leaves the model out of
 its feed line, a line with nothing else reading `—`; no surface shows
-a model it was not told. A streaming block that holds only `ttft_ms`
+a model it was not told. A `post_call`'s feed line ends `calls not in
+the stream` when its `provider_metadata.query_source` is `unlisted`, and
+`output estimated` when it has an `output_tokens_source`, whichever its
+value; `<EnrichmentSummary>`'s provider metadata lists both keys as
+sent. A streaming block that holds only `ttft_ms`
 and `final_outcome` lists TTFT and Stream outcome and no chunk rows.
 
 The same `<EnrichmentSummary>` and `<SurroundingEventsList>`
@@ -14630,8 +14681,14 @@ interrupted`, then who stopped it when `interrupted_by` says so (`by
 user`, `by another session`, `by a hook or service`) and the reason
 unless it is `stop` or `other` (`turn interrupted · by user · permission
 denied`); for any other outcome it reads `turn ended · <outcome>`. The
-other two read `skill command · /<command_name> · <tool_name>` and
-`directory added · <directory>`.
+SDK's `success` is left out, being what a turn is expected to do, and
+reads `failed` when `is_error` is true, since the SDK also says `success`
+of a turn that ended on an API failure. Either line then gives the turn's
+time, its model turns and its reported cost, each when the signal has it:
+`turn ended · 12.4s · 3 model turns · $0.012 reported`, `turn ended ·
+error_max_turns · 1m 5s · 20 model turns`. The other two read
+`skill command · /<command_name> · <tool_name>` and `directory added ·
+<directory>`.
 
 Two signals come from a framework rather than a hook. `agent_handoff`,
 on the agent that hands off, with `signal_data` `from` and `to` (the

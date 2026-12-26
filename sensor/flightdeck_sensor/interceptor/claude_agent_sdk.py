@@ -8,8 +8,9 @@ interceptor wraps the SDK's internal ``InternalClient.process_query``
 SDK's message stream (ARCHITECTURE.md, Sensor > Claude Agent SDK):
 
 * each ``query()`` call, and each ``ClaudeSDKClient`` connection, is one
-  session whose id is the Claude Code session id the ``init`` message
-  reports, under a ``claude_agent_sdk`` agent;
+  run, reported as a session whose id is the Claude Code session id the
+  ``init`` message reports, under a ``claude_agent_sdk`` agent; a run that
+  resumes a session has its id, and re-opens it;
 * ``init`` -> ``session_start``; each assistant message (by message id)
   -> ``post_call``, its tokens settled at the turn's result, with one
   more per model for the calls the stream does not show; each
@@ -522,7 +523,6 @@ class SdkRun:
         )
         self._prompt: str | None = None
         self._tokens_used = 0
-        self._resumed = resumed
         self._ledger = usage.UsageLedger(resumed=resumed)
         # With partial messages: the message each chain is streaming, and
         # the usage each message ended with.
@@ -630,6 +630,8 @@ class SdkRun:
         try:
             self._flush_all()
             if self.session_id is None or self._ended:
+                # An init message read after this opens nothing.
+                self._ended = True
                 return
             for tool_use_id in list(self._waiting):
                 self._send_tool(tool_use_id)
@@ -651,9 +653,10 @@ class SdkRun:
             _log.debug("claude_agent_sdk: ending a run failed", exc_info=True)
 
     def _run_error(self, result: Any) -> dict[str, Any]:
-        """``session_end.error`` of a failed run. The result's text is the
-        model's own words (a refusal, for one) unless an API error is what
-        it holds, and any text ships only under capture."""
+        """``session_end.error`` of a failed run. Its ``message`` ships only
+        under capture: the result's ``errors``, or its text when an API call
+        failed with a status. Any other failed model call, a refusal for one,
+        is quoted by the turn's ``llm_error`` alone."""
         status = getattr(result, "api_error_status", None)
         reason = getattr(result, "terminal_reason", None) or getattr(result, "subtype", None)
         error: dict[str, Any] = {"type": str(reason or "error")}
@@ -676,16 +679,17 @@ class SdkRun:
         session_id = data.get("session_id")
         if not isinstance(session_id, str) or not session_id or session_id == self.session_id:
             return
+        if self._ended:
+            # Read by a task still draining the client's messages while it
+            # disconnects: nothing would end a session opened now.
+            return
         if self.session_id is not None:
-            # A new Claude Code session on the same client: the previous
+            # A new Claude Code session on the same connection: the previous
             # one ends here. A callback of the new one can have run
             # before its init message was read.
             early = {k: t for k, t in self._tools.items() if t.session == session_id}
-            # A client that disconnected and connects again starts the CLI
-            # with the same options.
-            reconnected = self._ended
             self.end()
-            self._ledger.reset(resumed=self._resumed and reconnected)
+            self._ledger.reset()
             self._tools = early
             self._waiting.clear()
             self._sent_tools.clear()
@@ -1729,7 +1733,6 @@ def _observe(options: Any, transport: Any) -> tuple[SdkRun | None, Any]:
 
 
 _CLIENT_METHODS = (
-    "__init__",
     "connect",
     "query",
     "receive_messages",
@@ -1741,23 +1744,33 @@ _CLIENT_METHODS = (
 def _patch_client(client_cls: Any) -> None:
     for name in _CLIENT_METHODS:
         _originals[f"client.{name}"] = getattr(client_cls, name)
-    original_init = _originals["client.__init__"]
     original_connect = _originals["client.connect"]
     original_client_query = _originals["client.query"]
     original_receive = _originals["client.receive_messages"]
     original_receive_response = _originals["client.receive_response"]
     original_disconnect = _originals["client.disconnect"]
 
-    def client_init(self: Any, options: Any = None, transport: Any = None) -> None:
-        run, options = _observe(options, transport)
-        original_init(self, options, transport)
-        self._flightdeck_run = run
-
     async def connect(self: Any, prompt: Any = None) -> None:
-        run = getattr(self, "_flightdeck_run", None)
+        """Observe the connection as a run of its own, from the client's
+        options as they are now: a client can connect again, and with
+        ``resume`` it gets the Claude Code session it had."""
+        previous = getattr(self, "_flightdeck_run", None)
+        if previous is not None:
+            # Over already, unless the client never disconnected.
+            previous.end()
+        options = self.options
+        run, observed = _observe(options, getattr(self, "_custom_transport", None))
+        self._flightdeck_run = run
         if run is not None:
             run.set_prompt(prompt)
-        await original_connect(self, prompt)
+        # The SDK reads what it gives the CLI from the client while it
+        # connects. After that the options are the application's again, so
+        # the next connection does not get this one's callbacks too.
+        self.options = observed
+        try:
+            await original_connect(self, prompt)
+        finally:
+            self.options = options
 
     async def client_query(self: Any, prompt: Any, session_id: str = "default") -> None:
         run = getattr(self, "_flightdeck_run", None)
@@ -1787,7 +1800,6 @@ def _patch_client(client_cls: Any) -> None:
             run.end()
         await original_disconnect(self)
 
-    client_cls.__init__ = client_init
     client_cls.connect = connect
     client_cls.query = client_query
     client_cls.receive_messages = receive_messages

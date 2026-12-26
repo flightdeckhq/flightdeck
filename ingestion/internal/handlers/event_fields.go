@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"unicode"
@@ -19,44 +20,13 @@ import (
 // worker's struct tags, and the streaming block and the llm_error error
 // object to the sensor, which builds them.
 
-// eventFieldNames are the top-level fields of an event: the JSON names of
-// the worker's EventPayload.
-var eventFieldNames = []string{
-	"id", "session_id", "flavor", "agent_type", "agent_id", "agent_name",
-	"client_type", "user", "hostname", "event_type", "host", "framework",
-	"model", "tokens_input", "tokens_output", "tokens_total",
-	"tokens_cache_read", "tokens_cache_creation", "tokens_reasoning",
-	"model_requested", "model_served", "provider", "billing_mode",
-	"cost_reported", "cost_source", "tokens_cache_creation_1h",
-	"service_tier", "speed", "inference_geo", "inference_scope",
-	"server_tool_use", "stop_reason", "effort", "tokens_used_session",
-	"token_limit_session", "latency_ms", "tool_name", "tool_use_id",
-	"has_content", "content", "capture_prompts", "timestamp",
-	"directive_name", "directive_action", "directive_status", "result",
-	"error", "duration_ms", "streaming", "source", "threshold_pct",
-	"tokens_used", "token_limit", "from_model", "to_model",
-	"intended_model", "context", "token_id", "token_name", "server_name",
-	"transport", "count", "arguments", "resource_uri", "content_bytes",
-	"mime_type", "prompt_name", "rendered", "mcp_server",
-	"parent_session_id", "agent_role", "incoming_message",
-	"outgoing_message", "state", "server_url", "fingerprint", "policy_id",
-	"scope", "decision_path", "block_on_uncertainty",
-	"server_url_canonical", "fingerprint_old", "fingerprint_new",
-	"name_old", "name_new", "decided_at", "permission_mode", "signal",
-	"signal_data", "protocol_version", "version", "capabilities",
-	"instructions", "attached_at", "policy_decision",
-	"originating_event_id", "originating_call_context", "turn_id", "item_names",
-	"truncated", "sensor_version", "interceptor_versions",
-	"policy_snapshot", "close_reason", "end_reason",
-	"policy_actions_summary", "last_event_id", "policy_decision_at_attach",
-	"policy_entries_orphaned", "estimated_via", "provider_metadata",
-	"policy_decision_pre", "policy_decision_post", "output_dimensions",
-	"retry_attempt", "terminal", "directive_session_ids",
-}
-
-// subagentMessageFieldNames are the fields of an incoming_message or an
-// outgoing_message: the JSON names of the worker's SubagentMessage.
-var subagentMessageFieldNames = []string{"body", "captured_at", "has_content", "content_bytes"}
+// eventFieldNames are the top-level fields of an event, and
+// subagentMessageFieldNames those of an incoming_message or an
+// outgoing_message.
+var (
+	eventFieldNames           = jsonFieldNames(reflect.TypeFor[wireEvent]())
+	subagentMessageFieldNames = jsonFieldNames(reflect.TypeFor[wireSubagentMessage]())
+)
 
 // streamingFieldNames are the fields of a streaming block; its
 // inter_chunk_ms object holds streamTimingKeys.

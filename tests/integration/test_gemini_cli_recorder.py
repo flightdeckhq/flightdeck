@@ -82,7 +82,8 @@ TERMINAL = """
 import sys
 from pathlib import Path
 import record_gemini_cli as r
-r._SCREEN_LIMIT_SECS, r._SETTLED_SECS, r._BEFORE_ENTER_SECS = float(sys.argv[2]), 0.1, 0.0
+from agents import terminal as t
+t.SCREEN_LIMIT_SECS, t.SETTLED_SECS, t.BEFORE_ENTER_SECS = float(sys.argv[2]), 0.1, 0.0
 with r.Sandbox({"gemini-cli": Path(sys.argv[1])}) as box:
     terminal = r.Terminal(box, ["gemini"], {})
     terminal.shows(r.READY)
@@ -361,6 +362,16 @@ def test_a_prompt_that_is_not_logged_is_still_in_the_command_line() -> None:
         seen["system prompts"] += bool(record.get("gen_ai.system_instructions"))
     assert seen["in the command line"] and seen["system prompts"]
     assert not seen["in the record"]
+    # Nor in a span or a metric, whose resource has the command line too.
+    others = {"traces": "resourceSpans", "metrics": "resourceMetrics"}
+    for signal, top in others.items():
+        paths = [*(RECORDED / "tool-no-content-json").glob(f"*-{signal}.json")]
+        assert paths, signal
+        for path in paths:
+            for part in json.loads(path.read_text())[top]:
+                resource = part.pop("resource")
+                assert prompt in json.dumps(resource), path.name
+                assert prompt not in json.dumps(part), path.name
 
 
 _COUNTS = {

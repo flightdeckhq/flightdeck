@@ -81,6 +81,15 @@ type AgentSummaryResponse struct {
 	Series  []AgentSummarySeriesPoint `json:"series"`
 }
 
+// AgentSummariesResponse is the “GET /v1/agents/summaries“ payload:
+// one summary per agent asked for that exists, in the order asked for.
+// “Summaries“ is always non-nil.
+type AgentSummariesResponse struct {
+	Period    string                 `json:"period"`
+	Bucket    string                 `json:"bucket"`
+	Summaries []AgentSummaryResponse `json:"summaries"`
+}
+
 // agentSummaryPeriodToDuration maps the four supported period
 // vocabulary values to their lower-bound offsets. Centralised so
 // the handler's validation list and the store's window
@@ -115,36 +124,114 @@ func truncUnit(name string) (storage.TruncUnit, bool) {
 	return "", false
 }
 
-// AgentSummary runs the totals + series queries for one agent
-// over the requested period. The two queries share the same
-// FROM / WHERE shape; running them sequentially keeps each plan
-// simple and avoids forcing the planner to fold totals into the
-// per-bucket aggregate (which would either need a window function
-// or a CTE that some operators would have to re-explain on call).
+// AgentSummary is agentSummaries for one agent. An agent that does not
+// exist gets zero totals and an empty series, like an idle one: the
+// handler has already answered 404 for it.
+func (s *Store) AgentSummary(
+	ctx context.Context, params AgentSummaryParams,
+) (*AgentSummaryResponse, error) {
+	out, err := s.agentSummaries(ctx, []string{params.AgentID}, params.Period, params.Bucket)
+	if err != nil {
+		return nil, err
+	}
+	return &out[0], nil
+}
+
+// AgentSummaries returns the summary of each agent of agentIDs that
+// exists, in that order. The handler has validated the ids, removed
+// duplicates and bounded their number.
+func (s *Store) AgentSummaries(
+	ctx context.Context, agentIDs []string, period, bucket string,
+) (*AgentSummariesResponse, error) {
+	resp := &AgentSummariesResponse{Period: period, Bucket: bucket, Summaries: []AgentSummaryResponse{}}
+	known, err := s.existingAgents(ctx, agentIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(known) == 0 {
+		return resp, nil
+	}
+	if resp.Summaries, err = s.agentSummaries(ctx, known, period, bucket); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// existingAgents returns the ids of agentIDs that name an agent, in
+// their order and spelling.
+func (s *Store) existingAgents(ctx context.Context, agentIDs []string) ([]string, error) {
+	rows, err := s.reader().QueryContext(ctx, `
+		SELECT CAST(agent_id AS TEXT) FROM agents WHERE `+s.d.InUUIDArray("agent_id", "$1"),
+		s.d.ArrayArg(uuidArgs(agentIDs)))
+	if err != nil {
+		return nil, fmt.Errorf("agent summaries lookup: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	exists := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("agent summaries lookup: %w", err)
+		}
+		exists[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("agent summaries lookup: %w", err)
+	}
+	var known []string
+	for _, id := range agentIDs {
+		if exists[uuidArg(id)] {
+			known = append(known, id)
+		}
+	}
+	return known, nil
+}
+
+// agentSummaries runs the totals, coverage and series queries for the
+// named agents over the requested period and returns one summary per id,
+// in the order of agentIDs (each once). The queries share the same
+// FROM / WHERE shape and are grouped by agent; running them sequentially
+// keeps each plan simple and avoids forcing the planner to fold totals
+// into the per-bucket aggregate (which would either need a window
+// function or a CTE that some operators would have to re-explain on
+// call).
 //
 // Latency percentiles use “event_type = 'post_call'“ only —
 // matching the existing analytics convention for “latency_p50“
 // / “latency_p95“ in analytics.go. Errors count the error events
 // errorEventFilter matches (“llm_error“ and failed “tool_call“);
 // policy events are excluded.
-func (s *Store) AgentSummary(
-	ctx context.Context, params AgentSummaryParams,
-) (*AgentSummaryResponse, error) {
-	dur, ok := agentSummaryPeriodToDuration(params.Period)
+func (s *Store) agentSummaries(
+	ctx context.Context, agentIDs []string, period, bucketName string,
+) ([]AgentSummaryResponse, error) {
+	dur, ok := agentSummaryPeriodToDuration(period)
 	if !ok {
-		return nil, fmt.Errorf("invalid period: %s", params.Period)
+		return nil, fmt.Errorf("invalid period: %s", period)
 	}
-	unit, ok := truncUnit(params.Bucket)
-	if !ok || params.Bucket == "month" {
-		return nil, fmt.Errorf("invalid bucket: %s", params.Bucket)
+	unit, ok := truncUnit(bucketName)
+	if !ok || bucketName == "month" {
+		return nil, fmt.Errorf("invalid bucket: %s", bucketName)
 	}
 
 	end := time.Now().UTC()
 	start := end.Add(-dur)
 	d := s.d
 
+	// An agent the queries return no row for had no activity.
+	out := make([]AgentSummaryResponse, len(agentIDs))
+	byID := make(map[string]*AgentSummaryResponse, len(agentIDs))
+	for i, id := range agentIDs {
+		out[i] = AgentSummaryResponse{
+			AgentID: id,
+			Period:  period,
+			Bucket:  bucketName,
+			Totals:  AgentSummaryTotals{ModelsUnpriced: []string{}, BillingModes: []string{}},
+			Series:  []AgentSummarySeriesPoint{},
+		}
+		byID[uuidArg(id)] = &out[i]
+	}
+
 	costExpr := s.costAggregateSQL()
-	priceJoin := s.q.priceJoin()
 	errorFilter := s.errorEventFilter()
 
 	// Per-metric aggregates as CASE expressions (a FILTER clause has
@@ -155,13 +242,24 @@ func (s *Store) AgentSummary(
 	errorsAgg := "COUNT(CASE WHEN " + errorFilter + " THEN 1 END)"
 	postCallLatency := "CASE WHEN e.event_type = 'post_call' THEN e.latency_ms END"
 
+	const sessionJoin = "JOIN sessions s ON e.session_id = s.session_id"
+	const agentKey = "CAST(s.agent_id AS TEXT)"
+	from := `
+		FROM events e
+		` + sessionJoin + `
+		` + s.q.priceJoin() + `
+		WHERE ` + d.InUUIDArray("s.agent_id", "$1") + `
+		  AND e.occurred_at >= $2
+		  AND e.occurred_at < $3`
+	agents := d.ArrayArg(uuidArgs(agentIDs))
+
 	// Totals query.
 	//
 	// The cost expression (costAggregateSQL) carries its own filter to
 	// the priced events (post_call, embeddings and failed streams'
-	// llm_error), and the price lookup (queries.priceJoin) yields no
-	// row for any other event, so the query can scan every event of
-	// the agent. Tokens count the same calls and failed streams as the
+	// llm_error), whatever row the price lookup (queries.priceJoin)
+	// finds for another event, so the query can scan every event of
+	// the agents. Tokens count the same calls and failed streams as the
 	// analytics tokens metric (tokenEventFilter).
 	//
 	// COUNT(DISTINCT session_id) is unfiltered: an agent's
@@ -169,110 +267,89 @@ func (s *Store) AgentSummary(
 	// least one event regardless of event type — matching the
 	// operator-facing definition recorded in
 	// AgentSummaryTotals's docstring.
-	totalsSQL := `
+	totalsSQL := withCTEs(`
 		SELECT
-			` + tokensAgg + ` AS tokens,
-			` + errorsAgg + ` AS errors,
+			`+agentKey+` AS agent,
+			`+tokensAgg+` AS tokens,
+			`+errorsAgg+` AS errors,
 			COUNT(DISTINCT e.session_id) AS sessions,
-			COALESCE(` + costExpr + `, 0) AS cost_usd,
-			COALESCE(` + d.Percentile("0.5", postCallLatency) + `, 0) AS p50,
-			COALESCE(` + d.Percentile("0.95", postCallLatency) + `, 0) AS p95
-		FROM events e
-		JOIN sessions s ON e.session_id = s.session_id
-		` + priceJoin + `
-		WHERE s.agent_id = $1
-		  AND e.occurred_at >= $2
-		  AND e.occurred_at < $3
-	`
-
-	resp := &AgentSummaryResponse{
-		AgentID: params.AgentID,
-		Period:  params.Period,
-		Bucket:  params.Bucket,
-		Series:  []AgentSummarySeriesPoint{},
-	}
-
-	agentID := uuidArg(params.AgentID)
-	var totals AgentSummaryTotals
-	var costUSD, p50, p95 float64
-	if err := s.reader().QueryRowContext(ctx, totalsSQL,
-		agentID, start, end,
-	).Scan(
-		&totals.Tokens,
-		&totals.Errors,
-		&totals.Sessions,
-		&costUSD,
-		&p50,
-		&p95,
-	); err != nil {
+			COALESCE(`+costExpr+`, 0) AS cost_usd,
+			COALESCE(`+d.Percentile("0.5", postCallLatency)+`, 0) AS p50,
+			COALESCE(`+d.Percentile("0.95", postCallLatency)+`, 0) AS p95`+from+`
+		GROUP BY s.agent_id
+	`, s.q.priceCTE())
+	totals, err := s.reader().QueryContext(ctx, totalsSQL, agents, start, end)
+	if err != nil {
 		return nil, fmt.Errorf("agent summary totals: %w", err)
 	}
-	totals.CostUSD = costUSD
-	totals.LatencyP50MS = int64(p50)
-	totals.LatencyP95MS = int64(p95)
-	coverage, err := s.costCoverage(ctx, start, end,
-		"JOIN sessions s ON e.session_id = s.session_id", "AND s.agent_id = $3",
-		agentID)
+	defer func() { _ = totals.Close() }()
+	for totals.Next() {
+		var agent string
+		var t AgentSummaryTotals
+		var p50, p95 float64
+		if err := totals.Scan(&agent, &t.Tokens, &t.Errors, &t.Sessions, &t.CostUSD, &p50, &p95); err != nil {
+			return nil, fmt.Errorf("agent summary totals scan: %w", err)
+		}
+		t.LatencyP50MS = int64(p50)
+		t.LatencyP95MS = int64(p95)
+		t.ModelsUnpriced, t.BillingModes = []string{}, []string{}
+		byID[agent].Totals = t
+	}
+	if err := totals.Err(); err != nil {
+		return nil, fmt.Errorf("agent summary totals rows: %w", err)
+	}
+
+	coverage, err := s.costCoverage(ctx, start, end, agentKey,
+		sessionJoin, "AND "+d.InUUIDArray("s.agent_id", "$3"), agents)
 	if err != nil {
 		return nil, fmt.Errorf("agent summary: %w", err)
 	}
-	totals.ModelsUnpriced = nonNil(coverage.ModelsUnpriced)
-	totals.PartialEstimate = len(coverage.ModelsUnpriced) > 0
-	totals.BillingModes = nonNil(coverage.BillingModes)
-	resp.Totals = totals
+	for agent, c := range coverage {
+		t := &byID[agent].Totals
+		t.ModelsUnpriced = nonNil(c.ModelsUnpriced)
+		t.PartialEstimate = len(c.ModelsUnpriced) > 0
+		t.BillingModes = nonNil(c.BillingModes)
+	}
 
 	// Series query. The bucket name was validated against the
 	// hour/day/week whitelist above, so the truncation unit is safe
 	// to render. Buckets with no rows simply don't appear; the chart
 	// code handles the gap rather than the query padding with zeros.
-	seriesSQL := `
+	seriesSQL := withCTEs(`
 		SELECT
-			` + d.DateTrunc(unit, "e.occurred_at") + ` AS bucket,
-			` + tokensAgg + ` AS tokens,
-			` + errorsAgg + ` AS errors,
+			`+agentKey+` AS agent,
+			`+d.DateTrunc(unit, "e.occurred_at")+` AS bucket,
+			`+tokensAgg+` AS tokens,
+			`+errorsAgg+` AS errors,
 			COUNT(DISTINCT e.session_id) AS sessions,
-			COALESCE(` + costExpr + `, 0) AS cost_usd,
-			COALESCE(` + d.Percentile("0.95", postCallLatency) + `, 0) AS p95
-		FROM events e
-		JOIN sessions s ON e.session_id = s.session_id
-		` + priceJoin + `
-		WHERE s.agent_id = $1
-		  AND e.occurred_at >= $2
-		  AND e.occurred_at < $3
-		GROUP BY bucket
-		ORDER BY bucket
-	`
-
-	rows, err := s.reader().QueryContext(ctx, seriesSQL, agentID, start, end)
+			COALESCE(`+costExpr+`, 0) AS cost_usd,
+			COALESCE(`+d.Percentile("0.95", postCallLatency)+`, 0) AS p95`+from+`
+		GROUP BY s.agent_id, bucket
+		ORDER BY s.agent_id, bucket
+	`, s.q.priceCTE())
+	series, err := s.reader().QueryContext(ctx, seriesSQL, agents, start, end)
 	if err != nil {
 		return nil, fmt.Errorf("agent summary series: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
+	defer func() { _ = series.Close() }()
+	for series.Next() {
+		var agent string
 		var pt AgentSummarySeriesPoint
 		var bucket storage.Time
-		var pCost, p95 float64
-		if err := rows.Scan(
-			&bucket,
-			&pt.Tokens,
-			&pt.Errors,
-			&pt.Sessions,
-			&pCost,
-			&p95,
-		); err != nil {
+		var p95 float64
+		if err := series.Scan(&agent, &bucket, &pt.Tokens, &pt.Errors, &pt.Sessions, &pt.CostUSD, &p95); err != nil {
 			return nil, fmt.Errorf("agent summary series scan: %w", err)
 		}
 		pt.TS = bucket.Time.UTC()
-		pt.CostUSD = pCost
 		pt.LatencyP95MS = int64(p95)
+		resp := byID[agent]
 		resp.Series = append(resp.Series, pt)
 	}
-	if err := rows.Err(); err != nil {
+	if err := series.Err(); err != nil {
 		return nil, fmt.Errorf("agent summary series rows: %w", err)
 	}
 
-	return resp, nil
+	return out, nil
 }
 
 // nonNil returns s, or an empty slice for nil, so a JSON field renders

@@ -178,6 +178,25 @@ func TestLogCap_LeavesEveryOtherOutputAlone(t *testing.T) {
 	}
 }
 
+// A log in the data dir that this process may not read is no error while
+// its output goes to another file, however large that one is.
+func TestLogCap_AnUnreadableLogIsNoErrorWhenTheOutputIsAnotherFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, datadir.ServiceLogFile), filepath.Join(dir, "my.log")
+	if err := os.WriteFile(path, []byte("not ours to read\n"), 0o200); err != nil {
+		t.Fatal(err)
+	}
+	fillLog(t, other, "the user's", maxLogBytes)
+	out := openOutput(t, other, os.O_APPEND)
+	if size, err := (outputLog{stdout: out, stderr: out, path: path}).moveAside(); err != nil || size != 0 {
+		t.Fatalf("moveAside = %d, %v; want nothing done", size, err)
+	}
+	assertNoPreviousLog(t, path)
+}
+
 // When the copy cannot be made, the log keeps its lines.
 func TestLogCap_ACopyThatFailsLeavesTheLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), datadir.ServiceLogFile)

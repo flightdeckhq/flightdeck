@@ -101,6 +101,15 @@ flightdeck:
   # dashboard's origin (https://flightdeck.example.com) to refuse
   # browser calls from anywhere else.
   corsOrigin: ""
+  # Whether content (prompts, responses, tool input and output) that
+  # arrives over OpenTelemetry may be stored. "declared": when the
+  # exporter declares flightdeck.capture_prompts=true. "off": never,
+  # whatever an exporter declares. The render refuses any other value.
+  # The sensor and the Claude Code plugin have capture settings of their
+  # own, which this does not change. An image of v0.11.0 or older
+  # ignores it. guides/opentelemetry.md, "Storing no content from
+  # OpenTelemetry", has the details.
+  otlpContent: declared
   # Events per minute each access token may send to one pod; the
   # sensor, the plugin and the OpenTelemetry exporters share a token's
   # budget.
@@ -382,7 +391,7 @@ ingress:
   enabled: false
   className: ""
   # The OpenTelemetry receiver under /ingest accepts request bodies up
-  # to 4 MiB; an ingress controller with a smaller default (ingress-nginx:
+  # to 16 MiB; an ingress controller with a smaller default (ingress-nginx:
   # 1m) needs its body-size annotation raised, as values.prod.yaml does.
   annotations: {}
   host: flightdeck.local

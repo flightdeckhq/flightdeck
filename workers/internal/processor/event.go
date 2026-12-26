@@ -210,9 +210,9 @@ func BuildEventExtra(e consumer.EventPayload) ([]byte, error) {
 	if e.DurationMs != nil {
 		extra["duration_ms"] = *e.DurationMs
 	}
-	// Claude Code's tool_use_id, sent by the plugin on tool_call and
-	// mcp_tool_call so an event maps back to the exact tool invocation
-	// in the transcript. Sensor events never carry it.
+	// Claude Code's tool_use_id, sent by the plugin and by the sensor's
+	// Claude Agent SDK interceptor on tool_call and mcp_tool_call so an
+	// event maps back to the exact tool invocation in the transcript.
 	if e.ToolUseID != "" {
 		extra["tool_use_id"] = e.ToolUseID
 	}
@@ -825,8 +825,8 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 	case "session_signal":
 		// A session change that is not a call (compaction, model
 		// switch): it advances last_seen_at and changes no token
-		// count; a model_switched signal's model becomes the
-		// session's model.
+		// count; the model of a model_switched signal, or of an
+		// Agent SDK run's turn_ended, becomes the session's model.
 		if err := p.session.HandlePostCall(ctx, e); err != nil {
 			return err
 		}

@@ -456,6 +456,9 @@ func (w *Writer) UpgradeSessionContext(ctx context.Context, sessionID string, co
 
 // AppendMCPServerToContext UPSERTs a single MCP server fingerprint
 // dict into “sessions.context.mcp_servers“.
+// The list is client-supplied: an element that is not an object (a
+// server given by name alone) stays and matches nothing, and a value
+// that is not an array is replaced by one.
 // Idempotent dedup by (name, server_url) tuple — re-emitted
 // “mcp_server_attached“ events from a framework reconnecting to
 // the same server become no-ops at the row level. Drives live
@@ -641,6 +644,13 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inser
 	if id == "" {
 		id = NewUUID()
 	}
+	cost, costSource := storedCost(row.CostReported), row.CostSource
+	if cost == nil && row.CostReported != nil {
+		// The columns are set together or not at all.
+		costSource = ""
+		slog.Warn("reported cost does not fit its column; storing the event without it",
+			"event_type", logcap.EventType(row.EventType), "session_id", logcap.ID(row.SessionID))
+	}
 	var eventID string
 	err = q.QueryRowContext(ctx, `
 		INSERT INTO events (
@@ -666,7 +676,7 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inser
 		row.TokensInput, row.TokensOutput, row.TokensTotal,
 		cacheRead, cacheCreation, row.TokensReasoning,
 		row.ModelRequested, row.ModelServed, row.Provider, row.BillingMode, row.Platform,
-		row.CostReported, row.CostSource,
+		cost, costSource,
 		row.LatencyMs, row.ToolName, row.HasContent, row.OccurredAt, jsonArg(row.Payload),
 		row.holdsContent(),
 	).Scan(&eventID)
@@ -759,7 +769,8 @@ func insertEventContent(ctx context.Context, q querier, eventID, sessionID strin
 // HandlePostCall's path (a call, tool call, error or signal) on its
 // session. Idempotent and backward-compatible: an empty *model* keeps the
 // stored one (NULLIF maps "" to NULL, and COALESCE keeps the prior value),
-// so sessions with no post_call keep model = NULL.
+// so sessions with no post_call keep model = NULL. With *replaceModel*
+// false the model only fills a session that has none.
 //
 // *framework* fills sessions.framework only while it is NULL: the
 // session_start carried none because the sensor detected the framework
@@ -780,11 +791,11 @@ func insertEventContent(ctx context.Context, q querier, eventID, sessionID strin
 // carries its version as context.claude_code_version and no frameworks
 // entry. Nothing is written when the call brings neither a model nor a
 // framework to fill.
-func (w *Writer) UpdateSessionFromCall(ctx context.Context, sessionID, model, framework string) error {
+func (w *Writer) UpdateSessionFromCall(ctx context.Context, sessionID, model, framework string, replaceModel bool) error {
 	if model == "" && framework == "" {
 		return nil
 	}
-	_, err := w.db.ExecContext(ctx, w.q.updateSessionFromCall, canonicalUUID(sessionID), model, framework)
+	_, err := w.db.ExecContext(ctx, w.q.updateSessionFromCall, canonicalUUID(sessionID), model, framework, replaceModel)
 	if err != nil {
 		return fmt.Errorf("update model and framework for %s: %w", sessionID, err)
 	}

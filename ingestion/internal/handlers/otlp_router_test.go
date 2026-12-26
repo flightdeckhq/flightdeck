@@ -132,17 +132,12 @@ func genaiScenarioDirs(t *testing.T) []string {
 // dialect: its log records to the same events, its spans and metrics
 // counted as rejected with the same message, nothing staged.
 func TestRouterLeavesClaudeCodeUnchanged(t *testing.T) {
-	ents, err := os.ReadDir(ccFixtureRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range ents {
-		t.Run(e.Name(), func(t *testing.T) {
-			direct, _ := newTestDialect(newFakeStore())
-			stager := &fakeStager{}
-			routed, _ := newTestDialect(newFakeStore())
-			router := NewOTLPRouter(routed, stager)
-			for _, r := range recordedRequests(t, filepath.Join(ccFixtureRoot, e.Name())) {
+	for _, dir := range ccScenarioDirs(t) {
+		t.Run(filepath.Base(filepath.Dir(dir))+"/"+filepath.Base(dir), func(t *testing.T) {
+			logs := ccLogRequestsIn(t, dir)
+			direct, stager := recordedDialect(newFakeStore(), logs), &fakeStager{}
+			router := NewOTLPRouter(recordedDialect(newFakeStore(), logs), stager)
+			for _, r := range recordedRequests(t, dir) {
 				var want, got OTLPMapping
 				switch r.path {
 				case "/v1/logs":

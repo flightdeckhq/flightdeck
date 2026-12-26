@@ -21,6 +21,11 @@ type specOperation struct {
 	RequestBody *struct {
 		Content map[string]json.RawMessage `json:"content"`
 	} `json:"requestBody"`
+	Description string `json:"description"`
+	Responses   map[string]struct {
+		Description string                     `json:"description"`
+		Headers     map[string]json.RawMessage `json:"headers"`
+	} `json:"responses"`
 }
 
 // loadSpecOperations returns the generated spec's operations keyed by
@@ -148,6 +153,54 @@ func TestSwaggerOTLPContentEncodingDocumented(t *testing.T) {
 			if !strings.Contains(desc, enc) {
 				t.Errorf("%s Content-Encoding description %q does not name %q", key, desc, enc)
 			}
+		}
+	}
+}
+
+// Each OTLP route documents the attributes header with every key it reads
+// and its limit.
+func TestSwaggerOTLPAttributesHeaderDocumented(t *testing.T) {
+	if maxOTLPAttributesHeaderBytes != 2<<10 {
+		t.Error("the docs give the header's limit as 2 KiB")
+	}
+	ops := loadSpecOperations(t)
+	for _, key := range []string{"POST /v1/logs", "POST /v1/traces", "POST /v1/metrics"} {
+		var desc string
+		for _, p := range ops[key].Parameters {
+			if p.In == "header" && p.Name == otlpAttributesHeader {
+				desc = p.Description
+			}
+		}
+		for _, want := range append([]string{"2 KiB"}, otlpDeclarableAttributes...) {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s: the description of %s, %q, does not name %q", key, otlpAttributesHeader, desc, want)
+			}
+		}
+	}
+}
+
+// Each OTLP route documents its size limits, and the 503 of a large body
+// that finds no place.
+func TestSwaggerOTLPBodyLimitsDocumented(t *testing.T) {
+	if maxOTLPCompressedBytes != 4<<20 || otlpUngatedBodyBytes != 4<<20 ||
+		maxOTLPDecompressedBytes != 16<<20 || maxOTLPPlainBytes != 16<<20 || otlpLargeBodyPlaces != 2 {
+		t.Error("the docs give 16 MiB uncompressed, 4 MiB gzip inflating to 16 MiB, and two places over 4 MiB")
+	}
+	ops := loadSpecOperations(t)
+	for _, key := range []string{"POST /v1/logs", "POST /v1/traces", "POST /v1/metrics"} {
+		op := ops[key]
+		for where, tc := range map[string]struct{ text, want string }{
+			"description": {op.Description, "An uncompressed body may be 16 MiB; a gzip body may be 4 MiB as sent and inflate to 16 MiB."},
+			"places":      {op.Description, "Bodies over 4 MiB are read two at a time"},
+			"413":         {op.Responses["413"].Description, "gzip body over 4 MiB as sent or 16 MiB decompressed, uncompressed body over 16 MiB"},
+			"503":         {op.Responses["503"].Description, "place for a large body"},
+		} {
+			if !strings.Contains(tc.text, tc.want) {
+				t.Errorf("%s: %s %q does not say %q", key, where, tc.text, tc.want)
+			}
+		}
+		if _, ok := op.Responses["503"].Headers["Retry-After"]; !ok {
+			t.Errorf("%s: the 503 documents no Retry-After", key)
 		}
 	}
 }

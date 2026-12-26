@@ -39,7 +39,14 @@ import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 import { CodingAgentBadge } from "@/components/ui/coding-agent-badge";
 import { RelationshipPill } from "@/components/facets/RelationshipPill";
 import { getClaudeCodeVersion, isClaudeCodeSession } from "@/lib/models";
-import { attachmentStartIds, getBadge, getSummaryRows, truncateSessionId } from "@/lib/events";
+import {
+  attachmentStartIds,
+  endedInterrupted,
+  getBadge,
+  getSummaryRows,
+  runStateLabel,
+  truncateSessionId,
+} from "@/lib/events";
 import { oldestEvent } from "@/lib/event-order";
 import { getProvider } from "@/lib/models";
 import { ProviderLogo } from "@/components/ui/provider-logo";
@@ -680,6 +687,10 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
     return data?.events ?? [];
   }, [sessionId, version, paginationVersion, data?.events]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Whether the run's latest end says it was cut off, for the state badge.
+  const lastEndInterrupted = useMemo(() => endedInterrupted(drawerEvents), [drawerEvents]);
+  const endedByInterrupt = drawerSession?.state === "closed" && lastEndInterrupted;
+
   // Reverse once, memoized — newest first
   const displayEvents = useMemo(
     () => [...drawerEvents].reverse(),
@@ -839,12 +850,14 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                       className="rounded-sm font-mono text-[10px] px-1.5 py-0.5"
                       style={{
                         background: stateBadge.bg,
-                        color: stateBadge.color,
+                        // The closed badge's own colour is too faint to read
+                        // in it how the run ended.
+                        color: endedByInterrupt ? "var(--text-secondary)" : stateBadge.color,
                         border: `1px solid ${stateBadge.border}`,
                         borderRadius: 3,
                       }}
                     >
-                      {session.state}
+                      {runStateLabel(session.state, endedByInterrupt)}
                     </span>
                   )}
                 </>

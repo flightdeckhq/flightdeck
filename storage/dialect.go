@@ -54,7 +54,9 @@ type Dialect interface {
 	// timestamptz. Both group and compare identically and scan through
 	// Time. ts is a timestamp expression: a column or a function; a
 	// bare placeholder has no type on Postgres and needs
-	// CAST($n AS TIMESTAMPTZ).
+	// CAST($n AS TIMESTAMPTZ). It must be a stored timestamp or an
+	// expression of this interface: on SQLite the text is cut at a
+	// fixed position, which holds for TimeLayout only.
 	DateTrunc(unit TruncUnit, ts string) string
 
 	// ILike matches expr against a LIKE pattern without regard to ASCII
@@ -128,7 +130,9 @@ type Dialect interface {
 
 	// DateOf is the calendar date in UTC of the timestamp expression
 	// ts, whatever the session time zone; on Postgres a date, on
-	// SQLite 'YYYY-MM-DD' text. Both scan through Time.
+	// SQLite 'YYYY-MM-DD' text. Both scan through Time. As for
+	// DateTrunc, ts must be a stored timestamp or an expression of this
+	// interface.
 	DateOf(ts string) string
 
 	// JSONTypeOf is the JSON type name of the value at path of col (or
@@ -158,16 +162,29 @@ type Dialect interface {
 
 	// JSONArrayElements is a FROM item that yields one row per element
 	// of the JSON array expression arrayExpr, as alias with the element
-	// in alias.value (a JSON value on both engines: read a string
-	// element with JSONElementText, an object's key with
-	// JSONText(alias + ".value", key)). It may reference a table that
+	// in alias.value. Read an element with JSONElementText and an
+	// object's key with JSONElementField, never with JSONText on
+	// alias.value: json_each yields a string element as plain text, which
+	// SQLite's JSON functions refuse as malformed JSON, failing the whole
+	// statement. It may reference a table that
 	// precedes it in the FROM clause on both engines, in a cross join or
 	// on the right of a LEFT JOIN ... ON TRUE.
 	JSONArrayElements(arrayExpr, alias string) string
 
-	// JSONElementText is a string element of JSONArrayElements' alias
-	// as text.
+	// JSONElementText is an element of JSONArrayElements' alias as text:
+	// a string's value, a number's or a boolean's text ('true' /
+	// 'false'), the JSON of a nested object or array, NULL for JSON null.
 	JSONElementText(alias string) string
+
+	// JSONElementType is the JSON type name of an element of
+	// JSONArrayElements' alias, in JSONTypeOf's vocabulary.
+	JSONElementType(alias string) string
+
+	// JSONElementField is the value at path of an object element of
+	// JSONArrayElements' alias, as text (booleans as 'true' / 'false').
+	// NULL when the path is absent and when the element is not an
+	// object, whatever a client put in the array.
+	JSONElementField(alias string, path ...string) string
 
 	// Least and Greatest are the smaller and the larger of two
 	// non-NULL expressions (LEAST / GREATEST on Postgres, the scalar
@@ -331,6 +348,16 @@ func (postgresDialect) JSONElementText(alias string) string {
 	return fmt.Sprintf("(%s.value #>> '{}')", alias)
 }
 
+func (postgresDialect) JSONElementType(alias string) string {
+	return fmt.Sprintf("jsonb_typeof(%s.value)", alias)
+}
+
+// JSONElementField: -> and ->> with a key are NULL on anything but an
+// object, so the element's type needs no check.
+func (d postgresDialect) JSONElementField(alias string, path ...string) string {
+	return d.JSONText(alias+".value", path...)
+}
+
 func (postgresDialect) Least(a, b string) string    { return fmt.Sprintf("LEAST(%s, %s)", a, b) }
 func (postgresDialect) Greatest(a, b string) string { return fmt.Sprintf("GREATEST(%s, %s)", a, b) }
 
@@ -357,12 +384,17 @@ func (sqliteDialect) AddInterval(ts, seconds string) string {
 	return fmt.Sprintf("strftime('%s', %s, (%s) || ' seconds')", sqliteTimeFormat, ts, seconds)
 }
 
+// DateTrunc cuts the hour and the day out of the text: every stored
+// timestamp has the one shape of TimeLayout (a CHECK on each column), so
+// the first 10 and 13 characters are the date and the hour, in UTC. A
+// chart truncates every event of its window, and strftime parses and
+// formats a date each time.
 func (sqliteDialect) DateTrunc(unit TruncUnit, ts string) string {
 	switch unit {
 	case TruncHour:
-		return fmt.Sprintf("strftime('%%Y-%%m-%%dT%%H:00:00.000Z', %s)", ts)
+		return fmt.Sprintf("(substr(%s, 1, 13) || ':00:00.000Z')", ts)
 	case TruncDay:
-		return fmt.Sprintf("strftime('%%Y-%%m-%%dT00:00:00.000Z', %s)", ts)
+		return fmt.Sprintf("(substr(%s, 1, 10) || 'T00:00:00.000Z')", ts)
 	case TruncWeek:
 		// Back six days, then forward to the next Monday (weekday 1):
 		// the Monday on or before ts.
@@ -433,16 +465,13 @@ func (sqliteDialect) SecondsBetween(a, b string) string {
 	return fmt.Sprintf("ROUND((julianday(%s) - julianday(%s)) * 86400.0, 3)", a, b)
 }
 
+// DateOf is the date part of the text, as in DateTrunc.
 func (sqliteDialect) DateOf(ts string) string {
-	return fmt.Sprintf("date(%s)", ts)
+	return fmt.Sprintf("substr(%s, 1, 10)", ts)
 }
 
-// JSONTypeOf maps SQLite's type names (true, false, integer, real, text)
-// onto Postgres' (boolean, number, string).
 func (sqliteDialect) JSONTypeOf(col string, path ...string) string {
-	t := sqliteJSONType(col, path)
-	return fmt.Sprintf("(CASE %s WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean'"+
-		" WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' ELSE %s END)", t, t)
+	return sqlitePostgresTypeName(sqliteJSONType(col, path))
 }
 
 func (d sqliteDialect) JSONIsTrue(col string, path ...string) string {
@@ -450,8 +479,23 @@ func (d sqliteDialect) JSONIsTrue(col string, path ...string) string {
 }
 
 func (d sqliteDialect) JSONBoolText(col string, path ...string) string {
+	return sqliteValueText(sqliteJSONType(col, path), d.JSONText(col, path...))
+}
+
+// sqliteValueText renders a JSON value as the text Postgres gives it,
+// from its json_type name and its SQL value: a boolean, 1 or 0 as a
+// value, becomes 'true' or 'false'.
+func sqliteValueText(jsonType, value string) string {
 	return fmt.Sprintf("(CASE %s WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(%s AS TEXT) END)",
-		sqliteJSONType(col, path), d.JSONText(col, path...))
+		jsonType, value)
+}
+
+// sqlitePostgresTypeName maps an expression that yields SQLite's JSON
+// type name (true, false, integer, real, text) onto Postgres' names
+// (boolean, number, string).
+func sqlitePostgresTypeName(t string) string {
+	return fmt.Sprintf("(CASE %s WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean'"+
+		" WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' ELSE %s END)", t, t)
 }
 
 func (d sqliteDialect) JSONNumber(col string, path ...string) string {
@@ -471,7 +515,17 @@ func (sqliteDialect) JSONArrayElements(arrayExpr, alias string) string {
 }
 
 func (sqliteDialect) JSONElementText(alias string) string {
-	return fmt.Sprintf("%s.value", alias)
+	return sqliteValueText(alias+".type", alias+".value")
+}
+
+func (sqliteDialect) JSONElementType(alias string) string {
+	return sqlitePostgresTypeName(alias + ".type")
+}
+
+// JSONElementField: the CASE evaluates the JSON functions for an object
+// only, so they never see the plain text of a string element.
+func (d sqliteDialect) JSONElementField(alias string, path ...string) string {
+	return fmt.Sprintf("(CASE WHEN %s.type = 'object' THEN %s END)", alias, d.JSONBoolText(alias+".value", path...))
 }
 
 func (sqliteDialect) Least(a, b string) string    { return fmt.Sprintf("MIN(%s, %s)", a, b) }

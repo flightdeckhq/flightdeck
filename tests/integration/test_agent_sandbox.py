@@ -8,12 +8,15 @@ involved.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -401,6 +404,15 @@ def test_the_stub_model_follows_its_script() -> None:
         assert model.model_requests[0] == {"model": "m"}
 
 
+def test_a_reply_of_the_stub_model_can_depend_on_the_request() -> None:
+    reply = stub_model.FromRequest(lambda body: stub_model.message(body["say"]))
+    with stub_model.StubModel(reply, stub_model.message("ok")) as model:
+        for text in ("one", "ok"):
+            answer = _post(f"{model.base_url}/responses", {"say": "one"})[1]
+            done = _events(answer)[-1]["response"]
+            assert done["output"][0]["content"][0]["text"] == text
+
+
 def test_the_stub_model_refuses_a_websocket_with_426() -> None:
     with stub_model.StubModel(stub_model.message("ok")) as model:
         request = urllib.request.Request(
@@ -419,7 +431,7 @@ def test_the_stub_model_speaks_chat_completions() -> None:
     and leaves the script alone."""
     with stub_model.StubModel(
         stub_model.chat_calls(("read", {"path": "a"}), ("read", {"path": "b"})),
-        stub_model.chat_message("be", "ta"),
+        stub_model.chat_message("be", "ta", more_input=1000),
         aside=stub_model.chat_message("A title"),
     ) as model:
         url = f"{model.base_url}/chat/completions"
@@ -446,6 +458,8 @@ def test_the_stub_model_speaks_chat_completions() -> None:
         answer = ask(tools)
         assert words(answer) == "beta"
         assert answer[2]["choices"][0]["finish_reason"] == "stop"
+        assert answer[3]["usage"]["prompt_tokens"] == 1100
+        assert answer[3]["usage"]["total_tokens"] == 1107
         assert (len(model.model_requests), len(model.aside_requests)) == (2, 2)
 
 
@@ -474,6 +488,47 @@ def test_the_stub_model_speaks_gemini_s_api() -> None:
         assert len(model.model_requests) == 3
 
 
+def test_an_agent_and_its_sub_agents_have_scripts_of_their_own() -> None:
+    """Told apart by what the user said before the first answer, wherever a
+    text of the agent's own stands; the rest take the common script."""
+    with stub_model.StubModel(
+        stub_model.chat_message("common"),
+        agents={
+            "inner task": (stub_model.chat_message("inner"),),
+            "main prompt": (
+                stub_model.chat_message("first"),
+                stub_model.chat_message("second"),
+                stub_model.chat_message("third"),
+            ),
+        },
+    ) as model:
+
+        def ask(*said: tuple[str, str]) -> tuple[str, str]:
+            messages = [{"role": role, "content": text} for role, text in said]
+            chunks = _events(
+                _post(f"{model.base_url}/chat/completions", {"messages": messages})[
+                    1
+                ].removesuffix("data: [DONE]\n\n")
+            )
+            return chunks[0]["choices"][0]["delta"]["content"], chunks[0]["id"]
+
+        main = ("user", "a reminder"), ("user", "the main prompt")
+        later = (*main, ("assistant", "first"), ("user", "about the inner task"))
+        answers = [ask(*main), ask(("user", "inner task")), ask(*later), ask(*later)]
+        answers.append(ask(("user", "something else")))
+        assert [a for a, _ in answers] == [
+            "first",
+            "inner",
+            "second",
+            "third",
+            "common",
+        ]
+        assert len({i for _, i in answers}) == len(model.model_requests) == 5
+
+    with stub_model.StubModel(agents={"x": (stub_model.chat_message("x"),)}) as model:
+        assert _post(f"{model.base_url}/chat/completions", {})[0] == 400
+
+
 def test_a_held_answer_stops_after_its_first_part() -> None:
     waited = threading.Event()
 
@@ -499,9 +554,11 @@ def test_a_held_answer_stops_after_its_first_part() -> None:
 # -- the hook recorder ---------------------------------------------------------
 
 
-def _hook(folder: Path, payload: bytes) -> subprocess.CompletedProcess[bytes]:
+def _hook(
+    folder: Path, payload: bytes, *options: str
+) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [sys.executable, str(Path(record_hook.__file__)), str(folder)],
+        [sys.executable, str(Path(record_hook.__file__)), str(folder), *options],
         input=payload,
         capture_output=True,
         timeout=TIMEOUT_SECS,
@@ -555,3 +612,100 @@ def test_the_hook_recorder_never_disturbs_the_agent(tmp_path: Path) -> None:
     for folder, payload in ((tmp_path, b"not json"), (tmp_path / "gone", b"{}")):
         ran = _hook(folder, payload)
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, b"", b"")
+
+
+def test_the_hook_recorder_says_what_was_in_the_agent_s_log(tmp_path: Path) -> None:
+    """For an agent whose payload does not name its event, and that writes a
+    log late: the lines at the start, and how long the call took to come."""
+    logs, hooks = tmp_path / "logs", tmp_path / "hooks"
+    (logs / "s1").mkdir(parents=True)
+    hooks.mkdir()
+    log = logs / "s1" / "events.jsonl"
+    log.write_text('{"id": 1}\n{"id": 2}\n{"half')
+    options = ("--event", "preToolUse", "--watch", str(logs))
+    payload = b'{"call": "call_7"}'
+    assert _hook(hooks, payload, *options).returncode == 0
+
+    log.write_text('{"id": 1}\n{"id": 2}\n{"call": "call_7"}\n')
+    assert _hook(hooks, payload, *options, "--until", "call").returncode == 0
+    missing = _hook(hooks, b'{"call": "call_8"}', *options, "--until", "call")
+    assert missing.returncode == 0
+    assert _hook(hooks, b"{}", *options, "--until", "call").returncode == 0
+
+    first, second, third, without = record_hook.read_hooks(hooks)
+    assert first == {
+        "event": "preToolUse",
+        "started_unix_nano": first["started_unix_nano"],
+        "body": payload,
+        "watched": {"lines": {"s1/events.jsonl": 2}},
+    }
+    assert 0 <= second["watched"]["waited_secs"] < 2
+    assert third["watched"]["waited_secs"] is None
+    assert without["body"] == b"{}"
+    assert without["watched"] == {"lines": {"s1/events.jsonl": 3}}
+
+
+def test_the_hook_recorder_waits_for_a_call_that_comes_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "events.jsonl"
+    log.write_text("")
+
+    def written(seconds: float) -> None:
+        log.write_text("call_7\n")
+
+    monkeypatch.setattr(record_hook.time, "sleep", written)
+    assert record_hook._wait_for(tmp_path, "call_7") is not None
+
+
+def test_the_hook_recorder_can_fail_when_told_to(tmp_path: Path) -> None:
+    rule = {"event": "preToolUse", "contains": "", "answer": None, "exit": 3}
+    (tmp_path / record_hook.ANSWERS).write_text(json.dumps([rule]))
+    ran = _hook(tmp_path, b"{}", "--event", "preToolUse")
+    assert (ran.returncode, ran.stdout, ran.stderr) == (3, b"", b"")
+    assert _hook(tmp_path, b"{}", "--event", "agentStop").returncode == 0
+    # A wrong command line is no refusal either.
+    assert _hook(tmp_path, b"{}", "--event").returncode == 0
+
+
+def test_the_probe_says_what_a_hook_can_do(tmp_path: Path) -> None:
+    """Once with everything there and once with nothing, and its process
+    writes on after the hook has ended."""
+    home, copilot = tmp_path / "home", tmp_path / "copilot"
+    (home / "data").mkdir(parents=True)
+    (home / "data" / "file").write_text("")
+    (home / "program").write_text("#!/bin/sh\nexit 0\n")
+    (home / "program").chmod(0o755)
+    (copilot / "session-state").mkdir(parents=True)
+
+    def probe(folder: str, home: Path, copilot: Path, address: str) -> dict[str, bool]:
+        out = tmp_path / folder
+        out.mkdir()
+        program = str(Path(record_hook.__file__).with_name("probe_hook.py"))
+        hook = subprocess.Popen(
+            [sys.executable, program, str(out), str(home), address],
+            env={**os.environ, "COPILOT_HOME": str(copilot)},
+            start_new_session=True,
+        )
+        assert hook.wait(TIMEOUT_SECS) == 0
+        # What an agent does that ends the children of its hooks.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(hook.pid, signal.SIGKILL)
+        reach: dict[str, bool] = json.loads((out / "reach.json").read_text())
+        return reach
+
+    with stub_model.StubModel(stub_model.message("ok")) as model:
+        address = f"{model.base_url}/models"
+        assert set(probe("all", home, copilot, address).values()) == {True}
+    gone = tmp_path / "gone"
+    # The server above has stopped listening.
+    assert set(probe("none", gone, gone, address).values()) == {False}
+    beats = tmp_path / "all" / "beats"
+
+    def written() -> int:
+        return beats.read_text().count("\n") if beats.exists() else 0
+
+    before, deadline = written(), time.monotonic() + TIMEOUT_SECS
+    while written() <= before:
+        assert time.monotonic() < deadline, "the detached process does not write"
+        time.sleep(0.02)

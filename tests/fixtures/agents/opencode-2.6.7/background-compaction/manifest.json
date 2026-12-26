@@ -1,0 +1,133 @@
+{
+ "scenario": "background-compaction",
+ "about": "a session whose context is nearly full: OpenCode makes the summary after the first prompt, and compacts with it at the second",
+ "agent": "opencode",
+ "version": "2.6.7",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "serve",
+   "--port",
+   "0"
+  ],
+  [
+   "opencode",
+   "run",
+   "--server",
+   "http://127.0.0.1:4096",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "--session",
+   "ses_d52e00000ffeRecordedTwice0001",
+   "Reply with the single word ok"
+  ],
+  [
+   "opencode",
+   "run",
+   "--server",
+   "http://127.0.0.1:4096",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "--session",
+   "ses_d52e00000ffeRecordedTwice0001",
+   "Reply with the single word ok"
+  ]
+ ],
+ "config": {
+  "update": "disable",
+  "share": "disabled",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "deny"
+   },
+   {
+    "action": "read",
+    "resource": "notes.txt",
+    "effect": "allow"
+   }
+  ],
+  "mcp": {
+   "servers": {}
+  },
+  "providers": {
+   "stub": {
+    "name": "Stub",
+    "package": "@opencode/ai/providers/openai-compatible",
+    "settings": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 50000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     },
+     "small": {
+      "name": "small",
+      "capabilities": {
+       "tools": true
+      },
+      "limit": {
+       "context": 50000,
+       "output": 1000
+      },
+      "cost": [
+       {
+        "input": 1,
+        "output": 2,
+        "cache": {
+         "read": 0.1,
+         "write": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  },
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

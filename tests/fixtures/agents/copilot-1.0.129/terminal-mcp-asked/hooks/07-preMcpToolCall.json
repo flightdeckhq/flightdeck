@@ -1,0 +1,11 @@
+{
+ "sessionId": "a4d6ed8d-7531-4013-a73f-c0b4951ead53",
+ "timestamp": 1798209396282,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "serverName": "reference",
+ "toolName": "echo",
+ "arguments": {
+  "text": "hello"
+ }
+}

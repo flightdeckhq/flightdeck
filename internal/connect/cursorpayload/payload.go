@@ -36,9 +36,20 @@ type Hook struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 	// Mark is true when a byte-order mark stood before the payload.
 	Mark bool `json:"byte_order_mark,omitempty"`
-	// Problem says why there is no payload.
+	// Problem says why there is no payload, in one of the sentences below.
 	Problem string `json:"problem,omitempty"`
 }
+
+// What Problem can say. None of them quotes the input.
+const (
+	NoInput  = "the hook got no input"
+	TooLarge = "the input is larger than the recorder reads"
+	noObject = "the input is no JSON object; it has %d bytes"
+)
+
+// NoObject is the Problem of an input of that many bytes. The error of a JSON
+// parser would quote it.
+func NoObject(size int) string { return fmt.Sprintf(noObject, size) }
 
 // Read returns the hooks of a scenario's File.
 func Read(file string) ([]Hook, error) {
@@ -203,7 +214,7 @@ var events = map[string][]field{
 	// turn's, which a reader must not take for this one's.
 	"beforeSubmitPrompt": append([]field{
 		{"prompt", text(prompt), docsPage, false},
-		{"attachments", each(object("type", state, "file_path", aPath)), docsPage, false},
+		{"attachments", each(object(map[string]rule{"type": state, "file_path": aPath})), docsPage, false},
 	}, unsaid(tokens)...),
 	"preToolUse": append([]field{
 		{"tool_name", tool, docsPage, false},
@@ -354,18 +365,7 @@ func (r Reducer) Payload(payload []byte) ([]byte, error) {
 	for _, f := range slices.Backward(fieldsOf(event)) {
 		rules[f.name] = f.keep // its own over a common one
 	}
-	out := map[string]any{}
-	for key, value := range fields {
-		switch {
-		case value == nil && fieldName.MatchString(key):
-			out[key] = nil
-		case rules[key] != nil:
-			out[key] = rules[key](now, value)
-		case fieldName.MatchString(key):
-			out[key] = kindOf(value)
-		}
-	}
-	return encode(out)
+	return encode(now.members(rules, fields))
 }
 
 // reduction is the reducing of one payload.
@@ -378,6 +378,23 @@ type reduction struct {
 
 // rule returns what stays of a field's value, which is not null.
 type rule func(r *reduction, v any) any
+
+// members keeps each member of an object by its rule, and of one without a
+// rule the name and the kind of its value.
+func (r *reduction) members(rules map[string]rule, members map[string]any) map[string]any {
+	out := map[string]any{}
+	for name, value := range members {
+		switch {
+		case value == nil && fieldName.MatchString(name):
+			out[name] = nil
+		case rules[name] != nil:
+			out[name] = rules[name](r, value)
+		case fieldName.MatchString(name):
+			out[name] = kindOf(value)
+		}
+	}
+	return out
+}
 
 var (
 	// fieldName is a name, not a text used as a key.
@@ -482,20 +499,13 @@ func each(item rule) rule {
 	}
 }
 
-// object keeps the two members it is given, each by its rule.
-func object(name1 string, rule1 rule, name2 string, rule2 rule) rule {
+// object keeps the members of an object, those it has a rule for by it.
+func object(rules map[string]rule) rule {
 	return func(r *reduction, v any) any {
-		members, ok := v.(map[string]any)
-		if !ok {
-			return kindOf(v)
+		if members, ok := v.(map[string]any); ok {
+			return r.members(rules, members)
 		}
-		out := map[string]any{}
-		for name, keep := range map[string]rule{name1: rule1, name2: rule2} {
-			if value, ok := members[name]; ok && value != nil {
-				out[name] = keep(r, value)
-			}
-		}
-		return out
+		return kindOf(v)
 	}
 }
 
@@ -510,7 +520,7 @@ func params(r *reduction, v any) any {
 		}
 		return out
 	}
-	return each(object("id", state, "value", state))(r, v)
+	return each(object(map[string]rule{"id": state, "value": state}))(r, v)
 }
 
 // tool keeps the name of a built-in tool. An MCP tool is "MCP:<name>".
@@ -542,7 +552,8 @@ func reach(r *reduction, v any) any {
 // data is what goes into a tool or comes out of it: an object, or JSON in a
 // string. Names, numbers and flags stay, and of the texts the listed ones
 // and the paths in the workspace. Of a person's own MCP server nothing stays
-// but which of the two it was: there the names can be data as well.
+// but which of the two it was and how many members or characters it had:
+// there the names can be data as well.
 func data(kind string) rule {
 	return func(r *reduction, v any) any {
 		if r.mcp && !r.Written {

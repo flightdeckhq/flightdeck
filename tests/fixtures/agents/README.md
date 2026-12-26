@@ -276,9 +276,13 @@ scenario that has one names the page it is from:
 From the last two only field names and the order of the hooks are taken, no
 payload.
 
-A scenario has one file, `hooks.jsonl`, with a line for each hook: `t`, when
-it started in milliseconds, and `payload`, what Cursor hands to it. Hooks
-that start within 20 ms of each other run at the same time.
+Beside its manifest a scenario has one file, `hooks.jsonl`, with a line for
+each hook: `t`, when it started in milliseconds, and `payload`, what Cursor
+hands to it. The recorder adds two members where they apply:
+`byte_order_mark`, `true` when that mark stood before the payload, and
+`problem`, in place of a payload the recorder could not take, with a sentence
+of its own about why (no input, too large, or no JSON object and its number of
+bytes). Hooks that start within 20 ms of each other run at the same time.
 
 | Scenario | Program | What it exercises |
 |---|---|---|
@@ -304,9 +308,10 @@ steps.
 Structure and usage, not the text of a chat, as for Copilot.
 `internal/connect/cursorpayload` is the list, the recorder writes nothing
 else, and `go test ./internal/connect/cursorpayload` fails when a committed
-payload holds more, names a field that no page of its manifest has, or this
-section misses something of the list. Its messages name the line and the
-field, never the text.
+scenario has another file, a line another member or a payload more than is
+listed, when a payload written by hand has a field that no page of its
+manifest has, and when this section misses something of the list. Its messages
+name the file, the line and the field, never the text.
 
 | Hook | Fields |
 |---|---|
@@ -337,15 +342,17 @@ What stays of a value:
   other is `[path: 43 characters]`.
 - `user_email` is `user@example.com`.
 - The name of an MCP server or of its tool, how the server is reached, and a
-  sub-agent type that is not Cursor's own become placeholders: which ones a
-  person has is theirs. When Cursor repeats a server's name as its command,
-  the two stay equal.
+  sub-agent type that is not Cursor's own become placeholders with their
+  length, `[name: 7 characters]`: which ones a person has is theirs. When
+  Cursor repeats a server's name as its command, the two stay equal.
 - Of what goes into a built-in tool and comes out of it, the names, numbers
   and flags stay. In a `Task` the `agentId`, `status`, `model` and
   `subagent_type` stay too.
 - Of what goes into an MCP tool and comes out of it nothing stays but whether
-  it was an object or a text, since there the names can be data as well. The
-  scenarios written by hand, whose servers are made up, show both.
+  it was an object or a text and the number of its members or characters,
+  `[not listed: object of 3]` or `[not listed: 52 characters]`, since there the
+  names can be data as well. The scenarios written by hand, whose servers are
+  made up, show both.
 - A field that is not in the table keeps its name, and its value becomes
   `[not listed: 12 characters]`, `[not listed: number]`, `[not listed: flag]`,
   `[not listed: list of 2]` or `[not listed: object of 3]`: a recording shows

@@ -2,7 +2,9 @@ package cursorpayload
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -81,10 +83,13 @@ func outside(t *testing.T, r Reducer, payload []byte) []string {
 	event, _ := is["hook_event_name"].(string)
 	var out []string
 	if events[event] == nil {
-		out = append(out, "a hook that is not listed")
+		event = "a hook that is not listed"
+		out = append(out, event)
 	}
 	for name := range is {
-		if !reflect.DeepEqual(is[name], may[name]) {
+		if left, ok := may[name]; !ok {
+			out = append(out, event+": a name that is a text")
+		} else if !reflect.DeepEqual(is[name], left) {
 			out = append(out, event+": "+name)
 		}
 	}
@@ -92,12 +97,83 @@ func outside(t *testing.T, r Reducer, payload []byte) []string {
 	return out
 }
 
-func TestEveryCommittedPayloadHoldsOnlyWhatIsListed(t *testing.T) {
-	for dir, m := range scenarios(t) {
-		for n, h := range read(t, dir) {
-			for _, what := range outside(t, Reducer{Written: m.Source == bySource}, h.Payload) {
-				t.Errorf("%s:%d: %s", filepath.Base(dir), n+1, what)
+// problems is every sentence of the recorder's.
+var problems = regexp.MustCompile(`^(?:` + NoInput + `|` + TooLarge + `|` + strings.Replace(noObject, "%d", `\d+`, 1) + `)$`)
+
+// outsideLine names what a line of File holds beside the list.
+func outsideLine(t *testing.T, r Reducer, line []byte) []string {
+	t.Helper()
+	v, err := decode(line)
+	members, ok := v.(map[string]any)
+	if err != nil || !ok {
+		return []string{"it is not one JSON object"}
+	}
+	var out []string
+	// A reader keeps the last of two members with one name, so that nothing
+	// here would see the first.
+	if whole, err := encode(v); err != nil || len(whole) != len(line) {
+		out = append(out, "it holds more than a reader gets from it")
+	}
+	for name := range members {
+		if !slices.Contains([]string{"t", "payload", "byte_order_mark", "problem"}, name) {
+			out = append(out, "a member that is not listed")
+		}
+	}
+	var h Hook
+	if err := json.Unmarshal(line, &h); err != nil {
+		return append(out, "a member has another kind of value")
+	}
+	if h.Problem != "" && !problems.MatchString(h.Problem) {
+		out = append(out, "problem is not one of the recorder's")
+	}
+	if h.Problem == "" || h.Payload != nil {
+		out = append(out, outside(t, r, h.Payload)...)
+	}
+	return out
+}
+
+// readText reads a file of the repository, which Git on Windows checks out
+// with its own line ends.
+func readText(file string) (string, error) {
+	b, err := os.ReadFile(file)
+	return strings.ReplaceAll(string(b), "\r\n", "\n"), err
+}
+
+// outsideScenario names what a scenario's folder holds beside its manifest and
+// what is listed: the file, the line and the field, never the text.
+func outsideScenario(t *testing.T, dir string, r Reducer) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name, err := filepath.Rel(dir, path)
+		if err != nil || name == "manifest.json" {
+			return err
+		}
+		if name != File {
+			out = append(out, filepath.ToSlash(name)+": a file of no known kind")
+			return nil
+		}
+		b, err := readText(path)
+		for n, line := range strings.Split(strings.TrimSuffix(b, "\n"), "\n") {
+			for _, what := range outsideLine(t, r, []byte(line)) {
+				out = append(out, fmt.Sprintf("%s:%d: %s", name, n+1, what))
 			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestEveryCommittedScenarioHoldsOnlyWhatIsListed(t *testing.T) {
+	for dir, m := range scenarios(t) {
+		for _, what := range outsideScenario(t, dir, Reducer{Written: m.Source == bySource}) {
+			t.Errorf("%s/%s", filepath.Base(dir), what)
 		}
 	}
 }
@@ -184,11 +260,11 @@ func TestEveryListedTextIsUsed(t *testing.T) {
 
 // The list in words has every hook, field, prompt and text of this one.
 func TestTheReadmeHasTheWholeList(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(fixtures, "README.md"))
+	b, err := readText(filepath.Join(fixtures, "README.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(b), "### What a committed Cursor payload holds\n")
+	_, section, ok := strings.Cut(b, "### What a committed Cursor payload holds\n")
 	if !ok {
 		t.Fatal("tests/fixtures/agents/README.md has no section for Cursor's list")
 	}
@@ -232,7 +308,7 @@ func TestNoTextGetsThroughAnyField(t *testing.T) {
 	inJSON, _ := json.Marshal(map[string]any{"path": secret, secret: []any{secret, map[string]any{"deep": secret}}, "agentId": secret, "status": secret})
 	values := map[string]any{
 		"a text":           secret,
-		"a list":           []any{secret, map[string]any{"id": secret, "value": secret, "type": secret, "file_path": secret}},
+		"a list":           []any{secret, map[string]any{"id": secret, "value": secret, "type": secret, "file_path": secret, "new": secret, secret: secret}},
 		"an object":        map[string]any{"text": secret, secret: secret, "nested": map[string]any{"text": secret}},
 		"JSON in a string": string(inJSON),
 		"a path":           "/home/ana/" + secret,
@@ -298,6 +374,10 @@ func TestWhatStaysOfAValue(t *testing.T) {
 		{unix, "stop", "user_email", nil, nil},
 		{unix, "stop", "model", "Cursor Grok 4.6", "Cursor Grok 4.6"},
 		{unix, "stop", "model_params", map[string]any{}, map[string]any{}},
+		{unix, "stop", "model_params", []any{map[string]any{"id": "effort", "value": "max", "label": "Ana's", "of": nil, "a text": 1}},
+			[]any{map[string]any{"id": "effort", "value": "max", "label": "[not listed: 5 characters]", "of": nil}}},
+		{unix, "beforeSubmitPrompt", "attachments", []any{map[string]any{"type": "file", "file_path": "/home/ana/x", "lines": 3}},
+			[]any{map[string]any{"type": "file", "file_path": "[path: 11 characters]", "lines": "[not listed: number]"}}},
 		{unix, "stop", "conversation_id", "bc-0a1b", "bc-0a1b"},
 		{unix, "stop", "generation_id", "a0-0-w7ds", "a0-0-w7ds"},
 		{unix, "stop", "conversation_id", "ana@corp.example", "[id: 16 characters]"},
@@ -352,7 +432,8 @@ func TestTheIdsInATasksResultStay(t *testing.T) {
 }
 
 // Of a call to a person's own MCP server a recording shows whether Cursor
-// passed an object or a text, and nothing in it: a result's names can be data.
+// passed an object or a text and how large it was, and nothing in it: a
+// result's names can be data.
 func TestNothingOfAnMCPCallStays(t *testing.T) {
 	for _, c := range []struct{ event, name, in, out string }{
 		{"preToolUse", "MCP:payroll", "tool_input", ""}, {"postToolUse", "MCP:payroll", "tool_input", "tool_output"}, {"postToolUseFailure", "MCP:payroll", "tool_input", ""},
@@ -396,31 +477,77 @@ func TestWhatIsNoPayloadIsRefused(t *testing.T) {
 	}
 }
 
-// The test over the committed payloads finds what an edit puts into one.
+// The test over the committed scenarios finds what an edit puts into one, and
+// does not repeat it.
 func TestAnEditOfACommittedPayloadIsFound(t *testing.T) {
 	const words = "words that nobody listed"
-	line := map[string]any{}
-	for _, h := range read(t, filepath.Join(fixtures, "cursor-docs-2026-12-26", "turns")) {
+	from := filepath.Join(fixtures, "cursor-docs-2026-12-26", "turns")
+	var line map[string]any
+	for _, h := range read(t, from) {
 		if p := object2(t, h.Payload); p["hook_event_name"] == "postToolUse" {
 			line = p
 			break
 		}
 	}
-	r := Reducer{Written: true}
+	clean, _ := json.Marshal(line)
+	// in is a scenario with one more line, and with one more file if it is
+	// named.
+	in := func(line, file string) []string {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS(from)); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, File))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, File), append(b, line+"\n"...), 0o600)
+		}
+		if err == nil && file != "" {
+			err = os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o700)
+			err = errors.Join(err, os.WriteFile(filepath.Join(dir, file), []byte(words), 0o600))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return outsideScenario(t, dir, Reducer{Written: true})
+	}
+	found := func(what string, found []string) {
+		t.Helper()
+		if len(found) == 0 || strings.Contains(fmt.Sprint(found), words) {
+			t.Errorf("%s: %q", what, found)
+		}
+	}
 	for field, value := range map[string]any{
 		"tool_output": `{"content":"` + words + `"}`, "tool_input": map[string]any{"content": words}, "tool_name": words, "model": strings.Repeat("a ", 30),
-		"transcript_path": "/home/ana/x.jsonl", "user_email": "ana@corp.example", "text": words, "cwd": "/home/ana", "more": 1, "hook_event_name": "aNewHook",
+		"transcript_path": "/home/ana/x.jsonl", "user_email": "ana@corp.example", "text": words, "cwd": "/home/ana", "more": 1, "hook_event_name": words,
+		words: nil, "model_params": []any{map[string]any{"id": "effort", "value": "max", "label": words}},
 	} {
 		edited := maps.Clone(line)
 		edited[field] = value
 		b, _ := json.Marshal(edited)
-		found := outside(t, r, b)
-		if len(found) == 0 || strings.Contains(fmt.Sprint(found), words) {
-			t.Errorf("%s: %q", field, found)
-		}
+		found(field, in(`{"t":0,"payload":`+string(b)+`}`, ""))
 	}
-	b, _ := json.Marshal(line)
-	if found := outside(t, r, b); len(found) != 0 {
-		t.Errorf("unedited: %q", found)
+	for what, line := range map[string]string{
+		"a member beside the payload":  `{"t":0,"note":"` + words + `","payload":` + string(clean) + `}`,
+		"a member with a text as name": `{"t":0,"` + words + `":1,"payload":` + string(clean) + `}`,
+		"another spelling of payload":  `{"t":0,"Payload":{"text":"` + words + `"},"payload":` + string(clean) + `}`,
+		"two payloads":                 `{"t":0,"payload":{"text":"` + words + `"},"payload":` + string(clean) + `}`,
+		"a field that is there twice":  `{"t":0,"payload":{"tool_output":"` + words + `",` + string(clean[1:]) + `}`,
+		"a problem of its own":         `{"t":0,"problem":"` + words + `"}`,
+		"a problem beside a payload":   `{"t":0,"problem":"` + words + `","payload":` + string(clean) + `}`,
+		"more than the problem":        `{"t":0,"problem":"` + NoInput + ` ` + words + `"}`,
+		"a time that is a text":        `{"t":"` + words + `","payload":` + string(clean) + `}`,
+		"no payload and no problem":    `{"t":0}`,
+		"no JSON":                      words,
+	} {
+		found(what, in(line, ""))
+	}
+	good := `{"t":0,"payload":` + string(clean) + `}`
+	found("a file beside", in(good, "raw.jsonl"))
+	found("a file in a folder", in(good, "raw/"+File))
+	for _, line := range []string{good, `{"t":0,"byte_order_mark":true,"payload":` + string(clean) + `}`, `{"t":0,"problem":"` + NoInput + `"}`,
+		`{"t":0,"problem":"` + TooLarge + `"}`, `{"t":0,"byte_order_mark":true,"problem":"` + NoObject(22) + `"}`, good + "\r"} {
+		if found := in(line, ""); len(found) != 0 {
+			t.Errorf("%.60s: %q", line, found)
+		}
 	}
 }

@@ -599,6 +599,23 @@ def test_capture_off_keeps_nothing_of_a_background_run(sensor: Sensor, gemini: G
     assert not [m for m in (PROMPT, ANSWER) if m in json.dumps(sensor.events)]
 
 
+@pytest.mark.parametrize("capture", [True, False], ids=["capture on", "capture off"])
+def test_a_run_nobody_saw_finish_is_reported_by_its_last_answer(
+    sensor: Sensor, gemini: Gemini, capture: bool
+) -> None:
+    """The last answer's model, tier and counts, not the ``create``'s."""
+    session = sensor.start(capture=capture)
+    client = _client(gemini)
+    _start_run(client, gemini)
+    gemini.later = [_run_state("in_progress", model=CHEAPER, usage=USAGE, **LATER_TIER)]
+    client.interactions.get(RUN)
+    assert sensor.types() == ["pre_call"]
+    base.settle_open_guards(session)
+    post_call = sensor.of("post_call")[0]
+    assert (post_call["model"], post_call["service_tier"]) == (CHEAPER, "standard")
+    assert {name: post_call.get(name) for name in COUNTS} == COUNTS
+
+
 @each_client
 def test_reading_any_other_interaction_reports_nothing(
     sensor: Sensor, gemini: Gemini, is_async: bool

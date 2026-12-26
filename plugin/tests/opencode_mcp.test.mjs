@@ -374,6 +374,27 @@ describe("a question about a call inside an `execute`", () => {
     }
   });
 
+  it("that gets no answer keeps no call back: it is reported when its `execute` ends", async (t) => {
+    // The calls end a minute after they asked.
+    const recording = delayed("2.6.7/mcp-asked-rejected", (r) => isHook(r, "after", "demo_srv_echo"), 60_000);
+    const calls = async (without = () => false) => {
+      const records = recording.records.filter((r) => !without(r));
+      const { events } = await report(t, server, { ...recording, records: structuredClone(records) });
+      t.mock.restoreAll();
+      return ofType(events, "mcp_tool_call");
+    };
+    const isAnswer = (r) => r.name === "permission.replied";
+    const answered = await calls();
+    const left = await calls(isAnswer);
+    const but = ({ id, timestamp, error, content }) => ({ id, timestamp, error, content });
+    assert.equal(answered.length, 2);
+    assert.deepEqual(left.map(but), answered.map(but));
+    // And when no hook tells of their end either.
+    const open = await calls((r) => isAnswer(r) || isHook(r, "after", "demo_srv_echo"));
+    assert.deepEqual(open.map((e) => e.id).sort(), answered.map((e) => e.id).sort());
+    for (const { duration_ms: took } of [...left, ...open]) assert.ok(took < 1000, `${took} ms`);
+  });
+
   it("goes to the other one of two calls with the same input", async (t) => {
     // The second one's answer comes a minute after the first one has ended.
     const recording = load("2.6.7/mcp-asked");

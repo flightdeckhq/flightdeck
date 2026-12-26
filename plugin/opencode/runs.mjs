@@ -257,16 +257,20 @@ function insideEnded(run, key, { settings, servers }) {
   return callEnded(run, modelOf(run, message), call, { unique: key, at: ended.at, turn, settings, servers });
 }
 
-/** The calls that are still open when the last `execute` of their message ends: no hook tells of their end. */
+/**
+ * The calls that are left when the last `execute` of their message ends: open
+ * ones, whose end no hook tells of, and ones whose question has no answer yet.
+ */
 function cutShort(run, { data, at, settings, servers }) {
   const said = data.metadata?.toolCalls ?? [];
   const reports = [];
   for (const [key, call] of Object.entries(run.calls)) {
     // One that an event named is no call of an `execute`.
-    if (call.message !== data.assistantMessageID || call.ended || run.tools[toolKey(call.message, call.id)]) continue;
+    if (call.message !== data.assistantMessageID || run.tools[toolKey(call.message, call.id)]) continue;
     const cut =
       data.error?.type === "aborted" || said.some(({ input, status }) => status === "interrupted" && digestOf(input) === call.digest);
-    call.ended = { at, parts: null, error: { type: cut ? "aborted" : "refused" } };
+    call.ended ??= { at, parts: null, error: { type: cut ? "aborted" : "refused" } };
+    if (call.since !== null) call.waited += call.ended.at - call.since;
     reports.push(...insideEnded(run, key, { settings, servers }));
   }
   return reports;

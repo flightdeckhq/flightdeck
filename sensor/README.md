@@ -112,7 +112,7 @@ The sensor reports over HTTP on background daemon threads. Control plane downtim
 ## Local development venv
 
 Flightdeck pins **Python 3.12** for local development. The sensor
-supports `3.11 ≤ x < 3.15` (pyproject `requires-python`); `sensor/.venv`
+supports `3.11 ≤ x < 3.16` (pyproject `requires-python`); `sensor/.venv`
 is the canonical interpreter for every Make target that runs Python.
 
 Recreate from a fresh clone or after a `rm -rf sensor/.venv`:
@@ -131,13 +131,16 @@ cd sensor && uv sync --locked --python 3.12 --extra dev --extra anthropic --extr
 
 CI installs from `sensor/uv.lock` into the `actions/setup-python`
 interpreter and overrides via env (`PYTHON=python make -C sensor
-test`). The lock covers Python 3.11 to 3.14 and every CI lane: the
+test`). The lock covers Python 3.11 to 3.15 and every CI lane: the
 framework lane (`dev` extra), the newest-SDK lane (`sdk-majors`
 dependency group), the oldest-openai lane (`openai-floor` dependency
 group, openai 1.26.0, which runs `tests/unit/test_openai_constructed_resources.py`)
 and the SDK-floors lane (`sdk-floors` dependency group: anthropic
 0.86.0, openai 2.8.0, litellm 1.83.0 and mcp 1.30.0 on Python 3.11,
-which runs the unit suite). pydantic 2.10 is the declared core floor;
+which runs the unit suite; on 3.15 it cannot be installed, because
+litellm 1.83.0 needs `fastuuid`, which has no release for 3.15). CrewAI
+does not support Python 3.14 or 3.15 yet, so the framework lane goes
+without it there. pydantic 2.10 is the declared core floor;
 the mcp extra lifts it to 2.11 (mcp 1.30 requires it), and the
 SDK-floors lane resolves a newer pydantic, so 2.10 itself is not tested
 in CI.

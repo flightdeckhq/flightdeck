@@ -581,21 +581,6 @@ export function markSubagentEnded(childSessionId, at = new Date().toISOString())
   }
 }
 
-/**
- * Leave the ended marker unless it is there: true for the one caller that
- * created it, false for any other and when it could not be written.
- */
-export function claimSubagentEnded(childSessionId, at) {
-  const dir = stateDir();
-  try {
-    mkdirOwnerOnly(dir);
-    writeFileSync(join(dir, `subagent-ended-${childSessionId}.txt`), at, { flag: "wx" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Whether ``childSessionId`` ended and was not resumed since. */
 export function isSubagentEnded(childSessionId) {
   return existsSync(join(stateDir(), `subagent-ended-${childSessionId}.txt`));
@@ -822,13 +807,18 @@ function owe(kind, sessionId, key, entry) {
   updateOwed(kind, sessionId, (owed) => ({ ...owed, [key]: { ...entry, pid: process.pid } }));
 }
 
+/** Whether a live process other than this one holds the owed ``entry``. */
+function heldByAnother(entry) {
+  const holder = Number(entry?.pid);
+  return Number.isInteger(holder) && holder > 0 && holder !== process.pid && processAlive(holder);
+}
+
 function takeOwed(kind, sessionId, key) {
   let taken = null;
   updateOwed(kind, sessionId, (owed) => {
     const entry = owed[key];
     if (!entry || typeof entry !== "object") return owed;
-    const holder = Number(entry.pid);
-    if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && processAlive(holder)) return owed;
+    if (heldByAnother(entry)) return owed;
     taken = { ...entry, pid: process.pid };
     return { ...owed, [key]: taken };
   });
@@ -863,11 +853,40 @@ export function oweSubagentEnd(outerSessionId, childSessionId, entry) {
 }
 
 /**
+ * Owe ``entry``'s end for a subagent no SubagentStop ends, and leave its
+ * ended marker: once, however many hooks do so at the same moment and
+ * whichever of them dies. The end is recorded first, held by this
+ * process, and the marker left second, because a marker without an end
+ * would keep every later hook from owing one. An end a live process holds
+ * is that process's to finish; one whose process died before it left the
+ * marker is recorded again. An end that could not be recorded leaves no
+ * marker, so a later hook tries again. Afterwards no process holds the
+ * end: any flush sends it.
+ */
+export function oweSubagentEndOnce(outerSessionId, childSessionId, entry) {
+  updateOwed(OWED_SUBAGENT_ENDS, outerSessionId, (ends) =>
+    isSubagentEnded(childSessionId) || heldByAnother(ends[childSessionId])
+      ? ends
+      : { ...ends, [childSessionId]: { ...entry, ended: true, pid: process.pid } },
+  );
+  updateOwed(OWED_SUBAGENT_ENDS, outerSessionId, (ends) => {
+    const end = ends[childSessionId];
+    if (end?.pid !== process.pid) return ends;
+    return { ...ends, [childSessionId]: { ...end, ended: markSubagentEnded(childSessionId, end.at), pid: null } };
+  });
+}
+
+/**
  * Take the owed end of ``childSessionId`` for this process. Returns the
  * entry, or null when there is none or a live process holds it.
  */
 export function takeOwedSubagentEnd(outerSessionId, childSessionId) {
   return takeOwed(OWED_SUBAGENT_ENDS, outerSessionId, childSessionId);
+}
+
+/** Whether another live process holds the owed end of ``childSessionId``. Reads only; takes nothing. */
+export function owedSubagentEndHeld(outerSessionId, childSessionId) {
+  return heldByAnother(readOwedSubagentEnds(outerSessionId)[childSessionId]);
 }
 
 /** Let go of this process's hold on an owed end, after a failed POST. */
@@ -891,10 +910,7 @@ export function readOwedToolCalls(sessionId) {
  * over. Reads only; takes nothing.
  */
 export function owedToolCallHeld(sessionId) {
-  return Object.values(readOwedToolCalls(sessionId)).some((entry) => {
-    const holder = Number(entry?.pid);
-    return Number.isInteger(holder) && holder > 0 && holder !== process.pid && processAlive(holder);
-  });
+  return Object.values(readOwedToolCalls(sessionId)).some(heldByAnother);
 }
 
 /** Record that ``sessionId`` owes the tool event of ``toolUseId``, held by this process. */

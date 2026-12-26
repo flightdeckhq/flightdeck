@@ -407,7 +407,8 @@ class MCPPolicyCache:
 
 
 # Restrictiveness rank of an entry's decision; higher is stricter. The
-# API's resolve query and the plugin rank the same way.
+# plugin ranks the same way. The API's resolve endpoint puts an
+# interactive deny just below a block; here it counts as a block.
 _DECISION_RANK: dict[str, int] = {"allow": 0, "warn": 1, "block": 2}
 
 

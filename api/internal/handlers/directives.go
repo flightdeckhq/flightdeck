@@ -192,6 +192,7 @@ func customDirectivePayload(w http.ResponseWriter, r *http.Request, s store.Quer
 		Parameters:    req.Parameters,
 	})
 	if err != nil {
+		slog.Error("marshal custom directive payload error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return nil, false
 	}
@@ -209,6 +210,7 @@ func createFanOut(w http.ResponseWriter, r *http.Request, s store.Querier, tmpl 
 		return
 	}
 	if len(rows) == 0 {
+		slog.Error("create directives wrote no rows", "action", tmpl.Action, "sessions", len(sessionIDs))
 		writeError(w, http.StatusInternalServerError, "failed to create directives")
 		return
 	}

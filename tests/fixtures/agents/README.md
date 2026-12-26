@@ -15,8 +15,8 @@ Every scenario of a coding agent, in either tree, has a `manifest.json`:
 |---|---|
 | `scenario`, `about` | the directory's name, and what it shows |
 | `agent`, `version` | together the parent directory's name |
-| `system` | where it ran, for example `Linux x86_64` |
-| `commands` | the commands, each a list of words |
+| `system` | where it ran, for example `Linux x86_64`. Not in one that is `written from source` |
+| `commands` | the commands, each a list of words. Not in one that is `written from source` |
 | `content` | whether prompts and answers were sent: `true` or `false` |
 | `source` | where the payloads come from, below |
 | `requests`, `hooks`, `files` | lists of `{"file": ...}`: OTLP requests, what the agent's hooks read, anything else. Together they name every file of the scenario |
@@ -26,7 +26,7 @@ Every scenario of a coding agent, in either tree, has a `manifest.json`:
 | `recorded` | this repository's recorder ran the real program | |
 | `edited recording` | recorded requests changed by hand, for what no recording shows | `edited_from` (the scenarios), `edits` |
 | `third-party capture` | somebody else recorded it | `project`, `licence` |
-| `written from source` | nobody recorded it; it was written from the agent's code or documentation | `written_from` |
+| `written from source` | nobody recorded it and nothing ran; it was written from the agent's code or documentation | `written_from` |
 
 **Only a `recorded` scenario lets a guide or the changelog call a
 behaviour supported.**
@@ -59,19 +59,27 @@ plugin, its first start in a new home installs an npm package.
 | `prompt` | 2.6.7 | one model call, and the one for the title |
 | `read-file` | 1.19.6 P, 2.0.32, 2.6.7 P | two model calls with a built-in tool between them; 2.0.32 reports no first token |
 | `reasoning` | 1.19.6 P, 2.6.7 P | reasoning tokens apart from the output, at the variant `high` |
-| `subagent` | 1.19.6, 2.6.7 P | a sub-agent: its session, its prompt and its answer. In 2.6.7 it works in the background and its result is a new message |
+| `subagent` | 1.19.6, 2.0.32, 2.6.7 P | a sub-agent: its session, its prompt and its answer. In 2.6.7 it works in the background and its result is a new message; in 2.0.32 the parent waits for it |
+| `subagent-nested` | 2.6.7 | a sub-agent that starts one of its own. The outer one ends its run while the inner one works, and is woken by its result |
+| `subagent-twice` | 2.6.7 | a sub-agent called again after it answered: one session, two runs |
+| `subagent-stopped` | 2.6.7 | a sub-agent interrupted in its answer; the parent is told that it was cancelled |
 | `retry` | 2.6.7 | HTTP 500 once, then an answer |
 | `auth-error` | 1.19.6, 2.6.7 | HTTP 401. OpenCode 1 says it in `session.error` and in the message, and sends `session.idle` twice |
 | `no-route` | 2.6.7 | a model that does not exist: `session.execution.failed` and no step |
 | `mcp-code-mode` | 2.0.32, 2.3.2, 2.6.7 | two calls of an MCP tool inside one `execute`, beside a built-in tool. The server is configured as `demo.srv`, its tool is `demo_srv_echo`. In 2.0.32 both calls have the id of the `execute`; only 2.6.7 has `info` and `codemode` |
 | `mcp-direct` | 1.19.6, 2.6.7 | the same tool called directly |
 | `mcp-one-namespace` | 2.6.7 | `demo.srv` and `demo_srv`: one tool name, and nothing says which server ran |
+| `mcp-asked`, `mcp-asked-rejected` | 2.6.7 | two calls inside one `execute` whose permission is a question, answered `once` by `--auto` and `reject` without it. The question names the `execute` and the call's tool and input. Rejected, both calls end before the events with the answers |
+| `mcp-cut-short` | 2.6.7 | the first of two calls inside one `execute` is refused by a throw, which ends the script and cuts the second one short: neither has a `tool.execute.after` |
 | `mcp-refused` | 1.19.6, 2.6.7 | a throw in `tool.execute.before`: the tool does not run and the model gets the message |
 | `permission-asked-auto`, `permission-asked-rejected` | 2.6.7 | `permission.evaluate` set to `ask`: `--auto` answers `once`, `opencode run` without it `reject` |
 | `stop-in-answer`, `stop-in-tool` | 2.6.7 | `session.interrupt`. In an answer the failed step has no tokens; in a tool it has them, and they come after the interrupt |
 | `stop-in-context`, `stop-in-compaction` | 2.6.7 | a throw in those hooks: the run ends with our message and the totals do not move |
 | `stop-in-params` | 1.19.6 | the same for a throw in `chat.params` |
 | `compaction-and-delete` | 2.6.7 | a compaction by hand, whose tokens reach the totals before `session.compaction.ended`; then `session.deleted` |
+| `background-compaction` | 2.6.7 | a context that is nearly full after the first prompt: the summary is made at once, and its tokens reach the total then. `session.compaction.ended` names them again at the second prompt |
+| `archived` | 2.6.7 | a session archived after its first prompt, then resumed with a second: `session.archived`, and nothing says that it goes on |
+| `moved` | 2.6.7 | a session moved to another folder, then resumed there: `session.moved` on the first instance, the next hooks on the second |
 | `switch-model` | 2.6.7 | `session.switchModel` during a run: the next step uses the new model |
 | `two-folders` | 2.6.7 | one server, a session in each of two folders: an instance per folder, hooks only on its own, events on both |
 | `reload-in-answer` | 2.6.7 | the plugin's file replaced during an answer: the old instance closes, then the new one gets the rest |
@@ -95,9 +103,15 @@ OpenCode 1 loads the plugin twice: `server()`, and `setup()` with a context
 that has no events and no sessions.
 
 `[opaque]` stands for a provider's own blob, such as encrypted reasoning.
+`[dropped by the recorder]` stands for OpenCode's own words to the model (its
+system prompts, and what it says of a sub-agent at work) and for the history
+in the hook of a model call; of the tools in that hook only the names are
+kept. The recordings `mcp-asked`, `mcp-asked-rejected`, `mcp-cut-short`,
+`subagent` of 2.0.32, `subagent-nested`, `subagent-twice` and
+`subagent-stopped` are made so; the others were made before and hold them.
 
 Not recorded: a login with a plan, OpenCode Desktop, `session.generate`, a
-session that is moved, forked or archived.
+session that is forked.
 
 ## GitHub Copilot CLI
 
@@ -251,3 +265,122 @@ the scenarios that show it again: a field that was left out does not come back.
 Not recorded: a signed-in Copilot (AI credits, `initiator` and model names
 of GitHub's own models, the built-in GitHub MCP server), VS Code and the
 Copilot app, macOS and Windows.
+
+## Cursor
+
+**Nothing here is a recording.** Cursor needs an account, so no script and no
+test runs it. `cursor-docs-<date>/` is written by hand from public pages as
+they read on that date, and every manifest says so: `source` is `written from
+source`, `origin` that no Cursor ran, `written_from` the pages with the date
+each was read, and `assumed` what the pages leave open and how the scenario
+fills it. The ids, versions, counts and texts are made up.
+
+Most of a payload is on the documentation page. These things are not, and a
+scenario that has one names the page it is from:
+
+| What | Where it is said |
+|---|---|
+| The four token counts of `stop` and `afterAgentResponse`, `subagent_id` in `subagentStop` | the vendor's staff, forum.cursor.com/t/168317 |
+| `session_id` on every hook | a user's list, confirmed by staff, forum.cursor.com/t/165492 |
+| No prompt, answer or `stop` hook under `cursor-agent -p` | staff, forum.cursor.com/t/169059 |
+| `/c:/` before a Windows folder | a user, forum.cursor.com/t/154608 |
+| What `cursor-agent` does at an interrupt, with a sub-agent, at an edit and on Auto | another project's published notes, github.com/judell/bram |
+| `tool_use_id` in `beforeMCPExecution` | another project's published payloads, github.com/rxm7706/local-recipes |
+
+From the last two only field names and the order of the hooks are taken, no
+payload.
+
+Beside its manifest a scenario has one file, `hooks.jsonl`, with a line for
+each hook: `t`, when it started in milliseconds, and `payload`, what Cursor
+hands to it. The recorder adds two members where they apply:
+`byte_order_mark`, `true` when that mark stood before the payload, and
+`problem`, in place of a payload the recorder could not take, with a sentence
+of its own about why (no input, too large, or no JSON object and its number of
+bytes). Hooks that start within 20 ms of each other run at the same time.
+
+| Scenario | Program | What it exercises |
+|---|---|---|
+| `turns` | desktop | two turns of one chat, the first with two tools; a prompt outside ASCII; no end |
+| `tool-failures` | desktop | a tool that fails, one that takes too long, one that a hook refused |
+| `subagent` | desktop | `subagentStart` and `subagentStop` around a sub-agent with a tool of its own |
+| `compactions` | desktop | two compactions in one turn |
+| `windows-paths` | desktop | a workspace on a Windows drive |
+| `mcp` | `cursor-agent` | one tool name at two MCP servers, by address and by command |
+| `edit` | `cursor-agent` | one change of a file: a `Read` and a `Write` under one `tool_use_id` |
+| `auto-model` | `cursor-agent` | `default` as the model, and the thought that names the real one; a tool call's id with a line break |
+| `interrupted-answer`, `interrupted-tool` | `cursor-agent` | the two `stop` hooks of an interrupt, in both orders; a tool's failure after them |
+| `cli-subagent`, `cli-background-subagent` | `cursor-agent` | a sub-agent that no hook ties to its parent before `Task` answers, and one that outlives the turn |
+| `headless` | `cursor-agent -p` | tools only |
+
+`internal/connect/hookplayer` plays a scenario to the hooks a connector
+installed (`go run ./internal/connect/hookplayer/play`). A person who has
+Cursor can record what it really sends: `tests/agents/README.md` has the
+steps.
+
+### What a committed Cursor payload holds
+
+Structure and usage, not the text of a chat, as for Copilot.
+`internal/connect/cursorpayload` is the list, the recorder writes nothing
+else, and `go test ./internal/connect/cursorpayload` fails when a committed
+scenario has another file, a line another member or a payload more than is
+listed, when a payload written by hand has a field that no page of its
+manifest has, and when this section misses something of the list. Its messages
+name the file, the line and the field, never the text.
+
+| Hook | Fields |
+|---|---|
+| Every hook | `conversation_id`, `generation_id`, `session_id`, `hook_event_name`, `cursor_version`, `model`, `model_id`, `model_params` (`id`, `value`), `workspace_roots`, `transcript_path`, `user_email`, `composer_mode` |
+| `sessionStart`, `sessionEnd` | `is_background_agent`; `reason`, `final_status`, `duration_ms`, `error_message` |
+| `beforeSubmitPrompt` | `prompt`, `attachments` (`type`, `file_path`), and the four token counts, which were seen to repeat the last turn's |
+| `preToolUse` | `tool_name`, `tool_input`, `tool_use_id`, `cwd`, `agent_message` |
+| `postToolUse`, `postToolUseFailure` | the same without `agent_message`, and `duration`; `tool_output`; `error_message`, `failure_type`, `is_interrupt` |
+| `beforeMCPExecution`, `afterMCPExecution` | `tool_name`, `tool_input`, `tool_use_id`, `mcp_server_name`, `mcp_server_url`, `url`, `command`; `result_json`, `duration` |
+| `subagentStart` | `subagent_id`, `subagent_type`, `subagent_model`, `task`, `parent_conversation_id`, `tool_call_id`, `is_parallel_worker`, `git_branch` |
+| `subagentStop` | `subagent_id`, `subagent_type`, `status`, `task`, `description`, `summary`, `duration_ms`, `message_count`, `tool_call_count`, `loop_count`, `modified_files`, `agent_transcript_path` |
+| `afterAgentThought` | `text`, `duration_ms` |
+| `afterAgentResponse`, `stop` | `text`; `status`, `loop_count`; `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` |
+| `preCompact` | `trigger`, `context_usage_percent`, `context_tokens`, `context_window_size`, `message_count`, `messages_to_compact`, `is_first_compaction` |
+
+Kept if a recording has them, since a reader would tie a sub-agent to its
+parent with them, and in no payload written by hand, since no page names
+them: `parent_conversation_id`, `parent_tool_call_id`, `agent_id` and
+`agent_type` on a sub-agent's own hooks, and `parent_conversation_id`,
+`tool_call_id` and `child_conversation_id` on `subagentStop`.
+
+What stays of a value:
+
+- An id, a state, a version, a model's name, the name of a built-in tool, a
+  number and a flag stay as they are.
+- A path stays when it is the workspace or `notes.txt` in it, with
+  `/home/user/project`, `c:/project` or `/c:/project` for the workspace. Any
+  other is `[path: 43 characters]`.
+- `user_email` is `user@example.com`.
+- The name of an MCP server or of its tool, how the server is reached, and a
+  sub-agent type that is not Cursor's own become placeholders with their
+  length, `[name: 7 characters]`: which ones a person has is theirs. When
+  Cursor repeats a server's name as its command, the two stay equal.
+- Of what goes into a built-in tool and comes out of it, the names, numbers
+  and flags stay. In a `Task` the `agentId`, `status`, `model` and
+  `subagent_type` stay too.
+- Of what goes into an MCP tool and comes out of it nothing stays but whether
+  it was an object or a text and the number of its members or characters,
+  `[not listed: object of 3]` or `[not listed: 52 characters]`, since there the
+  names can be data as well. The scenarios written by hand, whose servers are
+  made up, show both.
+- A field that is not in the table keeps its name, and its value becomes
+  `[not listed: 12 characters]`, `[not listed: number]`, `[not listed: flag]`,
+  `[not listed: list of 2]` or `[not listed: object of 3]`: a recording shows
+  what is new and not what it says.
+- Every other text is a placeholder with what was there and its length in
+  characters: `[prompt: 8 characters]`. The kinds are `prompt`, `model text`,
+  `tool output`, `error`, `path`, `id`, `name` and `server address`.
+
+The texts that stay:
+
+| Text | Where | Why |
+|---|---|---|
+| `Create notes.txt with the word hello, then read it back.`; `Use a subagent to list the files here and report what it returned.`; `Start a background subagent that counts the files here, and tell me a joke meanwhile.`; `Say café`; `Call one tool of one of your MCP servers.`; `Count slowly to 200` | everywhere | the prompts the recorder asks for. A mapping reports them first and tells the turns apart by them, and an accent that arrives broken shows as a placeholder |
+| the replies, tool arguments, results and error messages in `written` of that package | the scenarios written by hand | nobody said them: they were made up for the scenario. A recording keeps none |
+
+When a reader starts to take another field, or a test needs another text, add
+it to the package with its reason and to this section.

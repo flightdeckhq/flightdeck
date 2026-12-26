@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -526,6 +527,7 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetSessions(r.Context(), params)
 		if err != nil {
+			slog.Error("list sessions error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}

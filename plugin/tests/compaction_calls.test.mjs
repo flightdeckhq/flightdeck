@@ -302,7 +302,8 @@ describe("a compaction's call through the hooks", () => {
     const s = await compactedSubagent();
     await failChildPostCompact(s);
     await s.hook("SessionEnd", { reason: "other" });
-    await pollUntil(() => s.sent().some((b) => b.event_type === "session_end" && b.session_id === s.parent), "session_end");
+    // After the parent's own session_end.
+    await pollUntil(() => s.calls().length > 0, "the call");
     assertSentOnChild(s);
   });
 });

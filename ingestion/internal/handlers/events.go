@@ -137,8 +137,7 @@ const (
 const maxTurnIDLen = 128
 
 // turnIDRegex is a turn_id's form: printable ASCII with no space. An
-// opaque id needs nothing else, and running text does not pass, so the
-// field cannot carry a prompt whatever the capture setting.
+// opaque id needs nothing else, and running text does not pass.
 var turnIDRegex = regexp.MustCompile(fmt.Sprintf(`^[!-~]{1,%d}$`, maxTurnIDLen))
 
 // uuidRegex matches the canonical 8-4-4-4-12 hex form. Any version
@@ -176,9 +175,11 @@ type EventPublisher interface {
 
 // DirectiveLookup takes the oldest directive pending for the sessions an
 // event asks for: its own, sessionIDs[0], and those it lists in
-// directive_session_ids.
+// directive_session_ids. LookupPendingForRun takes the oldest one pending
+// for a session or any of its sub-agents that is not closed.
 type DirectiveLookup interface {
 	LookupPending(ctx context.Context, sessionIDs []string) (*DirectiveResponse, error)
+	LookupPendingForRun(ctx context.Context, sessionID string) (*DirectiveResponse, error)
 }
 
 // SessionAttacher reports whether a session_start event is attaching
@@ -313,7 +314,7 @@ func EventsHandler(
 			return
 		}
 
-		if msg := validateEventPayload(payload, time.Now().UTC()); msg != "" {
+		if msg := validateEventPayload(body, payload, time.Now().UTC()); msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
@@ -429,12 +430,13 @@ func EventsHandler(
 }
 
 // validateEventPayload applies the POST /v1/events contract to one decoded
-// event (Rule 36): required identity fields, the timestamp's clock-skew
-// window measured from now, token and cost fields, and each event type's
-// own fields. The OTLP receiver validates every event it maps with it,
+// event (Rule 36), payload, and to the body it was decoded from: required
+// identity fields, the timestamp's clock-skew window measured from now,
+// token and cost fields, each event type's own fields, and every field's
+// JSON type. The OTLP receiver validates every event it maps with it,
 // so an OTLP event and a posted one meet the same contract. It returns
 // the client-facing message, or "" when the event is valid.
-func validateEventPayload(payload map[string]any, now time.Time) string {
+func validateEventPayload(body []byte, payload map[string]any, now time.Time) string {
 	sessionID, _ := payload["session_id"].(string)
 	eventType, _ := payload["event_type"].(string)
 
@@ -463,7 +465,7 @@ func validateEventPayload(payload map[string]any, now time.Time) string {
 	// Reject events whose ``timestamp`` falls outside the
 	// [NOW()-maxClockSkewPast, NOW()+maxClockSkewFuture] window.
 	// See the constants' comment above for motivation. Timestamp
-	// is RFC 3339; if the field is missing or not a string we do
+	// is RFC 3339; if the field is missing, null or empty we do
 	// NOT reject -- the worker's Processor.Process substitutes
 	// NOW() and proceeds, so older sensors that pre-date timestamp
 	// injection keep working.
@@ -659,7 +661,10 @@ func validateEventPayload(payload map[string]any, now time.Time) string {
 			return msg
 		}
 	}
-	return ""
+
+	// Last, so that a field with a rule of its own above answers with
+	// that rule's message.
+	return checkFieldTypes(body)
 }
 
 // rawEdit sets the value at a path in an event's JSON body: a top-level
@@ -805,18 +810,25 @@ func buildResponse(ctx context.Context, dirStore DirectiveLookup, sessionID stri
 		return resp
 	}
 	if d != nil {
-		if !strings.EqualFold(d.SessionID, sessionID) {
-			// The one trace of a Stop that another session's event took,
-			// so at the level the server prints by default.
-			slog.Info("directive of another session delivered",
-				"event_session_id", sessionID,
-				"directive_session_id", d.SessionID,
-				"directive_id", d.ID,
-			)
-		}
+		logOtherSessionsDirective(sessionID, d)
 		resp["directive"] = d
 	}
 	return resp
+}
+
+// logOtherSessionsDirective logs a directive that was handed to an event
+// or heartbeat of sessionID and is addressed to another session. It is the
+// one trace of a Stop that another session took, so it is at the level the
+// server prints by default.
+func logOtherSessionsDirective(sessionID string, d *DirectiveResponse) {
+	if strings.EqualFold(d.SessionID, sessionID) {
+		return
+	}
+	slog.Info("directive of another session delivered",
+		"event_session_id", sessionID,
+		"directive_session_id", d.SessionID,
+		"directive_id", d.ID,
+	)
 }
 
 func extractBearerToken(r *http.Request) string {

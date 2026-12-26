@@ -68,6 +68,10 @@ type Agent struct {
 	// waits for its answer. Any other is a gate, which sends its own event
 	// before the kept ones (Run.Post). Nil is none.
 	Reports func(event string) bool
+	// Words is what the events of a directive say about this agent. It gets
+	// the directive because a degrade can end in two ways. Nil is an agent
+	// no directive acts on.
+	Words func(Directive) Words
 	// Handle does the hook's work and returns what to print, nil for no
 	// decision. It must return when ctx ends.
 	Handle func(ctx context.Context, r *Run) []byte
@@ -91,9 +95,6 @@ type Run struct {
 	Input []byte
 	// File is what connect saved, narrowed by the variables of this run.
 	File agentfiles.File
-	// Directives holds the directives that answers of the server carried,
-	// as it sent them. The server hands each out once.
-	Directives []json.RawMessage
 
 	agent   Agent
 	version string

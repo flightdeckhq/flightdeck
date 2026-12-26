@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import pytest
 from flightdeck_sensor.core.agent_id import derive_agent_id
 
 from .conftest import (
@@ -110,6 +111,50 @@ def test_analytics_filter_flavor() -> None:
     assert flavor_b not in dims, (
         f"expected only {flavor_a} in results, but found {dims}"
     )
+
+
+def test_default_price_overrides_reach_the_estimated_cost() -> None:
+    """The stack has no pricing.yaml of its own, so these prices come from
+    the overrides inside the binary: a retired model the catalogue does
+    not list, and a fast-mode price it lacks."""
+    flavor = f"analytics-prices-{uuid.uuid4().hex[:6]}"
+    sid = str(uuid.uuid4())
+    million = 1_000_000
+    post_event(make_event(sid, flavor, "session_start"))
+    for model, extra in (
+        ("claude-opus-4-1-20250805", {}),
+        (
+            "claude-opus-5-6",
+            {"speed": "fast", "provider_metadata": {"platform": "google-cloud"}},
+        ),
+    ):
+        post_event(
+            make_event(
+                sid,
+                flavor,
+                "post_call",
+                model=model,
+                billing_mode="metered",
+                tokens_input=million,
+                tokens_output=million,
+                tokens_total=2 * million,
+                **extra,
+            )
+        )
+    wait_until(
+        lambda: get_session_event_count(sid) >= 3,
+        timeout=10,
+        msg=f"the calls were not processed for session {sid}",
+    )
+
+    resp = _get_analytics(
+        metric="estimated_cost", group_by="model", range="7d", filter_flavor=flavor
+    )
+    cost = {s["dimension"]: s["total"] for s in resp["series"]}
+    assert cost == {
+        "claude-opus-4-1-20250805": pytest.approx(15 + 75),
+        "claude-opus-5-6": pytest.approx(8 + 40),
+    }
 
 
 def test_analytics_invalid_metric_returns_400() -> None:

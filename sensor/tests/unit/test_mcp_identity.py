@@ -1,13 +1,9 @@
 """Unit tests for ``flightdeck_sensor.interceptor.mcp_identity``.
 
-Loads the cross-language fixture vectors at
-``tests/fixtures/mcp_identity_vectors.json`` and asserts the Python
-implementation produces byte-identical output for every vector. The
-Node twin (``plugin/tests/mcp_identity.test.mjs``) loads the same
-fixture; drift between the two surfaces fails one job loudly in CI.
-
-Plus standalone tests for edge cases not in fixtures: empty inputs,
-Unicode in name, type errors.
+``contracts/mcp_identity_vectors.json`` holds the identity algorithm's
+cases. The Claude Code plugin (``plugin/tests/mcp_identity.test.mjs``) and
+the Go package (``api/mcpidentity``) pass the same ones, so an
+implementation that drifts fails its own suite.
 """
 
 from __future__ import annotations
@@ -21,53 +17,62 @@ from flightdeck_sensor.interceptor.mcp_identity import (
     canonicalize_url,
     fingerprint,
     fingerprint_short,
+    match_form,
+    shown_form,
 )
 
-# Locate the cross-language fixture file. The test runs from
-# ``sensor/`` with cwd set there by pytest, so traverse up to the
-# repo root.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_VECTORS_PATH = _REPO_ROOT / "tests" / "fixtures" / "mcp_identity_vectors.json"
+_VECTORS_PATH = Path(__file__).resolve().parents[3] / "contracts" / "mcp_identity_vectors.json"
+_DOC = json.loads(_VECTORS_PATH.read_text(encoding="utf-8"))
+_VECTORS = _DOC["vectors"]
+_BY_ID = {"argvalues": _VECTORS, "ids": [v["id"] for v in _VECTORS]}
 
 
-def _load_vectors() -> dict:
-    with open(_VECTORS_PATH, encoding="utf-8") as fh:
-        return json.load(fh)
+def _env(vec: dict) -> dict[str, str]:
+    return vec.get("env", _DOC["env"])
 
 
-_VECTORS_DOC = _load_vectors()
-_VECTORS = _VECTORS_DOC["vectors"]
+@pytest.mark.parametrize("vec", **_BY_ID)
+def test_match_form(vec: dict) -> None:
+    assert match_form(vec["text"], vec["kind"], _env(vec)) == vec["match_form"]
 
 
-@pytest.fixture(autouse=True)
-def _set_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Set the env vars the env-var-resolution vectors expect, and
-    explicitly unset the missing-var vector's variable so the
-    "stays literal" assertion is deterministic."""
-    for key, val in _VECTORS_DOC["env_overrides"].items():
-        monkeypatch.setenv(key, val)
-    monkeypatch.delenv("FLIGHTDECK_TEST_MISSING", raising=False)
+@pytest.mark.parametrize("vec", **_BY_ID)
+def test_shown_form(vec: dict) -> None:
+    shown = shown_form(vec["text"], vec["kind"], _DOC["server_name"])
+    assert shown == vec["shown_form"]
+    assert _DOC["secret"] not in shown
 
 
-@pytest.mark.parametrize("vec", _VECTORS, ids=lambda v: v["id"])
-def test_canonicalize_url_matches_vector(vec: dict) -> None:
-    """``canonicalize_url`` produces the exact canonical form the
-    fixture declares."""
-    assert canonicalize_url(vec["raw_url"]) == vec["canonical_url"]
+@pytest.mark.parametrize("vec", [v for v in _VECTORS if v.get("stored_form") is not None])
+def test_the_apis_stored_form_stands_for_the_typed_text(vec: dict) -> None:
+    """An entry the API returns matches and is shown as the text typed."""
+    stored = vec["stored_form"]
+    assert match_form(stored, "entry", _env(vec)) == vec["match_form"]
+    assert shown_form(stored, "entry", _DOC["server_name"]) == vec["shown_form"]
 
 
-@pytest.mark.parametrize("vec", _VECTORS, ids=lambda v: v["id"])
-def test_fingerprint_full_matches_vector(vec: dict) -> None:
-    """``fingerprint`` produces the exact 64-char hex hash the
-    fixture declares."""
-    assert fingerprint(vec["canonical_url"], vec["name"]) == vec["fingerprint_full"]
+@pytest.mark.parametrize("vec", _DOC["fingerprints"], ids=lambda v: v["id"])
+def test_fingerprints(vec: dict) -> None:
+    assert fingerprint(vec["address"], vec["name"]) == vec["full"]
+    assert fingerprint_short(vec["address"], vec["name"]) == vec["short"]
 
 
-@pytest.mark.parametrize("vec", _VECTORS, ids=lambda v: v["id"])
-def test_fingerprint_short_matches_vector(vec: dict) -> None:
-    """``fingerprint_short`` produces the exact 16-char hex display
-    fingerprint the fixture declares."""
-    assert fingerprint_short(vec["canonical_url"], vec["name"]) == vec["fingerprint_short"]
+def test_canonicalize_url_reads_an_entry_in_the_process_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FLIGHTDECK_TEST_HOST", "h.example")
+    assert canonicalize_url("HTTPS://${FLIGHTDECK_TEST_HOST}:443/x") == "https://h.example/x"
+    assert canonicalize_url("npx  srv $FLIGHTDECK_TEST_HOST") == "stdio://npx srv h.example"
+
+
+def test_canonicalize_url_of_an_unreadable_url_does_not_raise() -> None:
+    assert canonicalize_url("https://example.com:99999/mcp") == "named://unreadable/unnamed"
+
+
+def test_shown_form_of_an_unreadable_url_carries_the_server_name() -> None:
+    text = "https://u:p@ex\u00e4mple.com/mcp"
+    assert shown_form(text, "url", " Maps \t two ") == "named://unreadable/Maps two"
+    assert shown_form(text, "url", "") == "named://unreadable/unnamed"
 
 
 # ----- Standalone edge cases ----------------------------------------

@@ -1714,6 +1714,21 @@ skips the bad field (the event is stored with a hole and its sender is never
 told); one struct in a module both services import (the worker's struct
 would leave its package for the sake of one check; a test that reads its
 source pins the copy).
+## D-M32.3 -- An OpenCode session is one Flightdeck session for its whole life
+
+**Date:** 2026-12-25
+**Decision:** the session id is derived from OpenCode's. The session ends
+when it is archived or deleted and whenever OpenCode closes the plugin, for
+whatever reason, and the next activity sends a `session_start` that re-opens
+it.
+**Why:** OpenCode keeps conversations for days on a background server, so
+there is no invocation to key on, and tokens sent to a closed session do not
+count.
+**Rejected alternative:** a new Flightdeck session per run (one conversation
+becomes dozens of rows); never sending an end (every session, `opencode run`
+included, stays lost until the reaper closes it); working out why the plugin
+is closed, to keep sessions open over a reload (OpenCode's shutdown event
+reaches the wrong instance or comes too late).
 ## D-M13a -- A tool's outcome in an Agent SDK run comes from the stream, its time and that it ran from hook callbacks
 
 **Date:** 2026-12-25

@@ -622,6 +622,28 @@ describe("SessionDrawer", () => {
     expect(screen.queryByText(/Prompt capture is not enabled/)).toBeNull();
   });
 
+  it("a compaction in a Claude Agent SDK run does not say that capture is off", () => {
+    mockSessionOverride = { client_type: "claude_agent_sdk", capture_prompts: true, capture_enabled: true };
+    // The run's own read names no client on its events.
+    const directEvent = {
+      ...baseEvents[1],
+      id: "e-compacted",
+      event_type: "session_signal",
+      has_content: false,
+      payload: { signal: "context_compacted", signal_data: { trigger: "manual" } },
+    };
+    render(
+      <SessionDrawer
+        sessionId="s1"
+        onClose={() => {}}
+        directEventDetail={directEvent}
+        onClearDirectEvent={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("detail-tab-prompts"));
+    expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent("This event carries no captured text.");
+  });
+
   it("a capture-on run that stored no content says the run recorded none, and why", () => {
     // E5-style: the framework's own content switch was off, so no
     // event has content (capture_enabled false) though the run's

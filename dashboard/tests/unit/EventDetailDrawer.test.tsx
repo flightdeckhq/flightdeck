@@ -24,7 +24,7 @@ vi.mock("@/lib/api", () => ({
   ),
 }));
 
-import { fetchEventContent } from "@/lib/api";
+import { fetchEventContent, fetchSession } from "@/lib/api";
 import { invalidateSessionCache } from "@/hooks/useSession";
 
 beforeEach(() => {
@@ -121,6 +121,37 @@ describe("EventDetailDrawer", () => {
     expect(await screen.findByTestId("prompts-no-content-reason")).toHaveTextContent(
       "Google ADK records a tool's arguments and result only inside the next model call's messages",
     );
+  });
+
+  describe("prompts tab of a compaction without content", () => {
+    // As a Fleet circle or the Live feed hands it over: no client_type.
+    const compaction = {
+      ...postCallEvent,
+      event_type: "session_signal",
+      model: null,
+      payload: { signal: "context_compacted", signal_data: { trigger: "auto" } },
+    } as AgentEvent;
+
+    beforeEach(() => vi.mocked(fetchSession).mockClear());
+
+    it.each([
+      ["claude_agent_sdk", "This event carries no captured text."],
+      ["claude_code", "Prompt capture is not enabled for this deployment."],
+    ])("reads the client from the run when the event does not name it: %s", async (client_type, text) => {
+      mockSessionFields = { client_type };
+      render(<EventDetailDrawer event={compaction} onClose={() => {}} />);
+      fireEvent.click(screen.getByTestId("detail-tab-prompts"));
+      // Neither text shows before the run has been read.
+      expect(screen.queryByTestId("signal-prompts-empty")).toBeNull();
+      expect(await screen.findByTestId("signal-prompts-empty")).toHaveTextContent(text);
+    });
+
+    it("does not read the run for an event that names its client", () => {
+      render(<EventDetailDrawer event={{ ...compaction, client_type: "claude_agent_sdk" }} onClose={() => {}} />);
+      fireEvent.click(screen.getByTestId("detail-tab-prompts"));
+      expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent("This event carries no captured text.");
+      expect(fetchSession).not.toHaveBeenCalled();
+    });
   });
 
   it("prompts tab fetches content when has_content", async () => {

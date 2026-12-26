@@ -10,7 +10,7 @@ vi.mock("@/lib/api", async (orig) => ({
 
 import { SignalContentViewer, SignalPromptsPanel } from "@/components/session/SignalContentViewer";
 import { EventRow } from "@/components/session/EventRow";
-import type { AgentEvent } from "@/lib/types";
+import type { AgentEvent, Session } from "@/lib/types";
 
 beforeEach(() => {
   fetchEventContent.mockReset();
@@ -82,22 +82,23 @@ describe("SignalPromptsPanel", () => {
   });
 
   it("does not say so for a Claude Agent SDK run, which never gives a compaction's summary", () => {
+    const text = (event: AgentEvent, session?: Session) => {
+      const { unmount } = render(<SignalPromptsPanel event={event} session={session} />);
+      const shown = screen.getByTestId("signal-prompts-empty").textContent;
+      unmount();
+      return shown;
+    };
     const compaction = signalEvent("context_compacted", false);
-    const { unmount } = render(<SignalPromptsPanel event={{ ...compaction, framework: "claude_agent_sdk" }} />);
-    expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent("This event carries no captured text.");
-    unmount();
+    const run = (client_type: string) => ({ session_id: "s1", client_type }) as Session;
+    const none = "This event carries no captured text.";
+    const off = "Prompt capture is not enabled for this deployment.";
+    // The client is on an event of the events listing, and else on its run.
+    expect(text({ ...compaction, client_type: "claude_agent_sdk" })).toBe(none);
+    expect(text(compaction, run("claude_agent_sdk"))).toBe(none);
     // Only that signal, and only of such a run.
-    const { unmount: other } = render(<SignalPromptsPanel event={{ ...compaction, framework: "langgraph" }} />);
-    expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent(
-      "Prompt capture is not enabled for this deployment.",
-    );
-    other();
-    render(
-      <SignalPromptsPanel event={{ ...signalEvent("notification", false), framework: "claude_agent_sdk" }} />,
-    );
-    expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent(
-      "Prompt capture is not enabled for this deployment.",
-    );
+    expect(text({ ...compaction, client_type: "claude_code" })).toBe(off);
+    expect(text(compaction, run("claude_code"))).toBe(off);
+    expect(text({ ...signalEvent("notification", false), client_type: "claude_agent_sdk" })).toBe(off);
   });
 
   it("shows a notification's title before its message, and says capture is off without them", async () => {

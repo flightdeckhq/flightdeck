@@ -1,6 +1,8 @@
 import { useKeyedFetch } from "@/hooks/useKeyedFetch";
+import { useSession } from "@/hooks/useSession";
+import { ClientType } from "@/lib/agent-identity";
 import { fetchEventContent } from "@/lib/api";
-import type { AgentEvent, EventContent } from "@/lib/types";
+import type { AgentEvent, EventContent, Session } from "@/lib/types";
 
 /**
  * The captured text of a ``session_signal`` event: a compaction
@@ -106,10 +108,12 @@ export function SignalContentViewer({ eventId, hasContent }: SignalContentViewer
   );
 }
 
+const COMPACTED = "context_compacted";
+
 // The signals whose text the plugin always sends while capture is on, so
 // an event of one without content means capture is off.
 const ALWAYS_CAPTURED_SIGNALS = new Set([
-  "context_compacted",
+  COMPACTED,
   "notification",
   "task_created",
   "task_completed",
@@ -119,9 +123,8 @@ const ALWAYS_CAPTURED_SIGNALS = new Set([
 
 /** Whether an event without content means capture is off. The Claude
  *  Agent SDK never gives a compaction's summary, so there it does not. */
-function isTextAlwaysCaptured(event: AgentEvent): boolean {
-  const signal = event.payload?.signal ?? "";
-  if (signal === "context_compacted" && event.framework === "claude_agent_sdk") return false;
+function isTextAlwaysCaptured(signal: string, clientType: string | null | undefined): boolean {
+  if (signal === COMPACTED && clientType === ClientType.ClaudeAgentSdk) return false;
   return ALWAYS_CAPTURED_SIGNALS.has(signal);
 }
 
@@ -133,7 +136,14 @@ function isTextAlwaysCaptured(event: AgentEvent): boolean {
  * (a model switch, a ``/compact`` given no instructions, a Claude Agent
  * SDK run's compaction).
  */
-export function SignalPromptsPanel({ event }: { event: AgentEvent }) {
+export function SignalPromptsPanel({
+  event,
+  session,
+}: {
+  event: AgentEvent;
+  /** The event's run, which names the client when the event does not. */
+  session?: Session | null;
+}) {
   if (event.has_content) {
     return (
       <div className="p-4">
@@ -141,7 +151,7 @@ export function SignalPromptsPanel({ event }: { event: AgentEvent }) {
       </div>
     );
   }
-  const message = isTextAlwaysCaptured(event)
+  const message = isTextAlwaysCaptured(event.payload?.signal ?? "", event.client_type ?? session?.client_type)
     ? "Prompt capture is not enabled for this deployment."
     : "This event carries no captured text.";
   return (
@@ -155,3 +165,16 @@ export function SignalPromptsPanel({ event }: { event: AgentEvent }) {
   );
 }
 
+/**
+ * ``SignalPromptsPanel`` for a surface that holds the event but not its
+ * run (the event drawer). Only ``GET /v1/events`` puts the client on an
+ * event, so for a compaction from anywhere else (a Fleet circle, the
+ * Live feed) it reads the run through the shared session cache, and
+ * shows nothing until the run has loaded.
+ */
+export function SignalPromptsPanelForEvent({ event }: { event: AgentEvent }) {
+  const needsRun = event.payload?.signal === COMPACTED && !event.has_content && !event.client_type;
+  const { data, loading } = useSession(needsRun ? event.session_id : null);
+  if (needsRun && loading && !data) return null;
+  return <SignalPromptsPanel event={event} session={data?.session} />;
+}

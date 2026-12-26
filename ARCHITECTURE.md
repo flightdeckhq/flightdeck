@@ -11511,8 +11511,9 @@ capture-disabled message for a signal whose text the plugin always
 sends while capture is on (`context_compacted`, `notification`,
 `task_created`, `task_completed`, `elicitation_requested`), otherwise
 "This event carries no captured text." A `context_compacted` signal of a
-Claude Agent SDK run (`framework` is `claude_agent_sdk`) reads the
-latter: the SDK does not give the summary, whatever the capture setting.
+Claude Agent SDK run (`client_type` is `claude_agent_sdk`, on the event
+from `GET /v1/events` and otherwise on its run) reads the latter: the SDK
+does not give the summary, whatever the capture setting.
 An embeddings event's Prompts
 tab (the drawer passes `PromptViewer` the event's type and its
 `output_dimensions`) shows, under the provider header, the input its

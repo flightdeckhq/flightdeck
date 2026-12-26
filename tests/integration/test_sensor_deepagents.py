@@ -36,6 +36,7 @@ from .conftest import (
     TOKEN,
     delete_flavor_data,
     query_rows,
+    sessions_ended,
     wait_until,
 )
 from .test_sensor_e2e import _force_reset_sensor
@@ -51,8 +52,8 @@ STORED_TIMEOUT_SECS = 20.0
 
 def _sessions(flavor: str) -> list[dict[str, Any]]:
     return query_rows(
-        "SELECT session_id::text, parent_session_id::text, agent_role, state, framework,"
-        " ended_at IS NOT NULL AS ended FROM sessions WHERE flavor = :'flavor'",
+        "SELECT session_id::text, parent_session_id::text, agent_role, state, framework"
+        " FROM sessions WHERE flavor = :'flavor'",
         flavor=flavor,
     )
 
@@ -66,11 +67,11 @@ def _events(flavor: str) -> list[dict[str, Any]]:
 
 
 def _ended(flavor: str, count: int) -> list[dict[str, Any]]:
-    def done() -> bool:
-        rows = _sessions(flavor)
-        return len(rows) >= count and all(r["ended"] for r in rows)
-
-    wait_until(done, timeout=STORED_TIMEOUT_SECS, msg=f"{flavor}: {count} sessions ended")
+    wait_until(
+        lambda: sessions_ended(flavor, count),
+        timeout=STORED_TIMEOUT_SECS,
+        msg=f"{flavor}: {count} sessions ended",
+    )
     return _sessions(flavor)
 
 

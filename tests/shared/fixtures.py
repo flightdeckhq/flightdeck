@@ -1265,6 +1265,25 @@ def session_exists_in_fleet(session_id: str) -> bool:
         raise
 
 
+def sessions_ended(flavor: str, count: int) -> bool:
+    """Whether ``flavor`` has at least ``count`` sessions, all of them
+    ended, each with its ``session_end`` event stored.
+
+    The worker closes a session's row first and stores the event that
+    closed it in a later statement, so a test that waits for the closed
+    row alone can read the events before the end is among them.
+    """
+    raw = exec_sql(
+        "SELECT COUNT(*), COUNT(CASE WHEN s.ended_at IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM events e WHERE e.session_id = s.session_id "
+        "AND e.event_type = 'session_end') THEN 1 END) "
+        "FROM sessions s WHERE s.flavor = :'flavor'",
+        flavor=flavor,
+    )
+    stored, ended = (int(cell) for cell in raw.split("|"))
+    return stored == ended and stored >= count
+
+
 def session_events(detail: dict[str, Any]) -> list[dict[str, Any]]:
     """The ``events`` list of a session detail, never ``None``.
 

@@ -2167,6 +2167,7 @@ for, and the server can now deliver a parent's directive on a child's event.
 publish work an agent never did); a `Session` object per child (two queues
 and policy caches in one process); the call on both sessions (every total
 counts it twice); an option to keep the old attribution (two shapes of data).
+
 ## D-M15b -- The default price overrides are in the binary, and an operator's file replaces them whole
 
 **Date:** 2026-12-25
@@ -2254,6 +2255,7 @@ place gives no URL by the identity algorithm, so both spellings are sent alike.
 two spellings would then be sent differently, and the host can be the secret.
 Looking for the values after the URL was read: its escapes are rewritten and
 its query is cut off by then, and a value with an escape or a `?` was sent.
+
 ## D-RX1 -- One rule says what the texts of every coding agent's recording may be
 
 **Date:** 2026-12-26

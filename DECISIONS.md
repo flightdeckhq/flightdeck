@@ -2237,6 +2237,7 @@ place gives no URL by the identity algorithm, so both spellings are sent alike.
 two spellings would then be sent differently, and the host can be the secret.
 Looking for the values after the URL was read: its escapes are rewritten and
 its query is cut off by then, and a value with an escape or a `?` was sent.
+
 ## D-M35.1 -- Cursor's test payloads are written by hand from public pages until a person records their own
 
 **Date:** 2026-12-26

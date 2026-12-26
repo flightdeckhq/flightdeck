@@ -2008,3 +2008,21 @@ claim, its creator alone owing the end (a hook killed between the two
 steps left a marker that kept every later hook away, and no end); letting
 both hooks send and relying on the id alone (the end would no longer follow
 the calls the other hook is still sending).
+
+## D-M35.1 -- Cursor's test payloads are written by hand from public pages until a person records their own
+
+**Date:** 2026-12-26
+**Decision:** no Cursor runs here or in CI. Its fixtures are written by hand
+from the documentation of its hooks and, for what that leaves out, from other
+public pages. Each manifest names its pages with the date they were read and
+says that nothing ran. The recorder a person can run beside their own Cursor
+writes only the reduced form D-R1 and D-M34.1b ask for, from one list that a
+test also holds the committed payloads to.
+**Why:** there is no account to run Cursor with. A page can be opened and
+checked by anybody; it shows what Cursor says it sends, not what it sends, so
+nothing tested only this way is called supported.
+**Rejected alternative:** committing the payloads other projects recorded
+(another person's session, and a copy ages without anybody noticing); writing
+from the vendor's program code (a reader of the fixture cannot check it); a
+recorder that keeps whole payloads and cleans them later (the raw text would
+be on disk, and a cleaner misses what it does not know).

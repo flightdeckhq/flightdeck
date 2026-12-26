@@ -628,7 +628,7 @@ class SdkRun:
         if self._ended and payload["event_type"] != "session_end":
             return
         self._last_request = time.monotonic()
-        self._session.send(payload)
+        self._session.event_queue.enqueue(payload)
 
     # -- control -----------------------------------------------------
 

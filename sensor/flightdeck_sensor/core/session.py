@@ -547,8 +547,10 @@ class Session:
         self._child_scopes: weakref.WeakValueDictionary[str, SubagentScope] = (
             weakref.WeakValueDictionary()
         )
-        # Events a full queue dropped, counted under the lock and logged
-        # once it is released (see send).
+        # The thread queueing an event under the lock, and the events a
+        # full queue dropped for it, logged once the lock is released (see
+        # send).
+        self._enqueuing_thread: int | None = None
         self._drops = 0
 
         self._shutdown_requested: bool = False
@@ -648,7 +650,7 @@ class Session:
             # No lock: the drain thread may be about to run a signal's
             # shutdown, and a dictionary read needs none.
             directive_child=self._child_scopes.get,
-            on_drop=self._count_drop,
+            on_drop=self._on_drop,
         )
 
     # ------------------------------------------------------------------
@@ -1057,37 +1059,36 @@ class Session:
     # agent-bearing nodes, AutoGen 0.4 / 0.2 participant message
     # handlers) wrap a child execution and call:
     #
-    #     child_id  = uuid.uuid4().hex
-    #     agent_id  = session.derive_subagent_id("Researcher")
-    #     session.emit_subagent_session_start(
-    #         child_session_id=child_id,
-    #         child_agent_id=agent_id,
+    #     scope = session.new_subagent_scope(
+    #         child_session_id=str(uuid.uuid4()),
+    #         child_agent_id=session.derive_subagent_id("Researcher"),
     #         child_agent_name="researcher@host",
     #         agent_role="Researcher",
-    #         incoming_message=SubagentMessage(body=task, captured_at=...),
     #     )
+    #     session.emit_subagent_session_start(
+    #         incoming_message=SubagentMessage(body=task, captured_at=...),
+    #         **scope.identity(),
+    #     )
+    #     token = session.enter_subagent_scope(scope)
     #     try:
     #         result = framework.execute(...)
     #     except Exception as exc:
     #         session.emit_subagent_session_end(
-    #             child_session_id=child_id,
-    #             child_agent_id=agent_id,
-    #             child_agent_name="researcher@host",
-    #             agent_role="Researcher",
-    #             state="error",
-    #             error={"type": type(exc).__name__, "message": str(exc)},
+    #             state="error", error=subagent_error(exc), **scope.identity()
     #         )
     #         raise
     #     else:
     #         session.emit_subagent_session_end(
-    #             child_session_id=child_id,
-    #             ...,
     #             outgoing_message=SubagentMessage(body=result, captured_at=...),
+    #             **scope.identity(),
     #         )
+    #     finally:
+    #         session.exit_subagent_scope(token)
     #
-    # The methods POST through the same control-plane client as every
-    # other event so back-pressure / unavailability / capture_prompts
-    # behaviour is uniform with the rest of the sensor.
+    # A child that needs no scope can be opened and ended by its ids alone.
+    # The methods use the same control-plane client as every other event,
+    # so back-pressure / unavailability / capture_prompts behaviour is
+    # uniform with the rest of the sensor.
 
     def new_subagent_scope(
         self,
@@ -1235,8 +1236,7 @@ class Session:
     # ------------------------------------------------------------------
 
     def send(self, payload: dict[str, Any], *, or_drop: bool = False) -> None:
-        """Queue an event of this session, of a child, or of a run the
-        sensor reports.
+        """Queue an event of this session or of a child.
 
         Every such event goes through here. A child's end is queued under
         the same lock that marks the child ended (see
@@ -1260,14 +1260,25 @@ class Session:
 
     def _enqueue(self, payload: dict[str, Any]) -> None:
         """Under the session's lock; call :meth:`_report_drops` after it."""
-        self.event_queue.enqueue(payload)
+        self._enqueuing_thread = threading.get_ident()
+        try:
+            self.event_queue.enqueue(payload)
+        finally:
+            self._enqueuing_thread = None
 
-    def _count_drop(self) -> None:
-        self._drops += 1
+    def _on_drop(self) -> None:
+        """The queue dropped an event to make room for the one this thread
+        queued. Logged here, unless the thread holds the session's lock
+        (:meth:`_enqueue`): logging takes locks of its own, so the drop is
+        then left to :meth:`_report_drops`. An Agent SDK run queues its
+        events without the lock."""
+        if self._enqueuing_thread == threading.get_ident():
+            self._drops += 1
+        else:
+            self.event_queue.warn_dropped()
 
     def _report_drops(self) -> None:
-        """Log what a full queue dropped, outside the session's lock:
-        logging takes locks of its own."""
+        """Log what a full queue dropped, outside the session's lock."""
         if not self._drops:
             return
         with self._lock:
@@ -2620,6 +2631,7 @@ class Session:
             # to make progress on Queue.join().
             ack = self._build_payload(
                 EventType.DIRECTIVE_RESULT,
+                child=None,
                 directive_name="shutdown",
                 directive_action="shutdown",
                 directive_status="acknowledged",
@@ -2650,6 +2662,7 @@ class Session:
             # synchronous flush via the two-queue design.
             ack = self._build_payload(
                 EventType.DIRECTIVE_RESULT,
+                child=None,
                 directive_name="shutdown_flavor",
                 directive_action="shutdown_flavor",
                 directive_status="acknowledged",

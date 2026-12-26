@@ -622,9 +622,11 @@ func TestTheGateAsksOnlyAfterTheStart(t *testing.T) {
 	s := newServer(t)
 	h := newHookTest(t, s.URL)
 	h.ask(Event{Session: "s"})
+	if got := types(s.got()); got != "" {
+		t.Errorf("before the start sent %q", got)
+	}
 	s.answers(status(503, ""))
 	h.report(begin("s"))
-	h.ask(Event{Session: "s"})
 	s.answers(nil)
 	s.got()
 	h.ask(Event{Session: "s"})
@@ -784,6 +786,40 @@ func TestNotices(t *testing.T) {
 				t.Errorf("notices %+v, want %d", got, want)
 			}
 		})
+	}
+}
+
+// A stop whose session's state cannot be written holds the agent all the
+// same: here because another hook has the lock for all of this one's time.
+func TestAStopHoldsWithoutTheSessionsState(t *testing.T) {
+	h := newHookTest(t, "http://127.0.0.1:9")
+	h.control(true, func(ctx context.Context, r *Run) {
+		lock, err := r.state.lock(ctx, stateLock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Release()
+		brief, cancel := context.WithTimeout(ctx, 5*lockPoll)
+		defer cancel()
+		r.receive(brief, sessionKey("s"), json.RawMessage(stopOne))
+	})
+	if got := h.ask(Event{Session: "s"}); got != codexStopped {
+		t.Errorf("refused with %q", got)
+	}
+}
+
+// The sweep can take a stop a year old and leave the file of its end, which
+// says nothing of the session's next stop.
+func TestAnOldEndIsNotTheNextStops(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	if _, err := (state{dir: h.place.State}).create(stopPath(sessionKey("s"))+endedSuffix, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.hands(t, h, map[string][]string{"s": {stopOne}})
+	h.report(begin("s"), finish("s"))
+	if got := types(s.got()); got != "session_start directive_result session_end/directive_shutdown" {
+		t.Errorf("sent %q", got)
 	}
 }
 

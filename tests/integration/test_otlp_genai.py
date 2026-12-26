@@ -57,6 +57,7 @@ from .conftest import (
     DB_TIMESTAMP_RESOLUTION_US,
     INGESTION_URL,
     auth_headers,
+    delete_flavor_data,
     exec_sql,
     query_rows,
     wait_until,
@@ -499,52 +500,20 @@ def wait_assembled(
 
 
 # ---------------------------------------------------------------------------
-# Cleanup, by the ids this test created
+# Cleanup
 
 
 def delete_replay(flavor: str, trace_ids: set[str]) -> None:
-    ids = [s["session_id"] for s in stored_sessions(flavor)]
-    if ids:
-        joined = ",".join(ids)
-        # Each statement with its SQLite spelling. The last removes the
-        # sessions and the agents they leave without one: SQLite has no
-        # data-modifying CTE, so there the agents whose every session is
-        # listed go first, in a transaction that checks its foreign keys
-        # at commit, and the sessions after them.
-        for sql, sqlite in (
-            (
-                "DELETE FROM event_content WHERE session_id = ANY(string_to_array(:'ids', ',')::uuid[])",
-                "DELETE FROM event_content WHERE instr(:ids, session_id) > 0",
-            ),
-            (
-                "DELETE FROM events WHERE session_id = ANY(string_to_array(:'ids', ',')::uuid[])",
-                "DELETE FROM events WHERE instr(:ids, session_id) > 0",
-            ),
-            (
-                (
-                    "WITH gone AS (DELETE FROM sessions WHERE session_id = ANY(string_to_array(:'ids', ',')::uuid[])"
-                    " RETURNING agent_id) DELETE FROM agents a USING (SELECT DISTINCT agent_id FROM gone) g"
-                    " WHERE a.agent_id = g.agent_id AND NOT EXISTS (SELECT 1 FROM sessions o WHERE o.agent_id = a.agent_id)"
-                ),
-                (
-                    "PRAGMA defer_foreign_keys = ON",
-                    (
-                        "DELETE FROM agents WHERE agent_id IN"
-                        " (SELECT agent_id FROM sessions WHERE instr(:ids, session_id) > 0)"
-                        " AND NOT EXISTS (SELECT 1 FROM sessions o WHERE o.agent_id = agents.agent_id"
-                        " AND instr(:ids, o.session_id) = 0)"
-                    ),
-                    "DELETE FROM sessions WHERE instr(:ids, session_id) > 0",
-                ),
-            ),
-        ):
-            exec_sql(sql, sqlite=sqlite, ids=joined)
+    """Delete what a replay staged and stored. The staged traces go first,
+    so one that is still waiting is not assembled into sessions after
+    their rows are gone."""
     for tid in trace_ids:
         exec_sql(
             "DELETE FROM otlp_traces WHERE trace_id = decode(:'tid', 'hex')",
             sqlite="DELETE FROM otlp_traces WHERE trace_id = unhex(:tid)",
             tid=tid,
         )
+    delete_flavor_data(flavor)
 
 
 @pytest.fixture

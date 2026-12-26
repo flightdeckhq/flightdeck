@@ -19,7 +19,13 @@ from typing import Any
 
 import pytest
 
-from .conftest import exec_sql, make_event, post_event, wait_until
+from .conftest import (
+    delete_flavor_data,
+    exec_sql,
+    make_event,
+    post_event,
+    wait_until,
+)
 
 # Room for the worker to process a handful of events on a loaded runner
 # (well under a second on the dev stack).
@@ -46,14 +52,15 @@ def _db_now() -> str:
 
 
 class _Run:
-    """One synthetic session and its own agent, deleted by id afterwards."""
+    """One synthetic session with a flavor and an agent of its own, deleted
+    afterwards."""
 
     def __init__(self, assembled: bool) -> None:
         self.sid = str(uuid.uuid4())
         self.assembled = assembled
         self.flavor = f"assembled-times-{uuid.uuid4().hex[:6]}"
         self.agent_name = f"assembled-times/{self.flavor}"
-        self.agent_id = ""
+        self.posted = 0
         self.trace_id = uuid.uuid4().hex
 
     def post(self, event_type: str, ts: datetime, **extra: Any) -> None:
@@ -66,18 +73,19 @@ class _Run:
                     "otel_span_id": self.trace_id[:16],
                 },
             )
-        payload = make_event(
-            self.sid,
-            self.flavor,
-            event_type,
-            agent_type="production",
-            client_type="otlp" if self.assembled else "flightdeck_sensor",
-            agent_name=self.agent_name,
-            timestamp=_iso(ts),
-            **extra,
+        post_event(
+            make_event(
+                self.sid,
+                self.flavor,
+                event_type,
+                agent_type="production",
+                client_type="otlp" if self.assembled else "flightdeck_sensor",
+                agent_name=self.agent_name,
+                timestamp=_iso(ts),
+                **extra,
+            )
         )
-        self.agent_id = payload["agent_id"]
-        post_event(payload)
+        self.posted += 1
 
     def call(self, ts: datetime) -> None:
         self.post(
@@ -129,18 +137,29 @@ class _Run:
             == "1"
         )
 
-    def delete(self) -> None:
-        for sql in (
-            "DELETE FROM event_content WHERE session_id = :'id'::uuid",
-            "DELETE FROM events WHERE session_id = :'id'::uuid",
-            "DELETE FROM session_attachments WHERE session_id = :'id'::uuid",
-            "DELETE FROM sessions WHERE session_id = :'id'::uuid",
-        ):
-            exec_sql(sql, id=self.sid)
-        if self.agent_id:
+    def stored(self) -> int:
+        return int(
             exec_sql(
-                "DELETE FROM agents WHERE agent_id = :'id'::uuid", id=self.agent_id
+                "SELECT COUNT(*) FROM events WHERE session_id = :'sid'::uuid",
+                sid=self.sid,
             )
+        )
+
+    def delete(self) -> None:
+        """Delete the run once every event posted for it is stored.
+
+        The worker closes the row before it stores the ``session_end``
+        that closed it, so ``wait_closed`` can return with that insert
+        still to come. Deleting then lets the event land between the
+        deletes, where it keeps its session from being deleted."""
+        try:
+            wait_until(
+                lambda: self.stored() >= self.posted,
+                timeout=PROCESSING_TIMEOUT_SECS,
+                msg=f"the {self.posted} events of session {self.sid} stored",
+            )
+        finally:
+            delete_flavor_data(self.flavor)
 
 
 @pytest.fixture

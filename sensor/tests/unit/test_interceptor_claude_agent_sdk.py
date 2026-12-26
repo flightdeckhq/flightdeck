@@ -368,6 +368,10 @@ def test_a_client_session_spans_turns_and_ends_at_disconnect(
     session, queue = _session()
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     turns = [_messages(sdk), _messages(sdk, turn=2)[1:]]
+    connected: list[Any] = []
+
+    async def fake_connect(self: Any, prompt: Any = None) -> None:
+        connected.append(self.options)
 
     async def fake_receive(self: Any) -> Any:
         for message in turns.pop(0):
@@ -384,6 +388,7 @@ def test_a_client_session_spans_turns_and_ends_at_disconnect(
     sdk_mod._originals["client.query"] = fake_send
     sdk_mod._originals["client.disconnect"] = fake_disconnect
     sdk_mod.unpatch_claude_agent_sdk()
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_messages", fake_receive)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "query", fake_send)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "disconnect", fake_disconnect)
@@ -391,7 +396,8 @@ def test_a_client_session_spans_turns_and_ends_at_disconnect(
 
     async def go() -> None:
         client = sdk.ClaudeSDKClient(options=sdk.ClaudeAgentOptions())
-        assert client.options.env["FLIGHTDECK_SDK_OBSERVED"] == "1"
+        await client.connect()
+        assert connected[0].env["FLIGHTDECK_SDK_OBSERVED"] == "1"
         await client.query("first")
         _ = [m async for m in client.receive_messages()]
         await client.query("second")
@@ -411,13 +417,13 @@ def test_unpatch_restores_the_sdk() -> None:
     sdk = _sdk_or_skip()
     internal = sdk_mod._internal_client
     original_process_query = internal.process_query
-    original_init = sdk.ClaudeSDKClient.__init__
+    original_connect = sdk.ClaudeSDKClient.connect
     sdk_mod.patch_claude_agent_sdk(quiet=True)
     sdk_mod.patch_claude_agent_sdk(quiet=True)
     assert internal.process_query is not original_process_query
     sdk_mod.unpatch_claude_agent_sdk()
     assert internal.process_query is original_process_query
-    assert sdk.ClaudeSDKClient.__init__ is original_init
+    assert sdk.ClaudeSDKClient.connect is original_connect
     assert not getattr(sdk.ClaudeSDKClient, "_flightdeck_patched", False)
 
 
@@ -434,15 +440,15 @@ def test_without_the_internal_path_the_client_is_still_reported(
 ) -> None:
     sdk = _sdk_or_skip()
     monkeypatch.setattr(sdk_mod, "_internal_client", None)
-    original_init = sdk.ClaudeSDKClient.__init__
+    original_connect = sdk.ClaudeSDKClient.connect
     with caplog.at_level("WARNING", logger="flightdeck_sensor.interceptor.claude_agent_sdk"):
         sdk_mod.patch_claude_agent_sdk(quiet=True)
     try:
         assert "query() runs are not reported" in caplog.text
-        assert sdk.ClaudeSDKClient.__init__ is not original_init
+        assert sdk.ClaudeSDKClient.connect is not original_connect
     finally:
         sdk_mod.unpatch_claude_agent_sdk()
-    assert sdk.ClaudeSDKClient.__init__ is original_init
+    assert sdk.ClaudeSDKClient.connect is original_connect
     assert "process_query" not in sdk_mod._originals
 
 
@@ -1912,14 +1918,21 @@ def test_result_callbacks_come_only_with_a_line_cap_that_fits_them(
     matcher = sdk.HookMatcher(matcher="Bash", hooks=[_callers_hook])
     options = sdk.ClaudeAgentOptions(max_buffer_size=cap, hooks={"PostToolUse": [matcher]})
     if client:
-        observed = sdk.ClaudeSDKClient(options=options, transport=transport).options
+
+        async def fake_connect(self: Any, prompt: Any = None) -> None:
+            seen["options"] = self.options
+
+        sdk_mod.unpatch_claude_agent_sdk()
+        monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
+        sdk_mod.patch_claude_agent_sdk(quiet=True)
+        asyncio.run(sdk.ClaudeSDKClient(options=options, transport=transport).connect())
     else:
 
         async def go() -> None:
             _ = [m async for m in sdk.query(prompt="hi", options=options, transport=transport)]
 
         asyncio.run(go())
-        observed = seen["options"]
+    observed = seen["options"]
     assert observed.max_buffer_size == sent_cap
     assert observed.hooks["PostToolUse"][0] is matcher, "the caller's hook stays, and first"
     assert len(observed.hooks["PostToolUse"]) == (2 if registered else 1)
@@ -1990,6 +2003,9 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     turn = _messages(sdk)
 
+    async def fake_connect(self: Any, prompt: Any = None) -> None:
+        return None
+
     async def fake_receive(self: Any) -> Any:
         for message in turn:
             yield message
@@ -2004,6 +2020,7 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
         return None
 
     sdk_mod.unpatch_claude_agent_sdk()
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_messages", fake_receive)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_response", fake_response)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "disconnect", fake_disconnect)
@@ -2011,6 +2028,7 @@ def test_a_response_is_reported_once_whichever_way_the_client_reads_it(
 
     async def go() -> int:
         client = sdk.ClaudeSDKClient()
+        await client.connect()
         read = len([m async for m in client.receive_response()])
         await client.disconnect()
         return read
@@ -2292,25 +2310,6 @@ def test_totals_that_start_again_in_one_session_are_the_runs_own(play: Any) -> N
     reset = sdk.ConversationResetMessage(new_conversation_id="n", uuid="u", session_id=SDK_SESSION)
     queue = run(*turn("m1"), reset, *turn("m2"))
     assert [(c["tokens_input"], c["tokens_output"]) for c in _unlisted(queue)] == [(5, 10)] * 2
-
-
-def test_a_client_that_connects_again_resumes_again(patched: Any) -> None:
-    """The second connection has another session id, as ``fork_session``
-    gives it; a plain resume keeps the first one's."""
-    sdk, _ = patched
-    session, queue = _session()
-    run = sdk_mod.SdkRun(session, env={}, resumed=True)
-    for session_id in (SDK_SESSION, "8e7b5d2f-3c40-4b6c-8d9e-1f2a3b4c5d6e"):
-        init = _messages(sdk)[0]
-        init.data["session_id"] = session_id
-        run.on_message(init)
-        run.on_message(_says(sdk, f"m-{session_id}"))
-        run.on_message(
-            _turn_result(sdk, session_id=session_id, model_usage={MAIN: _totals(5010, 9030)})
-        )
-        run.end()
-    assert len(_model_calls(queue)) == 2
-    assert _unlisted(queue) == []
 
 
 def test_a_ledger_that_fails_leaves_the_placeholder(

@@ -401,6 +401,10 @@ func TestLoadPricing_WithNoFileAppliesTheDefaultOverrides(t *testing.T) {
 			t.Errorf("%s = %+v, want input %v and a retirement date", model, r, input)
 		}
 	}
+	opus := got[rowKey{"claude-opus-5-6", platformDirect}]
+	if opus.FastMultiplier == nil || *opus.FastMultiplier != 2 || !approx(opus.Input, 4) || !approx(opus.Output, 20) {
+		t.Errorf("claude-opus-5-6 = %+v, want 4 in / 20 out and fast mode at twice that", opus)
+	}
 	if !strings.Contains(log.String(), "overrides=built-in") || strings.Contains(log.String(), "level=WARN") {
 		t.Errorf("log = %s", log)
 	}

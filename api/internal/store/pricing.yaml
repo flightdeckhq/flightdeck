@@ -99,6 +99,15 @@ overrides:
     deprecated_on: 2026-02-19
     notes: Retired 2026-02-19
 
+  # Fast mode of Claude Opus 5.6 on Claude Models on Google Cloud
+  # (Anthropic managed): USD 8 in / 40 out against 4 / 20, which litellm
+  # does not list. Read on 2026-12-26 from
+  # https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing
+  # which says Google sets the price on the Google managed offering
+  # (platform vertex), so none is set for it here.
+  - model_id: claude-opus-5-6
+    fast_multiplier: 2
+
 # ---------------------------------------------------------------------
 # aliases: price a deployment or route name (an Azure deployment, a
 # gateway's custom route) as a known model. Fields: alias, model_id,

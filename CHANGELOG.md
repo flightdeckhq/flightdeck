@@ -370,6 +370,10 @@ All notable changes to Flightdeck are documented here.
   repository the file moved from `pricing.yaml` to
   `api/internal/store/pricing.yaml`: start a file of your own from
   there.
+- **Fast mode on Claude Opus 5.6 is priced.** Its fast-mode calls on
+  Claude Models on Google Cloud (Anthropic managed) were estimated at
+  the standard rate; they are now estimated at the fast-mode price,
+  twice that.
 - **Claude Desktop's Code tab, and Claude Code under a service name of
   your own, are accepted over OpenTelemetry.** Flightdeck knew Claude Code
   by `service.name=claude-code` and rejected every session with another

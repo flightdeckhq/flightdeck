@@ -270,7 +270,7 @@ scenario that has one names the page it is from:
 | `session_id` on every hook | a user's list, confirmed by staff, forum.cursor.com/t/165492 |
 | No prompt, answer or `stop` hook under `cursor-agent -p` | staff, forum.cursor.com/t/169059 |
 | `/c:/` before a Windows folder | a user, forum.cursor.com/t/154608 |
-| What `cursor-agent` does at an interrupt, with a sub-agent and on Auto | another project's published notes, github.com/judell/bram |
+| What `cursor-agent` does at an interrupt, with a sub-agent, at an edit and on Auto | another project's published notes, github.com/judell/bram |
 | `tool_use_id` in `beforeMCPExecution` | another project's published payloads, github.com/rxm7706/local-recipes |
 
 From the last two only field names and the order of the hooks are taken, no
@@ -288,6 +288,7 @@ that start within 20 ms of each other run at the same time.
 | `compactions` | desktop | two compactions in one turn |
 | `windows-paths` | desktop | a workspace on a Windows drive |
 | `mcp` | `cursor-agent` | one tool name at two MCP servers, by address and by command |
+| `edit` | `cursor-agent` | one change of a file: a `Read` and a `Write` under one `tool_use_id` |
 | `auto-model` | `cursor-agent` | `default` as the model, and the thought that names the real one; a tool call's id with a line break |
 | `interrupted-answer`, `interrupted-tool` | `cursor-agent` | the two `stop` hooks of an interrupt, in both orders; a tool's failure after them |
 | `cli-subagent`, `cli-background-subagent` | `cursor-agent` | a sub-agent that no hook ties to its parent before `Task` answers, and one that outlives the turn |

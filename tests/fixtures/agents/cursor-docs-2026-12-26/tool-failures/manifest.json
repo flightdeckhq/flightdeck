@@ -26,6 +26,7 @@
  ],
  "assumed": [
   "session_id stands on every hook. The documentation gives it for sessionStart and sessionEnd; a user listed it for stop, and staff confirmed that.",
+  "Outside a turn, on sessionStart and sessionEnd, generation_id is the conversation_id. The documentation says only that it changes with every user message.",
   "The message of a refused tool is the one cursor-agent was seen to send when the hook gave none."
  ],
  "hooks": [

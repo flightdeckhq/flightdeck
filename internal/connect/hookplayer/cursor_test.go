@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -478,6 +479,26 @@ func TestARefusedToolDoesNotRun(t *testing.T) {
 	}
 }
 
+// cursor-agent asks for a Read and for the Write that follows it under one id.
+// Seen there: a refusal of the first blocks the second.
+func TestARefusedReadOfAnEditIsARefusedWrite(t *testing.T) {
+	r := newRig(t, first(t))
+	r.answer("preToolUse", 0, `{"permission":"deny"}`)
+	for refused, want := range map[string][]string{
+		"Read":  {"preToolUse refused", "postToolUseFailure added", "preToolUse skipped", "postToolUse skipped"},
+		"Write": {"preToolUse", "preToolUse refused", "postToolUseFailure added", "postToolUse skipped"},
+	} {
+		r.install(hooksOf{"preToolUse": {{"command": r.line, "matcher": "^" + refused + "$"}}})
+		out := r.play(load(t, "edit"))
+		same(t, shown(out), slices.Concat([]string{"sessionStart", "beforeSubmitPrompt"}, want, []string{"afterAgentResponse", "stop", "sessionEnd"}))
+		for _, o := range out {
+			if o.Added && o.Field("tool_name") != refused {
+				t.Errorf("the failure is of %s, want %s", o.Field("tool_name"), refused)
+			}
+		}
+	}
+}
+
 func TestARefusedPromptEndsItsTurnOnly(t *testing.T) {
 	const stopped = `{"continue":false,"user_message":"This chat was stopped."}`
 	r := newRig(t, first(t))
@@ -498,6 +519,20 @@ func TestARefusedPromptEndsItsTurnOnly(t *testing.T) {
 	r.answer("beforeSubmitPrompt", 0, stopped)
 	same(t, shown(r.play(load(t, "auto-model"))), []string{"sessionStart", "beforeSubmitPrompt refused", "afterAgentThought skipped", "afterAgentThought skipped",
 		"preToolUse skipped", "postToolUse skipped", "afterAgentResponse skipped", "stop skipped", "sessionEnd"})
+
+	// Nor does the sub-agent of a turn that never ran, which has ids of its
+	// own, or the turn its parent would have after it.
+	for _, scenario := range []string{"subagent", "cli-subagent", "cli-background-subagent"} {
+		steps := load(t, scenario)
+		want := []string{"sessionStart", "beforeSubmitPrompt refused"}
+		for _, s := range steps[2:] {
+			if s.Event != "sessionEnd" {
+				s.Event += " skipped"
+			}
+			want = append(want, s.Event)
+		}
+		same(t, shown(r.play(steps)), want)
+	}
 }
 
 // A sub-agent whose Task was refused never starts, whether a subagentStart
@@ -514,12 +549,42 @@ func TestARefusedTaskHasNoSubagent(t *testing.T) {
 		"sessionStart", "beforeSubmitPrompt", "afterAgentThought", "afterAgentThought", "preToolUse refused", "postToolUseFailure added",
 		"afterAgentThought skipped", "preToolUse skipped", "postToolUse skipped", "postToolUse skipped", "afterAgentResponse", "stop", "sessionEnd",
 	})
+	// In the background: nor has the parent a second turn when it is done.
+	same(t, shown(r.play(load(t, "cli-background-subagent"))), []string{
+		"sessionStart", "beforeSubmitPrompt", "preToolUse refused", "postToolUseFailure added", "postToolUse skipped", "afterAgentResponse", "stop",
+		"preToolUse skipped", "postToolUse skipped", "afterAgentResponse skipped", "stop skipped", "sessionEnd",
+	})
 
 	// The same from subagentStart, where a question is a refusal too.
 	r.installOn("subagentStart")
 	r.answer("subagentStart", 0, `{"permission":"ask"}`)
 	if got := shown(r.play(load(t, "subagent"))); got[3] != "subagentStart refused" || got[4] != "postToolUseFailure added" || got[5] != "preToolUse skipped" {
 		t.Errorf("%v", got)
+	}
+}
+
+// Of two sub-agents in the background each gives its parent a turn, and a
+// turn that a prompt starts is nobody's.
+func TestTheTaskBehindATurn(t *testing.T) {
+	step := func(event, chat, turn, task string) Step {
+		b, _ := json.Marshal(map[string]any{"conversation_id": chat, "generation_id": turn, "tool_name": "Task", "tool_use_id": task, "tool_output": `{"isBackground":true}`})
+		return Step{Event: event, Payload: b}
+	}
+	tool := func(chat string) Step {
+		b, _ := json.Marshal(map[string]any{"conversation_id": chat, "generation_id": chat, "tool_name": "Shell", "tool_use_id": "in " + chat})
+		return Step{Event: "preToolUse", Payload: b}
+	}
+	got := tasks([]Step{
+		step("sessionStart", "main", "main", ""), step("beforeSubmitPrompt", "main", "one", ""),
+		step("preToolUse", "main", "one", "a"), step("postToolUse", "main", "one", "a"), tool("child-a"),
+		step("preToolUse", "main", "one", "b"), step("postToolUse", "main", "one", "b"), tool("child-b"), step("stop", "main", "one", ""),
+		tool("child-a"), step("afterAgentThought", "main", "after-a", ""), step("afterAgentThought", "main", "after-a-0-x", ""), step("stop", "main", "after-a", ""),
+		step("beforeSubmitPrompt", "main", "two", ""), step("stop", "main", "two", ""),
+		tool("child-b"), step("stop", "main", "after-b", ""), step("sessionEnd", "main", "main", ""),
+	})
+	want := map[string]string{"child-a": "a", "child-b": "b", "after-a": "a", "after-b": "b"}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
 	}
 }
 
@@ -709,13 +774,38 @@ func TestACommandThatHangsIsStopped(t *testing.T) {
 
 func TestAFollowUpIsReported(t *testing.T) {
 	r := newRig(t, first(t))
-	r.installOn("stop")
-	r.answer("stop", 0, `{"followup_message":"go on"}`)
-	for scenario, want := range map[string]string{"windows-paths": "go on", "interrupted-answer": ""} {
-		for _, o := range r.play(load(t, scenario)) {
-			if o.Event == "stop" && o.FollowUp != want {
-				t.Errorf("%s: %q", scenario, o.FollowUp)
+	r.installOn("stop", "subagentStop")
+	for _, event := range []string{"stop", "subagentStop"} {
+		r.answer(event, 0, `{"followup_message":"go on"}`)
+	}
+	failed := load(t, "subagent")
+	for i, s := range failed {
+		if s.Event == "subagentStop" {
+			failed[i].Payload = bytes.Replace(s.Payload, []byte(`"status":"completed"`), []byte(`"status":"error"`), 1)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		steps []Step
+		event string
+		want  string
+	}{
+		{"a turn that ended", load(t, "windows-paths"), "stop", "go on"},
+		{"a turn somebody stopped", load(t, "interrupted-answer"), "stop", "go on"},
+		{"a sub-agent that ended", load(t, "subagent"), "subagentStop", "go on"},
+		{"a sub-agent that failed", failed, "subagentStop", ""},
+	} {
+		seen := 0
+		for _, o := range r.play(c.steps) {
+			if o.Event != c.event {
+				continue
 			}
+			if seen++; o.FollowUp != c.want {
+				t.Errorf("%s: %q", c.name, o.FollowUp)
+			}
+		}
+		if seen == 0 {
+			t.Errorf("%s: no %s", c.name, c.event)
 		}
 	}
 }

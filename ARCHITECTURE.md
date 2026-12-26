@@ -17103,8 +17103,11 @@ Cursor does:
   hook that gives a permission. Any other failure, and no output at all, let
   the action go on unless the entry says `failClosed`.
 - A refused prompt ends its turn. A refused tool does not run: its later
-  hooks are left out, a `postToolUseFailure` with `permission_denied` takes
-  their place, and a refused `Task` has no sub-agent.
+  hooks are left out, and a `postToolUseFailure` with `permission_denied`
+  takes their place.
+- A `Task` that was refused, or whose turn was, has no sub-agent. When the
+  sub-agent would have run in the background, the turn its parent has once it
+  is done, which no prompt starts, is left out too.
 - `ask` on an MCP call is a refusal without the hook's words, which is what
   `cursor-agent` makes of it.
 

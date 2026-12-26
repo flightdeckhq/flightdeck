@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -172,13 +173,13 @@ func (e entry) runs(s Step) (bool, error) {
 type play struct {
 	Cursor
 	entries map[string][]entry
-	// taskOf is the Task call that started a sub-agent, by the sub-agent's
-	// conversation. before is each tool call's preToolUse, and mcp the last
-	// MCP call of a conversation.
+	// taskOf is what tasks returns. before is each tool call's preToolUse,
+	// and mcp the last MCP call of a conversation.
 	taskOf map[string]string
 	before map[string]Step
 	mcp    map[string]string
-	// turns and tools are the refused ones.
+	// turns and tools are the ones that never ran: refused, or part of
+	// something that was.
 	turns, tools map[string]bool
 
 	mu  sync.Mutex
@@ -232,13 +233,26 @@ func (p *play) fail(err error) {
 	}
 }
 
-// tasks finds the Task call that started each sub-agent: the one its
-// subagentStart names, else the last one before the sub-agent's first hook.
+// tasks finds the Task call behind what no prompt starts. Behind a sub-agent,
+// by its conversation, it is the one its subagentStart names, else the last
+// one before the sub-agent's first hook. Behind a turn its parent has because
+// a sub-agent in the background is done, by its generation_id, it is that
+// sub-agent's: the one that did something last.
 func tasks(steps []Step) map[string]string {
 	of, chats := map[string]string{}, map[string]bool{}
 	task := ""
+	var turns []string
+	// parent is the conversation of each Task in the background, and done
+	// the last of them to do something in each conversation.
+	parent, done := map[string]string{}, map[string]string{}
 	for _, s := range steps {
-		chat := s.Field("conversation_id")
+		chat, turn := s.Field("conversation_id"), s.Field("generation_id")
+		if !slices.ContainsFunc(turns, func(t string) bool { return partOf(turn, t) }) {
+			turns = append(turns, turn)
+			if s.Event != "beforeSubmitPrompt" && s.Event != "sessionEnd" && done[chat] != "" {
+				of[turn] = done[chat]
+			}
+		}
 		if s.Event == "subagentStart" {
 			of[s.Field("subagent_id")] = s.Field("tool_call_id")
 		}
@@ -247,23 +261,42 @@ func tasks(steps []Step) map[string]string {
 		} else if !chats[chat] && of[chat] == "" {
 			of[chat] = task
 		}
-		if s.Event == "preToolUse" && s.Field("tool_name") == "Task" {
-			task = s.Field("tool_use_id")
+		if s.Field("tool_name") == "Task" {
+			switch use := s.Field("tool_use_id"); {
+			case s.Event == "preToolUse":
+				task = use
+			case s.Event == "postToolUse" && inBackground(s):
+				parent[use], done[chat] = chat, use
+			}
+		}
+		if from, ok := parent[of[chat]]; ok {
+			done[from] = of[chat]
 		}
 	}
 	return of
 }
 
-// reached reports whether the agent gets to a step after the refusals so far.
-func (p *play) reached(s Step) bool {
-	// A thought's generation_id is its turn's with something behind it.
-	turn := s.Field("generation_id")
-	for refused := range p.turns {
-		if turn == refused || strings.HasPrefix(turn, refused+"-") {
-			return false
-		}
+// inBackground reports whether a Task's result says that its sub-agent works
+// on after it.
+func inBackground(s Step) bool {
+	var result struct {
+		IsBackground bool `json:"isBackground"`
 	}
-	use, conversation := toolUse(s), s.Field("conversation_id")
+	_ = json.Unmarshal([]byte(s.Field("tool_output")), &result)
+	return result.IsBackground
+}
+
+// partOf reports whether a generation_id is of a turn: a thought's is its
+// turn's with something behind it.
+func partOf(generation, turn string) bool {
+	return generation == turn || strings.HasPrefix(generation, turn+"-")
+}
+
+// reached reports whether the agent gets to a step after the refusals so far.
+// A tool call it does not get to never ran either, nor what the sub-agent of
+// such a Task does.
+func (p *play) reached(s Step) bool {
+	use, conversation, turn := toolUse(s), s.Field("conversation_id"), s.Field("generation_id")
 	switch s.Event {
 	case "beforeMCPExecution":
 		p.mcp[conversation] = use
@@ -272,21 +305,21 @@ func (p *play) reached(s Step) bool {
 			use = p.mcp[conversation]
 		}
 	}
-	if use != "" && p.tools[use] {
-		return false
+	never := func(task string) bool { return task != "" && p.tools[task] }
+	if never(p.taskOf[turn]) {
+		p.turns[turn] = true
 	}
-	for _, chat := range []string{conversation, s.Field("subagent_id")} {
-		if task := p.taskOf[chat]; task != "" && p.tools[task] {
-			if use != "" {
-				p.tools[use] = true // nor to what a sub-agent of its own does
-			}
-			return false
-		}
+	over := never(use) || never(p.taskOf[conversation]) || never(p.taskOf[s.Field("subagent_id")])
+	for t := range p.turns {
+		over = over || partOf(turn, t)
 	}
-	if s.Event == "preToolUse" {
+	if over && use != "" {
+		p.tools[use] = true
+	}
+	if !over && s.Event == "preToolUse" {
 		p.before[use] = s
 	}
-	return true
+	return !over
 }
 
 func toolUse(s Step) string {
@@ -362,7 +395,8 @@ func (p *play) hooks(ctx context.Context, o *Outcome) {
 		if a.AgentMessage != "" {
 			agentMessage = append(agentMessage, a.AgentMessage)
 		}
-		if a.FollowUp != "" && o.Field("status") == "completed" {
+		// The documentation asks a subagentStop for that status, not a stop.
+		if a.FollowUp != "" && (o.Event == "stop" || o.Event == "subagentStop" && o.Field("status") == "completed") {
 			o.FollowUp = a.FollowUp
 		}
 	}

@@ -26,6 +26,7 @@
  ],
  "assumed": [
   "session_id stands on every hook. The documentation gives it for sessionStart and sessionEnd; a user listed it for stop, and staff confirmed that.",
+  "Outside a turn, on sessionStart and sessionEnd, generation_id is the conversation_id. The documentation says only that it changes with every user message.",
   "The documentation does not say whose conversation_id subagentStart and subagentStop have. Here it is the parent's.",
   "It does not say that subagent_id is the sub-agent's conversation_id. Here it is, so that the two can be compared; a reader must not assume it.",
   "It does not show a sub-agent's own hooks. Here they have a conversation_id of their own, and the result of Task has the agentId, as cursor-agent was seen to send them."

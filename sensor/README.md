@@ -226,10 +226,11 @@ worker = Worker(
 )
 ```
 
-When a workflow starts activities in parallel, they run in different
-processes, and the first to finish would end the session of the others.
-Give each activity its own session instead, by hashing its id as well (it
-stays the same when the activity is tried again):
+When a workflow starts activities in parallel and more than one worker
+process takes them, they run at the same time, and the first to finish
+would end the session of the others. Give each activity its own session
+instead, by hashing its id as well (it stays the same when the activity
+is tried again):
 
 ```python
 run = f"{info.namespace}/{info.workflow_id}/{info.activity_id}"
@@ -241,8 +242,9 @@ both names in the `non_retryable_error_types` of the activity's
 `RetryPolicy`, or Temporal tries the activity again and the run goes on.
 
 "Durable execution" in ARCHITECTURE.md has the identifier to use in
-Prefect and Airflow, an attempt that overlaps its retry, and what a retry
-does to the token counts.
+Prefect and Airflow and for an activity that no workflow started (its
+`workflow_id` is `None`), an attempt that overlaps its retry, and what a
+retry does to the token counts and to a spent budget.
 
 The sensor logs a single WARNING at `init()` time whenever a custom
 `session_id` is in play so the behaviour is visible in operational

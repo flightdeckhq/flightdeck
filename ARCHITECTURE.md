@@ -6611,8 +6611,9 @@ activity id in its place.
   would then call `init` again.
 - *Prefect:* at the start of the flow function, which is ordinary code
   that runs again on a retry. By default its tasks run in the same
-  process, and so in its session. Tasks a task runner sends to other
-  processes (a process pool, Dask, Ray) are the parallel case below.
+  process, and so in its session. For tasks a task runner sends to other
+  processes (a process pool, Dask, Ray), `init` and `teardown` go in the
+  task: they are the parallel case below.
 - *Airflow:* in the task.
 
 **One session per process.** A worker that runs several activities at once
@@ -6637,15 +6638,18 @@ need care:
   processes.* Give each its own session by hashing the activity id as
   well, `f"{namespace}/{workflow_id}/{activity_id}"`; the activity id
   stays the same when the activity is tried again. In Airflow, add the
-  task id, and a mapped task's map index.
-- *A retry that overlaps the attempt it replaces.* An engine does not kill
+  task id, and a mapped task's map index. In Prefect, hash the flow run's
+  id with the task run's (`prefect.runtime.task_run.id`): a retry of the
+  task keeps it, while a retry of the flow run gives the tasks it runs
+  again new ids, and so new sessions.
+- *A retry that overlaps the attempt it replaces.* Temporal does not kill
   an attempt that timed out, so it may still be running, and end, after
   the retry has begun. An end published before the retry's start leaves
-  the session open; one published after it closes the retry's session. In
-  Temporal, set a heartbeat timeout, heartbeat, and stop the activity's
-  work when it is cancelled, so that an attempt that was given up ends
-  soon. Where an overlap still cannot be ruled out, add the attempt number
-  to the hash and accept a session per attempt.
+  the session open; one published after it closes the retry's session.
+  Set a heartbeat timeout, heartbeat, and stop the activity's work when
+  it is cancelled, so that an attempt that was given up ends soon. Where
+  an overlap still cannot be ruled out, add the attempt number to the
+  hash and accept a session per attempt.
 
 **What a retry counts.** A step the engine replays from its history makes
 no model call and reports nothing. A step it runs again makes its calls
@@ -6660,12 +6664,16 @@ while the session stays with the agent that started it. Set
 **A Stop ends one attempt.** A Stop raises `DirectiveError` in the
 activity, and a spent token budget raises `BudgetExceededError` or
 `DirectiveError`. An engine that retries the failed activity opens the
-session again: after a Stop the new attempt runs on, and over a budget it
-makes at least one more model call before it is stopped too. Tell the
-engine not to retry these two types; in Temporal they go in the
-`non_retryable_error_types` of the activity's `RetryPolicy`, by name. When
-a framework raises an exception of its own around one of them, the engine
-sees that type instead.
+session again, and after a Stop the new attempt runs on. A spent budget
+does not reliably stop it either: the server issues its stop after a call
+that is over the limit, and the sensor learns of it from the response to a
+later event. The new attempt may be refused its first call, when a stop
+from the attempt before it is still pending; it may make more calls before
+it is stopped; and an attempt of only a call or two can finish without
+being stopped. Tell the engine not to retry these two types; in Temporal
+they go in the `non_retryable_error_types` of the activity's
+`RetryPolicy`, by name. When a framework raises an exception of its own
+around one of them, the engine sees that type instead.
 
 ### Heartbeat and health
 

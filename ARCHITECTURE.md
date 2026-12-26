@@ -2475,10 +2475,10 @@ the `parent_session_id` the wrap gave the child, for a grandchild). A
 child identity given in part is a wrap bug: the signal is dropped with a
 warning rather than sent on the wrong session. On a child that carries
 its calls (see below) the signal goes through the event queue, in order
-with them. Otherwise it is posted
-synchronously, as the child `session_start` and `session_end` are, so
-it reaches ingestion before the child's `session_end`, after which the
-worker would drop it as a straggler on a closed session. The post is
+with them. Otherwise it is posted synchronously, as the child
+`session_start` and `session_end` are, so it reaches ingestion before the
+child's `session_end`, after which the worker would drop it as a
+straggler on a closed session. The post is
 one attempt with a 2-second timeout, because a hand-off happens mid-run
 and the transport's own 10-second timeout and retries would hold the
 agent between two turns; a failed post then follows the
@@ -5192,11 +5192,12 @@ sub-agent's ancestors, so a directive for the run reaches it on whichever
 session's event it sends next; a client whose chain is deeper sends the
 root and the nearest 15. The sensor sends it on every event of a child
 that carries its calls, except the child's start and end (see Sub-agent
-framework coverage); the Claude Code plugin does not send it, since each
-of its hooks reads the directives of the sessions it runs under. Only ingestion's directive lookup reads the field (see Response
-envelope). It is a field of the worker's event structure so that a case
-variant of its name is refused like any other, and the worker stores it
-nowhere.
+framework coverage). The Claude Code plugin does not send it: a
+subagent's hooks apply the control state of the session that spawned it
+themselves (see Plugin > Enforcement). Only ingestion's directive lookup
+reads the field (see Response envelope). It is a field of the worker's
+event structure so that a case variant of its name is refused like any
+other, and the worker stores it nowhere.
 
 Capture posture is server-authoritative. The `session_start` payload
 carries a top-level `capture_prompts` boolean; the worker persists it
@@ -5508,8 +5509,8 @@ An event that names only a `parent_session_id` never receives its parent's
 directive. A directive is delivered once, and a client that does not ask
 for its ancestors' directives may discard the response to a sub-agent's
 event, as the sensor does for the start of every child and for all the
-posts of a child that carries no calls; handing it the
-parent's Stop there would lose the Stop.
+posts of a child that carries no calls; handing it the parent's Stop
+there would lose the Stop.
 
 `features` lists what this server does that a client must not assume of
 every server, and is on every 200 response of `POST /v1/events`. Its one

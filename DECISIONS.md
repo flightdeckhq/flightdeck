@@ -1733,11 +1733,12 @@ after each start (nobody reads a service's log).
 
 **Date:** 2026-12-25
 **Decision:** supersedes the "calls stay on the sensor's session" part of
-D259, D276 and D282, wrap by wrap as each asks for it. An event follows the
-child's scope, pinned when the call is made; once the child has ended, it
-goes on the nearest open ancestor. A Stop covers the session it names and
-what runs inside it, and raises `DirectiveError` there. A child takes calls
-only on a server whose responses list `child_directives`.
+D259 (CrewAI, LangGraph, OpenAI Agents) and D282 (Google ADK), wrap by wrap
+as each asks for it. An event follows the child's scope, pinned when the
+call is made; once the child has ended, it goes on the nearest open
+ancestor. A Stop covers the session it names and what runs inside it, and
+raises `DirectiveError` there. A child takes calls only on a server whose
+responses list `child_directives`.
 **Why:** per-agent tokens, cost and control are what child sessions are
 for, and the server can now deliver a parent's directive on a child's event.
 **Rejected alternative:** a made-up result so the run goes on (a crew would

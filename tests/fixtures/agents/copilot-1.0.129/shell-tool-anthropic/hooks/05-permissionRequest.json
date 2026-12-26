@@ -1,0 +1,10 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "166ab265-31f1-40c0-8765-3c581fdb8770",
+ "timestamp": 1798217910000,
+ "cwd": "/home/user/project",
+ "toolName": "bash",
+ "toolInput": {
+  "command": "[model text: 26 characters]"
+ }
+}

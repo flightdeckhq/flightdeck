@@ -1,0 +1,1393 @@
+{
+ "resourceMetrics": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "flightdeck.capture_prompts",
+      "value": {
+       "stringValue": "true"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "github-copilot"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "169f8282-9495-400d-9b13-677613e425ec"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "1.0.129"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0,
+    "entityRefs": []
+   },
+   "scopeMetrics": [
+    {
+     "scope": {
+      "name": "github.copilot",
+      "version": "1.0.129",
+      "attributes": [],
+      "droppedAttributesCount": 0
+     },
+     "metrics": [
+      {
+       "name": "gen_ai.client.inference.duration",
+       "description": "GenAI client inference operation duration.",
+       "unit": "s",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836214096",
+          "timeUnixNano": "1798209995401790179",
+          "count": "1",
+          "sum": 0.013803366,
+          "bucketCounts": [
+           "0",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.01,
+           0.025,
+           0.05,
+           0.1,
+           0.25,
+           0.5,
+           1.0,
+           2.5,
+           5.0,
+           10.0,
+           30.0,
+           60.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 0.013803366,
+          "max": 0.013803366
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836214096",
+          "timeUnixNano": "1798209995401790179",
+          "count": "3",
+          "sum": 0.030404083,
+          "bucketCounts": [
+           "2",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.01,
+           0.025,
+           0.05,
+           0.1,
+           0.25,
+           0.5,
+           1.0,
+           2.5,
+           5.0,
+           10.0,
+           30.0,
+           60.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 0.006348296,
+          "max": 0.016740024
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.operation.input_tokens",
+       "description": "The number of input tokens used per inference operation.",
+       "unit": "{token}",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836248770",
+          "timeUnixNano": "1798209995401801663",
+          "count": "1",
+          "sum": 100.0,
+          "bucketCounts": [
+           "0",
+           "0",
+           "0",
+           "0",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           1.0,
+           4.0,
+           16.0,
+           64.0,
+           256.0,
+           1024.0,
+           4096.0,
+           16384.0,
+           65536.0,
+           262144.0,
+           1048576.0,
+           4194304.0,
+           16777216.0,
+           67108864.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 100.0,
+          "max": 100.0
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836248770",
+          "timeUnixNano": "1798209995401801663",
+          "count": "3",
+          "sum": 300.0,
+          "bucketCounts": [
+           "0",
+           "0",
+           "0",
+           "0",
+           "3",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           1.0,
+           4.0,
+           16.0,
+           64.0,
+           256.0,
+           1024.0,
+           4096.0,
+           16384.0,
+           65536.0,
+           262144.0,
+           1048576.0,
+           4194304.0,
+           16777216.0,
+           67108864.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 100.0,
+          "max": 100.0
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.operation.output_tokens",
+       "description": "The number of output tokens used per inference operation.",
+       "unit": "{token}",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836257282",
+          "timeUnixNano": "1798209995401809730",
+          "count": "3",
+          "sum": 21.0,
+          "bucketCounts": [
+           "0",
+           "0",
+           "3",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           1.0,
+           4.0,
+           16.0,
+           64.0,
+           256.0,
+           1024.0,
+           4096.0,
+           16384.0,
+           65536.0,
+           262144.0,
+           1048576.0,
+           4194304.0,
+           16777216.0,
+           67108864.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 7.0,
+          "max": 7.0
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836257282",
+          "timeUnixNano": "1798209995401809730",
+          "count": "1",
+          "sum": 7.0,
+          "bucketCounts": [
+           "0",
+           "0",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           1.0,
+           4.0,
+           16.0,
+           64.0,
+           256.0,
+           1024.0,
+           4096.0,
+           16384.0,
+           65536.0,
+           262144.0,
+           1048576.0,
+           4194304.0,
+           16777216.0,
+           67108864.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 7.0,
+          "max": 7.0
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.usage.input_tokens",
+       "description": "The number of input tokens used, including cached tokens.",
+       "unit": "{token}",
+       "metadata": [],
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836265736",
+          "timeUnixNano": "1798209995401814363",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "100"
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836265736",
+          "timeUnixNano": "1798209995401814363",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "300"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.usage.output_tokens",
+       "description": "The number of output tokens used, including reasoning tokens.",
+       "unit": "{token}",
+       "metadata": [],
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836282914",
+          "timeUnixNano": "1798209995401820558",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "21"
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836282914",
+          "timeUnixNano": "1798209995401820558",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "7"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.usage.cache_read.input_tokens",
+       "description": "The number of input tokens served from a provider-managed cache.",
+       "unit": "{token}",
+       "metadata": [],
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836293694",
+          "timeUnixNano": "1798209995401826194",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "120"
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836293694",
+          "timeUnixNano": "1798209995401826194",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "40"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.usage.cache_write.input_tokens",
+       "description": "The number of input tokens written to a provider-managed cache.",
+       "unit": "{token}",
+       "metadata": [],
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836300970",
+          "timeUnixNano": "1798209995401831096",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "10"
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           },
+           {
+            "key": "gen_ai.token.modality",
+            "value": {
+             "stringValue": "unknown"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836300970",
+          "timeUnixNano": "1798209995401831096",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "30"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.usage.reasoning.output_tokens",
+       "description": "The number of output tokens used for reasoning.",
+       "unit": "{token}",
+       "metadata": [],
+       "sum": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836308256",
+          "timeUnixNano": "1798209995401835758",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "2"
+         },
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836308256",
+          "timeUnixNano": "1798209995401835758",
+          "exemplars": [],
+          "flags": 0,
+          "asInt": "6"
+         }
+        ],
+        "aggregationTemporality": 2,
+        "isMonotonic": true
+       }
+      },
+      {
+       "name": "gen_ai.client.inference.time_to_first_chunk",
+       "description": "Time to receive the first chunk from a streaming response.",
+       "unit": "s",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "chat"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "openai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "stub-model"
+            }
+           },
+           {
+            "key": "server.address",
+            "value": {
+             "stringValue": "127.0.0.1"
+            }
+           },
+           {
+            "key": "server.port",
+            "value": {
+             "intValue": "44925"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836315552",
+          "timeUnixNano": "1798209995401840824",
+          "count": "3",
+          "sum": 0.020569682,
+          "bucketCounts": [
+           "2",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.01,
+           0.025,
+           0.05,
+           0.1,
+           0.25,
+           0.5,
+           1.0,
+           2.5,
+           5.0,
+           10.0,
+           30.0,
+           60.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 0.003084142,
+          "max": 0.012933328
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "gen_ai.invoke_agent.duration",
+       "description": "The end-to-end duration of a single agent or workflow invocation.",
+       "unit": "s",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.agent.invocation.root",
+            "value": {
+             "boolValue": true
+            }
+           },
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "invoke_agent"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836334979",
+          "timeUnixNano": "1798209995401844974",
+          "count": "3",
+          "sum": 0.42139431800000005,
+          "bucketCounts": [
+           "2",
+           "0",
+           "1",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.1,
+           0.25,
+           0.5,
+           1.0,
+           2.5,
+           5.0,
+           10.0,
+           30.0,
+           60.0,
+           120.0,
+           300.0,
+           600.0,
+           1800.0,
+           3600.0,
+           7200.0,
+           21600.0,
+           43200.0,
+           86400.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 0.071075476,
+          "max": 0.270754413
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "gen_ai.invoke_agent.inference_calls",
+       "description": "The number of inference (model) calls a GenAI agent makes during a single invocation.",
+       "unit": "{inference_call}",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "invoke_agent"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836361257",
+          "timeUnixNano": "1798209995401848438",
+          "count": "3",
+          "sum": 3.0,
+          "bucketCounts": [
+           "3",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           1.0,
+           2.0,
+           4.0,
+           8.0,
+           16.0,
+           32.0,
+           64.0,
+           128.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 1.0,
+          "max": 1.0
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "gen_ai.invoke_agent.tool_calls",
+       "description": "The number of tool calls a GenAI agent makes during a single invocation.",
+       "unit": "{tool_call}",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "invoke_agent"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836378223",
+          "timeUnixNano": "1798209995401851700",
+          "count": "3",
+          "sum": 0.0,
+          "bucketCounts": [
+           "3",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           1.0,
+           2.0,
+           4.0,
+           8.0,
+           16.0,
+           32.0,
+           64.0,
+           128.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 0.0,
+          "max": 0.0
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      },
+      {
+       "name": "github.copilot.agent.turn.count",
+       "description": "Number of LLM round-trips per agent invocation.",
+       "unit": "{turn}",
+       "metadata": [],
+       "histogram": {
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "invoke_agent"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798209979836413978",
+          "timeUnixNano": "1798209995401854692",
+          "count": "3",
+          "sum": 3.0,
+          "bucketCounts": [
+           "0",
+           "3",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0",
+           "0"
+          ],
+          "explicitBounds": [
+           0.0,
+           5.0,
+           10.0,
+           25.0,
+           50.0,
+           75.0,
+           100.0,
+           250.0,
+           500.0,
+           750.0,
+           1000.0,
+           2500.0,
+           5000.0,
+           7500.0,
+           10000.0
+          ],
+          "exemplars": [],
+          "flags": 0,
+          "min": 1.0,
+          "max": 1.0
+         }
+        ],
+        "aggregationTemporality": 2
+       }
+      }
+     ],
+     "schemaUrl": ""
+    }
+   ],
+   "schemaUrl": "https://opentelemetry.io/schemas/1.46.0"
+  }
+ ]
+}

@@ -33,9 +33,12 @@ const (
 
 var ccVersions = []string{ccVersionOld, ccVersionNew}
 
-// startupChecksScenario is the one Claude Code scenario that is not
-// recorded: its manifest names its edits.
-const startupChecksScenario = "startup-checks-json"
+// The Claude Code scenarios that are not recorded: their manifests name
+// their edits, and they have no metrics.
+const (
+	startupChecksScenario   = "startup-checks-json"
+	backgroundCallsScenario = "background-calls-json"
+)
 
 // ccScenarioDirs is every scenario of the recorded Claude Code versions.
 func ccScenarioDirs(t *testing.T) []string {
@@ -277,7 +280,7 @@ func TestClaudeCodeCallsEqualItsMetrics(t *testing.T) {
 		calls := ofType(events, "post_call")
 		tokens, cost, found := recordedUsage(t, dir)
 		if !found {
-			if len(calls) != 0 && filepath.Base(dir) != startupChecksScenario {
+			if scenario := filepath.Base(dir); len(calls) != 0 && scenario != startupChecksScenario && scenario != backgroundCallsScenario {
 				t.Errorf("%s has model calls and no usage metrics", dir)
 			}
 			continue

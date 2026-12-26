@@ -1,0 +1,18 @@
+{
+ "sessionId": "f4dd817a-1130-4ce0-afd7-a153def8e567",
+ "timestamp": 1798209372112,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "toolName": "task",
+ "toolArgs": {
+  "description": "Run outer",
+  "prompt": "outer task",
+  "agent_type": "general-purpose",
+  "name": "outer",
+  "mode": "sync"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "outer done"
+ }
+}

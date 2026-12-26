@@ -5,15 +5,21 @@ instrumentation is on, read from the recordings in this directory
 (README.md lists the scenarios). The question it answers: can one
 generic normalizer turn OpenTelemetry GenAI spans (`gen_ai.operation.name`
 `chat`, `execute_tool`, `invoke_agent`) into `post_call` and `tool_call`
-events and child sessions, for at least two frameworks? The verdict is at
-the end.
+events and child sessions, for at least two frameworks? The verdict comes
+after the comparison.
+
+The comparison was written from the first recordings and holds for the
+current ones, but for what the section "What changed since the first
+recordings" lists.
 
 | | Pydantic AI | Strands Agents | OpenAI Agents SDK | Google ADK |
 |---|---|---|---|---|
-| Package | `pydantic-ai-slim` 2.64.0 | `strands-agents` 1.63.0 | `openai-agents` 0.24.0 | `google-adk` 2.13.0 |
+| Package, first recordings | `pydantic-ai-slim` 2.64.0 | `strands-agents` 1.63.0 | `openai-agents` 0.24.0 | `google-adk` 2.13.0 |
+| Package, current recordings | `pydantic-ai-slim` 2.81.0 | `strands-agents` 1.69.0 | `openai-agents` 0.27.0 | `google-adk` 2.16.1 |
 | Instrumentation | built in: `Agent.instrument_all()`, data format version 5 (default) | built in: `StrandsTelemetry()` | `opentelemetry-instrumentation-openai-agents-v2` 0.1.0 (OpenTelemetry contrib; the SDK's own tracing goes only to OpenAI's backend) | built in: `maybe_set_otel_providers()`, telemetry schema 2 (default) |
-| OTel SDK | 1.45.2 | 1.45.2 | 1.45.2 | 1.44.0 (ADK allows no newer) |
-| Model | `claude-haiku-4-5` (Anthropic SDK 2.3.0) | `gpt-4o-mini` (OpenAI SDK 3.42.1) | `gpt-4o-mini` (Responses API) | `gpt-4o-mini` through LiteLLM 1.106.6 |
+| OTel SDK, first; current | 1.45.2; 1.46.1 | 1.45.2; 1.46.1 | 1.45.2; 1.46.1 | 1.44.0; 1.45.2 (each the newest that ADK allows) |
+| Model | `claude-haiku-4-5` (Anthropic SDK 2.3.0; 2.20.0) | `gpt-4o-mini` (OpenAI SDK 3.42.1; 3.67.0) | `gpt-4o-mini` (Responses API) | `gpt-4o-mini` through LiteLLM 1.106.6; 1.113.2 |
+| Second model, current only | `gemini-3.1-flash-lite` (`GoogleModel`, google-genai 2.34.0) | `gemini-3.1-flash-lite` (`GeminiModel`, google-genai 2.34.0) | none | `gemini-3.1-flash-lite` (google-genai 3.9.0) |
 | Encodings recorded | protobuf, JSON | protobuf, JSON | protobuf, JSON | protobuf |
 
 ## Resource and scope
@@ -243,9 +249,80 @@ How a normalizer would identify a session and an agent from these spans:
   - Unlike the Claude Code dialect, which maps each log record on its own, the GenAI normalizer needs this state.
 
 Not covered by these recordings: runs of more than one turn in one
-conversation, streaming responses, cache writes on a provider other
-than Anthropic, provider errors other than an unknown model (rate limits,
-overload, a request the model rejects), Pydantic AI on another provider, Strands `Swarm` hand-offs, agents in other languages,
+conversation, cache writes on a provider other than Anthropic, cache reads
+on Gemini, provider errors other than an unknown model (rate limits,
+overload, a request the model rejects), Pydantic AI on a provider other
+than Anthropic and Google, Strands `Swarm` hand-offs, agents in other
+languages,
 and the OpenTelemetry Python SDK's own GenAI instrumentations for the
 provider SDKs (`opentelemetry-instrumentation-openai-v2` and others),
 which would add their own model-call spans as the Anthropic SDK does.
+
+## What changed since the first recordings
+
+In the scenarios both versions have, nothing was removed and no attribute
+changed its type. A model call, a tool, an agent and a hand-off are
+recognised by the same spans and attributes, and the tree of a run is the
+same.
+
+- **Pydantic AI 2.81.** A failed `chat` span has
+  `pydantic_ai.provider.request_id`; the HTTP status is still only in the
+  status message. A sub-agent's spans have
+  `pydantic_ai.root_conversation_id`, the conversation of the root agent,
+  whose own spans do not have it. A call with
+  `anthropic_cache_instructions` has
+  `pydantic_ai.cache.requested_breakpoints` and
+  `pydantic_ai.cache.applied_breakpoints`.
+- **Strands 1.69.** Nothing. A failed span still has an exception event and
+  no `error.type`.
+- **OpenAI Agents 0.27.** Nothing: the instrumentation is the same release.
+- **Google ADK 2.16.** `generate_content` spans have `gen_ai.response.model`:
+  `gpt-4o-mini-2024-07-18` where the request says `openai/gpt-4o-mini`, but
+  `gpt-4o-mini` when the answer is streamed. Every span that ends in an error
+  has `error.type`, the exception's class without its module
+  (`NotFoundError`, where the exception event says
+  `litellm.exceptions.NotFoundError`). `invoke_workflow` has
+  `gcp.vertex.agent.invocation_id`. Eight metrics below
+  `gen_ai.client.inference.` came beside the old ones.
+
+A streamed answer:
+
+| | Pydantic AI | Google ADK |
+|---|---|---|
+| Model spans, their tokens and tools | as when not streamed | as when not streamed; one log record per call |
+| Time to the first chunk | on `chat`, in **seconds**: `gen_ai.response.time_to_first_chunk`, and the same value as `gen_ai.client.operation.time_to_first_chunk`. The Anthropic SDK's own span of the call, `anthropic.messages.create`, has the first of the two as well, with its own measurement | on no span or log record, only the metric `gen_ai.client.inference.time_to_first_chunk` |
+
+Strands streams every call, and reports `gen_ai.server.time_to_first_token`
+in milliseconds.
+
+A Gemini model that thinks, first call of each run:
+
+| | Pydantic AI | Strands Agents | Google ADK |
+|---|---|---|---|
+| Google's usage: prompt, candidates, thoughts | 74, 16, 443 | 85, 16, 225 | 114, 16, 223 |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | 74, 459 | 85, 241 | 114, 239 |
+| Thinking tokens | `gen_ai.usage.reasoning.output_tokens` 443, and `gen_ai.usage.details.thoughts_tokens` | none | `gen_ai.usage.reasoning.output_tokens` 223, on the span and its log record |
+| Provider | `gen_ai.provider.name=google` | `gen_ai.system=strands-agents` | `gen_ai.provider.name=gcp.gemini` |
+| Cache read attributes | none | none on the call; zero on the agent | none |
+
+The output tokens include the thinking tokens in all three, so a normalizer
+must not add them again. The thinking tokens of Strands cannot be told from
+the rest of its output. The conventions' name for the provider is
+`gcp.gemini`, which Pydantic AI does not use.
+
+## GitHub Copilot CLI beside them
+
+`copilot-1.0.129/` is a coding agent's own export, in the same conventions
+and with the same three operations. Read against the points above:
+
+| | Copilot CLI 1.0.129 |
+|---|---|
+| Scope, service | `github.copilot`, `github-copilot` |
+| Session | `gen_ai.conversation.id`, the same on every span of every trace of a session, sub-agents included. A session has a trace for each prompt, so the trace is not the session here |
+| Agent spans | the root is `invoke_agent` without a name, with `gen_ai.agent.invocation.root=true`; a sub-agent is `invoke_agent explore` with `gen_ai.agent.name`, below the `execute_tool task` that started it |
+| Model spans | `chat <model>`, CLIENT; `gen_ai.request.model` is the model asked for, `gen_ai.response.model` the one that answered |
+| Tokens | on `chat`: input (cache included), output, `cache_read`, `cache_write`, `reasoning.output_tokens`. An `invoke_agent` repeats input and output of its own calls, not its sub-agents' |
+| Agent on model and tool spans | `gen_ai.agent.name` on a sub-agent's tool spans, none on its model spans, which say `github.copilot.initiator=sub-agent` |
+| Failure | each attempt is a `chat` span with status ERROR and `error.type=ModelCallError`; the root's `error.type` is the kind (`authentication`) |
+| Content | attributes, off by default (`OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY`) |
+| A model call below no agent | a compaction's: a `chat` span alone in its trace |

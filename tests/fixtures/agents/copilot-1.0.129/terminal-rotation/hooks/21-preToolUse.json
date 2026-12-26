@@ -1,0 +1,11 @@
+{
+ "sessionId": "86f43a59-73d8-49be-9e99-eae1bdf22a36",
+ "timestamp": 1798209544032,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_17_0",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "yes 'line of a long result' | head -n 150",
+  "description": "Print"
+ }
+}

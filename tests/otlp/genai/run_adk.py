@@ -1,7 +1,10 @@
 """One Google ADK run with ADK's OpenTelemetry tracing on.
 
-    run_adk.py tool|tool-error|subagent|handoff|cache|model-error
+    run_adk.py tool|stream|gemini|tool-error|subagent|handoff|cache|model-error
 
+``stream`` is the ``tool`` run with its answers streamed (ADK's SSE mode),
+``gemini`` the same run on Google's model, called by ADK itself, told to
+think.
 ``cache`` runs one agent in two sessions with a long instruction, whose
 prefix OpenAI caches by itself; ``model-error`` asks for a model that
 does not exist.
@@ -10,8 +13,8 @@ The providers are set up the way ``adk web`` and ``adk api_server`` set
 them up, ``maybe_set_otel_providers()``: OTLP/HTTP protobuf exporters
 for traces, metrics and logs from ``OTEL_EXPORTER_OTLP_ENDPOINT``, under
 a resource holding only what ``OTEL_SERVICE_NAME`` and
-``OTEL_RESOURCE_ATTRIBUTES`` set. The model is OpenAI's, through ADK's
-LiteLLM wrapper. Content capture is ADK's reading of
+``OTEL_RESOURCE_ATTRIBUTES`` set. But for ``gemini`` the model is
+OpenAI's, through ADK's LiteLLM wrapper. Content capture is ADK's reading of
 ``OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`` (and of
 ``ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS``), which the driver sets.
 """
@@ -21,13 +24,14 @@ from __future__ import annotations
 import asyncio
 import sys
 
+import provider_tap
 from google.adk.agents import LlmAgent
+from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.models.lite_llm import LiteLlm
 from google.adk.runners import InMemoryRunner
 from google.adk.telemetry.setup import maybe_set_otel_providers
 from google.adk.tools.agent_tool import AgentTool
 from google.genai import types
-import provider_tap
 from otel_setup import cacheable_instructions, finish, flush_globals
 
 APP = "fd_capture"
@@ -35,6 +39,7 @@ USER = "user"
 # Over the 1024-token prefix OpenAI caches automatically.
 CACHE_LINES = 100
 MISSING_MODEL = "gpt-fd-does-not-exist"
+GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 
 def get_weather(city: str) -> str:
@@ -47,13 +52,16 @@ def lookup_order(order_id: str) -> str:
     raise ValueError(f"order {order_id} not found")
 
 
-async def run(agent: LlmAgent, prompt: str) -> str:
+async def run(agent: LlmAgent, prompt: str, streaming: StreamingMode) -> str:
     runner = InMemoryRunner(agent=agent, app_name=APP)
     session = await runner.session_service.create_session(app_name=APP, user_id=USER)
     message = types.Content(role="user", parts=[types.Part(text=prompt)])
     final = ""
     async for event in runner.run_async(
-        user_id=USER, session_id=session.id, new_message=message
+        user_id=USER,
+        session_id=session.id,
+        new_message=message,
+        run_config=RunConfig(streaming_mode=streaming),
     ):
         if event.is_final_response() and event.content and event.content.parts:
             final = "".join(p.text or "" for p in event.content.parts)
@@ -62,19 +70,26 @@ async def run(agent: LlmAgent, prompt: str) -> str:
 
 def main(kind: str) -> None:
     import litellm
+    from google.genai import _api_client
 
-    # LiteLLM sends over aiohttp unless told otherwise; over httpx,
+    # LiteLLM and google-genai send over aiohttp when they can; over httpx,
     # provider_tap sees what the provider answered. Telemetry is the same.
     litellm.disable_aiohttp_transport = True
+    _api_client.has_aiohttp = False
     provider_tap.install()
     maybe_set_otel_providers()
     model = LiteLlm(model="openai/gpt-4o-mini", max_tokens=200)
     weather = LlmAgent(
         name="weather_agent",
-        model=model,
+        model=GEMINI_MODEL if kind == "gemini" else model,
         description="Answers weather questions.",
         instruction="Answer weather questions with the get_weather tool.",
         tools=[get_weather],
+        generate_content_config=types.GenerateContentConfig(
+            thinking_config=types.ThinkingConfig(thinking_level="HIGH")
+        )
+        if kind == "gemini"
+        else None,
     )
     runs = 1
     if kind == "cache":
@@ -92,7 +107,7 @@ def main(kind: str) -> None:
             model=LiteLlm(model=f"openai/{MISSING_MODEL}", max_tokens=20),
         )
         prompt = "Reply with one word."
-    elif kind == "tool":
+    elif kind in ("tool", "stream", "gemini"):
         agent, prompt = (
             weather,
             "What is the weather in Paris? Use the tool, then answer in one short sentence.",
@@ -122,11 +137,13 @@ def main(kind: str) -> None:
         )
         prompt = "What is the weather in Paris? Answer in one short sentence."
 
+    streaming = StreamingMode.SSE if kind == "stream" else StreamingMode.NONE
+
     async def run_all() -> str:
         # One event loop for every run: LiteLLM keeps its clients per loop.
         reply = ""
         for _ in range(runs):
-            reply = await run(agent, prompt)
+            reply = await run(agent, prompt, streaming)
         return reply
 
     try:

@@ -292,7 +292,9 @@ type EventPayload struct {
 	PermissionMode string `json:"permission_mode,omitempty"`
 
 	// session_signal: the signal's name and its metadata object
-	// (validated at ingestion: bounded scalar values, never content).
+	// (validated at ingestion: bounded scalar values). It is metadata,
+	// except the tool input that the writer.ToolInputSignals carry, which
+	// is content and goes through the capture gate.
 	Signal     string          `json:"signal,omitempty"`
 	SignalData json.RawMessage `json:"signal_data,omitempty"`
 

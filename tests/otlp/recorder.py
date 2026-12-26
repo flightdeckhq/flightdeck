@@ -2,8 +2,8 @@
 
 Shared by the drivers that record real agents' OTLP exports
 (record_claude_code.py, record_codex.py, record_gemini_cli.py,
-record_genai.py). ``Recorder``
-keeps every request it receives; ``write_scenario`` filters, scrubs and writes them to a
+record_genai.py, tests/agents/record_copilot.py). ``Recorder`` keeps every
+request it receives; ``write_scenario`` filters, scrubs and writes them to a
 fixture directory with a ``manifest.json`` naming the files in the order
 they arrived, and refuses to keep a directory that fails the fixture
 checks (fixture_checks.py).
@@ -280,9 +280,12 @@ def without_provider_ids(scrub: Callable[[str], str]) -> Callable[[str], str]:
     return clean
 
 
-def without_blobs(text: str) -> str:
-    """``text`` with every provider's blob replaced."""
-    return _BLOB.sub("[opaque]", text)
+def without_blobs(text: str, keep: re.Pattern[str] | None = None) -> str:
+    """``text`` with every provider's blob replaced, but for a run that is
+    all ``keep``."""
+    return _BLOB.sub(
+        lambda m: m[0] if keep and keep.fullmatch(m[0]) else "[opaque]", text
+    )
 
 
 def secret_values() -> list[str]:
@@ -481,12 +484,14 @@ def write_scenario(
     scrub: Callable[[str], str],
     drop: Drop = _keep_all,
     hooks: Sequence[dict[str, Any]] = (),
+    files: Mapping[str, Sequence[Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Write the recorded requests, cleaned, to ``out_dir`` with a
     ``manifest.json`` (``manifest`` plus the list of requests), and return
     the scenario's JSON log documents. ``hooks`` are the payloads the
     agent's hooks read, as ``tests/agents/record_hook.py`` returns them.
-    Nothing is kept when the result
+    ``files`` are logs the agent wrote itself: a path below ``out_dir`` ->
+    its records, written one to a line. Nothing is kept when the result
     fails the fixture checks, names this machine (``machine_values``) or
     holds a credential of this environment."""
     out_dir.mkdir(parents=True)
@@ -540,8 +545,19 @@ def write_scenario(
                     "file": name,
                     "event": hook["event"],
                     "started_unix_nano": hook["started_unix_nano"],
+                    **({"watched": hook["watched"]} if hook.get("watched") else {}),
                 }
             )
+    if files:
+        manifest["files"] = [{"file": name} for name in files]
+        for name, records in files.items():
+            path = out_dir / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lines = [
+                json.dumps(_clean_json_tree(r, scrub), separators=(",", ":"))
+                for r in records
+            ]
+            path.write_text("".join(f"{line}\n" for line in lines))
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
     leaks = directory_problems(out_dir, machine_values())
     if "agent" in manifest:

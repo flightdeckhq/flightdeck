@@ -5,8 +5,8 @@ It speaks the parts of three APIs that coding agents use, streamed:
 OpenAI's Responses (``POST .../responses``) and Chat Completions (``POST
 .../chat/completions``), which most providers copy, and Gemini's (``POST
 .../models/<model>:streamGenerateContent``, and ``:generateContent``, which
-is not streamed). It also answers with an empty model list. Each model request takes the next reply; the last one
-repeats:
+is not streamed). It also answers with an empty model list. Each model
+request takes the next reply; the last one repeats:
 
     with StubModel(function_call("exec_command", {"cmd": "ls"}), message("ok")) as model:
         ...  # point the agent at model.base_url
@@ -15,9 +15,15 @@ repeats:
 ``message``, ``function_call`` and ``failed`` answer over Responses;
 ``chat_message`` and ``chat_calls`` over Chat Completions; ``http_error``
 over both. ``gemini_message``, ``gemini_calls`` and ``gemini_error`` answer
-over Gemini's API, whose client takes ``root_url``. ``aside`` answers the requests that offer the model no tool, such
-as the one for a session's title, which an agent sends beside its first
-real one: they come in no fixed order, so they use none of the script up.
+over Gemini's API, whose client takes ``root_url``. ``aside`` answers the
+requests that offer the model no tool, such as the one for a session's
+title, which an agent sends beside its first real one: they come in no
+fixed order, so they use none of the script up.
+
+``agents`` gives an agent and its sub-agents, whose requests come in no
+fixed order either, a script each: a text of its first prompt -> its
+replies, over Chat Completions. A request that belongs to none of them
+takes the next reply of the common script.
 
 A WebSocket upgrade is answered with 426, the status on which a client of
 the Responses API goes on over plain HTTP. Loopback only. Standard library
@@ -30,7 +36,7 @@ import contextlib
 import http.server
 import json
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any
@@ -301,17 +307,37 @@ def gemini_error(code: int, status: str, text: str) -> Reply:
     return lambda n: Answer(code, "application/json", json.dumps(body).encode())
 
 
+def _first_prompt(body: Any) -> str:
+    """What the user said in a Chat Completions request before the model
+    first answered: an agent may put a text of its own before the prompt."""
+    said = []
+    for message in body.get("messages") or [] if isinstance(body, dict) else []:
+        if message.get("role") == "assistant":
+            break
+        if message.get("role") == "user":
+            said.append(json.dumps(message.get("content")))
+    return "\n".join(said)
+
+
 class StubModel(http.server.ThreadingHTTPServer):
     """A scripted model provider on a free loopback port."""
 
     daemon_threads = True
 
-    def __init__(self, *replies: Reply, aside: Reply | None = None) -> None:
-        if not replies:
+    def __init__(
+        self,
+        *replies: Reply,
+        aside: Reply | None = None,
+        agents: Mapping[str, Sequence[Reply]] | None = None,
+    ) -> None:
+        if not replies and not agents:
             raise ValueError("a stub model needs at least one reply")
         super().__init__(("127.0.0.1", 0), _Handler)
         self.replies = replies
         self.aside = aside
+        self.agents = dict(agents or {})
+        # How many requests each script has answered; None is the common one.
+        self._answered: dict[str | None, int] = {}
         self.lock = threading.Lock()
         # The body of each model request: the JSON it held, or None.
         self.model_requests: list[Any] = []
@@ -335,10 +361,18 @@ class StubModel(http.server.ThreadingHTTPServer):
                 self.aside_requests.append(body)
                 n = len(self.aside_requests)
             return self.aside(n)
+        whose = next(
+            (text for text in self.agents if text in _first_prompt(body)), None
+        )
+        script = self.replies if whose is None else self.agents[whose]
         with self.lock:
             self.model_requests.append(body)
             n = len(self.model_requests)
-        return self.replies[min(n, len(self.replies)) - 1](n)
+            turn = self._answered.get(whose, 0)
+            self._answered[whose] = turn + 1
+        if not script:
+            return http_error(400, "no script for this request")(n)
+        return script[min(turn, len(script) - 1)](n)
 
     def __enter__(self) -> StubModel:
         threading.Thread(target=self.serve_forever, daemon=True).start()

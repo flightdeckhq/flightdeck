@@ -53,6 +53,12 @@
   "claude-code-2.1.358/auto-mode-json (no capture)": {
     "published": "446ed28a0fbabd9f17ea787885801a0f9a2fc2afa81ea167db5afa0a8879f8d9"
   },
+  "claude-code-2.1.358/background-calls-json (capture)": {
+    "published": "a74e7cc0ab4e74e361da0068ff6adf8bf675659bd43f5f5b12b3b7e064356f9d"
+  },
+  "claude-code-2.1.358/background-calls-json (no capture)": {
+    "published": "fb1167c86a2642bd573840a28e6b661caebba5211ab8ea40d47f8602e3490d04"
+  },
   "claude-code-2.1.358/bash-json-prompts (capture)": {
     "published": "3b3567a15632cc8b25becbb1ff48fe3af25ce685a53325efaecefec2c981d884"
   },

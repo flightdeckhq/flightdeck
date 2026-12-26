@@ -24,27 +24,33 @@ import weakref
 from contextvars import ContextVar
 from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import ValidationError
 
 from flightdeck_sensor.core import context as _runtime_context
 from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.exceptions import DirectiveError
-from flightdeck_sensor.core.policy import PolicyCache
+from flightdeck_sensor.core.policy import PolicyCache, PolicyResult
 from flightdeck_sensor.core.types import (
+    POLICY_FROM_SERVER,
+    ActiveScope,
     Directive,
     DirectiveAction,
     DirectiveContext,
     DirectiveRegistration,
     EventType,
     MCPServerFingerprint,
+    PolicyDecision,
+    PolicyDecisionSummary,
     SensorConfig,
     SessionState,
     StatusResponse,
     SubagentMessage,
     SubagentScope,
+    SubagentScopeCell,
     TokenUsage,
+    UsageTotals,
 )
 
 # Imported with this module, not on first use: a signal's shutdown settles
@@ -54,10 +60,12 @@ from flightdeck_sensor.core.types import (
 # which on CPython clears the flag that gives a process ended by an
 # unhandled KeyboardInterrupt its SIGINT exit status.
 from flightdeck_sensor.interceptor import base as _interceptor_base
+from flightdeck_sensor.transport.client import CHILD_DIRECTIVES_FEATURE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from contextvars import Token
+    from types import EllipsisType, TracebackType
 
     from flightdeck_sensor.transport.client import ControlPlaneClient, DrainShutdown, EventQueue
 
@@ -66,12 +74,82 @@ _log = logging.getLogger("flightdeck_sensor.core.session")
 # The child session whose work is running in this context, set by a
 # framework wrap around the child's steps (Session.enter_subagent_scope).
 # A context variable, so it follows the child's asyncio tasks and any
-# thread started with a copied context, and nothing else. It records
-# which child a model response's tool calls belong to; the events
-# themselves stay on the sensor's session.
-_ACTIVE_SUBAGENT_SCOPE: ContextVar[SubagentScope | None] = ContextVar(
+# thread started with a copied context, and nothing else. It says which
+# child the calls made in this context belong to (SubagentScope), for a
+# scope that carries them, and which child a model response's tool calls
+# were reported in.
+_ACTIVE_SUBAGENT_SCOPE: ContextVar[ActiveScope | None] = ContextVar(
     "flightdeck_subagent_scope", default=None
 )
+
+# The events that stay on the sensor's session whatever child's work they
+# are built in: the session's own start and end, and the two about an MCP
+# connection, which belongs to the process and is announced once.
+_SENSOR_SESSION_EVENTS = frozenset(
+    {
+        EventType.SESSION_START,
+        EventType.SESSION_END,
+        EventType.MCP_SERVER_ATTACHED,
+        EventType.MCP_SERVER_NAME_CHANGED,
+    }
+)
+
+# The most sessions a child's event may name in directive_session_ids: the
+# ingestion API refuses the event over it. Agents nest a few levels deep;
+# past the limit the root and the nearest ancestors are named.
+MAX_DIRECTIVE_SESSION_IDS = 16
+
+
+class _PinnedScope:
+    """The context manager :meth:`Session.pinned_scope` returns."""
+
+    __slots__ = ("_scope", "_token")
+
+    def __init__(self, scope: SubagentScope | None) -> None:
+        self._scope = scope
+
+    def __enter__(self) -> None:
+        self._token = _ACTIVE_SUBAGENT_SCOPE.set(self._scope)
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        Session.exit_subagent_scope(self._token)
+
+
+class _DirectivePolicy(NamedTuple):
+    """The token policy a warn or degrade directive comes from, as the
+    event that reports it names it."""
+
+    policy_id: str
+    scope: str
+    token_limit: int | None
+    threshold_pct: int | None
+
+    def crossed(self, threshold: str, tokens_used: int) -> str:
+        """What happened, for the event's ``reason``."""
+        limit = self.token_limit
+        if limit is None and self.threshold_pct is None:
+            return f"Token usage {tokens_used} crossed the server's {threshold} threshold"
+        denom = limit if limit and limit > 0 else 1
+        return (
+            f"Token usage {tokens_used}/{limit} ({(tokens_used * 100) // denom}%) "
+            f"crossed {threshold} threshold ({self.threshold_pct}%, server policy)"
+        )
+
+
+def _counted_tokens(payload: dict[str, Any]) -> int:
+    """The tokens an event added to its session's running total: a call's,
+    or what a failed stream had already delivered."""
+    if payload["event_type"] in (EventType.POST_CALL.value, EventType.EMBEDDINGS.value):
+        return payload.get("tokens_total") or 0
+    if payload["event_type"] == EventType.LLM_ERROR.value:
+        error = payload.get("error") or {}
+        return (error.get("partial_tokens_input") or 0) + (error.get("partial_tokens_output") or 0)
+    return 0
 
 
 # Operator-actionable session_start enrichment.
@@ -266,6 +344,9 @@ GUARDRAIL_KINDS = frozenset(GuardrailKind)
 # work finished, error when it raised or was stopped.
 SUBAGENT_STATE_CLOSED = "closed"
 SUBAGENT_STATE_ERROR = "error"
+# The ``close_reason`` of a session_end that follows a shutdown directive
+# for the session.
+CLOSE_REASON_DIRECTIVE_SHUTDOWN = "directive_shutdown"
 # The keys of a child session_end's ``error`` block. The message is the
 # exception's text, which can quote what the agent was working on (a
 # tool's arguments, a model's reply), so it is sent only with
@@ -439,7 +520,10 @@ class Session:
         )
 
         self._state = SessionState.ACTIVE
+        # The tokens of every call of the process, and of the calls
+        # reported on this session: the rest are on its children.
         self._tokens_used = 0
+        self._own_tokens = 0
         self._token_limit: int | None = None
         self._lock = threading.Lock()
         # Stream guards of this session: those that have sent their request
@@ -462,6 +546,18 @@ class Session:
         # session_end, bounded by PENDING_CHILD_POSTS_WAIT_SECS.
         self._pending_child_posts: set[concurrent.futures.Future[Any]] = set()
         self._pending_child_posts_lock = threading.Lock()
+
+        # The scopes of this session's children by child session id, so a
+        # directive and a late event find their child. Weak: a child no
+        # wrap holds any more costs nothing.
+        self._child_scopes: weakref.WeakValueDictionary[str, SubagentScope] = (
+            weakref.WeakValueDictionary()
+        )
+        # The thread queueing an event under the lock, and the events a
+        # full queue dropped for it, logged once the lock is released (see
+        # send).
+        self._enqueuing_thread: int | None = None
+        self._drops = 0
 
         self._shutdown_requested: bool = False
         self._shutdown_reason: str = ""
@@ -557,6 +653,10 @@ class Session:
             directive_handler=self._apply_directive,
             directive_session_id=config.session_id,
             directive_router=_route_sdk_directive,
+            # No lock: the drain thread may be about to run a signal's
+            # shutdown, and a dictionary read needs none.
+            directive_child=self._child_scopes.get,
+            on_drop=self._on_drop,
         )
 
     # ------------------------------------------------------------------
@@ -660,14 +760,35 @@ class Session:
         return not not_done
 
     def raise_if_shutdown(self) -> None:
-        """Raise the :class:`DirectiveError` a model call's pre_call raises
-        once a shutdown directive has arrived; a framework wrap calls it at
-        an agent boundary so a stopped run stops there too."""
+        """Raise :class:`DirectiveError` once a shutdown directive has
+        arrived for this session or for a child whose work runs in the
+        current context, at any depth. A child that has ended counts, so a
+        thread that outlives a stopped child is refused too. Called before
+        every model call, and by a framework wrap at an agent boundary so
+        a stopped run stops there too."""
         with self._lock:
-            shutdown = self._shutdown_requested
-            reason = self._shutdown_reason
-        if shutdown:
+            reason = self._shutdown_reason if self._shutdown_requested else None
+            if reason is None:
+                for scope in self._scopes_up():
+                    if scope.stop_reason is not None:
+                        reason = scope.stop_reason
+                        break
+        if reason is not None:
             raise DirectiveError("shutdown", reason)
+
+    def child_degrade(self) -> PolicyResult | None:
+        """The degrade in force on the child whose work runs in the current
+        context: its own, else that of the nearest child it runs in."""
+        for scope in self._scopes_up():
+            if scope.degrade_to:
+                return PolicyResult(
+                    PolicyDecision.DEGRADE,
+                    source="server",
+                    policy_id=scope.degrade_policy_id,
+                    matched_policy_scope=scope.degrade_policy_scope,
+                    degrade_to=scope.degrade_to,
+                )
+        return None
 
     def _settle_open_streams(self, lock_wait: float | None = None) -> None:
         """Settle the streams still open on this session, and the calls
@@ -754,19 +875,25 @@ class Session:
         return _lock_comes_free(self._lock, 0.0) and self._settle_locks_free(0.0)
 
     def _counters(self, lock_wait: float | None = None) -> tuple[int, str | None, str | None]:
-        """The session's token total, framework and model, read under its
-        lock. With ``lock_wait`` (a signal's shutdown) the lock is waited
-        for only that long and then read without: three plain attribute
-        reads, which at worst miss a call being recorded that moment."""
+        """The token total of this session's own calls, the framework, and
+        the model last called, read under the session's lock. With
+        ``lock_wait`` (a signal's shutdown) the lock is waited for only
+        that long and then read without: three plain attribute reads,
+        which at worst miss a call being recorded that moment."""
         if lock_wait is None:
             with self._lock:
-                return self._tokens_used, self._framework, self._model
+                return self._own_tokens, self._framework, self._model
         acquired = self._lock.acquire(timeout=lock_wait)
         try:
-            return self._tokens_used, self._framework, self._model
+            return self._own_tokens, self._framework, self._model
         finally:
             if acquired:
                 self._lock.release()
+
+    def _child_counters(self, child: SubagentScope) -> tuple[int, str | None, str | None]:
+        """What :meth:`_counters` gives for this session, for ``child``."""
+        with self._lock:
+            return child.tokens_used, self._framework, child.model
 
     def set_context(self, context: dict[str, Any]) -> None:
         """Attach runtime context for inclusion in the session_start event.
@@ -777,45 +904,73 @@ class Session:
         """
         self._context = context
 
-    def record_usage(self, usage: TokenUsage) -> int:
-        """Atomically increment session token counts and return the new total.
+    def record_usage(self, usage: TokenUsage) -> UsageTotals:
+        """Atomically count a call's tokens, on the child the current
+        context's calls are reported on (else this session) and on the
+        process, and return both new totals with that child.
 
-        Returning the post-increment value lets concurrent callers
+        Returning the post-increment values lets concurrent callers
         capture **their own** contribution without re-reading
         ``self._tokens_used`` after the lock is released, which would
         otherwise let another thread's increment leak into this
         thread's reported ``tokens_used_session``.
         """
+        child = self._calls_scope()
         with self._lock:
             self._tokens_used += usage.total
-            return self._tokens_used
+            if child is not None:
+                child.tokens_used += usage.total
+                return UsageTotals(child.tokens_used, self._tokens_used, child)
+            self._own_tokens += usage.total
+            return UsageTotals(self._own_tokens, self._tokens_used, None)
 
     def record_model(self, model: str) -> None:
-        """Record the model used in the most recent call."""
+        """Record the model used in the most recent call, of the child the
+        current context's calls are reported on, else of this session."""
+        child = self._calls_scope()
         with self._lock:
-            self._model = model
+            if child is not None:
+                child.model = model
+            else:
+                self._model = model
 
     # ------------------------------------------------------------------
     # Originating-event-id chain
     # ------------------------------------------------------------------
 
-    def set_current_call_event_id(self, event_id: str | None) -> None:
+    def set_current_call_event_id(
+        self, event_id: str | None, child: SubagentScope | None | EllipsisType = ...
+    ) -> None:
         """Stash the most-recent post_call emission's UUID so the events
         that follow it (its tool calls, an llm_error filed beside it, the
         MCP and policy events after it) can reference it via
         ``originating_event_id``. Called by the interceptor's _post_call
         with the post_call's own id, just before the post_call is
         enqueued; nothing clears it, so it holds until the next
-        post_call replaces it."""
+        post_call replaces it. Each child that carries its calls has its
+        own; ``child`` is the one the post_call is on, by default the one
+        the current context's calls are reported on."""
+        on = self._calls_scope() if child is ... else child
         with self._lock:
+            self._set_call_event_id(event_id, on)
+
+    def _set_call_event_id(self, event_id: str | None, child: SubagentScope | None) -> None:
+        """Under the session's lock."""
+        if child is not None:
+            child.call_event_id = event_id
+        else:
             self._current_call_event_id = event_id
 
     def get_current_call_event_id(self) -> str | None:
         """Read the most-recent post_call's event id, or None before the
-        session's first post_call. Called by downstream emissions to
-        thread ``payload.originating_event_id`` through."""
+        session's first post_call (of the child the current context's
+        calls are reported on, else of this session). Stamped on the
+        events downstream of a call as ``originating_event_id``."""
+        return self._call_event_id_of(self._calls_scope())
+
+    def _call_event_id_of(self, child: SubagentScope | None) -> str | None:
         with self._lock:
-            return self._current_call_event_id
+            return self._current_call_event_id if child is None else child.call_event_id
 
     def record_retry_attempt(self, provider: str, request_id: str | None) -> int:
         """Increment + return the retry counter for an llm_error.
@@ -918,37 +1073,36 @@ class Session:
     # agent-bearing nodes, AutoGen 0.4 / 0.2 participant message
     # handlers) wrap a child execution and call:
     #
-    #     child_id  = uuid.uuid4().hex
-    #     agent_id  = session.derive_subagent_id("Researcher")
-    #     session.emit_subagent_session_start(
-    #         child_session_id=child_id,
-    #         child_agent_id=agent_id,
+    #     scope = session.new_subagent_scope(
+    #         child_session_id=str(uuid.uuid4()),
+    #         child_agent_id=session.derive_subagent_id("Researcher"),
     #         child_agent_name="researcher@host",
     #         agent_role="Researcher",
-    #         incoming_message=SubagentMessage(body=task, captured_at=...),
     #     )
+    #     session.emit_subagent_session_start(
+    #         incoming_message=SubagentMessage(body=task, captured_at=...),
+    #         **scope.identity(),
+    #     )
+    #     token = session.enter_subagent_scope(scope)
     #     try:
     #         result = framework.execute(...)
     #     except Exception as exc:
     #         session.emit_subagent_session_end(
-    #             child_session_id=child_id,
-    #             child_agent_id=agent_id,
-    #             child_agent_name="researcher@host",
-    #             agent_role="Researcher",
-    #             state="error",
-    #             error={"type": type(exc).__name__, "message": str(exc)},
+    #             state="error", error=subagent_error(exc), **scope.identity()
     #         )
     #         raise
     #     else:
     #         session.emit_subagent_session_end(
-    #             child_session_id=child_id,
-    #             ...,
     #             outgoing_message=SubagentMessage(body=result, captured_at=...),
+    #             **scope.identity(),
     #         )
+    #     finally:
+    #         session.exit_subagent_scope(token)
     #
-    # The methods POST through the same control-plane client as every
-    # other event so back-pressure / unavailability / capture_prompts
-    # behaviour is uniform with the rest of the sensor.
+    # A child that needs no scope can be opened and ended by its ids alone.
+    # The methods use the same control-plane client as every other event,
+    # so back-pressure / unavailability / capture_prompts behaviour is
+    # uniform with the rest of the sensor.
 
     def new_subagent_scope(
         self,
@@ -957,29 +1111,51 @@ class Session:
         child_agent_id: str,
         child_agent_name: str,
         agent_role: str,
+        parent: SubagentScope | None | EllipsisType = ...,
+        carries_calls: bool = False,
     ) -> SubagentScope:
         """A scope for a child session of this Session, to enter around
-        the child's work with :meth:`enter_subagent_scope`."""
-        return SubagentScope(
+        the child's work with :meth:`enter_subagent_scope`.
+
+        ``parent`` is the child this one runs in (``None``: this session),
+        by default the one active now. With ``carries_calls`` the calls
+        made in the scope are reported on the child, and a directive for
+        the child is acted on, provided the server last said it delivers
+        an ancestor's directive to a child's event: without that, a run
+        whose calls are all on children would never hear of a Stop on this
+        session, so the calls stay on it. Decided here, for the child's
+        life."""
+        scope = SubagentScope(
             owner_session_id=self.config.session_id,
             child_session_id=child_session_id,
             child_agent_id=child_agent_id,
             child_agent_name=child_agent_name,
             agent_role=agent_role,
+            parent=self.active_subagent_scope() if parent is ... else parent,
+            carries_calls=(
+                carries_calls and CHILD_DIRECTIVES_FEATURE in self.client.server_features
+            ),
         )
+        with self._lock:
+            self._child_scopes[child_session_id] = scope
+        return scope
 
     @staticmethod
-    def enter_subagent_scope(scope: SubagentScope | None) -> Token[SubagentScope | None]:
+    def enter_subagent_scope(
+        scope: ActiveScope | None,
+    ) -> Token[ActiveScope | None]:
         """Run the current context's work as ``scope``'s child (``None``:
         as the sensor's own session) until :meth:`exit_subagent_scope`
-        with the returned token. The events the owning Session builds in
-        the meantime stay on the sensor's session; the scope only tells
-        which child a model response's tool calls belong to (see
-        :meth:`note_reported_tool_call`)."""
+        with the returned token. The calls made in the meantime are
+        reported on the child when the scope carries them, else on the
+        sensor's session; either way the scope tells which child a model
+        response's tool calls belong to (see
+        :meth:`note_reported_tool_call`). A :class:`SubagentScopeCell`
+        stands for whichever child it names at the time."""
         return _ACTIVE_SUBAGENT_SCOPE.set(scope)
 
     @staticmethod
-    def exit_subagent_scope(token: Token[SubagentScope | None]) -> None:
+    def exit_subagent_scope(token: Token[ActiveScope | None]) -> None:
         """Restore the scope that was active before the
         :meth:`enter_subagent_scope` that returned ``token``. A token
         from another context (a framework that ends a step elsewhere than
@@ -989,20 +1165,179 @@ class Session:
         except ValueError:
             _log.debug("sub-agent scope exited in another context", exc_info=True)
 
-    def active_subagent_scope(self) -> SubagentScope | None:
-        """The child of this Session whose work runs in the current
-        context, if any. A scope another Session opened (one ended by
-        teardown before a new init) is not this Session's."""
+    @staticmethod
+    def context_scope() -> SubagentScope | None:
+        """The scope of the current context as it stands now: a cell's
+        current child, whether or not the child has ended, and whichever
+        Session opened it. What a call keeps to report itself later (see
+        :meth:`pinned_scope`)."""
         scope = _ACTIVE_SUBAGENT_SCOPE.get()
+        return scope.resolve() if isinstance(scope, SubagentScopeCell) else scope
+
+    @staticmethod
+    def pinned_scope(scope: SubagentScope | None | EllipsisType = ...) -> _PinnedScope:
+        """A context manager that runs its block in ``scope``, by default
+        the current one as it stands now, and restores the context after.
+
+        A call's session is the one it was made in. A cell can move to
+        another agent while a call is in flight, and a stream is reported
+        by whoever finishes it: another task, the next call, the session's
+        end. So whatever reports a call later than it was made keeps
+        :meth:`context_scope` from the moment the request was sent, and
+        reports inside it."""
+        return _PinnedScope(Session.context_scope() if scope is ... else scope)
+
+    def _scopes_up(self) -> Iterator[SubagentScope]:
+        """The children of this Session the current context runs in,
+        innermost first, ended ones included. A scope another Session
+        opened (one ended by teardown before a new init) is not this
+        Session's."""
+        scope = self.context_scope()
         if scope is None or scope.owner_session_id != self.config.session_id:
-            return None
-        return scope
+            return
+        while scope is not None:
+            yield scope
+            scope = scope.parent
+
+    def active_subagent_scope(self) -> SubagentScope | None:
+        """The innermost child of this Session still open whose work runs
+        in the current context, if any: what a child opened now nests
+        under."""
+        return next((scope for scope in self._scopes_up() if not scope.ended), None)
+
+    def _calls_scope(self) -> SubagentScope | None:
+        """The child a call made in the current context is reported on: the
+        innermost one still open that carries calls; None for this
+        session."""
+        for scope in self._scopes_up():
+            if scope.carries_calls and not scope.ended:
+                return scope
+        return None
+
+    def current_session_id(self) -> str:
+        """The id of the session a call made in the current context is
+        reported on."""
+        child = self._calls_scope()
+        return self.config.session_id if child is None else child.child_session_id
+
+    def _session_fields(self, child: SubagentScope | None) -> dict[str, Any]:
+        """The fields that say which session an event is on: ``child``, or
+        this one. A child's event also names the child's ancestors, whose
+        directives this process acts on (see
+        :data:`MAX_DIRECTIVE_SESSION_IDS`)."""
+        if child is None:
+            return {
+                "session_id": self.config.session_id,
+                "agent_id": self.config.agent_id,
+                "agent_name": self.config.agent_name,
+            }
+        ancestors: list[str] = []
+        parent = child.parent
+        while parent is not None and len(ancestors) < MAX_DIRECTIVE_SESSION_IDS - 1:
+            ancestors.append(parent.child_session_id)
+            parent = parent.parent
+        return {
+            "session_id": child.child_session_id,
+            "agent_id": child.child_agent_id,
+            "agent_name": child.child_agent_name,
+            "parent_session_id": child.parent_session_id,
+            "agent_role": child.agent_role,
+            "directive_session_ids": [*ancestors, self.config.session_id],
+        }
+
+    # ------------------------------------------------------------------
+    # Queueing
+    # ------------------------------------------------------------------
+
+    def send(self, payload: dict[str, Any], *, or_drop: bool = False) -> None:
+        """Queue an event of this session or of a child.
+
+        Every such event goes through here. A child's end is queued under
+        the same lock that marks the child ended (see
+        :meth:`_send_child_end`), so an event of a child that ended while
+        the event was being built is seen here, and goes on the nearest
+        ancestor still open instead: the worker adds no tokens to a closed
+        session. With ``or_drop`` it is dropped, for an event that is true
+        of that child only. The lock is held for dictionary updates and a
+        queue put, neither of which blocks."""
+        with self._lock:
+            child = self._child_scopes.get(payload["session_id"])
+            if child is not None and child.ended:
+                if or_drop:
+                    return
+                self._move_up(payload, child)
+            content = payload.get("content")
+            if isinstance(content, dict) and "session_id" in content:
+                content["session_id"] = payload["session_id"]
+            self._enqueue(payload)
+        self._report_drops()
+
+    def _enqueue(self, payload: dict[str, Any]) -> None:
+        """Under the session's lock; call :meth:`_report_drops` after it."""
+        self._enqueuing_thread = threading.get_ident()
+        try:
+            self.event_queue.enqueue(payload)
+        finally:
+            self._enqueuing_thread = None
+
+    def _on_drop(self) -> None:
+        """The queue dropped an event to make room for the one this thread
+        queued. Logged here, unless the thread holds the session's lock
+        (:meth:`_enqueue`): logging takes locks of its own, so the drop is
+        then left to :meth:`_report_drops`. An Agent SDK run queues its
+        events without the lock."""
+        if self._enqueuing_thread == threading.get_ident():
+            self._drops += 1
+        else:
+            self.event_queue.warn_dropped()
+
+    def _report_drops(self) -> None:
+        """Log what a full queue dropped, outside the session's lock."""
+        if not self._drops:
+            return
+        with self._lock:
+            drops, self._drops = self._drops, 0
+        for _ in range(drops):
+            self.event_queue.warn_dropped()
+
+    def _move_up(self, payload: dict[str, Any], child: SubagentScope) -> None:
+        """Rewrite an event of ``child``, which has ended, for the nearest
+        ancestor still open that carries calls, else this session, and
+        count its tokens there. Under the session's lock."""
+        up = child.parent
+        while up is not None and (up.ended or not up.carries_calls):
+            up = up.parent
+        tokens = _counted_tokens(payload)
+        child.tokens_used -= tokens
+        if up is not None:
+            up.tokens_used += tokens
+        else:
+            self._own_tokens += tokens
+            for key in ("parent_session_id", "agent_role", "directive_session_ids"):
+                payload.pop(key, None)
+        if payload["event_type"] == EventType.POST_CALL.value:
+            self._set_call_event_id(payload["id"], up)
+        payload.update(self._session_fields(up))
+        payload["tokens_used_session"] = self._own_tokens if up is None else up.tokens_used
+
+    def _send_child_end(self, child: SubagentScope, payload: dict[str, Any]) -> None:
+        """Mark ``child`` ended and queue its ``session_end``, its last
+        event, in one step; nothing when it has ended already."""
+        with self._lock:
+            if child.ended:
+                return
+            child.ended = True
+            payload["tokens_used_session"] = child.tokens_used
+            if child.stop_reason is not None:
+                payload["close_reason"] = CLOSE_REASON_DIRECTIVE_SHUTDOWN
+            self._enqueue(payload)
+        self._report_drops()
 
     def note_reported_tool_call(self, tool_id: str | None) -> None:
         """Record that a model response reported the tool call
         ``tool_id`` as a ``tool_call`` event in the active child, so the
         wrap that runs the tool does not report it again."""
-        scope = self.active_subagent_scope()
+        scope = next(self._scopes_up(), None)
         if scope is None or not tool_id:
             return
         with self._lock:
@@ -1229,6 +1564,10 @@ class Session:
         ``outgoing_message`` carries the child's response back to
         the parent. Same capture_prompts gating as
         ``incoming_message``.
+
+        A child whose scope carries its calls has its end queued behind
+        them, and nothing more is reported on it; any other child's end is
+        posted here.
         """
         payload = self._build_subagent_payload(
             event_type=EventType.SESSION_END,
@@ -1259,6 +1598,18 @@ class Session:
         if content_envelope is not None:
             payload["has_content"] = True
             payload["content"] = content_envelope
+        scope = self._child_scopes.get(child_session_id)
+        if scope is None:
+            self.client.post_event(payload)
+            return
+        if scope.carries_calls:
+            # The streams the child dropped unread are reported before its
+            # end, and the end follows the child's calls in the queue.
+            _interceptor_base.drain_deferred_settles(self)
+            self._send_child_end(scope, payload)
+            return
+        with self._lock:
+            scope.ended = True
         self.client.post_event(payload)
 
     def emit_agent_handoff(
@@ -1303,8 +1654,9 @@ class Session:
         (``end()`` ran, a SIGTERM / SIGINT shutdown started, or a
         shutdown directive arrived).
 
-        Posted synchronously, as the child ``session_start`` and
-        ``session_end`` are: a queued signal could reach ingestion after
+        On a child whose scope carries its calls the signal is queued, in
+        order with them. Otherwise it is posted synchronously, as the child
+        ``session_start`` and ``session_end`` are: a queued signal could reach ingestion after
         the child's ``session_end``, and the worker drops an event that
         arrives for a closed session. The post is one attempt bounded by
         :data:`HANDOFF_POST_TIMEOUT_SECS`, so a slow or unreachable
@@ -1375,8 +1727,9 @@ class Session:
         """Post a framework wrap's ``session_signal`` (a hand-off, a
         guardrail) whose ``signal_data`` is the given names, on this
         Session or on the child session ``child`` names (its session id,
-        agent id, agent name and role), synchronously, in one attempt
-        bounded by :data:`HANDOFF_POST_TIMEOUT_SECS`. Each name is
+        agent id, agent name and role): synchronously, in one attempt
+        bounded by :data:`HANDOFF_POST_TIMEOUT_SECS`, or, on a child that
+        carries its calls, queued behind them. Each name is
         labelled by :func:`_handoff_agent_label` and left out when that
         leaves nothing. See :meth:`emit_agent_handoff` for when nothing
         is sent and what a failure does."""
@@ -1399,8 +1752,21 @@ class Session:
                 label = _handoff_agent_label(name)
                 if label:
                     data[key] = label
+            scope = self._child_scopes.get(child_session_id) if child_session_id else None
+            if scope is not None and scope.carries_calls:
+                self.send(
+                    self._build_payload(
+                        EventType.SESSION_SIGNAL,
+                        child=scope,
+                        signal=signal,
+                        signal_data=data,
+                        model=None,
+                    )
+                )
+                return
             payload = self._build_payload(
                 EventType.SESSION_SIGNAL,
+                child=None,
                 signal=signal,
                 signal_data=data,
                 # A signal names no model: the worker would take one as
@@ -1520,8 +1886,18 @@ class Session:
             # under the same user. The context dict is computed once on
             # the parent's session_start emission and cached on the
             # Session.
-            if self._context:
-                out["context"] = self._context
+            context = dict(self._context)
+            scope = self._child_scopes.get(child_session_id)
+            if scope is not None and scope.carries_calls:
+                with self._lock:
+                    if self._mcp_servers:
+                        context["mcp_servers"] = [fp.to_dict() for fp in self._mcp_servers]
+            else:
+                # Nothing would act on a directive for this child: its
+                # calls are the sensor's session's, and this post's
+                # response is not read.
+                context["supports_directives"] = False
+            out["context"] = context
         return out
 
     def post_call_event(
@@ -1533,15 +1909,16 @@ class Session:
         tool_name: str | None = None,
     ) -> Directive | None:
         """Post a call event and return any received directive."""
-        session_total = self.record_usage(usage)
+        totals = self.record_usage(usage)
         self.record_model(model)
         return self._post_event(
             event_type,
+            child=totals.child,
             model=model,
             tokens_input=usage.input_tokens,
             tokens_output=usage.output_tokens,
             tokens_total=usage.total,
-            tokens_used_session=session_total,
+            tokens_used_session=totals.session,
             latency_ms=latency_ms,
             tool_name=tool_name,
         )
@@ -1555,19 +1932,20 @@ class Session:
         tool_name: str | None = None,
     ) -> None:
         """Enqueue a call event (non-blocking).  Used on the hot path."""
-        session_total = self.record_usage(usage)
+        totals = self.record_usage(usage)
         self.record_model(model)
         payload = self._build_payload(
             event_type,
+            child=totals.child,
             model=model,
             tokens_input=usage.input_tokens,
             tokens_output=usage.output_tokens,
             tokens_total=usage.total,
-            tokens_used_session=session_total,
+            tokens_used_session=totals.session,
             latency_ms=latency_ms,
             tool_name=tool_name,
         )
-        self.event_queue.enqueue(payload)
+        self.send(payload)
 
     def get_status(self) -> StatusResponse:
         """Build a status snapshot of the current session."""
@@ -1722,13 +2100,14 @@ class Session:
         except Exception:
             _log.debug("directive sync failed, proceeding without sync", exc_info=True)
 
-    def _build_directive_context(self) -> DirectiveContext:
-        """Build an execution context for a custom directive handler."""
+    def _build_directive_context(self, child: SubagentScope | None = None) -> DirectiveContext:
+        """Build an execution context for a custom directive handler: of
+        ``child`` for a directive addressed to it."""
         with self._lock:
-            tokens = self._tokens_used
-            model = self._model or ""
+            tokens = self._tokens_used if child is None else child.tokens_used
+            model = (self._model if child is None else child.model) or ""
         return DirectiveContext(
-            session_id=self.config.session_id,
+            session_id=self.config.session_id if child is None else child.child_session_id,
             flavor=self.config.agent_flavor,
             tokens_used=tokens,
             model=model,
@@ -1740,8 +2119,10 @@ class Session:
         success: bool,
         result: Any = None,
         error: str | None = None,
+        child: SubagentScope | None = None,
     ) -> dict[str, Any]:
-        """Build a directive_result event payload for a custom directive.
+        """Build a directive_result event payload for a custom directive,
+        on the session it was addressed to.
 
         Field names match the worker's ``consumer.EventPayload`` schema
         (``directive_status`` / ``result`` / ``error``) so that
@@ -1754,6 +2135,7 @@ class Session:
         """
         payload = self._build_payload(
             EventType.DIRECTIVE_RESULT,
+            child=child,
             directive_name=directive_name,
             directive_action="custom",
             directive_status="success" if success else "error",
@@ -1764,8 +2146,11 @@ class Session:
             payload["error"] = error
         return payload
 
-    def _execute_custom_directive(self, directive: Directive) -> None:
-        """Execute a custom directive handler by name.
+    def _execute_custom_directive(
+        self, directive: Directive, child: SubagentScope | None = None
+    ) -> None:
+        """Execute a custom directive handler by name, for the session it
+        was addressed to (``child``, or this one).
 
         Looks up the handler in the global registry, verifies the
         fingerprint matches, executes with a 5-second timeout
@@ -1804,9 +2189,9 @@ class Session:
         if reg is None:
             _log.warning("[flightdeck] custom directive '%s' not found in registry", name)
             payload = self._build_directive_result_event(
-                name, success=False, error="handler not found"
+                name, success=False, error="handler not found", child=child
             )
-            self.event_queue.enqueue(payload)
+            self.send(payload)
             return
 
         if reg.fingerprint != fingerprint:
@@ -1817,25 +2202,31 @@ class Session:
                 fingerprint,
             )
             payload = self._build_directive_result_event(
-                name, success=False, error="fingerprint mismatch"
+                name, success=False, error="fingerprint mismatch", child=child
             )
-            self.event_queue.enqueue(payload)
+            self.send(payload)
             return
 
-        ctx = self._build_directive_context()
+        ctx = self._build_directive_context(child)
 
         try:
             result = self._run_handler_with_timeout(reg.handler, ctx, params)
-            payload = self._build_directive_result_event(name, success=True, result=result)
-            self.event_queue.enqueue(payload)
+            payload = self._build_directive_result_event(
+                name, success=True, result=result, child=child
+            )
+            self.send(payload)
         except TimeoutError:
             _log.warning("[flightdeck] custom directive '%s' timed out after 5s", name)
-            payload = self._build_directive_result_event(name, success=False, error="timeout")
-            self.event_queue.enqueue(payload)
+            payload = self._build_directive_result_event(
+                name, success=False, error="timeout", child=child
+            )
+            self.send(payload)
         except Exception as exc:
             _log.warning("[flightdeck] custom directive '%s' raised: %s", name, exc)
-            payload = self._build_directive_result_event(name, success=False, error=str(exc))
-            self.event_queue.enqueue(payload)
+            payload = self._build_directive_result_event(
+                name, success=False, error=str(exc), child=child
+            )
+            self.send(payload)
 
     @staticmethod
     def _run_handler_with_timeout(
@@ -1892,7 +2283,13 @@ class Session:
                     self.config.session_id,
                 )
         if directive is not None:
-            self._apply_directive(directive)
+            target = directive.session_id or payload["session_id"]
+            if target == self.config.session_id:
+                self._apply_directive(directive)
+            else:
+                child = self._child_scopes.get(target)
+                if child is not None:
+                    self._apply_directive(directive, child)
         return directive
 
     def _build_payload(
@@ -1900,16 +2297,24 @@ class Session:
         event_type: EventType,
         *,
         lock_wait: float | None = None,
+        child: SubagentScope | None | EllipsisType = ...,
         **extra: Any,
     ) -> dict[str, Any]:
-        """The event's payload. ``lock_wait`` bounds the wait for the
+        """The event's payload, on ``child`` (None: on this session). By
+        default that is the child the current context's calls are reported
+        on, except for the events of :data:`_SENSOR_SESSION_EVENTS`.
+        ``lock_wait`` bounds the wait for the
         session's lock (see :meth:`_counters`); a signal's shutdown passes
         it."""
         if lock_wait is None:
             # Only a signal's shutdown passes lock_wait, and nothing on
             # that path may load a module.
             self._detect_late_framework()
-        tokens_used_session, framework, model = self._counters(lock_wait)
+        if child is ...:
+            child = None if event_type in _SENSOR_SESSION_EVENTS else self._calls_scope()
+        tokens_used_session, framework, model = (
+            self._counters(lock_wait) if child is None else self._child_counters(child)
+        )
 
         is_mcp = event_type.value.startswith("mcp_")
 
@@ -1928,12 +2333,10 @@ class Session:
         # which are meaningful regardless of payload semantics.
         payload: dict[str, Any] = {
             "id": event_id,
-            "session_id": self.config.session_id,
+            # Session and agent identity fields on every event.
+            **self._session_fields(child),
             "flavor": self.config.agent_flavor,
             "agent_type": self.config.agent_type,
-            # Agent identity fields on every event.
-            "agent_id": self.config.agent_id,
-            "agent_name": self.config.agent_name,
             "client_type": self.config.client_type,
             "user": self.config.user_name,
             "hostname": self.config.hostname,
@@ -1972,7 +2375,7 @@ class Session:
             EventType.POLICY_MCP_BLOCK,
         }
         if event_type in chained_event_types:
-            origin_id = self.get_current_call_event_id()
+            origin_id = self._call_event_id_of(child)
             if origin_id is not None:
                 payload["originating_event_id"] = origin_id
 
@@ -2083,118 +2486,91 @@ class Session:
             finally:
                 if acquired:
                     self._lock.release()
-        return "directive_shutdown" if requested else "normal_exit"
+        return CLOSE_REASON_DIRECTIVE_SHUTDOWN if requested else "normal_exit"
 
     # ------------------------------------------------------------------
     # Directives
     # ------------------------------------------------------------------
 
-    def _apply_directive(self, directive: Directive) -> None:
-        """Apply a directive received from the control plane.
+    def _apply_directive(self, directive: Directive, child: SubagentScope | None = None) -> None:
+        """Apply a directive received from the control plane to the session
+        it is addressed to: ``child``, or this one.
 
-        Called from _post_event() on every event POST response. Must never raise
+        Runs on the directive thread, or on the thread of a synchronous
+        post (_post_event). Must never raise
         for WARN, DEGRADE, or POLICY_UPDATE. SHUTDOWN and SHUTDOWN_FLAVOR set
-        the _shutdown_requested flag -- the actual raise happens in _pre_call().
+        the _shutdown_requested flag, or the child's stop_reason -- the
+        actual raise happens in _pre_call().
         """
+        # What a directive did to a child is true of that child only: once
+        # it has ended there is no session to say it on.
+        of_child = child is not None
         if directive.action == DirectiveAction.WARN:
             _log.warning("[flightdeck] policy warning: %s", directive.reason)
-            # Snapshot the counters under the lock, then use the captured
-            # values verbatim (same discipline as the DEGRADE branch).
-            with self._lock:
-                tokens_used = self._tokens_used
-                token_limit = self._token_limit
+            tokens_used, _ = self._usage_of(child)
             # The ingestion API rejects every policy_* event that lacks
-            # the shared policy_decision block, so a warn directive that
-            # arrived without one was answered with HTTP 400 and never
-            # reached the dashboard. policy_id / scope come from the
-            # policy fetched at session start; when the directive stems
-            # from a policy the sensor never fetched (created after the
-            # session started) both fall back to "server" so the event
-            # still clears the validator and names its origin.
-            from flightdeck_sensor.core.types import PolicyDecisionSummary
-
-            warn_pct = self.policy.warn_at_pct
-            denom = token_limit if token_limit and token_limit > 0 else 1
+            # the shared policy_decision block.
+            policy = self._directive_policy(directive, child, self.policy.warn_at_pct)
             warn_decision = PolicyDecisionSummary(
-                policy_id=self.policy.policy_id or "server",
-                scope=self.policy.matched_policy_scope or "server",
+                policy_id=policy.policy_id,
+                scope=policy.scope,
                 decision="warn",
-                reason=(
-                    f"Token usage {tokens_used}/{token_limit} "
-                    f"({(tokens_used * 100) // denom}%) "
-                    f"crossed warn threshold ({warn_pct}%, server policy): "
-                    f"{directive.reason}"
-                ),
+                reason=f"{policy.crossed('warn', tokens_used)}: {directive.reason}",
             )
             payload = self._build_payload(
                 EventType.POLICY_WARN,
+                child=child,
                 source="server",
                 reason=directive.reason,
-                threshold_pct=warn_pct,
+                threshold_pct=policy.threshold_pct,
                 tokens_used=tokens_used,
-                token_limit=token_limit,
+                token_limit=policy.token_limit,
                 policy_decision=warn_decision.as_payload_dict(),
             )
-            self.event_queue.enqueue(payload)
+            self.send(payload, or_drop=of_child)
 
         elif directive.action == DirectiveAction.DEGRADE:
             degrade_to = directive.payload.get("degrade_to", "")
-            # Lock discipline: capture session state into locals
-            # under the lock, then use the captured values verbatim for
-            # both the policy_degrade payload and the directive_result
-            # ack. A concurrent record_model() / record_usage() would
-            # update self._model / self._tokens_used after the lock
-            # release, but we never re-read self.* after that — the
-            # snapshot below is the canonical "what the session was
-            # when DEGRADE arrived." Downstream policy.set_degrade_model
-            # doesn't depend on current_model so no further reads needed.
-            with self._lock:
-                current_model = self._model or ""
-                tokens_used = self._tokens_used
-                token_limit = self._token_limit
+            # One snapshot under the lock, used for both the
+            # policy_degrade payload and the directive_result ack: what
+            # the session was when DEGRADE arrived, whatever a concurrent
+            # record_model() / record_usage() does meanwhile.
+            tokens_used, current_model = self._usage_of(child)
             # POLICY_DEGRADE: the user-facing enforcement decision event.
             # Fires ONCE per directive arrival (not per subsequent call) —
             # per-call swaps are visible via post_call.model only. Source
             # is always ``"server"`` because DEGRADE never originates from
             # a local init(limit=...) threshold (local fires WARN
             # only).
-            #
-            # Shared policy_decision block.
-            # Built inline here (not via PolicyDecisionSummary import) to
-            # keep this module dependency-light; the dict shape mirrors
-            # PolicyDecisionSummary.as_payload_dict() byte-for-byte.
-            from flightdeck_sensor.core.types import PolicyDecisionSummary
-
-            degrade_pct = self.policy.degrade_at_pct
-            denom = token_limit if token_limit and token_limit > 0 else 1
+            policy = self._directive_policy(directive, child, self.policy.degrade_at_pct)
             degrade_decision = PolicyDecisionSummary(
-                policy_id=self.policy.policy_id or "server",
-                scope=self.policy.matched_policy_scope or "server",
+                policy_id=policy.policy_id,
+                scope=policy.scope,
                 decision="degrade",
                 reason=(
-                    f"Token usage {tokens_used}/{token_limit} "
-                    f"({(tokens_used * 100) // denom}%) "
-                    f"crossed degrade threshold ({degrade_pct}%, server policy); "
+                    f"{policy.crossed('degrade', tokens_used)}; "
                     f"model swapped {current_model} → {degrade_to}"
                 ),
             )
             policy_event = self._build_payload(
                 EventType.POLICY_DEGRADE,
+                child=child,
                 source="server",
-                threshold_pct=degrade_pct,
+                threshold_pct=policy.threshold_pct,
                 tokens_used=tokens_used,
-                token_limit=token_limit,
+                token_limit=policy.token_limit,
                 from_model=current_model,
                 to_model=degrade_to,
                 policy_decision=degrade_decision.as_payload_dict(),
             )
-            self.event_queue.enqueue(policy_event)
+            self.send(policy_event, or_drop=of_child)
             # DIRECTIVE_RESULT (acknowledged): the plumbing-level
             # acknowledgement that pairs with every other inbound
             # directive type. Ordered AFTER the POLICY_DEGRADE so the
             # decision event lands on the timeline before the ack.
             ack = self._build_payload(
                 EventType.DIRECTIVE_RESULT,
+                child=child,
                 directive_name="degrade",
                 directive_action="degrade",
                 directive_status="acknowledged",
@@ -2204,9 +2580,46 @@ class Session:
                 "from_model": current_model,
                 "to_model": degrade_to,
             }
-            self.event_queue.enqueue(ack)
-            self.policy.set_degrade_model(degrade_to)
+            self.send(ack, or_drop=of_child)
+            if child is None:
+                self.policy.set_degrade_model(degrade_to)
+            else:
+                with self._lock:
+                    child.degrade_policy_id = policy.policy_id
+                    child.degrade_policy_scope = policy.scope
+                    child.degrade_to = degrade_to
             _log.info("[flightdeck] model degraded to: %s", degrade_to)
+
+        elif child is not None and directive.action in (
+            DirectiveAction.SHUTDOWN,
+            DirectiveAction.SHUTDOWN_FLAVOR,
+        ):
+            _log.warning(
+                "[flightdeck] shutdown directive received for sub-agent %s: %s",
+                child.agent_role,
+                directive.reason,
+            )
+            # The refusal first: unlike the session's own shutdown nothing
+            # is flushed, because the process goes on and sends the
+            # acknowledgement in its turn.
+            with self._lock:
+                child.stop_reason = directive.reason
+            ack = self._build_payload(
+                EventType.DIRECTIVE_RESULT,
+                child=child,
+                directive_name=directive.action.value,
+                directive_action=directive.action.value,
+                directive_status="acknowledged",
+            )
+            ack["result"] = {
+                "message": "sub-agent shutting down",
+                "reason": directive.reason or "directive received",
+            }
+            self.send(ack, or_drop=True)
+
+        elif child is not None and directive.action == DirectiveAction.POLICY_UPDATE:
+            # The policy the sensor holds is the run's.
+            _log.debug("[flightdeck] policy update for a sub-agent ignored")
 
         elif directive.action == DirectiveAction.POLICY_UPDATE:
             allowed = {
@@ -2233,6 +2646,7 @@ class Session:
             # to make progress on Queue.join().
             ack = self._build_payload(
                 EventType.DIRECTIVE_RESULT,
+                child=None,
                 directive_name="shutdown",
                 directive_action="shutdown",
                 directive_status="acknowledged",
@@ -2241,7 +2655,7 @@ class Session:
                 "message": "agent shutting down",
                 "reason": directive.reason or "directive received",
             }
-            self.event_queue.enqueue(ack)
+            self.send(ack)
             try:
                 self.event_queue.flush()
             except Exception as exc:
@@ -2263,6 +2677,7 @@ class Session:
             # synchronous flush via the two-queue design.
             ack = self._build_payload(
                 EventType.DIRECTIVE_RESULT,
+                child=None,
                 directive_name="shutdown_flavor",
                 directive_action="shutdown_flavor",
                 directive_status="acknowledged",
@@ -2271,7 +2686,7 @@ class Session:
                 "message": "agent shutting down (fleet-wide)",
                 "reason": directive.reason or "fleet directive received",
             }
-            self.event_queue.enqueue(ack)
+            self.send(ack)
             try:
                 self.event_queue.flush()
             except Exception as exc:
@@ -2294,10 +2709,46 @@ class Session:
             )
 
         elif directive.action == DirectiveAction.CUSTOM:
-            self._execute_custom_directive(directive)
+            self._execute_custom_directive(directive, child)
 
         else:
             _log.debug("[flightdeck] unknown directive action: %s", directive.action.value)
+
+    def _usage_of(self, child: SubagentScope | None) -> tuple[int, str]:
+        """The tokens a directive for ``child`` (or this session, whose
+        budget is the whole run's) is about, and the model last called."""
+        with self._lock:
+            if child is not None:
+                return child.tokens_used, child.model or ""
+            return self._tokens_used, self._model or ""
+
+    def _directive_policy(
+        self, directive: Directive, child: SubagentScope | None, fetched_pct: int | None
+    ) -> _DirectivePolicy:
+        """The policy a warn or degrade directive comes from: the one its
+        payload names, else, for this session, the one fetched at start
+        (with ``fetched_pct`` as its threshold). A policy the sensor never
+        fetched (created since, or scoped to a child) is the server's."""
+        named = directive.payload
+        policy_id = named.get("policy_id")
+        if isinstance(policy_id, str) and policy_id:
+            scope, limit, pct = (
+                named.get(key) for key in ("policy_scope", "token_limit", "threshold_pct")
+            )
+            return _DirectivePolicy(
+                policy_id,
+                scope if isinstance(scope, str) and scope else POLICY_FROM_SERVER,
+                limit if isinstance(limit, int) else None,
+                pct if isinstance(pct, int) else None,
+            )
+        if child is not None:
+            return _DirectivePolicy(POLICY_FROM_SERVER, POLICY_FROM_SERVER, None, None)
+        return _DirectivePolicy(
+            self.policy.policy_id or POLICY_FROM_SERVER,
+            self.policy.matched_policy_scope or POLICY_FROM_SERVER,
+            self._token_limit,
+            fetched_pct,
+        )
 
     # ------------------------------------------------------------------
     # Process exit handlers

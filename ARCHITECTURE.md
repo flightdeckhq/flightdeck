@@ -3730,9 +3730,9 @@ else differs between agents is passed in:
   stop does to the session, what a budget warning told the user, and what
   became of a `degrade`. `contracts/directive_events.json` holds words, a
   directive and the exact events for each case, for this builder and the
-  hook runner's (`internal/agenthook/directive.go`) to assert. The sentence a stop refuses with
-  opens with `Flightdeck: `; Claude Code's opens with `Stopped by
-  Flightdeck: ` (see Enforcement).
+  hook runner's (`internal/agenthook/directive.go`) to assert. The sentence
+  a stop refuses with opens with `Flightdeck: `; Claude Code's opens with
+  `Stopped by Flightdeck: ` (see Enforcement).
 - **Tool content.** `core/tool_content.mjs` holds the input whitelist, the
   output bound and the error block, with their limits (see Tool input
   sanitisation, Tool output, Tool calls and failures).
@@ -4884,14 +4884,15 @@ them before its own event and has its whole time for it, less the quarter
 of a second above. A hook whose answer the agent waits for decides and
 sends its own event first, then spends at most 100 ms on kept ones in all
 and stops at the first that does not finish in that time; the rest stay
-for a later hook. Its `session_end` is the exception: while events are
-kept it is kept behind them, because a call the server gets after the end
-is not counted. A kept event that cannot be read holds up the ones after
-it for a minute, is then passed over, and is deleted after 47 hours. Past
-200 the oldest goes. Kept is what a later attempt can deliver: after no answer, a
-refused token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a
-400 with its error, a 413) is dropped, and so is one kept for another
-server than the saved one.
+for a later hook. Two of its events stay behind kept ones: a `session_end`
+behind any, because a call the server gets after the end is not counted,
+and a `session_start` behind the kept end of the same session's last run,
+which would close the new one. A kept event that cannot be read holds up
+the ones after it for a minute, is then passed over, and is deleted after
+47 hours. Past 200 the oldest goes. Kept is what a later attempt can
+deliver: after no answer, a refused token, a 404, a 429 or a 5xx. An event
+ingestion itself refuses (a 400 with its error, a 413) is dropped, and so
+is one kept for another server than the saved one.
 
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:
@@ -4941,8 +4942,10 @@ command, `internal/agenthook/directive.go` holds what is the same:
 4. **The end follows the last call that can still be reported.** The
    agent's handler says when: `session_end` with
    `close_reason=directive_shutdown` goes out once, in place of any other
-   end of that session. The worker leaves a call published after the end
-   out of the totals, and those calls are paid for.
+   end of that session. When the stop comes with the answer to the
+   session's own end, that end stands and no second one is sent. The worker
+   leaves a call published after the end out of the totals, and those calls
+   are paid for.
 5. **After the end nothing more is sent** for the session, nor for its
    sub-agents but their own ends, until the stop is lifted. A refused prompt
    or tool causes one more event, which must not reopen the session.
@@ -4959,12 +4962,13 @@ A stop holds for the run. Where starting again by hand is a new run, the
 agent's handler lifts it there; a Cursor chat and an OpenCode session have
 no end, so there it holds until stops are turned off. The session's next
 hook with stops off deletes the stored stop, so turning them on again does
-not bring it back, and a session whose end was sent then counts as not
-started.
+not bring it back. When a stop is lifted either way, a session whose end
+was sent counts as not started, and an acknowledgement that is still owed
+is dropped.
 
 A budget's `warn` and `degrade` send their events at once (`policy_warn`;
-`policy_degrade` with a `directive_result`) and are kept until a hook that
-can show the user a notice takes them. `custom` is answered with an error.
+`policy_degrade` with a `directive_result`); the notice for the user waits
+for the first hook that can show one. `custom` is answered with an error.
 The events are those of `core/directives.mjs`, built from the agent's own
 words; `contracts/directive_events.json` holds them for both languages.
 

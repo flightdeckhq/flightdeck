@@ -3,7 +3,7 @@
 // headroom, by cutting the strings of its captured content.
 
 import "./clean_env.mjs";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
@@ -168,6 +168,73 @@ describe("serializeEvent", () => {
 
   it("stays under the 1 MiB ingestion and NATS limit with room to spare", () => {
     assert.ok(MAX_EVENT_BODY_BYTES <= 0.8 * 1024 * 1024);
+  });
+});
+
+describe("the turn of an event on its way out", () => {
+  let server;
+  const bodies = [];
+  before(async () => {
+    server = createServer((req, res) => {
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        bodies.push(JSON.parse(body));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"status":"ok"}');
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  });
+  after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  /** The turn_id the server got; undefined only when the event had no such key. */
+  async function turnSent(fields) {
+    const payload = Object.freeze({ session_id: "s", turn_id: "turn-1", ...fields });
+    const sent = await sendEvent(`http://127.0.0.1:${server.address().port}`, "t", "s", payload);
+    assert.equal(sent.accepted, true);
+    const { turn_id: turn, ...rest } = bodies.at(-1);
+    const { turn_id: _, ...others } = payload;
+    assert.deepEqual(rest, others, "nothing else changes");
+    return turn;
+  }
+
+  // The table of ARCHITECTURE.md, Turn and call links.
+  for (const type of [
+    "pre_call",
+    "post_call",
+    "embeddings",
+    "llm_error",
+    "tool_call",
+    "mcp_tool_call",
+    "policy_warn",
+    "policy_mcp_block",
+    "mcp_policy_user_remembered",
+    "session_signal",
+  ]) {
+    it(`stays on a ${type}`, async () => assert.equal(await turnSent({ event_type: type }), "turn-1"));
+  }
+  for (const type of ["session_end", "directive_result", "mcp_server_attached", "mcp_server_name_changed"]) {
+    it(`is taken off a ${type}, a child's too`, async () => {
+      assert.equal(await turnSent({ event_type: type }), undefined);
+      assert.equal(await turnSent({ event_type: type, parent_session_id: "above" }), undefined);
+    });
+  }
+  it("stays on the session_start of a child and is taken off a root's", async () => {
+    assert.equal(await turnSent({ event_type: "session_start", parent_session_id: "above" }), "turn-1");
+    for (const parent of [null, "", undefined]) {
+      const root = parent === undefined ? {} : { parent_session_id: parent };
+      assert.equal(await turnSent({ event_type: "session_start", ...root }), undefined);
+    }
+  });
+  it("is taken off when ingestion would refuse the event for it", async () => {
+    for (const turn of [null, "", "two words", "line\n", "caf\u00e9", "x".repeat(129), 7, true, ["turn-1"], {}]) {
+      assert.equal(await turnSent({ event_type: "tool_call", turn_id: turn }), undefined, JSON.stringify(turn));
+    }
+    for (const turn of ["!", "~", "x".repeat(128)]) assert.equal(await turnSent({ event_type: "tool_call", turn_id: turn }), turn);
   });
 });
 

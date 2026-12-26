@@ -49,12 +49,18 @@ function readByUuid(file) {
   return records;
 }
 
-/** The request record ``outcome`` answers: its ancestor that says what was sent. */
+/**
+ * What ``outcome`` answers: ``request``, its ancestor that says what was
+ * sent, and the ``promptId`` the instruction between the two names. Null
+ * without a request.
+ */
 function requestOf(outcome, records) {
   const seen = new Set();
+  let promptId = null;
   let record = records.get(outcome.parentUuid);
   while (record && !seen.has(record.uuid)) {
-    if (record.attachment?.sent) return record;
+    if (record.attachment?.sent) return { request: record, promptId };
+    promptId ??= record.promptId;
     seen.add(record.uuid);
     record = records.get(record.parentUuid);
   }
@@ -87,7 +93,7 @@ function readCompactionCalls(transcriptPath) {
     const { source, came } = record.attachment ?? {};
     // An interrupted compaction has an outcome without usage.
     if (source !== COMPACTION || !came?.usage) continue;
-    const request = requestOf(record, records);
+    const { request, promptId } = requestOf(record, records) ?? {};
     if (!request || compactedAgent(request.attachment.sent) !== agentId) continue;
     const { model, output_config: outputConfig } = request.attachment.sent;
     calls.push({
@@ -103,7 +109,7 @@ function readCompactionCalls(transcriptPath) {
       synthetic: false,
       usage: came.usage,
       contentBlocks: [],
-      userTurn: { content: null, timestamp: request.timestamp },
+      userTurn: { content: null, timestamp: request.timestamp, promptId },
     });
   }
   return calls;

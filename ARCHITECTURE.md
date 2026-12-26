@@ -14897,7 +14897,13 @@ program that connects to them:
   which is strict. An entry written with the same reference still matches in
   the first two cases.
 
-An entry whose reference is not set on a host matches nothing there.
+A reference that is not set on a host stays in the text there. An entry for
+a URL with one in its host or port cannot be read, and matches nothing. With
+one in its path, or in a command, an entry matches only a server that has the
+same reference, not set either: a deny entry `npx srv --key ${UNSET}` blocks
+that very command. And a deny entry that is a URL, or could be one if the
+variable were set (`${UNSET}/mcp`), still counts for a server whose URL
+cannot be read.
 
 **Shown form.** Computed without any environment, so a bare `$NAME` in a
 command stays too. A text without references has the form the steps above
@@ -14955,11 +14961,22 @@ The sensor and the plugin compare match forms: the server's, read as the
 `url` or the `command` it is, with each entry's, read as an `entry`. So an
 entry an older API stored (`stdio://wss://...`) matches, and an entry with a
 reference matches on each host the server the reference stands for there.
-`/resolve` knows no environment, so a preview can differ from enforcement
-in three cases: an entry with a reference and a server whose address has
-the value, or another reference to it, match in the client only; a URL that
-the value of a reference makes unreadable is so in the client only; and a
-command `${API_BASE_URL}/mcp` meets the URL entry above in `/resolve` only.
+
+`/resolve` knows neither the environment nor the kind of text, so a preview
+can differ from enforcement. In the client only, an entry with a reference
+matches a server whose address has the value, another reference with that
+value, or another spelling of the path around it. In `/resolve` only, an
+entry matches these, whose shown form reads as its own:
+
+- a URL that cannot be read once its references are expanded, because of a
+  value or because one is not set;
+- a URL with a reference in its user-info whose value ends the authority.
+  `https://evil.example${SHELL}@allowed.example/mcp` is shown as
+  `https://allowed.example/mcp` and connects to `evil.example`, because the
+  value starts with a slash: with an allow entry for the second address the
+  preview says allow, and the client applies the mode default;
+- a reference that is not set and has another default than the entry's;
+- a command that reads as a URL, such as `${API_BASE_URL}/mcp` above.
 
 **Hash recipe.** `sha256(address + 0x00 + name)`, hex-encoded, over the
 address's shown form. The first 16 hex characters are the
@@ -15344,11 +15361,21 @@ longer applies and the user is asked again. For an address with a reference
 it is therefore not the fingerprint of the server's events.
 
 Version 0.11 and earlier computed the key from the address by other rules (a
-reference in a URL was not expanded, for one) and wrote the values of a
-command's references into the file. An approval of theirs is still found:
-when no record has a server's key, the one with the key those versions gave
-it counts. A record found that way, or one whose address is not the shown
-form, is written again as above, with the date it had.
+reference in a URL was not expanded, for one). They wrote the values of a
+command's references into the file, and of those in a URL that does not start
+with `http://` or `https://`, which they read as a command. An approval of
+theirs is still found: when no record has a server's key, the one those
+versions wrote for it counts. A record found that way, or one whose address
+is not the shown form, is written again as above, with the date it had. When
+a value in such a record is no longer the variable's, the record is not
+found: the user is asked again, and it stays in the file as it was.
+
+The key those versions gave a URL can be another server's, since they read
+it with its references in it: they took
+`https://evil.example${SHELL}@allowed.example/mcp`, which connects to
+`evil.example`, for `https://allowed.example/mcp`. So their record of a URL
+counts only when the address in it, its references expanded, is the server
+the URL connects to now.
 
 No approval is remembered, and none given before applies, for two kinds of
 server, whose user is asked at every call: one whose URL cannot be read,

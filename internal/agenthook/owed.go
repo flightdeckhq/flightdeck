@@ -39,9 +39,9 @@ type owed struct {
 	Event   json.RawMessage `json:"event"`
 }
 
-// owedSeq tells apart the events one process keeps within one tick of the
-// clock, should they get the same place: another hook can send and delete the
-// first before the second is kept.
+// owedSeq keeps two names of one process apart when both have the same place
+// and time, which can be when the first was sent and deleted before the
+// second is kept.
 var owedSeq atomic.Uint32
 
 func (r *Run) owedPath(name string) string { return filepath.Join(r.state.dir, owedDir, name) }

@@ -299,10 +299,11 @@ func TestGetSessionTurns_CostsAreThoseOfAnalytics(t *testing.T) {
 					groups[group(e.model, e.billing)] = figure{sum.cost + want.cost, sum.unpriced || want.unpriced}
 				}
 
-				all, err := s.costCoverage(ctx, end.Add(-90*24*time.Hour), end.Add(time.Hour), "", "AND e.session_id = $3", run)
+				window, err := s.costCoverage(ctx, end.Add(-90*24*time.Hour), end.Add(time.Hour), "''", "", "AND e.session_id = $3", run)
 				if err != nil {
 					t.Fatal(err)
 				}
+				all := window[""]
 				slices.Sort(all.ModelsUnpriced) // the database's order is its collation's
 				if !slices.Equal(got.ModelsUnpriced, all.ModelsUnpriced) || !slices.Equal(got.BillingModes, all.BillingModes) {
 					t.Errorf("%s: lists %q and %q, Analytics %q and %q", flavor,

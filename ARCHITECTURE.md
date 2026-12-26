@@ -4890,7 +4890,7 @@ sends it in the end is never used instead:
 
 | Record | The turn it holds |
 |---|---|
-| an owed tool event (see Tool calls and failures) | its own hook's. An entry without one, as an earlier plugin release wrote it, takes the `promptId` of the tool's result in the transcript, else none |
+| an owed tool event (see Tool calls and failures) | its own hook's. An entry without one, as an earlier plugin release wrote it, takes the turn of the call that asked for the tool, read from the transcript, else none. The `promptId` of the tool's result is no substitute: Claude Code can write a result under the prompt that follows, as it does a subagent's hand-back |
 | the events a directive owes (see Enforcement) | that of the hook whose request brought the directive |
 | a child's pending `session_start` (see `session_start` with context) | that of the first hook that tried to send it |
 

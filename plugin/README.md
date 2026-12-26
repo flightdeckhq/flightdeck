@@ -367,7 +367,7 @@ No background threads inside a hook. No polling. The only state the plugin persi
 - `endpoint-<sid>.json`: the session's billing mode and platform, decided at `SessionStart`.
 - `model-switch-<sid>.json`: the model the session last switched to and when, so the next `pre_call` is labelled with it.
 - `cwd-<sid>.txt`: the directory the session's hooks last ran in, so a hook in a different one reports `cwd_changed`.
-- `control-<sid>.json`: with enforcement on, a stop or budget notice a directive set and the events it still owes; the `SessionEnd` worker deletes it.
+- `control-<sid>.json`: with enforcement on, a stop or budget notice a directive set and the events it still owes, with the prompt id the directive arrived in; the `SessionEnd` worker deletes it.
 - `git-<hash>.json`: the git commit, branch and repo name, probed once per session and working directory instead of on every hook.
 - `emitted-<messageId>.txt`: per-message dedup so Stop / SessionEnd and a resumed conversation don't re-emit turns that were already sent. It names the hook process that claimed the turn until the server accepts it, then is empty; a failed POST removes it so the next hook sends the turn again, a turn the server refused as invalid is marked `refused`, and `SubagentStop` or the SessionEnd worker sends a turn whose claimant died before any of that.
 - `ended-<hash>.txt`: the id of the session that just ended, so a hook still running after `SessionEnd` reports under it instead of starting a new session; the next `SessionStart` removes it.

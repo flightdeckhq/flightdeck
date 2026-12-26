@@ -297,12 +297,13 @@ export async function postEvent(server, token, sessionId, payload) {
 /**
  * POST one event to ``server``, the server's base URL (config.mjs
  * serverBaseUrl), without a ``turn_id`` it may not carry. Returns
- * ``{accepted, retryable, status, clockSkew, reason}``: accepted on a 2xx; otherwise retryable unless the server
- * refused the event itself (see CLOCK_SKEW_ERROR_RE above),
- * ``clockSkew`` when that refusal was ingestion's clock-skew one,
- * ``status`` the HTTP status, null when no answer came, and ``reason``
- * the short text the failed-POST log line carries (``ECONNREFUSED``,
- * ``timeout``, ``HTTP 404``), null when accepted. Never throws.
+ * ``{accepted, retryable, status, clockSkew, reason}``: accepted on a
+ * 2xx; otherwise retryable unless the server refused the event itself
+ * (see CLOCK_SKEW_ERROR_RE above), ``clockSkew`` when that refusal was
+ * ingestion's clock-skew one, ``status`` the HTTP status, null when no
+ * answer came, and ``reason`` the short text the failed-POST log line
+ * carries (``ECONNREFUSED``, ``timeout``, ``HTTP 404``), null when
+ * accepted. Never throws.
  * ``report(server, reason)`` says so in the log: a caller that keeps the
  * event for a later attempt passes its own, since the default says the
  * events are dropped.

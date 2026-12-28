@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
 	"github.com/flightdeckhq/flightdeck/api/internal/ws"
@@ -14,7 +16,19 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(_ *http.Request) bool { return true },
 }
 
+// streamReadyTimeout bounds how long an upgrade waits for the hub to
+// listen. The wait is over in well under a second while the service
+// starts, and lasts the hub's three-second resubscribe delay after a lost
+// LISTEN connection, so ten seconds covers both; it stays below the
+// server's 15-second read timeout, after which net/http cancels a request
+// that has no body.
+const streamReadyTimeout = 10 * time.Second
+
 // StreamHandler handles WS /v1/stream.
+//
+// The upgrade is answered last, once the hub has the client and hears the
+// fleet notifications: a client takes the open socket to mean that every
+// later change reaches it, and loads what it shows at that moment.
 //
 // The WebSocket upgrade handshake cannot carry an Authorization
 // header from the browser (the standard WebSocket API does not
@@ -36,6 +50,7 @@ var upgrader = websocket.Upgrader{
 // @Failure      401  {object}  ErrorResponse  "No token, or not a valid one"
 // @Failure      426  {string}  string  "Connection: Upgrade without Upgrade: websocket (text)"
 // @Failure      500  {object}  ErrorResponse
+// @Failure      503  {object}  ErrorResponse  "The server is not receiving fleet notifications yet; try again"
 // @Router       /v1/stream [get]
 func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -61,14 +76,22 @@ func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {
 			}
 		}
 
-		conn, err := upgrader.Upgrade(w, r, nil)
+		readyCtx, cancel := context.WithTimeout(r.Context(), streamReadyTimeout)
+		client, err := hub.Register(readyCtx)
+		cancel()
 		if err != nil {
-			slog.Error("websocket upgrade error", "err", err)
+			slog.Warn("stream refused: the hub is not listening for fleet notifications", "err", err)
+			http.Error(w, `{"error":"live updates are not ready"}`, http.StatusServiceUnavailable)
 			return
 		}
 
-		client := hub.Register(conn)
-		go ws.WritePump(client)
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			hub.Unregister(client)
+			slog.Error("websocket upgrade error", "err", err)
+			return
+		}
+		go ws.WritePump(client, conn)
 
 		// Read pump: wait for close or error
 		for {

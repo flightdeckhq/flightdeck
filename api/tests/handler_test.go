@@ -1,21 +1,25 @@
 package handlers_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/handlers"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 	"github.com/flightdeckhq/flightdeck/api/internal/ws"
+	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/gorilla/websocket"
 )
 
@@ -1161,14 +1165,48 @@ func TestSessionsHandler_EventsLimit_NonNumeric_Returns400(t *testing.T) {
 	}
 }
 
+// hijackProbe calls onHijack when the WebSocket upgrade takes the
+// connection over, the last step before it answers 101.
+type hijackProbe struct {
+	http.ResponseWriter
+	onHijack func()
+}
+
+func (p hijackProbe) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	p.onHijack()
+	return http.NewResponseController(p.ResponseWriter).Hijack()
+}
+
+// clientHeldTimeout bounds the wait for the hub to hold the client while
+// the upgrade is held back. The hub adds it within microseconds of the
+// registration; two seconds is margin for a loaded machine.
+const clientHeldTimeout = 2 * time.Second
+
+// A client whose stream has opened is in the hub already: the hub has it
+// before the 101 is sent, so nothing broadcast after the client sees the
+// open socket can miss it. The probe holds the upgrade back until the hub
+// has the client, which never happens when the handler registers it only
+// after the upgrade.
 func TestStreamHandler_ReceivesBroadcast(t *testing.T) {
 	hub := ws.NewHub(&mockStore{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go hub.Run(ctx)
+	go hub.ListenNotify(ctx, storage.NewInProcessBus())
 
+	heldBeforeUpgrade := make(chan bool, 1)
+	probe := func() {
+		deadline := time.Now().Add(clientHeldTimeout)
+		for hub.ClientCount() == 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		heldBeforeUpgrade <- hub.ClientCount() == 1
+	}
+	stream := handlers.StreamHandler(hub, nil)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/stream", handlers.StreamHandler(hub, nil))
+	mux.HandleFunc("/v1/stream", func(w http.ResponseWriter, r *http.Request) {
+		stream(hijackProbe{w, probe}, r)
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -1179,20 +1217,8 @@ func TestStreamHandler_ReceivesBroadcast(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	// Poll until the client registers in the hub. Deadline-based (not a
-	// fixed iteration budget) so CI / WSL scheduling jitter cannot trip a
-	// too-tight 100ms ceiling; 5ms between checks keeps it responsive.
-	registered := false
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if hub.ClientCount() > 0 {
-			registered = true
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !registered {
-		t.Fatal("WebSocket client did not register within 2s")
+	if !<-heldBeforeUpgrade {
+		t.Fatal("the upgrade was answered before the hub had the client")
 	}
 
 	hub.Broadcast([]byte(`{"type":"session_update"}`))
@@ -1205,6 +1231,38 @@ func TestStreamHandler_ReceivesBroadcast(t *testing.T) {
 	if string(msg) != `{"type":"session_update"}` {
 		t.Errorf("expected broadcast message, got %s", msg)
 	}
+}
+
+// While the hub is not subscribed to the fleet notifications the upgrade
+// waits, and is refused with 503 once streamReadyTimeout has passed.
+func TestStreamHandler_RefusesWhileTheHubIsNotSubscribed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := ws.NewHub(&mockStore{})
+		go hub.Run(t.Context())
+		w := httptest.NewRecorder()
+		handlers.StreamHandler(hub, nil)(w, httptest.NewRequest("GET", "/v1/stream", nil))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Errorf("status %d, want 503", w.Code)
+		}
+	})
+}
+
+// A request the upgrade refuses leaves no client in the hub.
+func TestStreamHandler_ARefusedHandshakeLeavesNoClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := ws.NewHub(&mockStore{})
+		go hub.Run(t.Context())
+		go hub.ListenNotify(t.Context(), storage.NewInProcessBus())
+		w := httptest.NewRecorder()
+		handlers.StreamHandler(hub, nil)(w, httptest.NewRequest("GET", "/v1/stream", nil))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("status %d, want 400", w.Code)
+		}
+		synctest.Wait()
+		if n := hub.ClientCount(); n != 0 {
+			t.Errorf("%d clients in the hub after a refused handshake, want 0", n)
+		}
+	})
 }
 
 func TestEffectivePolicyHandler_ReturnsFlavored(t *testing.T) {

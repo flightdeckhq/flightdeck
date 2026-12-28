@@ -3610,6 +3610,10 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
+        "503":
+          description: The server is not receiving fleet notifications yet; try again
+          schema:
+            $ref: '#/definitions/handlers.ErrorResponse'
       summary: Real-time fleet stream
       tags:
       - stream

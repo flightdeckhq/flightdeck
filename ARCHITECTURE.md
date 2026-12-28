@@ -10394,6 +10394,21 @@ the storage Bus, fully decoupled from REST paths.
    agent or the read fails; the dashboard takes the agent's badge from
    it, since a page holds only some of an agent's runs.
 
+An open stream carries every change made after it opened. The bus
+delivers a notification only to the subscriptions that exist when it is
+published, and the hub broadcasts only to the clients it holds, so the
+handler answers the upgrade last: it registers the client with the hub
+(`Hub.Register`), which waits until the hub is subscribed to the
+channel, and only then sends the `101`. The wait matters at a start: the
+`flightdeck` binary serves HTTP while its services start, the hub
+subscribes after the price table and the global MCP policy are written,
+and the workers may store and announce an event before that. The
+dashboard relies on the order: it loads its window again when the stream
+opens, and what is stored after that moment reaches it only through the
+stream. The handler waits up to 10 seconds
+(`handlers.streamReadyTimeout`), then answers `503`; the dashboard tries
+again with its usual backoff.
+
 Per notification the hub makes three indexed reads, none of which scans a
 session's events or an agent's run history: the session by primary key
 (with its effective-policy lookups), the event by primary key on
@@ -11306,9 +11321,11 @@ JSON.
 `{"error":"request timeout"}`) so a slow store query cannot hold an HTTP
 goroutine forever. The WebSocket route `/v1/stream` is registered WITHOUT
 this wrapper — the WebSocket pump runs for the lifetime of a client
-connection and applies its own per-message write deadline. The HTTP
-server's `WriteTimeout` is intentionally not set so the long-lived
-WebSocket stream is not killed by a global write deadline.
+connection and applies its own per-message write deadline. Its wait for
+the hub before the upgrade has a limit of its own, 10 seconds (see
+Real-time push). The HTTP server's `WriteTimeout` is intentionally not
+set so the long-lived WebSocket stream is not killed by a global write
+deadline.
 
 A read deadline of 15 seconds bounds reading a request, so a client that
 stalls in the middle of a body does not hold its connection: the
@@ -18937,7 +18954,7 @@ preflights are answered before the router and are not timed. A request
 whose connection is hijacked is not recorded: the `/v1/stream`
 WebSocket runs for as long as the dashboard stays open, and its
 duration is a session length, not a latency. An upgrade the handler
-refuses (a `401`) is an ordinary response and is recorded under
+refuses (a `401`, a `503`) is an ordinary response and is recorded under
 `/v1/stream`.
 
 Each service serves the histogram at `GET /metrics` on a listener of

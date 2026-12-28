@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	apidocs "github.com/flightdeckhq/flightdeck/api/docs"
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
+	"github.com/flightdeckhq/flightdeck/api/internal/ws"
+	"github.com/flightdeckhq/flightdeck/storage"
 )
 
 type apiSpec struct {
@@ -85,10 +88,14 @@ func TestSessionContextFiltersAreInTheSpec(t *testing.T) {
 }
 
 // Every answer the stream route gives a request that is not a WebSocket
-// handshake is in the spec.
+// handshake, or that comes while the hub is not listening, is in the
+// spec.
 func TestStreamRefusalsAreInTheSpec(t *testing.T) {
 	documented := loadSpec(t).Paths["/v1/stream"]["get"].Responses
-	noAuth := httptest.NewServer(NewForTesting(":0", nil, nil, "*", nil).Handler)
+	hub := ws.NewHub(nil)
+	go hub.Run(t.Context())
+	go hub.ListenNotify(t.Context(), storage.NewInProcessBus())
+	noAuth := httptest.NewServer(NewForTesting(":0", nil, hub, "*", nil).Handler)
 	defer noAuth.Close()
 	withAuth := httptest.NewServer(New(":0", nil, nil, auth.NewValidator(nil), "*", nil).Handler)
 	defer withAuth.Close()
@@ -126,5 +133,19 @@ func TestStreamRefusalsAreInTheSpec(t *testing.T) {
 				t.Errorf("status %d is not in the spec", resp.StatusCode)
 			}
 		})
+	}
+
+	// The request has ended already, so the wait for the hub is over at
+	// once.
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := httptest.NewRecorder()
+	NewForTesting(":0", nil, ws.NewHub(nil), "*", nil).Handler.ServeHTTP(w,
+		httptest.NewRequestWithContext(ended, http.MethodGet, "/api/v1/stream", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("a hub that is not listening: status %d, want 503", w.Code)
+	}
+	if _, ok := documented[strconv.Itoa(w.Code)]; !ok {
+		t.Errorf("status %d is not in the spec", w.Code)
 	}
 }

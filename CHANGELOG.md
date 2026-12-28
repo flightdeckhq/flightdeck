@@ -1332,6 +1332,13 @@ All notable changes to Flightdeck are documented here.
   `token_limit` and the reason carry the limit of the policy the sensor
   fetched when the session started. When it fetched none, because the
   policy was created later, the event names no limit and no percentage.
+- **The dashboard's live feed no longer misses the events of a server's
+  first moment.** The feed's connection was opened before the server had
+  begun to listen for changes. An event stored in between, in the second
+  after a start or a restart, was saved but not shown on the Fleet page
+  until the session's next event or a reload. The connection now opens
+  once the server listens. While it does not, `GET /v1/stream` waits up to
+  10 seconds and then answers 503, and the dashboard tries again.
 
 ## v0.11.0 — 2026-11-15
 

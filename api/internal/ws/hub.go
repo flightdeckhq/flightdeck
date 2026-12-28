@@ -41,9 +41,9 @@ const (
 	msgTypeDirectivesChange = "directives_changed"
 )
 
-// Client is a single WebSocket connection managed by the Hub.
+// Client is a single WebSocket connection's place in the Hub: the queue
+// of messages WritePump sends on the connection.
 type Client struct {
-	conn *websocket.Conn
 	send chan []byte
 }
 
@@ -55,6 +55,10 @@ type Hub struct {
 	broadcast  chan []byte
 	mu         sync.RWMutex
 	store      store.Querier
+	// subscribed is closed while the hub is subscribed to the fleet
+	// channel, and open before the first subscription and between a lost
+	// one and the next. Register waits for it. Guarded by mu.
+	subscribed chan struct{}
 }
 
 // NewHub creates a Hub with access to the store for enriching NOTIFY payloads.
@@ -65,6 +69,7 @@ func NewHub(s store.Querier) *Hub {
 		unregister: make(chan *Client),
 		broadcast:  make(chan []byte, broadcastChannelBuffer),
 		store:      s,
+		subscribed: make(chan struct{}),
 	}
 }
 
@@ -126,14 +131,40 @@ func (h *Hub) Run(ctx context.Context) {
 	}
 }
 
-// Register adds a WebSocket connection to the hub.
-func (h *Hub) Register(conn *websocket.Conn) *Client {
-	client := &Client{
-		conn: conn,
-		send: make(chan []byte, 64),
+// Register adds a client to the hub once the hub is subscribed to the
+// fleet channel: every notification published after it returns is
+// broadcast to the client. The bus keeps nothing for a subscription that
+// starts later, so a client let in before the hub listens would miss
+// what is published in between and never learn of it. Returns ctx's
+// error when ctx ends first; the client is then not registered.
+func (h *Hub) Register(ctx context.Context) (*Client, error) {
+	h.mu.RLock()
+	subscribed := h.subscribed
+	h.mu.RUnlock()
+	select {
+	case <-subscribed:
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	h.register <- client
-	return client
+	client := &Client{send: make(chan []byte, 64)}
+	select {
+	case h.register <- client:
+		return client, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// setSubscribed records whether the hub is subscribed to the fleet
+// channel. The one listener calls it with true and false in turn.
+func (h *Hub) setSubscribed(on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if on {
+		close(h.subscribed)
+		return
+	}
+	h.subscribed = make(chan struct{})
 }
 
 // Unregister removes a client from the hub.
@@ -155,13 +186,13 @@ func (h *Hub) Broadcast(msg []byte) {
 
 // WritePump sends messages from the client's send channel to the WebSocket.
 // Runs in its own goroutine per client.
-func WritePump(client *Client) {
+func WritePump(client *Client, conn *websocket.Conn) {
 	defer func() {
-		_ = client.conn.Close()
+		_ = conn.Close()
 	}()
 
 	for msg := range client.send {
-		if err := client.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+		if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 			slog.Debug("write pump error", "err", err)
 			return
 		}
@@ -209,6 +240,8 @@ func (h *Hub) listenOnce(ctx context.Context, bus storage.Bus) error {
 	if err != nil {
 		return fmt.Errorf("subscribe: %w", err)
 	}
+	h.setSubscribed(true)
+	defer h.setSubscribed(false)
 	slog.Info("listening for fleet notifications", "channel", store.NotifyChannel)
 	for payload := range ch {
 		if msg := h.fleetMessage(ctx, payload); msg != nil {

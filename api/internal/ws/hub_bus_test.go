@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
@@ -172,6 +173,81 @@ func TestListenNotify_ResubscribesAfterTheSubscriptionCloses(t *testing.T) {
 	}
 	if msg := receive(t, out); msg["type"] != msgTypeDirectivesChange {
 		t.Fatalf("after the resubscription the broadcast was %v", msg)
+	}
+}
+
+// registerAsync registers a client on a goroutine of its own and returns
+// the channel the client arrives on.
+func registerAsync(t *testing.T, ctx context.Context, h *Hub) <-chan *Client {
+	t.Helper()
+	registered := make(chan *Client, 1)
+	go func() {
+		client, err := h.Register(ctx)
+		if err != nil {
+			t.Errorf("Register: %v", err)
+			return
+		}
+		registered <- client
+	}()
+	return registered
+}
+
+// requireNextBroadcast publishes a notification and requires the client
+// to have it once every goroutine of the bubble has come to rest.
+func requireNextBroadcast(t *testing.T, ctx context.Context, bus storage.Bus, client *Client) {
+	t.Helper()
+	if err := bus.Publish(ctx, store.NotifyChannel, store.NotifyDirectiveRegistered); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Wait()
+	select {
+	case <-client.send:
+	default:
+		t.Fatal("a notification published after Register returned did not reach the client")
+	}
+}
+
+// The bus delivers a notification only to the subscriptions it has when
+// it is published, so a client is let in only while the hub is
+// subscribed: not before the first subscription, as when the server is
+// still starting, and not between a lost one and the next. What is
+// published once Register has returned reaches the client.
+func TestRegister_LetsAClientInOnlyWhileTheHubIsSubscribed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub(&fakeStore{})
+		bus := &recordingBus{InProcessBus: storage.NewInProcessBus(), gapFirst: true}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go h.Run(ctx)
+
+		first := registerAsync(t, ctx, h)
+		synctest.Wait()
+		if n := h.ClientCount(); n != 0 || len(first) != 0 {
+			t.Fatalf("%d clients in a hub that is not subscribed yet", n)
+		}
+		go h.ListenNotify(ctx, bus)
+		requireNextBroadcast(t, ctx, bus, <-first)
+
+		// The payload ended the first subscription; the hub subscribes
+		// again after its delay, which passes only once this goroutine
+		// waits for the second client.
+		second := registerAsync(t, ctx, h)
+		synctest.Wait()
+		if n := h.ClientCount(); n != 1 || len(second) != 0 {
+			t.Fatalf("%d clients while the hub's subscription is lost, want the first alone", n)
+		}
+		requireNextBroadcast(t, ctx, bus, <-second)
+	})
+}
+
+// A caller that gives up while the hub is not subscribed gets its
+// context's error and leaves no client behind.
+func TestRegister_EndsWithItsContext(t *testing.T) {
+	h := NewHub(&fakeStore{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if client, err := h.Register(ctx); err != context.Canceled || client != nil {
+		t.Fatalf("Register = %v, %v; want no client and context.Canceled", client, err)
 	}
 }
 

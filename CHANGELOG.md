@@ -1297,6 +1297,11 @@ All notable changes to Flightdeck are documented here.
   time, what a retry does to the token counts, and how to keep an engine
   from retrying a run that was stopped.
 
+- **The agent drawer's Runs tab gives no reason for an end that is
+  over.** A run that had ended and was resumed read "Active normal_exit":
+  its state now beside the reason of its earlier end. The reason now
+  shows on closed runs only.
+
 ## v0.11.0 — 2026-11-15
 
 Choosing a port is one flag: `flightdeck --port 4100` serves on port

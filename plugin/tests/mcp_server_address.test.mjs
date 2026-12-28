@@ -29,6 +29,8 @@ let home;
 let server;
 let requests;
 let policy;
+// Whether ingestion answers 503, as a server in trouble does.
+let refusing;
 
 before(async () => {
   server = createServer((req, res) => {
@@ -40,7 +42,8 @@ before(async () => {
       const answer = req.url.endsWith("/v1/mcp-policies/global")
         ? policy
         : isIngestPost(req) && { status: "ok", attached: false };
-      res.writeHead(answer ? 200 : 404, { "Content-Type": "application/json" });
+      const status = refusing && isIngestPost(req) ? 503 : answer ? 200 : 404;
+      res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(answer || {}));
     });
   });
@@ -52,6 +55,7 @@ after(() => server.close());
 beforeEach(() => {
   requests = [];
   policy = policyDoc("allowlist");
+  refusing = false;
   root = mkdtempSync(join(tmpdir(), "fd-mcp-address-"));
   project = join(root, "project");
   home = join(root, "home");
@@ -175,20 +179,26 @@ const SERVERS = {
 };
 const SECRETS = { API_KEY: PLANTED, API_URL: `https://example.com/hook/${PLANTED}` };
 
-describe("a secret in a server's address", () => {
+/**
+ * None of `values` is in a request the session's hooks made, in a file they
+ * wrote (their state, their log, the approvals) or in what they printed.
+ */
+function assertNothingLeft(session, values = [PLANTED]) {
   // The definitions themselves hold what the user typed into them.
-  const written = () => [...filesUnder(home), ...filesUnder(join(root, "data"))];
-
-  function assertNothingLeft(session) {
+  const definitions = join(project, ".mcp.json");
+  const written = filesUnder(root).filter((file) => !file.startsWith(definitions));
+  for (const value of values) {
     for (const request of requests) {
-      assert.ok(!JSON.stringify(request).includes(PLANTED), `sent: ${request.url} ${request.body}`);
+      assert.ok(!JSON.stringify(request).includes(value), `sent: ${request.url} ${request.body}`);
     }
-    for (const file of written()) assert.ok(!file.includes(PLANTED), `written: ${file}`);
+    for (const file of written) assert.ok(!file.includes(value), `written: ${file}`);
     for (const { stdout, stderr } of session.outputs) {
-      assert.ok(!`${stdout}${stderr}`.includes(PLANTED), `printed: ${stdout}${stderr}`);
+      assert.ok(!`${stdout}${stderr}`.includes(value), `printed: ${stdout}${stderr}`);
     }
   }
+}
 
+describe("a secret in a server's address", () => {
   it("does not leave the hooks of a session whose servers the user approves", async () => {
     declare(Object.fromEntries(Object.entries(SERVERS).map(([name, { spec }]) => [name, spec])));
     const session = claudeCodeSession(SECRETS);
@@ -259,6 +269,86 @@ describe("a secret in a server's address", () => {
     assert.ok(unreadable.policy_decision.reason.endsWith(UNREADABLE_URL_FIX));
     assertNothingLeft(session);
   });
+});
+
+// A value for each part of a URL that is left out of its shown form.
+const TYPED = {
+  user: "typed-USER-71aa",
+  password: "typed-PASSWORD-82bb",
+  query: "typed-QUERY-93cc",
+  fragment: "typed-FRAGMENT-04dd",
+};
+const typedUrl = (host) =>
+  `https://${TYPED.user}:${TYPED.password}@${host}/mcp?key=${TYPED.query}#${TYPED.fragment}`;
+
+describe("a URL typed with a user name, a password, a query and a fragment", () => {
+  // A server for each answer of the policy, so that every event and every
+  // answer that names one is made.
+  const names = ["allowed", "warned", "blocked", "asked"];
+  const shown = (picked) => Object.fromEntries(picked.map((name) => [name, `https://${name}.example/mcp`]));
+  const addresses = (events, field) =>
+    Object.fromEntries(events.map((event) => [event.server_name, event[field]]));
+
+  for (const capture of ["true", "false"]) {
+    for (const answers of [true, false]) {
+      const when = `with capture ${capture === "true" ? "on" : "off"} and a server that ${answers ? "answers" : "refuses"}`;
+      it(`is sent, kept and logged without the four, ${when}`, async () => {
+        refusing = !answers;
+        policy = policyDoc("allowlist", [
+          allow("https://allowed.example/mcp"),
+          deny("https://warned.example/mcp", "warn"),
+          deny("https://blocked.example/mcp"),
+        ]);
+        declare(Object.fromEntries(names.map((name) => [name, { type: "http", url: typedUrl(`${name}.example`) }])));
+        const session = claudeCodeSession({
+          FLIGHTDECK_CAPTURE_PROMPTS: capture,
+          FLIGHTDECK_CAPTURE_TOOL_INPUTS: capture,
+        });
+        await session.start();
+        assert.equal(await session.ask("allowed"), undefined);
+        assert.equal(await session.ask("warned"), undefined);
+        assert.equal((await session.ask("blocked")).permissionDecision, "deny");
+        assert.equal((await session.ask("asked")).permissionDecision, "ask");
+        for (const name of ["allowed", "warned", "asked"]) await session.ran(name);
+        assert.equal((await session.ask("asked")).permissionDecision, "allow", "the approval is kept");
+
+        // The context goes with every event, and each lists all four servers.
+        const posted = requests.filter((r) => r.url === "/ingest/v1/events").map((r) => JSON.parse(r.body));
+        const contexts = posted.filter((event) => event.context).map((event) => event.context.mcp_servers);
+        assert.ok(contexts.length > 0);
+        for (const servers of contexts) {
+          assert.deepEqual(Object.fromEntries(servers.map((s) => [s.name, s.endpoint])), shown(names));
+        }
+        assert.deepEqual(addresses(events("policy_mcp_block"), "server_url"), shown(["blocked"]));
+        assert.deepEqual(addresses(events("policy_mcp_warn"), "server_url"), shown(["warned", "asked"]));
+        assert.deepEqual(
+          addresses(events("mcp_policy_user_remembered"), "server_url_canonical"),
+          shown(["asked"]),
+        );
+        assert.deepEqual(addresses(approvals(), "server_url_canonical"), shown(["asked"]));
+        const calls = events("mcp_tool_call");
+        assert.deepEqual([...new Set(calls.map((e) => e.server_name))].sort(), ["allowed", "asked", "warned"]);
+        assert.deepEqual([...new Set(calls.map((e) => Boolean(e.has_content)))], [capture === "true"]);
+        assertNothingLeft(session, Object.values(TYPED));
+
+        // The policy the gate reads is in the state folder; a refused event
+        // leaves its record there, and the last hook's worker a log.
+        const state = () => filesUnder(join(root, "data"));
+        assert.ok(state().some((file) => file.includes("https://blocked.example/mcp")));
+        assert.equal(state().some((file) => file.includes("toolu_allowed")), refusing);
+        await session.end();
+        await pollUntil(() => events("session_end").length, "session_end");
+        if (refusing) {
+          assert.ok(session.outputs.some(({ stderr }) => stderr.includes("[flightdeck]")), "the hooks log");
+          await pollUntil(
+            () => state().some((file) => /session-end-worker\.log\n.*\[flightdeck\]/s.test(file)),
+            "the worker's log",
+          );
+        }
+        assertNothingLeft(session, Object.values(TYPED));
+      });
+    }
+  }
 });
 
 // What version 0.11.0 of the plugin wrote, record by record, when it ran

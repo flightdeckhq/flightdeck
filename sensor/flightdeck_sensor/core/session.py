@@ -130,15 +130,15 @@ class _DirectivePolicy(NamedTuple):
     threshold_pct: int | None
 
     def crossed(self, threshold: str, tokens_used: int) -> str:
-        """What happened, for the event's ``reason``."""
+        """What happened, for the event's ``reason``: with the limit and
+        the percentages the sensor knows, and no word about the others."""
         limit = self.token_limit
-        if limit is None and self.threshold_pct is None:
-            return f"Token usage {tokens_used} crossed the server's {threshold} threshold"
-        denom = limit if limit and limit > 0 else 1
-        return (
-            f"Token usage {tokens_used}/{limit} ({(tokens_used * 100) // denom}%) "
-            f"crossed {threshold} threshold ({self.threshold_pct}%, server policy)"
-        )
+        usage = f"Token usage {tokens_used}"
+        if limit is not None and limit > 0:
+            usage += f"/{limit} ({(tokens_used * 100) // limit}%)"
+        if self.threshold_pct is None:
+            return f"{usage} crossed the server's {threshold} threshold"
+        return f"{usage} crossed {threshold} threshold ({self.threshold_pct}%, server policy)"
 
 
 def _counted_tokens(payload: dict[str, Any]) -> int:
@@ -596,6 +596,9 @@ class Session:
         # _detect_late_framework).
         self._framework_scan_modules = -1
         self._model: str | None = None
+        # The model the latest call of this session asked for, before a
+        # degrade swapped it.
+        self._model_requested: str | None = None
 
         # Set by _post_event on the first response envelope where the
         # ingestion API reports attached=true (always the session_start
@@ -938,6 +941,17 @@ class Session:
                 child.model = model
             else:
                 self._model = model
+
+    def record_requested_model(self, model: str) -> None:
+        """Record the model the caller asked for in the call about to be
+        made, where :meth:`record_model` will record the one that
+        answered."""
+        child = self._calls_scope()
+        with self._lock:
+            if child is not None:
+                child.model_requested = model
+            else:
+                self._model_requested = model
 
     # ------------------------------------------------------------------
     # Originating-event-id chain
@@ -2540,8 +2554,8 @@ class Session:
             # One snapshot under the lock, used for both the
             # policy_degrade payload and the directive_result ack: what
             # the session was when DEGRADE arrived, whatever a concurrent
-            # record_model() / record_usage() does meanwhile.
-            tokens_used, current_model = self._usage_of(child)
+            # call does meanwhile.
+            tokens_used, asked_model = self._usage_of(child)
             # POLICY_DEGRADE: the user-facing enforcement decision event.
             # Fires ONCE per directive arrival (not per subsequent call) —
             # per-call swaps are visible via post_call.model only. Source
@@ -2555,7 +2569,7 @@ class Session:
                 decision="degrade",
                 reason=(
                     f"{policy.crossed('degrade', tokens_used)}; "
-                    f"model swapped {current_model} → {degrade_to}"
+                    f"model swapped {asked_model} → {degrade_to}"
                 ),
             )
             policy_event = self._build_payload(
@@ -2565,7 +2579,7 @@ class Session:
                 threshold_pct=policy.threshold_pct,
                 tokens_used=tokens_used,
                 token_limit=policy.token_limit,
-                from_model=current_model,
+                from_model=asked_model,
                 to_model=degrade_to,
                 policy_decision=degrade_decision.as_payload_dict(),
             )
@@ -2583,7 +2597,7 @@ class Session:
             )
             ack["result"] = {
                 "message": "model degraded",
-                "from_model": current_model,
+                "from_model": asked_model,
                 "to_model": degrade_to,
             }
             self.send(ack, or_drop=of_child)
@@ -2722,11 +2736,14 @@ class Session:
 
     def _usage_of(self, child: SubagentScope | None) -> tuple[int, str]:
         """The tokens a directive for ``child`` (or this session, whose
-        budget is the whole run's) is about, and the model last called."""
+        budget is the whole run's) is about, and the model its latest call
+        asked for. The model that answered can already be the one the
+        directive degrades to: the sensor's check of the fetched policy
+        swaps a call before the server's directive arrives."""
         with self._lock:
             if child is not None:
-                return child.tokens_used, child.model or ""
-            return self._tokens_used, self._model or ""
+                return child.tokens_used, child.model_requested or child.model or ""
+            return self._tokens_used, self._model_requested or self._model or ""
 
     def _directive_policy(
         self, directive: Directive, child: SubagentScope | None, fetched_pct: int | None
@@ -2734,7 +2751,9 @@ class Session:
         """The policy a warn or degrade directive comes from: the one its
         payload names, else, for this session, the one fetched at start
         (with ``fetched_pct`` as its threshold). A policy the sensor never
-        fetched (created since, or scoped to a child) is the server's."""
+        fetched (created since, or scoped to a child) is the server's, and
+        its limit and threshold are unknown: with nothing fetched,
+        ``fetched_pct`` is only the cache's default."""
         named = directive.payload
         policy_id = named.get("policy_id")
         if isinstance(policy_id, str) and policy_id:
@@ -2747,12 +2766,13 @@ class Session:
                 limit if isinstance(limit, int) else None,
                 pct if isinstance(pct, int) else None,
             )
-        if child is not None:
+        policy_id, limit = self.policy.policy_id, self.policy.token_limit
+        if child is not None or (policy_id is None and limit is None):
             return _DirectivePolicy(POLICY_FROM_SERVER, POLICY_FROM_SERVER, None, None)
         return _DirectivePolicy(
-            self.policy.policy_id or POLICY_FROM_SERVER,
+            policy_id or POLICY_FROM_SERVER,
             self.policy.matched_policy_scope or POLICY_FROM_SERVER,
-            self._token_limit,
+            limit,
             fetched_pct,
         )
 

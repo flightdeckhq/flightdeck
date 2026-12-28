@@ -1307,6 +1307,27 @@ All notable changes to Flightdeck are documented here.
   over.** A run that had ended and was resumed read "Active normal_exit":
   its state now beside the reason of its earlier end. The reason now
   shows on closed runs only.
+- **A streamed litellm call has its cost.** A `litellm.completion` or
+  `acompletion` call with `stream=True`, a Router's too, was stored with a
+  reported cost of $0 whenever litellm knows the model's price, so it added
+  nothing to the estimated cost and was not listed as unpriced either.
+  litellm puts a figure on the stream when it opens, before the first
+  token, and the sensor took it for the call's cost. A streamed call now
+  reports the cost its last chunk carries, which litellm 1.113 puts there
+  when the stream shows its usage. When no chunk carries one, the call
+  reports no cost and the server's estimate prices it, as it does a call
+  through any other SDK. An answer from litellm's cache reports $0, and so
+  does a free call: one priced at zero, or one to Ollama, Lemonade or
+  Hugging Face without a price of its own, which litellm bills at nothing.
+
+- **A warning or a degrade the server ordered says what happened.** The
+  event the sensor sends for it named the degraded model as the model
+  degraded from when the sensor had already swapped a call itself, and its
+  reason read like "Token usage 15/None (1500%)", with `token_limit`
+  missing. `from_model` is now the model your code asked for, and
+  `token_limit` and the reason carry the limit of the policy the sensor
+  fetched when the session started. When it fetched none, because the
+  policy was created later, the event names no limit and no percentage.
 
 ## v0.11.0 — 2026-11-15
 

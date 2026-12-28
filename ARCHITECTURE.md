@@ -10708,7 +10708,15 @@ For a `metered` call, Flightdeck uses the first of these that exists:
    own (litellm's `response_cost`, a coding agent's own cost figure,
    `cost_source=agent`). A client that reports a cost applies pricing
    Flightdeck cannot see (negotiated rates, a custom price table), so
-   a reported cost is preferred over Flightdeck's own estimate.
+   a reported cost is preferred over Flightdeck's own estimate. A
+   streamed litellm call reports 0 for an answer from litellm's cache,
+   else the cost its last chunk carries. When no chunk carries one, a
+   free call reports 0 (a zero price given by the caller, the Router
+   deployment or litellm's local catalogue, or a provider whose models
+   litellm bills at zero without a catalogue entry: Ollama, Lemonade,
+   Hugging Face), and any other call reports no cost, so the estimate
+   below prices it. The figure on litellm's stream object is never taken:
+   litellm sets it before the first token.
 2. **Estimate** from the pricing table and the call's token counts,
    below.
 3. **Unpriced**: the model has no price and no cost was reported. The
@@ -14632,10 +14640,11 @@ Payload fields: `source`, `threshold_pct`, `tokens_used`,
 A `warn` or `degrade` directive may carry the policy it comes from in its
 `payload`: `policy_id`, `policy_scope`, `token_limit` and
 `threshold_pct`. The event then reports those. Without them it reports
-the policy fetched at `init`, or, for a directive addressed to a child,
-which that policy does not govern, `policy_id` and `scope` `"server"` with
-a null limit and percentage. On a child, `tokens_used` is the child's own
-total. `policy_degrade` follows the same rule.
+the policy fetched at `init`, or, when none was fetched and for a
+directive addressed to a child, which that policy does not govern,
+`policy_id` and `scope` `"server"` with a null limit and percentage. On a
+child, `tokens_used` is the child's own total. `policy_degrade` follows
+the same rule.
 
 ### `policy_degrade`
 
@@ -14647,11 +14656,12 @@ via `post_call.model` only; subsequent `_pre_call` invocations on the
 armed session do NOT re-emit.
 
 Payload fields: `source`, `threshold_pct` (`policy.degrade_at_pct`),
-`tokens_used`, `token_limit`, `from_model`, `to_model` (the directive's
-`degrade_to`). Co-emitted with a `DIRECTIVE_RESULT` (acknowledged) ack
-event so both the user-facing decision (`policy_degrade`) and the
-control-plane plumbing (`directive_result`) land on the timeline in
-chronological order.
+`tokens_used`, `token_limit`, `from_model` (the model the caller asked for
+in the latest call, whatever the sensor had already swapped it to),
+`to_model` (the directive's `degrade_to`). Co-emitted with a
+`DIRECTIVE_RESULT` (acknowledged) ack event so both the user-facing
+decision (`policy_degrade`) and the control-plane plumbing
+(`directive_result`) land on the timeline in chronological order.
 
 ### `policy_block`
 

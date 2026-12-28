@@ -135,7 +135,7 @@ def test_apply_directive_degrade_emits_policy_degrade() -> None:
     assert e["to_model"] == "claude-haiku-4-5"
     assert e["threshold_pct"] == 50
     assert e["tokens_used"] == 60
-    assert e["token_limit"] is None  # token_limit is the session field, not policy
+    assert e["token_limit"] == 100
 
     # Decision-locked: POLICY_DEGRADE first, DIRECTIVE_RESULT second.
     types_in_order = [c[0][0]["event_type"] for c in eq.enqueue.call_args_list]

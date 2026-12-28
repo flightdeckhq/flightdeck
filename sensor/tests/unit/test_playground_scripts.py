@@ -2,13 +2,19 @@
 
 They call real providers, so CI never runs them; what can be checked
 without a run is that none of them writes to a stack other than the one
-the environment names.
+the environment names, and how their runner treats one that hangs.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib.util
+import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -88,3 +94,39 @@ def test_a_playground_script_takes_the_stack_from_the_helper(script: Path) -> No
 )
 def test_the_check_finds_a_script_that_names_its_own_stack(source: str, found: int) -> None:
     assert len(_own_addresses(source)) == found
+
+
+@pytest.mark.skipif(not _SCRIPTS, reason="no playground in this checkout")
+@pytest.mark.skipif(sys.version_info >= (3, 14), reason="run_all.py refuses this Python")
+def test_the_runner_shows_what_a_killed_script_had_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Script 28, which gets the long limit, hangs after its first check:
+    its output is a file here, as in a log, where Python holds it back."""
+    shutil.copy(_PLAYGROUND / "run_all.py", tmp_path)
+    printed = tmp_path / "printed"
+    (tmp_path / "28_claude_agent_sdk.py").write_text(
+        "import time\nfrom pathlib import Path\n"
+        "print('PASS the first check')\nPath('printed').touch()\n"
+        "while True:\n    time.sleep(1)\n"
+    )
+
+    def killed_at_its_limit(command: list[Any], *, timeout: float, **kwargs: Any) -> int:
+        with subprocess.Popen(command, **kwargs) as script:
+            try:
+                while not printed.exists():
+                    assert script.poll() is None
+                    time.sleep(0.01)
+            finally:
+                script.kill()
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    spec = importlib.util.spec_from_file_location("playground_run_all", tmp_path / "run_all.py")
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    monkeypatch.setattr(subprocess, "call", killed_at_its_limit)
+    assert runner.main() == 1
+    out = capfd.readouterr().out
+    assert "PASS the first check" in out
+    assert f"timeout after {runner.LONG_TIMEOUT_S}s" in out

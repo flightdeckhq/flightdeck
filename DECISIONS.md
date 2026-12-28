@@ -2306,3 +2306,19 @@ nothing tested only this way is called supported.
 from the vendor's program code (a reader of the fixture cannot check it); a
 recorder that keeps whole payloads and cleans them later (the raw text would
 be on disk, and a cleaner misses what it does not know).
+
+## D347 -- The live stream opens only once the server hears the changes it carries
+
+**Date:** 2026-12-28
+**Decision:** `GET /v1/stream` registers the client with the hub before it
+answers the WebSocket upgrade, and registration waits until the hub is
+subscribed to the fleet changes. After 10 seconds without a subscription the
+answer is 503, which the dashboard retries with its backoff.
+**Why:** the bus delivers a change only to the subscriptions it has when it is
+published, and the binary serves HTTP while its services start. A client let in
+earlier saw the stream open, loaded what it shows, and missed what was stored
+before the hub listened, with nothing to tell it so.
+**Rejected alternative:** a "load again" message when the hub subscribes (every
+client would have to know it); serving no HTTP until the services are up
+(events are accepted from the first moment on purpose); a test that posts again
+until a frame comes (it would hide a gap the dashboard has too).

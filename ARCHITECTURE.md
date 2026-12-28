@@ -18636,10 +18636,9 @@ token meant for a remote server is never sent to whatever listens on
 this machine. Claude Code loads plugins when a session starts: sessions
 started after the connect report, and sessions already open report
 once restarted. The command's lines say so. The plan's notice states
-what the plugin records by default, prompts, responses, tool results
-and sanitised tool inputs (see Content Capture), the server it sends
-them to, and that `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps the content
-back.
+what the plugin records by default, prompts, responses, tool calls and
+their results (see Content Capture), the server it sends them to, and
+that `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps the content back.
 
 **The Node.js check.** The plugin's hooks run on Node.js 22 or later
 (`engines.node` in `plugin/package.json`). A `node` that is missing leaves

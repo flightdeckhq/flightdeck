@@ -207,7 +207,7 @@ func TestMain_DryRun(t *testing.T) {
 	r := runMain(t, nil, "", false, "claude-code", "--dry-run")
 	if r.code != ExitOK || !strings.Contains(r.stdout, "Connect Claude Code to Flightdeck:\n  - add the flightdeck-plugins marketplace") ||
 		!strings.Contains(r.stdout, "install the flightdeck plugin for your user from github.com/flightdeckhq/flightdeck") ||
-		!strings.Contains(r.stdout, "The plugin records your Claude Code sessions, including prompts, responses, tool results and sanitised tool inputs") {
+		!strings.Contains(r.stdout, "The plugin records your Claude Code sessions, including prompts, responses, tool calls and their results") {
 		t.Fatalf("--dry-run: %+v", r)
 	}
 	if got := f.changes(t); len(got) != 0 {

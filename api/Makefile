@@ -3,8 +3,10 @@
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
+# GOWORK=off: this module pins swag v1 and ingestion pins swag v2, so in the
+# repository's go.work workspace "go tool swag" is ambiguous and fails.
 build: ## Build the api binary
-	go tool swag init -g cmd/main.go -o docs
+	GOWORK=off go tool swag init -g cmd/main.go -o docs
 	go build -o bin/api ./cmd/
 
 run: ## Run the query API locally

@@ -238,8 +238,8 @@ def test_parent_started_after_its_sub_agent_counts_its_session_once() -> None:
             f"parent agent total_sessions = {row['total_sessions']}, want 1: "
             "the parent's session_start filled the stub without counting it"
         )
-        child_row = _fleet_agent(f.child_agent)
-        assert child_row is not None and child_row["total_sessions"] == 1, child_row
+        child_row = _counted_agent(f.child_agent)
+        assert child_row["total_sessions"] == 1, child_row
 
         # A second session_start of the parent (a re-attachment, or a
         # client retrying the start) finds the row owned and does not

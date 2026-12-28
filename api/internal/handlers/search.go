@@ -34,6 +34,9 @@ func SearchHandler(s store.Querier) http.HandlerFunc {
 
 		results, err := s.Search(r.Context(), q)
 		if err != nil {
+			if requestCancelled(r, err) {
+				return
+			}
 			slog.Error("search error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

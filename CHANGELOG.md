@@ -50,6 +50,38 @@ All notable changes to Flightdeck are documented here.
   scan green. At that version a request to the live feed that asks for
   an upgrade (`Connection: Upgrade`) without the `Upgrade: websocket`
   header is answered 426 Upgrade Required, not 400.
+- **With capture off, the Claude Code plugin sends no tool input.** With
+  `FLIGHTDECK_CAPTURE_PROMPTS=false` the plugin of v0.11.0 and earlier
+  still sent what tools were called with: the command, file path or
+  search text of a tool call or a permission prompt, and the whole
+  arguments of an MCP call. The server kept the input of tool calls out
+  of its database (for permission prompts, see the next entry), but
+  every event passes through the file of the server's message bus, where
+  it stays for up to 72 hours by default. Now the input does not leave
+  the machine, and the events keep the tool's name, time and outcome.
+  Updating the plugin stops it; updating the server alone does not.
+  `FLIGHTDECK_CAPTURE_TOOL_INPUTS=false`, with prompts captured, now
+  also strips the arguments from the model's tool calls in a
+  `post_call`, which until now held them whole, the body of a written
+  file included: each keeps its type, id and name. With both settings
+  on, what is sent does not change.
+- **A run with capture off stores no tool input from permission
+  prompts.** With `FLIGHTDECK_CAPTURE_PROMPTS=false` the Claude Code
+  plugin still sent the command, file path or search text of a tool call
+  that asked for permission or was refused, and Flightdeck stored it with
+  the signal. The workers now drop it, as they already did for tool
+  calls: capture off wins over `FLIGHTDECK_CAPTURE_TOOL_INPUTS`. Signals
+  stored before the upgrade keep what they hold.
+- **A failed Claude Agent SDK run with `capture_prompts` off stores no
+  text.** The sensor sent the failed run's result, Claude Code's own
+  message about the failure, as `error.message` of its `session_end`
+  whatever the setting, up to 1,000 characters. With capture off the event
+  now says what failed and quotes nothing: `error.type`, such as
+  `max_turns`, and `error.http_status` when an API call failed with one.
+  With capture on, the message about a failed model call is in the run's
+  `llm_error`; for a call that failed without an HTTP status, such as a
+  refusal, it is there only. Runs stored before the upgrade keep the text
+  they hold.
 - **Go 1.27.5 and `golang.org/x/net` v0.64.0.** The `flightdeck` binary,
   its image, the split test stack and CI build with Go 1.27.5, which
   fixes six vulnerabilities in the standard library (GO-2026-7037,
@@ -86,6 +118,13 @@ All notable changes to Flightdeck are documented here.
   summary of up to 100 agents in one answer, in the order asked for, with
   the `period` and `bucket` of `GET /v1/agents/{agent_id}/summary` and the
   same numbers.
+- `GET /v1/sessions/{id}/turns` returns a run arranged into turns, newest
+  first: each prompt with its model calls, tools, sub-agents, errors,
+  policy events and signals, their latency, tokens and cost, and no
+  captured text. An event may carry a `turn_id` (1 to 128 printable ASCII
+  characters, no spaces), an id and never the prompt's text, that names
+  its turn; the Claude Code plugin sends Claude Code's own id of the
+  prompt. In runs stored without one, turns are inferred from the prompts.
 - An OpenTelemetry exporter that can set request headers but no resource
   attributes can declare them in `X-Flightdeck-Attributes`:
   `flightdeck.capture_prompts`, `flightdeck.flavor`,
@@ -188,6 +227,17 @@ All notable changes to Flightdeck are documented here.
   `contents`, `systemInstruction` and `tools`, in the body's own
   spelling) and the response body. `playground/43_google_genai.py`
   exercises it against the real API.
+- **Gemini's Interactions API is metered, held to policies and captured
+  too:** `client.interactions.create`, sync, async and streamed, on
+  google-genai 2.9 and later, also when Google ADK makes the call
+  (`use_interactions_api`). Each request Google bills is one call, a call
+  of a tool Google hosts (Google Search, code execution, …) is a
+  `tool_call`, and with capture on the request and the answer are stored
+  as they were sent and received. A `background=True` run is counted when
+  your code reads its finished result, or on the sensor's estimate when
+  the session ends first. A known limit: the Prompts tab has no view of
+  its own for these calls. It draws them as `generateContent` calls, so
+  their steps show as JSON.
 - The Prompts tab shows a Gemini call in its own terms: its system
   instruction, its contents turn by turn with their `user` / `model`
   roles, its tools by name (each function declaration with its
@@ -284,10 +334,19 @@ All notable changes to Flightdeck are documented here.
   `AgentTool`'s agent nested under the agent that called it), with an
   `agent_handoff` signal for each transfer. The root agent is the
   sensor's session, and the model calls stay on it, metered on ADK's
-  default `Gemini` model (through the google-genai patch; not in its
-  interactions mode, `use_interactions_api`), on `LiteLlm` and on ADK's
-  Anthropic models. Call `patch()` before building runners and before
-  the first `LiteLlm` call.
+  default `Gemini` model (through the google-genai patch, in its
+  interactions mode too), on `LiteLlm` and on ADK's Anthropic models.
+  Call `patch()` before building runners and before the first `LiteLlm`
+  call. When your application stops reading a `run_live` stream, the
+  agents still open, an `AgentTool`'s among them, end normally; when its
+  own task was cancelled, they end in error. Read the stream under
+  `contextlib.aclosing` to have that for every cancellation: after a plain
+  `async for`, one that `asyncio.timeout` made while the application was
+  handling an event can no longer be seen when the stream closes, and the
+  agents end normally. When ADK's OpenTelemetry spans also go to the
+  sensor's own Flightdeck server, the run would be counted twice, and the
+  first run logs one warning that names
+  [#279](https://github.com/flightdeckhq/flightdeck/issues/279).
 - `flightdeck connect claude-code` says so when the shell finds no
   Node.js, or one older than 22, which the plugin's hooks run on: a line
   with the plan and after the closing line. It connects all the same.
@@ -327,6 +386,20 @@ All notable changes to Flightdeck are documented here.
 
 ### Changed
 
+- **A policy block or a stop on Anthropic's `messages.stream()` is raised
+  by the `with`, not by `stream()`.** `BudgetExceededError` and
+  `DirectiveError` come when the manager is entered, where the request
+  goes out. Code that catches them around `stream()` alone must move the
+  handler to the `with` or `async with`.
+- **`close()` and `with` work on a litellm stream only where litellm has
+  them** (1.113 does, 1.106 does not). The stream the sensor hands back
+  has what the installed litellm's own has; the sensor of v0.11.0 added
+  both. On an older litellm use `aclose()` on an async chat stream, or
+  read the stream to its end.
+- **A litellm custom provider that sends its request through a patched SDK
+  is reported twice,** as the litellm call and as the SDK call, and both
+  count toward a token budget. "An SDK call a litellm callback makes" under
+  Fixed says why.
 - The Docker image's health check gives a start 300 seconds before a
   failed check counts, up from 60: the first start after an upgrade
   copies a SQLite database before it migrates it, which a large one on a
@@ -423,11 +496,13 @@ All notable changes to Flightdeck are documented here.
   other daily charts take about a third less on SQLite.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
-  (a send to the whole flavor from the Directives page) reaches the flavor's live sessions
-  that are not sub-agents, which run in their parent's process, and
-  answers 404 when there are none. Name a sub-agent's `session_id` to
-  reach it. The Directives page says so where it offers the target, and
-  names how many runs a send reached. Stopping a flavor still stops its sub-agents.
+  (a send to the whole flavor from the Directives page) reaches the
+  flavor's live sessions that are not sub-agents, which run in their
+  parent's process, and answers 404 when there are none. A custom
+  directive reaches the run it is sent to, so send one meant for a
+  sub-agent to its parent run. The Directives page says so where it
+  offers the target, and names how many runs a send reached. Stopping a
+  flavor still stops its sub-agents.
 - **The response to an event says which session a directive is for**, in
   `directive.session_id`, and an event may ask for the directives of up to
   16 other sessions in `directive_session_ids`, so a client that runs
@@ -488,12 +563,26 @@ All notable changes to Flightdeck are documented here.
   `flightdeck.db-wal` or `flightdeck.db-shm` of the newer database left
   beside it. On Postgres, load a dump taken before the upgrade.
   `guides/self-hosting.md` has the steps.
-- Each stored event now records whether it holds captured content
-  anywhere: in `event_content`, or in its payload, where a small
-  sub-agent message, an MCP resource's body, an error's text and a
-  permission prompt's tool input are kept (`events.holds_content`,
-  migrations 000039 and 000040). It is what removing old content will go
-  by; this change removes nothing.
+- The first start moves the database schema from version 37 to 40: a
+  column for system prompts that are lists of blocks (000038, see "A call
+  whose system prompt is a list of content blocks" under Fixed), and a
+  column of `events` that says whether an event stored from now on holds
+  captured content, with an index, and a one-row table, `retention_state`
+  (000039 and 000040). Nothing reads the last three yet, and no stored
+  data is changed or removed.
+- **With a NATS cluster of your own over TLS, name more than one of its
+  servers in `--nats-url`,** separated by commas. Flightdeck no longer
+  takes the cluster's other servers from what a server says before the TLS
+  handshake, so with one address and a NATS older than 2.12 it has no
+  server to turn to when that one is down. The embedded NATS and the Helm
+  chart's own are not affected.
+- The library behind the dashboard's live feed, `gorilla/websocket`, is on
+  a newer upstream commit (`v1.5.4-0.20240701034025-d67f41855da4`). The
+  advisory that prompted it, GO-2026-6278, has since been withdrawn from
+  Go's vulnerability database, and no Flightdeck code path was exposed to
+  it. A request to `/api/v1/stream` that asks for an upgrade
+  (`Connection: Upgrade`) without the `Upgrade: websocket` header is now
+  answered 426 Upgrade Required, not 400.
 - **The Prompts tab's two views are named for what they show:
   Rendered and JSON.** Each box's toggle read "Pretty | Raw", and the
   tab called Raw was the one that showed indented, highlighted JSON. The
@@ -507,9 +596,9 @@ All notable changes to Flightdeck are documented here.
 
 - **A directive for one run is no longer sent to every run of the flavor
   when the run's id is missing.** On the Directives page, "Specific run"
-  with an empty Run ID sent the directive to every live run of the flavor
-  except sub-agents. Send Directive now stays disabled, with the reason
-  beside it, until the field holds a whole run id.
+  with an empty Run ID sent the directive to every live run of the
+  flavor. Send Directive now stays disabled, with the reason beside it,
+  until the field holds a whole run id.
 - **A Claude Code call with very long content is no longer lost on a busy
   machine.** The plugin cuts captured content that is over the event size
   limit, and did so inside the two seconds a POST has. When the cutting
@@ -529,10 +618,6 @@ All notable changes to Flightdeck are documented here.
   repository the file moved from `pricing.yaml` to
   `api/internal/store/pricing.yaml`: start a file of your own from
   there.
-- **Fast mode on Claude Opus 5.6 is priced.** Its fast-mode calls on
-  Claude Models on Google Cloud (Anthropic managed) were estimated at
-  the standard rate; they are now estimated at the fast-mode price,
-  twice that.
 - **A block of an MCP server that reports no name, or has no URL or
   command, reaches the dashboard.** Ingestion refused the sensor's
   `policy_mcp_block` for a server in the agent's own process and for an
@@ -572,27 +657,16 @@ All notable changes to Flightdeck are documented here.
   the calls the SDK showed. Runs already stored keep their low output
   counts: there is nothing to correct them from.
 - **A Claude Agent SDK client that connects again is reported again.**
-  When a `ClaudeSDKClient` disconnected and connected again with `resume`
-  or `continue_conversation`, nothing of the second connection reached
-  Flightdeck: its calls, tokens and tools were missing, and a token budget
-  did not count them. The second connection now re-opens the session, adds
-  to it and closes it again. The sensor also takes the client's options as
-  they are when it connects, not when it was built: a `resume` you set on
-  your own options object in between was ignored, and a fork set up that
-  way was billed the first run's tokens again. A stop for one connection
-  no longer blocks the prompts of the next, and a client built before
-  `flightdeck_sensor.init()` or `patch()` is reported from its next
-  connection.
-- **A failed Claude Agent SDK run with `capture_prompts` off stores no
-  text.** The sensor sent the failed run's result, Claude Code's own
-  message about the failure, as `error.message` of its `session_end`
-  whatever the setting, up to 1,000 characters. With capture off the event
-  now says what failed and quotes nothing: `error.type`, such as
-  `max_turns`, and `error.http_status` when an API call failed with one.
-  With capture on, the message about a failed model call is in the run's
-  `llm_error`; for a call that failed without an HTTP status, such as a
-  refusal, it is there only. Runs stored before the upgrade keep the text
-  they hold.
+  When a `ClaudeSDKClient` disconnected and connected again with
+  `resume` or `continue_conversation`, nothing of the second connection
+  reached Flightdeck: its calls, tokens and tools were missing, and a
+  token budget did not count them. The second connection now re-opens
+  the session, adds to it and closes it again. The sensor also takes the
+  client's options as they are when it connects, not when it was built:
+  a `resume` you set on your own options object in between was ignored.
+  A stop for one connection no longer blocks the prompts of the next,
+  and a client built before `flightdeck_sensor.init()` or `patch()` is
+  reported from its next connection.
 - **Claude Agent SDK runs: three corrections.** A `ClaudeSDKClient` run
   with the SDK's `wait_for_background_agents` option is reported; it was
   missing. A model call is dated when it ended, not when the next message
@@ -606,13 +680,6 @@ All notable changes to Flightdeck are documented here.
   guide recommends. It now goes by the instrumentation scope. A name you
   set with `OTEL_SERVICE_NAME` is the flavor unless `flightdeck.flavor` is
   set.
-- **A run with capture off stores no tool input from permission
-  prompts.** With `FLIGHTDECK_CAPTURE_PROMPTS=false` the Claude Code
-  plugin still sent the command, file path or search text of a tool call
-  that asked for permission or was refused, and Flightdeck stored it with
-  the signal. The workers now drop it, as they already did for tool
-  calls: capture off wins over `FLIGHTDECK_CAPTURE_TOOL_INPUTS`. Signals
-  stored before the upgrade keep what they hold.
 - **The most specific token policy applies.** Once the workers had read
   an organization-wide policy, they applied it for up to five minutes to
   sessions whose flavor, or which themselves, had a policy of their own,
@@ -631,11 +698,12 @@ All notable changes to Flightdeck are documented here.
   (`unrecognized configuration parameter "+work_mem"`), and never
   started. The URL is now used as written, and a `jit` or `lock_timeout`
   set inside `options` is kept.
-- **Flightdeck connects through PgBouncer with no special settings
-  there.** Its own two settings, `jit` and `lock_timeout`, are set once
-  connected instead of being sent at startup, which PgBouncer refuses
-  (`unsupported startup parameter: jit`). guides/self-hosting.md says
-  what a pooler does need: session mode and a pool of 80 per instance.
+- **PgBouncer no longer needs `ignore_startup_parameters` for
+  Flightdeck.** Its own two settings, `jit` and `lock_timeout`, are set
+  once connected instead of being sent at startup, which PgBouncer
+  refuses (`unsupported startup parameter: jit`). guides/self-hosting.md
+  says what a pooler does need: session mode and a pool of 80 per
+  instance.
 - **"Try it out" in the Swagger UI calls the server that shows the
   page.** Both specifications named ports of the old separate services
   (`localhost:8081`, `localhost:8080`), and neither said how to send the
@@ -648,8 +716,8 @@ All notable changes to Flightdeck are documented here.
   on a fast machine and could outlast the Claude Code plugin's two
   seconds on a slow or busy one; it now takes about a tenth of that.
 - **The session list no longer fails because of one session's MCP
-  servers.** A Claude Agent SDK run that uses MCP servers reports them by
-  name. On SQLite, once one such run was stored, `GET /v1/sessions`
+  servers.** A Claude Agent SDK run that used MCP servers reported them
+  by name. On SQLite, once one such run was stored, `GET /v1/sessions`
   answered 500 and the dashboard listed no sessions at all; on Postgres
   the run showed no MCP servers. The names now count, in the list, its
   `mcp_server` filter and the agent drawer, for the runs stored before
@@ -670,8 +738,10 @@ All notable changes to Flightdeck are documented here.
   missed it: about 20,000 tokens for a short session, more for a long
   one. It is now a `post_call` on the session, or on the sub-agent that
   was compacted, with its model, tokens and cache split, and
-  `provider_metadata.query_source` set to `compact`. An interrupted
-  compaction is still not counted: Claude Code records no usage for it.
+  `provider_metadata.query_source` set to `compact`. It needs a Claude
+  Code that keeps a record of these calls (seen in 2.1.339 and later);
+  without one they stay uncounted. An interrupted compaction is still not
+  counted: Claude Code records no usage for it.
 - **The Claude Code plugin leaves no stray folder on Windows.** The first
   MCP server a user approved made a folder in `~/.claude/flightdeck` named
   like the approvals file without its last letter. One that is there
@@ -687,13 +757,15 @@ All notable changes to Flightdeck are documented here.
   cost, and a token policy could not degrade to them. The list is
   refreshed to 2026-12-25, price changes and retirement dates included;
   the cost of past sessions follows it, because cost is computed when it
-  is read. A model whose retirement date has passed, such as gpt-5,
-  gpt-5-mini or gemini-2.5-flash, is no longer accepted as a new
-  `degrade_to`. A refresh now keeps the models litellm has stopped
-  listing, so sessions recorded on a retired model keep their cost, and
-  the fast-mode premium of a model that no longer offers fast mode, such
-  as claude-opus-4-8, so its recorded fast-mode calls keep theirs.
-  Refreshing the list is a required step of every release.
+  is read. Fast mode on claude-opus-5-6 through Claude Models on Google
+  Cloud (Anthropic managed) is priced at twice the standard rate. A
+  model whose retirement date has passed, such as gpt-5, gpt-5-mini or
+  gemini-2.5-flash, is no longer accepted as a new `degrade_to`. A
+  refresh now keeps the models litellm has stopped listing, so sessions
+  recorded on a retired model keep their cost, and the fast-mode premium
+  of a model that no longer offers fast mode, such as claude-opus-4-8,
+  so its recorded fast-mode calls keep theirs. Refreshing the list is a
+  required step of every release.
 - **The Fleet page no longer misses events stored while it opens.** An
   event stored after the page had loaded its time window and before its
   live stream connected appeared only after a reload or a range change.
@@ -737,40 +809,14 @@ All notable changes to Flightdeck are documented here.
   focus to the page behind it. Focus now goes to "← Back to run", back to
   the control that opened the event (with the Timeline where it was
   left), and to the next run's panel.
-- **litellm streams on OpenAI are metered with the provider's counts on
-  litellm 1.113.** That release sends the chat requests of its OpenAI
-  route (OpenAI and the OpenAI-compatible providers it serves with the
-  SDK) through the OpenAI client's `post` instead of
-  `chat.completions.create`, where the sensor asked for usage, so a
-  streamed call was reported with the sensor's estimated input tokens and
-  no output tokens, and its cost with them. The sensor now asks on both
-  paths. litellm 1.83 and 1.104 are as before.
-- **A Google ADK live run closed early ends its agents normally.** ADK
-  closes a `run_live` stream by cancelling the agent's task (always on
-  2.16, on 2.13 when the application had awaited something since the last
-  event), so an agent open when the application stopped reading was
-  reported as failed with `CancelledError`. When the application's own
-  task is cancelled, while it waits for an event or handles one, its open
-  agents still end in error. Read the stream under `contextlib.aclosing`
-  to have that for every cancellation: after a plain `async for`, one that
-  `asyncio.timeout` made while the application was handling an event can
-  no longer be seen when the stream closes, and the agents end normally.
-- **The agents of an `AgentTool` end with the Google ADK live run around
-  them.** When an application stopped reading a `run_live` stream while an
-  agent called as a tool was running, that agent was reported as failed
-  with `CancelledError`. It now ends as the live run's own agents do:
-  normally when the application chose to stop, in error when its task was
-  cancelled.
-- **The sensor warns when a Google ADK run would be counted twice.** When
-  ADK's OpenTelemetry spans also go to the sensor's own Flightdeck server,
-  the first run logs one warning that names
-  [#279](https://github.com/flightdeckhq/flightdeck/issues/279), as the
-  OpenAI Agents SDK wrap already did. For both, `127.0.0.1` and
-  `localhost` are now the same host.
-- **A litellm stream closed early is reported when it closes.** litellm
-  1.113's streams have `close()` and a `with` block, and the chat stream
-  has had `aclose()` in every release; a call left that way was reported
-  only at the application's next model call, or when its session ended.
+- **The OpenAI Agents SDK's double-count warning knows this machine by
+  both its names.** The sensor warns when the SDK's OpenTelemetry spans
+  also go to its own Flightdeck server, because the run is then counted
+  twice. It said nothing when one address was written `127.0.0.1` and the
+  other `localhost`.
+- **A litellm stream closed with `aclose()` is reported when it closes.**
+  It was reported only at the application's next model call, or when its
+  session ended.
 - **A block by `init(mcp_block_on_uncertainty=True)` reaches the
   server.** When no MCP policy could be fetched the sensor blocked the
   call as asked, but its `policy_mcp_block` event carried an empty
@@ -778,17 +824,18 @@ All notable changes to Flightdeck are documented here.
   nowhere. It now carries `policy_id="local"`, as the sensor's own token
   limit does, and a reason that names the init argument instead of an
   allow list.
-- **A copy of a litellm stream reports the request it sends.** A Gemini
-  stream sends its request when it is first read, so a `copy.copy` of an
-  unread one sends a second, which no event reported and no policy
-  checked. The copy is now a call of its own. A copied `text_completion`
-  stream made before `init()` no longer reports its one request twice.
 - **Provider errors litellm raises in place of the provider's own are
   classified as what the provider answered.** A Gemini stream refused at
   its first read (429, 500, 503) was filed as `other`, and a 404 from
   Hugging Face, or from Azure, Ollama or Voyage on older litellm releases,
   as a retryable `api_error`; they are now `rate_limit`, `api_error`,
-  `overloaded` and `not_found`.
+  `overloaded` and `not_found`. litellm's own errors for a timeout, a
+  prompt over the context window, a content policy and an unsupported
+  parameter were `other` too, and are now `timeout`, `context_overflow`,
+  `content_filter` and `invalid_request`.
+- **A Claude Code sub-agent with a very long name keeps its session and
+  calls over OpenTelemetry.** A name over 256 bytes made ingestion refuse
+  the sub-agent's events; it is now cut to 256 bytes.
 - **A LlamaIndex step that starts as its run ends leaves nothing behind.**
   It could open a child session that nothing ended, or keep its scope on
   the worker thread it ran on.
@@ -831,23 +878,21 @@ All notable changes to Flightdeck are documented here.
   (a subclass whose `create` calls `super()`): an OpenAI or google-genai
   call it makes is now policed and reported.
 - **A litellm `Router` streams through the sensor as it does without
-  it.** With the sensor on, `Router.completion(stream=True)` raised
-  `TypeError: 'HiddenParamsAsyncIteratorWrapper' object is not iterable`
-  on litellm 1.104, `Router.acompletion(stream=True)` returned the
-  Router's header wrapper instead of its stream wrapper, a Gemini stream
-  a sync Router call made could not be read with `async for`, and on
-  litellm 1.83 and 1.104 a stream that failed before its first chunk
+  it.** With the sensor on, `Router.acompletion(stream=True)` returned
+  the Router's header wrapper instead of its stream wrapper, a Gemini
+  stream a sync Router call made could not be read with `async for`, and
+  on litellm 1.83 and 1.104 a stream that failed before its first chunk
   raised `MidStreamFallbackError` to the caller instead of running the
-  Router's fallbacks. The Router checks that a
-  stream is litellm's `CustomStreamWrapper`, and the sensor handed it a
-  stand-in. A litellm stream is now an instance of litellm's own class
-  with litellm's attributes, read through the sensor, so a Router wraps
-  it, falls back and sends a lazily-sent request as without the sensor,
-  for `completion`, `acompletion`, `text_completion`,
-  `atext_completion`, `responses`, `aresponses` and the embeddings
-  calls alike. Each request a Router attempt sends is reported once: a
-  call its fallback answers lands as the refused attempt's `llm_error`
-  and the answer's `post_call`.
+  Router's fallbacks. The Router checks that a stream is litellm's
+  `CustomStreamWrapper`, and the sensor handed it a stand-in. A litellm
+  stream is now an instance of litellm's own class with litellm's
+  attributes, read through the sensor, so a Router wraps it, falls back
+  and sends a lazily-sent request as without the sensor, for
+  `completion`, `acompletion`, `text_completion`, `atext_completion`,
+  `responses`, `aresponses` and the embeddings calls alike. Each request
+  a Router attempt sends is reported once: a call its fallback answers
+  lands as the refused attempt's `llm_error` and the answer's
+  `post_call`.
 - **A SIGTERM the sensor holds back for `session_end` no longer waits
   for the program's blocking call.** When `session_end` took more than
   2 seconds (a slow control plane, or a signal that landed while the
@@ -945,11 +990,9 @@ All notable changes to Flightdeck are documented here.
   a `pre_call` with no `post_call` for a request that was never sent.
   The policy check and the `pre_call` now run when the manager is
   entered, where the request goes out: a BLOCK or the kill switch
-  refuses the entry before anything is sent. `BudgetExceededError` and
-  `DirectiveError` are now raised by the `with` / `async with`, not by
-  `stream()`, so code that catches them around `stream()` alone must
-  move the handler to the `with` (the kill switch moved too). The rest
-  of the request is decided at entry as well: a manager reports to the
+  refuses the entry before anything is sent, so `BudgetExceededError`
+  and `DirectiveError` come from the `with` (see Changed). The rest of
+  the request is decided at entry as well: a manager reports to the
   session active when it is entered, so one kept across `teardown()` and
   a new `init()` reports to the new session, and one entered with the
   sensor torn down goes to the SDK untouched, where its `post_call` went
@@ -969,12 +1012,10 @@ All notable changes to Flightdeck are documented here.
   raises the SDK's `RuntimeError`, as without the sensor, and reports
   nothing. A copy of an Anthropic 2.x stream made before reading it now
   raises `httpx.StreamConsumed` when read after the original, as the
-  SDK's copy does, instead of reading empty. litellm's stream no longer
-  answers `close()`, which litellm's own stream does not have. A litellm
-  call that asks to stream but gets a whole response back
-  (`responses(stream=True, mock_response=...)`) now hands back that
-  response, reported as the plain call it was, where it handed back a
-  stream guard.
+  SDK's copy does, instead of reading empty. A litellm call that asks to
+  stream but gets a whole response back (`responses(stream=True,
+  mock_response=...)`) now hands back that response, reported as the
+  plain call it was, where it handed back a stream guard.
 - **A stream helper's manager behaves as the SDK's.** The manager the
   sensor returns for OpenAI's `chat.completions.stream()` /
   `responses.stream()` answered both `with` and `async with`, so an
@@ -987,13 +1028,17 @@ All notable changes to Flightdeck are documented here.
   so `hasattr`, `async with`, `with` and iteration behave and fail as
   without the sensor (the same exception, at the same moment). The
   stream `litellm.completion` / `acompletion` return with `stream=True`
-  now iterates both ways and is no context manager, as litellm's own.
-  A deep copy or a pickle of what these paths return does what it does
-  to the SDK object it stands for, and a shallow copy works and is the
-  object itself, so the call is still metered once. One difference is
-  left: an OpenAI sync client's streaming view, whose deep copy works
-  and whose pickle raises `PicklingError` where the SDK's raise
-  `TypeError`. A BLOCK still stops every form before a request is sent.
+  now iterates both ways, as litellm's own. A deep copy or a pickle of
+  what these paths return does what it does to the SDK object it stands
+  for. A shallow copy of a manager is the manager itself, and a shallow
+  copy of a stream shares its call, so the call is still metered once.
+  One exception: a copy of a Gemini stream from litellm, made before the
+  stream is read, now sends a request of its own, as it does without the
+  sensor, and is reported as a second call; v0.11.0 sent one request for
+  both. One difference from the SDK is left: an OpenAI sync client's
+  streaming view, whose deep copy works and whose pickle raises
+  `PicklingError` where the SDK's raise `TypeError`. A BLOCK still stops
+  every form before a request is sent.
 - **An event holding a NaN or an infinity is no longer lost.** A reply
   the SDK parsed with a `NaN` or `-Infinity` in it (an OpenAI-compatible
   server's logprob, a tool call's arguments), or a sub-agent hand-off
@@ -1195,20 +1240,15 @@ All notable changes to Flightdeck are documented here.
   SDK's own does, and a sensored sync method looks like the SDK's.** The
   sensor called the SDK's `stream()` only when the manager was entered.
   On anthropic 0.86, which builds the request when `stream()` is called,
-  a change made to `messages` in between was sent with the sensor and not
-  without it. On anthropic 2.x, which builds it on entry, a conversation
-  holding the SDK's reply objects (as a tool-use loop's does) reached the
-  SDK as the sensor's copy, so a message appended before entering the
-  manager was not sent, and a reply object changed in place was stored as
-  it was at the call. A sync `stream()` with a missing or unknown argument
+  a change made to `messages` in between was sent with the sensor and
+  not without it. A sync `stream()` with a missing or unknown argument
   raised when the manager was entered instead of at the call. The sensor
-  now calls the SDK's `stream()` when the caller does, after the estimate
-  and the policy check, hands the SDK the caller's own arguments unless
-  one holds an iterator, and stores the request the provider received on
-  every release. A sync method of a client from `wrap()`, and of an
-  OpenAI client under `patch()`, reported `(**kwargs)` as its signature,
-  with the sensor's docstring and module; it now introspects as the SDK's
-  (D286).
+  now calls the SDK's `stream()` when the caller does, hands the SDK the
+  caller's own arguments unless one holds an iterator, and stores the
+  request the provider received on every release. A sync method of a
+  client from `wrap()`, and of an OpenAI client under `patch()`,
+  reported `(**kwargs)` as its signature, with the sensor's docstring
+  and module; it now introspects as the SDK's (D286).
 
 - **An embeddings call given token ids shows them as one input.** The
   embeddings API takes one input as a list of token ids, and several as

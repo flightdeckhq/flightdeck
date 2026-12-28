@@ -210,6 +210,25 @@ describe("Directives page", () => {
     expect(screen.getByLabelText("dry_run")).toBeInTheDocument();
   });
 
+  // A default is any JSON the client registered; String() of the first throws.
+  it.each(["string", "integer", "float", "boolean"] as const)(
+    "lists and offers a %s parameter whatever its default is",
+    async (type) => {
+      for (const json of ['{"toString":"x","valueOf":"y"}', '[{"toString":"x"}]', '{"a":1}', "[1]", '"x"']) {
+        for (const options of [[], ["a"]]) {
+          const parameter = { name: "p", type, description: "", options, required: false, default: JSON.parse(json) as unknown };
+          mockFetchCustomDirectives.mockResolvedValue([{ ...mockDirectives[1], parameters: [parameter] }]);
+          const { unmount } = render(<Directives />);
+          fireEvent.click(await screen.findByText("Parameters (1)"));
+          expect(screen.getByText(/^default:/)).toBeInTheDocument();
+          fireEvent.click(screen.getByText("Trigger"));
+          expect(screen.getByText("Send Directive")).toBeInTheDocument();
+          unmount();
+        }
+      }
+    },
+  );
+
   it("submit calls triggerCustomDirective with correct payload", async () => {
     mockFetchCustomDirectives.mockResolvedValue([mockDirectives[1]]); // flush-cache, no params
     render(<Directives />);
@@ -247,13 +266,13 @@ describe("Directives page", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(message);
   });
 
-  it("the flavor target says that sub-agent runs are left out, and how to reach one", async () => {
+  it("the flavor target says that sub-agent runs are left out, and to send to the parent run instead", async () => {
     await openFlushCacheTrigger();
     expect(screen.getByRole("combobox", { name: "Target" })).toHaveTextContent(
       "All research-agent runs except sub-agents",
     );
     expect(screen.getByTestId("flavor-disclaimer")).toHaveTextContent(
-      "Sub-agent runs are not included. To reach one, choose Specific run and enter its run ID, or send the directive from its agent's row on the Fleet page.",
+      "Sub-agent runs are not included. A custom directive reaches the run it is sent to; sub-agents run in their parent's process, so send it to the parent run.",
     );
   });
 

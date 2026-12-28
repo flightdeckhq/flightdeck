@@ -668,39 +668,9 @@ def get_session_detail(session_id: str) -> dict[str, Any]:
 
 def query_directives(session_id: str) -> list[dict[str, Any]]:
     """The session's rows of the directives table, read from the database."""
-    if SQLITE_DB:
-        return _sqlite_rows(
-            "SELECT * FROM directives WHERE session_id = :sid", {"sid": session_id}
-        )
-    import subprocess
-
-    sql = (
-        f"SELECT COALESCE(json_agg(row_to_json(d)), '[]'::json) "
-        f"FROM directives d "
-        f"WHERE d.session_id = '{session_id}'::uuid"
+    return query_rows(
+        "SELECT * FROM directives WHERE session_id = :'sid'::uuid", sid=session_id
     )
-    result = subprocess.run(
-        [
-            "docker",
-            "exec",
-            POSTGRES_CONTAINER,
-            "psql",
-            "-U",
-            "flightdeck",
-            "-d",
-            POSTGRES_DB,
-            "-t",
-            "-c",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    raw = result.stdout.strip()
-    if not raw or raw == "null":
-        return []
-    return json.loads(raw)  # type: ignore[no-any-return]
 
 
 # How long a helper's SQLite connection waits for the database's write
@@ -1077,9 +1047,11 @@ def exec_sql(
     keeps the SQL static + auditable and removes the interpolation
     anti-pattern from test files.
 
-    Returns the trimmed psql ``-tA`` output. Raises CalledProcessError
-    on non-zero exit (which surfaces psql's stderr in the test failure
-    message).
+    Returns the trimmed psql ``-tA`` output. A statement the database
+    refuses raises on both backends: ``sqlite3.Error`` on SQLite,
+    ``CalledProcessError`` on Postgres, with what psql printed as a note,
+    so the failure message says why. psql stops at the first refused
+    statement of several.
 
     Example::
 
@@ -1110,17 +1082,25 @@ def exec_sql(
         POSTGRES_DB,
         "-t",
         "-A",
+        # Without it psql exits 0 on a refused statement it read from
+        # stdin.
+        "-v",
+        "ON_ERROR_STOP=1",
     ]
     for name, value in bindings.items():
         args.extend(["-v", f"{name}={value}"])
-    result = subprocess.run(
-        args,
-        input=sql,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=True,
-    )
+    try:
+        result = subprocess.run(
+            args,
+            input=sql,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        exc.add_note(exc.stderr.strip())
+        raise
     return result.stdout.strip()
 
 
@@ -1178,8 +1158,12 @@ SQLITE_FLAVOR_SESSIONS_CLEANUP = (
 FLAVOR_CLEANUP_TIMEOUT_SECS = 10.0
 
 
+# What Postgres says when it refuses a delete because of a foreign key.
+FOREIGN_KEY_REFUSAL = "violates foreign key constraint"
+
+
 def delete_flavor_data(flavor: str) -> None:
-    """Best-effort cleanup of all DB rows for a flavor (idempotent).
+    """Delete all DB rows for a flavor (idempotent).
 
     Tests that create sessions outside the ``make_event`` tracker, or
     whose agents would otherwise outlive the run, call this at the end
@@ -1192,6 +1176,9 @@ def delete_flavor_data(flavor: str) -> None:
     database refuse the delete of its session, so the deletes run again
     until no session of the flavor is left. Sessions still there after
     ``FLAVOR_CLEANUP_TIMEOUT_SECS`` are left behind with a warning.
+    Anything else that stops the cleanup is a fault and raises: a
+    database that cannot be reached or stays locked, a statement the
+    schema does not take.
 
     An event other than a ``session_end`` that the worker takes up once
     the rows are gone creates its session anew, and nothing here can see
@@ -1213,18 +1200,17 @@ def delete_flavor_data(flavor: str) -> None:
 
 def _delete_flavor_rows(flavor: str) -> int:
     """One pass of ``delete_flavor_data``: the number of the flavor's
-    sessions still stored after it."""
+    sessions still stored after it. A delete that a foreign key refuses
+    shows in that number and is the one failure tolerated here."""
     for sql in FLAVOR_CLEANUP_SQL:
         sqlite = SQLITE_FLAVOR_SESSIONS_CLEANUP if sql.startswith("WITH gone") else None
         try:
             exec_sql(sql, sqlite=sqlite, flavor=flavor)
-        except (subprocess.CalledProcessError, sqlite3.IntegrityError):
-            # A refused delete shows in the count below. On SQLite only
-            # that is tolerated: a database that stays locked past the
-            # busy timeout is a fault of the stack and surfaces. psql
-            # exits 0 on a statement the database refused, so on Postgres
-            # the count is the only sign of one.
+        except sqlite3.IntegrityError:
             pass
+        except subprocess.CalledProcessError as exc:
+            if FOREIGN_KEY_REFUSAL not in exc.stderr:
+                raise
     return int(
         exec_sql(
             "SELECT COUNT(*) FROM sessions WHERE flavor = :'flavor'", flavor=flavor
@@ -1263,6 +1249,25 @@ def session_exists_in_fleet(session_id: str) -> bool:
         if exc.code == 404:
             return False
         raise
+
+
+def sessions_ended(flavor: str, count: int) -> bool:
+    """Whether ``flavor`` has at least ``count`` sessions, all of them
+    ended, each with its ``session_end`` event stored.
+
+    The worker closes a session's row first and stores the event that
+    closed it in a later statement, so a test that waits for the closed
+    row alone can read the events before the end is among them.
+    """
+    raw = exec_sql(
+        "SELECT COUNT(*), COUNT(CASE WHEN s.ended_at IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM events e WHERE e.session_id = s.session_id "
+        "AND e.event_type = 'session_end') THEN 1 END) "
+        "FROM sessions s WHERE s.flavor = :'flavor'",
+        flavor=flavor,
+    )
+    stored, ended = (int(cell) for cell in raw.split("|"))
+    return stored == ended and stored >= count
 
 
 def session_events(detail: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1683,38 +1688,10 @@ def post_directive(
 
 def directive_has_delivered_at(directive_id: str) -> bool:
     """Check if a directive has been marked delivered via direct DB query."""
-    if SQLITE_DB:
-        _, rows = _sqlite_run(
-            [
-                (
-                    "SELECT delivered_at IS NOT NULL FROM directives WHERE id = :id",
-                    {"id": directive_id},
-                )
-            ]
-        )
-        return bool(rows and rows[0][0])
-    import subprocess
-
-    sql = f"SELECT delivered_at IS NOT NULL FROM directives WHERE id = '{directive_id}'::uuid"
-    result = subprocess.run(
-        [
-            "docker",
-            "exec",
-            POSTGRES_CONTAINER,
-            "psql",
-            "-U",
-            "flightdeck",
-            "-d",
-            POSTGRES_DB,
-            "-t",
-            "-c",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=10,
+    rows = query_rows(
+        "SELECT delivered_at FROM directives WHERE id = :'id'::uuid", id=directive_id
     )
-    return result.stdout.strip() == "t"
+    return bool(rows) and rows[0]["delivered_at"] is not None
 
 
 # ---------------------------------------------------------------------------
@@ -2016,50 +1993,12 @@ def get_agent_rollup(agent_id: str) -> dict[str, Any] | None:
     None when the agent does not exist. Used by integration tests to
     assert on post-reconcile state directly rather than round-tripping
     through /v1/fleet."""
-    if SQLITE_DB:
-        rows = _sqlite_rows(
-            "SELECT agent_id, total_sessions, total_tokens, first_seen_at, "
-            "last_seen_at FROM agents WHERE agent_id = :id",
-            {"id": agent_id},
-        )
-        return rows[0] if rows else None
-    sql = (
-        "SELECT json_build_object("
-        "'agent_id', agent_id::text, "
-        "'total_sessions', total_sessions, "
-        "'total_tokens', total_tokens, "
-        "'first_seen_at', first_seen_at, "
-        "'last_seen_at', last_seen_at"
-        ") "
-        f"FROM agents WHERE agent_id = '{agent_id}'::uuid"
+    rows = query_rows(
+        "SELECT agent_id, total_sessions, total_tokens, first_seen_at, last_seen_at "
+        "FROM agents WHERE agent_id = :'id'::uuid",
+        id=agent_id,
     )
-    import subprocess
-
-    result = subprocess.run(
-        [
-            "docker",
-            "exec",
-            POSTGRES_CONTAINER,
-            "psql",
-            "-U",
-            "flightdeck",
-            "-d",
-            POSTGRES_DB,
-            "-t",
-            "-c",
-            sql,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    raw = result.stdout.strip()
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)  # type: ignore[no-any-return]
-    except json.JSONDecodeError:
-        return None
+    return rows[0] if rows else None
 
 
 def _psql_exec(sql: str) -> None:

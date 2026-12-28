@@ -588,10 +588,10 @@ func (c *ClaudeCode) PlanConnect(ctx context.Context, target Target) (Plan, erro
 	return Plan{
 		Steps:   steps,
 		Caution: caution,
-		// What the plugin records by default (plugin/README.md, Privacy):
-		// prompt and response content and tool results (capturePrompts)
-		// and the sanitised tool inputs (captureToolInputs).
-		Notice: joinLines(fmt.Sprintf("The plugin records your Claude Code sessions, including prompts, responses, tool results and sanitised tool inputs, "+
+		// What the plugin records by default (plugin/README.md, Privacy).
+		// Inputs are sanitised in tool events and signals only: the captured
+		// conversation holds the model's tool calls and their results whole.
+		Notice: joinLines(fmt.Sprintf("The plugin records your Claude Code sessions, including prompts, responses, tool calls and their results, "+
 			"and sends them to %s (FLIGHTDECK_CAPTURE_PROMPTS=false keeps the content back).", where), node),
 		// The Node.js warning goes with the closing lines too: a run under
 		// --yes or without a terminal never shows the notice.

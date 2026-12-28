@@ -82,6 +82,18 @@ const docTemplate = `{
                 ],
                 "type": "object"
             },
+            "handlers.HeartbeatResponse": {
+                "properties": {
+                    "directive": {
+                        "$ref": "#/components/schemas/handlers.DirectiveResponse",
+                        "description": "The oldest directive pending for the session, or for its run with\ninclude_sub_agents. Null when none is pending."
+                    },
+                    "status": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "handlers.OTLPExportLogsRequest": {
                 "properties": {
                     "resourceLogs": {
@@ -351,8 +363,7 @@ const docTemplate = `{
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "additionalProperties": {},
-                                    "type": "object"
+                                    "$ref": "#/components/schemas/handlers.HeartbeatResponse"
                                 }
                             }
                         },

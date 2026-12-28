@@ -262,12 +262,16 @@ function firstSet(...values) {
  *     accepts when it listens on loopback only. A flightdeck that
  *     other machines can reach refuses it, so the seed token is inert
  *     there.
- *   * ``captureToolInputs`` defaults ON because the plugin only
- *     captures a sanitised whitelist (file paths, short command and
- *     query strings, <=200 chars). Without it tool events carry only
- *     the tool name which is far less useful for a developer
- *     inspecting their own work. Teams that want it off flip the env
- *     var.
+ *   * ``captureToolInputs`` defaults ON: without it tool events carry
+ *     only the tool name, which is far less useful for a developer
+ *     inspecting their own work. It governs a tool event's sanitised
+ *     input (file paths, short command and query strings, <=200 chars),
+ *     the same input on the ``permission_requested``,
+ *     ``permission_denied`` and ``skill_command_requested`` signals, an
+ *     MCP call's arguments and the arguments in the model's own
+ *     ``tool_use`` blocks. Teams that want it off flip the env var. It
+ *     only narrows a session whose prompts are captured: a tool's input
+ *     is content, so with ``capturePrompts`` off it is off too.
  *   * ``capturePrompts`` defaults ON for the Claude Code plugin --
  *     developers running ``claude`` locally are observing their own
  *     session, and the Prompts tab is empty without captured LLM
@@ -321,11 +325,12 @@ export function resolveConfig(env = process.env) {
         "Suppress this warning with FLIGHTDECK_QUIET=1.",
     );
   }
+  const capturePrompts = parseBool(env.FLIGHTDECK_CAPTURE_PROMPTS, true);
   return {
     server,
     token,
-    captureToolInputs: parseBool(env.FLIGHTDECK_CAPTURE_TOOL_INPUTS, true),
-    capturePrompts: parseBool(env.FLIGHTDECK_CAPTURE_PROMPTS, true),
+    captureToolInputs: capturePrompts && parseBool(env.FLIGHTDECK_CAPTURE_TOOL_INPUTS, true),
+    capturePrompts,
     enforcement: enforcementEnabled(env),
   };
 }

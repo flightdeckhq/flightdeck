@@ -1746,10 +1746,10 @@ jobs:
   connect-windows:
     name: flightdeck connect on Windows
     runs-on: windows-2022
-    # The connect tests take under a minute and the start-up times of a
-    # hook two; the rest is the module download and the build of the
-    # binary and of the cmd/flightdeck test binary. Twenty-five fails a
-    # hung test long before the six-hour default.
+    # The race detector's step takes nine and a half minutes and may take
+    # fifteen (its -timeout), the steps after it two; the rest is the
+    # module download. Twenty-five leaves go test the time to name a hung
+    # test, long before the six-hour default.
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1775,7 +1775,8 @@ jobs:
           CGO_ENABLED: "1"
         run: |
           gcc --version | Select-Object -First 1
-          go test -race -count=1 ./internal/connect/... ./internal/agenthook/... ./internal/channel/... ./internal/jsonfile/... ./internal/agentfiles/...
+          # internal/connect alone takes 545 to 566 seconds here; go test's default limit is 600.
+          go test -race -count=1 -timeout 15m ./internal/connect/... ./internal/agenthook/... ./internal/channel/... ./internal/jsonfile/... ./internal/agentfiles/...
 
       - name: The connect command and a coding agent's hooks through the binary
         shell: pwsh

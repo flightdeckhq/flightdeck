@@ -557,7 +557,7 @@ func TestClaudeCode_TheSameServerSpelledAnotherWay(t *testing.T) {
 func TestClaudeCode_TheNoticeAndTheUnchangedLine(t *testing.T) {
 	f := newFakeClaude(t)
 	plan, err := newConnector().PlanConnect(context.Background(), Target{Server: "https://fd.example.com", Token: testToken})
-	if err != nil || !strings.Contains(plan.Notice, "prompts, responses, tool results and sanitised tool inputs") ||
+	if err != nil || !strings.Contains(plan.Notice, "prompts, responses, tool calls and their results") ||
 		!strings.Contains(plan.Notice, "https://fd.example.com") {
 		t.Fatalf("notice %q, %v; want what the plugin records and where", plan.Notice, err)
 	}

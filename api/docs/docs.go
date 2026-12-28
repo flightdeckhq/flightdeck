@@ -2452,6 +2452,30 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Filter by context.process_name (repeatable)",
+                        "name": "process_name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by context.node_version (repeatable)",
+                        "name": "node_version",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by context.python_version (repeatable)",
+                        "name": "python_version",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filter by context.git_commit (repeatable)",
+                        "name": "git_commit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Filter to sessions that emitted an error event (an llm_error, or a tool_call whose payload carries an error object: a failed tool call, error_type other) of one of the listed taxonomy values (repeatable/comma). Matches the error_types[] aggregate each row carries. 14-entry vocabulary: rate_limit, quota_exceeded, context_overflow, content_filter, invalid_request, authentication, permission, not_found, request_too_large, api_error, overloaded, timeout, stream_error, other.",
                         "name": "error_type",
                         "in": "query"

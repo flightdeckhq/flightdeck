@@ -40,7 +40,7 @@ If PowerShell says `flightdeck` is not recognised, open a new PowerShell window,
 
 Everything Flightdeck keeps is in `%LOCALAPPDATA%\flightdeck`: the SQLite database `flightdeck.db`, the message-bus store `nats\` and `secrets.json`. The directory must be on a local disk: a network drive or a UNC path does not provide the file locks SQLite and Flightdeck rely on. One `flightdeck` runs per data directory; a second one on the same directory exits at once and names the process that holds it.
 
-`flightdeck backup` copies the database into `%LOCALAPPDATA%\flightdeck\backups\`, while Flightdeck runs, and `flightdeck backup D:\backup\` to another disk; `flightdeck restore <file>`, with Flightdeck stopped, puts a copy back. Neither needs `sqlite3`, which Windows does not ship. [guides/self-hosting.md](self-hosting.md#backing-up-and-restoring) has the details.
+`flightdeck backup` copies the database into `%LOCALAPPDATA%\flightdeck\backups\`, while Flightdeck runs, and `flightdeck backup D:\flightdeck.db` to a file you name, on another disk; `flightdeck restore <file>`, with Flightdeck stopped, puts a copy back. Neither needs `sqlite3`, which Windows does not ship. [guides/self-hosting.md](self-hosting.md#backing-up-and-restoring) has the details.
 
 ## Docker Desktop
 
@@ -54,7 +54,7 @@ The data is then in the `flightdeck` volume, and the container creates an access
 
 ## Upgrade
 
-Stop Flightdeck (Ctrl+C), then run the install command again. It replaces `flightdeck.exe` and adds nothing more to the `PATH`. While `flightdeck.exe` is running, Windows does not let it be replaced, and the installer stops with "The process cannot access the file … because it is being used by another process." The next start brings the database up to date; the data is kept, and when the database changes, a copy of it from before is kept in `%LOCALAPPDATA%\flightdeck\backups\`. An older release does not start on a database a newer one has brought up to date, so that copy, or a [backup](self-hosting.md#backing-up-and-restoring) taken before the upgrade, is the way back: with Flightdeck stopped and the newer release still installed, run `flightdeck restore <file>`, then install the older release (`$env:VERSION`, above) and start that. v0.11.0 and older have no `flightdeck restore`; if one of them is already installed, [put the copy in place by hand](self-hosting.md#sqlite).
+Stop Flightdeck (Ctrl+C), then run the install command again. It replaces `flightdeck.exe` and adds nothing more to the `PATH`. While `flightdeck.exe` is running, Windows does not let it be replaced, and the installer stops with "The process cannot access the file … because it is being used by another process." The next start brings the database up to date; the data is kept, and when the database changes, a copy of it from before is kept in `%LOCALAPPDATA%\flightdeck\backups\`. With less free disk space than twice the database it takes no copy, says so and goes on: with the new release installed, run `flightdeck backup D:\flightdeck.db` (a file on another disk) before its first start. An older release does not start on a database a newer one has brought up to date, so that copy, or a [backup](self-hosting.md#backing-up-and-restoring) taken before the upgrade, is the way back: with Flightdeck stopped and the newer release still installed, run `flightdeck restore <file>`, then install the older release (`$env:VERSION`, above) and start that. v0.11.0 and older have no `flightdeck restore`; if one of them is already installed, [put the copy in place by hand](self-hosting.md#sqlite).
 
 ## Uninstall
 
@@ -64,7 +64,7 @@ Stop Flightdeck (Ctrl+C), then run the install command again. It replaces `fligh
    flightdeck connect claude-code --remove
    ```
 
-   It shows what it removes (the plugin, with its saved server and token) and asks first; when Claude Code is not installed or not connected, it says so and changes nothing. A plugin left installed warns at the start of every Claude Code session that it cannot reach Flightdeck.
+   It shows what it removes (the plugin, with its saved options: the server, the token and enforcement) and asks first; when Claude Code is not installed or not connected, it says so and changes nothing. A plugin left installed warns at the start of every Claude Code session that it cannot reach Flightdeck. Claude Code deletes the plugin's data directory with the plugin; the approvals you gave for MCP servers stay in `%USERPROFILE%\.claude\flightdeck`, and count again after a reinstall with the same token: delete that folder to forget them.
 2. Stop Flightdeck (Ctrl+C), then delete the binary:
 
    ```powershell
@@ -82,8 +82,8 @@ Stop Flightdeck (Ctrl+C), then run the install command again. It replaces `fligh
 
 On the machine that runs Flightdeck, the Claude Code plugin and the Python sensor find it at `http://localhost:4000` with the development token: install them as the [README](../README.md#connect-your-agents) shows and set nothing.
 
-- **Claude Code:** `flightdeck connect claude-code` installs the plugin (the PowerShell installer offers to when it finds Claude Code, and `$env:FLIGHTDECK_CONNECT = "claude-code"` before it connects without asking) and points it at the Flightdeck running on this machine, on whichever port; when none runs yet, it says to start it. The plugin's hooks run `node`, so Node.js 22 or later must be on your `PATH`; in releases after v0.11.0 the command says so when it is missing or older.
-- **Python agents:** the sensor supports Python 3.11 to 3.14, and 3.15 in releases after v0.11.0. With the Python launcher: `py -m pip install flightdeck-sensor`.
+- **Claude Code:** `flightdeck connect claude-code` installs the plugin (the PowerShell installer offers to when it finds Claude Code, and `$env:FLIGHTDECK_CONNECT = "claude-code"` before it connects without asking) and points it at the Flightdeck running on this machine, on whichever port; when none runs yet, it says to start it. The plugin's hooks run `node`, so Node.js 22 or later must be on your `PATH`; from v0.12.0 on the command says so when it is missing or older.
+- **Python agents:** the sensor supports Python 3.11 to 3.14, and 3.15 from v0.12.0 on. With the Python launcher: `py -m pip install flightdeck-sensor`.
 
 For a Flightdeck on another machine, give the agent its address and a token minted under **Settings → Access tokens**. The plugin and the sensor take the same two values: the server's address (`https://flightdeck.example.com`; the ingestion URL its start-up block prints, ending in `/ingest`, works too) and the token. In PowerShell, for the current window:
 

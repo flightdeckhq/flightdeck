@@ -828,6 +828,7 @@
 /reload-plugins</pre>
           <button class="copy mono" type="button" data-for="code-plugin"><span class="copy-label">Copy</span><span class="vh"> the Claude Code plugin commands</span></button>
         </div>
+        <p class="hint after">The plugin&rsquo;s hooks run on Node.js 22 or later, which must be on your <code>PATH</code>. Stopping a session and holding it to a token budget are off for Claude Code until you run <code>flightdeck connect claude-code --enforce</code> (v0.12.0 and later).</p>
       </div>
       <div class="qs-col r" data-rd=".05s">
         <h4><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-python"/></svg>Python agents</h4>
@@ -840,7 +841,7 @@ flightdeck_sensor.init()
 flightdeck_sensor.patch()</pre>
           <button class="copy mono" type="button" data-for="code-sensor"><span class="copy-label">Copy</span><span class="vh"> the Python sensor snippet</span></button>
         </div>
-        <p class="hint after">Nothing else in your code changes. Every call through the Anthropic or OpenAI SDK or litellm, directly or inside a framework, is reported, with prompt capture off until you turn it on.</p>
+        <p class="hint after">Nothing else in your code changes. The sensor needs Python 3.11 to 3.14, or 3.15 from v0.12.0 on. Every call through the Anthropic, OpenAI or google-genai SDK or litellm, directly or inside a framework, is reported, with prompt capture off until you turn it on.</p>
       </div>
     </div>
     <p class="qs-note r">For a Flightdeck on another machine, set <code>FLIGHTDECK_SERVER</code> to its address and <code>FLIGHTDECK_TOKEN</code> to a token minted under <strong>Settings &rarr; Access tokens</strong>: the plugin and the sensor take the same two values. For Claude Code, <code>flightdeck connect claude-code --server &lt;address&gt; --token-file &lt;file&gt;</code> saves both in the plugin&rsquo;s options instead.</p>

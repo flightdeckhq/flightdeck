@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -430,6 +431,9 @@ func newClient() client {
 func (r *Run) send(ctx context.Context, key, path string, body []byte) outcome {
 	attempt, cancel := context.WithTimeout(ctx, requestLimit)
 	defer cancel()
+	// Timed once it has a connection, which the run's later requests share.
+	start := time.Now()
+	attempt = httptrace.WithClientTrace(attempt, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { start = time.Now() }})
 	req, err := http.NewRequestWithContext(attempt, http.MethodPost, r.base+path, bytes.NewReader(body))
 	if err != nil {
 		return failed
@@ -451,6 +455,7 @@ func (r *Run) send(ctx context.Context, key, path string, body []byte) outcome {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	r.longest = max(r.longest, time.Since(start))
 
 	seen := r.state.shared()
 	tokenRefused := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden

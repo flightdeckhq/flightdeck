@@ -83,9 +83,10 @@ export function buildToolCallPayload({
 
   // Build event_content payload so the drawer's Prompts tab can show
   // real tool input + output.
-  // Privacy tiers: input is gated on captureToolInputs (default ON);
-  // output is gated on capturePrompts (default ON for the plugin,
-  // OFF for the Python sensor -- see resolveConfig rationale).
+  // Input is gated on captureToolInputs, output on capturePrompts (both
+  // ON by default). Without the input the event has no content, so no
+  // output either, and capturePrompts off turns captureToolInputs off
+  // (resolveConfig).
   let content = null;
   let hasContent = false;
   if (cfg.captureToolInputs && toolName && sanitizedInput) {

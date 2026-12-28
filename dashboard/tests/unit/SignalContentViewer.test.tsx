@@ -45,6 +45,19 @@ describe("SignalContentViewer", () => {
     render(<SignalContentViewer eventId="e2" hasContent />);
     await waitFor(() => expect(screen.getByTestId("signal-content-viewer")).toHaveAttribute("data-state", "empty"));
   });
+
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "heads a text the client names %s, as every object has, with that name",
+    async (name) => {
+      // Parsed, as the API's answer is: a literal's `__proto__` is not a key.
+      const response: unknown = JSON.parse(`{"${name}":"Captured."}`);
+      fetchEventContent.mockResolvedValue({ event_id: "e3", provider: "flightdeck-signal", response });
+      render(<SignalContentViewer eventId="e3" hasContent />);
+      const section = await screen.findByTestId(`signal-content-${name}`);
+      expect(section.firstElementChild).toHaveTextContent(name);
+      expect(section.lastElementChild).toHaveTextContent("Captured.");
+    },
+  );
 });
 
 

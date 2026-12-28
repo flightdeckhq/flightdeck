@@ -1867,13 +1867,10 @@ method or by leaving its `with` block, reports the call then, as a stream
 left early unless it had been read to its end, and then runs litellm's
 own close, whose result and exceptions the caller gets; a stream closed
 before its request left reports nothing. A stream left early and never
-closed is reported once it is collected, or when its session ends. litellm's `text_completion` stream sends its
-request at its first read, while the sensor polices it and emits its
-`pre_call` at the call, so a `text_completion` stream never read reports
-a call that was never made. A call that asks to stream but gets a whole
-response back (litellm answers `responses(stream=True,
-mock_response=...)` with a `ResponsesAPIResponse`) is handed back as
-that response and reported as the plain call it was.
+closed is reported once it is collected, or when its session ends. A call
+that asks to stream but gets a whole response back (litellm answers
+`responses(stream=True, mock_response=...)` with a `ResponsesAPIResponse`)
+is handed back as that response and reported as the plain call it was.
 `LitellmProvider` surfaces the cache breakdown litellm exposes
 (`usage.prompt_tokens_details.cached_tokens` / `cache_creation_tokens`, or
 the Anthropic-named `cache_read_input_tokens` /
@@ -2552,7 +2549,7 @@ sub-agent execution. Each child session carries
 | Mechanism | parent_session_id source | agent_role source | Interceptor |
 |---|---|---|---|
 | Claude Code Task subagent | the outer Flightdeck session id, which the hook payload's `session_id` resolves to (see Plugin, Session identity) | hook payload `agent_type` (e.g. `"Explore"`) | `plugin/hooks/scripts/claude_code/subagent.mjs` (`SubagentStart` / `SubagentStop`) |
-| OpenCode sub-agent | the session of OpenCode's `parentID` | its agent (`general`, `explore`) | `plugin/opencode/v2.mjs` (OpenCode 2; see Plugin (OpenCode) > Sessions) |
+| OpenCode sub-agent | the session of OpenCode's `parentID` | its agent (`general`, `explore`) | `plugin/opencode/v2.mjs` (OpenCode 2; no command installs this plugin yet, see Plugin (OpenCode)) |
 | CrewAI agent execution | parent crew's session | `Agent.role` attribute | `sensor/.../interceptor/crewai.py` (context manager around `Agent.execute`) |
 | LangGraph node execution | the sensor's session; for a node that runs inside another child's work (a node of a graph run started inside another), that child | node name | `sensor/.../interceptor/langgraph.py` (`StateGraph.add_node`: every node of a graph built by hand, a function or a Runnable, unless `init(langgraph_agent_node_pattern=...)` narrows it to matching node names; the nodes `create_agent` and `create_react_agent` register, generator nodes and compiled-graph nodes open no child sessions of their own; see LangGraph graphs) |
 | LangGraph graph run inside another (a compiled graph used as a node, a graph or an agent invoked from a node or a tool, each Deep Agents `task` sub-agent) | the child it runs in, else the sensor's session | the run's name: `run_name`, else the graph's name (`create_agent(name=...)`, the Deep Agents sub-agent's name), else the node it runs in, else `subgraph` | `sensor/.../interceptor/langgraph.py` (`Pregel.stream` / `astream`, which `invoke` and `ainvoke` call; a top-level run opens none; see LangGraph graphs) |
@@ -4183,7 +4180,8 @@ Two shared modules read variables Claude Code sets, and use a default
 where they are absent. `core/config.mjs` takes the server, the token and
 enforcement from `CLAUDE_PLUGIN_OPTION_*` when the `FLIGHTDECK_*` variable
 is not set, and has prompt and tool input capture on unless a
-`FLIGHTDECK_*` variable turns it off. `core/state.mjs` keeps its files
+`FLIGHTDECK_*` variable turns it off; prompt capture off turns tool input
+capture off too. `core/state.mjs` keeps its files
 under `CLAUDE_PLUGIN_DATA`, or in the system temp folder without it. What
 else differs between agents is passed in:
 
@@ -4524,8 +4522,10 @@ cannot observe it.
 `file_path`, `command`, `query`, `pattern` (each of the last three cut
 to 200 characters) and `prompt` (cut to 100). Everything else (content,
 message bodies, sub-agent contexts) is dropped. Returns `null` if no
-whitelisted field was present. Raw file bodies written by `Write` /
-`Edit` are never forwarded. The bounds count characters (code points),
+whitelisted field was present. The whitelist bounds the input of a
+`tool_call` and of a signal, which therefore never holds the body of a file written by
+`Write` / `Edit`; the captured conversation has no such bound (see
+Content Capture). The bounds count characters (code points),
 so a cut never splits one. A cut value keeps its first characters and
 ends with `…`, so a command cut mid-way does not read as the whole
 command, in the event's `tool_input` or in the Prompts tab. A value at
@@ -4569,17 +4569,17 @@ a tool argument named `truncated` stays an argument and a result field
 of that name (Glob's flag) stays the tool's, and a key with `/` or `~`
 in it is escaped as RFC 6901 says (`~1`, `~0`).
 
-`is_subagent_call: toolName === "Task"` is emitted on the wire so the
-dashboard can distinguish sub-agent spawns from regular tool calls.
-Consumed alongside `parent_session_id` by the dashboard's
-swimlane connectors and the SessionDrawer Sub-agents tab to render
-the parent's spawn event as the anchor for child rows. The call belongs
-to the session that made it, so its `parent_session_id` is that
-session's own parent: null when the main session made the call.
+`is_subagent_call` is `true` on the call of a tool named `Task`, the
+name older Claude Code versions gave the tool that is now `Agent`, and
+`false` on every other event. The worker does not store it and nothing
+reads it: the dashboard finds a child's spawn event by time
+(`pickSpawnEvent`). The call belongs to the session that made it, so its
+`parent_session_id` is that session's own parent: null when the main
+session made the call.
 
 ### Tool output
 
-With `capturePrompts` on, a `tool_call`'s content carries the tool's
+With both capture knobs on, a `tool_call`'s content carries the tool's
 response as one `tool_result` block under `response`, whose `content` is
 a string of at most 2000 characters (`TOOL_OUTPUT_MAX_CHARS` in
 `core/tool_content.mjs`). The bound keeps a preview: the head of a command's output
@@ -5208,7 +5208,9 @@ for OpenCode 1 and OpenCode 2. In both it loads, reads its settings,
 delivers events and closes. In OpenCode 2 it also reports the sessions,
 their model calls, tools, MCP calls, sub-agents and errors, from the events
 and hooks OpenCode gives a plugin (`v2.mjs`). In OpenCode 1 it reports no
-session.
+session. No command installs it: `flightdeck connect` has no OpenCode
+connector, so no session comes from it yet (see Coding agents). It
+reports only: it applies no MCP policy and takes no stop and no budget.
 
 ### Loading
 
@@ -5284,7 +5286,7 @@ asks for the current settings:
 | capture turned off | no content leaves from then on; waiting events lose theirs, and do not get it back when capture is turned on again. What the plugin holds of open sessions, and what a closed instance left for the next one (see Closing), loses its content in the same look at the file |
 | capture turned on | sessions started from then on carry content; one whose `session_start` said `capture_prompts=false` stays without, as the server keeps a session's first posture: also when it has ended and is started again, or when the token changed or the file was gone in between. Another server, a restarted OpenCode, or plugin code that shares nothing with the code before it (see Loading) knows no posture yet |
 | another server or token | waiting events are dropped, and every session needs a new `session_start` for the new server |
-| enforcement turned on or off | the next decision follows it; waiting events are sent |
+| enforcement turned on or off | none on what the plugin does, since it makes no decision that follows the switch; waiting events are sent |
 | the file is gone | the plugin is quiet: waiting events and all content it holds are dropped and nothing is sent until the file is back, whatever the environment says. Sessions then need a new `session_start` |
 | the file has a newer `version` | quiet in the same way |
 | the file cannot be read, or names no server, user or host | the last good settings stay, with one line in the log |
@@ -5616,6 +5618,11 @@ events are made is in Identity model > Client type registry.
 
 ### What each integration can do
 
+Only the Claude Code column is what works today. The others say what the
+integration of each agent is to do. Of those, the OpenCode plugin
+reports OpenCode 2 sessions, and applies no MCP policy, stop or budget;
+for OpenCode 1 it reports nothing, and the rest have no integration.
+
 | | Claude Code | Codex CLI | OpenCode 2 | OpenCode 1 | Gemini CLI | GitHub Copilot | Cursor |
 |---|---|---|---|---|---|---|---|
 | Numbers come from | its transcript | its own OpenTelemetry logs | a plugin inside it | the same | its own OpenTelemetry logs | its session log | its hooks |
@@ -5829,6 +5836,20 @@ token, a 404, a 429 or a 5xx. An event ingestion itself refuses (a 400
 with its error, a 413) is dropped, and so is one kept for another server
 than the saved one.
 
+**An event can be sent twice and is stored once.** Its file is deleted
+after the server answered, so a hook that is ended in between, or gives a
+request up when its time is over, loses no event: a later hook sends it
+again under the same id, and the worker drops a copy of an event it has
+stored before anything is counted. What a request given up does lose is
+its answer, and with it a directive, which the server hands out once. So no
+hook starts a kept event when less is left of its time than the longest of
+its requests took so far, the connection not counted. On Windows a file
+cannot be deleted while a virus scanner or another hook has it open. The
+hook then goes on with the events behind it and only after them tries again
+to delete what stayed, all of it together at most 50 times, 2 ms apart, and
+never past its time for kept events. An event whose file still stays is sent
+again by the next hook, which costs that hook one request.
+
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:
 
@@ -5884,6 +5905,9 @@ command, `internal/agenthook/directive.go` holds what is the same:
 5. **After the end nothing more is sent** for the session, nor for its
    sub-agents but their own ends, until the stop is lifted. A refused prompt
    or tool causes one more event, which must not reopen the session.
+
+No agent of this table is held yet, since none has a handler or a
+connector. These are the rules its integration follows:
 
 | Agent | How it is held | The end is sent | What lifts the stop |
 |---|---|---|---|
@@ -6453,8 +6477,9 @@ Session state machine > A context from two sources).
 `context.mcp_servers` is an array with one element per MCP server of the
 run. An element is an object whose `name` is the server's name (the
 server fingerprint MCP event types describes, or fewer of its keys). Its
-address, `server_url` from the sensor and `endpoint` from the Claude Code
-plugin, is the server's shown form (see MCP Protection Policy > Identity
+address, `server_url` from the sensor and the OpenCode plugin and
+`endpoint` from the Claude Code plugin, is the server's shown form
+(see MCP Protection Policy > Identity
 model); `endpoint` is null for a definition with neither a URL nor a
 command, and `server_url` empty for a server of a Claude Agent SDK run,
 whose `session_start` knows the names only. Or an element is a
@@ -7052,12 +7077,12 @@ ingestion logs it as it does for an event that asked for other sessions'
 (see Response envelope).
 
 It is for an agent whose hooks cannot tell which sub-agent is running,
-as Gemini CLI's cannot. A sub-agent is a session with a token total of
-its own, so the worker writes the directive of a token budget it reached
-to the sub-agent's session, which such a client cannot name in
-`directive_session_ids`. The server knows the run's sessions and looks
-them up. The client applies what it receives to the whole run, since it
-cannot hold one sub-agent alone.
+as Gemini CLI's cannot. No Flightdeck client sends it yet. A sub-agent
+is a session with a token total of its own, so the worker writes the
+directive of a token budget it reached to the sub-agent's session, which
+such a client cannot name in `directive_session_ids`. The server knows
+the run's sessions and looks them up. The client applies what it
+receives to the whole run, since it cannot hold one sub-agent alone.
 
 `GET /health` returns `{"status":"ok","service":"ingestion"}`.
 `GET /docs/index.html` serves the Swagger UI. Request latency is served
@@ -8534,12 +8559,14 @@ the user's explicit end signal. The one exception is a re-attachment: a
 `session_start` revives a closed row unless its own `session_end` was
 published after it (see Session attachment flow).
 
-**Late calls by date.** Codex CLI (`codex`) and Gemini CLI
-(`gemini_cli`) export their telemetry after their session-end hook has
-run, so the last call of nearly every run is published after the end it
-precedes, and its stream sequence cannot tell it from a call made later.
-For sessions of these two clients, a token-bearing event the sequence
-does not place before the end is compared by date as well:
+**Late calls by date.** No Flightdeck client sends sessions of Codex CLI
+or Gemini CLI yet (see Coding agents); this rule and the next hold for
+any that arrive. Codex CLI (`codex`) and Gemini CLI (`gemini_cli`)
+export their telemetry after their session-end hook has run, so the last
+call of nearly every run is published after the end it precedes, and its
+stream sequence cannot tell it from a call made later. For sessions of
+these two clients, a token-bearing event the sequence does not place
+before the end is compared by date as well:
 
 | The run's end | The call | Result |
 |---|---|---|
@@ -9684,13 +9711,14 @@ CREATE TABLE retention_state (
 );
 ```
 
-One row, written by the migration that creates the table: the time
-before which no stored data may be removed for its age. It is seven days
-after the migration on a database that already holds an event, so that
-whoever runs it has time to learn of the removal and to turn it off, and
-the time of the migration on an empty one. The date is in the database
-so that it survives restarts and is the same for every pod. Nothing
-changes it afterwards.
+Nothing reads this table: this version removes no stored data for its
+age, and has no setting for it. The table holds one row, written by the
+migration that creates it: the time before which no stored data may be
+removed for its age. It is seven days after the migration on a database
+that already holds an event, so that whoever runs it has time to learn
+of a removal and to turn it off, and the time of the migration on an
+empty one. The date is in the database so that it survives restarts and
+is the same for every pod. Nothing changes it afterwards.
 
 ### `event_content` (prompt storage — separate table, fetched on demand)
 
@@ -10131,7 +10159,13 @@ authoritative parameter-level reference.
 
 A query API request that fails on the server's side is answered 500 with
 a generic message, and the cause goes to the log first (`slog.Error`), so
-no 500 leaves the operator without a reason.
+no 500 leaves the operator without a reason. A search, or a list of
+sessions or events, that the client cancelled has not failed: the
+dashboard cancels a running one when its text or filter changes. It gets
+no answer, and its cause is logged at debug level only. One the client
+gives up at the end of the 30-second time limit has failed and is logged
+as an error: the dashboard's own limit is as long and mostly ends first,
+so a request cancelled in its last 5 seconds counts as out of time.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -13427,10 +13461,11 @@ failures are swallowed.
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
 flavor that is not a sub-agent, or one run picked by id. The target and
-the note under it say that sub-agent runs are not included and how to
-reach one (its run id, or its agent's row in Fleet). A send to one run
-needs its whole id: while the Run ID field is empty or holds something
-other than a run id, Send Directive is disabled and the reason stands
+the note under it say that sub-agent runs are not included. A custom
+directive reaches the run it is sent to; sub-agents run in their
+parent's process, so the note says to send it to the parent run.
+A send to one run needs its whole id: while the Run ID field is empty
+or holds something other than a run id, Send Directive is disabled and the reason stands
 beside it, and the page never turns such a send into one to the flavor.
 After a send to the flavor the confirmation names how many runs it
 reached. When the API refuses the send, its message is shown, so a
@@ -13674,11 +13709,13 @@ event.
 `DIRECTIVE_RESULT`, `MCP_TOOL_LIST`, `MCP_TOOL_CALL`,
 `MCP_RESOURCE_LIST`, `MCP_RESOURCE_READ`, `MCP_PROMPT_LIST`,
 `MCP_PROMPT_GET`, `MCP_SERVER_NAME_CHANGED`, `MCP_SERVER_ATTACHED`,
-`SESSION_SIGNAL` (only the `agent_handoff` signal; see below).
+`SESSION_SIGNAL` (`session_signal`, below, has the signals the sensor sends).
 
 Hook-based clients add `mcp_policy_user_remembered` (see MCP
 Protection Policy, Event taxonomy) and the rest of the
-`session_signal` vocabulary (below).
+`session_signal` vocabulary (below). What this section says of the
+OpenCode plugin describes code that no command installs yet (see Coding
+agents).
 
 ### `session_start`
 
@@ -14116,7 +14153,7 @@ emits one `tool_call` per tool invocation in the response, streamed or
 not: a stream read to its end is assembled into the message a
 non-streamed call returns (see Streaming metering), and a stream the
 caller left early emits none. Carries
-`tool_name`, optionally `tool_input` (when `captureToolInputs=true` for
+`tool_name`, optionally `tool_input` (when both capture knobs are on for
 the plugin or `capture_prompts=true` for the sensor), `tool_result` (when
 the next assistant turn shows the tool's output and capture is on).
 
@@ -14740,13 +14777,13 @@ else `unknown`. It is sent once per server and session, without content.
 The sanitised input fields are the whitelist `tool_call` events use
 (`file_path`, `command`, `query`, `pattern`, `prompt`; see Content
 Capture), with line breaks and tabs turned into spaces and each cut
-to 256 bytes, sent only while `captureToolInputs` is on and only for
+to 256 bytes, sent only while both capture knobs are on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
-content. When the run's capture is off the worker drops them, as it
-drops a `tool_call`'s input: of these three signals' `signal_data` it
-keeps `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`,
-`command_source` and `invoked_by`, and removes every other key,
-`truncated` included. The gate is the session's stored capture posture,
+content. When the run's capture is off the worker drops them, should a
+client send them all the same, as it drops a `tool_call`'s input: of
+these three signals' `signal_data` it keeps `tool_name`, `tool_use_id`,
+`reason`, `mcp_server`, `command_name`, `command_source` and
+`invoked_by`, and removes every other key, `truncated` included. The gate is the session's stored capture posture,
 whatever client sent the event, and such a signal that carries another
 key waits for its session's posture as any event
 with content does. The directory paths and the settings-file path are
@@ -15012,35 +15049,59 @@ emits the framework label (`pydantic_ai`, `strands`, `openai_agents`,
 Event payloads carry two classes of captured content, each with its own
 knob in the plugin. The knobs are not equals: `capturePrompts` is the
 run's capture setting, and capture off wins. With it off no content of
-either class is stored, whatever `captureToolInputs` says; with it on,
-`captureToolInputs` decides whether tool-call arguments are captured
-too.
+either class is sent or stored, whatever `captureToolInputs` says; with
+it on, `captureToolInputs` decides whether tool-call arguments are
+captured too.
 
 ### `captureToolInputs` — tool-call arguments
 
-Governs tool-call arguments: file paths, command strings, query strings,
-search patterns, and prompt strings on tools that accept one.
+Governs the arguments tools are called with in the three places below,
+and counts as off while `capturePrompts` is off (`resolveConfig` in
+`core/config.mjs`):
 
-Every tool_input passes through the sanitiser before emission. The
-sanitiser is a strict whitelist implemented in
+- the tool's own event: a `tool_call`'s `tool_input` and the `tool_use`
+  block of its content, sanitised as below, and an `mcp_tool_call`'s
+  arguments, whole;
+- the `permission_requested`, `permission_denied` and
+  `skill_command_requested` signals, sanitised;
+- a `post_call`'s content: the model's calls to tools, as the transcript
+  has them. With the knob off each such block, a server tool's
+  (`server_tool_use`) included, keeps its `type`, `id` and `name` only.
+
+With the knob off a `tool_call` has no content at all, so the tool's
+response is not on it either and is sent only if the `messages` of the
+next `post_call` hold it; an `mcp_tool_call` keeps its result. Arguments
+that are a message or a task's text are sent elsewhere too, as
+conversation, which `capturePrompts` alone governs (below).
+
+The input of a `tool_call` and of a signal passes through the sanitiser,
+a strict whitelist implemented in
 `plugin/hooks/scripts/core/tool_content.mjs::sanitizeToolInput`:
 
 - Keys kept: `file_path`, `command`, `query`, `pattern`, `prompt`. Every
-  other field is dropped at the source; structured inputs that don't map
-  onto one of these keys never reach the network.
+  other field is left out, so a structured input that doesn't map onto
+  one of these keys is not in the event's `tool_input`.
 - String values cut: `prompt` at 100 characters, `command`, `query` and
   `pattern` at 200; `file_path` is sent whole. A cut value ends with `…`
   and is listed in the `tool_use` content block's `truncated`, beside the
   input (see Plugin > Cut values in tool content). The cut happens
   before JSON serialisation.
-- Raw file bodies written by `Write` / `Edit` are never forwarded. Those
-  tools carry their body as the `content` key, which is not on the
-  whitelist.
+- The body of a file written by `Write` / `Edit` is not in `tool_input`.
+  Those tools carry it as `content`, `old_string` and `new_string`, which
+  are not on the whitelist.
 
-The knob narrows what a run with capture on records. On a run whose
-capture is off the worker stores no tool input: a `tool_call`'s and an
-`mcp_tool_call`'s content is dropped, and so are the input fields of a
-permission or skill-command signal (see `session_signal`).
+The whitelist and the cuts bound that input, not the conversation. With
+both knobs on, a `post_call` holds the model's `tool_use` blocks whole,
+the body of a written file included, and a `tool_call`'s response can
+hold file text too (Claude Code's response to a `Write` repeats the
+body), up to the bound of a tool's output. Only `capturePrompts=false`
+keeps all content on the machine.
+
+The worker stores no tool input of a run whose capture is off either,
+since an installed plugin can be older than the server, and older ones
+send it: a `tool_call`'s and an `mcp_tool_call`'s content is dropped, and
+so are the input fields of a permission or skill-command signal (see
+`session_signal`).
 
 Plugin default: ON. The Python sensor has no direct equivalent because it
 captures tool use via the LLM message array when `capture_prompts=true`.
@@ -15062,10 +15123,18 @@ No sanitiser applies. Outputs can carry arbitrary prompt-like content
 (model-generated text, tool-fetched web pages, search results) and a
 whitelist cannot express "keep the parts that are safe" without mangling
 the structure or leaking the content it was trying to protect. The knob
-is all-or-nothing per session. The plugin keeps the head of each tool's
-output, at most 2000 characters cut inside its structure and the cut
-values named beside it (see Plugin > Tool output); that is a size
-bound, not a filter.
+is all-or-nothing per session. The plugin keeps the head of a built-in
+tool's output in the tool's own event, at most 2000 characters cut inside
+its structure and the cut values named beside it (see Plugin > Tool
+output); that is a size bound, not a filter, and a result that a
+`post_call` carries in `messages` is whole, as the model was given it.
+
+This knob alone governs the conversation, also where its text is an
+argument of a tool: the prompt of an `Agent` call and the text of a
+`SendMessage` that resumes a sub-agent (the child's `incoming_message`,
+and the user message in its `post_call` content), the report of a
+`SubagentHandback` call (`outgoing_message`), and the subject and
+description of a task (`task_created`, `task_completed`).
 
 The plugin and the sensor cut captured content that would take an
 event past the 768 KiB body limit, marking each cut string (see
@@ -15102,18 +15171,23 @@ input), or from framework state handed to a sub-agent. A value outside
 drain thread, which logs it, rather than going out as a body ingestion
 rejects.
 
-When `capture_prompts=false`, every content field on every event type is
-zeroed: `has_content=false`, `content=null`. The event still ships, so
-the dashboard shows the session, token counts, and metadata; only the
-bodies are absent. The Prompts tab renders "Prompt capture is not
-enabled for this deployment."
+When `capture_prompts=false`, no event carries content: `has_content` is
+false and `content` null, or both are left out, a tool event has no
+`tool_input`, and a signal's `signal_data` holds no tool input. The
+plugin also redacts a failed tool's error text, and the workers do for
+the client types named below. The event still ships, so the dashboard
+shows the session, token counts, and metadata; only the bodies are
+absent. The Prompts tab renders "Prompt capture is not enabled for this
+deployment."
 
 A failed tool call's error text is content of both classes at once: a
 command's stderr is a tool result, and an `Edit` failure quotes the
 `old_string` argument it could not find. The plugin therefore sends
 `error.message` only when both knobs are on and otherwise ships it as
-`<redacted>`, with `error_type`, `error_class` and `interrupted` intact;
-the workers service applies the session's stored capture posture to the
+`<redacted>`, with `error_type`, `error_class` and `interrupted` intact.
+That is the tool event's own copy: while prompts are captured, the same
+text can be in the next `post_call`'s `messages`, as any tool result can.
+The workers service applies the session's stored capture posture to the
 same field for every client type the registry marks as stripping tool
 error text (the hook-based clients and OTLP), so a forged per-event flag
 cannot smuggle the text in.
@@ -15130,8 +15204,12 @@ posture.
 
 A developer who wants the conversation but not the arguments tools were
 called with (commands, file paths, search strings) sets
-`captureToolInputs=false` and keeps `capturePrompts=true`. The reverse,
-`capturePrompts=false` with `captureToolInputs=true`, stores no tool
+`captureToolInputs=false` and keeps `capturePrompts=true`. The arguments
+are then left out of the tool events, the permission and skill-command
+signals and the model's `tool_use` blocks. The conversation stays, with
+what it quotes of them in the model's text or a tool's result, and with
+the messages to and from sub-agents and the text of tasks. The reverse,
+`capturePrompts=false` with `captureToolInputs=true`, sends no tool
 input: a run whose capture is off holds tool names, durations, token
 counts and model names, and no tool inputs or outputs.
 
@@ -16805,8 +16883,9 @@ known, and a line on every start that might be wrong would be noise;
 or when a command fails, which is logged at debug level. A command is
 run only for a connector that needs one to tell (`Traits.StatusRunsCLI`:
 Claude Code), with the connector's own timeouts. For one that reads its
-status from files the check reads those files and starts nothing, not
-even the agent's `--version`, and there are two more warnings: that what
+status from files, which no connector does yet, the check reads those
+files and starts nothing, not even the agent's `--version`, and there are
+two more warnings: that what
 is installed is older than what this binary writes, with the command
 that updates it, and that the integration is installed and turned off,
 with what turns it on. One that is turned off has that line alone; one
@@ -17107,7 +17186,8 @@ Kubernetes 1.27 and later where the field exists,
 `persistentVolumeClaimRetentionPolicy` `Retain` on deletion and
 scale-in, the behaviour without it too. The claim templates cannot
 change once installed, so a new size or storage class fails the
-upgrade; the README gives the procedure to grow a claim.
+upgrade; `guides/self-hosting.md` (Storage) gives the procedure to grow a
+claim.
 `image.digest`, `nats.image.digest` and `postgres.image.digest` pin an
 image by digest.
 
@@ -18086,6 +18166,11 @@ agents only through the registry of connectors, so connecting another
 agent is one more connector and nothing else: no installer, flag or
 output format changes.
 
+Claude Code's is the only connector, so no other agent can be connected
+(see Coding agents). What this section says of connectors that write
+files, of agents left behind and of Codex is the contract for the next
+ones, and code that no command reaches yet.
+
 **The command.**
 
 | Command | What it does |
@@ -18172,7 +18257,7 @@ scheme and host lower-cased, credentials, query, fragment, trailing
 slashes and the default port dropped, and a final `/ingest` segment
 dropped, so `http://localhost:4000/`, `http://localhost:4000` and
 `http://localhost:4000/ingest` are one server, and no server saved is
-`http://localhost:4000`. `internal/connect/server_url_test.go` runs
+`http://localhost:4000`. `internal/agentfiles/server_url_test.go` runs
 every case of `contracts/server_urls.json` through that comparison. A
 server asked for that is the saved one changes nothing; in particular a
 saved token is never replaced by the development token for it.
@@ -18638,10 +18723,9 @@ token meant for a remote server is never sent to whatever listens on
 this machine. Claude Code loads plugins when a session starts: sessions
 started after the connect report, and sessions already open report
 once restarted. The command's lines say so. The plan's notice states
-what the plugin records by default, prompts, responses, tool results
-and sanitised tool inputs (see Content Capture), the server it sends
-them to, and that `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps the content
-back.
+what the plugin records by default, prompts, responses, tool calls and
+their results (see Content Capture), the server it sends them to, and
+that `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps the content back.
 
 **The Node.js check.** The plugin's hooks run on Node.js 22 or later
 (`engines.node` in `plugin/package.json`). A `node` that is missing leaves

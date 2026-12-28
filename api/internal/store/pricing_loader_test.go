@@ -607,6 +607,9 @@ func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
 		// take. It measured 1.5 to 2.4; 500 rows an INSERT measured about
 		// twenty.
 		slowest = 8
+		// tick is the coarsest clock the test runs on, Windows' 15.6 ms: a
+		// write that fits into one tick measures 0 there.
+		tick = 16 * time.Millisecond
 	)
 	ctx := context.Background()
 	noOperatorFile(t)
@@ -659,7 +662,7 @@ func TestSyncPricingTable_HoldsTheSQLiteWriterBriefly(t *testing.T) {
 		}
 		return best
 	}
-	reference := fastest(rowByRow)
+	reference := max(fastest(rowByRow), tick)
 	rebuild := fastest(func() error { return SyncPricingTable(ctx, db) })
 	if rebuild > slowest*reference {
 		t.Errorf("the rebuild of %d rows took %v, over %d times the %v of one row an INSERT: every event POST on SQLite waits that long",

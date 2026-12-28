@@ -38,6 +38,7 @@ import { sessionRunsCustomDirectives } from "@/lib/directives";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 import { CodingAgentBadge } from "@/components/ui/coding-agent-badge";
 import { RelationshipPill } from "@/components/facets/RelationshipPill";
+import { jsonText } from "@/lib/json-text";
 import { getClaudeCodeVersion, isClaudeCodeSession } from "@/lib/models";
 import {
   attachmentStartIds,
@@ -202,7 +203,7 @@ function buildRuntimeRows(
 
   const add = (key: string, value: unknown) => {
     if (isEmpty(value)) return;
-    rows.push({ key, value: String(value) });
+    rows.push({ key, value: jsonText(value) });
     seen.add(key);
   };
 
@@ -213,7 +214,7 @@ function buildRuntimeRows(
     consumeKeys: string[],
   ) => {
     consumeKeys.forEach((k) => seen.add(k));
-    const filtered = parts.filter((p) => !isEmpty(p)).map(String);
+    const filtered = parts.filter((p) => !isEmpty(p)).map(jsonText);
     if (filtered.length === 0) return;
     rows.push({ key, value: filtered.join(sep) });
   };
@@ -256,7 +257,7 @@ function buildRuntimeRows(
   if (Array.isArray(context.frameworks)) {
     const joined = (context.frameworks as unknown[])
       .filter((f) => !isEmpty(f))
-      .map(String)
+      .map(jsonText)
       .join(", ");
     if (joined) rows.push({ key: "frameworks", value: joined });
     seen.add("frameworks");
@@ -272,7 +273,7 @@ function buildRuntimeRows(
   seen.add("mcp_servers");
 
   // Anything else, alphabetical. The ``add()`` helper guards
-  // primitive coercion via ``String(value)`` — that works for
+  // primitive coercion via ``jsonText(value)`` — that works for
   // strings, numbers, booleans, and string-array values handled
   // explicitly above, but would render an unexpected
   // array-of-objects as ``[object Object]``. The exclusion list
@@ -1410,17 +1411,29 @@ interface MCPServerEntry {
  * ``dashboard/tests/e2e/fixtures/mcp-events.json`` exactly — that
  * fixture is the contract for this rendering.
  *
- * ``protocol_version`` is rendered as-is for both string and integer
- * shapes. The MCP SDK ships either depending on protocol version
- * negotiation; we do not coerce so a future spec change is visible
- * to operators verbatim.
+ * ``protocol_version`` arrives as a string or an integer, depending on
+ * protocol version negotiation in the MCP SDK. It is made text like the
+ * other fields and shown as sent, so a future spec change is visible to
+ * operators verbatim.
  */
 function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPanelProps) {
   const servers = useMemo<MCPServerEntry[]>(() => {
     if (!context) return [];
     const raw = (context as { mcp_servers?: unknown }).mcp_servers;
     if (!Array.isArray(raw)) return [];
-    return raw.filter((s): s is MCPServerEntry => typeof s === "object" && s !== null);
+    // The context takes any JSON, so each text field is made one here.
+    const text = (v: unknown) => (v == null ? undefined : jsonText(v));
+    return raw
+      .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
+      .map((s) => ({
+        name: text(s.name),
+        transport: text(s.transport),
+        protocol_version: text(s.protocol_version),
+        version: text(s.version),
+        capabilities: (s.capabilities ?? undefined) as MCPServerEntry["capabilities"],
+        instructions: text(s.instructions),
+        server_url: text(s.server_url),
+      }));
   }, [context]);
 
   // Per-server policy decision. Lazy-loaded on first

@@ -14,6 +14,8 @@
  * (e.g. a query param or a response body) into the typed form.
  */
 
+import { entryFor } from "./entry-for";
+
 /** Every ``client_type`` value the API accepts: the client type
  *  registry, mirrored from ``contracts/client_types.json`` (a unit test
  *  pins this copy to it). Only the Claude Code plugin and the Python
@@ -292,7 +294,7 @@ export function otlpFrameworkName(framework: unknown): string | null {
   if (typeof framework !== "string") return null;
   const label = framework.split("/")[0]?.trim() ?? "";
   if (!label) return null;
-  return OTLP_FRAMEWORK_NAMES[label] ?? label;
+  return entryFor(OTLP_FRAMEWORK_NAMES, label) ?? label;
 }
 
 /** The version part of a ``context.frameworks`` entry

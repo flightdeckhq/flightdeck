@@ -3,11 +3,10 @@
 Most tests delete what they stored through ``delete_flavor_data``. The
 worker writes a session's row before it stores the event that changed it,
 so a cleanup can start with an insert still to come. An event that lands
-after the cleanup deleted the flavor's events keeps its session from being
-deleted, on SQLite with an error and on Postgres with nothing but the rows
-left behind. The first test puts the worker's insert exactly there. The
-second covers the one event a flavor alone does not find. Requires the dev
-stack.
+after the cleanup deleted the flavor's events makes the database refuse the
+delete of its session. The first test puts the worker's insert exactly
+there. The second covers the one event a flavor alone does not find.
+Requires the dev stack.
 """
 
 from __future__ import annotations

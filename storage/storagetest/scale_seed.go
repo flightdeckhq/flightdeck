@@ -1,13 +1,12 @@
 package storagetest
 
 // SeedScale writes a fleet's history straight through the storage
-// module, for the scale check (api/internal/store/scale_test.go) and the
-// retention tests: a year of runs is more than ingestion accepts (it
-// refuses an event dated more than 48 hours back), so the rows are
-// written the way the workers store them, without the pipeline.
+// module, for the scale check (api/internal/store/scale_test.go): a year
+// of runs is more than ingestion accepts (it refuses an event dated more
+// than 48 hours back), so the rows are written the way the workers store
+// them, without the pipeline.
 //
-// What it writes, in the proportions the plan for operating the binary
-// reasons from (a Claude Code install with sub-agents beside Python
+// What it writes (a Claude Code install with sub-agents beside Python
 // agents in production):
 //
 //   - Claude Code runs on six developer laptops (capture on for most),

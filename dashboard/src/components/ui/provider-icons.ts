@@ -1,4 +1,5 @@
 import { siDeepseek, siGooglegemini, siMeta, siMistralai } from "simple-icons";
+import { entryFor } from "@/lib/entry-for";
 import type { Provider } from "@/lib/models";
 
 /** Raw provider brand-mark data, shared by every surface that renders
@@ -91,7 +92,7 @@ export const PROVIDER_ICONS: Record<Provider, ProviderIcon | null> = {
  *  Returns ``var(--text-muted)`` when the provider has no icon so
  *  callers can reuse the same lookup for fallback circle fills. */
 export function getProviderColor(provider: Provider, isDark: boolean): string {
-  const icon = PROVIDER_ICONS[provider];
+  const icon = entryFor(PROVIDER_ICONS, provider);
   if (!icon) return "var(--text-muted)";
   if (typeof icon.color === "string") return icon.color;
   return isDark ? icon.color.dark : icon.color.light;

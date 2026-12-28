@@ -19,6 +19,14 @@ type HeartbeatRequest struct {
 	IncludeSubAgents bool `json:"include_sub_agents,omitempty"`
 }
 
+// HeartbeatResponse is the response envelope for POST /v1/heartbeat.
+type HeartbeatResponse struct {
+	Status string `json:"status"`
+	// The oldest directive pending for the session, or for its run with
+	// include_sub_agents. Null when none is pending.
+	Directive *DirectiveResponse `json:"directive"`
+}
+
 // HeartbeatHandler handles POST /v1/heartbeat.
 //
 // @Summary      Agent heartbeat
@@ -28,7 +36,7 @@ type HeartbeatRequest struct {
 // @Produce      json
 // @Param        Authorization  header    string  true  "Bearer token"
 // @Param        heartbeat      body      HeartbeatRequest  true  "Heartbeat payload with session_id and optionally include_sub_agents"
-// @Success      200  {object}  map[string]interface{}
+// @Success      200  {object}  HeartbeatResponse
 // @Failure      400  {object}  ErrorResponse
 // @Failure      401  {object}  ErrorResponse
 // @Failure      500  {object}  ErrorResponse
@@ -102,7 +110,7 @@ func HeartbeatHandler(
 		}
 
 		// Look up a pending directive for this session, or for its run.
-		resp := map[string]any{"status": "ok", "directive": nil}
+		resp := HeartbeatResponse{Status: "ok"}
 		var d *DirectiveResponse
 		var lookupErr error
 		if includeSubAgents {
@@ -114,7 +122,7 @@ func HeartbeatHandler(
 			slog.Error("directive lookup error", "session_id", sessionID, "err", lookupErr)
 		} else if d != nil {
 			logOtherSessionsDirective(sessionID, d)
-			resp["directive"] = d
+			resp.Directive = d
 		}
 
 		w.Header().Set("Content-Type", "application/json")

@@ -145,12 +145,15 @@ func TestEntryTexts(t *testing.T) {
 	}
 }
 
-// Whoever may read the policies reads what is stored.
+// Whoever may read the policies reads what is stored. The one exception is a
+// default, which is kept as typed: cut, it would name another server.
 func TestStoredFormHoldsNoCredentialOfAURL(t *testing.T) {
 	file := loadVectors(t)
 	for _, v := range file.Vectors {
-		if stored, err := StoredForm(v.Text); err == nil && strings.Contains(stored, file.Secret) {
-			t.Errorf("%s: stored form %q holds the secret", v.ID, stored)
+		stored, err := StoredForm(v.Text)
+		holds := err == nil && strings.Contains(stored, file.Secret)
+		if want := v.ID == "entry-ref-default-holds-user-info"; holds != want {
+			t.Errorf("%s: stored form %q holds the secret: %v, want %v", v.ID, stored, holds, want)
 		}
 	}
 }

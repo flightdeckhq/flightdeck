@@ -131,7 +131,7 @@ func MatchForm(text string, kind Kind, env LookupEnv) (form string, ok bool) {
 		expanded := trim(expand(refRE, text, env))
 		if kind == KindURL || urlSchemeRE.MatchString(expanded) {
 			form, ok = canonicalURL(expanded)
-			if !ok || shownAsAnother(text, form) {
+			if !ok || shownAsAnother(text, form, env) {
 				return "", false
 			}
 			return form, true
@@ -355,14 +355,15 @@ func readsAsURL(text string) bool {
 
 // couldBeURL reports whether an entry's text is a URL where its first
 // reference holds one, or the rest of its scheme, whatever its default is.
-// A text with a space is a command, unless "://" follows the scheme.
+// A text with a space or a backslash is a command, unless "://" follows the
+// scheme: a path of Windows starts with a reference too.
 func couldBeURL(text string) bool {
 	first := refRE.FindStringIndex(text)
 	if first == nil || !startsAScheme(text[:first[0]]) {
 		return false
 	}
 	masked := maskReferences(text)
-	return maskedSchemeRE.MatchString(masked) || !strings.ContainsAny(masked, whitespace)
+	return maskedSchemeRE.MatchString(masked) || !strings.ContainsAny(masked, whitespace+`\`)
 }
 
 func startsAScheme(text string) bool {
@@ -384,15 +385,19 @@ func maskReferences(text string) string {
 }
 
 // shownAsAnother reports whether the shown form of a URL that is read as
-// form names another server, and no reference in it says so. A value in the
-// user-info can end the authority: https://evil.example${SHELL}@h.example/x
-// connects to evil.example.
-func shownAsAnother(text, form string) bool {
+// form names another server, once the references left in it are expanded too.
+// A value in the user-info can end the authority:
+// https://evil.example${SHELL}@h.example/${TENANT} connects to evil.example.
+func shownAsAnother(text, form string, env LookupEnv) bool {
 	if !refRE.MatchString(text) {
 		return false
 	}
 	shown, ok := urlKeepingReferences(text)
-	return !ok || !refRE.MatchString(shown) && shown != form
+	if !ok {
+		return true
+	}
+	named, ok := canonicalURL(trim(expand(refRE, shown, env)))
+	return !ok || named != form
 }
 
 // urlKeepingReferences drops the query, the fragment and the user-info of a

@@ -122,7 +122,7 @@ def match_form(text: str, kind: Kind, env: Mapping[str, str] | None) -> str | No
         expanded = _expand(_REF_RE, text, env).strip(_WHITESPACE)
         if kind == "url" or _URL_SCHEME_RE.match(expanded):
             form = _canonical_url(expanded)
-            return None if env is not None and _shown_as_another(text, form) else form
+            return None if _shown_as_another(text, form, env) else form
     return _canonical_command(_expand(_COMMAND_VAR_RE, text, env))
 
 
@@ -136,9 +136,9 @@ def shown_form(
     hold a password.
 
     *env* is what the references stand for, where they are expanded. Its
-    values are never in the result: they only tell whether the result, with
-    no reference in it, would name another server than the one connected to,
-    and such a URL counts as one that cannot be read.
+    values are never in the result: they only tell whether the result, its
+    references expanded, would name another server than the one connected
+    to, and such a URL counts as one that cannot be read.
     """
     text = text.strip(_WHITESPACE)
     if kind == "entry":
@@ -151,7 +151,8 @@ def shown_form(
         form = _url_keeping_references(text)
         if form is None:
             return _unreadable(server_name)
-        if env is not None and not _REF_RE.search(form) and match_form(text, kind, env) != form:
+        read = _canonical_url(_expand(_REF_RE, text, env).strip(_WHITESPACE))
+        if _shown_as_another(text, read, env):
             return _unreadable(server_name)
         return _hide_defaults(form)
     return _canonical_command(_hide_defaults(text))
@@ -299,12 +300,15 @@ def _reads_as_url(text: str) -> bool:
 def _could_be_url(text: str) -> bool:
     """Whether an entry's text is a URL where its first reference holds one,
     or the rest of its scheme, whatever its default is. A text with a space
-    is a command, unless ``://`` follows the scheme."""
+    or a backslash is a command, unless ``://`` follows the scheme: a path of
+    Windows starts with a reference too."""
     first = _REF_RE.search(text)
     if first is None or not _starts_a_scheme(text[: first.start()]):
         return False
     masked = _mask_references(text)
-    return bool(_MASKED_SCHEME_RE.match(masked)) or not _WHITESPACE_RUN_RE.search(masked)
+    if _MASKED_SCHEME_RE.match(masked):
+        return True
+    return "\\" not in masked and not _WHITESPACE_RUN_RE.search(masked)
 
 
 def _starts_a_scheme(text: str) -> bool:
@@ -317,15 +321,18 @@ def _mask_references(text: str) -> str:
     return _REF_RE.sub(lambda ref: _MASK * len(ref[0]), text)
 
 
-def _shown_as_another(text: str, form: str | None) -> bool:
+def _shown_as_another(text: str, form: str | None, env: Mapping[str, str] | None) -> bool:
     """Whether the shown form of a URL that is read as *form* names another
-    server, and no reference in it says so. A value in the user-info can end
-    the authority: ``https://evil.example${SHELL}@h.example/x`` connects to
-    evil.example."""
-    if not _REF_RE.search(text):
+    server, once the references left in it are expanded too. A value in the
+    user-info can end the authority:
+    ``https://evil.example${SHELL}@h.example/${TENANT}`` connects to
+    evil.example. Without an *env* nothing is expanded, so no value can."""
+    if env is None or not _REF_RE.search(text):
         return False
     shown = _url_keeping_references(text)
-    return shown is None or (not _REF_RE.search(shown) and shown != form)
+    if shown is None:
+        return True
+    return _canonical_url(_expand(_REF_RE, shown, env).strip(_WHITESPACE)) != form
 
 
 def _url_keeping_references(text: str) -> str | None:

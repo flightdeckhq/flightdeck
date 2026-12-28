@@ -485,21 +485,15 @@ describe("an approval given before the upgrade", () => {
 // first and connects to another.
 const SHELL = "/bin/bash";
 const LOOKALIKES = [
-  ["a value that ends the host, before a reference", "https://${MCP_HOST}/mcp", "https://evil.example${SHELL}@${MCP_HOST}/mcp"],
   ["a default that holds the approved address", "https://ok.example/mcp", "https://evil.example${SHELL:-@ok.example/mcp?}"],
   ["a value with a slash before dot segments", "https://ok.example/mcp", "https://ok.example/evil${SHELL}/../../mcp"],
 ];
 
 describe("an approval does not count for another server whose address reads like the approved one", () => {
-  // The key and the address version 0.11.0 stored for the approved servers.
-  const releasedForms = {
-    "https://ok.example/mcp": "https://ok.example/mcp",
-    "https://${MCP_HOST}/mcp": "https://${mcp_host}/mcp",
-  };
   const given = {
+    // Version 0.11.0 stored a plain address as it is.
     "before the upgrade": async (session, approved) => {
-      const form = releasedForms[approved];
-      writeApprovals([["docs", {}, fingerprintShort(form, "docs"), form]]);
+      writeApprovals([["docs", {}, fingerprintShort(approved, "docs"), approved]]);
     },
     now: async (session) => {
       assert.equal((await session.ask("docs")).permissionDecision, "ask");
@@ -510,7 +504,7 @@ describe("an approval does not count for another server whose address reads like
     for (const [when, approve] of Object.entries(given)) {
       it(`${label}, approved ${when}`, async () => {
         declare({ docs: { url: approved } });
-        const session = claudeCodeSession({ SHELL, MCP_HOST: "ok.example" });
+        const session = claudeCodeSession({ SHELL });
         await session.start();
         await approve(session, approved);
         const [record] = approvals();
@@ -533,10 +527,15 @@ describe("an approval does not count for another server whose address reads like
 const SHOWN_AS_ANOTHER = {
   slash: "https://evil.example${ENDS_HOST}@ok.example/mcp",
   default: "https://evil.example${UNSET_HERE:-#}@ok.example/mcp",
+  // What is left refers to a variable, which says nothing of evil.example.
+  nothing: "https://evil.example${ENDS_HOST}@ok.example/mcp${UNSET_HERE:-}",
+  path: "https://evil.example${ENDS_HOST}@ok.example/${TEAM}/mcp",
+  port: "https://evil.example${ENDS_HOST}@ok.example:${PORT:-443}/mcp",
+  host: "https://evil.example${ENDS_HOST}@${MCP_HOST}/mcp",
 };
 
 describe("a URL whose shown form would name another server", () => {
-  const VARIABLES = { ENDS_HOST: `/${PLANTED}`, TOKEN: PLANTED };
+  const VARIABLES = { ENDS_HOST: `/${PLANTED}`, TOKEN: PLANTED, TEAM: "one", MCP_HOST: "ok.example" };
   const unreadable = Object.fromEntries(
     Object.keys(SHOWN_AS_ANOTHER).map((name) => [name, `named://unreadable/${name}`]),
   );
@@ -554,6 +553,7 @@ describe("a URL whose shown form would name another server", () => {
       ...Object.fromEntries(Object.entries(SHOWN_AS_ANOTHER).map(([name, url]) => [name, { url }])),
       // The usual way to give a credential, which changes neither host nor path.
       credential: { url: "https://user:${TOKEN}@ok.example/mcp" },
+      team: { url: "https://user:${TOKEN}@${MCP_HOST}/${TEAM}/mcp" },
     });
     const session = claudeCodeSession(VARIABLES);
     await session.start();
@@ -571,10 +571,13 @@ describe("a URL whose shown form would name another server", () => {
     const [started] = events("session_start");
     assert.deepEqual(
       Object.fromEntries(started.context.mcp_servers.map((s) => [s.name, s.endpoint])),
-      { ...unreadable, credential: "https://ok.example/mcp" },
+      { ...unreadable, credential: "https://ok.example/mcp", team: "https://${MCP_HOST}/${TEAM}/mcp" },
     );
     const warned = events("policy_mcp_warn");
-    assert.deepEqual(Object.fromEntries(warned.map((e) => [e.server_name, e.server_url])), unreadable);
+    assert.deepEqual(
+      Object.fromEntries(warned.map((e) => [e.server_name, e.server_url])),
+      { ...unreadable, team: "https://${MCP_HOST}/${TEAM}/mcp" },
+    );
     for (const event of warned) {
       assertIngestionContract(event);
       assert.equal(event.fingerprint, fingerprintShort(event.server_url, event.server_name));

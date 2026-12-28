@@ -307,7 +307,7 @@ export function buildPolicyDecisionBlock(decision) {
  */
 export const UNREADABLE_URL_FIX =
   "Flightdeck cannot read this server's URL for certain; write it as "
-  + "https://host/path, with an international host in its xn-- form";
+  + "https://host/path, with an IPv6 address in brackets and an international host in its xn-- form";
 
 /**
  * Operator-readable single-line reason following the locked

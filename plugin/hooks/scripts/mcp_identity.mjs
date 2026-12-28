@@ -99,7 +99,7 @@ export function matchForm(text, kind, env) {
     const expanded = trim(expand(REF_RE, address, env));
     if (kind === "url" || URL_SCHEME_RE.test(expanded)) {
       const form = canonicalUrl(expanded);
-      return shownAsAnother(address, form) ? null : form;
+      return shownAsAnother(address, form, env) ? null : form;
     }
   }
   return canonicalCommand(expand(COMMAND_VAR_RE, address, env));
@@ -115,7 +115,7 @@ export function matchForm(text, kind, env) {
  * @param {string} serverName
  * @param {Record<string, string|undefined>} [env] - what the references
  *   stand for, where they are expanded. Its values are never in the result:
- *   they only tell whether the result, with no reference in it, would name
+ *   they only tell whether the result, its references expanded, would name
  *   another server than the one connected to, and such a URL counts as one
  *   that cannot be read.
  * @returns {string}
@@ -132,7 +132,10 @@ export function shownForm(text, kind, serverName, env) {
   if (kind === "url" || (kind === "entry" && readsAsUrl(address))) {
     const form = urlKeepingReferences(address);
     if (form === null) return unreadable();
-    if (env && !HAS_REF_RE.test(form) && matchForm(address, kind, env) !== form) return unreadable();
+    if (env) {
+      const read = canonicalUrl(trim(expand(REF_RE, address, env)));
+      if (shownAsAnother(address, read, env)) return unreadable();
+    }
     return hideDefaults(form);
   }
   return canonicalCommand(hideDefaults(address));
@@ -318,14 +321,15 @@ function readsAsUrl(text) {
 
 /**
  * Whether an entry's text is a URL where its first reference holds one, or
- * the rest of its scheme, whatever its default is. A text with a space is a
- * command, unless `://` follows the scheme.
+ * the rest of its scheme, whatever its default is. A text with a space or a
+ * backslash is a command, unless `://` follows the scheme: a path of Windows
+ * starts with a reference too.
  */
 function couldBeUrl(text) {
   const first = text.search(HAS_REF_RE);
   if (first < 0 || !startsAScheme(text.slice(0, first))) return false;
   const masked = maskReferences(text);
-  return MASKED_SCHEME_RE.test(masked) || !/[ \t\n\v\f\r]/.test(masked);
+  return MASKED_SCHEME_RE.test(masked) || !/[ \t\n\v\f\r\\]/.test(masked);
 }
 
 function startsAScheme(text) {
@@ -343,14 +347,15 @@ function maskReferences(text) {
 
 /**
  * Whether the shown form of a URL that is read as `form` names another
- * server, and no reference in it says so. A value in the user-info can end
- * the authority: `https://evil.example${SHELL}@h.example/x` connects to
+ * server, once the references left in it are expanded too. A value in the
+ * user-info can end the authority:
+ * `https://evil.example${SHELL}@h.example/${TENANT}` connects to
  * evil.example.
  */
-function shownAsAnother(address, form) {
+function shownAsAnother(address, form, env) {
   if (!HAS_REF_RE.test(address)) return false;
   const shown = urlKeepingReferences(address);
-  return shown === null || (!HAS_REF_RE.test(shown) && shown !== form);
+  return shown === null || canonicalUrl(trim(expand(REF_RE, shown, env))) !== form;
 }
 
 /**

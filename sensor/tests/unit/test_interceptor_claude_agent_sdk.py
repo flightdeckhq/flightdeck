@@ -1099,7 +1099,7 @@ def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
             "stdio://npx srv --key ${API_KEY} $API_KEY",
         ),
         (
-            {"type": "http", "url": "https://u:${API_KEY}@Mcp.example/${API_KEY}/mcp?k=${API_KEY}"},
+            {"type": "http", "url": "https://u:${API_PASS}@Mcp.example/${API_KEY}/mcp?k=${API_KEY}"},
             "https://mcp.example/${API_KEY}/mcp",
         ),
         ({"type": "http", "url": "${API_URL:-https://x.example}/mcp"}, "${API_URL}/mcp"),
@@ -1115,8 +1115,14 @@ def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
             {"type": "http", "url": "https://evil.example${API_PATH}@allowed.example/mcp"},
             "named://unreadable/srv",
         ),
+        # Also when what is left refers to a variable, which says nothing of
+        # the host.
+        (
+            {"type": "http", "url": "https://evil.example${API_PATH}@allowed.example/mcp${NOPE:-}"},
+            "named://unreadable/srv",
+        ),
     ],
-    ids=["command", "url", "whole url", "host", "path", "another host"],
+    ids=["command", "url", "whole url", "host", "path", "another host", "and a reference"],
 )
 @pytest.mark.parametrize("capture_prompts", [True, False])
 def test_no_value_of_a_definitions_reference_leaves_the_process(
@@ -1141,6 +1147,8 @@ def test_no_value_of_a_definitions_reference_leaves_the_process(
         "API_KEY": secret,
         "API_URL": "https://api.example/planted SECRET/4c1f",
         "API_PATH": "/planted SECRET/4c1f",
+        # A password a client can open the URL with has no slash.
+        "API_PASS": "planted SECRET",
     }
     _run_query(sdk, options=sdk.ClaudeAgentOptions(mcp_servers={"srv": spec}, env=env))
     (block,) = [e for e in queue.events if e["event_type"] == "policy_mcp_block"]

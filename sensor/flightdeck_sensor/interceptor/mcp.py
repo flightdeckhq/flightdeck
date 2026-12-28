@@ -182,7 +182,7 @@ _MCP_HARD_CAP_BYTES = 2 * 1024 * 1024
 # the same (plugin/hooks/scripts/mcp_policy.mjs).
 _UNREADABLE_URL_FIX = (
     "Flightdeck cannot read this server's URL for certain; write it as "
-    "https://host/path, with an international host in its xn-- form"
+    "https://host/path, with an IPv6 address in brackets and an international host in its xn-- form"
 )
 
 # Synchronous flush window when emitting a POLICY_MCP_BLOCK event.

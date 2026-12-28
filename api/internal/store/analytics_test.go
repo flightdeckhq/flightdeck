@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"math"
+	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -707,6 +709,127 @@ func TestQueryAnalytics_SubagentLatencySkipsChildlessParents(t *testing.T) {
 		}
 		if got := resp.Series[0].Data[0].Value; got < 1499 || got > 1501 {
 			t.Fatalf("expected ~1500ms latency, got %v", got)
+		}
+	})
+}
+
+// TestQueryAnalytics_SubagentMetricsUnderTheirParent pins what the
+// sub-agent metrics count when one of the axes is parent_session_id: a
+// parent's series holds that parent's own sub-agents, each under its
+// role and with everything below it, whether or not they started
+// sub-agents themselves.
+func TestQueryAnalytics_SubagentMetricsUnderTheirParent(t *testing.T) {
+	eachStore(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		now := testNow()
+		// Midday of the day before, so every run is in one day bucket.
+		base := now.Truncate(24 * time.Hour).Add(-12 * time.Hour)
+		flavor := "test-under-parent-" + randomUUID(t)[:8]
+		agentID := randomUUID(t)
+		seedAgent(t, s, agentID, base, now, 11, 0)
+		runAs := func(id string, parent *string, role string, after time.Duration, tokens int) string {
+			var rolePtr *string
+			if role != "" {
+				rolePtr = &role
+			}
+			seedSessionRow(t, s, id, agentID, flavor, parent, rolePtr, `{}`, base.Add(after), tokens)
+			return id
+		}
+		run := func(parent *string, role string, after time.Duration, tokens int) string {
+			return runAs(randomUUID(t), parent, role, after, tokens)
+		}
+
+		// flat's sub-agents have none of their own.
+		flat := run(nil, "", 0, 1000)
+		run(&flat, "Writer", 1500*time.Millisecond, 60)
+		run(&flat, "Researcher", 4*time.Second, 40)
+		// deep's first sub-agent started two.
+		deep := run(nil, "", time.Minute, 5000)
+		mid := run(&deep, "Researcher", time.Minute+2*time.Second, 100)
+		run(&deep, "Writer", time.Minute+5*time.Second, 200)
+		run(&deep, "Researcher", time.Minute+9*time.Second, 50)
+		run(&mid, "Checker", time.Minute+2700*time.Millisecond, 30)
+		run(&mid, "Writer", time.Minute+3*time.Second, 7)
+		// twins started its two sub-agents in the same millisecond: the
+		// one with the lower id is the first.
+		twins := run(nil, "", 2*time.Minute, 10)
+		ids := []string{randomUUID(t), randomUUID(t)}
+		sort.Strings(ids)
+		runAs(ids[0], &twins, "Writer", 2*time.Minute+250*time.Millisecond, 1)
+		runAs(ids[1], &twins, "Researcher", 2*time.Minute+250*time.Millisecond, 2)
+
+		query := func(metric, primary, secondary string, onlySubAgents bool) map[[2]string]float64 {
+			t.Helper()
+			resp, err := s.QueryAnalytics(ctx, AnalyticsParams{
+				Metric: metric, GroupBy: primary, GroupBySecondary: secondary,
+				Range: "custom", From: base.Add(-time.Hour), To: base.Add(time.Hour), Granularity: "day",
+				FilterFlavor: flavor, FilterIsSubAgent: onlySubAgents,
+			})
+			if err != nil {
+				t.Fatalf("%s by %s,%s: %v", metric, primary, secondary, err)
+			}
+			got := map[[2]string]float64{}
+			for _, series := range resp.Series {
+				if secondary == "" {
+					got[[2]string{series.Dimension, ""}] = math.Round(series.Total)
+					continue
+				}
+				for _, point := range series.Data {
+					for _, seg := range point.Breakdown {
+						got[[2]string{series.Dimension, seg.Key}] += math.Round(seg.Value)
+					}
+				}
+			}
+			return got
+		}
+
+		for metric, want := range map[string]map[[2]string]float64{
+			// A sub-agent's own tokens and those of the runs below it.
+			"child_token_sum": {
+				{flat, "Writer"}: 60, {flat, "Researcher"}: 40,
+				{deep, "Researcher"}: 100 + 30 + 7 + 50, {deep, "Writer"}: 200,
+				{mid, "Checker"}: 30, {mid, "Writer"}: 7,
+				{twins, "Writer"}: 1, {twins, "Researcher"}: 2,
+			},
+			// Direct sub-agents only.
+			"child_count": {
+				{flat, "Writer"}: 1, {flat, "Researcher"}: 1,
+				{deep, "Researcher"}: 2, {deep, "Writer"}: 1,
+				{mid, "Checker"}: 1, {mid, "Writer"}: 1,
+				{twins, "Writer"}: 1, {twins, "Researcher"}: 1,
+			},
+			// One value per parent, under the role of its first sub-agent.
+			"parent_to_first_child_latency_ms": {
+				{flat, "Writer"}: 1500, {deep, "Researcher"}: 2000,
+				{mid, "Checker"}: 700, {twins, "Writer"}: 250,
+			},
+		} {
+			perParent, swapped := map[[2]string]float64{}, map[[2]string]float64{}
+			for k, v := range want {
+				perParent[[2]string{k[0], ""}] += v
+				swapped[[2]string{k[1], k[0]}] = v
+			}
+			if got := query(metric, "parent_session_id", "agent_role", true); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s by parent and role = %v, want %v", metric, got, want)
+			}
+			if got := query(metric, "agent_role", "parent_session_id", true); !reflect.DeepEqual(got, swapped) {
+				t.Errorf("%s by role and parent = %v, want %v", metric, got, swapped)
+			}
+			if got := query(metric, "parent_session_id", "", true); !reflect.DeepEqual(got, perParent) {
+				t.Errorf("%s by parent = %v, want %v", metric, got, perParent)
+			}
+		}
+
+		// The runs without a parent stay together in (root), each counted
+		// as the parent it is.
+		for metric, want := range map[string]float64{
+			"child_token_sum":                  60 + 40 + 100 + 30 + 7 + 50 + 200 + 1 + 2,
+			"child_count":                      2 + 3 + 2,
+			"parent_to_first_child_latency_ms": (1500 + 2000 + 250) / 3,
+		} {
+			if got := query(metric, "parent_session_id", "", false)[[2]string{"(root)", ""}]; got != want {
+				t.Errorf("%s of the runs without a parent = %v, want %v", metric, got, want)
+			}
 		}
 	})
 }

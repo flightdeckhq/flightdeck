@@ -10458,7 +10458,17 @@ that does not know it ignores it.
   by the framework-supplied role string; sessions with null
   `agent_role` bucket as `(root)`. `parent_session_id`
   groups by parent session UUID; sessions without a parent (root
-  sessions and direct-SDK sessions) bucket as `(root)`. The two-dim
+  sessions and direct-SDK sessions) bucket as `(root)`. The sub-agent
+  metrics count a session as the parent it is, except when
+  `parent_session_id` is one of the axes: a sub-agent is then counted
+  in its parent's series, under its own role: in `child_token_sum` with
+  its own tokens and those of every session below it, in `child_count`
+  as one (the sessions below it are not counted), and in
+  `parent_to_first_child_latency_ms` only when it is the parent's first
+  child, with the time from the parent's start to its own. A parent's
+  `parent_token_sum` is there the tokens of its sub-agents' trees
+  without its own, which count in the series the parent itself is in.
+  The two-dim
   shape is supported for any pair where both dimensions resolve to
   the standard query path; the canonical pair is
   `parent_session_id,agent_role` driving the dashboard's per-parent

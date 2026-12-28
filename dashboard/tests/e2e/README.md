@@ -122,6 +122,7 @@ the swimlane↔table parity assertion). The current journeys:
 | `T204-a-directive-for-one-run-needs-its-run-id.spec.ts` | On an agent of its own, two live sensor runs and a custom directive of their flavor: with Specific run chosen on the Directives page, Send Directive is disabled and says why while the Run ID is empty or a short id, and no request goes out; with the whole id it sends once, and only that run's next heartbeat takes the directive |
 | `T205-the-run-drawer-s-state-badge-is-readable.spec.ts` | On an agent of its own, one run whose read is answered with each state in turn: the state badge's label has a contrast of 4.5:1 or more with what is painted behind it for active, idle, stale, closed and lost |
 | `T206-two-drawers-on-one-run-show-its-newest-read.spec.ts` | On an agent of its own, a sensor run open in Fleet's drawer that ends while the page's stream is silent and is then opened in the per-agent modal's drawer: both show `closed`, and go on showing it, without a Stop Agent button, while both read the run again after the stream reconnects, and after the page size changes in either |
+| `T207-a-resumed-run-gives-no-reason-for-its-earlier-end.spec.ts` | On an agent of its own, two runs that ended with `close_reason=normal_exit`, one of them started again: in the agent drawer's Runs tab the closed run's row shows the reason, and the active one's shows its re-attached pill and no reason |
 
 The `_fixtures.ts` helper exports shared fixture metadata (agent
 names, flavors, role timeline offsets) and locator helpers:

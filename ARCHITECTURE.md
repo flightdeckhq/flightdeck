@@ -12143,9 +12143,10 @@ Two tabs:
 - **Runs** — a paginated, newest-first run (session) list backed
   by `GET /v1/sessions?agent_id=<id>`, sortable, default
   `started_at` descending. Columns: start time, duration, status
-  (with a `close_reason` badge), tokens used, a count of the
-  distinct error types observed in the run, and an `attached`
-  pill when `attachment_count > 0`. A row click opens the run
+  (with a `close_reason` badge on a closed run only: `close_reasons`
+  keeps the reason of an end the run was resumed after), tokens
+  used, a count of the distinct error types observed in the run, and
+  an `attached` pill when `attachment_count > 0`. A row click opens the run
   drawer (`SessionDrawer`) stacked over the agent drawer with a
   `← Back to {agent_name}` breadcrumb that returns to the
   drawer.

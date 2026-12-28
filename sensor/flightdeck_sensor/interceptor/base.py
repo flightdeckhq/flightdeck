@@ -1898,7 +1898,7 @@ _MAX_DETAIL_BYTES = 256
 # accumulators build exception messages from raw tool-call arguments), so
 # a failure is logged by class name only, never with its message or
 # traceback, whatever the capture setting.
-_CONTENT_HOOKS = frozenset({"stream_accumulator"})
+_CONTENT_HOOKS = frozenset({"stream_accumulator", "cost_of_stream"})
 
 # The cut applied to a tool_call's ``server_name``, in characters: the
 # same bound the Claude Code plugin applies to ``tool_name`` and
@@ -2521,14 +2521,14 @@ class _GuardCore(HandedToCaller):
             self._usage = _merge_usage(self._usage, settled)
 
     def _price_stream(self) -> None:
-        """Report the cost the client library computes for the call, where
-        the provider can ask it (litellm's ``cost_of_stream``)."""
+        """Settle the cost the call reports, where the provider has a rule
+        for a stream's (litellm's ``cost_of_stream``)."""
         price = getattr(self._provider, "cost_of_stream", None)
         if price is None:
             return
         details = self._details or CallDetails()
         try:
-            cost = price(self._stream, self._usage, details)
+            cost = price(self._stream, details)
         except Exception:
             self._hook_failed("cost_of_stream")
             return
@@ -4616,6 +4616,10 @@ def _add_token_cost_fields(
         except Exception:
             own = None
         if own is not None:
+            if "streaming" in payload:
+                # The guard settled a stream's cost (_price_stream); the
+                # message the stream ended with is not to change it.
+                own = replace(own, cost_reported=None, cost_source=None)
             details = own if details is None else details.merged(own)
 
         fields: dict[str, Any] = {
@@ -4652,8 +4656,9 @@ def _add_token_cost_fields(
             if isinstance(value, str):
                 value = _clip_utf8(value, _MAX_DETAIL_BYTES)
             payload[key] = value
-    except Exception:
-        _log.debug("token and cost fields failed", exc_info=True)
+    except Exception as exc:
+        # Class name only: the exception text can echo content.
+        _log.debug("token and cost fields failed (%s)", type(exc).__name__)
 
 
 def _clip_utf8(value: str, max_bytes: int) -> str:

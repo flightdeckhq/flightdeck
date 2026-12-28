@@ -10699,9 +10699,14 @@ For a `metered` call, Flightdeck uses the first of these that exists:
    `cost_source=agent`). A client that reports a cost applies pricing
    Flightdeck cannot see (negotiated rates, a custom price table), so
    a reported cost is preferred over Flightdeck's own estimate. A
-   streamed litellm call reports what the same call reports when it is
-   not streamed: where litellm shows no cost on the stream, the sensor
-   asks litellm's own calculator, with the usage the provider reported.
+   streamed litellm call reports 0 for an answer from litellm's cache,
+   else the cost its last chunk carries. When no chunk carries one, a
+   free call reports 0 (a zero price given by the caller, the Router
+   deployment or litellm's local catalogue, or a provider whose models
+   litellm bills at zero without a catalogue entry: Ollama, Lemonade,
+   Hugging Face), and any other call reports no cost, so the estimate
+   below prices it. The figure on litellm's stream object is never taken:
+   litellm sets it before the first token.
 2. **Estimate** from the pricing table and the call's token counts,
    below.
 3. **Unpriced**: the model has no price and no cost was reported. The

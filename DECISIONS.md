@@ -2138,12 +2138,16 @@ client adds would be stored until the list caught up).
 ## D-M02A -- Retention removes captured content by event age and sessions by whole tree, on by default
 
 **Date:** 2026-12-25
-**Decision:** captured content goes 30 days after its event, inline copies
-in the payload included, with a marker on the event; a session goes 365
-days after the last sign of life in its sub-agent tree. Both windows can
-be set, 0 keeps everything, and a database that already holds events loses
-nothing for seven days, by a date the migration stores.
-`events.holds_content`, set by the worker, says which rows to look at.
+**Decision:** nothing removes stored data for its age yet, and there is no
+setting for it. In place is what a removal goes by: `events.holds_content`,
+set by the worker, says which rows to look at, and `retention_state` holds
+a date before which nothing may go, seven days ahead on a database that
+holds events. The date runs from the migration that stores it, so the
+release that adds the removal must set it again in a migration of its own.
+The removal is to take captured content 30 days after its event, inline
+copies in the payload included, with a marker on the event, and a session
+365 days after the last sign of life in its sub-agent tree; both windows
+can be set, and 0 keeps everything.
 **Why:** content is most of the bytes and the sensitive part; metadata
 keeps a year of cost analytics.
 **Rejected alternative:** content per finished session (an agent that runs
@@ -2159,9 +2163,10 @@ after each start (nobody reads a service's log).
 **Date:** 2026-12-25
 **Decision:** supersedes the "calls stay on the sensor's session" part of
 D259 (CrewAI, LangGraph, OpenAI Agents) and D282 (Google ADK), wrap by wrap
-as each asks for it. An event follows the child's scope, pinned when the
-call is made; once the child has ended, it goes on the nearest open
-ancestor. A Stop covers the session it names and what runs inside it, and
+as each asks for it; no wrap asks yet, so every wrap's calls are still on
+the sensor's session. In a wrap that asks, an event follows the child's
+scope, pinned when the call is made; once the child has ended, it goes on
+the nearest open ancestor. A Stop covers the session it names and what runs inside it, and
 raises `DirectiveError` there. A child takes calls only on a server whose
 responses list `child_directives`.
 **Why:** per-agent tokens, cost and control are what child sessions are

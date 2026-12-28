@@ -426,6 +426,17 @@ describe("CommandPalette", () => {
     ).toBeTruthy();
   });
 
+  // A run's context is any JSON a client sent; String() of this one throws.
+  it("lists a run whose first framework has no text", () => {
+    const frameworks: unknown = JSON.parse('[{"toString":"x","valueOf":"y"}]');
+    const run = { ...populatedResults.sessions[0]!, client_type: "otlp", context: { telemetry: "otlp", frameworks } };
+    mockResults = { agents: [], sessions: [run], events: [] };
+    mockLoading = false;
+    render(<CommandPalette open={true} onOpenChange={onOpenChange} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "research" } });
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent("research-agent");
+  });
+
   it("renders RecentAgents in the empty state instead of the type-2-chars hint", async () => {
     mockResults = null;
     mockLoading = false;

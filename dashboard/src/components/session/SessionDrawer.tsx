@@ -1411,10 +1411,10 @@ interface MCPServerEntry {
  * ``dashboard/tests/e2e/fixtures/mcp-events.json`` exactly — that
  * fixture is the contract for this rendering.
  *
- * ``protocol_version`` is rendered as-is for both string and integer
- * shapes. The MCP SDK ships either depending on protocol version
- * negotiation; we do not coerce so a future spec change is visible
- * to operators verbatim.
+ * ``protocol_version`` arrives as a string or an integer, depending on
+ * protocol version negotiation in the MCP SDK. It is made text like the
+ * other fields and shown as sent, so a future spec change is visible to
+ * operators verbatim.
  */
 function MCPServersPanel({ context, flavor, expanded, onToggle }: MCPServersPanelProps) {
   const servers = useMemo<MCPServerEntry[]>(() => {

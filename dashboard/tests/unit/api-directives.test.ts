@@ -168,10 +168,12 @@ describe("fetchCustomDirectives", () => {
       await parametersOf([
         { name: noText, type: "string", description: { a: 1 }, options: ["a", 2, "", noText], default: noText },
         { name: "level", type: "integer", required: true, default: 3 },
+        { name: "odd", type: noText },
       ]),
     ).toEqual([
       { name: '{"toString":"x"}', type: "string", description: "[object Object]", options: ["a", "2", '{"toString":"x"}'], default: noText },
       { name: "level", type: "integer", description: "", options: [], required: true, default: 3 },
+      { name: "odd", type: '{"toString":"x"}', description: "", options: [] },
     ]);
   });
 });

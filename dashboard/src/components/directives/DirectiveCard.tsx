@@ -21,7 +21,7 @@ import type {
 import { triggerCustomDirective } from "@/lib/api";
 import { SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
 import { runCountLabel } from "@/lib/directives";
-import { jsonText } from "@/lib/json-text";
+import { jsonText, numberOf } from "@/lib/json-text";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -193,12 +193,6 @@ export function DirectiveCard({ directive, sessionId, agentId }: DirectiveCardPr
       </div>
     </div>
   );
-}
-
-/** A parameter's value as a number field shows it. A default is any JSON the
- *  client registered, and Number() throws where jsonText() does not. */
-function numberOf(value: unknown): number {
-  return Number(typeof value === "object" ? jsonText(value) : value);
 }
 
 export function ParameterField({

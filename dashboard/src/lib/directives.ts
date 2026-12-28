@@ -129,7 +129,7 @@ export function runCountLabel(count: number): string {
 /**
  * A registered directive as its form reads it. Registration takes
  * ``parameters`` as any JSON: what is not a list of objects is left out, and
- * each parameter's name, description and options are made text. A ``default``
+ * each parameter's name, type, description and options are made text. A ``default``
  * stays as it was registered, because the form sends it back.
  */
 export function withFormParameters(directive: CustomDirective): CustomDirective {
@@ -139,6 +139,7 @@ export function withFormParameters(directive: CustomDirective): CustomDirective 
     .map((p) => ({
       ...p,
       name: jsonText(p.name ?? ""),
+      type: jsonText(p.type ?? "") as CustomDirectiveParameter["type"],
       description: jsonText(p.description ?? ""),
       // An empty option cannot be chosen: the select refuses one.
       options: Array.isArray(p.options) ? p.options.map(jsonText).filter((option) => option !== "") : [],

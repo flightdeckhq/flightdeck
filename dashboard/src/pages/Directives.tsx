@@ -6,6 +6,7 @@ import { useFleetStore } from "@/store/fleet";
 import { useNow } from "@/hooks/useNow";
 import { directivePageTarget } from "@/lib/directives";
 import { truncateSessionId } from "@/lib/events";
+import { jsonText, numberOf } from "@/lib/json-text";
 import { formatRelativeTime } from "@/lib/time";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -301,7 +302,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                 )}
                 {p.default !== null && p.default !== undefined && (
                   <span className="ml-1 text-text-muted">
-                    default: {String(p.default)}
+                    default: {jsonText(p.default)}
                   </span>
                 )}
               </div>
@@ -485,7 +486,7 @@ function ParamInput({
     return (
       <div>
         {label}
-        <Select value={String(value ?? "")} onValueChange={(v) => onChange(v)}>
+        <Select value={jsonText(value ?? "")} onValueChange={(v) => onChange(v)}>
           <SelectTrigger className="h-6 text-[11px]">
             <SelectValue placeholder={`Select ${param.name}`} />
           </SelectTrigger>
@@ -508,7 +509,7 @@ function ParamInput({
         <input
           type="number"
           step={param.type === "integer" ? 1 : 0.01}
-          value={value === "" ? "" : Number(value)}
+          value={value === "" ? "" : numberOf(value)}
           onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
           placeholder={param.description || param.name}
           aria-label={param.name}
@@ -523,7 +524,7 @@ function ParamInput({
       {label}
       <input
         type="text"
-        value={String(value ?? "")}
+        value={jsonText(value ?? "")}
         onChange={(e) => onChange(e.target.value)}
         placeholder={param.description || param.name}
         aria-label={param.name}

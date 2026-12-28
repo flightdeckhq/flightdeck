@@ -222,8 +222,18 @@ export const attachBadge: BadgeConfig = {
   label: "ATTACH",
 };
 
+/**
+ * What a table holds for a name that a client sent, or undefined. Only the
+ * table's own entries count: every plain object also has members such as
+ * `constructor` and `__proto__`, and one of those handed to React as a label
+ * takes the whole page down.
+ */
+function entryFor<T>(table: Readonly<Record<string, T>>, name: string): T | undefined {
+  return Object.hasOwn(table, name) ? table[name] : undefined;
+}
+
 export function getBadge(eventType: string): BadgeConfig {
-  return eventBadgeConfig[eventType] ?? defaultBadge;
+  return entryFor(eventBadgeConfig, eventType) ?? defaultBadge;
 }
 
 /**
@@ -647,7 +657,7 @@ function servingRows(event: AgentEvent): [string, string][] {
     rows.push(["Model served", event.model_served]);
   }
   if (event.billing_mode) {
-    rows.push(["Billing", BILLING_MODE_LABEL[event.billing_mode] ?? event.billing_mode]);
+    rows.push(["Billing", entryFor(BILLING_MODE_LABEL, event.billing_mode) ?? event.billing_mode]);
   }
   if (event.platform) rows.push(["Platform", event.platform]);
   if (p?.service_tier) rows.push(["Service tier", p.service_tier]);
@@ -657,7 +667,7 @@ function servingRows(event: AgentEvent): [string, string][] {
   if (p?.inference_scope) rows.push(["Inference scope", p.inference_scope]);
   if (event.cost_reported != null) {
     const source = event.cost_source
-      ? ` · ${COST_SOURCE_LABEL[event.cost_source] ?? event.cost_source}`
+      ? ` · ${entryFor(COST_SOURCE_LABEL, event.cost_source) ?? event.cost_source}`
       : "";
     rows.push(["Reported cost", `${formatCost(event.cost_reported)}${source}`]);
   }
@@ -1007,7 +1017,7 @@ function turnEndedDetail(data: SignalData): string {
   if (outcome === INTERRUPTED) {
     parts.push("turn interrupted");
     const by = data?.interrupted_by;
-    if (typeof by === "string") parts.push(`by ${INTERRUPTED_BY[by] ?? signalWords(by)}`);
+    if (typeof by === "string") parts.push(`by ${entryFor(INTERRUPTED_BY, by) ?? signalWords(by)}`);
     const reason = data?.reason;
     if (typeof reason === "string" && !PLAIN_INTERRUPT_REASONS.includes(reason)) parts.push(signalWords(reason));
   } else {
@@ -1095,7 +1105,7 @@ function signalDetail(signal: string | undefined, data: SignalData): string {
       const server = typeof data?.mcp_server === "string" ? ` · ${data.mcp_server}` : "";
       if (signal === "elicitation_requested") return `MCP input requested${server}`;
       const outcome =
-        ELICITATION_OUTCOMES[typeof data?.action === "string" ? data.action : ""] ?? "answered";
+        entryFor(ELICITATION_OUTCOMES, typeof data?.action === "string" ? data.action : "") ?? "answered";
       return `MCP input ${outcome}${server}`;
     }
     default:
@@ -1175,7 +1185,7 @@ function signalValue(key: string, value: string | number | boolean | null): stri
   // A guardrail's kind reads as words, as its feed line does: tool_input -> tool input.
   if (key === "kind") return signalWords(value);
   // Who computed the cost, in the words a call's reported cost has.
-  if (key === "cost_source") return COST_SOURCE_LABEL[value] ?? value;
+  if (key === "cost_source") return entryFor(COST_SOURCE_LABEL, value) ?? value;
   return value;
 }
 
@@ -1183,7 +1193,7 @@ function signalValue(key: string, value: string | number | boolean | null): stri
 function signalRows(signal: string | undefined, data: SignalData): [string, string][] {
   const rows: [string, string][] = [["Signal", signal ? signalWords(signal) : "session signal"]];
   for (const [key, value] of Object.entries(data ?? {})) {
-    rows.push([SIGNAL_DATA_LABELS[key] ?? key, signalValue(key, value)]);
+    rows.push([entryFor(SIGNAL_DATA_LABELS, key) ?? key, signalValue(key, value)]);
   }
   return rows;
 }

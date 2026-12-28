@@ -155,6 +155,24 @@ describe("EventDetailDrawer", () => {
     });
   });
 
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "lists a signal's %s, a name every object has, as a key and as a value",
+    (name) => {
+      // Parsed, as the API's answer is: a literal's `__proto__` is not a key.
+      const signal = (data: string): AgentEvent => ({
+        ...postCallEvent,
+        event_type: "session_signal",
+        model: null,
+        payload: { signal: "turn_ended", signal_data: JSON.parse(data) },
+      });
+      const { rerender } = render(<EventDetailDrawer event={signal(`{"${name}":"x"}`)} onClose={() => {}} />);
+      expect(screen.getByText(name).nextElementSibling).toHaveTextContent(/^x$/);
+
+      rerender(<EventDetailDrawer event={signal(`{"cost_source":"${name}"}`)} onClose={() => {}} />);
+      expect(screen.getByText("Cost source").nextElementSibling).toHaveTextContent(name);
+    },
+  );
+
   it("prompts tab fetches content when has_content", async () => {
     render(<EventDetailDrawer event={{ ...postCallEvent, id: "e2", has_content: true }} onClose={() => {}} />);
     fireEvent.click(screen.getByTestId("detail-tab-prompts"));

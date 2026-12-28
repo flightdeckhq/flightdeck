@@ -3068,7 +3068,9 @@ on) logs one warning that the run may be counted twice, naming
 exporter's endpoint (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, else
 `OTEL_EXPORTER_OTLP_ENDPOINT`) is this sensor's server host and port or
 is not set; an endpoint on another host logs at debug level. `localhost`
-and the loopback addresses are one host. Nothing is deduplicated.
+and the loopback addresses are one host. The line shows the endpoint without
+its user-info, query and fragment, as Google ADK's does. Nothing is
+deduplicated.
 
 #### Google ADK
 
@@ -14878,7 +14880,10 @@ service does not read these for MCP rows:
 `gated` fields appear only when `capture_prompts=True`. The structured
 `error` block (taxonomy: `invalid_params` / `connection_closed` /
 `timeout` / `api_error` / `other`) is populated on failure paths
-across every type.
+across every type. Its `message` and the server's own `data` can quote what
+the tool returned: with capture off the sensor sends `<redacted>` for the
+first and leaves the second out, and keeps `error_type`, `error_class` and
+`code`.
 
 **Server fingerprint at session level**. The handshake is patched to
 stamp an `MCPServerFingerprint` onto the sensor session: on mcp 1.x
@@ -15384,7 +15389,11 @@ are spelled out because the languages' own versions differ.
 1. Trim. An `entry` that starts with `named://` goes to step 6; from any
    other `entry` drop every leading `stdio://`, before expanding, so that
    an entry stored as `stdio://${API_BASE_URL:-https://...}/mcp` still
-   reads as a URL.
+   reads as a URL. An `entry` that the text alone does not show to be a URL,
+   but that is one where its first reference holds one (`${MCP_BASE}/mcp`)
+   or the rest of its scheme (`http${TLS}://host/mcp`), loses its query,
+   fragment and user-info here. One with a space in it is a command, unless
+   `://` follows the scheme.
 2. Expand the references from the agent's environment. A variable that is
    not set and has no default stays as written; one set to empty is empty.
 3. The text is a URL when the input is `url`, or when an `entry` now starts
@@ -15412,7 +15421,8 @@ are spelled out because the languages' own versions differ.
      and `..` segments are resolved. A path that is only `/` becomes empty.
      Repeated slashes and any other trailing slash stay.
    - Anything else is an **unreadable URL**: a backslash, a missing or extra
-     slash, an encoded or non-ASCII host, `127.1`, a bad port.
+     slash, an encoded or non-ASCII host, `127.1`, a bad port. So is one whose
+     shown form holds no reference and is not this URL (see Shown form).
 5. A command: a bare `$NAME` is expanded too, in the same pass as the
    references, every leading `stdio://` is dropped, runs of whitespace
    collapse to one space, and the result is trimmed and prefixed
@@ -15427,7 +15437,8 @@ and httpx to the second. So it matches no entry, and its decision is the
 strictest of the mode default and what each URL entry of both policies
 decides, an allow counting for nothing. It can neither borrow an allow
 entry nor step around a deny entry, and with no entries nothing changes. An
-international host is written in its `xn--` form. The reason in the event,
+international host is written in its `xn--` form, an IPv6 address in
+brackets. The reason in the event,
 and in the refusal the agent or the user reads, says how to write the
 address.
 
@@ -15461,7 +15472,7 @@ that very command. And a deny entry that is a URL, or could be one if the
 variable were set (`${UNSET}/mcp`), still counts for a server whose URL
 cannot be read.
 
-**Shown form.** Computed without any environment, so a bare `$NAME` in a
+**Shown form.** No reference is expanded in it, so a bare `$NAME` in a
 command stays too. A text without references has the form the steps above
 give; an unreadable URL is `named://unreadable/<server name>` (`unnamed`
 for a server without one), since the text may hold a password. In a URL
@@ -15474,15 +15485,52 @@ one that starts with a reference and holds an `@` before its first `/`,
 whose user-info cannot be told from its scheme. In a command
 whitespace collapses. Then each reference is written `${NAME}`.
 
+A reference that is dropped with the user-info can still decide where the
+URL goes. `https://evil.example${SHELL}@allowed.example/mcp` connects to
+`evil.example`, because the value starts with a slash and ends the
+authority, while the text without its user-info is
+`https://allowed.example/mcp`. So a client, which has the environment,
+compares: when the shown form holds no reference, it must be the match form
+too. When it is not, the URL counts as unreadable everywhere: in events, in
+the session's context, in the fingerprint, for an approval and for the
+policy. A credential given by reference (`https://user:${TOKEN}@host/mcp`)
+changes neither host nor path and passes. A shown form that still holds a
+reference is left as it is, since it says that the address depends on a
+variable.
+
 **Stored form.** The API never expands a reference: the environment that
 counts is the agent's, not the server's. On save it stores the match form of
-a text without references. A URL with references keeps them as typed,
-defaults included, and loses its query, fragment and user-info as the shown
-form does; a command with references is kept as typed, trimmed. Storing a
-stored form changes nothing. It answers 400, naming the entry, to a URL it cannot read, to a
+a text without references. A URL with references, and an entry that could be
+a URL (step 1), keeps them as typed, defaults included, and loses its query,
+fragment and user-info as the shown form does: what the variable holds is
+known to the agent only, so a text that may be a URL is not stored with what
+may be its password. A command with references is kept as typed, trimmed.
+Storing a stored form changes nothing. It answers 400, naming the entry, to a URL it cannot read, to a
 `named://` address whose authority it does not know or that has no name, to
 `named://unreadable/...`, and to an entry that repeats another's server and
 name.
+
+**Entries stored by version 0.11 and earlier.** They stay in the database as
+they are, and the clients and `/resolve` read them as the servers they name.
+Most need nothing more than being read as an `entry`: a WebSocket URL stored
+as a command (`stdio://wss://...`), a host with a trailing dot, an unescaped
+or unresolved path, a command holding the value a variable had when it was
+saved. Two spellings of a host are none a URL has, and are rewritten first,
+in a stored entry only and never in a server's address:
+
+- An IPv6 address without its brackets. The last group can be a port:
+  `https://::1:8080/mcp` was stored for `https://[::1]:8080/mcp` and for
+  `https://[::1:8080]/mcp`, and is an entry for both.
+- A host in Unicode. Each label becomes its `xn--` form (Punycode, RFC 3492),
+  the characters as they are: mapping them first would need a table that the
+  sensor does not ship. A server whose own URL has a host in Unicode is still
+  unreadable, so a deny entry applies to it and an allow entry does not.
+
+The API answers 400 when such a spelling is saved again, so an entry is
+written the one way that names one server. Clients of version 0.11 and
+earlier compare the stored text itself with an address spelled by rules of
+their own: they do not match an entry saved for a WebSocket URL or with a
+reference, nor does their sensor match one for an IPv6 address.
 
 **Servers known by a name alone.** `named://` addresses a server that has
 no URL or command to read, by a name its platform gives it:
@@ -15514,27 +15562,30 @@ they are compared. An entry then always matches its own shown form, and a
 command `${API_BASE_URL}/mcp` matches that URL entry too.
 
 The sensor and the plugin compare match forms: the server's, read as the
-`url` or the `command` it is, with each entry's, read as an `entry`. So an
-entry an older API stored (`stdio://wss://...`) matches, and an entry with a
-reference matches on each host the server the reference stands for there.
+`url` or the `command` it is, with each entry's, read as an `entry`. So a
+command that reads as a URL never takes that URL's entry, and an entry with a
+reference matches on each host the server the reference stands for there. The
+vectors' `matching` cases say for each kind of address which entries apply in
+a client, and in `/resolve` where that differs.
 
 `/resolve` knows neither the environment nor the kind of text, so a preview
 can differ from enforcement. In the client only, an address with a reference
 and one with what the reference stands for match, whichever of the two is the
 entry: a deny entry `https://mcp.example/mcp` blocks a server configured as
 `https://${MCP_HOST}/mcp`, and a preview of that text does not find the entry.
-So do two references with the same value, and two spellings of the host, port
-or path around one. Also in the client only, a URL that cannot be read once
-its references are expanded meets every deny entry for a URL. In `/resolve`
-only, an entry matches these, whose shown form reads as its own:
+So do a command and an entry of version 0.11 that holds the value of a
+variable the command refers to, two references with the same value, and two
+spellings of the host, port or path around one. Also in the client only, a URL
+that cannot be read once its references are expanded meets every deny entry
+for a URL. In `/resolve` only, an entry matches these, whose shown form reads
+as its own:
 
 - a URL that cannot be read once its references are expanded, because of a
   value or because one is not set;
-- a URL with a reference in its user-info whose value ends the authority.
-  `https://evil.example${SHELL}@allowed.example/mcp` is shown as
-  `https://allowed.example/mcp` and connects to `evil.example`, because the
-  value starts with a slash: with an allow entry for the second address the
-  preview says allow, and the client applies the mode default;
+- a URL with a reference in its user-info whose value ends the authority
+  (see Shown form): for `https://evil.example${SHELL}@allowed.example/mcp` as
+  typed, with an allow entry for `https://allowed.example/mcp`, the preview
+  says allow, and the client treats the URL as unreadable;
 - a reference that is not set and has another default than the entry's;
 - a command that reads as a URL, such as `${API_BASE_URL}/mcp` above.
 
@@ -15938,10 +15989,10 @@ counts only when the address in it, its references expanded, is the server
 the URL connects to now.
 
 No approval is remembered, and none given before applies, for two kinds of
-server, whose user is asked at every call: one whose URL cannot be read,
-which has no match form (the prompt says how to write the URL), and a
-command whose text reads as a URL, whose key those versions gave to that
-URL.
+server, whose user is asked at every call: one whose URL cannot be read, or
+would be shown as another server's, which has no match form (the prompt says
+how to write the URL), and a command whose text reads as a URL, whose key
+those versions gave to that URL.
 
 Atomic writes via temp-file + `fs.rename`. Reads tolerate
 missing or corrupted files by returning an empty list (rather

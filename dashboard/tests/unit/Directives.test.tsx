@@ -247,13 +247,13 @@ describe("Directives page", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(message);
   });
 
-  it("the flavor target says that sub-agent runs are left out, and how to reach one", async () => {
+  it("the flavor target says that sub-agent runs are left out, and to send to the parent run instead", async () => {
     await openFlushCacheTrigger();
     expect(screen.getByRole("combobox", { name: "Target" })).toHaveTextContent(
       "All research-agent runs except sub-agents",
     );
     expect(screen.getByTestId("flavor-disclaimer")).toHaveTextContent(
-      "Sub-agent runs are not included. To reach one, choose Specific run and enter its run ID, or send the directive from its agent's row on the Fleet page.",
+      "Sub-agent runs are not included. A custom directive reaches the run it is sent to; sub-agents run in their parent's process, so send it to the parent run.",
     );
   });
 

@@ -356,8 +356,8 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
               {/* Targeting indicators */}
               {targetMode === "flavor" && (
                 <div className="text-[11px]" style={{ color: "var(--text-muted)" }} data-testid="flavor-disclaimer">
-                  Sub-agent runs are not included. To reach one, choose Specific run and enter
-                  its run ID, or send the directive from its agent&apos;s row on the Fleet page.
+                  Sub-agent runs are not included. A custom directive reaches the run it is sent
+                  to; sub-agents run in their parent&apos;s process, so send it to the parent run.
                   Runs on older sensor versions may skip this directive.
                 </div>
               )}

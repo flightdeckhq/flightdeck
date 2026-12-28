@@ -26,6 +26,7 @@ const INPUT = {
   write: "MARK-WRITE-BODY",
   mcp: "MARK-MCP-ARGUMENT",
   serverTool: "MARK-SERVER-TOOL-QUERY",
+  serverMcp: "MARK-SERVER-MCP-ARGUMENT",
   permission: "MARK-PERMISSION-COMMAND",
   denied: "MARK-DENIED-COMMAND",
   skill: "MARK-SKILL-COMMAND",
@@ -35,23 +36,35 @@ const PROMPT = "MARK-USER-PROMPT";
 const ANSWER = "MARK-MODEL-ANSWER";
 const RESULT = "MARK-TOOL-RESULT";
 
-const ids = { bash: "toolu_bash", write: "toolu_write", mcp: "toolu_mcp", serverTool: "srvtoolu_search" };
+const ids = {
+  bash: "toolu_bash",
+  write: "toolu_write",
+  mcp: "toolu_mcp",
+  serverTool: "srvtoolu_search",
+  serverMcp: "mcptoolu_lookup",
+};
 const inputs = {
   bash: { command: `echo ${INPUT.bash}` },
   write: { file_path: "/w/notes.txt", content: `first line\n${INPUT.write}\n` },
   mcp: { table: "users", password: INPUT.mcp },
   serverTool: { query: INPUT.serverTool },
+  serverMcp: { key: INPUT.serverMcp },
 };
-const names = { bash: "Bash", write: "Write", mcp: "mcp__db__query", serverTool: "web_search" };
+const names = { bash: "Bash", write: "Write", mcp: "mcp__db__query", serverTool: "web_search", serverMcp: "lookup" };
 const call = (key, type = "tool_use") => ({ type, id: ids[key], name: names[key], input: inputs[key] });
+
+// How far after its writing the transcript is dated. A turn dated before its
+// session's start is not sent, and a virtual machine's clock can step back by
+// a second or two between the two; ingestion takes up to five minutes ahead.
+const TURN_LEAD_MS = 60_000;
 
 /** The transcript of one prompt that led to a model call, three tools and a last call. */
 function writeTranscript(path, native) {
-  const now = new Date().toISOString();
-  const user = (content) => ({ type: "user", timestamp: now, message: { role: "user", content } });
+  const timestamp = new Date(Date.now() + TURN_LEAD_MS).toISOString();
+  const user = (content) => ({ type: "user", timestamp, message: { role: "user", content } });
   const assistant = (id, content) => ({
     type: "assistant",
-    timestamp: now,
+    timestamp,
     version: "2.1.358",
     message: {
       id: `${id}_${native}`,
@@ -67,6 +80,7 @@ function writeTranscript(path, native) {
     assistant("msg_tools", [
       { type: "text", text: ANSWER },
       call("serverTool", "server_tool_use"),
+      call("serverMcp", "mcp_tool_use"),
       call("bash"),
       call("write"),
       call("mcp"),
@@ -156,7 +170,7 @@ describe("the capture switches decide what a hook sends", () => {
       const event = { hook_event_name: name, session_id: native, transcript_path: transcript, cwd: root, ...fields };
       const result = await runScript(JSON.stringify(event), env);
       assert.equal(result.code, 0, `${name}: ${result.stderr}`);
-      // A turn older than its session is not sent, so the turns come after it.
+      // The turns come after the session's start, as in a real one.
       if (name === "SessionStart") writeTranscript(transcript, native);
     }
     // SessionEnd posts from a detached worker.
@@ -216,6 +230,7 @@ describe("the capture switches decide what a hook sends", () => {
       "post_call.content.tools.input.password",
     ]);
     assert.deepEqual(holding(bodies, INPUT.serverTool), ["post_call.content.response.input.query"]);
+    assert.deepEqual(holding(bodies, INPUT.serverMcp), ["post_call.content.response.input.key"]);
     assert.deepEqual(holding(bodies, INPUT.permission), ["permission_requested.signal_data.command"]);
     assert.deepEqual(holding(bodies, INPUT.denied), ["permission_denied.signal_data.command"]);
     assert.deepEqual(holding(bodies, INPUT.skill), ["skill_command_requested.signal_data.command"]);
@@ -232,7 +247,11 @@ describe("the capture switches decide what a hook sends", () => {
     const [first] = named(bodies, "post_call");
     const bare = (key, type = "tool_use") => ({ type, id: ids[key], name: names[key] });
     assert.deepEqual(first.content.tools, [bare("bash"), bare("write"), bare("mcp")]);
-    assert.deepEqual(first.content.response, [{ type: "text", text: ANSWER }, bare("serverTool", "server_tool_use")]);
+    assert.deepEqual(first.content.response, [
+      { type: "text", text: ANSWER },
+      bare("serverTool", "server_tool_use"),
+      bare("serverMcp", "mcp_tool_use"),
+    ]);
     assert.deepEqual(holding(bodies, PROMPT), ["post_call.content.messages.content", "pre_call.content.messages.content"]);
     assert.deepEqual(holding(bodies, RESULT), ["post_call.content.messages.content.content"]);
     for (const body of named(bodies, "tool_call")) assert.equal(body.tool_input, null);

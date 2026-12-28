@@ -266,7 +266,9 @@ function firstSet(...values) {
  *     only the tool name, which is far less useful for a developer
  *     inspecting their own work. It governs a tool event's sanitised
  *     input (file paths, short command and query strings, <=200 chars),
- *     an MCP call's arguments and the arguments in the model's own
+ *     the same input on the ``permission_requested``,
+ *     ``permission_denied`` and ``skill_command_requested`` signals, an
+ *     MCP call's arguments and the arguments in the model's own
  *     ``tool_use`` blocks. Teams that want it off flip the env var. It
  *     only narrows a session whose prompts are captured: a tool's input
  *     is content, so with ``capturePrompts`` off it is off too.

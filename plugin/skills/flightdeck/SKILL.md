@@ -123,7 +123,7 @@ override the saved options for one shell or run.
 | `FLIGHTDECK_ENFORCEMENT` | the `enforcement` option, else off | `1` lets an operator stop the session and token policies hold it to a budget. |
 | `FLIGHTDECK_TOKEN` | the `token` option, else `tok_dev` | Access token. The default is the development seed token and prints a warning; set a real token outside local development. |
 | `FLIGHTDECK_CAPTURE_PROMPTS` | `true` | `false` strips prompt, response and tool-result bodies while keeping metadata and token counts; the plugin then sends no tool arguments either, of tool calls or of permission and skill-command signals, whatever `FLIGHTDECK_CAPTURE_TOOL_INPUTS` says. |
-| `FLIGHTDECK_CAPTURE_TOOL_INPUTS` | `true` | `false` strips tool arguments: of tool and MCP calls, of permission and skill-command signals, and of the model's tool calls in a captured response, which keep the tool's name. Prompts, responses and tool results stay. |
+| `FLIGHTDECK_CAPTURE_TOOL_INPUTS` | `true` | `false` strips tool arguments: of tool and MCP calls, of permission and skill-command signals, and of the model's tool calls in a captured response, which keep the tool's name. Prompts and responses stay. A built-in tool's own event then has no result either: the result is sent only if the next model call's captured message holds it. An MCP call keeps its result. |
 | `FLIGHTDECK_BILLING_MODE` | detected | `metered`, `subscription` or `local`; overrides the billing mode the plugin detects from `claude auth status` and the cloud-provider variables (set `metered` when a subscription runs on extra usage). |
 | `FLIGHTDECK_QUIET` | unset | `1` silences the default-token warning. |
 | `CLAUDE_SESSION_ID` | unset | Forces the session id reported to Flightdeck. |
@@ -148,7 +148,10 @@ servers bundled with other plugins are reported but not gated.
 
 Everything the plugin captures goes only to the Flightdeck server you
 configured, never to a third party. Set `FLIGHTDECK_CAPTURE_PROMPTS=false`
-to keep all content on your machine, tool arguments included;
-`FLIGHTDECK_CAPTURE_TOOL_INPUTS=false` keeps only the arguments of tool
-calls there. The session, tool names and token counts still ship either
-way, so the dashboard stays useful.
+to keep all content on your machine, tool arguments included.
+`FLIGHTDECK_CAPTURE_TOOL_INPUTS=false` alone strips the arguments from
+tool events, from permission and skill-command signals and from the
+model's tool calls; the prompt given to a sub-agent, a message that
+resumes it, the report it hands back, and a created or completed task's
+subject and description are still sent. The session, tool names and token
+counts still ship either way, so the dashboard stays useful.

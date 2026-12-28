@@ -15005,8 +15005,8 @@ captured too.
 
 ### `captureToolInputs` — tool-call arguments
 
-Governs the arguments tools are called with, wherever the plugin sends
-them, and counts as off while `capturePrompts` is off (`resolveConfig` in
+Governs the arguments tools are called with in the three places below,
+and counts as off while `capturePrompts` is off (`resolveConfig` in
 `core/config.mjs`):
 
 - the tool's own event: a `tool_call`'s `tool_input` and the `tool_use`
@@ -15019,7 +15019,10 @@ them, and counts as off while `capturePrompts` is off (`resolveConfig` in
   (`server_tool_use`) included, keeps its `type`, `id` and `name` only.
 
 With the knob off a `tool_call` has no content at all, so the tool's
-response is not on it either; an `mcp_tool_call` keeps its result.
+response is not on it either and is sent only if the `messages` of the
+next `post_call` hold it; an `mcp_tool_call` keeps its result. Arguments
+that are a message or a task's text are sent elsewhere too, as
+conversation, which `capturePrompts` alone governs (below).
 
 The input of a `tool_call` and of a signal passes through the sanitiser,
 a strict whitelist implemented in
@@ -15074,10 +15077,14 @@ is all-or-nothing per session. The plugin keeps the head of a built-in
 tool's output in the tool's own event, at most 2000 characters cut inside
 its structure and the cut values named beside it (see Plugin > Tool
 output); that is a size bound, not a filter, and a result that a
-`post_call` carries in `messages` is whole, as the model was given it. A
-sub-agent's prompt and answer (`incoming_message`, `outgoing_message`)
-are conversation too, though the prompt is an argument of the parent's
-`Agent` call: this knob governs them.
+`post_call` carries in `messages` is whole, as the model was given it.
+
+This knob alone governs the conversation, also where its text is an
+argument of a tool: the prompt of an `Agent` call and the text of a
+`SendMessage` that resumes a sub-agent (the child's `incoming_message`,
+and the user message in its `post_call` content), the report of a
+`SubagentHandback` call (`outgoing_message`), and the subject and
+description of a task (`task_created`, `task_completed`).
 
 The plugin and the sensor cut captured content that would take an
 event past the 768 KiB body limit, marking each cut string (see
@@ -15116,11 +15123,12 @@ rejects.
 
 When `capture_prompts=false`, no event carries content: `has_content` is
 false and `content` null, or both are left out, a tool event has no
-`tool_input`, a signal's `signal_data` holds no tool input, and a failed
-tool's error text is redacted (below). The event still ships, so the
-dashboard shows the session, token counts, and metadata; only the bodies
-are absent. The Prompts tab renders "Prompt capture is not
-enabled for this deployment."
+`tool_input`, and a signal's `signal_data` holds no tool input. The
+plugin also redacts a failed tool's error text, and the workers do for
+the client types named below. The event still ships, so the dashboard
+shows the session, token counts, and metadata; only the bodies are
+absent. The Prompts tab renders "Prompt capture is not enabled for this
+deployment."
 
 A failed tool call's error text is content of both classes at once: a
 command's stderr is a tool result, and an `Edit` failure quotes the
@@ -15147,9 +15155,10 @@ posture.
 A developer who wants the conversation but not the arguments tools were
 called with (commands, file paths, search strings) sets
 `captureToolInputs=false` and keeps `capturePrompts=true`. The arguments
-then leave the tool events, the signals and the model's `tool_use`
-blocks; what the conversation itself quotes of them, in the model's text,
-a tool's result or a sub-agent's prompt, stays. The reverse,
+are then left out of the tool events, the permission and skill-command
+signals and the model's `tool_use` blocks. The conversation stays, with
+what it quotes of them in the model's text or a tool's result, and with
+the messages to and from sub-agents and the text of tasks. The reverse,
 `capturePrompts=false` with `captureToolInputs=true`, sends no tool
 input: a run whose capture is off holds tool names, durations, token
 counts and model names, and no tool inputs or outputs.

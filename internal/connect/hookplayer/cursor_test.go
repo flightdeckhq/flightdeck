@@ -862,7 +862,9 @@ func TestACommandThatHangsIsStopped(t *testing.T) {
 	r := newRig(t, first(t))
 	line := "exec sleep 60"
 	if runtime.GOOS == "windows" {
-		line = "Start-Sleep 60"
+		// Without the block Start-Sleep fails at once: the payload is piped
+		// into it, and it takes no input.
+		line = "& { Start-Sleep 60 }"
 	}
 	for _, closed := range []bool{false, true} {
 		r.install(hooksOf{"beforeSubmitPrompt": {{"command": line, "timeout": 0.3, "failClosed": closed}}})

@@ -15174,11 +15174,11 @@ rejects.
 When `capture_prompts=false`, no event carries content: `has_content` is
 false and `content` null, or both are left out, a tool event has no
 `tool_input`, and a signal's `signal_data` holds no tool input. The
-plugin also redacts a failed tool's error text, and the workers do for
-the client types named below. The event still ships, so the dashboard
-shows the session, token counts, and metadata; only the bodies are
-absent. The Prompts tab renders "Prompt capture is not enabled for this
-deployment."
+plugin and the sensor also redact the error text of a failed tool or MCP
+request, and the workers do for the client types named below. The event
+still ships, so the dashboard shows the session, token counts, and
+metadata; only the bodies are absent. The Prompts tab renders "Prompt
+capture is not enabled for this deployment."
 
 A failed tool call's error text is content of both classes at once: a
 command's stderr is a tool result, and an `Edit` failure quotes the
@@ -15187,6 +15187,9 @@ command's stderr is a tool result, and an `Edit` failure quotes the
 `<redacted>`, with `error_type`, `error_class` and `interrupted` intact.
 That is the tool event's own copy: while prompts are captured, the same
 text can be in the next `post_call`'s `messages`, as any tool result can.
+The sensor has the one knob, and does the same with it off for a failed
+MCP request and for a failed tool of a Claude Agent SDK run; it also
+leaves out `error.data`, the MCP server's own.
 The workers service applies the session's stored capture posture to the
 same field for every client type the registry marks as stripping tool
 error text (the hook-based clients and OTLP), so a forged per-event flag

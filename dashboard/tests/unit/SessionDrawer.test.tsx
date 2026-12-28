@@ -1080,6 +1080,38 @@ describe("SessionDrawer", () => {
     expect(runtimePanel.textContent ?? "").not.toContain("[object Object]");
   });
 
+  // Ingestion takes any JSON as the context's values. String() of the first
+  // of these throws; React refuses an object as text.
+  it.each(['{"toString":"x","valueOf":"y"}', '[{"toString":"x"}]', '{"a":1}', '["a",null]', "7", "true", '""', "null"])(
+    "opens the run and its context panels when the context's values are %s",
+    (json) => {
+      const v: unknown = JSON.parse(json);
+      const server = { name: v, transport: v, version: v, protocol_version: v, instructions: v, server_url: v };
+      const contexts: Record<string, unknown>[] = [
+        { custom: v, hostname: v, os: v, arch: v, orchestration: v, git_commit: v, k8s_node: v, compose_service: v },
+        { hostname: "h", frameworks: v, mcp_servers: v },
+        { hostname: "h", frameworks: ["f/1.0", v], mcp_servers: [v, server, { ...server, capabilities: v }] },
+      ];
+      for (const context of contexts) {
+        mockSessionOverride = { context };
+        const { unmount } = render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+        for (const panel of ["runtime-panel", "mcp-servers-panel"]) {
+          const toggle = screen.queryByTestId(`${panel}-toggle`);
+          if (toggle) fireEvent.click(toggle);
+        }
+        expect(screen.getByTestId("session-metadata-bar")).toBeInTheDocument();
+        unmount();
+      }
+    },
+  );
+
+  it("shows a context value that has no text of its own as its JSON", () => {
+    mockSessionOverride = { context: { evil: JSON.parse('{"toString":"x","valueOf":"y"}') } };
+    render(<SessionDrawer sessionId="s1" onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId("runtime-panel-toggle"));
+    expect(screen.getByTestId("runtime-value-evil")).toHaveTextContent('{"toString":"x","valueOf":"y"}');
+  });
+
   it("RUNTIME panel combines git fields into a single row", () => {
     mockSessionOverride = {
       context: {

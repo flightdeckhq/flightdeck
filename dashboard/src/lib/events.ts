@@ -1,5 +1,6 @@
 import { formatCost, formatDuration, formatLatencyMs } from "./agents-format";
 import { entryFor } from "./entry-for";
+import { jsonText } from "./json-text";
 import type { AgentEvent, EventPayloadFields, ServerToolUse } from "./types";
 
 /* ---- Directive activity color helper ---- */
@@ -400,12 +401,12 @@ export function getEventDetail(event: AgentEvent): string {
       // policy_decision_post chip: surface when the cumulative usage
       // crossed a threshold this call.
       const pdp = event.payload?.policy_decision_post;
-      if (pdp) parts.push(`policy:${pdp.decision}`);
+      if (pdp) parts.push(`policy:${jsonText(pdp.decision)}`);
       // Rate-limit pressure chip: <10% remaining tokens.
       const pm = event.payload?.provider_metadata;
       if (
-        pm?.ratelimit_remaining_tokens != null &&
-        pm?.ratelimit_limit_tokens != null &&
+        typeof pm?.ratelimit_remaining_tokens === "number" &&
+        typeof pm.ratelimit_limit_tokens === "number" &&
         pm.ratelimit_remaining_tokens / pm.ratelimit_limit_tokens < 0.1
       ) {
         parts.push(`rate-limit ${pm.ratelimit_remaining_tokens.toLocaleString()} left`);
@@ -421,7 +422,7 @@ export function getEventDetail(event: AgentEvent): string {
       const via = event.payload?.estimated_via;
       if (via && via !== "tiktoken") parts.push(`est:${via}`);
       const pdp = event.payload?.policy_decision_pre;
-      if (pdp) parts.push(`policy:${pdp.decision}`);
+      if (pdp) parts.push(`policy:${jsonText(pdp.decision)}`);
       return joinDetail(parts);
     }
     case "embeddings": {
@@ -439,8 +440,8 @@ export function getEventDetail(event: AgentEvent): string {
       const parts: string[] = [];
       if (err && typeof err !== "string") {
         parts.push(err.error_type);
-        if (err.provider_error_code) parts.push(err.provider_error_code);
-        else if (err.provider) parts.push(err.provider);
+        if (err.provider_error_code) parts.push(jsonText(err.provider_error_code));
+        else if (err.provider) parts.push(jsonText(err.provider));
       } else {
         parts.push("llm error");
       }
@@ -496,9 +497,9 @@ export function getEventDetail(event: AgentEvent): string {
       const oldName = (p?.name_old as string | undefined) ?? "?";
       const newName = (p?.name_new as string | undefined) ?? "?";
       const orphaned = p?.policy_entries_orphaned as
-        | { count?: number }
+        | { count?: unknown }
         | undefined;
-      const orphanCount = orphaned?.count ?? 0;
+      const orphanCount = typeof orphaned?.count === "number" ? orphaned.count : 0;
       const base = `name drift: ${oldName} → ${newName}`;
       return orphanCount > 0
         ? `${base} (${orphanCount} entries orphaned)`
@@ -714,9 +715,9 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
       const rows: [string, string][] = [["Tool", event.tool_name ?? "unknown"]];
       const failure = toolFailure(event);
       if (failure) {
-        rows.push(["Error type", failure.error_type || NO_VALUE]);
-        if (failure.error_class) rows.push(["Error class", failure.error_class]);
-        if (failure.message) rows.push(["Error", failure.message]);
+        rows.push(["Error type", failure.error_type ? jsonText(failure.error_type) : NO_VALUE]);
+        if (failure.error_class) rows.push(["Error class", jsonText(failure.error_class)]);
+        if (failure.message) rows.push(["Error", jsonText(failure.message)]);
         if (failure.interrupted != null) {
           rows.push(["Interrupted", failure.interrupted ? "yes" : "no"]);
         }
@@ -775,15 +776,15 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
       if (oldName) rows.push(["Old name", oldName]);
       if (newName) rows.push(["New name", newName]);
       const orphaned = p?.policy_entries_orphaned as
-        | { count?: number; affected_policies?: string[] }
+        | { count?: unknown; affected_policies?: unknown }
         | undefined;
       if (orphaned?.count != null) {
-        rows.push(["Entries orphaned", String(orphaned.count)]);
+        rows.push(["Entries orphaned", jsonText(orphaned.count)]);
       }
-      if (orphaned?.affected_policies?.length) {
+      if (Array.isArray(orphaned?.affected_policies) && orphaned.affected_policies.length > 0) {
         rows.push([
           "Affected policies",
-          orphaned.affected_policies.join(", "),
+          orphaned.affected_policies.map(jsonText).join(", "),
         ]);
       }
       if (rows.length === 0) {
@@ -812,7 +813,7 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
         // directive_result that accidentally carries the structured
         // shape still renders instead of blowing up.
         const err = event.payload.error;
-        rows.push(["Error", typeof err === "string" ? err : err.error_type]);
+        rows.push(["Error", typeof err === "string" ? err : jsonText(err.error_type ?? "")]);
       }
       if (rows.length === 0) {
         rows.push(["Event", "directive result"]);
@@ -845,15 +846,15 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
       ];
       if (err && typeof err !== "string") {
         rows.push(["Error type", err.error_type]);
-        rows.push(["Provider", err.provider || "unknown"]);
+        rows.push(["Provider", err.provider ? jsonText(err.provider) : "unknown"]);
         if (err.http_status != null) {
-          rows.push(["HTTP status", String(err.http_status)]);
+          rows.push(["HTTP status", jsonText(err.http_status)]);
         }
         if (err.provider_error_code) {
-          rows.push(["Provider code", err.provider_error_code]);
+          rows.push(["Provider code", jsonText(err.provider_error_code)]);
         }
         if (err.error_message) {
-          rows.push(["Message", err.error_message]);
+          rows.push(["Message", jsonText(err.error_message)]);
         }
       }
       return rows;
@@ -911,7 +912,7 @@ export function getSummaryRows(event: AgentEvent): [string, string][] {
       // failed without expanding.
       const err = p?.error;
       if (err && typeof err !== "string") {
-        rows.push(["Error", err.error_type]);
+        rows.push(["Error", jsonText(err.error_type ?? "")]);
       }
       return rows;
     }

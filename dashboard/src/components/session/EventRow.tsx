@@ -15,6 +15,7 @@ import {
   REDACTED_ERROR_MESSAGE,
   toolFailure,
 } from "@/lib/events";
+import { jsonText } from "@/lib/json-text";
 import { getProvider } from "@/lib/models";
 import { SyntaxJson } from "@/components/ui/syntax-json";
 import type { AgentEvent } from "@/lib/types";
@@ -185,10 +186,12 @@ export function EventErrorIndicator({ event }: { event: AgentEvent }) {
     typeof err === "string"
       ? err
       : typeof err === "object"
-        ? (errMessage !== REDACTED_ERROR_MESSAGE && errMessage) ||
-          (err as { error_class?: string }).error_class ||
-          (err as { error_type?: string }).error_type ||
-          fallback
+        ? jsonText(
+            (errMessage !== REDACTED_ERROR_MESSAGE && errMessage) ||
+              (err as { error_class?: string }).error_class ||
+              (err as { error_type?: string }).error_type ||
+              fallback,
+          )
         : fallback;
   const testId = mcp
     ? `mcp-error-indicator-${event.id}`

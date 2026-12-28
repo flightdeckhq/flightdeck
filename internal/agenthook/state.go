@@ -156,22 +156,6 @@ func (s state) write(name string, v any) error {
 	return err
 }
 
-// remove deletes a file of the folder, trying again until ctx ends. One that
-// is not there is no error.
-func (s state) remove(ctx context.Context, name string) error {
-	for i := 0; ; i++ {
-		err := gone(os.Remove(filepath.Join(s.dir, name)))
-		if err == nil || i == renameTries {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(lockPoll):
-		}
-	}
-}
-
 // update changes one file of the folder under the lock. v starts as the
 // file's content, or as it is when there is none. Nothing is written when
 // change returns false, or over a file that could not be read.

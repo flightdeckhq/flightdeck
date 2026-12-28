@@ -1038,6 +1038,79 @@ func TestAKeptEventThatCannotBeDeleted(t *testing.T) {
 	}
 }
 
+// A gate goes on past a kept event whose file stays, though it has only
+// gateOwed for all of them. On a slow machine the first alone can take that
+// long, so one gate of a few is enough.
+func TestAGateGoesOnPastAKeptEventThatCannotBeDeleted(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	h.post(tool("s", "0"), tool("s", "1"))
+	s.got()
+	s.answers(nil)
+	ids := h.ids("s", "0", "1", "own")
+	h.hold()
+	var got []string
+	for range 5 {
+		h.gate(tool("s", "own"))
+		got = append(got, uniques(s.got(), ids))
+		if got[len(got)-1] == "own 0 1" {
+			return
+		}
+	}
+	t.Errorf("gates sent %q, want own 0 1", got)
+}
+
+// However many files stay, a hook waits for them once and not for each: its
+// own event comes after.
+func TestAHookWaitsOnceForFilesThatCannotBeDeleted(t *testing.T) {
+	const kept = 30
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	for i := range kept {
+		h.post(tool("s", fmt.Sprint(i)))
+	}
+	s.got()
+	s.answers(nil)
+	h.hold()
+	start := time.Now()
+	h.post(tool("s", "own"))
+	// By its pauses alone, a wait for each cannot take less than this.
+	if took, each := time.Since(start), kept*renameTries*lockPoll; took >= each {
+		t.Errorf("took %s, want less than %s", took, each)
+	}
+	if n := len(s.got()); n != kept+1 {
+		t.Errorf("%d requests, want %d", n, kept+1)
+	}
+}
+
+// That wait ends with the hook's time. A whole one cannot take less than its
+// pauses, so one of a few that does is enough on a slow machine.
+func TestTheWaitForAFileEndsWithTheHooksTime(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	h.post(tool("s", "0"))
+	h.hold()
+	h.hook(func(ctx context.Context, r *Run) []byte {
+		ctx, over := context.WithCancel(ctx)
+		over()
+		r.held = h.names(owedDir)
+		const whole = renameTries * lockPoll
+		took := whole
+		for range 5 {
+			start := time.Now()
+			r.dropHeld(ctx)
+			took = min(took, time.Since(start))
+		}
+		if took >= whole || len(r.held) != 1 {
+			t.Errorf("waited %s for %q after the hook's time was over", took, r.held)
+		}
+		return nil
+	})
+}
+
 func TestARefusedTokenIsNoted(t *testing.T) {
 	s := newServer(t)
 	h := newHookTest(t, s.URL)

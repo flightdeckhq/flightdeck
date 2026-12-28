@@ -110,8 +110,10 @@ type Run struct {
 	// on kept events, of gateOwed.
 	reports   bool
 	gateSpent time.Duration
-	// passed holds the names of kept events that cannot be read or deleted.
+	// passed holds the names of kept events that cannot be read or deleted,
+	// held those of them that are done with and only wait to be deleted.
 	passed map[string]bool
+	held   []string
 	// longest is the longest a request of this run took to be answered.
 	longest time.Duration
 }

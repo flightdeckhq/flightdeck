@@ -5778,9 +5778,11 @@ stored before anything is counted. What a request given up does lose is
 its answer, and with it a directive, which the server hands out once. So no
 hook starts a kept event when less is left of its time than the longest of
 its requests took so far, the connection not counted. On Windows a file
-cannot be deleted while a virus scanner or another hook has it open: the
-hook tries again for a tenth of a second, then passes over that event, which
-holds up nothing and is sent once more by the next hook.
+cannot be deleted while a virus scanner or another hook has it open. The
+hook then goes on with the events behind it and only after them tries again
+to delete what stayed, all of it together at most 50 times, 2 ms apart, and
+never past its time for kept events. An event whose file still stays is sent
+again by the next hook, which costs that hook one request.
 
 **State** is in the agent's folder beside the saved file, with mode 0700
 and 0600 for its files:

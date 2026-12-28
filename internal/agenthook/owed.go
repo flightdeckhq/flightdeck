@@ -128,6 +128,7 @@ func (r *Run) sendOwed(ctx context.Context) bool {
 		return false
 	}
 	defer lock.Release()
+	defer r.dropHeld(ctx) // under the lock, or another hook sends them again
 	// Again until none is left: another hook may keep one meanwhile.
 	for {
 		names := r.pending()
@@ -167,7 +168,7 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 		if age < owedFor {
 			r.pass(name)
 		} else {
-			r.drop(ctx, name)
+			r.drop(name)
 		}
 		return true
 	}
@@ -186,7 +187,7 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 			}
 		}
 	}
-	r.drop(ctx, name)
+	r.drop(name)
 	return true
 }
 
@@ -199,11 +200,27 @@ func (r *Run) inTime(ctx context.Context) bool {
 }
 
 // drop deletes a kept event that is done with. One whose file stays is
-// passed over, not held against the others: the next hook sends it again,
-// and by its id the server stores it once.
-func (r *Run) drop(ctx context.Context, name string) {
-	if r.state.remove(ctx, filepath.Join(owedDir, name)) != nil {
+// passed over at once, because a gate has little time for those behind it,
+// and is left to dropHeld.
+func (r *Run) drop(name string) {
+	if gone(os.Remove(r.owedPath(name))) != nil {
 		r.pass(name)
+		r.held = append(r.held, name)
+	}
+}
+
+// dropHeld tries again to delete the files that drop could not, all of them
+// together renameTries times at most and never past ctx. An event whose file
+// stays all the same is sent again by the next hook, and by its id the
+// server stores it once.
+func (r *Run) dropHeld(ctx context.Context) {
+	for i := 0; i < renameTries && len(r.held) > 0; i++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(lockPoll):
+		}
+		r.held = slices.DeleteFunc(r.held, func(name string) bool { return gone(os.Remove(r.owedPath(name))) == nil })
 	}
 }
 

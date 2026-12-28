@@ -33,7 +33,8 @@ reported from start to end:
   and the prompt and response bodies while `FLIGHTDECK_CAPTURE_PROMPTS`
   is on (tool results included, and the model's tool calls with their
   whole arguments, such as the body of a written file, while
-  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` is on too). Each turn also carries the session's billing mode: a Claude
+  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` is on too). Each turn also carries the
+  session's billing mode: a Claude
   subscription login is `subscription` (not counted as spend), an API
   key or a Bedrock / Vertex AI / Foundry session is `metered`.
 - A turn that ends on an API error (rate limit, overload, authentication,

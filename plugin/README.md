@@ -59,7 +59,7 @@ To disable either capture knob:
 
 ```bash
 export FLIGHTDECK_CAPTURE_PROMPTS=false       # send no content: prompts, responses, tool arguments and results
-export FLIGHTDECK_CAPTURE_TOOL_INPUTS=false   # strip only the arguments of tool calls, wherever they appear
+export FLIGHTDECK_CAPTURE_TOOL_INPUTS=false   # strip only the arguments of tool calls
 ```
 
 **Cost follows how the session is billed.** At session start the plugin

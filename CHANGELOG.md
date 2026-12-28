@@ -33,10 +33,10 @@ upgrade notes say what older versions may have left on your server.
   installs do not update themselves). Those of v0.11.0 keep working, but
   they do not match every MCP policy entry that you add, or type again, on
   the new server: not one for a `ws://` or `wss://` server, not one with a
-  `${VAR}` reference, not one spelled otherwise than the agent spells the
-  address, and in the sensor not one for an IPv6 address in brackets.
-  There, a deny entry blocks nothing and an allow entry lets nothing
-  through.
+  `${VAR}` reference, in the sensor not one for an IPv6 address in
+  brackets, and not always one spelled otherwise than the agent spells the
+  address. Where they do not match it, a deny entry blocks nothing and an
+  allow entry lets nothing through.
 - **The text of failed Claude Agent SDK runs, with capture off.** The
   sensor of v0.9.0 to v0.11.0 sent the result text of a failed run, up to
   1,000 characters, with `capture_prompts` off too, and the server stored
@@ -66,30 +66,52 @@ upgrade notes say what older versions may have left on your server.
                            AND capture_prompts IS NOT TRUE);
   ```
 
-  Runs with capture on keep their text. A backup taken before still holds
-  all of it, the copy the first start makes included.
+  Runs with capture on keep their text. A run that was resumed counts by
+  the setting it first started with: begun with capture on, it keeps the
+  text of a later part with capture off, and begun with it off, it also
+  loses that of a later part with capture on. A backup taken before still
+  holds all of the text, the copy the first start makes included.
 - **The text of failed MCP requests, with capture off.** The sensor of
   v0.11.0 and earlier sent the error message of a failed request to an MCP
   server, and the error data the server returned, with `capture_prompts`
   off too. Flightdeck stored both with the event, where they stay.
-  Updating the sensor stops it.
+  Updating the sensor stops it; updating the server alone does not.
 - **Tool input of Claude Code sessions, with capture off.** With
   `FLIGHTDECK_CAPTURE_PROMPTS=false` the plugin of v0.11.0 and earlier
   still sent what tools were called with. The server kept the input of
   tool calls out of its database, but stored that of permission prompts
   and refusals (from v0.8.0 on), and those events keep it. Every event
   also passes through the file of the server's message bus, where it
-  stays for up to 72 hours by default. Updating the plugin stops it;
-  updating the server alone does not.
+  stays for up to 72 hours by default. Updating the plugin stops the
+  sending; updating the server alone stops only the storing of the input
+  of permission prompts and refusals.
 - **Secrets in the addresses of MCP servers.** The sensor and the plugin
   of v0.11.0 and earlier sent the values of environment variables that a
   server's address refers to, and a URL's password and query as typed. On
   a server that ran with them, look in events about MCP servers, such as
-  `mcp_server_attached`, `mcp_policy_user_remembered`, `policy_mcp_warn`
-  and `policy_mcp_block`, and in a run's list of MCP servers: what is
-  stored there stays. An MCP policy entry saved with a credential keeps it
-  until you type the entry again without it, which you do once your agents
-  are updated. Change every credential that was in such an address.
+  `mcp_server_attached`, `mcp_server_name_changed`,
+  `mcp_policy_user_remembered`, `policy_mcp_warn` and `policy_mcp_block`,
+  and in a run's list of MCP servers: what is stored there stays. Updating
+  the sensor and the plugin stops the sending; updating the server alone
+  does not.
+  An MCP policy entry saved with a credential keeps it until you type the
+  entry again without it, which you do once your agents are updated.
+  Change every credential that was in such an address.
+- **Changes that can need an edit in your code or setup,** each explained
+  under Changed:
+  - A policy block or a stop on Anthropic's `messages.stream()` is raised
+    by the `with`: a handler around `stream()` alone no longer catches it.
+  - `close()` and `with` work on a litellm stream only where the installed
+    litellm has them.
+  - A litellm custom provider that sends its request through a patched SDK
+    is reported twice, and both calls count toward a token budget.
+  - The sensor's `mcp` extra needs mcp 1.30 or later; a CrewAI installed
+    beside it must be 1.15.29 or later.
+  - A custom directive sent to a flavor no longer goes to its sub-agents.
+  - `context_facets` on `GET /v1/fleet` holds nine keys only; `frameworks`
+    and the keys that differ for every run are among those gone.
+  - With a NATS cluster of your own over TLS, name more than one of its
+    servers in `--nats-url`.
 
 **Known limits**
 
@@ -104,13 +126,13 @@ upgrade notes say what older versions may have left on your server.
 - **A secret in an MCP server's address stays on the machine.** An address
   can refer to an environment variable (`npx srv --key ${API_KEY}`), or
   hold a password or a token (`https://user:pass@host/mcp?key=...`). Until
-  now the variable's value was in the sensor's `mcp_server_attached` and in
-  the Claude Code plugin's `mcp_policy_user_remembered` event and its file
-  of remembered approvals, and a URL's password and query were in
-  `policy_mcp_warn`, `policy_mcp_block`, the run's list of MCP servers and
-  the sensor's error message. All of them now show the reference as it is
-  written and a URL without its user name, password, query and fragment. A
-  token that an agent's own code puts into a URL's path or a command's
+  now the variable's value was in the sensor's `mcp_server_attached` and
+  `mcp_server_name_changed` and in the Claude Code plugin's
+  `mcp_policy_user_remembered` event and its file of remembered approvals,
+  and a URL's password and query were in `policy_mcp_warn`,
+  `policy_mcp_block`, the run's list of MCP servers and the sensor's error
+  message. All of them now show the reference as it is written and a URL
+  without its user name, password, query and fragment. A token that an agent's own code puts into a URL's path or a command's
   arguments cannot be told from the rest and is still shown: hand it over
   in a header or an environment variable. Events already stored keep what
   they have. An approval in the plugin's file that holds a value is
@@ -544,8 +566,7 @@ upgrade notes say what older versions may have left on your server.
   spelling that version 0.11 took: an IPv6 address without its brackets
   (`https://::1:8080/mcp`), a host in Unicode, `127.1`, an IPv6 zone, a
   port over 65535, a backslash.
-  [guides/mcp-protection-policy.md](guides/mcp-protection-policy.md) says
-  how to write an address.
+  `guides/mcp-protection-policy.md` says how to write an address.
 - **The sensor and the Claude Code plugin read addresses by the same
   algorithm.** An entry with a `${VAR}` reference applies on each host to
   the server the reference stands for there, and an entry for a `ws://` or

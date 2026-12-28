@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,6 +142,18 @@ func types(q []request) string {
 		out = append(out, name)
 	}
 	return strings.Join(out, " ")
+}
+
+// stored is what the server keeps of the requests: each event once, by its
+// id. A gate has little time for kept events, so a later hook can send one
+// again that the server has.
+func stored(q []request) []request {
+	seen := map[any]bool{}
+	return slices.DeleteFunc(slices.Clone(q), func(r request) bool {
+		id, again := r.body["id"], seen[r.body["id"]]
+		seen[id] = true
+		return id != nil && again
+	})
 }
 
 func begin(session string) Event {
@@ -562,48 +575,77 @@ func TestAStopThatComesWithTheEnd(t *testing.T) {
 }
 
 // A gate that starts a session again does not overtake the kept end of the
-// run before, which would close the new one.
+// run before, which would close the new one. Its time can end while the
+// server has a request, and a file can stay: a later hook then sends that
+// event again, and the order still holds for what the server stores.
 func TestAGatesStartStaysBehindTheKeptEnd(t *testing.T) {
-	s := newServer(t)
-	h := newHookTest(t, s.URL)
-	s.hands(t, h, map[string][]string{"s": {stopOne}})
-	h.report(begin("s"))
-	s.answers(status(503, ""))
-	h.control(true, func(ctx context.Context, r *Run) { r.EndStopped(ctx, Event{Session: "s"}) })
-	s.got()
-	s.answers(nil)
-	h.control(true, func(ctx context.Context, r *Run) {
-		// Another session's start waits for nobody.
-		if sent, err := r.Post(ctx, begin("other")); !sent || err != nil {
-			t.Errorf("sent = %v, %v", sent, err)
-		}
-	})
-	if got := s.got(); len(got) == 0 || got[0].body["session_id"] != sessionIDOf(t, h, "other") {
-		t.Errorf("sent %q, want the other session's start first", types(got))
-	}
+	for _, tc := range []struct {
+		name string
+		lost int32 // the request of the gate that gets no answer in time
+		held bool  // the kept events' files cannot be deleted
+	}{
+		{name: "in time"},
+		{name: "the end's answer is lost", lost: 1},
+		{name: "the start's answer is lost", lost: 2},
+		{name: "the files stay", held: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newServer(t)
+			h := newHookTest(t, s.URL)
+			s.hands(t, h, map[string][]string{"s": {stopOne}})
+			h.report(begin("s"))
+			s.answers(status(503, ""))
+			h.control(true, func(ctx context.Context, r *Run) { r.EndStopped(ctx, Event{Session: "s"}) })
+			s.got()
+			s.answers(nil)
+			h.control(true, func(ctx context.Context, r *Run) {
+				// Another session's start waits for nobody.
+				if sent, err := r.Post(ctx, begin("other")); !sent || err != nil {
+					t.Errorf("sent = %v, %v", sent, err)
+				}
+			})
+			if got := s.got(); len(got) == 0 || got[0].body["session_id"] != sessionIDOf(t, h, "other") {
+				t.Errorf("sent %q, want the other session's start first", types(got))
+			}
+			h.report(tool("other", "1")) // and the end, if it did not fit into the gate's time
 
-	s.answers(status(503, ""))
-	h.control(true, func(ctx context.Context, r *Run) {
-		_ = r.LiftStop(ctx, "s")
-		_, _ = r.Post(ctx, finish("s"))
-	})
-	s.got()
-	s.answers(nil)
-	h.control(true, func(ctx context.Context, r *Run) {
-		if _, err := r.Post(ctx, Event{Type: sessionStart, Session: "s", Unique: "resume"}); err != nil {
-			t.Error(err)
-		}
-	})
-	h.report() // whatever did not fit into the gate's time
-	h.report(tool("s", "1"))
-	if got := types(s.got()); got != "session_end/normal_exit session_start tool_call" {
-		t.Errorf("sent %q", got)
+			s.answers(status(503, ""))
+			h.control(true, func(ctx context.Context, r *Run) {
+				_ = r.LiftStop(ctx, "s")
+				_, _ = r.Post(ctx, finish("s"))
+			})
+			s.got()
+			if tc.held {
+				h.hold()() // skips the test here where no file can be held
+			}
+			var requests atomic.Int32
+			s.answers(func(w http.ResponseWriter, q *http.Request) {
+				n := requests.Add(1)
+				if tc.held && n == 1 {
+					h.hold() // until the test is over
+				}
+				if n == tc.lost {
+					<-q.Context().Done()
+				}
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
+			})
+			h.control(true, func(ctx context.Context, r *Run) {
+				if _, err := r.Post(ctx, Event{Type: sessionStart, Session: "s", Unique: "resume"}); err != nil {
+					t.Error(err)
+				}
+			})
+			s.answers(nil)
+			h.report(tool("s", "1")) // and whatever the gate left
+			if q := s.got(); types(stored(q)) != "session_end/normal_exit session_start tool_call" {
+				t.Errorf("sent %q", types(q))
+			}
+			h.control(true, func(_ context.Context, r *Run) {
+				if !r.Started("s", "") {
+					t.Error("the restarted session does not count as started")
+				}
+			})
+		})
 	}
-	h.control(true, func(_ context.Context, r *Run) {
-		if !r.Started("s", "") {
-			t.Error("the restarted session does not count as started")
-		}
-	})
 }
 
 // An agent without words is one no directive acts on.
@@ -760,10 +802,9 @@ func TestAGatesEndStaysBehindKeptEvents(t *testing.T) {
 	s.got()
 	s.answers(nil)
 	h.control(true, func(ctx context.Context, r *Run) { r.EndStopped(ctx, Event{Session: "s"}) })
-	h.report() // whatever did not fit into the gate's time
-	h.report(tool("other", "1"))
-	if got := types(s.got()); got != "post_call session_end/directive_shutdown tool_call" {
-		t.Errorf("sent %q", got)
+	h.report(tool("other", "1")) // and whatever the gate left
+	if q := s.got(); types(stored(q)) != "post_call session_end/directive_shutdown tool_call" {
+		t.Errorf("sent %q", types(q))
 	}
 }
 

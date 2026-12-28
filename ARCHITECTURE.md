@@ -10123,7 +10123,10 @@ a generic message, and the cause goes to the log first (`slog.Error`), so
 no 500 leaves the operator without a reason. A search, or a list of
 sessions or events, that the client cancelled has not failed: the
 dashboard cancels a running one when its text or filter changes. It gets
-no answer, and its cause is logged at debug level only.
+no answer, and its cause is logged at debug level only. One the client
+gives up at the end of the 30-second time limit has failed and is logged
+as an error: the dashboard's own limit is as long and mostly ends first,
+so a request cancelled in its last 5 seconds counts as out of time.
 
 | Method | Path | Purpose |
 |---|---|---|

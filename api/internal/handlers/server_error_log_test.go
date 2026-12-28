@@ -65,12 +65,18 @@ func serveRead(ctx context.Context, t *testing.T, handler http.Handler, target s
 }
 
 // A list request the store fails is answered with the generic message
-// and logs the cause. One that ran into its deadline is such a failure.
+// and logs the cause. One that ran out of time is such a failure, whether
+// its deadline passed or the client gave up a moment before it, as the
+// dashboard does.
 func TestListHandlers_LogTheCauseOfA500(t *testing.T) {
 	expired, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
 	defer cancel()
+	givenUp, giveUp := context.WithTimeout(t.Context(), time.Second)
+	giveUp()
 	for _, tc := range failingReads {
-		for state, ctx := range map[string]context.Context{"in time": t.Context(), "timed out": expired} {
+		for state, ctx := range map[string]context.Context{
+			"in time": t.Context(), "timed out": expired, "given up at the time limit": givenUp,
+		} {
 			t.Run(tc.name+" "+state, func(t *testing.T) {
 				rec, logs := serveRead(ctx, t, tc.handler, tc.target)
 				if rec.Code != http.StatusInternalServerError {
@@ -89,9 +95,9 @@ func TestListHandlers_LogTheCauseOfA500(t *testing.T) {
 
 // A list request the client cancelled logs no error, whatever the store
 // says of the query it cut short, and gets no answer. The debug line
-// keeps the cause.
+// keeps the cause. The request has the REST timeout's 30 seconds left.
 func TestListHandlers_ACancelledRequestIsNoError(t *testing.T) {
-	cancelled, cancel := context.WithCancel(t.Context())
+	cancelled, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	cancel()
 	for _, tc := range failingReads {
 		t.Run(tc.name, func(t *testing.T) {

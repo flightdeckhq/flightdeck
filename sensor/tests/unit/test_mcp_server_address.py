@@ -230,7 +230,7 @@ def _assert_accepted_by_ingestion(event: dict[str, Any]) -> None:
 
 _COMMAND = _stdio("npx", "-y", "srv", "--api-key", "${API_KEY}", "--old", "$API_KEY")
 _COMMAND_SHOWN = "stdio://npx -y srv --api-key ${API_KEY} --old $API_KEY"
-_URL = f"https://user:{PLANTED}@MCP.example.com:443/mcp?token={PLANTED}#{PLANTED}"
+_URL = f"https://{PLANTED}:{PLANTED}@MCP.example.com:443/mcp?token={PLANTED}#{PLANTED}"
 _URL_SHOWN = "https://mcp.example.com/mcp"
 
 
@@ -244,6 +244,7 @@ _URL_SHOWN = "https://mcp.example.com/mcp"
     ids=["command", "http", "sse"],
 )
 @pytest.mark.parametrize("outcome", ["allow", "warn", "block", "mode-default"])
+@pytest.mark.parametrize("capture_prompts", [True, False])
 async def test_no_secret_of_a_servers_address_leaves_the_process(
     plane: _ControlPlane,
     monkeypatch: pytest.MonkeyPatch,
@@ -254,6 +255,7 @@ async def test_no_secret_of_a_servers_address_leaves_the_process(
     target: Any,
     shown: str,
     outcome: str,
+    capture_prompts: bool,
 ) -> None:
     """Everything the sensor sends, logs, prints, writes or raises for a
     server whose address holds a secret: every request whole, not the
@@ -269,7 +271,7 @@ async def test_no_secret_of_a_servers_address_leaves_the_process(
         "mode-default": [],
     }[outcome]
     plane.policies["global"] = _policy("allowlist", *entries)
-    _init(plane, capture_prompts=True)
+    _init(plane, capture_prompts=capture_prompts)
 
     async with _connected(transport, target, _info("srv")) as session:
         blocked = await _use_every_operation(session)

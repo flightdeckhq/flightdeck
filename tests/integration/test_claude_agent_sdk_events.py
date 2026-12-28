@@ -928,11 +928,13 @@ def _policy_request(method: str, flavor: str, body: dict[str, Any] | None = None
 
 
 @pytest.mark.usefixtures("sensor_reset")
+@pytest.mark.parametrize("capture_prompts", [True, False])
 def test_a_policy_block_names_a_servers_reference_and_not_its_value(
     fake_cli: dict[str, Any],
     unique_flavor: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capture_prompts: bool,
 ) -> None:
     """The definition is in the project's ``.mcp.json``, which the CLI
     expands from its environment; the policy entry has the same reference."""
@@ -958,7 +960,7 @@ def test_a_policy_block_names_a_servers_reference_and_not_its_value(
     }
     _policy_request("POST", unique_flavor, {"entries": [entry]})
     try:
-        _run(capture_prompts=True)
+        _run(capture_prompts=capture_prompts)
     finally:
         _policy_request("DELETE", unique_flavor)
 

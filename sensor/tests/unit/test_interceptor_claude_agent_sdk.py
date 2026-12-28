@@ -1108,6 +1108,7 @@ def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
     ],
     ids=["command", "url", "whole url", "host"],
 )
+@pytest.mark.parametrize("capture_prompts", [True, False])
 def test_no_value_of_a_definitions_reference_leaves_the_process(
     patched: Any,
     monkeypatch: pytest.MonkeyPatch,
@@ -1115,9 +1116,10 @@ def test_no_value_of_a_definitions_reference_leaves_the_process(
     caplog: pytest.LogCaptureFixture,
     spec: dict[str, Any],
     shown: str,
+    capture_prompts: bool,
 ) -> None:
     sdk, seen = patched
-    session, queue = _session()
+    session, queue = _session(capture_prompts=capture_prompts)
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     caplog.set_level("DEBUG")
     _load_policy(session, "allowlist")

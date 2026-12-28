@@ -957,9 +957,55 @@ func (s *Store) sumSeriesValues(
 	return total, err
 }
 
+// parentSessionDimension is the group_by value whose series are parent
+// sessions.
+const parentSessionDimension = "parent_session_id"
+
+// firstChildSQL is true for a session s that its parent started first;
+// of siblings that started in the same millisecond, for the one with the
+// lowest id, so a parent has exactly one. The siblings are ranked once
+// for the whole query, not once per session, so a parent with thousands
+// of sub-agents costs no more than as many small ones.
+const firstChildSQL = `s.session_id IN (SELECT ranked.session_id FROM (
+			SELECT session_id, ROW_NUMBER() OVER (
+				PARTITION BY parent_session_id ORDER BY started_at, session_id) AS place
+			FROM sessions WHERE parent_session_id IS NOT NULL) ranked
+		WHERE ranked.place = 1)`
+
+// subagentMetricUnderParentExpr is subagentMetricExpr for a query with
+// parent_session_id on one of its axes. A session s that has a parent is
+// then in its parent's series, so its row is what s adds to the metric
+// of that parent, not the metric of s as a parent. A session without a
+// parent is in the (root) series and keeps the metric of its own.
+func (s *Store) subagentMetricUnderParentExpr(metric string) (selectExpr, aggregate, whereExtra string) {
+	ownExpr, aggregate, ownWhere := s.subagentMetricExpr(metric)
+	var share string
+	switch metric {
+	case "child_token_sum":
+		// Per-row: s and everything below it are the parent's
+		// descendants.
+		share = "COALESCE(st.total_tokens, 0)"
+	case "child_count":
+		share = "1"
+	case "parent_to_first_child_latency_ms":
+		// Per-row: ms from the parent's start to the start of s, for the
+		// parent's first child only, so a parent has one value.
+		share = s.d.SecondsBetween("s.started_at", `(SELECT p.started_at FROM sessions p
+		          WHERE p.session_id = s.parent_session_id)`) + " * 1000"
+		whereExtra = " AND ((s.parent_session_id IS NULL" + ownWhere + ")" +
+			" OR (s.parent_session_id IS NOT NULL AND " + firstChildSQL + "))"
+	default:
+		// parent_token_sum: the row's whole subtree already is what s
+		// adds to its parent. The parent's own tokens are in no row of
+		// its series; they count in the series the parent itself is in.
+		return ownExpr, aggregate, ownWhere
+	}
+	return "CASE WHEN s.parent_session_id IS NULL THEN " + ownExpr + " ELSE " + share + " END", aggregate, whereExtra
+}
+
 // subagentMetricExpr returns the per-session SQL expression, the
 // aggregate and an extra WHERE fragment (empty for most metrics) for
-// the sub-agent metric.
+// the sub-agent metric of a session as a parent.
 func (s *Store) subagentMetricExpr(metric string) (selectExpr, aggregate, whereExtra string) {
 	switch metric {
 	case "parent_token_sum":
@@ -998,7 +1044,11 @@ func (s *Store) querySubagentAnalytics(
 	secDim dimensionSource,
 	hasSecondary bool,
 ) (*AnalyticsResponse, error) {
-	selectExpr, aggregate, whereExtra := s.subagentMetricExpr(params.Metric)
+	metricExpr := s.subagentMetricExpr
+	if params.GroupBy == parentSessionDimension || params.GroupBySecondary == parentSessionDimension {
+		metricExpr = s.subagentMetricUnderParentExpr
+	}
+	selectExpr, aggregate, whereExtra := metricExpr(params.Metric)
 	if selectExpr == "" {
 		return nil, fmt.Errorf("invalid sub-agent metric: %s", params.Metric)
 	}
@@ -1081,16 +1131,10 @@ func (s *Store) querySubagentAnalytics(
 	//
 	// The two-dim shape folds a secondary dimension into
 	// the GROUP BY exactly like the standard path — see
-	// QueryAnalytics for the matching shape. The recursive CTE
-	// remains the parent / child anchor, which means
-	// ``parent_session_id × agent_role`` (the canonical pair)
-	// renders one row per (session, role-of-that-session, bucket)
-	// rather than per (parent, role-of-its-children) — for charts
-	// that want the per-parent / per-child-role decomposition the
-	// caller should also pass ``filter_is_sub_agent=true`` so the
-	// primary axis (parent_session_id) carries only sub-agent
-	// rows under their actual parent's UUID.
-	//
+	// QueryAnalytics for the matching shape. In the canonical pair
+	// ``parent_session_id × agent_role`` a sub-agent's row is in its
+	// parent's series under its own role; ``filter_is_sub_agent=true``
+	// leaves out the (root) series of the sessions without a parent.
 	filterSQL += whereExtra
 
 	// The framework dimension projects the label of the per-backend

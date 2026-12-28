@@ -107,6 +107,10 @@ func postgresServicePoolConns(numCPU int) int {
 // cannot be opened ends the start at once.
 const databaseConnectBudget = 60 * time.Second
 
+// newBus makes the storage bus the three services share. A binary test
+// replaces it to keep the query API from subscribing.
+var newBus = storage.NewBus
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -659,7 +663,7 @@ func serveAll(opts cli.Options, stdout *os.File) error {
 	// One bus for the three. On Postgres it notifies through the
 	// workers' pool: they publish a notification for nearly every
 	// event, as they do through their own pool when they run alone.
-	bus := storage.NewBus(wrkDB)
+	bus := newBus(wrkDB)
 	defer func() { _ = bus.Close() }()
 
 	token, err := bootstrap.EnsureToken(ctx, db, secrets, layout.Secrets, dev, supplied)
@@ -727,6 +731,7 @@ func serveAll(opts cli.Options, stdout *os.File) error {
 		}()
 	}
 	return supervise(ctx, services, serveFns, func(c context.Context) error {
+		apiApp.BeginShutdown()
 		var firstErr error
 		for _, s := range srvs {
 			if err := s.Shutdown(c); err != nil && firstErr == nil {

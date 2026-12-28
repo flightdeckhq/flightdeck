@@ -10394,20 +10394,28 @@ the storage Bus, fully decoupled from REST paths.
    agent or the read fails; the dashboard takes the agent's badge from
    it, since a page holds only some of an agent's runs.
 
-An open stream carries every change made after it opened. The bus
-delivers a notification only to the subscriptions that exist when it is
-published, and the hub broadcasts only to the clients it holds, so the
-handler answers the upgrade last: it registers the client with the hub
-(`Hub.Register`), which waits until the hub is subscribed to the
-channel, and only then sends the `101`. The wait matters at a start: the
-`flightdeck` binary serves HTTP while its services start, the hub
-subscribes after the price table and the global MCP policy are written,
-and the workers may store and announce an event before that. The
-dashboard relies on the order: it loads its window again when the stream
-opens, and what is stored after that moment reaches it only through the
-stream. The handler waits up to 10 seconds
+While the hub stays subscribed, an open stream carries every change made
+after it opened. The bus delivers a notification only to the
+subscriptions that exist when it is published, and the hub broadcasts
+only to the clients it holds, so the handler answers the upgrade last: it
+registers the client with the hub (`Hub.Register`), which waits until the
+hub is subscribed to the channel, and only then sends the `101`. The wait
+matters at a start: the `flightdeck` binary serves HTTP while its
+services start, the hub subscribes after the price table and the global
+MCP policy are written, and the workers may store and announce an event
+before that. The dashboard relies on the order: it loads its window again
+when the stream opens, and what is stored after that moment reaches it
+only through the stream. The handler waits up to 10 seconds
 (`handlers.streamReadyTimeout`), then answers `503`; the dashboard tries
-again with its usual backoff.
+again with its usual backoff. When the server begins to shut down the
+handler answers `503` at once (`Hub.BeginShutdown`), so a client that
+waits does not hold the stop.
+
+When the subscription is lost (on Postgres, the `LISTEN` connection
+dropped), the streams already open stay open and miss what is announced
+until the hub has subscribed again, three seconds later or more; they are
+not told, and the page shows such a change at the session's next event or
+when it is loaded again.
 
 Per notification the hub makes three indexed reads, none of which scans a
 session's events or an agent's run history: the session by primary key
@@ -16976,7 +16984,8 @@ agents above on loopback,
 then starts the three services together and serves. On SIGINT or
 SIGTERM, or when a service or a listener fails, it stops in order:
 the HTTP server stops accepting and drains the requests in flight
-(which still have the services they are calling), then the services
+(which still have the services they are calling; a stream that waits for
+the hub is refused rather than waited for), then the services
 are cancelled and waited for (each joins its own loops: the ingestion
 assembler and the worker lanes finish their current message within
 `SHUTDOWN_TIMEOUT_SECS`), each step bounded by 30 seconds; then the

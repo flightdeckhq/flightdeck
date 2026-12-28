@@ -1233,16 +1233,28 @@ func TestStreamHandler_ReceivesBroadcast(t *testing.T) {
 	}
 }
 
+// streamWait is how long the API documents that an upgrade waits for the
+// hub (streamReadyTimeout in the handlers package).
+const streamWait = 10 * time.Second
+
 // While the hub is not subscribed to the fleet notifications the upgrade
-// waits, and is refused with 503 once streamReadyTimeout has passed.
+// waits, and is refused with 503 once streamWait has passed. The clock is
+// the synctest bubble's.
 func TestStreamHandler_RefusesWhileTheHubIsNotSubscribed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		hub := ws.NewHub(&mockStore{})
 		go hub.Run(t.Context())
 		w := httptest.NewRecorder()
+		begin := time.Now()
 		handlers.StreamHandler(hub, nil)(w, httptest.NewRequest("GET", "/v1/stream", nil))
+		if waited := time.Since(begin); waited != streamWait {
+			t.Errorf("refused after %s, want %s", waited, streamWait)
+		}
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("status %d, want 503", w.Code)
+		}
+		if body := strings.TrimSpace(w.Body.String()); body != `{"error":"live updates are not ready"}` {
+			t.Errorf("body %s", body)
 		}
 	})
 }

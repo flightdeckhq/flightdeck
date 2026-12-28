@@ -194,6 +194,13 @@ func New(ctx context.Context, cfg Config, deps Deps) (*App, error) {
 // recovery middleware.
 func (a *App) Handler() http.Handler { return a.srv.Handler }
 
+// BeginShutdown answers with 503 the stream requests that wait for the
+// hub, and any later one that would have to. A caller that mounts Handler() on a
+// server of its own calls it before it shuts that server down, as Run
+// does for its own listener: the drain would otherwise last as long as
+// such a request waits.
+func (a *App) BeginShutdown() { a.hub.BeginShutdown() }
+
 // Run syncs the price table and the global MCP policy, starts the hub,
 // the fleet and revocation subscriptions, the metrics listener when
 // configured and the HTTP listener when ListenAddr is set, and blocks
@@ -284,6 +291,7 @@ func (a *App) Run(ctx context.Context) error {
 	defer shutdownCancel()
 	// The listeners stop taking requests and drain first, so a request
 	// in flight still has the hub and the database it may need.
+	a.BeginShutdown()
 	if a.cfg.ListenAddr != "" {
 		if err := a.srv.Shutdown(shutdownCtx); err != nil {
 			slog.Error("shutdown error", "err", err)

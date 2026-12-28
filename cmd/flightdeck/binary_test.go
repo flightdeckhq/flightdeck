@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math"
 	"net"
@@ -27,6 +28,7 @@ import (
 	"github.com/flightdeckhq/flightdeck/internal/connect"
 	"github.com/flightdeckhq/flightdeck/internal/connect/fakeclaude"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
+	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/gorilla/websocket"
 )
 
@@ -46,6 +48,21 @@ const runBinaryEnv = "FLIGHTDECK_TEST_RUN_BINARY"
 // asks no agent: every other test's start would run whatever claude the
 // machine has, the developer's own included.
 const agentCheckEnv = "FLIGHTDECK_TEST_AGENT_CHECK"
+
+// deafHubEnv, set to "1" beside runBinaryEnv, gives the child a bus that
+// refuses the hub's subscription and has it log debug lines.
+const deafHubEnv = "FLIGHTDECK_TEST_DEAF_HUB"
+
+// deafBus refuses every subscription to the fleet channel, so the query
+// API's hub is never subscribed and every stream request waits.
+type deafBus struct{ storage.Bus }
+
+func (b deafBus) Subscribe(ctx context.Context, channel string) (<-chan string, error) {
+	if channel == storage.ChannelFleet {
+		return nil, errors.New("no fleet subscription in this test")
+	}
+	return b.Bus.Subscribe(ctx, channel)
+}
 
 const (
 	// startTimeout bounds the wait for a child to answer /api/health.
@@ -109,6 +126,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(runBinaryEnv) == "1" {
 		if os.Getenv(agentCheckEnv) != "1" {
 			agentRegistry = func([]string) connect.Registry { return nil }
+		}
+		if os.Getenv(deafHubEnv) == "1" {
+			newBus = func(db *storage.DB) storage.Bus { return deafBus{storage.NewBus(db)} }
+			slog.SetLogLoggerLevel(slog.LevelDebug)
 		}
 		hookAgents = []agenthook.Agent{testHookAgent}
 		main() // exits the process
@@ -869,6 +890,42 @@ func TestBinary_FleetFeedReachesTheWebSocketOnSQLite(t *testing.T) {
 	}
 	if err := c.stop(t, syscall.SIGINT); err != nil {
 		t.Fatalf("exit after SIGINT: %v\n%s", err, c.out.String())
+	}
+}
+
+// A dashboard's stream request that still waits for the hub is refused
+// when the binary is told to stop. It does not hold the stop until its own
+// wait ends, ten seconds, which is all `docker stop` gives a container.
+func TestBinary_AStopEndsAStreamsWaitForTheHub(t *testing.T) {
+	skipWithoutSignals(t)
+	port := freePort(t)
+	c := startWithEnv(t, []string{deafHubEnv + "=1"}, "127.0.0.1:"+port, port, filepath.Join(tempDir(t), "data"))
+
+	status := make(chan int, 1)
+	go func() {
+		resp, err := http.Get(c.base + "/api/v1/stream?token=tok_dev")
+		if err != nil {
+			t.Errorf("GET /api/v1/stream: %v", err)
+			status <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	// The handler logs this before it waits, so the request is in flight
+	// when the signal comes.
+	waitFor(t, "the stream request in its handler", logTimeout, func() bool {
+		return strings.Contains(c.out.String(), "stream: token sourced from query parameter")
+	})
+	if err := c.stop(t, syscall.SIGINT); err != nil {
+		t.Fatalf("exit after SIGINT: %v\n%s", err, c.out.String())
+	}
+	if got := <-status; got != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", got)
+	}
+	// The reason tells the stop from the end of the wait.
+	if !strings.Contains(c.out.String(), `err="the server is shutting down"`) {
+		t.Errorf("the request was not ended by the stop:\n%s", c.out.String())
 	}
 }
 

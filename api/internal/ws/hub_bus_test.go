@@ -251,6 +251,41 @@ func TestRegister_EndsWithItsContext(t *testing.T) {
 	}
 }
 
+// A client that waits when the server begins to shut down is turned away
+// at once, whichever step it waits at: the hub is not subscribed, or it is
+// and its loop no longer takes clients. So is one that comes later.
+func TestRegister_EndsWhenTheServerBeginsToShutDown(t *testing.T) {
+	for name, subscribed := range map[string]bool{"not subscribed": false, "loop not running": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := NewHub(&fakeStore{})
+				if subscribed {
+					h.setSubscribed(true)
+				}
+				ended := make(chan error, 1)
+				register := func() {
+					_, err := h.Register(t.Context())
+					ended <- err
+				}
+				go register()
+				synctest.Wait()
+				if len(ended) != 0 {
+					t.Fatalf("Register returned before the shutdown: %v", <-ended)
+				}
+				h.BeginShutdown()
+				h.BeginShutdown() // the binary and the API each call it
+				if err := <-ended; err != errShuttingDown {
+					t.Errorf("the waiting client: %v, want errShuttingDown", err)
+				}
+				go register()
+				if err := <-ended; err != errShuttingDown {
+					t.Errorf("a client after the shutdown began: %v, want errShuttingDown", err)
+				}
+			})
+		})
+	}
+}
+
 // listenOnce's return value tells a closed subscription from a
 // cancelled context.
 func TestListenOnce_ClosedChannelIsAGap(t *testing.T) {

@@ -139,6 +139,67 @@ func TestRun_PublishesOnTheInjectedBusAndLeavesItOpen(t *testing.T) {
 	})
 }
 
+// deafBus refuses every subscription to the fleet channel, as a Postgres
+// that takes no LISTEN connection does, so the hub is never subscribed.
+type deafBus struct{ storage.Bus }
+
+func (b deafBus) Subscribe(ctx context.Context, channel string) (<-chan string, error) {
+	if channel == storage.ChannelFleet {
+		return nil, errors.New("no fleet subscription in this test")
+	}
+	return b.Bus.Subscribe(ctx, channel)
+}
+
+// A stream request that waits for the hub is refused when the API is told
+// to stop; it does not hold the listener's drain until its own wait ends.
+func TestRun_AStopEndsAStreamsWaitForTheHub(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		logs := captureLogs(t)
+		bus := storage.NewBus(db)
+		t.Cleanup(func() { _ = bus.Close() })
+		addr := freeAddr(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		a, err := New(ctx, Config{ListenAddr: addr, CORSOrigin: "*", ShutdownTimeout: 10 * time.Second}, Deps{DB: db, Bus: deafBus{bus}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- a.Run(ctx) }()
+		waitHealthy(t, addr)
+		created, err := a.store.CreateAccessToken(ctx, "waiting-stream-test")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		status := make(chan int, 1)
+		go func() {
+			resp, err := http.Get(fmt.Sprintf("http://%s/v1/stream?token=%s", addr, created.RawToken))
+			if err != nil {
+				t.Errorf("GET /v1/stream: %v", err)
+				status <- 0
+				return
+			}
+			_ = resp.Body.Close()
+			status <- resp.StatusCode
+		}()
+		// The handler logs this before it waits, so the request is in
+		// flight when the stop comes.
+		waitForLine(t, logs, "stream: token sourced from query parameter")
+		cancel()
+		if err := awaitRun(t, done); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-status; got != http.StatusServiceUnavailable {
+			t.Errorf("status %d, want 503", got)
+		}
+		// The reason tells the stop from the end of the wait.
+		if line := waitForLine(t, logs, "stream refused"); !strings.Contains(line, "the server is shutting down") {
+			t.Errorf("the request was not ended by the stop: %s", line)
+		}
+	})
+}
+
 func TestRun_ClosesTheDBItOpened(t *testing.T) {
 	for _, b := range storagetest.Backends(t) {
 		t.Run(string(b), func(t *testing.T) {

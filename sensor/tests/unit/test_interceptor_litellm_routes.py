@@ -686,6 +686,9 @@ def test_responses_stream_left_early_stores_the_in_progress_response(
     assert pre["tokens_input"] > 0
     assert (pc["tokens_input"], pc["tokens_output"]) == (pre["tokens_input"], 0)
     assert pc["tokens_input"] != RESPONSES_INPUT_TOKENS
+    # Nor a cost: what litellm puts on its stream object when it opens the
+    # stream is not one.
+    assert "cost_reported" not in pc
     content = pc["content"]
     assert content["response"]["object"] == "response"
     assert content["response"]["status"] == "in_progress"

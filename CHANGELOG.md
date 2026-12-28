@@ -1297,6 +1297,19 @@ All notable changes to Flightdeck are documented here.
   time, what a retry does to the token counts, and how to keep an engine
   from retrying a run that was stopped.
 
+- **A streamed litellm call has its cost.** A `litellm.completion` or
+  `acompletion` call with `stream=True`, a Router's too, was stored with a
+  reported cost of $0 whenever litellm knows the model's price, so it added
+  nothing to the estimated cost and was not listed as unpriced either.
+  litellm puts a figure on the stream when it opens, before the first
+  token, and the sensor took it for the call's cost. The call now carries
+  the cost litellm reports at the end of the stream (litellm 1.113 or
+  later, when the caller asks for usage with
+  `stream_options={"include_usage": True}`), and otherwise none, so
+  Flightdeck prices it from its own list. A `litellm.responses` stream left
+  early is priced the same way. A stream that is really free, from a model
+  or deployment priced at zero or from litellm's cache, still reports $0.
+
 ## v0.11.0 — 2026-11-15
 
 Choosing a port is one flag: `flightdeck --port 4100` serves on port

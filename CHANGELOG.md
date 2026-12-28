@@ -28,8 +28,10 @@ All notable changes to Flightdeck are documented here.
   that starts with a `${VAR}`, and replaced a `${VAR}` in a command with the
   value it had where the server ran. The API and the dashboard show that to
   every holder of an access token until the entry is typed again; a new
-  entry is saved without it. Type such an entry again once your sensors and
-  plugins are updated, and change the credential.
+  entry is saved without it. Once your sensors and plugins are updated, type
+  such an entry again without the credential: the dashboard's dialog opens
+  with the stored text, and saving that unchanged keeps the credential. Then
+  change the credential.
 - **With capture off, the sensor no longer sends the text of a failed MCP
   request.** The exception's message and the error data of the MCP server
   can quote what the tool returned, and went into the event whatever the

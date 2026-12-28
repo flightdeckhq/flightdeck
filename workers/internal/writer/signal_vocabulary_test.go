@@ -8,7 +8,7 @@ import (
 )
 
 // signalVocabulary is tests/fixtures/session_signals.json: every signal
-// the product sends. The plugin, the OTLP dialects and the sensor test
+// the product sends. The plugins, the OTLP dialects and the sensor test
 // their signals against the same file.
 type signalVocabulary struct {
 	ToolInputMetadata []string `json:"tool_input_metadata"`

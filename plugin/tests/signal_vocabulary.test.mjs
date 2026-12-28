@@ -1,8 +1,8 @@
-// The plugin's signals against tests/fixtures/session_signals.json, the
-// list the worker's capture gate is tested against too. The worker drops
-// the tool input of the signals the file marks when a run's capture is
-// off, so a hook that puts tool input in a signal the file does not mark
-// would have it stored: it fails here first.
+// The Claude Code plugin's signals against
+// tests/fixtures/session_signals.json, the list the worker's capture gate is
+// tested against too. The worker drops the tool input of the signals the file
+// marks when a run's capture is off, so a hook that puts tool input in a
+// signal the file does not mark would have it stored: it fails here first.
 
 import "./clean_env.mjs";
 import { describe, it } from "node:test";

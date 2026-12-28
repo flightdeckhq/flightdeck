@@ -362,8 +362,9 @@ All notable changes to Flightdeck are documented here.
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
   (a send to the whole flavor from the Directives page) reaches the flavor's live sessions
   that are not sub-agents, which run in their parent's process, and
-  answers 404 when there are none. Name a sub-agent's `session_id` to
-  reach it. The Directives page says so where it offers the target, and
+  answers 404 when there are none. A custom directive reaches the run it
+  is sent to, so send one meant for a sub-agent to its parent run.
+  The Directives page says so where it offers the target, and
   names how many runs a send reached. Stopping a flavor still stops its sub-agents.
 - **The response to an event says which session a directive is for**, in
   `directive.session_id`, and an event may ask for the directives of up to

@@ -13416,10 +13416,11 @@ failures are swallowed.
 (loaded from `GET /v1/directives/custom`), with its registration
 details and a trigger that targets every live run of the directive's
 flavor that is not a sub-agent, or one run picked by id. The target and
-the note under it say that sub-agent runs are not included and how to
-reach one (its run id, or its agent's row in Fleet). A send to one run
-needs its whole id: while the Run ID field is empty or holds something
-other than a run id, Send Directive is disabled and the reason stands
+the note under it say that sub-agent runs are not included. A custom
+directive reaches the run it is sent to; sub-agents run in their
+parent's process, so the note says to send it to the parent run.
+A send to one run needs its whole id: while the Run ID field is empty
+or holds something other than a run id, Send Directive is disabled and the reason stands
 beside it, and the page never turns such a send into one to the flavor.
 After a send to the flavor the confirmation names how many runs it
 reached. When the API refuses the send, its message is shown, so a

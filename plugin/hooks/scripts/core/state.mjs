@@ -31,6 +31,8 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { log } from "./log.mjs";
+
 // Name of the plugin's directory under the system temp root, the
 // fallback location.
 export const STATE_DIR_NAME = "flightdeck-plugin";
@@ -332,9 +334,7 @@ export function clearSessionMarkers(markerKey, sessionId = "", { recordEnded = f
       unlinkSync(join(dir, name));
     } catch (err) {
       if (!err || err.code !== "ENOENT") {
-        process.stderr.write(
-          `[flightdeck] WARN: clearSessionCacheFiles unlink ${name}: ${err.message}\n`,
-        );
+        log(`[flightdeck] WARN: clearSessionCacheFiles unlink ${name}: ${err.message}`);
       }
     }
   }
@@ -477,7 +477,9 @@ export function clearSessionStarted(sessionId) {
 // the session's session_start, the SessionStart hook's own attempts and
 // a later hook's backstop alike, carries the ``id`` and ``timestamp``
 // kept here, so the worker, which stores an event once per id and time,
-// drops the copies instead of storing a second session_start. The record
+// drops the copies instead of storing a second session_start. The
+// ``turnId`` kept beside them is the turn the first send was made in: a
+// child's start belongs to that one, whichever hook sends it. The record
 // goes once a session_start is acknowledged (markSessionStarted).
 // ---------------------------------------------------------------------
 
@@ -502,13 +504,18 @@ function usablePendingStart(record, now) {
   }
   const age = now - Date.parse(record.timestamp);
   if (!(age < PENDING_START_REUSE_MAX_MS && age >= -PENDING_START_FUTURE_TOLERANCE_MS)) return null;
-  return { id: record.id, timestamp: record.timestamp };
+  return pendingStartOf(record);
+}
+
+/** A pending session_start's fields; ``turnId`` only when there is one. */
+function pendingStartOf({ id, timestamp, turnId }) {
+  return { id, timestamp, ...(turnId && { turnId }) };
 }
 
 /**
- * The ``{id, timestamp}`` every send of ``sessionId``'s session_start
- * carries: the pending record when there is a usable one, else
- * ``fresh``, recorded as the pending one first. A usable record is
+ * The ``{id, timestamp, turnId}`` every send of ``sessionId``'s
+ * session_start carries: the pending record when there is a usable one,
+ * else ``fresh``, recorded as the pending one first. A usable record is
  * read without a lock: it changes only once it is cleared or too old.
  * Recording one, in place of none or of an unusable one (too old,
  * unreadable), runs under the record's lock directory and re-reads the
@@ -521,7 +528,7 @@ function usablePendingStart(record, now) {
  */
 export function pendingSessionStart(sessionId, fresh, now = Date.now()) {
   const path = join(stateDir(), `${PENDING_START_PREFIX}${sessionId}.json`);
-  const mine = { id: fresh.id, timestamp: fresh.timestamp };
+  const mine = pendingStartOf(fresh);
   const existing = usablePendingStart(readJsonObject(path), now);
   if (existing) return existing;
   const recorded = updateJsonObject(path, (current) => usablePendingStart(current, now) ?? mine);
@@ -555,7 +562,9 @@ export function claimStartFailureNotice(sessionId) {
 }
 
 // ---------------------------------------------------------------------
-// Ended subagent marker. SubagentStop leaves it for the child session;
+// Ended subagent marker. SubagentStop, or for an interrupted subagent the
+// parent's Interrupt or Stop or the SessionEnd worker, leaves it for the
+// child session;
 // a later SubagentStart of the same child (a SendMessage resume, or a
 // finished background task waking the subagent) removes it and sends
 // the child's session_start again, re-attaching the closed row. While it
@@ -582,6 +591,19 @@ export function markSubagentEnded(childSessionId, at = new Date().toISOString())
 /** Whether ``childSessionId`` ended and was not resumed since. */
 export function isSubagentEnded(childSessionId) {
   return existsSync(join(stateDir(), `subagent-ended-${childSessionId}.txt`));
+}
+
+/**
+ * When ``childSessionId`` ended, in epoch milliseconds, or null when it is
+ * not ended (or its marker cannot be read).
+ */
+export function subagentEndedAt(childSessionId) {
+  try {
+    const at = Date.parse(readFileSync(join(stateDir(), `subagent-ended-${childSessionId}.txt`), "utf8").trim());
+    return Number.isFinite(at) ? at : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Forget that ``childSessionId`` ended (it is resumed). */
@@ -792,13 +814,18 @@ function owe(kind, sessionId, key, entry) {
   updateOwed(kind, sessionId, (owed) => ({ ...owed, [key]: { ...entry, pid: process.pid } }));
 }
 
+/** Whether a live process other than this one holds the owed ``entry``. */
+function heldByAnother(entry) {
+  const holder = Number(entry?.pid);
+  return Number.isInteger(holder) && holder > 0 && holder !== process.pid && processAlive(holder);
+}
+
 function takeOwed(kind, sessionId, key) {
   let taken = null;
   updateOwed(kind, sessionId, (owed) => {
     const entry = owed[key];
     if (!entry || typeof entry !== "object") return owed;
-    const holder = Number(entry.pid);
-    if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && processAlive(holder)) return owed;
+    if (heldByAnother(entry)) return owed;
     taken = { ...entry, pid: process.pid };
     return { ...owed, [key]: taken };
   });
@@ -833,11 +860,40 @@ export function oweSubagentEnd(outerSessionId, childSessionId, entry) {
 }
 
 /**
+ * Owe ``entry``'s end for a subagent no SubagentStop ends, and leave its
+ * ended marker: once, however many hooks do so at the same moment and
+ * whichever of them dies. The end is recorded first, held by this
+ * process, and the marker left second, because a marker without an end
+ * would keep every later hook from owing one. An end a live process holds
+ * is that process's to finish; one whose process died before it left the
+ * marker is recorded again. An end that could not be recorded leaves no
+ * marker, so a later hook tries again. Afterwards no process holds the
+ * end: any flush sends it.
+ */
+export function oweSubagentEndOnce(outerSessionId, childSessionId, entry) {
+  updateOwed(OWED_SUBAGENT_ENDS, outerSessionId, (ends) =>
+    isSubagentEnded(childSessionId) || heldByAnother(ends[childSessionId])
+      ? ends
+      : { ...ends, [childSessionId]: { ...entry, ended: true, pid: process.pid } },
+  );
+  updateOwed(OWED_SUBAGENT_ENDS, outerSessionId, (ends) => {
+    const end = ends[childSessionId];
+    if (end?.pid !== process.pid) return ends;
+    return { ...ends, [childSessionId]: { ...end, ended: markSubagentEnded(childSessionId, end.at), pid: null } };
+  });
+}
+
+/**
  * Take the owed end of ``childSessionId`` for this process. Returns the
  * entry, or null when there is none or a live process holds it.
  */
 export function takeOwedSubagentEnd(outerSessionId, childSessionId) {
   return takeOwed(OWED_SUBAGENT_ENDS, outerSessionId, childSessionId);
+}
+
+/** Whether another live process holds the owed end of ``childSessionId``. Reads only; takes nothing. */
+export function owedSubagentEndHeld(outerSessionId, childSessionId) {
+  return heldByAnother(readOwedSubagentEnds(outerSessionId)[childSessionId]);
 }
 
 /** Let go of this process's hold on an owed end, after a failed POST. */
@@ -861,10 +917,7 @@ export function readOwedToolCalls(sessionId) {
  * over. Reads only; takes nothing.
  */
 export function owedToolCallHeld(sessionId) {
-  return Object.values(readOwedToolCalls(sessionId)).some((entry) => {
-    const holder = Number(entry?.pid);
-    return Number.isInteger(holder) && holder > 0 && holder !== process.pid && processAlive(holder);
-  });
+  return Object.values(readOwedToolCalls(sessionId)).some(heldByAnother);
 }
 
 /** Record that ``sessionId`` owes the tool event of ``toolUseId``, held by this process. */

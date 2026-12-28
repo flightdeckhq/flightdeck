@@ -172,7 +172,8 @@ brews:
       The service's output, with the token, is in #{var}/log/flightdeck.log.
 
       `brew services` passes neither flags nor the environment. For a port,
-      a data dir or a Postgres of its own in the background, stop it
+      a data dir or a Postgres of its own in the background, or to store no
+      content from OpenTelemetry sources (`--otlp-content off`), stop it
       (`brew services stop flightdeck`) and run
       `flightdeck service install --no-brew` with those flags; a Postgres URL
       goes in a file only you can read, `--database-url-file <file>`. In a

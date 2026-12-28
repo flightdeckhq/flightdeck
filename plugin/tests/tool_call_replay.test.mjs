@@ -10,6 +10,7 @@
 //   * one the server refuses as invalid is not retried, and a tool use no
 //     hook reported is never rebuilt;
 //   * a subagent's owed tool event is sent before the child's end.
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -365,7 +366,7 @@ describe("tool events carry an id derived from tool_use_id and are rebuilt after
         );
         assert.equal(rebuilt.tool_input ?? null, own.tool_input ?? null);
         assert.equal(Boolean(rebuilt.has_content), Boolean(own.has_content));
-        if (!inputs) assert.equal(leaked(rebuilt).includes(MARKERS.input), false, "no tool input");
+        assert.equal(leaked(rebuilt).includes(MARKERS.input), false, "no tool input with either setting off");
         if (!prompts) assert.equal(leaked(rebuilt).includes(MARKERS.output), false, "no tool output");
       }
       // The error text is content that may quote input or output: it is
@@ -373,7 +374,7 @@ describe("tool events carry an id derived from tool_use_id and are rebuilt after
       const [bashRebuilt] = toolEvents(ofConversation(capture.accepted(), conv), bash);
       assert.equal(bashRebuilt.error.message, REDACTED_ERROR_MESSAGE);
       assert.equal(leaked(bashRebuilt).includes(MARKERS.error), false);
-      if (!prompts && !inputs) {
+      if (!prompts) {
         for (const id of [bash, mcp]) {
           const [rebuilt] = toolEvents(ofConversation(capture.accepted(), conv), id);
           assert.deepEqual(leaked(rebuilt), [], "no input, output or error text");

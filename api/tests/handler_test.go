@@ -1,20 +1,25 @@
 package handlers_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/handlers"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 	"github.com/flightdeckhq/flightdeck/api/internal/ws"
+	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/gorilla/websocket"
 )
 
@@ -201,6 +206,10 @@ func (m *mockStore) GetSessionEvents(_ context.Context, _ string, limit int) ([]
 		events = events[len(events)-limit:]
 	}
 	return events, nil
+}
+
+func (m *mockStore) GetSessionTurns(_ context.Context, params store.TurnsParams) (*store.SessionTurns, error) {
+	return &store.SessionTurns{SessionID: params.SessionID}, nil
 }
 
 func (m *mockStore) GetEvent(_ context.Context, eventID string) (*store.Event, error) {
@@ -431,19 +440,37 @@ func (m *mockStore) CreateDirectives(_ context.Context, tmpl store.Directive, se
 }
 
 func (m *mockStore) GetActiveSessionIDsByFlavor(_ context.Context, flavor string) ([]string, error) {
+	return mockLiveSessions(flavor, true), nil
+}
+
+func (m *mockStore) GetCustomDirectiveTargetsForFlavor(_ context.Context, flavor string) ([]string, error) {
+	return mockLiveSessions(flavor, false), nil
+}
+
+var mockParentSessionID = "s4"
+
+func mockLiveSessions(flavor string, subAgents bool) []string {
 	fixture := map[string][]store.Session{
 		"research-agent": {
 			{SessionID: "s1", State: "active"},
 			{SessionID: "s2", State: "closed"},
 		},
+		// Live sub-agents only; crew-agent also has a live root.
+		"sub-agents-only": {
+			{SessionID: "s3", State: "active", ParentSessionID: &mockParentSessionID},
+		},
+		"crew-agent": {
+			{SessionID: "s4", State: "active"},
+			{SessionID: "s5", State: "idle", ParentSessionID: &mockParentSessionID},
+		},
 	}
 	var ids []string
 	for _, s := range fixture[flavor] {
-		if s.State == "active" || s.State == "idle" {
+		if (s.State == "active" || s.State == "idle") && (subAgents || s.ParentSessionID == nil) {
 			ids = append(ids, s.SessionID)
 		}
 	}
-	return ids, nil
+	return ids
 }
 
 func (m *mockStore) Search(_ context.Context, query string) (*store.SearchResults, error) {
@@ -718,6 +745,14 @@ func (m *mockStore) AgentSummary(
 		Bucket:  params.Bucket,
 		Series:  []store.AgentSummarySeriesPoint{},
 	}, nil
+}
+
+// AgentSummaries returns no summaries; agent_summary_test.go tests the
+// endpoint.
+func (m *mockStore) AgentSummaries(
+	_ context.Context, _ []string, period, bucket string,
+) (*store.AgentSummariesResponse, error) {
+	return &store.AgentSummariesResponse{Period: period, Bucket: bucket, Summaries: []store.AgentSummaryResponse{}}, nil
 }
 
 // ReconcileAgents is a no-op mock: the admin-reconcile handler tests
@@ -1130,14 +1165,48 @@ func TestSessionsHandler_EventsLimit_NonNumeric_Returns400(t *testing.T) {
 	}
 }
 
+// hijackProbe calls onHijack when the WebSocket upgrade takes the
+// connection over, the last step before it answers 101.
+type hijackProbe struct {
+	http.ResponseWriter
+	onHijack func()
+}
+
+func (p hijackProbe) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	p.onHijack()
+	return http.NewResponseController(p.ResponseWriter).Hijack()
+}
+
+// clientHeldTimeout bounds the wait for the hub to hold the client while
+// the upgrade is held back. The hub adds it within microseconds of the
+// registration; two seconds is margin for a loaded machine.
+const clientHeldTimeout = 2 * time.Second
+
+// A client whose stream has opened is in the hub already: the hub has it
+// before the 101 is sent, so nothing broadcast after the client sees the
+// open socket can miss it. The probe holds the upgrade back until the hub
+// has the client, which never happens when the handler registers it only
+// after the upgrade.
 func TestStreamHandler_ReceivesBroadcast(t *testing.T) {
 	hub := ws.NewHub(&mockStore{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go hub.Run(ctx)
+	go hub.ListenNotify(ctx, storage.NewInProcessBus())
 
+	heldBeforeUpgrade := make(chan bool, 1)
+	probe := func() {
+		deadline := time.Now().Add(clientHeldTimeout)
+		for hub.ClientCount() == 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		heldBeforeUpgrade <- hub.ClientCount() == 1
+	}
+	stream := handlers.StreamHandler(hub, nil)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/stream", handlers.StreamHandler(hub, nil))
+	mux.HandleFunc("/v1/stream", func(w http.ResponseWriter, r *http.Request) {
+		stream(hijackProbe{w, probe}, r)
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -1148,20 +1217,8 @@ func TestStreamHandler_ReceivesBroadcast(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	// Poll until the client registers in the hub. Deadline-based (not a
-	// fixed iteration budget) so CI / WSL scheduling jitter cannot trip a
-	// too-tight 100ms ceiling; 5ms between checks keeps it responsive.
-	registered := false
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if hub.ClientCount() > 0 {
-			registered = true
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !registered {
-		t.Fatal("WebSocket client did not register within 2s")
+	if !<-heldBeforeUpgrade {
+		t.Fatal("the upgrade was answered before the hub had the client")
 	}
 
 	hub.Broadcast([]byte(`{"type":"session_update"}`))
@@ -1174,6 +1231,50 @@ func TestStreamHandler_ReceivesBroadcast(t *testing.T) {
 	if string(msg) != `{"type":"session_update"}` {
 		t.Errorf("expected broadcast message, got %s", msg)
 	}
+}
+
+// streamWait is how long the API documents that an upgrade waits for the
+// hub (streamReadyTimeout in the handlers package).
+const streamWait = 10 * time.Second
+
+// While the hub is not subscribed to the fleet notifications the upgrade
+// waits, and is refused with 503 once streamWait has passed. The clock is
+// the synctest bubble's.
+func TestStreamHandler_RefusesWhileTheHubIsNotSubscribed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := ws.NewHub(&mockStore{})
+		go hub.Run(t.Context())
+		w := httptest.NewRecorder()
+		begin := time.Now()
+		handlers.StreamHandler(hub, nil)(w, httptest.NewRequest("GET", "/v1/stream", nil))
+		if waited := time.Since(begin); waited != streamWait {
+			t.Errorf("refused after %s, want %s", waited, streamWait)
+		}
+		if w.Code != http.StatusServiceUnavailable {
+			t.Errorf("status %d, want 503", w.Code)
+		}
+		if body := strings.TrimSpace(w.Body.String()); body != `{"error":"live updates are not ready"}` {
+			t.Errorf("body %s", body)
+		}
+	})
+}
+
+// A request the upgrade refuses leaves no client in the hub.
+func TestStreamHandler_ARefusedHandshakeLeavesNoClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := ws.NewHub(&mockStore{})
+		go hub.Run(t.Context())
+		go hub.ListenNotify(t.Context(), storage.NewInProcessBus())
+		w := httptest.NewRecorder()
+		handlers.StreamHandler(hub, nil)(w, httptest.NewRequest("GET", "/v1/stream", nil))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("status %d, want 400", w.Code)
+		}
+		synctest.Wait()
+		if n := hub.ClientCount(); n != 0 {
+			t.Errorf("%d clients in the hub after a refused handshake, want 0", n)
+		}
+	})
 }
 
 func TestEffectivePolicyHandler_ReturnsFlavored(t *testing.T) {
@@ -1857,6 +1958,44 @@ func TestCreateDirective_CountHeaderOnEveryCreate(t *testing.T) {
 			}
 			if len(s.directives) != 1 {
 				t.Errorf("expected 1 row, got %d", len(s.directives))
+			}
+		})
+	}
+}
+
+func TestCreateDirective_CustomByFlavorSkipsSubAgentsAndAStopDoesNot(t *testing.T) {
+	const custom = `{"action":"custom","flavor":"%s","directive_name":"reset","fingerprint":"fp-reset"}`
+	const stop = `{"action":"shutdown_flavor","flavor":"%s"}`
+	for _, tc := range []struct {
+		name, body, flavor string
+		want               []string // nil: 404 and no row
+	}{
+		{"custom reaches the root alone", custom, "crew-agent", []string{"s4"}},
+		{"custom with only sub-agents live", custom, "sub-agents-only", nil},
+		{"a stop reaches sub-agents", stop, "crew-agent", []string{"s4", "s5"}},
+		{"a stop with only sub-agents live", stop, "sub-agents-only", []string{"s3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &mockStore{customDirectives: []store.CustomDirective{
+				{ID: "cd-reset", Fingerprint: "fp-reset", Name: "reset", Flavor: tc.flavor},
+			}}
+			w := postDirective(t, s, fmt.Sprintf(tc.body, tc.flavor))
+			wantCode := http.StatusCreated
+			if tc.want == nil {
+				wantCode = http.StatusNotFound
+			}
+			if w.Code != wantCode {
+				t.Fatalf("status = %d, want %d: %s", w.Code, wantCode, w.Body.String())
+			}
+			if tc.want == nil && !contains(w.Body.String(), "skips sub-agents") {
+				t.Errorf("404 body = %s, want it to say sub-agents are skipped", w.Body.String())
+			}
+			var got []string
+			for _, d := range s.directives {
+				got = append(got, *d.SessionID)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("rows for %v, want %v", got, tc.want)
 			}
 		})
 	}

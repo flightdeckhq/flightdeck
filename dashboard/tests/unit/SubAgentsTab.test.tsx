@@ -13,11 +13,13 @@ import type { AgentEvent, Session, SessionListItem, SubagentMessage } from "@/li
 const fetchSessionsMock = vi.fn();
 const fetchSessionMock = vi.fn();
 const fetchEventContentMock = vi.fn();
+const fetchBulkEventsMock = vi.fn();
 
 vi.mock("@/lib/api", () => ({
   fetchSessions: (...args: unknown[]) => fetchSessionsMock(...args),
   fetchSession: (...args: unknown[]) => fetchSessionMock(...args),
   fetchEventContent: (...args: unknown[]) => fetchEventContentMock(...args),
+  fetchBulkEvents: (...args: unknown[]) => fetchBulkEventsMock(...args),
 }));
 
 import { SubAgentsTab } from "@/components/session/SubAgentsTab";
@@ -60,6 +62,7 @@ function mkChild(overrides: Partial<SessionListItem> = {}): SessionListItem {
     context: {},
     agent_role: overrides.agent_role,
     parent_session_id: overrides.parent_session_id,
+    client_type: overrides.client_type,
   };
 }
 
@@ -83,6 +86,7 @@ beforeEach(() => {
   fetchSessionsMock.mockReset();
   fetchSessionMock.mockReset();
   fetchEventContentMock.mockReset();
+  fetchBulkEventsMock.mockReset();
   // Default: no children, no parent. Tests override per case.
   fetchSessionsMock.mockResolvedValue({
     sessions: [],
@@ -946,5 +950,68 @@ describe("SubAgentsTab — UX revision: chevron-expand-inline split", () => {
     fireEvent.click(screen.getByTestId("sub-agents-child-toggle-c-99"));
     fireEvent.click(screen.getByTestId("sub-agents-child-toggle-c-99"));
     expect(fetchSessionMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SubAgentsTab — a sub-agent run that was interrupted", () => {
+  const end = (payload?: AgentEvent["payload"]) =>
+    ({
+      id: "end-1",
+      event_type: "session_end",
+      occurred_at: "2026-05-03T00:00:30Z",
+      payload,
+    }) as AgentEvent;
+
+  function withChildren(...sessions: SessionListItem[]) {
+    fetchSessionsMock.mockResolvedValue({ sessions, total: sessions.length, limit: 100, offset: 0, has_more: false });
+  }
+
+  it("says so on its collapsed row, from the run's newest end", async () => {
+    withChildren(mkChild({ session_id: "c-1", client_type: "claude_code" }));
+    fetchBulkEventsMock.mockResolvedValue({ events: [end({ end_reason: "interrupted" })] });
+    renderTab({ session: mkSession({ session_id: "p-1" }) });
+    expect(await screen.findByText("closed · interrupted")).toBeInTheDocument();
+    expect(fetchBulkEventsMock).toHaveBeenCalledTimes(1);
+    expect(fetchBulkEventsMock.mock.calls[0]![0]).toMatchObject({
+      session_id: "c-1",
+      event_type: "session_end",
+      order: "desc",
+      limit: 1,
+    });
+    expect(fetchSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("reads closed when the run finished, and when the read fails", async () => {
+    withChildren(
+      mkChild({ session_id: "c-done", client_type: "claude_code" }),
+      mkChild({ session_id: "c-fail", client_type: "claude_code" }),
+    );
+    fetchBulkEventsMock.mockImplementation((params: { session_id: string }) =>
+      params.session_id === "c-done" ? Promise.resolve({ events: [end()] }) : Promise.reject(new Error("503")),
+    );
+    renderTab({ session: mkSession({ session_id: "p-1" }) });
+    await waitFor(() => expect(fetchBulkEventsMock).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByText("closed")).toHaveLength(2);
+    expect(screen.queryByText("closed · interrupted")).toBeNull();
+  });
+
+  it("asks nothing about a run that is open or that another client reports", async () => {
+    withChildren(
+      mkChild({ session_id: "c-open", state: "active", client_type: "claude_code" }),
+      mkChild({ session_id: "c-sensor", client_type: "flightdeck_sensor" }),
+    );
+    renderTab({ session: mkSession({ session_id: "p-1" }) });
+    expect(await screen.findByText("active")).toBeInTheDocument();
+    expect(screen.getByText("closed")).toBeInTheDocument();
+    expect(fetchBulkEventsMock).not.toHaveBeenCalled();
+  });
+
+  it("says so on the parent's card when the parent is such a run", async () => {
+    fetchSessionMock.mockResolvedValue({
+      session: mkSession({ session_id: "p-1", state: "closed" }),
+      events: [end({ end_reason: "interrupted" })],
+    });
+    renderTab({ session: mkSession({ session_id: "c-1", parent_session_id: "p-1" }) });
+    expect(await screen.findByTestId("sub-agents-spawned-from-card")).toHaveTextContent("closed · interrupted");
   });
 });

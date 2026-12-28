@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/flightdeckhq/flightdeck/internal/datadir"
 )
 
 // launchdLabel is the agent's label, the reverse of the project's domain
@@ -22,10 +24,6 @@ const launchdLabel = "com.flightdeck-hq.flightdeck"
 // homebrewLaunchdLabel is the label `brew services` gives the formula's
 // agent.
 const homebrewLaunchdLabel = "homebrew.mxcl.flightdeck"
-
-// launchdLogFile is the agent's log, in the data dir: launchd appends the
-// binary's stdout and stderr to it.
-const launchdLogFile = "flightdeck.log"
 
 // bootstrapAttempts and bootstrapRetryDelay bound the retries of
 // launchctl bootstrap right after a bootout: launchd can still be
@@ -74,7 +72,11 @@ func (l *launchd) available(ctx context.Context) error {
 	return nil
 }
 
-func (l *launchd) logPath(c Config) string { return filepath.Join(c.DataDir, launchdLogFile) }
+// logPath is the agent's log, in the data dir: launchd appends the
+// binary's stdout and stderr to it, and the binary caps it.
+func (l *launchd) logPath(c Config) string {
+	return filepath.Join(c.DataDir, datadir.ServiceLogFile)
+}
 
 // render writes the agent's plist. Every value is XML-escaped;
 // checkValues has refused the characters XML cannot carry.

@@ -25,7 +25,7 @@ test.describe("T102 — agents table groups sub-agents under parent", () => {
   }) => {
     await page.goto("/agents");
     const parent = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-crewai-parent" })
       .first();
     await parent.scrollIntoViewIfNeeded();
@@ -77,7 +77,7 @@ test.describe("T102 — agents table groups sub-agents under parent", () => {
     // ``[data-topology="child"] > td:first-child`` indent rule
     // in globals.css.
     const child = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-crewai-researcher" })
       .first();
     await child.scrollIntoViewIfNeeded();
@@ -100,7 +100,7 @@ test.describe("T102 — agents table groups sub-agents under parent", () => {
       .locator('[data-testid="agent-table-th-last_seen_at"]')
       .click();
     const parent = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-crewai-parent" })
       .first();
     await parent.scrollIntoViewIfNeeded();

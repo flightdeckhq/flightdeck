@@ -23,6 +23,17 @@
         ]
       }
     ],
+    "DirectoryAdded": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/record.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Elicitation": [
       {
         "hooks": [
@@ -35,6 +46,17 @@
       }
     ],
     "ElicitationResult": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/record.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
       {
         "hooks": [
           {
@@ -127,6 +149,17 @@
       }
     ],
     "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/record.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
       {
         "hooks": [
           {

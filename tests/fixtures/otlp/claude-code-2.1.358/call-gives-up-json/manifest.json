@@ -1,0 +1,71 @@
+{
+ "scenario": "call-gives-up-json",
+ "about": "a request refused with HTTP 529 until Claude Code gives up, on a model id with a context tag",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "content": true,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "The code word is quibblefrost. Without using any tool, write three sentences about rivers.",
+   "--model",
+   "claude-sonnet-4-6[1m]",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+  "OTEL_LOG_TOOL_DETAILS": "1",
+  "OTEL_LOG_USER_PROMPTS": "1",
+  "CLAUDE_CODE_MAX_RETRIES": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318",
+  "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080"
+ },
+ "runs": [
+  {
+   "exit_code": 1,
+   "session_id": "5438746c-d471-456d-b0f1-2823642d2c1c",
+   "is_error": true,
+   "total_cost_usd": 0,
+   "modelUsage": {},
+   "requests_with_the_fault": 2
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197648203604970"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197648204955557"
+  },
+  {
+   "file": "003-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197648206585917"
+  }
+ ]
+}

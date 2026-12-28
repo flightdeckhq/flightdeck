@@ -32,6 +32,11 @@ type Config struct {
 	// an integration run can claim faster; it is not a tuning knob, and
 	// the Helm chart does not set it.
 	GenAIClaimInterval time.Duration
+	// OTLPContent is whether content from OTLP sources may be kept, from
+	// FLIGHTDECK_OTLP_CONTENT: OTLPContentDeclared (the default) or
+	// OTLPContentOff. Load() panics on any other value: a typo in a
+	// privacy setting must not fall back to the permissive one.
+	OTLPContent string
 	// StreamMaxAge, StreamMaxBytes and StreamReplicas are the limits
 	// and the replica count ingestion keeps the FLIGHTDECK JetStream
 	// stream at (see the nats package), from
@@ -52,6 +57,16 @@ type Config struct {
 	// firewall the port or set it to 0.
 	MetricsPort int
 }
+
+// The values of FLIGHTDECK_OTLP_CONTENT.
+const (
+	// OTLPContentDeclared keeps the content of a source whose resource
+	// declares flightdeck.capture_prompts=true.
+	OTLPContentDeclared = "declared"
+	// OTLPContentOff keeps no content from any OTLP source, whatever it
+	// declares.
+	OTLPContentOff = "off"
+)
 
 // DefaultMetricsPort is where the ingestion API serves /metrics. It is
 // a listener of its own, never the API port, because the endpoint
@@ -129,8 +144,13 @@ func Load() Config {
 		ShutdownTimeoutSecs: envIntOrDefault("SHUTDOWN_TIMEOUT_SECS", 30),
 		RateLimitPerMinute:  envIntOrDefault("FLIGHTDECK_RATE_LIMIT_PER_MINUTE", 1000),
 		GenAIClaimInterval:  time.Duration(envIntOrDefault("FLIGHTDECK_GENAI_CLAIM_INTERVAL_MS", 0)) * time.Millisecond,
+		OTLPContent:         envOrDefault("FLIGHTDECK_OTLP_CONTENT", OTLPContentDeclared),
 		StreamReplicas:      envIntOrDefault("FLIGHTDECK_NATS_STREAM_REPLICAS", 1),
 		MetricsPort:         envIntOrDefault("FLIGHTDECK_METRICS_PORT", DefaultMetricsPort),
+	}
+	if cfg.OTLPContent != OTLPContentDeclared && cfg.OTLPContent != OTLPContentOff {
+		panic(fmt.Sprintf("environment variable FLIGHTDECK_OTLP_CONTENT must be %q (content is kept when the exporter declares it) or %q (never), got %q",
+			OTLPContentDeclared, OTLPContentOff, cfg.OTLPContent))
 	}
 	if cfg.MetricsPort < 0 || cfg.MetricsPort > maxPort {
 		panic(fmt.Sprintf("environment variable FLIGHTDECK_METRICS_PORT must be between 0 (listener off) and %d, got %d",

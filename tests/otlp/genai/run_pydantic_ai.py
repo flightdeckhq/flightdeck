@@ -1,10 +1,13 @@
 """One Pydantic AI agent run with its OpenTelemetry instrumentation on.
 
-    run_pydantic_ai.py tool|tool-error|subagent|cache|model-error [--no-content]
+    run_pydantic_ai.py tool|stream|gemini|tool-error|subagent|cache|model-error
+        [--no-content]
 
 Pydantic AI records through the global providers otel_setup installs
 (it sets no resource of its own); ``--no-content`` is its own switch,
-``InstrumentationSettings(include_content=False)``. ``cache`` runs one
+``InstrumentationSettings(include_content=False)``. ``stream`` is the
+``tool`` run with its answers streamed, ``gemini`` the same run on
+Google's model (``GoogleModel``, over google-genai), told to think. ``cache`` runs one
 agent twice with long instructions marked for Anthropic's prompt cache
 (``anthropic_cache_instructions``), so the second call reads what the
 first wrote; ``model-error`` asks for a model that does not exist.
@@ -12,6 +15,7 @@ first wrote; ``model-error`` asks for a model that does not exist.
 
 from __future__ import annotations
 
+import asyncio
 import sys
 
 import provider_tap
@@ -20,7 +24,9 @@ from pydantic_ai import Agent, RunContext
 from pydantic_ai.models.instrumented import InstrumentationSettings
 
 MODEL = "anthropic:claude-haiku-4-5"
+GEMINI_MODEL = "google:gemini-3.1-flash-lite"
 SETTINGS = {"max_tokens": 200}
+THINKING = {"max_tokens": 2000, "google_thinking_config": {"thinking_level": "HIGH"}}
 # Over the 4096-token minimum Anthropic caches for Claude Haiku 4.5.
 CACHE_LINES = 300
 MISSING_MODEL = "anthropic:claude-fd-does-not-exist"
@@ -41,11 +47,11 @@ def main(kind: str, include_content: bool) -> None:
     flush = install()
     Agent.instrument_all(InstrumentationSettings(include_content=include_content))
     weather = Agent(
-        MODEL,
+        GEMINI_MODEL if kind == "gemini" else MODEL,
         name="weather_agent",
         instructions="Answer weather questions with the get_weather tool.",
         tools=[get_weather],
-        model_settings=SETTINGS,
+        model_settings=THINKING if kind == "gemini" else SETTINGS,
     )
     runs = 1
     if kind == "cache":
@@ -61,7 +67,7 @@ def main(kind: str, include_content: bool) -> None:
             MISSING_MODEL, name="missing_model_agent", model_settings=SETTINGS
         )
         prompt = "Reply with one word."
-    elif kind == "tool":
+    elif kind in ("tool", "stream", "gemini"):
         agent, prompt = (
             weather,
             "What is the weather in Paris? Use the tool, then answer in one short sentence.",
@@ -90,10 +96,18 @@ def main(kind: str, include_content: bool) -> None:
             return result.output
 
         prompt = "Ask the weather agent for the weather in Paris, then answer in one short sentence."
+
+    async def streamed() -> str:
+        async with agent.run_stream(prompt) as result:
+            return str(await result.get_output())
+
     try:
         for _ in range(runs):
-            result = agent.run_sync(prompt)
-        outcome, detail = "completed", str(result.output)[:200]
+            if kind == "stream":
+                output = asyncio.run(streamed())
+            else:
+                output = str(agent.run_sync(prompt).output)
+        outcome, detail = "completed", output[:200]
     except Exception as exc:  # the tool error ends the run
         outcome, detail = type(exc).__name__, str(exc)[:200]
     flush()

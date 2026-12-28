@@ -1325,6 +1325,21 @@ def test_sensor_degrade_directive_via_policy_threshold(
             msg=f"no post_call event with model={degraded_model}",
         )
 
+        # The degrade event says which model the caller asked for, though
+        # the sensor's own check of the fetched policy can have swapped
+        # the call before the directive arrived, and what the policy's
+        # limit is.
+        payload = _wait_for_event_type(flavor, "policy_degrade")["payload"]
+        assert payload["from_model"] == "claude-sonnet-4-6"
+        assert payload["to_model"] == degraded_model
+        assert (payload["token_limit"], payload["threshold_pct"]) == (100, 15)
+        used = payload["tokens_used"]
+        assert payload["policy_decision"]["reason"] == (
+            f"Token usage {used}/100 ({used}%) crossed degrade threshold "
+            "(15%, server policy); "
+            f"model swapped claude-sonnet-4-6 → {degraded_model}"
+        )
+
     # Cleanup the policy row
     if policy_body.get("id"):
         import urllib.request

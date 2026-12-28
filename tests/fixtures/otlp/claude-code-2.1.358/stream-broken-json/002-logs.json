@@ -1,0 +1,148 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code.events",
+      "version": "2.1.358"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798197653362000000",
+       "observedTimeUnixNano": "1798197653362000000",
+       "body": {
+        "stringValue": "claude_code.user_prompt"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "f2ab8e8e-94be-4ee8-86f9-aa062626f099"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "user_prompt"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:53.362Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 8
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "ebbe22f4-c2ca-4be8-b039-8edc475616d6"
+         }
+        },
+        {
+         "key": "prompt_length",
+         "value": {
+          "stringValue": "90"
+         }
+        },
+        {
+         "key": "prompt",
+         "value": {
+          "stringValue": "The code word is quibblefrost. Without using any tool, write three sentences about rivers."
+         }
+        },
+        {
+         "key": "prompt_text",
+         "value": {
+          "stringValue": "The code word is quibblefrost. Without using any tool, write three sentences about rivers."
+         }
+        },
+        {
+         "key": "message.uuid",
+         "value": {
+          "stringValue": "82489276-d320-44a2-83cc-56e53b8ebd4f"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "6f1a42091ddc619bea9f46dccbb48af4",
+       "spanId": "b3a915154d4230a6"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

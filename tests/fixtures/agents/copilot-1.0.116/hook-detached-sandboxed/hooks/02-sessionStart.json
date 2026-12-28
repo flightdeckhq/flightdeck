@@ -1,0 +1,7 @@
+{
+ "sessionId": "4a1a2fd9-f712-4687-b318-1fed53a31974",
+ "timestamp": 1798209653356,
+ "cwd": "/home/user/project",
+ "source": "new",
+ "initialPrompt": "Read note.txt with the bash tool, then reply with its second line only."
+}

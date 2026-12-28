@@ -32,6 +32,7 @@ import flightdeck_sensor
 from flightdeck_sensor import Provider
 
 from _helpers import (
+    ANTHROPIC_SONNET_MODEL,
     assert_event_landed,
     init_sensor,
     print_result,
@@ -98,7 +99,7 @@ def _run_anthropic_route() -> None:
     )
     t0 = time.monotonic()
     client.messages.create(
-        model="claude-sonnet-4-5",
+        model=ANTHROPIC_SONNET_MODEL,
         max_tokens=8,
         messages=[{"role": "user", "content": "say ok"}],
     )

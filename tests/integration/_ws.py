@@ -3,12 +3,12 @@
 The stream broadcasts everything the stack ingests, so a test reads it
 for its own session only. A test opens the socket and then starts its
 run through ``start_run`` before it does what it is there to check.
-``start_run`` first proves with one ping round trip that the hub has
-registered the socket, so nothing broadcast afterwards can miss it. It
-then posts the start and reads the start's own broadcast, which proves
-the start is stored, so the start can never be taken for a later update.
-Neither the open socket nor the session row proves either: the API
-answers the upgrade before it registers the socket, and the worker
+An open socket is registered already: the API registers it with the hub
+before it answers the upgrade, so nothing broadcast afterwards can miss
+it. ``start_run`` first checks with one ping round trip that the API is
+reading the socket. It then posts the start and reads the start's own
+broadcast, which proves the start is stored, so the start can never be
+taken for a later update. The session row does not prove that: the worker
 commits the row before it stores the start event and announces it.
 """
 
@@ -32,10 +32,8 @@ if TYPE_CHECKING:
 WS_URL = f"{BASE_URL.replace('http', 'ws', 1)}/api/v1/stream?token={TOKEN}"
 
 # How long the API may take to answer a ping on a new socket. It answers
-# once its handler has registered the socket with the hub and reached
-# its read loop; the hub takes a registration between broadcasts, each a
-# non-blocking hand-off to every client, so this is milliseconds even
-# behind a backlog. The bound turns a stalled API into a clear failure
+# once its handler has reached its read loop, right after the upgrade, so
+# this is milliseconds. The bound turns a stalled API into a clear failure
 # and absorbs a slow CI runner the way the state waits do.
 REGISTRATION_WAIT_SECS = PROCESSING_SLACK_SECS
 
@@ -97,18 +95,17 @@ async def await_update(
 async def start_run(
     ws: ClientConnection, session_id: str, flavor: str, **fields: Any
 ) -> None:
-    """Prove the hub has registered ``ws``, post the run's session_start,
-    and read ``ws`` until the start's own broadcast has arrived.
+    """Check that the API reads ``ws``, post the run's session_start, and
+    read ``ws`` until the start's own broadcast has arrived.
 
-    The pong proves the registration. The API writes the upgrade's
-    response before its handler calls ``Hub.Register``, and the handler
-    answers a ping only from its read loop: gorilla's default ping
-    handler runs inside ``ReadMessage``, the API sets none of its own,
-    and the handler enters that loop only once ``Register`` has returned.
-    ``Register`` returns when the hub's loop has taken the client, and the
-    loop adds it to its clients before it handles another broadcast; the
-    start's POST goes out after the pong, so its broadcast, and every
-    later one, reaches ``ws``.
+    The open socket is what proves the registration: the handler calls
+    ``Hub.Register`` before it answers the upgrade. ``Register`` returns
+    when the hub's loop has taken the client, and the loop adds it to its
+    clients before it handles another broadcast; the start's POST goes out
+    after the socket has opened, so its broadcast, and every later one,
+    reaches ``ws``. The pong adds that the handler has reached its read
+    loop: gorilla's default ping handler runs inside ``ReadMessage``, and
+    the API sets none of its own.
 
     The start's broadcast proves the start is stored: the worker announces
     it only after storing the event, and the hub fetches that event to
@@ -122,7 +119,7 @@ async def start_run(
     except TimeoutError:
         pytest.fail(
             f"the stream did not answer a ping within {REGISTRATION_WAIT_SECS}s, "
-            "so the hub never registered the socket"
+            "so its handler never reached the read loop"
         )
     start_id = str(uuid.uuid4())
     start = make_event(session_id, flavor, "session_start", id=start_id, **fields)

@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import sys
 import time
 import urllib.request
@@ -31,16 +30,14 @@ except ImportError:
 import flightdeck_sensor
 from flightdeck_sensor import BudgetExceededError, Provider
 
-from _helpers import init_sensor, print_result
+from _helpers import API_TOKEN, API_URL, init_sensor, print_result
 
-API = os.environ.get("FLIGHTDECK_API_URL", "http://localhost:4000/api")
-TOK = os.environ.get("FLIGHTDECK_TOKEN", "tok_dev")
-AUTH = {"Authorization": f"Bearer {TOK}", "Content-Type": "application/json"}
+AUTH = {"Authorization": f"Bearer {API_TOKEN}", "Content-Type": "application/json"}
 
 
 def _api(method: str, path: str, body=None):
     data = json.dumps(body).encode() if body else None
-    req = urllib.request.Request(API + path, data=data, method=method, headers=AUTH)
+    req = urllib.request.Request(API_URL + path, data=data, method=method, headers=AUTH)
     raw = urllib.request.urlopen(req, timeout=5).read()
     return json.loads(raw) if raw else None
 

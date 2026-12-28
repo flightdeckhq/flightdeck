@@ -5,6 +5,7 @@
 // Uses only Node.js built-in modules (global fetch, AbortController).
 
 import { displayServerUrl, HIDDEN_SERVER, redactServerUrl, truncateUtf8 } from "./config.mjs";
+import { log } from "./log.mjs";
 
 // Abort the fire-and-forget event POST after 2s. The hook runs inline in the
 // Claude Code tool lifecycle, so a hung or unreachable control plane must
@@ -40,8 +41,8 @@ export const TIMEOUT_MS = 2000;
  * is bounded by the number of POST attempts per hook (at most two).
  */
 export function logUnreachable(server, shortError) {
-  process.stderr.write(
-    `[flightdeck] cannot reach ${displayServerUrl(server)}: ${redactUserinfo(shortError)}. events dropped for this session.\n`,
+  log(
+    `[flightdeck] cannot reach ${displayServerUrl(server)}: ${redactUserinfo(shortError)}. events dropped for this session.`,
   );
 }
 
@@ -167,9 +168,9 @@ export function serializeEvent(payload) {
   if (size <= MAX_EVENT_BODY_BYTES || payload.content == null) return body;
   const bare = JSON.stringify(withoutContent(payload));
   if (encodedBytes(bare) > MAX_EVENT_BODY_BYTES) {
-    process.stderr.write(
+    log(
       `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes and over the event ` +
-        "size limit without its content; it is sent as it is.\n",
+        "size limit without its content; it is sent as it is.",
     );
     return body;
   }
@@ -177,9 +178,9 @@ export function serializeEvent(payload) {
   // not fit, no cap does; that skips the search (each step serialises
   // the whole event).
   if (encodedBytes(serializeCut(payload, 0)) > MAX_EVENT_BODY_BYTES) {
-    process.stderr.write(
+    log(
       `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes and its content cannot be cut ` +
-        "to fit the event size limit; the event is sent without it.\n",
+        "to fit the event size limit; the event is sent without it.",
     );
     return bare;
   }
@@ -201,17 +202,42 @@ export function serializeEvent(payload) {
     }
   }
   if (best !== null) {
-    process.stderr.write(
+    log(
       `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes; ` +
-        `content strings over ${bestCap} bytes were cut to fit the event size limit.\n`,
+        `content strings over ${bestCap} bytes were cut to fit the event size limit.`,
     );
     return best;
   }
-  process.stderr.write(
+  log(
     `[flightdeck] WARN: ${payload.event_type} event is ${size} bytes and its content cannot be cut ` +
-      "to fit the event size limit; the event is sent without it.\n",
+      "to fit the event size limit; the event is sent without it.",
   );
   return bare;
+}
+
+// The form ingestion accepts for a turn_id: an id, never running text. It
+// refuses the whole event for any other value.
+const TURN_ID_RE = /^[!-~]{1,128}$/;
+
+// The event types that belong to no turn (ARCHITECTURE.md, Turn and call
+// links); nor does the session_start of a root session.
+const TURNLESS_EVENT_TYPES = new Set(["session_end", "directive_result", "mcp_server_attached", "mcp_server_name_changed"]);
+
+/** ``value`` when it can be a turn's id, else undefined. */
+export function turnIdOf(value) {
+  return typeof value === "string" && TURN_ID_RE.test(value) ? value : undefined;
+}
+
+/**
+ * ``payload`` as the contract lets it name its turn: without its
+ * ``turn_id`` when the event belongs to none, or when the value cannot be
+ * one.
+ */
+function withLegalTurn(payload) {
+  const { turn_id: turn, ...rest } = payload;
+  const type = payload.event_type;
+  const inTurn = type === "session_start" ? Boolean(payload.parent_session_id) : !TURNLESS_EVENT_TYPES.has(type);
+  return inTurn && turnIdOf(turn) ? payload : rest;
 }
 
 // How the server's refusal of an event is told apart from a failure a
@@ -223,11 +249,29 @@ export function serializeEvent(payload) {
 // failure like a 502. Ingestion's clock-skew refusal is flagged
 // ``clockSkew``: the event's time is outside the window ingestion accepts
 // by its own clock, which can be the clocks disagreeing rather than the
-// event being too old (refusedForGood in claude_code/post_call.mjs
-// decides). Every other failure can pass on a later attempt: no answer or
-// a timeout, 401 or 403 until the token is fixed, 429, a 5xx while the
-// stack restarts.
+// event being too old (refusedForGood decides). Every other failure can
+// pass on a later attempt: no answer or a timeout, 401 or 403 until the
+// token is fixed, 429, a 5xx while the stack restarts.
 const CLOCK_SKEW_ERROR_RE = /clock-skew/;
+
+// How far in the past ingestion accepts an event's timestamp (its
+// maxClockSkewPast). Ingestion answers an event outside its clock-skew
+// window with one error, too old or too far in the future alike: an event
+// younger than this was refused because the clocks disagree, and is
+// accepted once they agree, so it is retried; an older one never will be.
+export const INGESTION_MAX_PAST_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Whether the server refused an event (``sent``, from sendEvent) dated
+ * ``timestamp`` for good: ingestion refused it as invalid, and not for a
+ * clock-skew window the event is still inside of on this clock.
+ */
+export function refusedForGood(sent, timestamp, now = Date.now()) {
+  if (sent.accepted || sent.retryable) return false;
+  if (!sent.clockSkew) return true;
+  const at = Date.parse(timestamp);
+  return Number.isFinite(at) && now - at > INGESTION_MAX_PAST_MS;
+}
 
 /** Ingestion's own error message in a 400's JSON body (``{"error": "..."}``), or null. */
 async function ingestionErrorMessage(response) {
@@ -252,27 +296,35 @@ export async function postEvent(server, token, sessionId, payload) {
 
 /**
  * POST one event to ``server``, the server's base URL (config.mjs
- * serverBaseUrl). Returns ``{accepted, retryable, status, clockSkew,
- * reason}``: accepted on a 2xx; otherwise retryable unless the server
- * refused the event itself (see CLOCK_SKEW_ERROR_RE above),
- * ``clockSkew`` when that refusal was ingestion's clock-skew one,
- * ``status`` the HTTP status, null when no answer came, and ``reason``
- * the short text the failed-POST log line carries (``ECONNREFUSED``,
- * ``timeout``, ``HTTP 404``), null when accepted. Never throws.
+ * serverBaseUrl), without a ``turn_id`` it may not carry. Returns
+ * ``{accepted, retryable, status, clockSkew, reason}``: accepted on a
+ * 2xx; otherwise retryable unless the server refused the event itself
+ * (see CLOCK_SKEW_ERROR_RE above), ``clockSkew`` when that refusal was
+ * ingestion's clock-skew one, ``status`` the HTTP status, null when no
+ * answer came, and ``reason`` the short text the failed-POST log line
+ * carries (``ECONNREFUSED``, ``timeout``, ``HTTP 404``), null when
+ * accepted. Never throws.
+ * ``report(server, reason)`` says so in the log: a caller that keeps the
+ * event for a later attempt passes its own, since the default says the
+ * events are dropped.
  */
-export async function sendEvent(server, token, sessionId, payload) {
+export async function sendEvent(server, token, sessionId, payload, report = logUnreachable) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let timeout;
   try {
     let response = null;
     try {
+      // Before the clock starts: cutting a long content is slow on a busy
+      // machine, and that time is not the server's.
+      const body = serializeEvent(withLegalTurn(payload));
+      timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
       response = await fetch(`${server}/ingest/v1/events`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: serializeEvent(payload),
+        body,
         signal: controller.signal,
       });
     } catch (err) {
@@ -280,7 +332,7 @@ export async function sendEvent(server, token, sessionId, payload) {
       // timeout, fetch rejection. Log and return -- the next hook
       // invocation is a fresh process and will try again.
       const reason = shortErrorFrom(err);
-      logUnreachable(server, reason);
+      report(server, reason);
       return { accepted: false, retryable: true, status: null, clockSkew: false, reason };
     }
 
@@ -291,7 +343,7 @@ export async function sendEvent(server, token, sessionId, payload) {
     // Claude Code invokes a fresh plugin process.
     if (!response.ok) {
       const reason = `HTTP ${response.status}`;
-      logUnreachable(server, reason);
+      report(server, reason);
       if (response.status === 413) return { accepted: false, retryable: false, status: 413, clockSkew: false, reason };
       // Read under the same timeout as the request.
       const message = response.status === 400 ? await ingestionErrorMessage(response) : null;
@@ -399,7 +451,7 @@ async function deliverDirective(sessionId, response) {
   try {
     await directiveSink(sessionId, directive);
   } catch (err) {
-    process.stderr.write(`[flightdeck] WARN: applying a directive failed: ${shortErrorFrom(err)}\n`);
+    log(`[flightdeck] WARN: applying a directive failed: ${shortErrorFrom(err)}`);
   }
 }
 

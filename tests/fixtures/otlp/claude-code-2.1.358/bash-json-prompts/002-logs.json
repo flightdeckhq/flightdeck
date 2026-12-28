@@ -1,0 +1,148 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code.events",
+      "version": "2.1.358"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798197850690000000",
+       "observedTimeUnixNano": "1798197850690000000",
+       "body": {
+        "stringValue": "claude_code.user_prompt"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "964eae85-8d99-4792-b0d6-59fe2f350f88"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "user_prompt"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:24:10.690Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 8
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "a8183ff6-d977-4887-af50-acd2a6d0df52"
+         }
+        },
+        {
+         "key": "prompt_length",
+         "value": {
+          "stringValue": "327"
+         }
+        },
+        {
+         "key": "prompt",
+         "value": {
+          "stringValue": "This is a test of error handling. Run three commands with the Bash tool, one call at a time, waiting for each result before the next: 1. `echo recorded` 2. `ls fd-otlp-missing` (it fails; go on) 3. `ls /fd-otlp-missing` (it is refused; go on). Make all three calls, whatever they return, and no other. Then reply with one word."
+         }
+        },
+        {
+         "key": "prompt_text",
+         "value": {
+          "stringValue": "This is a test of error handling. Run three commands with the Bash tool, one call at a time, waiting for each result before the next: 1. `echo recorded` 2. `ls fd-otlp-missing` (it fails; go on) 3. `ls /fd-otlp-missing` (it is refused; go on). Make all three calls, whatever they return, and no other. Then reply with one word."
+         }
+        },
+        {
+         "key": "message.uuid",
+         "value": {
+          "stringValue": "874eeaa4-3165-4f31-9fb5-80339413269c"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "bf3ce9aaee12d5975d16aab8097dd7e4",
+       "spanId": "4cacab83857ae940"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

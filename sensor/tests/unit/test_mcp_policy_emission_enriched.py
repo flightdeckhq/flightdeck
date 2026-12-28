@@ -8,7 +8,7 @@ context, and originating_event_id when a call window is open.
 
 from __future__ import annotations
 
-from flightdeck_sensor.core.mcp_policy import MCPPolicyDecision
+from flightdeck_sensor.core.mcp_policy import MCPPolicyCache, MCPPolicyDecision
 from flightdeck_sensor.interceptor.mcp import (
     _build_mcp_policy_reason,
     _build_policy_event_extras,
@@ -83,6 +83,36 @@ def test_mode_default_block_omits_matched_entry_fields() -> None:
     assert "matched_entry_label" not in pd
     assert "allow-list mode default" in pd["reason"]
     assert "block_on_uncertainty=true" in pd["reason"]
+
+
+def test_failsafe_block_carries_every_field_ingestion_requires() -> None:
+    """A block made with no policy fetched has no policy row behind it.
+    Ingestion rejects a policy event whose required fields are empty, so
+    an empty ``policy_id`` would lose the event."""
+    decision = MCPPolicyCache(mcp_block_on_uncertainty=True).evaluate(
+        "https://unknown.example.com", "unknown"
+    )
+    extras = _build_policy_event_extras(
+        decision=decision,
+        server_url="https://unknown.example.com",
+        server_name="unknown",
+        transport="http",
+        tool_name="t",
+    )
+    # The required fields of ingestion's validateMCPPolicyDecisionPayload.
+    for field in ("server_url", "server_name", "fingerprint", "policy_id", "decision_path"):
+        assert extras[field], field
+    pd = extras["policy_decision"]
+    for field in ("policy_id", "scope", "decision", "reason"):
+        assert pd[field], field
+    assert pd["policy_id"] == extras["policy_id"] == "local"
+    assert pd["scope"] == "local_failsafe"
+    assert extras["block_on_uncertainty"] is True
+    # No allow list was consulted, so the reason must not name one.
+    assert pd["reason"] == (
+        "Server unknown blocked by init(mcp_block_on_uncertainty=True); "
+        "no MCP policy could be fetched"
+    )
 
 
 def test_originating_call_context_defaults_to_tool_call() -> None:

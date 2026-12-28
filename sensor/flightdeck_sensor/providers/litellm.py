@@ -338,6 +338,25 @@ class LitellmProvider:
         except Exception:
             return None
 
+    def cost_of_stream(self, stream: Any, details: CallDetails) -> float | None:
+        """The cost a streamed call reports: zero for an answer from
+        litellm's cache; else the cost its last chunk carried (``details``);
+        else zero for a free call (:func:`_call_is_free`). ``None``
+        otherwise: a cost the stream does not carry is the server's to
+        estimate. The figure on the stream object is not one: litellm sets it
+        when the stream opens, before any token of the answer."""
+        try:
+            chat = _chat_stream(stream)
+            if _field(getattr(chat, "_hidden_params", None), "cache_hit") is True:
+                return 0.0
+            if details.cost_reported is not None:
+                return details.cost_reported
+            return 0.0 if _call_is_free(chat) else None
+        except Exception as exc:
+            # Class name only: the exception text can echo content.
+            _log.debug("reading a litellm stream's cost failed (%s)", type(exc).__name__)
+            return None
+
     def usage_from_finished_stream(self, stream: Any) -> TokenUsage | None:
         """The provider's usage for a stream that did not show it. For a
         request litellm sent through the OpenAI SDK, the counts the OpenAI
@@ -620,19 +639,99 @@ class LitellmProvider:
 _MAX_REPORTED_COST = 999_999.99999999
 
 
+# litellm bills these at zero without a catalogue entry: local servers, and Hugging Face's models.
+_FREE_WITHOUT_AN_ENTRY = frozenset({"huggingface", "lemonade", "ollama", "ollama_chat"})
+
+
+def _reportable(cost: Any) -> float | None:
+    """``cost`` when it is a number the ingestion API accepts as one."""
+    if isinstance(cost, bool) or not isinstance(cost, int | float):
+        return None
+    return float(cost) if 0 <= cost <= _MAX_REPORTED_COST else None
+
+
+def _is_stream(obj: Any) -> bool:
+    """Whether ``obj`` is one of litellm's stream objects, sync or async,
+    and not a response or a chunk (which iterate over their fields)."""
+    return hasattr(type(obj), "__next__") or hasattr(type(obj), "__anext__")
+
+
+def _chat_stream(stream: Any) -> Any:
+    """The stream object that holds litellm's record of the call: the chat
+    stream that a ``text_completion`` stream, or a Responses stream litellm
+    bridges, reads from; any other stream itself."""
+    for name in ("completion_stream", "litellm_custom_stream_wrapper"):
+        inner = getattr(stream, name, None)
+        if isinstance(getattr(inner, "_hidden_params", None), dict):
+            return inner
+    return stream
+
+
+def _says_free(entry: Any) -> bool | None:
+    """Whether a price entry prices a call at nothing: input and output
+    tokens at zero, and no other price above it. ``None`` for an entry that
+    leaves it open."""
+    if not isinstance(entry, dict):
+        return None
+    if any(v for k, v in entry.items() if "cost" in k and isinstance(v, int | float)):
+        return False
+    rates = (entry.get("input_cost_per_token"), entry.get("output_cost_per_token"))
+    return None if None in rates else True
+
+
+def _catalogue_entry(name: str) -> dict[str, Any] | None:
+    """litellm's price entry for a model, or ``None``; also for one a Router
+    wrote for a deployment (with its id and no mode), which litellm 1.83
+    fills with zero rates nobody gave."""
+    import litellm as _litellm
+
+    entry = _litellm.model_cost.get(name)
+    if not isinstance(entry, dict) or ("id" in entry and not entry.get("mode")):
+        return None
+    return entry
+
+
+def _call_is_free(stream: Any) -> bool:
+    """Whether the call behind a litellm stream costs nothing, by the first
+    of these that says: the price the caller or the Router deployment gave,
+    the model's entry in litellm's catalogue, and
+    :data:`_FREE_WITHOUT_AN_ENTRY`. Read from memory only: litellm's own
+    calculator and ``get_model_info`` can ask a server about the model."""
+    call = getattr(stream, "logging_obj", None)
+    given = getattr(call, "litellm_params", None)
+    model = getattr(call, "model", None) or getattr(stream, "model", None)
+    # A stream object can name the handler's provider ("openai" for zai).
+    providers = (
+        _field(getattr(call, "model_call_details", None), "custom_llm_provider"),
+        getattr(stream, "custom_llm_provider", None),
+    )
+    entries = [
+        given,
+        _field(_field(given, "metadata"), "model_info"),
+        _field(_field(given, "litellm_metadata"), "model_info"),
+        *(_catalogue_entry(f"{provider}/{model}") for provider in providers),
+    ]
+    # Some models are listed without their provider's prefix.
+    listed = _catalogue_entry(str(model))
+    if listed is not None and listed.get("litellm_provider") in providers:
+        entries.append(listed)
+    for free in map(_says_free, entries):
+        if free is not None:
+            return free
+    return not _FREE_WITHOUT_AN_ENTRY.isdisjoint(providers)
+
+
 def _litellm_details(obj: Any) -> CallDetails | None:
     """The served model and litellm's computed cost on a response or
     chunk, or ``None`` when it carries neither. Only ``response_cost`` is
     read from ``_hidden_params``, which also holds the caller's
-    ``api_base`` verbatim."""
+    ``api_base`` verbatim. The figure on a stream object is left out (see
+    :meth:`LitellmProvider.cost_of_stream`)."""
     model = getattr(obj, "model", None)
     hidden = getattr(obj, "_hidden_params", None)
-    cost = hidden.get("response_cost") if isinstance(hidden, dict) else None
     reported = (
-        float(cost)
-        if isinstance(cost, int | float)
-        and not isinstance(cost, bool)
-        and 0 <= cost <= _MAX_REPORTED_COST
+        _reportable(hidden.get("response_cost"))
+        if isinstance(hidden, dict) and not _is_stream(obj)
         else None
     )
     details = CallDetails(

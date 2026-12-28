@@ -61,7 +61,7 @@ from flightdeck_sensor.core.session import (
     subagent_error,
 )
 from flightdeck_sensor.core.tool_capture import build_tool_capture_content
-from flightdeck_sensor.core.types import EventType, SubagentMessage, SubagentScope
+from flightdeck_sensor.core.types import ActiveScope, EventType, SubagentMessage, SubagentScope
 
 if TYPE_CHECKING:
     from contextvars import Token
@@ -184,6 +184,10 @@ class _Run:
     # step completes (a retried step). llama-index-workflows releases
     # before the run span drops on failure exit it instead.
     step_error: BaseException | None = None
+    # The run span exited or dropped, or the wrap was detached: a step that
+    # was entering then opens no child and is not kept, since nothing is
+    # left to end either.
+    ended: bool = False
 
 
 @dataclass
@@ -191,7 +195,7 @@ class _Step:
     """A step span of a followed run, entered in a child's scope."""
 
     run: _Run
-    token: Token[SubagentScope | None] | None
+    token: Token[ActiveScope | None] | None
     scope: SubagentScope | None
     tool_call: tuple[str, Any, str | None] | None = None
     started: float = field(default_factory=time.monotonic)
@@ -231,12 +235,18 @@ class _Tracker:
         scope = child.scope if child is not None else None
         token = run.session.enter_subagent_scope(scope) if scope is not None else None
         with self._lock:
-            self._steps[id_] = _Step(run=run, token=token, scope=scope, tool_call=tool_call)
+            followed = not run.ended
+            if followed:
+                self._steps[id_] = _Step(run=run, token=token, scope=scope, tool_call=tool_call)
+        if not followed and token is not None:
+            run.session.exit_subagent_scope(token)
 
     def exit(self, id_: str, result: Any) -> None:
         with self._lock:
             run = self._runs.pop(id_, None)
             step = self._steps.pop(id_, None)
+            if run is not None:
+                run.ended = True
         if run is not None:
             self._forget_steps(run)
             failed = run.step_error
@@ -259,6 +269,8 @@ class _Tracker:
         with self._lock:
             run = self._runs.pop(id_, None)
             step = self._steps.pop(id_, None)
+            if run is not None:
+                run.ended = True
         if run is not None:
             self._forget_steps(run)
             failed = err if err is not None else run.step_error
@@ -280,6 +292,8 @@ class _Tracker:
         with self._lock:
             runs = list(self._runs.values())
             self._runs.clear()
+            for run in runs:
+                run.ended = True
         for run in runs:
             self._forget_steps(run)
             self._end_child(run, state=SUBAGENT_STATE_CLOSED, error=None)
@@ -332,6 +346,8 @@ class _Tracker:
         agent's child on a hand-off."""
         session = run.session
         with self._lock:
+            if run.ended:
+                return
             previous = run.child
             if previous is not None and previous.agent_name == agent_name:
                 return
@@ -416,13 +432,13 @@ class _Tracker:
                         _json_safe(_event_field(output, "content")) if output is not None else None
                     ),
                     server_name=None,
-                    session_id=session.config.session_id,
+                    session_id=session.current_session_id(),
                 )
                 if content is not None:
                     content["provider"] = _TOOL_CONTENT_PROVIDER
                     payload["has_content"] = True
                     payload["content"] = content
-            session.event_queue.enqueue(payload)
+            session.send(payload)
         except Exception:  # noqa: BLE001
             _log.debug("failed to enqueue the LlamaIndex tool_call", exc_info=True)
 

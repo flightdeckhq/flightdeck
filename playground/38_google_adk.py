@@ -1,7 +1,8 @@
 """The sensor's Google ADK wrap against real models and the dev stack.
 
-One run per provider whose key is set, each its own sensor session,
-through ``flightdeck_sensor``'s native wrap (``Provider.GOOGLE_ADK``):
+One section per provider whose key is set (two for Gemini), each its own
+sensor session, through ``flightdeck_sensor``'s native wrap
+(``Provider.GOOGLE_ADK``):
 
 * OpenAI ``gpt-4o-mini`` through ADK's ``LiteLlm`` (the litellm patch
   meters it), when ``OPENAI_API_KEY`` is set;
@@ -9,7 +10,10 @@ through ``flightdeck_sensor``'s native wrap (``Provider.GOOGLE_ADK``):
   Anthropic patch meters it), when ``ANTHROPIC_API_KEY`` is set;
 * Gemini ``gemini-3.1-flash-lite`` through ADK's default model class,
   when ``GEMINI_API_KEY`` or ``GOOGLE_API_KEY`` is set (the google-genai
-  patch meters it).
+  patch meters it);
+* the same model and keys in ADK's interactions mode
+  (``use_interactions_api``), whose calls go to Gemini's Interactions API:
+  the first request is run in ADK's streaming mode, the second is not.
 
 In each session ``concierge_agent`` (the root, with a function tool
 ``get_weather``, ``expert_agent`` as an ``AgentTool`` and a sub-agent
@@ -168,7 +172,9 @@ class _ModelResponses:
 
     def after_model(self, callback_context: Any, llm_response: Any) -> None:
         del callback_context
-        self.responses.append(llm_response)
+        # A piece of a streamed response; the whole one follows.
+        if not llm_response.partial:
+            self.responses.append(llm_response)
 
     def tokens(self) -> tuple[int, int]:
         """The input and output tokens the responses that report usage
@@ -224,9 +230,11 @@ def _agents(model: Any, seen: _ModelResponses) -> Any:
     )
 
 
-async def _run(root: Any) -> list[Any]:
-    """Both requests, one ADK conversation; every event of the two runs."""
-    from google.adk.agents.run_config import RunConfig
+async def _run(root: Any, *, stream_first: bool) -> list[Any]:
+    """Both requests, one ADK conversation, the first in ADK's streaming
+    mode when ``stream_first``; every event of the two runs but the pieces
+    of a streamed response, which the whole one follows."""
+    from google.adk.agents.run_config import RunConfig, StreamingMode
     from google.adk.runners import InMemoryRunner
     from google.genai import types
 
@@ -234,19 +242,22 @@ async def _run(root: Any) -> list[Any]:
     adk_session = await runner.session_service.create_session(app_name=APP, user_id=USER)
     events = []
     for request in REQUESTS:
+        streamed = stream_first and request == REQUESTS[0]
+        mode = StreamingMode.SSE if streamed else StreamingMode.NONE
         message = types.Content(role="user", parts=[types.Part.from_text(text=request)])
         async for event in runner.run_async(
             user_id=USER,
             session_id=adk_session.id,
             new_message=message,
-            run_config=RunConfig(max_llm_calls=MAX_LLM_CALLS),
+            run_config=RunConfig(max_llm_calls=MAX_LLM_CALLS, streaming_mode=mode),
         ):
-            events.append(event)
+            if not event.partial:
+                events.append(event)
     await runner.close()
     return events
 
 
-def section(label: str, make_model: Any, *, provider: str) -> None:
+def section(label: str, make_model: Any, *, provider: str, interactions: bool = False) -> None:
     import flightdeck_sensor
     from flightdeck_sensor import Provider
 
@@ -269,7 +280,7 @@ def section(label: str, make_model: Any, *, provider: str) -> None:
     t0 = time.monotonic()
     seen = _ModelResponses()
     try:
-        events = asyncio.run(_run(_agents(make_model(), seen)))
+        events = asyncio.run(_run(_agents(make_model(), seen), stream_first=interactions))
     finally:
         flightdeck_sensor.teardown()
     authors = [e.author for e in events]
@@ -392,11 +403,31 @@ def section(label: str, make_model: Any, *, provider: str) -> None:
         {p.get("provider") for p in posts} == {provider},
         [p.get("provider") for p in posts],
     )
+    if interactions:
+        _check_interactions(label, posts)
     tools = sorted(e.get("tool_name") or "" for e in _events(root, "tool_call", len(calls)))
     _check(
         f"{label}: one tool_call per function call, none from the wrap",
         tools == calls and {"get_weather", EXPERT_NAME, "transfer_to_agent"} <= set(calls),
         (tools, calls),
+    )
+
+
+def _check_interactions(label: str, posts: list[dict[str, Any]]) -> None:
+    """The model calls were Gemini interactions, streamed and whole."""
+    outcomes = [(p.get("payload") or {}).get("stop_reason") for p in posts]
+    _check(
+        f"{label}: each call ended as an interaction does, some asking for a tool",
+        set(outcomes) == {"completed", "requires_action"},
+        outcomes,
+    )
+    streamed = ["streaming" in (p.get("payload") or {}) for p in posts]
+    _check(f"{label}: streamed and whole calls are both metered", len(set(streamed)) == 2, streamed)
+    contents = [fetch_event_content(p["id"]) for p in posts]
+    _check(
+        f"{label}: each call's stored content is its interaction's input and steps",
+        all(c.get("input") and (c.get("response") or {}).get("steps") for c in contents),
+        contents,
     )
 
 
@@ -426,6 +457,12 @@ def _anthropic_model() -> Any:
     return AnthropicLlm(model=ANTHROPIC_MODEL)
 
 
+def _gemini_interactions_model() -> Any:
+    from google.adk.models.google_llm import Gemini
+
+    return Gemini(model=GEMINI_MODEL, use_interactions_api=True)
+
+
 def main() -> None:
     try:
         import google.adk  # noqa: F401
@@ -434,17 +471,22 @@ def main() -> None:
         sys.exit(SKIP_RC)
     sections = []
     if os.environ.get("OPENAI_API_KEY"):
-        sections.append(("OpenAI through LiteLlm", _openai_model, "openai"))
+        sections.append(("OpenAI through LiteLlm", _openai_model, "openai", False))
     else:
         print("  SKIP  OpenAI section: OPENAI_API_KEY is not set")
     if os.environ.get("ANTHROPIC_API_KEY"):
-        sections.append(("Anthropic through AnthropicLlm", _anthropic_model, "anthropic"))
+        sections.append(("Anthropic through AnthropicLlm", _anthropic_model, "anthropic", False))
     else:
         print("  SKIP  Anthropic section: ANTHROPIC_API_KEY is not set")
     if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
-        sections.append(("Gemini through ADK's Gemini model", lambda: GEMINI_MODEL, "google"))
+        sections.append(
+            ("Gemini through ADK's Gemini model", lambda: GEMINI_MODEL, "google", False)
+        )
+        sections.append(
+            ("Gemini through ADK's interactions mode", _gemini_interactions_model, "google", True)
+        )
     else:
-        print("  SKIP  Gemini section: GEMINI_API_KEY / GOOGLE_API_KEY is not set")
+        print("  SKIP  Gemini sections: GEMINI_API_KEY / GOOGLE_API_KEY is not set")
     if not sections:
         print(
             "SKIP: this script requires OPENAI_API_KEY, ANTHROPIC_API_KEY or GEMINI_API_KEY",
@@ -453,8 +495,8 @@ def main() -> None:
         sys.exit(SKIP_RC)
     wait_for_dev_stack()
     try:
-        for label, make_model, provider in sections:
-            section(label, make_model, provider=provider)
+        for label, make_model, provider, interactions in sections:
+            section(label, make_model, provider=provider, interactions=interactions)
     finally:
         print(f"[playground:38_google_adk] sessions: {' '.join(session_ids)}")
 

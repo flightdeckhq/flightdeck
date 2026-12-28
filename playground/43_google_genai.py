@@ -49,6 +49,7 @@ from flightdeck_sensor import BudgetExceededError, Provider
 from flightdeck_sensor.core.policy import PolicyCache
 
 from _helpers import (
+    GEMINI_TIMEOUT_S,
     MS_PER_S,
     assert_token_cost_fields,
     fetch_event_content,
@@ -58,6 +59,16 @@ from _helpers import (
     print_result,
     wait_for_dev_stack,
 )
+
+# The SDK sends through httpx2 when it is installed, else httpx, and a
+# timeout of the one is no subclass of the other's.
+TIMEOUTS: tuple[type[Exception], ...] = (httpx.TimeoutException,)
+try:
+    import httpx2
+
+    TIMEOUTS += (httpx2.TimeoutException,)
+except ImportError:
+    pass
 
 FLAVOR = "playground-google-genai"
 MODEL = "gemini-3.1-flash-lite"
@@ -77,6 +88,12 @@ UNAVAILABLE_STATUSES = frozenset({429, 503, 504})
 # models have answered 504 at a 45 s deadline. Two attempts and the rest
 # of the script (about 30 s) stay inside run_all.py's 180 s budget.
 THINKING_TIMEOUT_MS = 60_000
+# Attempts per call: a busy model answers a single 503, and the SDK's own
+# retry gets past it. A call that is not answered at all is retried by
+# google-genai 3.9 and not by 1.64, which retries HTTP statuses only. The
+# sensor counts the call, not its attempts, so the counts checked below
+# stay the script's own.
+CALL_ATTEMPTS = 3
 EMBED_MODEL = "gemini-embedding-001"
 # Enough for a word or a sentence; the calls stay cheap.
 MAX_TOKENS = 40
@@ -153,10 +170,14 @@ def _think(client: genai.Client) -> tuple[str, Any, list[str]]:
                     thinking_config=types.ThinkingConfig(
                         thinking_budget=THINKING_BUDGET, include_thoughts=True
                     ),
-                    http_options=types.HttpOptions(timeout=THINKING_TIMEOUT_MS),
+                    # One attempt: an unavailable model is skipped, not retried.
+                    http_options=types.HttpOptions(
+                        timeout=THINKING_TIMEOUT_MS,
+                        retry_options=types.HttpRetryOptions(attempts=1),
+                    ),
                 ),
             )
-        except (errors.APIError, httpx.TimeoutException) as exc:
+        except (errors.APIError, *TIMEOUTS) as exc:
             code = exc.code if isinstance(exc, errors.APIError) else None
             unavailable = code in UNAVAILABLE_STATUSES or code is None
             if not unavailable or model == THINKING_MODELS[-1]:
@@ -188,7 +209,12 @@ def main() -> None:
     init_sensor(session_id, flavor=FLAVOR)
     flightdeck_sensor.patch(providers=[Provider.GOOGLE_GENAI], quiet=True)
     print(f"[playground:43_google_genai] session_id={session_id}")
-    client = genai.Client()
+    client = genai.Client(
+        http_options=types.HttpOptions(
+            timeout=GEMINI_TIMEOUT_S * MS_PER_S,
+            retry_options=types.HttpRetryOptions(attempts=CALL_ATTEMPTS),
+        )
+    )
     config = types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=MAX_TOKENS)
 
     try:

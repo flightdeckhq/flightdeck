@@ -24,35 +24,33 @@ vi.mock("@/lib/api", () => ({
   ),
 }));
 
-import { fetchEventContent } from "@/lib/api";
-import { invalidateSessionCache } from "@/hooks/useSession";
+import { fetchEventContent, fetchSession } from "@/lib/api";
 
+let runs = 0;
+let postCallEvent: AgentEvent;
+
+// Gives each test a run of its own, which nothing has read yet. The last
+// read of a run outlives the test that made it, and invalidateSessionCache
+// would not remove it: a dropped read still shows until the next arrives.
 beforeEach(() => {
   mockCaptureEnabled = false;
   mockSessionFields = {};
-  invalidateSessionCache("s1-abcdef-1234");
+  runs += 1;
+  postCallEvent = {
+    id: "e1",
+    session_id: `s1-abcdef-${runs}`,
+    flavor: "research-agent",
+    event_type: "post_call",
+    model: "claude-sonnet-4-20250514",
+    tokens_input: 100,
+    tokens_output: 50,
+    tokens_total: 150,
+    latency_ms: 1200,
+    tool_name: null,
+    has_content: false,
+    occurred_at: "2026-04-07T10:00:00Z",
+  };
 });
-
-const postCallEvent: AgentEvent = {
-  id: "e1",
-  session_id: "s1-abcdef-1234",
-  flavor: "research-agent",
-  event_type: "post_call",
-  model: "claude-sonnet-4-20250514",
-  tokens_input: 100,
-  tokens_output: 50,
-  tokens_total: 150,
-  latency_ms: 1200,
-  tool_name: null,
-  has_content: false,
-  occurred_at: "2026-04-07T10:00:00Z",
-};
-
-const contentEvent: AgentEvent = {
-  ...postCallEvent,
-  id: "e2",
-  has_content: true,
-};
 
 describe("EventDetailDrawer", () => {
   it("renders event type badge", () => {
@@ -123,8 +121,60 @@ describe("EventDetailDrawer", () => {
     );
   });
 
+  describe("prompts tab of a compaction without content", () => {
+    // As a Fleet circle or the Live feed hands it over: no client_type.
+    let compaction: AgentEvent;
+
+    beforeEach(() => {
+      vi.mocked(fetchSession).mockClear();
+      compaction = {
+        ...postCallEvent,
+        event_type: "session_signal",
+        model: null,
+        payload: { signal: "context_compacted", signal_data: { trigger: "auto" } },
+      } as AgentEvent;
+    });
+
+    it.each([
+      ["claude_agent_sdk", "This event carries no captured text."],
+      ["claude_code", "Prompt capture is not enabled for this deployment."],
+    ])("reads the client from the run when the event does not name it: %s", async (client_type, text) => {
+      mockSessionFields = { client_type };
+      render(<EventDetailDrawer event={compaction} onClose={() => {}} />);
+      fireEvent.click(screen.getByTestId("detail-tab-prompts"));
+      // Neither text shows before the run has been read.
+      expect(screen.queryByTestId("signal-prompts-empty")).toBeNull();
+      expect(await screen.findByTestId("signal-prompts-empty")).toHaveTextContent(text);
+    });
+
+    it("does not read the run for an event that names its client", () => {
+      render(<EventDetailDrawer event={{ ...compaction, client_type: "claude_agent_sdk" }} onClose={() => {}} />);
+      fireEvent.click(screen.getByTestId("detail-tab-prompts"));
+      expect(screen.getByTestId("signal-prompts-empty")).toHaveTextContent("This event carries no captured text.");
+      expect(fetchSession).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "lists a signal's %s, a name every object has, as a key and as a value",
+    (name) => {
+      // Parsed, as the API's answer is: a literal's `__proto__` is not a key.
+      const signal = (data: string): AgentEvent => ({
+        ...postCallEvent,
+        event_type: "session_signal",
+        model: null,
+        payload: { signal: "turn_ended", signal_data: JSON.parse(data) },
+      });
+      const { rerender } = render(<EventDetailDrawer event={signal(`{"${name}":"x"}`)} onClose={() => {}} />);
+      expect(screen.getByText(name).nextElementSibling).toHaveTextContent(/^x$/);
+
+      rerender(<EventDetailDrawer event={signal(`{"cost_source":"${name}"}`)} onClose={() => {}} />);
+      expect(screen.getByText("Cost source").nextElementSibling).toHaveTextContent(name);
+    },
+  );
+
   it("prompts tab fetches content when has_content", async () => {
-    render(<EventDetailDrawer event={contentEvent} onClose={() => {}} />);
+    render(<EventDetailDrawer event={{ ...postCallEvent, id: "e2", has_content: true }} onClose={() => {}} />);
     fireEvent.click(screen.getByTestId("detail-tab-prompts"));
     await waitFor(() => {
       expect(fetchEventContent).toHaveBeenCalledWith("e2");

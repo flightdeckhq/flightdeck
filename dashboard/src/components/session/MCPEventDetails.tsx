@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import type { AgentEvent, EventContent } from "@/lib/types";
 import { fetchEventContent } from "@/lib/api";
+import { jsonText } from "@/lib/json-text";
 import { useKeyedFetch } from "@/hooks/useKeyedFetch";
 import { useSession } from "@/hooks/useSession";
 import { AccordionHeader } from "./AccordionHeader";
@@ -236,13 +237,13 @@ function ErrorBlock({
     >
       <DetailRow
         label="Error type"
-        value={error.error_type}
+        value={jsonText(error.error_type ?? "")}
         testId={`mcp-event-detail-error-type-${event.id}`}
       />
       {error.error_class && (
         <DetailRow
           label="Class"
-          value={error.error_class}
+          value={jsonText(error.error_class)}
           testId={`mcp-event-detail-error-class-${event.id}`}
         />
       )}
@@ -256,7 +257,7 @@ function ErrorBlock({
       {error.message && (
         <DetailRow
           label="Message"
-          value={error.message}
+          value={jsonText(error.message)}
           testId={`mcp-event-detail-error-message-${event.id}`}
         />
       )}

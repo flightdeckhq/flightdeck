@@ -26,6 +26,10 @@ func killTreeOnCancel(cmd *exec.Cmd) {
 	}
 }
 
+// endGroup does nothing here: Windows finds a process's children only while
+// it runs. A child left behind reads the end of its input.
+func endGroup(*exec.Cmd) {}
+
 // stillActive is the exit code GetExitCodeProcess reports for a process
 // that has not exited (STILL_ACTIVE).
 const stillActive = 259

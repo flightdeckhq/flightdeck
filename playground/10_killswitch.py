@@ -13,7 +13,6 @@ example loops a few times until the raise fires.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 import urllib.request
@@ -28,10 +27,8 @@ except ImportError:
 import flightdeck_sensor
 from flightdeck_sensor import DirectiveError, Provider
 
-from _helpers import init_sensor, print_result
+from _helpers import API_TOKEN, API_URL, init_sensor, print_result
 
-API = os.environ.get("FLIGHTDECK_API_URL", "http://localhost:4000/api")
-TOK = os.environ.get("FLIGHTDECK_TOKEN", "tok_dev")
 MODEL, HI = "claude-haiku-4-5-20251001", [{"role": "user", "content": "hi"}]
 
 
@@ -53,10 +50,10 @@ def main():
         }
     ).encode()
     req = urllib.request.Request(
-        f"{API}/v1/directives",
+        f"{API_URL}/v1/directives",
         data=body,
         method="POST",
-        headers={"Authorization": f"Bearer {TOK}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {API_TOKEN}", "Content-Type": "application/json"},
     )
     urllib.request.urlopen(req, timeout=5).read()
 

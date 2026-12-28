@@ -1,0 +1,101 @@
+{
+ "scenario": "tool-protobuf",
+ "about": "one agent run with a get_weather tool call; content on (=true)",
+ "framework": "google-adk",
+ "instrumentation": "built in (maybe_set_otel_providers, telemetry schema 2)",
+ "model": "openai gpt-4o-mini through LiteLLM",
+ "protocol": "http/protobuf",
+ "env": {
+  "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "true"
+ },
+ "runner_args": [
+  "tool"
+ ],
+ "outcome": "completed",
+ "provider_calls": [
+  {
+   "path": "/v1/chat/completions",
+   "status": 200,
+   "usage": {
+    "prompt_tokens": 103,
+    "completion_tokens": 14,
+    "total_tokens": 117,
+    "prompt_tokens_details": {
+     "cached_tokens": 0,
+     "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0,
+     "audio_tokens": 0,
+     "accepted_prediction_tokens": 0,
+     "rejected_prediction_tokens": 0
+    }
+   }
+  },
+  {
+   "path": "/v1/chat/completions",
+   "status": 200,
+   "usage": {
+    "prompt_tokens": 137,
+    "completion_tokens": 15,
+    "total_tokens": 152,
+    "prompt_tokens_details": {
+     "cached_tokens": 0,
+     "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0,
+     "audio_tokens": 0,
+     "accepted_prediction_tokens": 0,
+     "rejected_prediction_tokens": 0
+    }
+   }
+  }
+ ],
+ "versions": {
+  "google-adk": "2.16.1",
+  "litellm": "1.113.2",
+  "openai": "3.67.0",
+  "google-genai": "3.9.0",
+  "opentelemetry-sdk": "1.45.2",
+  "opentelemetry-semantic-conventions": "0.66b2",
+  "opentelemetry-exporter-otlp-proto-http": "1.45.2"
+ },
+ "requests": [
+  {
+   "file": "001-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215226284590246"
+  },
+  {
+   "file": "002-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215227414835388"
+  },
+  {
+   "file": "003-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215227416917062"
+  },
+  {
+   "file": "004-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215227419175750"
+  },
+  {
+   "file": "005-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215227421357142"
+  }
+ ]
+}

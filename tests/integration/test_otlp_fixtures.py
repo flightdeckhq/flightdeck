@@ -1,6 +1,8 @@
-"""The recorded OTLP fixtures stay scrubbed and stay OTLP.
+"""The recorded fixtures stay scrubbed, say where they came from, and the
+OTLP ones stay OTLP.
 
-The recorders (tests/otlp/record_claude_code.py, record_genai.py) replace
+The recorders (tests/otlp/record_claude_code.py, record_codex.py,
+record_genai.py) replace
 identity, account and machine attributes with placeholders, drop the
 records that describe the recording machine, and refuse to write a
 scenario that fails tests/otlp/fixture_checks.py. This test runs the same
@@ -16,14 +18,27 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from ..otlp.fixture_checks import _as_text, _fields, directory_problems, problems
+from ..otlp.fixture_checks import (
+    AGENTS,
+    SOURCES,
+    WRITTEN,
+    _as_text,
+    _fields,
+    directory_problems,
+    manifest_problems,
+    problems,
+    scenarios,
+)
 
 try:
     from google.protobuf.message import DecodeError
@@ -48,6 +63,8 @@ except ImportError:
     _EXPORTS = {}
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "otlp"
+# Long enough to start pytest on a loaded machine.
+TIMEOUT_SECS = 90.0
 
 # Per OTLP route: the JSON names of the resource, scope and record lists.
 # The protobuf messages nest the same way, each list in field 1 (resource
@@ -95,8 +112,158 @@ def test_the_fixtures_exist() -> None:
 
 
 def test_every_fixture_passes_the_privacy_checks() -> None:
-    found = [p for scenario in _scenarios() for p in directory_problems(scenario)]
+    assert set(_scenarios()) <= set(scenarios())
+    found = [p for scenario in scenarios() for p in directory_problems(scenario)]
     assert found == []
+
+
+def test_every_fixture_says_where_it_came_from() -> None:
+    assert [p for scenario in scenarios() for p in manifest_problems(scenario)] == []
+
+
+@pytest.mark.parametrize("module", ["test_recorded_content", "test_opencode_recorder"])
+def test_a_module_that_needs_opentelemetry_proto_fails_without_it(
+    tmp_path: Path, module: str
+) -> None:
+    """A skip would leave a green run that checked no recording."""
+    # Found before the installed package, and without the part that is needed.
+    (tmp_path / "opentelemetry").mkdir()
+    (tmp_path / "opentelemetry" / "__init__.py").touch()
+    ran = subprocess.run(
+        [
+            *(sys.executable, "-m", "pytest", f"tests/integration/{module}.py"),
+            *("--noconftest", "-p", "no:cacheprovider"),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env={
+            **os.environ,
+            "PYTHONPATH": str(tmp_path),
+            "PYTEST_ADDOPTS": "",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        },
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_SECS,
+        check=False,
+    )
+    assert ran.returncode == pytest.ExitCode.INTERRUPTED, ran.stdout + ran.stderr
+    assert "uv pip install opentelemetry-proto" in ran.stdout
+
+
+def test_the_agents_a_fixture_can_be_of_are_the_registry_s() -> None:
+    registry = Path(__file__).resolve().parents[2] / "contracts" / "client_types.json"
+    types = json.loads(registry.read_text())["client_types"]
+    assert {
+        t["id"].replace("_", "-") for t in types if t["agent_type"] == "coding"
+    } == AGENTS
+
+
+def _agent_scenario(
+    root: Path, folder: str = "copilot-1.0.129", **changes: Any
+) -> Path:
+    """A scenario of a coding agent with a complete manifest, changed; a
+    change to None takes the key out."""
+    scenario = root / folder / "ok"
+    scenario.mkdir(parents=True)
+    manifest: dict[str, Any] = {
+        "scenario": "ok",
+        "agent": "copilot",
+        "version": "1.0.129",
+        "system": "Linux x86_64",
+        "source": "recorded",
+        "content": False,
+        "commands": [["copilot", "-p", "ok"]],
+        **changes,
+    }
+    manifest = {k: v for k, v in manifest.items() if v is not None}
+    (scenario / "manifest.json").write_text(json.dumps(manifest))
+    return scenario
+
+
+@pytest.mark.parametrize(
+    ("changes", "said"),
+    [
+        *(({key: None}, key) for key in ("scenario", "agent", "version", "system")),
+        ({"commands": []}, "no commands"),
+        ({"content": None}, "content"),
+        ({"source": None}, "source None"),
+        ({"source": "observed"}, "source 'observed'"),
+        ({"version": "1.0.130"}, "another agent or version"),
+        ({"agent": "aider"}, "no known agent"),
+        ({"source": "third-party capture", "project": "someone/x"}, "licence"),
+        ({"source": WRITTEN}, "written_from"),
+        ({"source": WRITTEN, "written_from": "x", "commands": None}, "its system"),
+        ({"source": WRITTEN, "written_from": "x", "system": None}, "its commands"),
+        (
+            {
+                "source": WRITTEN,
+                "written_from": "x",
+                "system": None,
+                "commands": None,
+            },
+            "only a scenario under cursor-docs-<date>/ can be",
+        ),
+        ({"source": "edited recording", "edits": ["x"]}, "edited_from"),
+        ({"source": "edited recording", "edited_from": ["ok"]}, "edits"),
+    ],
+)
+def test_an_incomplete_manifest_is_caught(
+    tmp_path: Path, changes: dict[str, Any], said: str
+) -> None:
+    found = manifest_problems(_agent_scenario(tmp_path, **changes))
+    assert any(said in p for p in found), found
+
+
+def test_a_complete_manifest_of_each_source_passes(tmp_path: Path) -> None:
+    stated = {
+        "project": "someone/x",
+        "licence": "MIT",
+        "written_from": "x.ts at v1",
+        "edited_from": ["ok"],
+        "edits": ["one record's status"],
+    }
+    by_hand = {
+        "folder": "cursor-docs-2026-12-26",
+        "agent": "cursor",
+        "version": "docs-2026-12-26",
+        "system": None,
+        "commands": None,
+    }
+    for i, source in enumerate(SOURCES):
+        of = by_hand if source == WRITTEN else {}
+        scenario = _agent_scenario(tmp_path / str(i), source=source, **stated, **of)
+        assert manifest_problems(scenario) == []
+
+
+def test_files_beside_the_requests_are_checked(tmp_path: Path) -> None:
+    """A hook payload and any other file of a scenario must be in the
+    manifest and pass the same checks, whatever its format, and a JSON key
+    is read like a value."""
+    scenario = _agent_scenario(
+        tmp_path,
+        hooks=[{"file": "hooks/01-Stop.json"}],
+        files=[{"file": "events.jsonl"}, {"file": "output.txt"}],
+    )
+    (scenario / "hooks").mkdir()
+    (scenario / "hooks" / "01-Stop.json").write_text('{"cwd": "/home/user/project"}')
+    (scenario / "events.jsonl").write_text('{"a": 1}\n\n{"b": 2}\n')
+    (scenario / "output.txt").write_text("ok\n")
+    assert directory_problems(scenario) == []
+
+    (scenario / "hooks" / "02-Stop.json").write_text("{}")
+    assert any("hooks/02-Stop.json" in p for p in directory_problems(scenario))
+    (scenario / "hooks" / "02-Stop.json").unlink()
+
+    leaks = {
+        "hooks/01-Stop.json": '{"/home/alice/repo": true}',
+        "events.jsonl": '{"a": 1}\n{"cwd": "/home/alice/repo"}\n',
+        "output.txt": "wrote /home/alice/repo\n",
+    }
+    for name, text in leaks.items():
+        clean = (scenario / name).read_text()
+        (scenario / name).write_text(text)
+        assert any("/home/alice" in p for p in directory_problems(scenario)), name
+        (scenario / name).write_text(clean)
 
 
 def _json_record_problem(route: str, record: dict[str, Any]) -> str | None:
@@ -270,6 +437,7 @@ _CREDENTIALS = [
     "sk-ant-api03-" + "Zz9" * 12,
     "sk-proj-" + "Ab3" * 10,
     "AIza" + "Sy" * 17,
+    "AQ." + "Ab1_" * 10,
     "org-" + "Ab1" * 8,
     "proj" + "_" + "Ab1" * 8,
     "AKIA" + "Q7" * 8,
@@ -277,6 +445,9 @@ _CREDENTIALS = [
     "gh" + "p_" + "a1" * 18,
     "github" + "_pat_" + "a1" * 11,
     "ftd_" + "c3" * 10,
+    # What names one request to a provider: OpenAI's id, Cloudflare's ray.
+    "req_" + "0f" * 16,
+    "9ab" + "1" * 13 + "-TLV",
 ]
 _MACHINE_PATHS = [
     "/home/alice/repo",
@@ -416,6 +587,64 @@ def test_the_recorder_s_machine_names_are_caught_as_whole_words(
     assert any("user name" in p for p in found), found
     path.write_bytes(_protobuf_log([("note", 1, b"malice aforethought")]))
     assert problems(path, machine) == []
+
+
+_GEMINI = FIXTURES / "gemini-cli-0.74.1" / "tool-no-content-json"
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "alice",
+        "/home/user/a-folder-of-mine",
+        "a prompt nobody recorded",
+        "--api-key=AQ." + "Ab1" * 12,
+    ],
+)
+@pytest.mark.parametrize("position", ["first", "middle", "last", "instead"])
+def test_a_command_line_the_manifest_does_not_state_is_caught(
+    tmp_path: Path, planted: str, position: str
+) -> None:
+    """An agent that sends its command line sends what was typed there: a
+    user name, a path, a key and a prompt are refused wherever they are, in
+    every signal."""
+    scenario = tmp_path / "gemini-cli-0.74.1" / _GEMINI.name
+    shutil.copytree(_GEMINI, scenario)
+    assert directory_problems(scenario) == []
+    for signal in ("logs", "traces", "metrics"):
+        path = next(scenario.glob(f"*-{signal}.json"))
+        whole = path.read_text()
+        doc = json.loads(whole)
+        [resource] = next(iter(doc.values()))
+        [words] = [
+            a["value"]["arrayValue"]["values"]
+            for a in resource["resource"]["attributes"]
+            if a["key"] == "process.command_args"
+        ]
+        at = {"first": 0, "middle": 4, "last": len(words)}.get(position)
+        if at is None:
+            words[-1] = {"stringValue": planted}
+        else:
+            words.insert(at, {"stringValue": planted})
+        path.write_text(json.dumps(doc))
+        found = directory_problems(scenario)
+        said = f"{path.name}: a command line the manifest does not state"
+        assert said in found, (signal, found)
+        path.write_text(whole)
+
+
+def test_an_id_google_gave_is_caught(tmp_path: Path) -> None:
+    """In the text of an answer, and in the same text inside another; and
+    the number of a project, as an error names it."""
+    path = tmp_path / "001-logs.json"
+    answer = json.dumps({"responseId": "vQsua7rdB_WnkdUPud-VgA4"})
+    for text in (answer, answer.replace(" ", ""), json.dumps({"text": answer})):
+        path.write_text(json.dumps({"text": text}))
+        assert problems(path) == ["001-logs.json: a provider's request id"]
+    path.write_text(json.dumps({"text": json.dumps({"responseId": "response_0001"})}))
+    assert problems(path) == []
+    path.write_text(json.dumps({"text": "consumer projects/123456789012"}))
+    assert problems(path) == ["001-logs.json: a Google Cloud project"]
 
 
 def test_a_planted_value_in_a_manifest_is_caught(tmp_path: Path) -> None:

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
 	"os"
@@ -86,7 +85,7 @@ func lockMigrations(ctx context.Context, rawURL string) (func(), error) {
 }
 
 func lockPostgresMigrations(ctx context.Context, rawURL string) (func(), error) {
-	db, err := sql.Open("pgx", rawURL)
+	db, err := openPostgresHandle(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("storage: open postgres for the migration lock: %w", err)
 	}

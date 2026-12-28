@@ -1,0 +1,8 @@
+{
+ "sessionId": "bc52777d-ffb7-4b9d-95cc-1928d76ad57b",
+ "timestamp": 1798211099988,
+ "cwd": "/home/user/project",
+ "transcriptPath": "/home/user/.copilot/session-state/bc52777d-ffb7-4b9d-95cc-1928d76ad57b/events.jsonl",
+ "stopReason": "end_turn",
+ "stop_hook_active": false
+}

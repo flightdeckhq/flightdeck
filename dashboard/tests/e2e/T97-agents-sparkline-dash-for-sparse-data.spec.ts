@@ -30,7 +30,7 @@ test.describe("T97 — /agents sparkline dash for sparse data", () => {
   }) => {
     await page.goto("/agents");
     await expect(
-      page.locator('[data-testid^="agent-row-"]').first(),
+      page.locator('[data-testid^="agent-row-"][data-agent-id]').first(),
     ).toBeVisible({ timeout: 10_000 });
 
     // Find the ancient fixture row. ``ancient-only`` is its only
@@ -42,7 +42,7 @@ test.describe("T97 — /agents sparkline dash for sparse data", () => {
     // holds enough live agents.
     await page.locator('[data-testid="agents-search-input"]').fill("e2e-test-ancient-agent");
     const row = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-ancient-agent" })
       .first();
     await row.scrollIntoViewIfNeeded();

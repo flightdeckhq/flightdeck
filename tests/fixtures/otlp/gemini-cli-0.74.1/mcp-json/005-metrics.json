@@ -1,0 +1,2829 @@
+{
+ "resourceMetrics": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.name",
+      "value": {
+       "stringValue": "host"
+      }
+     },
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "process.pid",
+      "value": {
+       "intValue": 3337968
+      }
+     },
+     {
+      "key": "process.executable.name",
+      "value": {
+       "stringValue": "/usr/local/bin/node"
+      }
+     },
+     {
+      "key": "process.executable.path",
+      "value": {
+       "stringValue": "/usr/local/bin/node"
+      }
+     },
+     {
+      "key": "process.command_args",
+      "value": {
+       "arrayValue": {
+        "values": [
+         {
+          "stringValue": "/usr/local/bin/node"
+         },
+         {
+          "stringValue": "--max-old-space-size=4096"
+         },
+         {
+          "stringValue": "/usr/local/bin/gemini"
+         },
+         {
+          "stringValue": "-m"
+         },
+         {
+          "stringValue": "gemini-3.5-flash-lite"
+         },
+         {
+          "stringValue": "-o"
+         },
+         {
+          "stringValue": "stream-json"
+         },
+         {
+          "stringValue": "-p"
+         },
+         {
+          "stringValue": "Call the echo tool of the reference MCP server with the text hello, then reply with its result only"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "key": "process.runtime.version",
+      "value": {
+       "stringValue": "24.15.0"
+      }
+     },
+     {
+      "key": "process.runtime.name",
+      "value": {
+       "stringValue": "nodejs"
+      }
+     },
+     {
+      "key": "process.runtime.description",
+      "value": {
+       "stringValue": "Node.js"
+      }
+     },
+     {
+      "key": "process.command",
+      "value": {
+       "stringValue": "/usr/local/bin/gemini"
+      }
+     },
+     {
+      "key": "process.owner",
+      "value": {
+       "stringValue": "user"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "gemini-cli"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "v24.15.0"
+      }
+     },
+     {
+      "key": "session.id",
+      "value": {
+       "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeMetrics": [
+    {
+     "scope": {
+      "name": "gemini-cli",
+      "version": ""
+     },
+     "metrics": [
+      {
+       "name": "gemini_cli.tool.call.count",
+       "description": "Counts tool calls, tagged by function name and success.",
+       "unit": "",
+       "sum": {
+        "aggregationTemporality": 2,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "function_name",
+            "value": {
+             "stringValue": "mcp_reference_echo"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           },
+           {
+            "key": "decision",
+            "value": {
+             "stringValue": "accept"
+            }
+           },
+           {
+            "key": "tool_type",
+            "value": {
+             "stringValue": "mcp"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546281000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 1
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.api.request.count",
+       "description": "Counts API requests, tagged by model and status.",
+       "unit": "",
+       "sum": {
+        "aggregationTemporality": 2,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "status_code",
+            "value": {
+             "intValue": 200
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546207000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 2
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.token.usage",
+       "description": "Counts the total number of tokens used.",
+       "unit": "",
+       "sum": {
+        "aggregationTemporality": 2,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "input"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546208000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 19706
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "output"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546208000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 21
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "cache"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546208000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 7957
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "thought"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546208000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 398
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "type",
+            "value": {
+             "stringValue": "tool"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546208000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 0
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.session.count",
+       "description": "Count of CLI sessions started.",
+       "unit": "",
+       "sum": {
+        "aggregationTemporality": 2,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205541580000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 1
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.hook_call.count",
+       "description": "Counts hook calls, tagged by hook event name and success.",
+       "unit": "",
+       "sum": {
+        "aggregationTemporality": 2,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "SessionStart"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205542572000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 1
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "BeforeAgent"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205542647000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 1
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "BeforeModel"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205542732000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 2
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "BeforeTool"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205546266000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 1
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "SessionEnd"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798205548479000000",
+          "timeUnixNano": "1798205548739000000",
+          "asInt": 1
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.tool.call.latency",
+       "description": "Latency of tool calls in milliseconds.",
+       "unit": "ms",
+       "histogram": {
+        "aggregationTemporality": 2,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "function_name",
+            "value": {
+             "stringValue": "mcp_reference_echo"
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 67,
+          "min": 67,
+          "max": 67,
+          "startTimeUnixNano": "1798205546281000000",
+          "timeUnixNano": "1798205548739000000"
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.api.request.latency",
+       "description": "Latency of API requests in milliseconds.",
+       "unit": "ms",
+       "histogram": {
+        "aggregationTemporality": 2,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           1,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 2,
+          "sum": 5547,
+          "min": 2079,
+          "max": 3468,
+          "startTimeUnixNano": "1798205546207000000",
+          "timeUnixNano": "1798205548739000000"
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.model_routing.latency",
+       "description": "Latency of model routing decisions in milliseconds.",
+       "unit": "ms",
+       "histogram": {
+        "aggregationTemporality": 2,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "routing.decision_model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "routing.decision_source",
+            "value": {
+             "stringValue": "agent-router/override"
+            }
+           },
+           {
+            "key": "routing.failed",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "routing.approval_mode",
+            "value": {
+             "stringValue": "default"
+            }
+           },
+           {
+            "key": "routing.reasoning",
+            "value": {
+             "stringValue": "[Gemini CLI text: 72 characters]"
+            }
+           },
+           {
+            "key": "routing.enable_numerical_routing",
+            "value": {
+             "boolValue": true
+            }
+           },
+           {
+            "key": "routing.classifier_threshold",
+            "value": {
+             "stringValue": "90"
+            }
+           }
+          ],
+          "bucketCounts": [
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 0,
+          "min": 0,
+          "max": 0,
+          "startTimeUnixNano": "1798205542654000000",
+          "timeUnixNano": "1798205548739000000"
+         }
+        ]
+       }
+      },
+      {
+       "name": "gen_ai.client.token.usage",
+       "description": "Number of input and output tokens used.",
+       "unit": "token",
+       "histogram": {
+        "aggregationTemporality": 2,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "generate_content"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "gcp.gen_ai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "gen_ai.token.type",
+            "value": {
+             "stringValue": "input"
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           1
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 2,
+          "sum": 19706,
+          "min": 9670,
+          "max": 10036,
+          "startTimeUnixNano": "1798205546208000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "generate_content"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "gcp.gen_ai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "gen_ai.token.type",
+            "value": {
+             "stringValue": "output"
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           1,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 2,
+          "sum": 21,
+          "min": 1,
+          "max": 20,
+          "startTimeUnixNano": "1798205546208000000",
+          "timeUnixNano": "1798205548739000000"
+         }
+        ]
+       }
+      },
+      {
+       "name": "gen_ai.client.operation.duration",
+       "description": "GenAI operation duration.",
+       "unit": "s",
+       "histogram": {
+        "aggregationTemporality": 2,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "gen_ai.operation.name",
+            "value": {
+             "stringValue": "generate_content"
+            }
+           },
+           {
+            "key": "gen_ai.provider.name",
+            "value": {
+             "stringValue": "gcp.gen_ai"
+            }
+           },
+           {
+            "key": "gen_ai.request.model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           },
+           {
+            "key": "gen_ai.response.model",
+            "value": {
+             "stringValue": "gemini-3.5-flash-lite"
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           2,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 2,
+          "sum": 5.547000000000001,
+          "min": 2.079,
+          "max": 3.468,
+          "startTimeUnixNano": "1798205546207000000",
+          "timeUnixNano": "1798205548739000000"
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.hook_call.latency",
+       "description": "Latency of hook calls in milliseconds.",
+       "unit": "ms",
+       "histogram": {
+        "aggregationTemporality": 2,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "SessionStart"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 58,
+          "min": 58,
+          "max": 58,
+          "startTimeUnixNano": "1798205542572000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "BeforeAgent"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 67,
+          "min": 67,
+          "max": 67,
+          "startTimeUnixNano": "1798205542647000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "BeforeModel"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           1,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 2,
+          "sum": 118,
+          "min": 49,
+          "max": 69,
+          "startTimeUnixNano": "1798205542732000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "BeforeTool"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 52,
+          "min": 52,
+          "max": 52,
+          "startTimeUnixNano": "1798205546267000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "hook_event_name",
+            "value": {
+             "stringValue": "SessionEnd"
+            }
+           },
+           {
+            "key": "hook_name",
+            "value": {
+             "stringValue": "flightdeck"
+            }
+           },
+           {
+            "key": "success",
+            "value": {
+             "boolValue": true
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 59,
+          "min": 59,
+          "max": 59,
+          "startTimeUnixNano": "1798205548479000000",
+          "timeUnixNano": "1798205548739000000"
+         }
+        ]
+       }
+      },
+      {
+       "name": "gemini_cli.startup.duration",
+       "description": "CLI startup time in milliseconds, broken down by initialization phase.",
+       "unit": "ms",
+       "histogram": {
+        "aggregationTemporality": 2,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "cli_startup"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 293273
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 49546
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 188.7615290000001,
+          "min": 188.7615290000001,
+          "max": 188.7615290000001,
+          "startTimeUnixNano": "1798205542509000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "load_settings"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 17624
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 256
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 12.843343000000004,
+          "min": 12.843343000000004,
+          "max": 12.843343000000004,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "cleanup_ops"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 317324
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 66551
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 230.20854900000018,
+          "min": 230.20854900000018,
+          "max": 230.20854900000018,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "parse_arguments"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 146279
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 11746
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 48.313531999999896,
+          "min": 48.313531999999896,
+          "max": 48.313531999999896,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "load_cli_config"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 19118
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 13076
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 26.073028000000022,
+          "min": 26.073028000000022,
+          "max": 26.073028000000022,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "setup_terminal"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 1034
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 0
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 0.9503399999998692,
+          "min": 0.9503399999998692,
+          "max": 0.9503399999998692,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "initialize_app"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 3123
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 0
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 2.869897999999921,
+          "min": 2.869897999999921,
+          "max": 2.869897999999921,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "authenticate"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 374
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 0
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 0.3192100000001119,
+          "min": 0.3192100000001119,
+          "max": 0.3192100000001119,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         },
+         {
+          "attributes": [
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "bbcdfe0b-89a5-4833-9c3d-975c479bec09"
+            }
+           },
+           {
+            "key": "installation.id",
+            "value": {
+             "stringValue": "00000000-0000-4000-8000-000000000004"
+            }
+           },
+           {
+            "key": "interactive",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "auth_type",
+            "value": {
+             "stringValue": "gemini-api-key"
+            }
+           },
+           {
+            "key": "phase",
+            "value": {
+             "stringValue": "discover_tools"
+            }
+           },
+           {
+            "key": "os_platform",
+            "value": {
+             "stringValue": "linux"
+            }
+           },
+           {
+            "key": "os_arch",
+            "value": {
+             "stringValue": "x64"
+            }
+           },
+           {
+            "key": "os_release",
+            "value": {
+             "stringValue": "6.6.0"
+            }
+           },
+           {
+            "key": "is_docker",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "cpu_usage_user",
+            "value": {
+             "intValue": 11250
+            }
+           },
+           {
+            "key": "cpu_usage_system",
+            "value": {
+             "intValue": 11307
+            }
+           }
+          ],
+          "bucketCounts": [
+           0,
+           0,
+           0,
+           1,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0,
+           0
+          ],
+          "explicitBounds": [
+           0,
+           5,
+           10,
+           25,
+           50,
+           75,
+           100,
+           250,
+           500,
+           750,
+           1000,
+           2500,
+           5000,
+           7500,
+           10000
+          ],
+          "count": 1,
+          "sum": 20.979618000000073,
+          "min": 20.979618000000073,
+          "max": 20.979618000000073,
+          "startTimeUnixNano": "1798205542510000000",
+          "timeUnixNano": "1798205548739000000"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

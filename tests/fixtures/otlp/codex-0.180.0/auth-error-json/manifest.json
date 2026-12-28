@@ -1,0 +1,137 @@
+{
+ "scenario": "auth-error-json",
+ "about": "a key the provider refuses",
+ "agent": "codex",
+ "version": "0.180.0",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "OpenAI",
+ "content": true,
+ "commands": [
+  [
+   "codex",
+   "exec",
+   "--skip-git-repo-check",
+   "--json",
+   "--dangerously-bypass-hook-trust",
+   "Reply with the single word ok"
+  ]
+ ],
+ "config": [
+  "model = \"gpt-5.6-luna\"\napproval_policy = \"never\"\nsandbox_mode = \"read-only\"\nmodel_reasoning_effort = \"low\"\n\n[otel]\nlog_user_prompt = true\nlog_agent_responses = true\nlog_sse_deltas = false\n\n[otel.exporter.otlp-http]\nendpoint = \"http://127.0.0.1:4318/v1/logs\"\nprotocol = \"json\"\n\n[otel.exporter.otlp-http.headers]\nAuthorization = \"Bearer tok_dev\"\nx-flightdeck-attributes = \"flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host\"\n\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.PermissionRequest]]\n[[hooks.PermissionRequest.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.PostToolUse]]\n[[hooks.PostToolUse.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.SubagentStart]]\n[[hooks.SubagentStart.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.SubagentStop]]\n[[hooks.SubagentStop.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.PostCompact]]\n[[hooks.PostCompact.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\"\ntimeout = 5\n\n[[hooks.SessionEnd]]\n[[hooks.SessionEnd.hooks]]\ntype = \"command\"\ncommand = \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks' 1.5\"\ntimeout = 5\n"
+ ],
+ "runs": [
+  {
+   "session": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53",
+   "exit_code": 1,
+   "session_end_hook_held_secs": 1.5
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192813282112603"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192814267411023"
+  },
+  {
+   "file": "003-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192815267453749"
+  },
+  {
+   "file": "004-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192816267867120"
+  },
+  {
+   "file": "005-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192817268299530"
+  },
+  {
+   "file": "006-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192819268148010"
+  },
+  {
+   "file": "007-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192822268306320"
+  },
+  {
+   "file": "008-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192823268506868"
+  },
+  {
+   "file": "009-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192824268858460"
+  },
+  {
+   "file": "010-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192826272713512"
+  },
+  {
+   "file": "011-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798192829273170303"
+  }
+ ],
+ "hooks": [
+  {
+   "file": "hooks/01-SessionStart.json",
+   "event": "SessionStart",
+   "started_unix_nano": "1798192813706510456"
+  },
+  {
+   "file": "hooks/02-UserPromptSubmit.json",
+   "event": "UserPromptSubmit",
+   "started_unix_nano": "1798192813760263007"
+  },
+  {
+   "file": "hooks/03-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798192829355222316"
+  }
+ ]
+}

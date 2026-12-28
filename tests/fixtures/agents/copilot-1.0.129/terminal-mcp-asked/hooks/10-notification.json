@@ -1,0 +1,9 @@
+{
+ "sessionId": "a4d6ed8d-7531-4013-a73f-c0b4951ead53",
+ "timestamp": 1798209396482,
+ "cwd": "/home/user/project",
+ "message": "Flightdeck: refused for the recording",
+ "title": "[Copilot text: 17 characters]",
+ "hook_event_name": "Notification",
+ "notification_type": "permission_prompt"
+}

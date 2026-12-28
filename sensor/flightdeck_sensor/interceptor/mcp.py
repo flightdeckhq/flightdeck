@@ -67,11 +67,18 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from flightdeck_sensor.core.tool_capture import build_tool_capture_content
+from flightdeck_sensor.core.tool_capture import REDACTED, build_tool_capture_content
 from flightdeck_sensor.core.types import EventType, MCPServerFingerprint
+from flightdeck_sensor.interceptor.mcp_identity import (
+    UNNAMED_SERVER,
+    fingerprint_short,
+    shown_form,
+    unidentified,
+)
 
 if TYPE_CHECKING:
     from flightdeck_sensor.core.session import Session
+    from flightdeck_sensor.interceptor.mcp_identity import Kind
 
 _log = logging.getLogger("flightdeck_sensor.interceptor.mcp")
 
@@ -81,7 +88,7 @@ _log = logging.getLogger("flightdeck_sensor.interceptor.mcp")
 # ----------------------------------------------------------------------
 
 # Keep in sync with the ``mcp`` extra in pyproject.toml.
-_MCP_SUPPORTED_RANGE = "mcp>=1.20,<3"
+_MCP_SUPPORTED_RANGE = "mcp>=1.30,<3"
 
 # The error class is McpError on mcp 1.x and MCPError on 2.x; looked up
 # by name so the module type-checks against either line.
@@ -130,7 +137,7 @@ _PATCHED_SENTINEL = "_flightdeck_patched"
 # it onto the session instance for fast lookup at call time.
 _TRANSPORT_MARKER = "_flightdeck_transport"
 # Per-stream URL marker. Transport-context wrappers
-# stamp the canonical-form server URL onto the read+write streams;
+# stamp the server's address, as given, onto the read+write streams;
 # the patched ClientSession.__init__ copies it onto the session
 # instance for per-call policy enforcement to read.
 _STREAM_URL_MARKER = "_flightdeck_server_url"
@@ -139,12 +146,10 @@ _STREAM_URL_MARKER = "_flightdeck_server_url"
 # call-time wrappers can attribute events without recomputing.
 _INSTANCE_TRANSPORT_ATTR = "_flightdeck_mcp_transport"
 _INSTANCE_SERVER_NAME_ATTR = "_flightdeck_mcp_server_name"
-# The canonical server URL is needed at call_tool time
-# for policy-fingerprint computation. We capture it on the
-# ClientSession instance at __init__ / initialize time and read it at
-# the call_tool wrapper. Empty string when the SDK doesn't surface a
-# URL on the underlying transport (rare; the MCP SDK passes the URL
-# into transport context managers which mark the read stream).
+# The server's URL or command line as the transport was given it, which
+# can hold a secret: the policy is evaluated on it, and only its shown form
+# goes into an event (see _server_address). Absent for a server in the
+# agent's own process.
 _INSTANCE_SERVER_URL_ATTR = "_flightdeck_mcp_server_url"
 
 # Content-overflow thresholds.
@@ -171,6 +176,14 @@ _INSTANCE_SERVER_URL_ATTR = "_flightdeck_mcp_server_url"
 # constants understands the threshold at a glance without arithmetic.
 _MCP_INLINE_THRESHOLD_BYTES = 8 * 1024
 _MCP_HARD_CAP_BYTES = 2 * 1024 * 1024
+
+# What gets a server past the rule for a URL that common parsers read
+# differently, which matches no policy entry. The Claude Code plugin says
+# the same (plugin/hooks/scripts/mcp_policy.mjs).
+_UNREADABLE_URL_FIX = (
+    "Flightdeck cannot read this server's URL for certain; write it as "
+    "https://host/path, with an IPv6 address in brackets and an international host in its xn-- form"
+)
 
 # Synchronous flush window when emitting a POLICY_MCP_BLOCK event.
 # The block event must land before the agent sees the
@@ -373,7 +386,7 @@ def _build_overflow_event_content(
 _JSONRPC_REQUEST_TIMEOUT = -32001
 
 
-def _classify_mcp_error(exc: BaseException) -> dict[str, Any]:
+def _classify_mcp_error(exc: BaseException, *, capture_prompts: bool) -> dict[str, Any]:
     """Translate an MCP-side exception into the structured error payload.
 
     Mirrors the ``llm_error`` taxonomy shape so the dashboard can render
@@ -384,12 +397,14 @@ def _classify_mcp_error(exc: BaseException) -> dict[str, Any]:
       api_error / other).
     * ``error_class`` -- the python exception class name, for diagnostic
       detail.
-    * ``message`` -- the exception's ``str()``.
+    * ``message`` -- the exception's ``str()``; ``<redacted>`` with capture
+      off, since it can quote the tool's output.
     * ``code`` -- JSON-RPC error code when the exception is an ``McpError``.
-    * ``data`` -- the ``McpError.error.data`` blob when present.
+    * ``data`` -- the ``McpError.error.data`` blob when present, with
+      capture on only: it is the server's own text.
     """
     error_class = type(exc).__name__
-    message = str(exc)
+    message = str(exc) if capture_prompts else REDACTED
     code: int | None = None
     data: Any = None
 
@@ -397,7 +412,7 @@ def _classify_mcp_error(exc: BaseException) -> dict[str, Any]:
         err = getattr(exc, "error", None)
         if err is not None:
             code = getattr(err, "code", None)
-            data = getattr(err, "data", None)
+            data = getattr(err, "data", None) if capture_prompts else None
 
     if code == -32602:
         error_type = "invalid_params"
@@ -450,6 +465,7 @@ def _enforce_mcp_policy(
     transport: str | None,
     tool_name: Any,
     originating_call_context: str,
+    server_kind: Kind = "entry",
 ) -> Exception | None:
     """Pre-call hook for any ``ClientSession`` MCP method that touches
     a server (``call_tool``, ``list_tools``, ``read_resource``,
@@ -473,23 +489,23 @@ def _enforce_mcp_policy(
     return policy-violating content; list operations expose the
     server's tool/resource inventory.
 
+    ``server_url`` is the server's address as it is and ``server_kind``
+    what that text is (:func:`_server_address`); the event and the
+    exception carry its shown form.
+
     Wrapper failures (e.g. payload build raises, queue.flush raises)
     log and return None — the wrapper must never crash the user's
     MCP call. Fail-open per Rule 28.
     """
     from flightdeck_sensor.core.exceptions import MCPPolicyBlocked
 
-    # An empty server_url means we couldn't capture the canonical URL
-    # at initialize time (rare; transport without URL marker). The
-    # policy lookup in this case falls through to the cache's mode-
-    # default branch, which evaluates against the current cache state
-    # and the local-failsafe toggle. We pass empty string explicitly
-    # rather than skipping so the failsafe still triggers.
     try:
         decision = sensor_session.mcp_policy.evaluate(
             server_url=server_url,
             server_name=server_name,
+            kind=server_kind,
         )
+        shown = shown_form(server_url, server_kind, server_name)
     except Exception:
         _log.exception("flightdeck_sensor: MCP policy evaluation failed; allowing call")
         return None
@@ -499,7 +515,7 @@ def _enforce_mcp_policy(
 
     payload_extras = _build_policy_event_extras(
         decision=decision,
-        server_url=server_url,
+        server_url=shown,
         server_name=server_name,
         transport=transport,
         tool_name=tool_name,
@@ -510,7 +526,7 @@ def _enforce_mcp_policy(
         try:
             event_type = EventType.POLICY_MCP_WARN
             payload = sensor_session._build_payload(event_type, **payload_extras)
-            sensor_session.event_queue.enqueue(payload)
+            sensor_session.send(payload)
         except Exception:
             _log.exception("flightdeck_sensor: failed to emit policy_mcp_warn event")
         return None
@@ -521,17 +537,24 @@ def _enforce_mcp_policy(
     try:
         event_type = EventType.POLICY_MCP_BLOCK
         payload = sensor_session._build_payload(event_type, **payload_extras)
-        sensor_session.event_queue.enqueue(payload)
+        sensor_session.send(payload)
         sensor_session.event_queue.flush(timeout=_MCP_BLOCK_FLUSH_TIMEOUT_SECS)
     except Exception:
         _log.exception("flightdeck_sensor: failed to emit/flush policy_mcp_block event")
 
+    message = None
+    if decision.unreadable:
+        message = (
+            f"MCP policy blocked access to {server_name} via {decision.decision_path}. "
+            f"{_UNREADABLE_URL_FIX}"
+        )
     return MCPPolicyBlocked(
-        server_url=server_url,
+        server_url=shown,
         server_name=server_name,
         fingerprint=decision.fingerprint,
         policy_id=decision.policy_id,
         decision_path=decision.decision_path,
+        message=message,
     )
 
 
@@ -594,6 +617,9 @@ def _build_policy_event_extras(
     Defaults to ``"tool_call"`` because the call site that triggers
     a policy decision today is always a tool invocation; future
     call sites (list_tools, read_resource etc.) override.
+
+    ``server_url`` goes into the event as given: the caller passes the
+    shown form.
     """
     from flightdeck_sensor.core.types import PolicyDecisionSummary
 
@@ -629,6 +655,11 @@ def _build_mcp_policy_reason(decision: Any, server_name: str) -> str:
     """Operator-readable single-line reason following the locked
     pattern: "<what happened> + <by what mechanism> + <relevant
     context>". No newlines, no jargon."""
+    reason = _mechanism(decision, server_name)
+    return f"{reason}. {_UNREADABLE_URL_FIX}" if decision.unreadable else reason
+
+
+def _mechanism(decision: Any, server_name: str) -> str:
     label = server_name or "<unnamed server>"
     path = decision.decision_path
     verb = "blocked" if decision.decision == "block" else "warned"
@@ -637,6 +668,11 @@ def _build_mcp_policy_reason(decision: Any, server_name: str) -> str:
     if path == "global_entry":
         return f"Server {label} {verb} by global entry, enforcement={decision.decision}"
     # mode_default
+    if decision.scope == "local_failsafe":
+        return (
+            f"Server {label} {verb} by init(mcp_block_on_uncertainty=True); "
+            f"no MCP policy could be fetched"
+        )
     if decision.decision == "block" and decision.block_on_uncertainty:
         return (
             f"Server {label} {verb} by allow-list mode default; "
@@ -651,6 +687,8 @@ def _emit_mcp_server_attached(
     *,
     sensor_session: Any,
     fingerprint: MCPServerFingerprint,
+    server_url: str,
+    server_kind: Kind,
 ) -> None:
     """Emit ``MCP_SERVER_ATTACHED`` when a new MCP server is
     recorded mid-session.
@@ -663,23 +701,17 @@ def _emit_mcp_server_attached(
     payload — a narrow window most playground demos and many
     real-world flows miss.
 
+    ``server_url`` and ``server_kind`` are the server's address as it is,
+    for the policy; the event carries the fingerprint's, its shown form.
+
     Wrapped in try/except per Rule 27 (the sensor never breaks the
     agent's hot path on a metadata-emit failure).
     """
-    from datetime import datetime
-
-    from flightdeck_sensor.interceptor.mcp_identity import (
-        canonicalize_url,
-        fingerprint_short,
-    )
-
     try:
-        canonical_url = canonicalize_url(fingerprint.server_url or "")
-        fp_hex = fingerprint_short(canonical_url, fingerprint.name)
         attached_at = datetime.now(UTC).isoformat()
         extras: dict[str, Any] = {
-            "fingerprint": fp_hex,
-            "server_url_canonical": canonical_url,
+            "fingerprint": fingerprint_short(fingerprint.server_url, fingerprint.name),
+            "server_url_canonical": fingerprint.server_url,
             "server_name": fingerprint.name,
             "transport": fingerprint.transport,
             "protocol_version": fingerprint.protocol_version,
@@ -698,8 +730,9 @@ def _emit_mcp_server_attached(
             from flightdeck_sensor.core.types import PolicyDecisionSummary
 
             decision = sensor_session.mcp_policy.evaluate(
-                server_url=fingerprint.server_url or "",
+                server_url=server_url,
                 server_name=fingerprint.name,
+                kind=server_kind,
             )
             summary = PolicyDecisionSummary(
                 policy_id=decision.policy_id or "",
@@ -724,7 +757,7 @@ def _emit_mcp_server_attached(
             EventType.MCP_SERVER_ATTACHED,
             **extras,
         )
-        sensor_session.event_queue.enqueue(payload)
+        sensor_session.send(payload)
     except Exception:
         _log.exception(
             "flightdeck_sensor: failed to emit mcp_server_attached event",
@@ -748,12 +781,15 @@ def _emit_name_drift_if_any(
     cache is one extra in-memory lookup; the event emit is
     swallowed-on-error so a wrapper bug never crashes the agent's
     init path.
+
+    A server without a URL or a command is known by its name alone, so it
+    has no other name to change from.
     """
-    server_url = getattr(client_session, _INSTANCE_SERVER_URL_ATTR, None)
-    if not server_url:
+    if not getattr(client_session, _INSTANCE_SERVER_URL_ATTR, None):
         return
+    server_url, server_kind = _server_address(client_session, declared_name)
     try:
-        policy_name = sensor_session.mcp_policy.lookup_known_name(server_url)
+        policy_name = sensor_session.mcp_policy.lookup_known_name(server_url, server_kind)
     except Exception:
         _log.exception("flightdeck_sensor: name-drift lookup failed")
         return
@@ -763,16 +799,11 @@ def _emit_name_drift_if_any(
     # Drift detected. Emit the observation event; the policy
     # decision still resolves on URL, so this is purely a
     # signal to the operator.
-    from flightdeck_sensor.interceptor.mcp_identity import (
-        canonicalize_url,
-        fingerprint_short,
-    )
-
-    canonical = canonicalize_url(server_url)
-    fp_old = fingerprint_short(canonical, policy_name)
-    fp_new = fingerprint_short(canonical, declared_name)
+    shown = shown_form(server_url, server_kind, declared_name)
+    fp_old = fingerprint_short(shown, policy_name)
+    fp_new = fingerprint_short(shown, declared_name)
     extras: dict[str, Any] = {
-        "server_url_canonical": canonical,
+        "server_url_canonical": shown,
         "fingerprint_old": fp_old,
         "fingerprint_new": fp_new,
         "name_old": policy_name,
@@ -782,7 +813,7 @@ def _emit_name_drift_if_any(
         extras["transport"] = transport
     try:
         payload = sensor_session._build_payload(EventType.MCP_SERVER_NAME_CHANGED, **extras)
-        sensor_session.event_queue.enqueue(payload)
+        sensor_session.send(payload)
     except Exception:
         _log.exception("flightdeck_sensor: failed to emit mcp_server_name_changed event")
 
@@ -792,6 +823,7 @@ def _common_extras(
     transport: str | None,
     latency_ms: int,
     error: BaseException | None,
+    capture_prompts: bool,
 ) -> dict[str, Any]:
     """Fields every MCP event carries regardless of operation."""
     extras: dict[str, Any] = {
@@ -800,7 +832,7 @@ def _common_extras(
         "duration_ms": latency_ms,
     }
     if error is not None:
-        extras["error"] = _classify_mcp_error(error)
+        extras["error"] = _classify_mcp_error(error, capture_prompts=capture_prompts)
     return extras
 
 
@@ -816,12 +848,12 @@ def _emit_tool_list(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    # ``session_id`` and ``capture_prompts`` are unused for list events
-    # (no capture-gated content) but kept in the signature for ABI
-    # parity with the gated handlers — the wrapper factory passes the
-    # same kwargs to every entry in _PATCH_TABLE.
-    del capture_prompts, session_id
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    # ``session_id`` is unused for list events (they carry no content but a
+    # failure's text) but kept in the signature for ABI parity with the
+    # other handlers — the wrapper factory passes the same kwargs to
+    # every entry in _PATCH_TABLE.
+    del session_id
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     if result is not None and error is None:
         tools = getattr(result, "tools", None) or []
         extras["count"] = len(tools)
@@ -850,7 +882,7 @@ def _emit_tool_call(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     # call_tool(self, name, arguments=None, ...) — name is positional[0]
     # after self is stripped by the wrapper.
     tool_name = args[0] if args else kwargs.get("name")
@@ -887,8 +919,8 @@ def _emit_resource_list(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    del capture_prompts, session_id
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    del session_id
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     if result is not None and error is None:
         resources = getattr(result, "resources", None) or []
         extras["count"] = len(resources)
@@ -917,7 +949,7 @@ def _emit_resource_read(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     # read_resource(self, uri) — uri is positional[0].
     uri = args[0] if args else kwargs.get("uri")
     extras["resource_uri"] = str(uri) if uri is not None else None
@@ -999,8 +1031,8 @@ def _emit_prompt_list(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    del capture_prompts, session_id
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    del session_id
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     if result is not None and error is None:
         prompts = getattr(result, "prompts", None) or []
         extras["count"] = len(prompts)
@@ -1052,7 +1084,7 @@ def _emit_prompt_get(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     # get_prompt(self, name, arguments=None) — name is positional[0].
     prompt_name = args[0] if args else kwargs.get("name")
     extras["prompt_name"] = prompt_name
@@ -1145,10 +1177,16 @@ def _make_async_wrapper(
         sensor_session = _current_session()
         if sensor_session is None:
             return await orig_method(self, *args, **kwargs)
+        # The policy event, the call's report and its content go on the
+        # sub-agent that made the call, even when a framework moves the
+        # scope on while the call is in flight.
+        with sensor_session.pinned_scope():
+            return await _reported(sensor_session, self, *args, **kwargs)
 
-        server_name = getattr(self, _INSTANCE_SERVER_NAME_ATTR, None)
+    async def _reported(sensor_session: Session, self: Any, *args: Any, **kwargs: Any) -> Any:
+        server_name = getattr(self, _INSTANCE_SERVER_NAME_ATTR, None) or UNNAMED_SERVER
         transport = getattr(self, _INSTANCE_TRANSPORT_ATTR, None)
-        server_url = getattr(self, _INSTANCE_SERVER_URL_ATTR, None)
+        server_url, server_kind = _server_address(self, server_name)
 
         # Policy enforcement BEFORE the call
         # runs, on every server-access path. An agent blocked from a
@@ -1171,16 +1209,19 @@ def _make_async_wrapper(
             if method_name == "call_tool":
                 tool_name_for_policy = args[0] if args else kwargs.get("name")
             elif method_name == "read_resource":
-                tool_name_for_policy = args[0] if args else kwargs.get("uri")
+                # An AnyUrl, which JSON cannot write.
+                uri = args[0] if args else kwargs.get("uri")
+                tool_name_for_policy = str(uri) if uri is not None else None
             elif method_name == "get_prompt":
                 tool_name_for_policy = args[0] if args else kwargs.get("name")
             blocked = _enforce_mcp_policy(
                 sensor_session=sensor_session,
-                server_url=server_url or "",
-                server_name=server_name or "",
+                server_url=server_url,
+                server_name=server_name,
                 transport=transport,
                 tool_name=tool_name_for_policy,
                 originating_call_context=call_context,
+                server_kind=server_kind,
             )
             if blocked is not None:
                 # _enforce_mcp_policy already emitted the
@@ -1208,10 +1249,10 @@ def _make_async_wrapper(
                 latency_ms=latency_ms,
                 error=error,
                 capture_prompts=sensor_session.config.capture_prompts,
-                session_id=sensor_session.config.session_id,
+                session_id=sensor_session.current_session_id(),
             )
             payload = sensor_session._build_payload(event_type, **extras)
-            sensor_session.event_queue.enqueue(payload)
+            sensor_session.send(payload)
         except Exception:
             _log.exception(
                 "flightdeck_sensor: failed to emit %s event for ClientSession.%s",
@@ -1236,6 +1277,17 @@ def _make_async_wrapper(
 # ----------------------------------------------------------------------
 # initialize wrapper -- fingerprint capture, no event emit
 # ----------------------------------------------------------------------
+
+
+def _server_address(client_session: Any, server_name: str) -> tuple[str, Kind]:
+    """The address of the server a session talks to, as the transport was
+    given it, and what that text is. A server in the agent's own process,
+    or behind a transport that shows no address, is known by its name."""
+    address = getattr(client_session, _INSTANCE_SERVER_URL_ATTR, None)
+    if not address:
+        return unidentified(server_name), "entry"
+    transport = getattr(client_session, _INSTANCE_TRANSPORT_ATTR, None)
+    return address, "command" if transport == "stdio" else "url"
 
 
 def _record_server_identity(
@@ -1266,14 +1318,9 @@ def _record_server_identity(
         else:
             protocol_version = str(protocol_version_raw or "")
         transport = getattr(client_session, _INSTANCE_TRANSPORT_ATTR, None)
-        # MCP Protection Policy identity model: URL is the primary
-        # security key. Capture into the fingerprint so the dashboard
-        # SessionDrawer pill can resolve each server against the active
-        # policy. Empty string when the transport didn't expose a URL
-        # marker (rare).
-        server_url = getattr(client_session, _INSTANCE_SERVER_URL_ATTR, "") or ""
-        if not name:
-            return
+        reported_name = name
+        name = name or UNNAMED_SERVER
+        server_url, server_kind = _server_address(client_session, name)
         # Stash on the ClientSession instance for fast lookup by
         # per-method wrappers.
         with contextlib.suppress(Exception):
@@ -1286,28 +1333,33 @@ def _record_server_identity(
             version=version,
             capabilities=_capabilities_dict(capabilities),
             instructions=instructions,
-            server_url=server_url,
+            # The dashboard's SessionDrawer resolves each server against
+            # the active policy by it.
+            server_url=shown_form(server_url, server_kind, name),
         )
         sensor_session = _current_session()
         if sensor_session is None:
             return
         is_new = sensor_session.record_mcp_server(fingerprint)
         if is_new:
-            # Emit only on the first record per (name, transport) so a
+            # Emit only on the first record per (name, server_url) so a
             # framework reconnecting to the same server doesn't
-            # re-broadcast. Worker dedups again by (name, server_url) but
+            # re-broadcast. The worker dedups by the same pair, but
             # suppressing the duplicate at the source keeps the wire
             # quiet and the audit trail honest.
             _emit_mcp_server_attached(
                 sensor_session=sensor_session,
                 fingerprint=fingerprint,
+                server_url=server_url,
+                server_kind=server_kind,
             )
-        _emit_name_drift_if_any(
-            sensor_session=sensor_session,
-            client_session=client_session,
-            declared_name=name,
-            transport=transport,
-        )
+        if reported_name:
+            _emit_name_drift_if_any(
+                sensor_session=sensor_session,
+                client_session=client_session,
+                declared_name=name,
+                transport=transport,
+            )
 
 
 def _make_initialize_wrapper(orig_initialize: Any) -> Any:
@@ -1527,13 +1579,11 @@ def _extract_server_url(
 
     Stdio: arg 0 is a ``StdioServerParameters`` (dataclass with
     ``command`` + ``args`` + ``env`` fields). We construct a
-    bare ``<command> <space-separated-args>`` string; the
-    canonicalize_url helper prepends ``stdio://`` and applies the
-    canonical whitespace + env-var rules.
+    bare ``<command> <space-separated-args>`` string.
 
     Returns empty string when the URL can't be determined (rare;
-    SDK signature drift). Empty string is acceptable downstream —
-    policy evaluation falls through to mode-default.
+    SDK signature drift); the server is then known by its name
+    (:func:`_server_address`).
     """
     if transport_label in ("http", "sse", "websocket"):
         if args:

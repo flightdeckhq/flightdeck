@@ -1,4 +1,5 @@
 import { Sparkles } from "lucide-react";
+import { entryFor } from "@/lib/entry-for";
 import type { Provider } from "@/lib/models";
 import { PROVIDER_META } from "@/lib/models";
 import {
@@ -38,7 +39,7 @@ export function ProviderLogo({
   title,
 }: ProviderLogoProps) {
   const resolvedTitle = title ?? PROVIDER_META[provider]?.label ?? provider;
-  const icon = PROVIDER_ICONS[provider];
+  const icon = entryFor(PROVIDER_ICONS, provider);
   if (!icon) {
     return (
       <Sparkles

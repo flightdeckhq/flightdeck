@@ -76,9 +76,9 @@ docker run --name flightdeck -p 127.0.0.1:4000:4000 -v flightdeck:/data flightde
 | The install command | Stop Flightdeck, run the install command again, start it | Delete the `flightdeck` file the installer put in `/usr/local/bin` or `~/.local/bin`, and the `PATH` line you added for it, if any; on Windows, [these steps](guides/windows.md#uninstall) |
 | Homebrew | `brew upgrade flightdeckhq/tap/flightdeck`, then restart Flightdeck (`brew services restart flightdeck` for the service) | `brew services stop flightdeck` if it runs as a service, then `brew uninstall flightdeckhq/tap/flightdeck` |
 | PyPI | Stop Flightdeck, `pip install --upgrade flightdeck-cli`, start it; with uvx, `uvx flightdeck-cli@latest` | `pip uninstall flightdeck-cli`; uvx installs nothing, and `uv cache clean flightdeck-cli`, then `uv cache prune`, remove its cached copy |
-| Docker | `docker pull flightdeckhq/flightdeck`, `docker stop flightdeck`, `docker rm flightdeck`, then the same `docker run` again | `docker stop flightdeck`, `docker rm flightdeck`, then `docker rmi flightdeckhq/flightdeck` |
+| Docker | `docker pull flightdeckhq/flightdeck`, `docker stop flightdeck`, `docker rm flightdeck`, then the same `docker run` again. A container started with the v0.11.0 install command, which named none, has a name of its own: `docker ps -a` shows it, use it in place of `flightdeck` this once | `docker stop flightdeck`, `docker rm flightdeck`, then `docker rmi flightdeckhq/flightdeck` |
 
-The first start of a new release migrates the database when the release changes its schema, and an older release does not start on it after that. On SQLite that start first keeps a copy in `~/.flightdeck/backups/`, and `flightdeck backup` takes one whenever you like, while Flightdeck runs; `flightdeck restore <file>`, with Flightdeck stopped, puts one back and keeps the database it replaces ([guides/self-hosting.md](guides/self-hosting.md#backing-up-and-restoring), which also has Postgres). With `flightdeck service`, the stop and the start of an upgrade are one `flightdeck service restart` after the new release is installed: the service runs the old binary until it restarts. To uninstall, first run `flightdeck service remove` if you installed the service, and `flightdeck connect claude-code --remove` (without the binary, `claude plugin uninstall flightdeck@flightdeck-plugins`): a plugin left installed warns at the start of every Claude Code session that it cannot reach Flightdeck. Then remove the binary as above. The data dir stays (`~/.flightdeck`, `%LOCALAPPDATA%\flightdeck`, or the `flightdeck` volume): Flightdeck does not delete sessions or events, so delete the directory (`docker volume rm flightdeck`) only to remove all of them.
+The first start of a new release migrates the database when the release changes its schema, and an older release does not start on it after that. On SQLite that start first keeps a copy in `~/.flightdeck/backups/` (with less free disk space than twice the database it takes none, says so and migrates all the same), and `flightdeck backup` takes one whenever you like, while Flightdeck runs; `flightdeck restore <file>`, with Flightdeck stopped, puts one back and keeps the database it replaces ([guides/self-hosting.md](guides/self-hosting.md#backing-up-and-restoring), which also has Postgres). With `flightdeck service`, the stop and the start of an upgrade are one `flightdeck service restart` after the new release is installed: the service runs the old binary until it restarts. To uninstall, first run `flightdeck service remove` if you installed the service, and `flightdeck connect claude-code --remove` (without the binary, `claude plugin uninstall flightdeck@flightdeck-plugins`): a plugin left installed warns at the start of every Claude Code session that it cannot reach Flightdeck. Then remove the binary as above. The data dir stays (`~/.flightdeck`, `%LOCALAPPDATA%\flightdeck`, or the `flightdeck` volume): Flightdeck does not delete sessions or events, so delete the directory (`docker volume rm flightdeck`) only to remove all of them.
 
 ## Connect your agents
 
@@ -98,7 +98,9 @@ It installs the Flightdeck plugin for your user, and the sessions you start from
 /reload-plugins
 ```
 
-The plugin captures prompts and sanitised tool inputs by default, since you are watching your own session. [plugin/README.md](plugin/README.md) covers its options, `claude -p` and CI runs, enforcement and privacy.
+The plugin's hooks run on Node.js 22 or later, which must be on your `PATH`. Stopping a session and holding it to a token budget are off for Claude Code until you run `flightdeck connect claude-code --enforce` (v0.12.0 and later); the MCP policy needs no switch.
+
+The plugin captures the conversation by default (prompts, responses, tool calls and their results), since you are watching your own session. `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps that content on your machine; tool names, models, token counts and times are still sent. [plugin/README.md](plugin/README.md) covers its options, `claude -p` and CI runs, enforcement and privacy.
 
 ### Python agents
 
@@ -113,7 +115,7 @@ flightdeck_sensor.init()
 flightdeck_sensor.patch()
 ```
 
-Those two lines go at the top of your entrypoint; nothing else in your code changes. Every call your agent makes through the Anthropic or OpenAI SDK or litellm, directly or inside a framework, is reported, with prompt capture off until you turn it on. [sensor/README.md](sensor/README.md) has the agent identity model, the environment variables and the known limitations.
+Those two lines go at the top of your entrypoint; nothing else in your code changes. The sensor needs Python 3.11 to 3.14, or 3.15 from v0.12.0 on. Every call your agent makes through the Anthropic, OpenAI or google-genai SDK or litellm, directly or inside a framework, is reported, with prompt capture off until you turn it on. [sensor/README.md](sensor/README.md) has the agent identity model, the environment variables and the known limitations.
 
 For a Flightdeck on another machine, set `FLIGHTDECK_SERVER` to its address (`https://flightdeck.example.com`; the ingestion URL its start-up block prints works too) and `FLIGHTDECK_TOKEN` to a token minted under **Settings → Access tokens**: the plugin and the sensor take the same two values. For Claude Code, `flightdeck connect claude-code --server <address> --token-file <file>` saves both in the plugin's options instead. Runs that neither reaches (`claude --bare`, CI without the plugin, agents in other languages) can report over [OpenTelemetry](guides/opentelemetry.md).
 
@@ -145,7 +147,7 @@ Flightdeck is an observability and control plane for AI agents that you host you
 
 | | Covered |
 |---|---|
-| LLM SDKs | Anthropic (`messages.create`, `.stream`, `.parse`, on every client class: first-party, Bedrock, Vertex, Foundry), OpenAI (Chat Completions, Responses, embeddings), Gemini through `google-genai` (`generate_content`, `generate_content_stream`, `embed_content`, chats; the Gemini API and Vertex AI) and litellm, sync, async and streaming. Not yet: boto3 Bedrock Converse ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)). |
+| LLM SDKs | Anthropic (`messages.create`, `.stream`, `.parse`, on every client class: first-party, Bedrock, Vertex, Foundry), OpenAI (Chat Completions, Responses, embeddings), Gemini through `google-genai` (`generate_content`, `generate_content_stream`, `embed_content`, chats, and `interactions.create` on google-genai 2.9 and later; the Gemini API and Vertex AI) and litellm, sync, async and streaming. Not yet: boto3 Bedrock Converse ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)). |
 | Coding agents | Claude Code, through the plugin or its own OpenTelemetry export. |
 | Sub-agents | A child session per sub-agent, linked to its parent: Claude Code sub-agents, CrewAI agents, LangGraph nodes and nested graph runs, Deep Agents sub-agents, LlamaIndex agent workflows, OpenAI Agents SDK agents, Google ADK sub-agents. |
 | MCP | Tool calls, resource reads and prompt fetches through the official `mcp` SDK (1.30 and later, and 2.x), whichever framework drives it; tool calls for Claude Code. |
@@ -208,7 +210,7 @@ Compose runs that image as one container on SQLite, and with [`docker-compose.po
 ## What Flightdeck is not
 
 - **Not a proxy.** The sensor wraps SDK client classes inside the agent's own process; calls go directly to the provider. Nothing routes through Flightdeck.
-- **Not a content inspector by default for production agents.** The Python sensor defaults to `capture_prompts=False`; with capture off, event payloads carry token counts, model names, latency, framework, and tool names only. The Claude Code plugin is the one exception: it captures prompts and sanitised tool inputs by default because you are observing your own session on your own machine, and `FLIGHTDECK_CAPTURE_PROMPTS=false` turns that off.
+- **Not a content inspector by default for production agents.** The Python sensor defaults to `capture_prompts=False`; with capture off, event payloads carry token counts, model names, latency, framework, and tool names only. The Claude Code plugin is the one exception: it captures the conversation, tool calls and their results included, by default because you are observing your own session on your own machine, and `FLIGHTDECK_CAPTURE_PROMPTS=false` turns that off.
 - **Not an orchestrator.** Flightdeck observes; it does not decide what an agent should do next. Directives (kill switch, model swap, custom handlers) are explicit operator actions.
 - **Not a billing system.** `estimated_cost` is an approximation from public list prices. Treat as a sanity check.
 - **Not a notification platform.** No Slack, email, or PagerDuty integrations.
@@ -218,7 +220,7 @@ Compose runs that image as one container on SQLite, and with [`docker-compose.po
 
 ## Roadmap
 
-Planned work is tracked as [GitHub issues labelled `roadmap`](https://github.com/flightdeckhq/flightdeck/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap), grouped by release milestone. React with :+1: on the ones you need; that is how they get prioritised.
+Planned work is tracked as [GitHub issues labelled `roadmap`](https://github.com/flightdeckhq/flightdeck/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap); an issue planned for a release carries that release's milestone. React with :+1: on the ones you need; that is how they get prioritised.
 
 ## Contributing
 

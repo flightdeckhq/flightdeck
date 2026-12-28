@@ -17,12 +17,12 @@ import (
 func TestFromEnv_MapsEveryField(t *testing.T) {
 	c := fromEnv(config.Config{
 		Port: "8080", PostgresURL: "postgres://x", NatsURL: "nats://y", ShutdownTimeoutSecs: 7,
-		RateLimitPerMinute: 5, GenAIClaimInterval: 50 * time.Millisecond,
+		RateLimitPerMinute: 5, GenAIClaimInterval: 50 * time.Millisecond, OTLPContent: config.OTLPContentOff,
 		StreamMaxAge: time.Hour, StreamMaxBytes: 64 << 20, StreamReplicas: 3, MetricsPort: 9103,
 	})
 	want := Config{
 		ListenAddr: ":8080", PostgresURL: "postgres://x", NatsURL: "nats://y", RateLimitPerMinute: 5,
-		GenAIClaimInterval: 50 * time.Millisecond, StreamMaxAge: time.Hour, StreamMaxBytes: 64 << 20,
+		GenAIClaimInterval: 50 * time.Millisecond, OTLPContentOff: true, StreamMaxAge: time.Hour, StreamMaxBytes: 64 << 20,
 		StreamReplicas: 3, MetricsPort: 9103, ShutdownTimeout: 7 * time.Second,
 	}
 	if c != want {
@@ -32,7 +32,7 @@ func TestFromEnv_MapsEveryField(t *testing.T) {
 
 func TestLoadEnv_CarriesTheEnvironmentDefaults(t *testing.T) {
 	for _, k := range []string{"FLIGHTDECK_PORT", "FLIGHTDECK_NATS_URL", "FLIGHTDECK_RATE_LIMIT_PER_MINUTE",
-		"FLIGHTDECK_GENAI_CLAIM_INTERVAL_MS", "FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS",
+		"FLIGHTDECK_GENAI_CLAIM_INTERVAL_MS", "FLIGHTDECK_OTLP_CONTENT", "FLIGHTDECK_NATS_STREAM_MAX_AGE_HOURS",
 		"FLIGHTDECK_NATS_STREAM_MAX_SIZE_MIB", "FLIGHTDECK_NATS_STREAM_REPLICAS",
 		"FLIGHTDECK_METRICS_PORT", "SHUTDOWN_TIMEOUT_SECS"} {
 		t.Setenv(k, "")

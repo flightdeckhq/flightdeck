@@ -1,10 +1,12 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useId, useMemo } from "react";
 import { useKeyedFetch } from "@/hooks/useKeyedFetch";
 import type { CustomDirective, CustomDirectiveParameter } from "@/lib/types";
 import { fetchCustomDirectives, fetchFlavors, triggerCustomDirective } from "@/lib/api";
 import { useFleetStore } from "@/store/fleet";
 import { useNow } from "@/hooks/useNow";
+import { directivePageTarget } from "@/lib/directives";
 import { truncateSessionId } from "@/lib/events";
+import { jsonText, numberOf } from "@/lib/json-text";
 import { formatRelativeTime } from "@/lib/time";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -167,6 +169,14 @@ export function Directives() {
   );
 }
 
+/** "1 research-agent run" / "3 research-agent runs": the runs a send to
+ *  the flavor reached, or "the live research-agent runs" when the API
+ *  did not say how many. */
+function flavorRunsLabel(count: number | null, flavor: string): string {
+  if (count === null) return `the live ${flavor} runs`;
+  return `${count} ${flavor} ${count === 1 ? "run" : "runs"}`;
+}
+
 function DirectiveCard({ directive }: { directive: CustomDirective }) {
   const { flavors } = useFleetStore();
   const [paramsOpen, setParamsOpen] = useState(false);
@@ -212,25 +222,26 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
     setParams((prev) => ({ ...prev, [name]: value }));
   }
 
+  const target = directivePageTarget(targetMode, sessionId, directive.flavor);
+  const targetProblemId = useId();
+
   async function handleSubmit() {
+    const fields = target.fields;
+    if (fields === null) return;
     setSubmitting(true);
     setResult(null);
     try {
-      const target =
-        targetMode === "session" && sessionId
-          ? { session_id: sessionId, flavor: directive.flavor }
-          : { flavor: directive.flavor };
-      await triggerCustomDirective({
+      const { count } = await triggerCustomDirective({
         action: "custom",
         directive_name: directive.name,
         fingerprint: directive.fingerprint,
-        ...target,
+        ...fields,
         parameters: directive.parameters.length > 0 ? params : undefined,
       });
       const label =
-        targetMode === "session" && sessionId
-          ? `run ${sessionId}`
-          : `all ${directive.flavor} runs`;
+        fields.session_id !== undefined
+          ? `run ${fields.session_id}`
+          : `${flavorRunsLabel(count, directive.flavor)}, sub-agent runs not included`;
       setResult({ ok: true, message: `Directive sent to ${label}. Results will appear in the run timeline.` });
     } catch (e) {
       setResult({ ok: false, message: (e as Error).message });
@@ -291,7 +302,7 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                 )}
                 {p.default !== null && p.default !== undefined && (
                   <span className="ml-1 text-text-muted">
-                    default: {String(p.default)}
+                    default: {jsonText(p.default)}
                   </span>
                 )}
               </div>
@@ -316,12 +327,15 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                   value={targetMode}
                   onValueChange={(v) => setTargetMode(v as "session" | "flavor")}
                 >
-                  <SelectTrigger className="h-6 w-40 text-[11px]">
+                  <SelectTrigger
+                    className="h-6 min-w-40 max-w-full gap-1 text-[11px]"
+                    aria-label="Target"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="flavor">
-                      All {directive.flavor} runs
+                      All {directive.flavor} runs except sub-agents
                     </SelectItem>
                     <SelectItem value="session">Specific run</SelectItem>
                   </SelectContent>
@@ -333,6 +347,8 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                     onChange={(e) => setSessionId(e.target.value)}
                     placeholder="Run ID"
                     aria-label="Run ID"
+                    aria-invalid={target.problem !== null && sessionId.trim() !== ""}
+                    aria-describedby={target.problem !== null ? targetProblemId : undefined}
                     className="h-6 rounded-sm border border-border bg-surface px-1.5 text-[11px] text-text focus:outline-hidden focus:ring-1 focus:ring-(--primary)"
                   />
                 )}
@@ -341,6 +357,8 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
               {/* Targeting indicators */}
               {targetMode === "flavor" && (
                 <div className="text-[11px]" style={{ color: "var(--text-muted)" }} data-testid="flavor-disclaimer">
+                  Sub-agent runs are not included. A custom directive reaches the run it is sent
+                  to; sub-agents run in their parent&apos;s process, so send it to the parent run.
                   Runs on older sensor versions may skip this directive.
                 </div>
               )}
@@ -389,7 +407,8 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                   size="sm"
                   className="h-6 px-3 text-[11px]"
                   onClick={handleSubmit}
-                  disabled={submitting}
+                  disabled={submitting || target.problem !== null}
+                  aria-describedby={target.problem !== null ? targetProblemId : undefined}
                 >
                   {submitting ? "Sending..." : "Send Directive"}
                 </Button>
@@ -404,10 +423,21 @@ function DirectiveCard({ directive }: { directive: CustomDirective }) {
                 >
                   Cancel
                 </Button>
+                {target.problem !== null && (
+                  <span
+                    id={targetProblemId}
+                    data-testid="directive-target-problem"
+                    className="text-[11px]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {target.problem}
+                  </span>
+                )}
               </div>
 
               {result && (
                 <div
+                  role={result.ok ? "status" : "alert"}
                   className={`text-[11px] ${result.ok ? "text-success" : "text-(--danger)"}`}
                 >
                   {result.message}
@@ -456,7 +486,7 @@ function ParamInput({
     return (
       <div>
         {label}
-        <Select value={String(value ?? "")} onValueChange={(v) => onChange(v)}>
+        <Select value={jsonText(value ?? "")} onValueChange={(v) => onChange(v)}>
           <SelectTrigger className="h-6 text-[11px]">
             <SelectValue placeholder={`Select ${param.name}`} />
           </SelectTrigger>
@@ -479,7 +509,7 @@ function ParamInput({
         <input
           type="number"
           step={param.type === "integer" ? 1 : 0.01}
-          value={value === "" ? "" : Number(value)}
+          value={value === "" ? "" : numberOf(value)}
           onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
           placeholder={param.description || param.name}
           aria-label={param.name}
@@ -494,7 +524,7 @@ function ParamInput({
       {label}
       <input
         type="text"
-        value={String(value ?? "")}
+        value={jsonText(value ?? "")}
         onChange={(e) => onChange(e.target.value)}
         placeholder={param.description || param.name}
         aria-label={param.name}

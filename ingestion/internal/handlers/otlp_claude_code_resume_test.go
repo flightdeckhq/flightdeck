@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/slim/otlp/logs/v1"
 	"google.golang.org/protobuf/proto"

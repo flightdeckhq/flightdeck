@@ -1,0 +1,407 @@
+{
+ "scenario": "terminal-rotation",
+ "about": "a session whose log is rotated twice: each archive has its own records, and the new log begins with copies of what the conversation still needs, never of usage",
+ "agent": "copilot",
+ "version": "1.0.129",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "offline": true,
+ "content": true,
+ "commands": [
+  [
+   "copilot",
+   "--allow-all-tools"
+  ]
+ ],
+ "config": [
+  "{\n \"version\": 1,\n \"hooks\": {\n  \"sessionStart\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/tmp/sandbox/record_hook.py\",\n     \"/tmp/sandbox/hooks\",\n     \"--event\",\n     \"sessionStart\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"userPromptSubmitted\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/tmp/sandbox/record_hook.py\",\n     \"/tmp/sandbox/hooks\",\n     \"--event\",\n     \"userPromptSubmitted\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"preToolUse\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/tmp/sandbox/record_hook.py\",\n     \"/tmp/sandbox/hooks\",\n     \"--event\",\n     \"preToolUse\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"agentStop\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/tmp/sandbox/record_hook.py\",\n     \"/tmp/sandbox/hooks\",\n     \"--event\",\n     \"agentStop\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"sessionEnd\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/tmp/sandbox/record_hook.py\",\n     \"/tmp/sandbox/hooks\",\n     \"--event\",\n     \"sessionEnd\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ]\n }\n}"
+ ],
+ "runs": [
+  {
+   "exit_code": 0,
+   "model_requests": 26
+  }
+ ],
+ "tokens": {
+  "86f43a59-73d8-49be-9e99-eae1bdf22a36": {
+   "usage_records": {
+    "calls": 20,
+    "input": 2000,
+    "output": 140,
+    "cache read": 800,
+    "cache write": 200,
+    "reasoning": 40
+   },
+   "shutdown": {
+    "calls": 20,
+    "input": 2000,
+    "output": 140,
+    "cache read": 800,
+    "cache write": 200,
+    "reasoning": 40
+   }
+  }
+ },
+ "env": {
+  "COPILOT_SESSION_EVENT_LOG_ROTATION_BYTES": "1000"
+ },
+ "requests": [],
+ "hooks": [
+  {
+   "file": "hooks/01-sessionStart.json",
+   "event": "sessionStart",
+   "started_unix_nano": "1798209527028732865",
+   "watched": {
+    "lines": {}
+   }
+  },
+  {
+   "file": "hooks/02-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209527029497261",
+   "watched": {
+    "lines": {}
+   }
+  },
+  {
+   "file": "hooks/03-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209527136346613",
+   "watched": {
+    "lines": {}
+   }
+  },
+  {
+   "file": "hooks/04-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209527261601778",
+   "watched": {
+    "lines": {}
+   }
+  },
+  {
+   "file": "hooks/05-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209529111351575",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 18
+    }
+   }
+  },
+  {
+   "file": "hooks/06-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209529167085054",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 18
+    }
+   }
+  },
+  {
+   "file": "hooks/07-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209529249214085",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 18
+    }
+   }
+  },
+  {
+   "file": "hooks/08-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209531759874373",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 35
+    }
+   }
+  },
+  {
+   "file": "hooks/09-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209531813154288",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 35
+    }
+   }
+  },
+  {
+   "file": "hooks/10-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209531888028186",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 35
+    }
+   }
+  },
+  {
+   "file": "hooks/11-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209535963260842",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 54
+    }
+   }
+  },
+  {
+   "file": "hooks/12-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209536024704111",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 54
+    }
+   }
+  },
+  {
+   "file": "hooks/13-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209536116916827",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 54
+    }
+   }
+  },
+  {
+   "file": "hooks/14-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209537916624191",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 72
+    }
+   }
+  },
+  {
+   "file": "hooks/15-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209537975809786",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 72
+    }
+   }
+  },
+  {
+   "file": "hooks/16-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209538054630032",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 72
+    }
+   }
+  },
+  {
+   "file": "hooks/17-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209540173374836",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 89
+    }
+   }
+  },
+  {
+   "file": "hooks/18-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209540230985680",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 89
+    }
+   }
+  },
+  {
+   "file": "hooks/19-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209540302235759",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 89
+    }
+   }
+  },
+  {
+   "file": "hooks/20-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209544011007709",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 108
+    }
+   }
+  },
+  {
+   "file": "hooks/21-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209544065035589",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 108
+    }
+   }
+  },
+  {
+   "file": "hooks/22-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209544140242868",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 108
+    }
+   }
+  },
+  {
+   "file": "hooks/23-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209545970765841",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 125
+    }
+   }
+  },
+  {
+   "file": "hooks/24-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209546031296059",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 125
+    }
+   }
+  },
+  {
+   "file": "hooks/25-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209546101054770",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 125
+    }
+   }
+  },
+  {
+   "file": "hooks/26-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209548979660739",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 142
+    }
+   }
+  },
+  {
+   "file": "hooks/27-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209549036553317",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 142
+    }
+   }
+  },
+  {
+   "file": "hooks/28-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209549104497718",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 142
+    }
+   }
+  },
+  {
+   "file": "hooks/29-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209552822723598",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.2.jsonl": 161,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 50
+    }
+   }
+  },
+  {
+   "file": "hooks/30-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209552881878616",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.2.jsonl": 161,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 50
+    }
+   }
+  },
+  {
+   "file": "hooks/31-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209552953346330",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.2.jsonl": 161,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 50
+    }
+   }
+  },
+  {
+   "file": "hooks/32-sessionEnd.json",
+   "event": "sessionEnd",
+   "started_unix_nano": "1798209554772685483",
+   "watched": {
+    "lines": {
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl": 25,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.2.jsonl": 161,
+     "86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl": 67
+    }
+   }
+  }
+ ],
+ "files": [
+  {
+   "file": "session-state/86f43a59-73d8-49be-9e99-eae1bdf22a36/events.1.jsonl"
+  },
+  {
+   "file": "session-state/86f43a59-73d8-49be-9e99-eae1bdf22a36/events.2.jsonl"
+  },
+  {
+   "file": "session-state/86f43a59-73d8-49be-9e99-eae1bdf22a36/events.jsonl"
+  }
+ ]
+}

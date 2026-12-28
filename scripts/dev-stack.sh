@@ -40,6 +40,10 @@
 #   status   what runs, and where its files are
 #   env      the FLIGHTDECK_TEST_* settings of the running stack, as
 #            export lines for a shell: eval "$(scripts/dev-stack.sh env)"
+#   check    for a test run that names no stack: print the state file
+#            when this checkout's binary serves on the default address
+#            (http://localhost:$FLIGHTDECK_DEV_PORT), else say whose
+#            stack is there and fail. It sends nothing to the address.
 #
 # Files, under the dev dir (<repo>/.dev, gitignored): `flightdeck` (the
 # binary), `flightdeck.log` and `flightdeck.log.1` (this start's and the
@@ -110,8 +114,8 @@
 #   FLIGHTDECK_DEV_TAKEOVER, FLIGHTDECK_DEV_ALLOW_UNDRAINED,
 #   FLIGHTDECK_DEV_CONFIRM   the three deliberate overrides above
 #   FLIGHTDECK_DEV_READY_TIMEOUT_SECS, FLIGHTDECK_DEV_STOP_TIMEOUT_SECS,
-#   FLIGHTDECK_DEV_DRAIN_TIMEOUT_SECS
-#                            the three waits below, for the script's
+#   FLIGHTDECK_DEV_DRAIN_TIMEOUT_SECS, FLIGHTDECK_DEV_DUMP_TIMEOUT_SECS
+#                            the four waits below, for the script's
 #                            own test (scripts/test-dev-stack.sh)
 set -euo pipefail
 
@@ -184,10 +188,17 @@ RESET_UNCONFIRMED_MAX_SESSIONS=100
 # loops around them retry every second.
 PROBE_TIMEOUT_SECS=2
 
-# The longest log line `dump` prints. The binary's lines are a few
-# hundred characters; the cut keeps one pathological line (an error
-# that quotes a request body) from flooding a CI log.
+# The longest log line `dump` prints, of the binary and of the
+# containers. Their lines are a few hundred characters, but Postgres
+# quotes the values of a statement that failed, and the tests send it
+# megabytes. A CI runner takes time quadratic in a line's length: one
+# line of a megabyte held a job's dump for twelve minutes.
 DUMP_LINE_CHARS=2000
+
+# The longest `dump` waits for one docker command. Each answers within a
+# second or two; a daemon that stopped answering must not hold a failed
+# job.
+DUMP_DOCKER_SECS="${FLIGHTDECK_DEV_DUMP_TIMEOUT_SECS:-10}"
 
 say() { printf '== %s\n' "$*"; }
 warn() { printf 'dev-stack: %s\n' "$*" >&2; }
@@ -617,7 +628,8 @@ cmd_up() {
   # bash 3.2 (macOS).
   local -a extra=()
   read -r -a extra <<<"${FLIGHTDECK_DEV_ARGS:-}"
-  # The binary reads ./pricing.yaml from its working directory.
+  # The binary's working directory is where it looks for an operator's
+  # ./pricing.yaml: this checkout, not wherever make was called from.
   cd "$ROOT"
   FLIGHTDECK_RATE_LIMIT_PER_MINUTE="${FLIGHTDECK_RATE_LIMIT_PER_MINUTE:-1000000}" \
     FLIGHTDECK_RECONCILER_INTERVAL_SECS="${FLIGHTDECK_RECONCILER_INTERVAL_SECS:-5}" \
@@ -869,6 +881,16 @@ cmd_logs() {
   tail -n 200 -f "$LOG"
 }
 
+# dump_docker <docker command...>: its output, each line cut, for at most
+# DUMP_DOCKER_SECS (unbounded where there is no timeout(1): macOS, where
+# no CI job runs it).
+dump_docker() {
+  local bound=()
+  if command -v timeout >/dev/null 2>&1; then bound=(timeout -k 2 "$DUMP_DOCKER_SECS"); fi
+  { ${bound[@]+"${bound[@]}"} "$@" 2>&1 || warn "failed or cut short: $*"; } |
+    cut -c "1-$DUMP_LINE_CHARS" || true
+}
+
 cmd_dump() {
   if [ -f "$LOG" ]; then
     say "flightdeck log (last 300 lines of $LOG, each cut at $DUMP_LINE_CHARS characters)"
@@ -876,10 +898,10 @@ cmd_dump() {
   else
     say "no flightdeck log at $LOG"
   fi
-  if have_docker; then
-    say "containers of project $PROJECT"
-    "${COMPOSE[@]}" ps -a || true
-    "${COMPOSE[@]}" logs --tail=300 || true
+  if command -v docker >/dev/null 2>&1; then
+    say "containers of project $PROJECT, and the last 300 lines of each, each cut at $DUMP_LINE_CHARS characters"
+    dump_docker "${COMPOSE[@]}" ps -a
+    dump_docker "${COMPOSE[@]}" logs --tail=300
   fi
 }
 
@@ -906,6 +928,61 @@ cmd_env() {
   done <"$STATE"
 }
 
+# serves_recorded <pid>: whether the process is the binary the state
+# file describes: a flightdeck started on the stack's address and on the
+# data dir recorded there, which is one per dev dir. A pid file that
+# outlived a reboot can name another checkout's binary, which
+# running_pid would take for this one.
+serves_recorded() {
+  case "$(ps -ww -p "$1" -o args= 2>/dev/null) " in
+    *"flightdeck --listen $LISTEN --data-dir $(state FLIGHTDECK_DEV_DATA_DIR) "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# listening_binary: the flightdeck, if any, whose command line says it
+# listens on the stack's address, as "<command> (pid <pid>)". Read from
+# the process list: connecting to the port would already be a request to
+# a stack that may not be ours.
+listening_binary() {
+  local pid args
+  while read -r pid args; do
+    case "$args " in
+      *"flightdeck --listen $LISTEN "*)
+        printf '%s (pid %s)' "${args%% --listen *}" "$pid"
+        return 0
+        ;;
+    esac
+  done < <(ps -axww -o pid=,args= 2>/dev/null)
+}
+
+# cmd_check: the test harnesses (tests/shared/fixtures.py and
+# dashboard/tests/e2e/_stack.ts) run this when FLIGHTDECK_TEST_BASE_URL
+# names no stack, before their first request, and read the settings of
+# the stack from its output.
+cmd_check() {
+  local pid recorded="" there own
+  if pid="$(running_pid)"; then
+    recorded="$(state FLIGHTDECK_TEST_BASE_URL)"
+    if [ "$recorded" = "$BASE_URL" ] && serves_recorded "$pid"; then
+      cat "$STATE"
+      return 0
+    fi
+  fi
+  there="$(listening_binary)"
+  if [ -n "$there" ]; then
+    there="What listens there is $there."
+  else
+    there="No flightdeck was found listening there; anything that answers is not this checkout's."
+  fi
+  if [ -n "$recorded" ] && [ "$recorded" != "$BASE_URL" ]; then
+    own="This checkout's own stack is on $recorded; to use it: eval \"\$(scripts/dev-stack.sh env)\"."
+  else
+    own="Start this checkout's own with make dev; beside another stack, give it its own FLIGHTDECK_DEV_PROJECT, FLIGHTDECK_DEV_PORT and FLIGHTDECK_DEV_PG_PORT, and keep them set for the tests."
+  fi
+  die "no stack is named, and the default one, $BASE_URL, was not started from this checkout ($ROOT). $there The tests write to the stack they run against, so nothing was sent to it. $own Or name the stack to use with FLIGHTDECK_TEST_BASE_URL."
+}
+
 case "${1:-}" in
   up) cmd_up "${2:-}" ;;
   restart) cmd_restart "${2:-}" ;;
@@ -915,5 +992,6 @@ case "${1:-}" in
   dump) cmd_dump ;;
   status) cmd_status ;;
   env) cmd_env ;;
-  *) die "usage: $0 up|restart|down|reset|logs|dump|status|env [postgres|sqlite]" ;;
+  check) cmd_check ;;
+  *) die "usage: $0 up|restart|down|reset|logs|dump|status|env|check [postgres|sqlite]" ;;
 esac

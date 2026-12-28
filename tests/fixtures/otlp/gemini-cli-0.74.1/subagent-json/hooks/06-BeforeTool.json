@@ -1,0 +1,11 @@
+{
+ "session_id": "2c49fa2b-12e4-40b4-81af-3ef04bcb1b5e",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-32-2c49fa2b.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeTool",
+ "timestamp": "2026-12-25T13:32:12.484Z",
+ "tool_name": "read_file",
+ "tool_input": {
+  "file_path": "/home/user/project/note.txt"
+ }
+}

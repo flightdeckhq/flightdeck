@@ -1,0 +1,124 @@
+{
+ "scenario": "tool-names-json",
+ "about": "an MCP tool call with OTEL_LOG_TOOL_NAMES in place of OTEL_LOG_TOOL_DETAILS, and the host in the resource",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "content": false,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "Call the echo tool of the flightdeck-mcp-reference MCP server with the text quibblefrost. Then reply with only the word done.",
+   "--model",
+   "claude-haiku-5-5",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project",
+   "--mcp-config",
+   "/home/user/project/mcp.json",
+   "--allowedTools",
+   "mcp__flightdeck-mcp-reference__echo"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+  "OTEL_LOG_TOOL_NAMES": "1",
+  "OTEL_RESOURCE_INCLUDE_HOST": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"
+ },
+ "runs": [
+  {
+   "exit_code": 0,
+   "session_id": "6b78f9cd-c7a1-471d-98bb-870840a9f383",
+   "is_error": false,
+   "total_cost_usd": 0.0014345450000000002,
+   "modelUsage": {
+    "claude-haiku-5-5": {
+     "inputTokens": 6,
+     "outputTokens": 141,
+     "cacheReadInputTokens": 49482,
+     "cacheCreationInputTokens": 6949,
+     "webSearchRequests": 0,
+     "costUSD": 0.0014345450000000002,
+     "contextWindow": 1000000,
+     "maxOutputTokens": 128000,
+     "thinkingTokens": 0,
+     "cacheCreationEphemeral5mInputTokens": 6949,
+     "cacheCreationEphemeral1hInputTokens": 0,
+     "canonicalModel": "claude-haiku-5-5",
+     "provider": "firstParty",
+     "costBasis": "list"
+    }
+   }
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197670073741307"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197670075027364"
+  },
+  {
+   "file": "003-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197671077906218"
+  },
+  {
+   "file": "004-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197671446305233"
+  },
+  {
+   "file": "005-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197671447808306"
+  },
+  {
+   "file": "006-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197671686106468"
+  },
+  {
+   "file": "007-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197671687767563"
+  },
+  {
+   "file": "008-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197671688644114"
+  }
+ ]
+}

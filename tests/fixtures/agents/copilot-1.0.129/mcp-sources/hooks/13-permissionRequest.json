@@ -1,0 +1,10 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "bc52777d-ffb7-4b9d-95cc-1928d76ad57b",
+ "timestamp": 1798211099678,
+ "cwd": "/home/user/project",
+ "toolName": "plugged/echo",
+ "toolInput": {
+  "text": "plugged"
+ }
+}

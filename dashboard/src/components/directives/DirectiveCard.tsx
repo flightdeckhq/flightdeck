@@ -13,7 +13,7 @@
  * API path; each owns its own loading and empty handling.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   CustomDirective,
   CustomDirectiveParameter,
@@ -21,6 +21,7 @@ import type {
 import { triggerCustomDirective } from "@/lib/api";
 import { SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
 import { runCountLabel } from "@/lib/directives";
+import { jsonText, numberOf } from "@/lib/json-text";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -30,31 +31,30 @@ import {
   SelectItem,
 } from "@/components/ui/select";
 
-interface DirectiveCardProps {
-  directive: CustomDirective;
-  /** Targets this one run (the run drawer). Wins over the others. */
-  sessionId?: string | null;
-  /**
-   * Targets every live run of this agent that runs custom handlers
-   * under the directive's own flavor (the Fleet row). The request
-   * carries that flavor, so a run of the agent under another flavor
-   * that registered the same handler is not reached, and neither is
-   * another agent's run that shares the flavor.
-   */
-  agentId?: string | null;
-  /**
-   * With neither of the above, the Run button reaches every live run
-   * of this flavor. Defaults to the directive's own registered flavor.
-   */
-  flavor?: string | null;
-}
+/**
+ * Exactly one target. There is no wider one to fall back to: a card
+ * without its run or its agent must not compile, let alone send.
+ */
+type DirectiveCardProps = { directive: CustomDirective } & (
+  | {
+      /** Targets this one run (the run drawer). */
+      sessionId: string;
+      agentId?: never;
+    }
+  | {
+      /**
+       * Targets every live run of this agent that runs custom handlers
+       * under the directive's own flavor (the Fleet row). The request
+       * carries that flavor, so a run of the agent under another flavor
+       * that registered the same handler is not reached, and neither is
+       * another agent's run that shares the flavor.
+       */
+      agentId: string;
+      sessionId?: never;
+    }
+);
 
-export function DirectiveCard({
-  directive,
-  sessionId,
-  agentId,
-  flavor,
-}: DirectiveCardProps) {
+export function DirectiveCard({ directive, sessionId, agentId }: DirectiveCardProps) {
   const [params, setParams] = useState<Record<string, unknown>>(() => {
     const defaults: Record<string, unknown> = {};
     for (const p of directive.parameters) {
@@ -74,6 +74,13 @@ export function DirectiveCard({
   const [sentMessage, setSentMessage] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // Cleared with the card, so a closed drawer or dialog leaves no timer.
+  useEffect(() => {
+    if (sentMessage === null) return;
+    const timer = setTimeout(() => setSentMessage(null), SUCCESS_MESSAGE_DISPLAY_MS);
+    return () => clearTimeout(timer);
+  }, [sentMessage]);
+
   function updateParam(name: string, value: unknown) {
     setParams((prev) => ({ ...prev, [name]: value }));
   }
@@ -81,13 +88,11 @@ export function DirectiveCard({
   async function handleRun() {
     setSubmitting(true);
     setSubmitError(null);
-    // One run; else the agent's live runs of the directive's own flavor;
-    // else every live run of a flavor.
-    const target = sessionId
-      ? { session_id: sessionId }
-      : agentId
-        ? { agent_id: agentId, flavor: directive.flavor }
-        : { flavor: flavor ?? directive.flavor };
+    // One run, or the agent's live runs of the directive's own flavor.
+    const target =
+      sessionId !== undefined
+        ? { session_id: sessionId }
+        : { agent_id: agentId, flavor: directive.flavor };
     try {
       const { count } = await triggerCustomDirective({
         action: "custom",
@@ -98,11 +103,10 @@ export function DirectiveCard({
           directive.parameters.length > 0 ? params : undefined,
       });
       setSentMessage(
-        sessionId || count === null
+        sessionId !== undefined || count === null
           ? "Directive sent"
           : `Directive sent to ${runCountLabel(count)}`,
       );
-      setTimeout(() => setSentMessage(null), SUCCESS_MESSAGE_DISPLAY_MS);
     } catch (e) {
       setSubmitError((e as Error).message);
     } finally {
@@ -163,11 +167,9 @@ export function DirectiveCard({
         >
           {submitting
             ? "Sending..."
-            : sessionId
+            : sessionId !== undefined
               ? "Trigger on this run"
-              : agentId
-                ? "Trigger on this agent's runs"
-                : "Trigger on all active"}
+              : "Trigger on this agent's runs"}
         </Button>
         {sentMessage !== null && (
           <span
@@ -235,7 +237,7 @@ export function ParameterField({
       <div className="mb-1.5">
         {label}
         <Select
-          value={String(value ?? "")}
+          value={jsonText(value ?? "")}
           onValueChange={(v) => onChange(v)}
         >
           <SelectTrigger className="h-6 text-[11px]">
@@ -260,7 +262,7 @@ export function ParameterField({
         <input
           type="number"
           step={1}
-          value={value === "" ? "" : Number(value)}
+          value={value === "" ? "" : numberOf(value)}
           onChange={(e) =>
             onChange(e.target.value === "" ? "" : Number(e.target.value))
           }
@@ -279,7 +281,7 @@ export function ParameterField({
         <input
           type="number"
           step={0.01}
-          value={value === "" ? "" : Number(value)}
+          value={value === "" ? "" : numberOf(value)}
           onChange={(e) =>
             onChange(e.target.value === "" ? "" : Number(e.target.value))
           }
@@ -297,7 +299,7 @@ export function ParameterField({
       {label}
       <input
         type="text"
-        value={String(value ?? "")}
+        value={jsonText(value ?? "")}
         onChange={(e) => onChange(e.target.value)}
         placeholder={param.description || param.name}
         aria-label={param.name}

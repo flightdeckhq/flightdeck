@@ -1,0 +1,37 @@
+{
+ "scenario": "mcp",
+ "about": "cursor-agent: the tool of one name at two MCP servers, one reached by its address and one started by a command.",
+ "agent": "cursor",
+ "version": "docs-2026-12-26",
+ "content": true,
+ "source": "written from source",
+ "origin": "Written by hand from public pages. Not a recording: no Cursor ran.",
+ "written_from": [
+  {
+   "page": "https://docs.grok.com/build/agents-window/hooks",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://forum.cursor.com/t/165492",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://forum.cursor.com/t/168317",
+   "read": "2026-12-26"
+  },
+  {
+   "page": "https://github.com/rxm7706/local-recipes/blob/main/tests/scripts/fixtures/cursor_hooks/live-payloads-158-7-2026.12.02-8b70b6c-probe.json",
+   "read": "2026-12-26"
+  }
+ ],
+ "assumed": [
+  "session_id stands on every hook. The documentation gives it for sessionStart and sessionEnd; a user listed it for stop, and staff confirmed that.",
+  "Outside a turn, on sessionStart and sessionEnd, generation_id is the conversation_id. The documentation says only that it changes with every user message.",
+  "tool_use_id stands on beforeMCPExecution, as cursor-agent was seen to send it. The documentation does not list it there."
+ ],
+ "hooks": [
+  {
+   "file": "hooks.jsonl"
+  }
+ ]
+}

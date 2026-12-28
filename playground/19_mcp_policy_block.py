@@ -6,6 +6,11 @@ Opens an MCP ClientSession, calls a tool, expects:
   - ``policy_mcp_block`` event lands with the expected payload.
   - ``flightdeck.MCPPolicyBlocked`` exception raised at call time.
 
+The server's command refers to an environment variable, and so does the
+policy entry: they match, and the event shows the reference, never the
+value. A second entry denies a server that runs in this process, which
+has no command and is known by the name it reports.
+
 Real API keys are NOT required -- the policy decision fires
 client-side at ``call_tool`` invocation time. The block path
 synchronously flushes the event queue before raising so the block
@@ -19,13 +24,17 @@ defaults via ``init_sensor``.
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import asynccontextmanager
 
 try:
+    import mcp
     import mcp.client.stdio as _mcp_stdio
     from mcp.client.session import ClientSession
 except ImportError:
@@ -35,6 +44,7 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    API_TOKEN,
     API_URL,
     fetch_events_for_session,
     init_sensor,
@@ -45,7 +55,7 @@ from _helpers import (
 
 
 def _admin_headers(content_type: str | None = None) -> dict[str, str]:
-    headers = {"Authorization": "Bearer tok_dev"}
+    headers = {"Authorization": f"Bearer {API_TOKEN}"}
     if content_type:
         headers["Content-Type"] = content_type
     return headers
@@ -55,8 +65,6 @@ def provision_flavor_policy(flavor: str, body: dict) -> None:
     """Idempotent: delete any prior flavor policy then POST a fresh
     one with the supplied entries. The DELETE is best-effort (404 is
     fine when nothing existed before)."""
-    import json as _json
-
     delete_req = urllib.request.Request(
         f"{API_URL}/v1/mcp-policies/{flavor}",
         headers=_admin_headers(),
@@ -70,13 +78,41 @@ def provision_flavor_policy(flavor: str, body: dict) -> None:
 
     post_req = urllib.request.Request(
         f"{API_URL}/v1/mcp-policies/{flavor}",
-        data=_json.dumps(body).encode(),
+        data=json.dumps(body).encode(),
         headers=_admin_headers(content_type="application/json"),
         method="POST",
     )
     with urllib.request.urlopen(post_req, timeout=3) as resp:
         if resp.status not in (200, 201):
             raise RuntimeError(f"unexpected status {resp.status}")
+
+
+# Stands for a secret an agent hands its server through the environment.
+KEY_VARIABLE = "FLIGHTDECK_PLAYGROUND_MCP_KEY"
+KEY_VALUE = f"playground-key-{uuid.uuid4().hex}"
+
+
+@asynccontextmanager
+async def in_process_session():
+    """A session with the reference server running in this process."""
+    from _mcp_reference_server import mcp_server
+
+    if hasattr(mcp, "Client"):  # mcp 2.x
+        async with mcp.Client(mcp_server) as client:
+            yield client
+        return
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    async with create_connected_server_and_client_session(mcp_server._mcp_server) as session:
+        yield session
+
+
+async def refused_call(session) -> flightdeck_sensor.MCPPolicyBlocked | None:
+    try:
+        await session.call_tool("echo", {"text": "hi"})
+    except flightdeck_sensor.MCPPolicyBlocked as exc:
+        return exc
+    return None
 
 
 async def run_demo() -> int:
@@ -89,7 +125,10 @@ async def run_demo() -> int:
     # command=sys.executable + args=["-m", "<module>"], and the
     # sensor's transport wrapper extracts those into a stdio URL.
     server_module = "playground._mcp_reference_server"
-    raw_stdio_url = f"{sys.executable} -m {server_module}"
+    os.environ[KEY_VARIABLE] = KEY_VALUE
+    params = mcp_server_params(server_module)
+    params.args = [*params.args, "--key", f"${{{KEY_VARIABLE}}}"]
+    raw_stdio_url = " ".join([params.command, *params.args])
     # MUST match the FastMCP serverInfo.name the reference server
     # returns at initialize() (declared in _mcp_reference_server.py
     # as _SERVER_NAME). Mismatch produces a different fingerprint and
@@ -109,7 +148,13 @@ async def run_demo() -> int:
                     "server_name": server_name_for_policy,
                     "entry_kind": "deny",
                     "enforcement": "block",
-                }
+                },
+                {
+                    "server_url": f"named://unidentified/{server_name_for_policy}",
+                    "server_name": "in-process reference",
+                    "entry_kind": "deny",
+                    "enforcement": "block",
+                },
             ],
         },
     )
@@ -127,16 +172,14 @@ async def run_demo() -> int:
     # sensor's call_tool wrapper hits the policy cache, finds the
     # flavor entry, decides warn → POLICY_MCP_BLOCK emits and the
     # tool call proceeds.
-    params = mcp_server_params(server_module)
-    blocked_exc: flightdeck_sensor.MCPPolicyBlocked | None = None
     async with _mcp_stdio.stdio_client(params) as (read, write):  # noqa: SIM117
         async with ClientSession(read, write) as session:
             await session.initialize()
-            try:
-                await session.call_tool("echo", arguments={"text": "hi"})
-            except flightdeck_sensor.MCPPolicyBlocked as exc:
-                blocked_exc = exc
+            blocked_exc = await refused_call(session)
+    async with in_process_session() as session:
+        in_process_exc = await refused_call(session)
     assert blocked_exc is not None, "expected MCPPolicyBlocked to be raised"
+    assert in_process_exc is not None, "the in-process server was not blocked"
     assert blocked_exc.fingerprint, "fingerprint missing on exception"
     assert blocked_exc.decision_path == "flavor_entry", (
         f"unexpected decision_path: {blocked_exc.decision_path}"
@@ -145,16 +188,21 @@ async def run_demo() -> int:
     flightdeck_sensor.unpatch()
     flightdeck_sensor.teardown()
 
-    # 4. Verify the warn event landed via the events query API.
+    # 4. Verify the block events landed via the events query API: one
+    # per server, and session_end, which is sent after them.
     events = fetch_events_for_session(
         session_id,
-        expect_event_types=["session_start", "policy_mcp_block"],
+        expect_event_types=["session_start", "policy_mcp_block", "session_end"],
     )
-    warn_events = [e for e in events if e.get("event_type") == "policy_mcp_block"]
-    if not warn_events:
-        return 1
+    block_events = [e for e in events if e.get("event_type") == "policy_mcp_block"]
+    addresses = [(e.get("payload") or {}).get("server_url") for e in block_events]
+    assert addresses == [
+        f"stdio://{raw_stdio_url}",
+        f"named://unidentified/{server_name_for_policy}",
+    ], f"unexpected server addresses: {addresses}"
+    assert KEY_VALUE not in json.dumps(events), "the variable's value left the process"
 
-    payload = warn_events[0].get("payload") or {}
+    payload = block_events[0].get("payload") or {}
     assert payload.get("decision_path") in (
         "flavor_entry",
         "global_entry",
@@ -162,8 +210,8 @@ async def run_demo() -> int:
     ), f"missing decision_path: {payload}"
     assert payload.get("server_name") == server_name_for_policy
     assert (
-        warn_events[0].get("tool_name") == "echo"
-        or warn_events[0].get("payload", {}).get("tool_name") == "echo"
+        block_events[0].get("tool_name") == "echo"
+        or block_events[0].get("payload", {}).get("tool_name") == "echo"
     )
     return 0
 
@@ -182,7 +230,7 @@ def main() -> int:
             "mcp-policy-block",
             rc == 0,
             duration_ms,
-            "policy_mcp_block event landed; flavor entry deny+warn enforcement",
+            "policy_mcp_block landed for both servers; no secret in an address",
         )
         return rc
     except AssertionError as exc:

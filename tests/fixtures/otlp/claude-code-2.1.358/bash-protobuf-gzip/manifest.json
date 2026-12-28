@@ -1,0 +1,165 @@
+{
+ "scenario": "bash-protobuf-gzip",
+ "about": "the same calls over http/protobuf with gzip, prompts not logged, on a model without effort levels",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "content": false,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "This is a test of error handling. Run three commands with the Bash tool, one call at a time, waiting for each result before the next: 1. `echo recorded` 2. `ls fd-otlp-missing` (it fails; go on) 3. `ls /fd-otlp-missing` (it is refused; go on). Make all three calls, whatever they return, and no other. Then reply with one word.",
+   "--model",
+   "claude-haiku-4-5",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project",
+   "--allowedTools",
+   "Bash(ls:*)",
+   "Bash(echo:*)"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+  "OTEL_EXPORTER_OTLP_COMPRESSION": "gzip",
+  "OTEL_LOG_TOOL_DETAILS": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"
+ },
+ "runs": [
+  {
+   "exit_code": 0,
+   "session_id": "252eb62e-e374-4627-a4f2-4a738960ad6b",
+   "is_error": false,
+   "total_cost_usd": 0.0208728,
+   "modelUsage": {
+    "claude-haiku-4-5": {
+     "inputTokens": 34,
+     "outputTokens": 484,
+     "cacheReadInputTokens": 83213,
+     "cacheCreationInputTokens": 8078,
+     "webSearchRequests": 0,
+     "costUSD": 0.0208728,
+     "contextWindow": 200000,
+     "maxOutputTokens": 32000,
+     "thinkingTokens": 238,
+     "cacheCreationEphemeral5mInputTokens": 8078,
+     "cacheCreationEphemeral1hInputTokens": 0,
+     "canonicalModel": "claude-haiku-4-5",
+     "provider": "firstParty",
+     "costBasis": "list"
+    }
+   }
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197839553468803"
+  },
+  {
+   "file": "002-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197839555119768"
+  },
+  {
+   "file": "003-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197841552652053"
+  },
+  {
+   "file": "004-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197841802285334"
+  },
+  {
+   "file": "005-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197841803648718"
+  },
+  {
+   "file": "006-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197842553147386"
+  },
+  {
+   "file": "007-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197842966295310"
+  },
+  {
+   "file": "008-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197842967409978"
+  },
+  {
+   "file": "009-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197843553569352"
+  },
+  {
+   "file": "010-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197843997912609"
+  },
+  {
+   "file": "011-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197843998923024"
+  },
+  {
+   "file": "012-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197844241122277"
+  },
+  {
+   "file": "013-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197844242074503"
+  },
+  {
+   "file": "014-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": "gzip",
+   "received_unix_nano": "1798197844243096751"
+  }
+ ]
+}

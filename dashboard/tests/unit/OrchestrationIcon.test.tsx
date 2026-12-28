@@ -115,5 +115,9 @@ describe("getOrchestrationLabel", () => {
 
   it("returns the input unchanged for unknown keys", () => {
     expect(getOrchestrationLabel("nomad")).toBe("nomad");
+    // Members of every object, not platforms the table names.
+    for (const name of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      expect(getOrchestrationLabel(name)).toBe(name);
+    }
   });
 });

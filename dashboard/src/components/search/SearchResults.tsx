@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { truncateSessionId } from "@/lib/events";
+import { jsonText } from "@/lib/json-text";
 import { getProvider } from "@/lib/models";
 import { ClientType, isClientType } from "@/lib/agent-identity";
 import { Highlight } from "@/components/search/Highlight";
@@ -202,7 +203,7 @@ function SessionRow({
         clientType={item.client_type}
         framework={
           Array.isArray(item.context?.frameworks)
-            ? String(item.context.frameworks[0] ?? "")
+            ? jsonText(item.context.frameworks[0] ?? "")
             : null
         }
         testId="search-session-telemetry-source"

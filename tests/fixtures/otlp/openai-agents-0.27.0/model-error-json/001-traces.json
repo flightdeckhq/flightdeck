@@ -1,0 +1,360 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.1"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "11bf1ba4-9e8c-4840-9e94-ebbf49e3af1c"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "unknown_service:python"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "opentelemetry.instrumentation.openai_agents"
+     },
+     "spans": [
+      {
+       "traceId": "85476464795e5fe205671c234eb7ee5b",
+       "spanId": "15e065f3c4fc70c1",
+       "parentSpanId": "2fb2bfdee3eef9de",
+       "flags": 256,
+       "name": "chat",
+       "kind": 3,
+       "startTimeUnixNano": "1798215340883058868",
+       "endTimeUnixNano": "1798215341308811773",
+       "attributes": [
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "OpenAI Agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.id",
+         "value": {
+          "stringValue": "agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.description",
+         "value": {
+          "stringValue": "OpenAI Agents instrumentation"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "api.openai.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "443"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {
+          "stringValue": "text"
+         }
+        }
+       ],
+       "status": {
+        "message": "Error getting response: {'error': 'Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.'}",
+        "code": 2
+       }
+      },
+      {
+       "traceId": "85476464795e5fe205671c234eb7ee5b",
+       "spanId": "2fb2bfdee3eef9de",
+       "parentSpanId": "4db2963186fd6ab1",
+       "flags": 256,
+       "name": "unknown",
+       "kind": 1,
+       "startTimeUnixNano": "1798215340881606192",
+       "endTimeUnixNano": "1798215341309188501",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "unknown"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "OpenAI Agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.id",
+         "value": {
+          "stringValue": "agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.description",
+         "value": {
+          "stringValue": "OpenAI Agents instrumentation"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "api.openai.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "443"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "85476464795e5fe205671c234eb7ee5b",
+       "spanId": "4db2963186fd6ab1",
+       "parentSpanId": "2b4cb08bdd67b5a1",
+       "flags": 256,
+       "name": "invoke_agent missing_model_agent",
+       "kind": 3,
+       "startTimeUnixNano": "1798215340881472176",
+       "endTimeUnixNano": "1798215341309409947",
+       "attributes": [
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "api.openai.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "443"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "missing_model_agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.id",
+         "value": {
+          "stringValue": "agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.description",
+         "value": {
+          "stringValue": "OpenAI Agents instrumentation"
+         }
+        },
+        {
+         "key": "gen_ai.output.type",
+         "value": {
+          "stringValue": "text"
+         }
+        }
+       ],
+       "status": {
+        "message": "Error in agent run: {'error': 'Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.'}",
+        "code": 2
+       }
+      },
+      {
+       "traceId": "85476464795e5fe205671c234eb7ee5b",
+       "spanId": "2b4cb08bdd67b5a1",
+       "parentSpanId": "9d0c2d982dd8519f",
+       "flags": 256,
+       "name": "unknown",
+       "kind": 1,
+       "startTimeUnixNano": "1798215340881229720",
+       "endTimeUnixNano": "1798215341309499180",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "unknown"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "OpenAI Agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.id",
+         "value": {
+          "stringValue": "agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.description",
+         "value": {
+          "stringValue": "OpenAI Agents instrumentation"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "api.openai.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "443"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "85476464795e5fe205671c234eb7ee5b",
+       "spanId": "9d0c2d982dd8519f",
+       "flags": 256,
+       "name": "Agent workflow",
+       "kind": 2,
+       "startTimeUnixNano": "1798215340881025173",
+       "endTimeUnixNano": "1798215341309529181",
+       "attributes": [
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "api.openai.com"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "443"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       }
+      }
+     ],
+     "schemaUrl": "https://opentelemetry.io/schemas/1.28.0"
+    }
+   ]
+  }
+ ]
+}

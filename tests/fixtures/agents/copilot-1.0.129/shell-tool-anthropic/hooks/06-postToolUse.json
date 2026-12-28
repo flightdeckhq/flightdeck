@@ -1,0 +1,15 @@
+{
+ "sessionId": "166ab265-31f1-40c0-8765-3c581fdb8770",
+ "timestamp": 1798217910050,
+ "cwd": "/home/user/project",
+ "toolCallId": "toolu_01MjBQ8sHixJtWx3NKf1Hnyn",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "[model text: 26 characters]",
+  "description": "[model text: 30 characters]"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "[tool output: 50 characters]"
+ }
+}

@@ -81,7 +81,9 @@ test.describe("T55 — Sub-agent row event circles + connector overlay", () => {
 				{ timeout: 15_000 },
 			)
 			.toBeGreaterThanOrEqual(1);
-		const paths = page.locator('[data-testid^="sub-agent-connector-"]');
+		// The overlay's own testid starts with the same prefix;
+		// ``data-hover`` is on the paths only.
+		const paths = page.locator('[data-testid^="sub-agent-connector-"][data-hover]');
 		await expect
 			.poll(async () => paths.count(), { timeout: 15_000 })
 			.toBeGreaterThanOrEqual(1);

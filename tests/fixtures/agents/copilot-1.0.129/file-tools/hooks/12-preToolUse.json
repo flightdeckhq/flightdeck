@@ -1,0 +1,10 @@
+{
+ "sessionId": "de614606-c690-4864-a5c2-ddda4a919cac",
+ "timestamp": 1798209364993,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_3_2",
+ "toolName": "glob",
+ "toolArgs": {
+  "pattern": "*.txt"
+ }
+}

@@ -1,0 +1,111 @@
+{
+ "resourceMetrics": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeMetrics": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code",
+      "version": "2.1.358"
+     },
+     "metrics": [
+      {
+       "name": "claude_code.session.count",
+       "description": "Count of CLI sessions started",
+       "unit": "",
+       "sum": {
+        "aggregationTemporality": 1,
+        "isMonotonic": true,
+        "dataPoints": [
+         {
+          "attributes": [
+           {
+            "key": "user.id",
+            "value": {
+             "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+           },
+           {
+            "key": "session.id",
+            "value": {
+             "stringValue": "0f2948fc-01b5-4ace-bff9-4753772cf2bd"
+            }
+           },
+           {
+            "key": "anthropic.provider",
+            "value": {
+             "stringValue": "firstParty"
+            }
+           },
+           {
+            "key": "anthropic.custom_base_url",
+            "value": {
+             "boolValue": false
+            }
+           },
+           {
+            "key": "terminal.type",
+            "value": {
+             "stringValue": "dumb"
+            }
+           },
+           {
+            "key": "start_type",
+            "value": {
+             "stringValue": "fresh"
+            }
+           }
+          ],
+          "startTimeUnixNano": "1798197590733000000",
+          "timeUnixNano": "1798197591726000000",
+          "asDouble": 1
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

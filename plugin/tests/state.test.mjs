@@ -1,6 +1,7 @@
 // The plugin's state directory: where it lives, how it stays bounded, and
 // the per-session git probe cache.
 
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   utimesSync,
@@ -38,7 +40,9 @@ import {
   markTurnSent,
   markerKeyFor,
   oweSubagentEnd,
+  oweSubagentEndOnce,
   oweToolCall,
+  owedSubagentEndHeld,
   readOwedSubagentEnds,
   readOwedToolCalls,
   readSessionMintTime,
@@ -59,6 +63,7 @@ import {
   PENDING_START_REUSE_MAX_MS,
   releaseSessionStart,
   stateDir,
+  subagentEndedAt,
   swapSessionCwd,
   takeOwedSubagentEnd,
   takeOwedToolCall,
@@ -225,6 +230,18 @@ describe("the pending session_start", () => {
     assert.deepEqual(pendingSessionStart(sid, next), next);
     clearPendingSessionStart(sid);
     assert.equal(existsSync(pendingFile(sid)), false);
+  });
+
+  it("keeps the turn of the first send, and none a record was written without", () => {
+    process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
+    const [withTurn, without] = [randomUUID(), randomUUID()];
+    const first = { ...fresh(), turnId: "prompt-1" };
+    assert.deepEqual(pendingSessionStart(withTurn, first), first);
+    assert.deepEqual(pendingSessionStart(withTurn, { ...fresh(), turnId: "prompt-2" }), first);
+    // As an earlier plugin release, or a hook without a prompt, wrote it.
+    const bare = fresh();
+    pendingSessionStart(without, bare);
+    assert.deepEqual(pendingSessionStart(without, { ...fresh(), turnId: "prompt-2" }), bare);
   });
 
   // Eight hook processes asking for the session's pending start at once.
@@ -478,6 +495,64 @@ describe("ended subagent marker and owed subagent ends", () => {
   });
 });
 
+describe("the end of a subagent no SubagentStop ends", () => {
+  const at = "2026-12-25T10:00:00.000Z";
+  const entry = { agent: "a1", role: "Explore", transcript: null, parentTranscript: null, at, interrupted: true };
+  const owed = { ...entry, ended: true, pid: null };
+
+  /** A session that owes ``child``'s end, held by the process ``holder``, or owes none. */
+  function owing(holder = null) {
+    process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
+    mkdirSync(stateDir(), { recursive: true });
+    const [outer, child] = [randomUUID(), randomUUID()];
+    const path = join(stateDir(), `subagent-ends-${outer}.json`);
+    if (holder !== null) writeFileSync(path, JSON.stringify({ [child]: { agent: "a1", pid: holder } }));
+    return { outer, child, path };
+  }
+
+  it("is owed, held by nobody, and the marker has its time", () => {
+    const { outer, child } = owing();
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: owed });
+    assert.equal(subagentEndedAt(child), Date.parse(at));
+  });
+
+  it("is not owed when the marker is there", () => {
+    const { outer, child } = owing();
+    markSubagentEnded(child, at);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), {});
+  });
+
+  it("is left to the live process that holds it, the marker too", () => {
+    const { outer, child } = owing(process.ppid);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: { agent: "a1", pid: process.ppid } });
+    assert.equal(isSubagentEnded(child), false);
+    assert.equal(owedSubagentEndHeld(outer, child), true);
+  });
+
+  it("is owed again when the process that held it died before it left the marker", () => {
+    const { outer, child } = owing(2147483646);
+    assert.equal(owedSubagentEndHeld(outer, child), false);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: owed });
+    assert.equal(isSubagentEnded(child), true);
+  });
+
+  it("leaves no marker when it cannot be recorded, so that a later hook tries again", () => {
+    const { outer, child, path } = owing();
+    // A directory in the file's place, which the rename cannot replace.
+    mkdirSync(path);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.equal(isSubagentEnded(child), false);
+    rmdirSync(path);
+    oweSubagentEndOnce(outer, child, entry);
+    assert.deepEqual(readOwedSubagentEnds(outer), { [child]: owed });
+    assert.equal(isSubagentEnded(child), true);
+  });
+});
+
 describe("ended-session marker", () => {
   it("a hook after SessionEnd reports under the ended session; SessionStart starts again", () => {
     process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
@@ -598,9 +673,9 @@ describe("a real SessionStart hook", () => {
     posts.length = 0;
     assert.equal(await runHook({ hook_event_name: "SessionEnd", session_id: native, reason: "other", cwd: root }, env), 0);
     // The detached worker posts session_end when it is done.
-    const start = Date.now();
+    const start = performance.now();
     while (!posts.some((p) => p.event_type === "session_end")) {
-      if (Date.now() - start > 10000) throw new Error("session_end never arrived");
+      if (performance.now() - start > 10000) throw new Error("session_end never arrived");
       await new Promise((r) => setTimeout(r, 20));
     }
     assert.equal(existsSync(gitFile), false, "cleared at SessionEnd and not recreated");

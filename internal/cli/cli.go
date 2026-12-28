@@ -77,6 +77,10 @@ type Options struct {
 	AllowedHosts []string
 	// Metrics starts the three services' metrics listeners.
 	Metrics bool
+	// OTLPContent is whether content from OpenTelemetry sources may be
+	// stored (--otlp-content): OTLPContentDeclared or OTLPContentOff.
+	// Empty for the version and the health command.
+	OTLPContent string
 	// Version prints the version and exits.
 	Version bool
 	// Health is the `flightdeck health` command: ask the instance that
@@ -97,6 +101,19 @@ const (
 	listenEnv = "FLIGHTDECK_LISTEN"
 	portEnv   = "FLIGHTDECK_PORT"
 	publicEnv = "FLIGHTDECK_PUBLIC"
+)
+
+// OTLPContentEnv is the variable of --otlp-content, which ingestion and
+// the workers read too: the binary hands them the resolved value in it.
+const OTLPContentEnv = "FLIGHTDECK_OTLP_CONTENT"
+
+// The values of --otlp-content, as the two services spell them.
+const (
+	// OTLPContentDeclared, the default, stores content when the exporter
+	// declares that it may be.
+	OTLPContentDeclared = "declared"
+	// OTLPContentOff stores none, whatever an exporter declares.
+	OTLPContentOff = "off"
 )
 
 // serviceLinkSchemes begin the value Kubernetes gives FLIGHTDECK_PORT
@@ -243,6 +260,9 @@ func parse(args []string, env func(string) string, out io.Writer, cmd *Command) 
 	}
 	fs.BoolVar(&o.Metrics, "metrics", metricsDefault,
 		"start the services' metrics listeners on ports 9102 (workers), 9103 (ingestion) and 9104 (query API) (env FLIGHTDECK_METRICS)")
+	otlpContent := fs.String("otlp-content", envOr(env, OTLPContentEnv, OTLPContentDeclared),
+		"whether content (prompts, responses, tool input and output) from OpenTelemetry sources may be stored: "+OTLPContentDeclared+
+			", when the exporter declares flightdeck.capture_prompts=true, or "+OTLPContentOff+", never (env "+OTLPContentEnv+")")
 	if cmd == nil {
 		fs.BoolVar(&o.Version, "version", false, "print the version and exit")
 		fs.Usage = func() {
@@ -331,6 +351,10 @@ func parse(args []string, env func(string) string, out io.Writer, cmd *Command) 
 		// is the server's to report.
 		return o, nil
 	}
+	if err := CheckOTLPContent(*otlpContent); err != nil {
+		return Options{}, err
+	}
+	o.OTLPContent = *otlpContent
 	if o.DatabaseURL, o.DatabaseURLFile, err = resolveDatabaseURL(given, o.DatabaseURL, databaseURLFile, env); err != nil {
 		return Options{}, err
 	}
@@ -367,7 +391,7 @@ func resolveDatabaseURL(given map[string]bool, url, file string, env func(string
 			return "", "", errors.New("--database-url-file is empty; give the file that holds the database URL, or leave it out " +
 				"to keep the data in " + datadir.DatabaseFile + " under the data dir")
 		}
-		read, err := readDatabaseURLFile(file)
+		read, err := ReadDatabaseURLFile(file)
 		if err != nil {
 			return "", "", err
 		}
@@ -382,10 +406,10 @@ func resolveDatabaseURL(given map[string]bool, url, file string, env func(string
 	return url, file, nil
 }
 
-// readDatabaseURLFile returns the URL a --database-url-file holds: its
+// ReadDatabaseURLFile returns the URL a --database-url-file holds: its
 // content without surrounding white space or a byte-order mark. The
 // messages name the file, never its content.
-func readDatabaseURLFile(path string) (string, error) {
+func ReadDatabaseURLFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		// The os error names the path.
@@ -584,6 +608,17 @@ func checkDatabaseURL(raw, source string) error {
 		}
 	}
 	return nil
+}
+
+// CheckOTLPContent refuses a value of --otlp-content that is not one of
+// the two, naming both: a typo in a setting that keeps content out must
+// not fall back to the value that lets it in.
+func CheckOTLPContent(v string) error {
+	if v == OTLPContentDeclared || v == OTLPContentOff {
+		return nil
+	}
+	return fmt.Errorf("--otlp-content (%s) got %q; it takes %s (content from OpenTelemetry sources is stored when the exporter "+
+		"declares it) or %s (it is never stored)", OTLPContentEnv, v, OTLPContentDeclared, OTLPContentOff)
 }
 
 // parseAllowedHosts splits --allowed-hosts into its entries, lower-case.

@@ -1,4 +1,5 @@
-"""Wire contract of server-driven policy events and child session starts.
+"""Server-driven policy events and child session starts: the wire
+contract, and what the events say.
 
 The ingestion API rejects every ``policy_*`` event that lacks the shared
 ``policy_decision`` block (``policy_id``, ``scope``, ``decision`` and
@@ -6,6 +7,10 @@ The ingestion API rejects every ``policy_*`` event that lacks the shared
 posture from the first ``session_start`` it sees for that session id.
 These tests pin both contracts on the sensor side so a regression shows
 up here instead of as a silent HTTP 400 in a live run.
+
+A policy event that a server directive causes also has to be true: the
+model the caller asked for, the policy's limit when the sensor knows it,
+and no word about a limit when it does not.
 """
 
 from __future__ import annotations
@@ -13,12 +18,27 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+from anthropic.types import Message
+
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import Directive, DirectiveAction, SensorConfig
-from flightdeck_sensor.transport.client import ControlPlaneClient
+from flightdeck_sensor.interceptor import base
+from flightdeck_sensor.providers.anthropic import AnthropicProvider
+from flightdeck_sensor.transport.client import CHILD_DIRECTIVES_FEATURE, ControlPlaneClient
 
 _REQUIRED_DECISION_FIELDS = ("policy_id", "scope", "decision", "reason")
 _POLICY_ID = "eda44fda-d00b-4b1a-923c-8f5f28cf6641"
+_ASKED = "claude-sonnet-5-5"
+_DEGRADED = "claude-haiku-4-5-20251001"
+_FETCHED_POLICY = {
+    "policy_id": _POLICY_ID,
+    "matched_policy_scope": "flavor:test",
+    "token_limit": 1000,
+    "warn_at_pct": 1,
+    "degrade_at_pct": 2,
+    "degrade_to": _DEGRADED,
+}
 
 
 def _make_session(capture_prompts: bool = True) -> tuple[Session, MagicMock]:
@@ -46,6 +66,143 @@ def _enqueued(session: Session) -> list[dict[str, Any]]:
     queue = session.event_queue
     assert isinstance(queue, MagicMock)
     return [call.args[0] for call in queue.enqueue.call_args_list]
+
+
+def _call(session: Session, tokens: int) -> str:
+    """One call for ``_ASKED``, answered by whichever model it was sent to:
+    that model."""
+
+    def answer(**request: Any) -> Message:
+        body = {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": request["model"],
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": tokens, "output_tokens": 0},
+        }
+        return Message.model_validate(body)
+
+    ask = {"model": _ASKED, "messages": [], "max_tokens": 5}
+    sent_to: str = base.call(answer, ask, session, AnthropicProvider()).model
+    return sent_to
+
+
+def _of_type(session: Session, event_type: str) -> dict[str, Any]:
+    (payload,) = [p for p in _enqueued(session) if p["event_type"] == event_type]
+    return payload
+
+
+def test_a_degrade_directive_names_the_model_the_caller_asked_for() -> None:
+    """The sensor's own check of the fetched policy can swap a call before
+    the server's directive arrives, so the last call's model is already the
+    one degraded to."""
+    session, _ = _make_session()
+    session.policy.update(_FETCHED_POLICY)
+    session.event_queue = MagicMock()
+    assert [_call(session, 28), _call(session, 12)] == [_ASKED, _DEGRADED]
+
+    session._apply_directive(
+        Directive(
+            action=DirectiveAction.DEGRADE,
+            reason="token_budget_degrade",
+            payload={"degrade_to": _DEGRADED},
+        )
+    )
+
+    degrade = _of_type(session, "policy_degrade")
+    assert (degrade["from_model"], degrade["to_model"]) == (_ASKED, _DEGRADED)
+    assert (degrade["tokens_used"], degrade["token_limit"]) == (40, 1000)
+    assert degrade["threshold_pct"] == 2
+    assert degrade["policy_decision"]["reason"] == (
+        "Token usage 40/1000 (4%) crossed degrade threshold (2%, server policy); "
+        f"model swapped {_ASKED} → {_DEGRADED}"
+    )
+    result = _of_type(session, "directive_result")["result"]
+    assert (result["from_model"], result["to_model"]) == (_ASKED, _DEGRADED)
+
+
+def test_a_degrade_directive_on_a_child_names_the_model_the_child_asked_for() -> None:
+    """The run's own degrade had swapped the child's call before."""
+    session, client = _make_session()
+    client.server_features = frozenset({CHILD_DIRECTIVES_FEATURE})
+    session.policy.set_degrade_model(_DEGRADED)
+    session.event_queue = MagicMock()
+    child = session.new_subagent_scope(
+        child_session_id="4f4a4b9c-7c1e-4b6d-9d2a-0d2c3c8c9a01",
+        child_agent_id="a2a8323c-1d86-5a5f-abaa-d2e7c376136c",
+        child_agent_name="Researcher",
+        agent_role="Researcher",
+        carries_calls=True,
+    )
+    with session.pinned_scope(child):
+        assert _call(session, 15) == _DEGRADED
+
+    session._apply_directive(
+        Directive(action=DirectiveAction.DEGRADE, reason="", payload={"degrade_to": "smaller"}),
+        child,
+    )
+
+    degrade = _of_type(session, "policy_degrade")
+    assert degrade["session_id"] == child.child_session_id
+    assert (degrade["from_model"], degrade["to_model"]) == (_ASKED, "smaller")
+
+
+def test_a_warn_directive_reports_the_fetched_policys_limit() -> None:
+    session, _ = _make_session()
+    session.policy.update(_FETCHED_POLICY)
+    session.event_queue = MagicMock()
+    _call(session, 15)
+
+    session._apply_directive(Directive(action=DirectiveAction.WARN, reason="token_budget_warning"))
+
+    warn = _of_type(session, "policy_warn")
+    assert (warn["tokens_used"], warn["token_limit"], warn["threshold_pct"]) == (15, 1000, 1)
+    assert warn["policy_decision"]["reason"] == (
+        "Token usage 15/1000 (1%) crossed warn threshold (1%, server policy): token_budget_warning"
+    )
+
+
+@pytest.mark.parametrize("action", [DirectiveAction.WARN, DirectiveAction.DEGRADE])
+def test_a_directive_of_a_policy_never_fetched_names_no_limit(action: DirectiveAction) -> None:
+    """A policy created after the session started: the cache holds only
+    its own default thresholds, which are not the policy's."""
+    session, _ = _make_session()
+    session.event_queue = MagicMock()
+    _call(session, 15)
+
+    session._apply_directive(
+        Directive(action=action, reason="token_budget", payload={"degrade_to": _DEGRADED})
+    )
+
+    event = _of_type(session, f"policy_{action.value}")
+    assert (event["tokens_used"], event["token_limit"], event["threshold_pct"]) == (15, None, None)
+    reason = event["policy_decision"]["reason"]
+    assert reason.startswith(f"Token usage 15 crossed the server's {action.value} threshold")
+    assert "None" not in reason
+    assert "%" not in reason
+
+
+def test_a_directive_that_names_a_threshold_and_no_limit_reports_only_that() -> None:
+    session, _ = _make_session()
+    session.event_queue = MagicMock()
+    _call(session, 15)
+
+    session._apply_directive(
+        Directive(
+            action=DirectiveAction.WARN,
+            reason="close",
+            payload={"policy_id": _POLICY_ID, "policy_scope": "org", "threshold_pct": 80},
+        )
+    )
+
+    warn = _of_type(session, "policy_warn")
+    assert (warn["token_limit"], warn["threshold_pct"]) == (None, 80)
+    assert warn["policy_decision"]["reason"] == (
+        "Token usage 15 crossed warn threshold (80%, server policy): close"
+    )
 
 
 def test_server_warn_directive_carries_the_fetched_policy_identity() -> None:

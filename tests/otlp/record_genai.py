@@ -8,7 +8,7 @@ writes the requests, scrubbed, to
 the run was recorded with.
 
 The runners make real model calls (OpenAI's gpt-4o-mini, Anthropic's
-claude-haiku-4-5, a few short calls each) with the provider keys in the
+claude-haiku-4-5, Google's gemini-3.1-flash-lite, a few short calls each) with the provider keys in the
 environment, so this is run by hand, never in CI. Each framework needs
 its own venv, from requirements-genai.txt (Pydantic AI, Strands Agents,
 the OpenAI Agents SDK) and requirements-genai-adk.txt (Google ADK), and
@@ -22,23 +22,39 @@ interpreters (default: ``~/.cache/fd-genai-capture-venv`` and
 tool-protobuf``) or frameworks (``strands``) are recorded alone, replacing
 their directories; with no names every scenario is recorded.
 
-A scenario states what its spans must name (its tools, its agents); a
-run whose model did not do that is not written, run it again.
+A scenario states what its spans must name (its tools, its agents) and,
+where it matters, what they or the provider must have sent; a run that did
+not do that is not written, run it again.
+
+A provider's ids of its requests and answers are replaced by numbers, equal
+ids staying equal, and its encrypted blobs (a Gemini thought's signature)
+by ``[opaque]``.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from recorder import REPO, Recorder, json_value, scrubber, write_scenario  # noqa: E402
+from recorder import (  # noqa: E402
+    REPO,
+    Recorder,
+    json_value,
+    log_records,
+    scrubber,
+    without_blobs,
+    without_provider_ids,
+    write_scenario,
+)
 
 FIXTURES = REPO / "tests" / "fixtures" / "otlp"
 RUNNERS = Path(__file__).resolve().parent / "genai"
@@ -49,6 +65,9 @@ SCENARIO_TIMEOUT_SECS = 240
 # complete once no request has arrived for this long.
 QUIET_SECS = 2.0
 QUIET_DEADLINE_SECS = 20.0
+# Anthropic's ids of a request and an answer. OpenAI's are recorder.py's.
+_ANTHROPIC_ID = re.compile(r"\b(req|msg)_01[A-Za-z0-9]{20,}\b")
+_RESPONSE_ID = "gen_ai.response.id"
 
 _HOME = Path.home()
 PYTHON = os.environ.get(
@@ -73,6 +92,8 @@ ADK_CONTENT_OFF = {
     **CONTENT_OFF,
     "ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS": "false",
 }
+
+GEMINI = "google gemini-3.1-flash-lite"
 
 FRAMEWORKS: dict[str, dict[str, Any]] = {
     "pydantic-ai": {
@@ -111,6 +132,11 @@ TOOL = ["get_weather"]
 ERROR = ["lookup_order"]
 SUBAGENTS = ["assistant", "weather_agent"]
 HANDOFF = ["triage_agent", "weather_agent"]
+# What a model call's span has when its answer was streamed: Pydantic AI's
+# own, and the Anthropic SDK's beside it.
+FIRST_CHUNK = "gen_ai.response.time_to_first_chunk"
+# The metric that says the same for Google ADK, whose spans do not.
+ADK_FIRST_CHUNK = "gen_ai.client.inference.time_to_first_chunk"
 # A scenario whose run must end with the framework raising, whatever the
 # exception's name.
 FAILED = "<failed>"
@@ -129,6 +155,17 @@ def _cache_read(calls: list[dict[str, Any]]) -> str:
         or (usage.get("input_tokens_details") or {}).get("cached_tokens")
     )
     return "" if read else "the second call read nothing from the prompt cache"
+
+
+def _google_thought(calls: list[dict[str, Any]]) -> str:
+    """Google answered two calls or more and counted thinking tokens for one;
+    the problem when it did not."""
+    ok = [c for c in calls if ":" in c["path"] and c["status"] < 400]
+    if len(ok) < 2:
+        return f"{len(ok)} successful calls to Google, not 2"
+    if not any(c.get("usage", {}).get("thoughtsTokenCount") for c in ok):
+        return "no call has thinking tokens"
+    return ""
 
 
 def _provider_error(calls: list[dict[str, Any]]) -> str:
@@ -177,6 +214,22 @@ SCENARIOS: list[dict[str, Any]] = [
         "args": ["subagent"],
         "expect": {"tools": ["ask_weather_agent", *TOOL], "agents": SUBAGENTS},
     },
+    {
+        "framework": "pydantic-ai",
+        "name": "stream-protobuf",
+        "about": "the same run with its answers streamed (Agent.run_stream)",
+        "args": ["stream"],
+        "expect": {"tools": TOOL, "model_attributes": [FIRST_CHUNK]},
+    },
+    {
+        "framework": "pydantic-ai",
+        "name": "gemini-protobuf",
+        "about": "the same run on a Gemini model that thinks (GoogleModel)",
+        "args": ["gemini"],
+        "model": GEMINI,
+        "expect": {"tools": TOOL},
+        "check": _google_thought,
+    },
     # Strands: conventions and content from OTEL_SEMCONV_STABILITY_OPT_IN.
     {
         "framework": "strands-agents",
@@ -215,6 +268,15 @@ SCENARIOS: list[dict[str, Any]] = [
         "about": "an agent whose tool is a second agent (Agent.as_tool), which calls get_weather",
         "args": ["subagent"],
         "expect": {"tools": ["ask_weather_agent", *TOOL], "agents": SUBAGENTS},
+    },
+    {
+        "framework": "strands-agents",
+        "name": "gemini-protobuf",
+        "about": "one agent run with a get_weather tool call on a Gemini model that thinks (GeminiModel)",
+        "args": ["gemini"],
+        "model": GEMINI,
+        "expect": {"tools": TOOL},
+        "check": _google_thought,
     },
     # OpenAI Agents SDK: content from OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT.
     {
@@ -307,6 +369,24 @@ SCENARIOS: list[dict[str, Any]] = [
         "args": ["handoff"],
         "env": CONTENT_ON,
         "expect": {"tools": ["transfer_to_agent", *TOOL], "agents": HANDOFF},
+    },
+    {
+        "framework": "google-adk",
+        "name": "stream-protobuf",
+        "about": "the tool run with its answers streamed (StreamingMode.SSE); content on",
+        "args": ["stream"],
+        "env": CONTENT_ON,
+        "expect": {"tools": TOOL, "metrics": [ADK_FIRST_CHUNK]},
+    },
+    {
+        "framework": "google-adk",
+        "name": "gemini-protobuf",
+        "about": "the tool run on a Gemini model that thinks, called by ADK itself; content on",
+        "args": ["gemini"],
+        "env": CONTENT_ON,
+        "model": GEMINI,
+        "expect": {"tools": TOOL},
+        "check": _google_thought,
     },
     # Prompt caching and a refused model call. The cache runs make two
     # calls with the same long instructions; the second must read the
@@ -443,6 +523,40 @@ def trace_spans(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _metric_names(requests: list[dict[str, Any]]) -> set[str]:
+    """The name of every metric in a recording's metric exports."""
+    from google.protobuf.json_format import MessageToDict
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
+        ExportMetricsServiceRequest,
+    )
+
+    out = set()
+    for req in requests:
+        if req["path"] != "/v1/metrics":
+            continue
+        if req["content_type"] == "application/json":
+            doc = json.loads(req["body"])
+        else:
+            doc = MessageToDict(ExportMetricsServiceRequest.FromString(req["body"]))
+        out.update(
+            metric["name"]
+            for rm in doc.get("resourceMetrics", [])
+            for sm in rm.get("scopeMetrics", [])
+            for metric in sm.get("metrics", [])
+        )
+    return out
+
+
+def framework_call(attrs: dict[str, Any]) -> bool:
+    """Whether a span with these attributes is a framework's own span of a
+    model call. The Anthropic SDK writes one of its own beside it, for the
+    same call; its request id tells the two apart."""
+    return (
+        attrs.get("gen_ai.operation.name") in ("chat", "generate_content")
+        and "anthropic.request.id" not in attrs
+    )
+
+
 def _operations(spans: list[dict[str, Any]], operation: str, key: str) -> set[str]:
     """What the spans of one GenAI operation name, by their attribute
     (``gen_ai.tool.name``, ``gen_ai.agent.name``) or the ``<operation>
@@ -463,14 +577,71 @@ def _operations(spans: list[dict[str, Any]], operation: str, key: str) -> set[st
     return out
 
 
-def _missing(spans: list[dict[str, Any]], expect: dict[str, list[str]]) -> list[str]:
-    """The tools with no execute_tool span and the agents with no
-    invoke_agent span."""
+def _missing(requests: list[dict[str, Any]], expect: dict[str, list[str]]) -> list[str]:
+    """The tools with no execute_tool span, the agents with no invoke_agent
+    span, the attributes none of the framework's model call spans has and the
+    metrics that were not sent."""
+    spans = trace_spans(requests)
     tools = _operations(spans, "execute_tool", "gen_ai.tool.name")
     agents = _operations(spans, "invoke_agent", "gen_ai.agent.name")
-    return [f"tool {t}" for t in expect.get("tools", []) if t not in tools] + [
+    missing = [f"tool {t}" for t in expect.get("tools", []) if t not in tools] + [
         f"agent {a}" for a in expect.get("agents", []) if a not in agents
     ]
+    on_calls: set[str] = set()
+    for span in spans:
+        attrs = {
+            a["key"]: json_value(a.get("value")) for a in span.get("attributes", [])
+        }
+        if framework_call(attrs):
+            on_calls.update(attrs)
+    metrics = _metric_names(requests)
+    return (
+        missing
+        + [
+            f"attribute {k}"
+            for k in expect.get("model_attributes", [])
+            if k not in on_calls
+        ]
+        + [f"metric {m}" for m in expect.get("metrics", []) if m not in metrics]
+    )
+
+
+def cleaner(
+    scrub: Callable[[str], str], requests: list[dict[str, Any]]
+) -> Callable[[str], str]:
+    """``scrub``, then a provider's ids of its requests and answers replaced
+    by the number each was first seen as, and its encrypted blobs by
+    ``[opaque]``. An answer's id that no pattern recognises is read off the
+    attribute that holds it, because it can stand in other places too."""
+    numbered = without_provider_ids(scrub)
+    ids: dict[str, str] = {}
+
+    def number(old: str, prefix: str) -> str:
+        seen = sum(1 for new in ids.values() if new.startswith(f"{prefix}_"))
+        return ids.setdefault(old, f"{prefix}_{seen + 1:032d}")
+
+    def known(text: str) -> str:
+        return numbered(
+            _ANTHROPIC_ID.sub(lambda m: number(m.group(0), m.group(1)), text)
+        )
+
+    records = log_records(requests) + [
+        {a["key"]: json_value(a.get("value")) for a in span.get("attributes", [])}
+        for span in trace_spans(requests)
+    ]
+    others = []
+    for attrs in records:
+        found = attrs.get(_RESPONSE_ID)
+        if isinstance(found, str) and found and known(found) == found:
+            number(found, "response")
+            others.append(found)
+
+    def clean(text: str) -> str:
+        for old in others:
+            text = text.replace(old, ids[old])
+        return without_blobs(known(text))
+
+    return clean
 
 
 def _redact(text: str, secrets: list[str]) -> str:
@@ -500,6 +671,9 @@ def _record(scenario: dict[str, Any]) -> Path:
                 "OTEL_EXPORTER_OTLP_ENDPOINT": rec.endpoint,
                 "OTEL_EXPORTER_OTLP_PROTOCOL": protocol,
                 "PYTHONDONTWRITEBYTECODE": "1",
+                # Pydantic AI: no banner, no look for a newer version.
+                "PYDANTIC_AI_NO_BANNER": "1",
+                "PYDANTIC_AI_NO_VERSION_CHECK": "1",
                 # LiteLLM (ADK's model wrapper): the bundled price map, no
                 # fetch, no telemetry of its own.
                 "LITELLM_LOCAL_MODEL_COST_MAP": "True",
@@ -547,10 +721,10 @@ def _record(scenario: dict[str, Any]) -> Path:
                 f"{scenario['framework']}/{scenario['name']} not written: {problem}; run it again"
             )
         rec.wait_quiet(QUIET_SECS, QUIET_DEADLINE_SECS)
-        missing = _missing(trace_spans(rec.requests), scenario["expect"])
+        missing = _missing(rec.requests, scenario["expect"])
         if missing:
             raise SystemExit(
-                f"{scenario['framework']}/{scenario['name']} not written: no span for {missing}; the model did not do what the scenario needs, run it again"
+                f"{scenario['framework']}/{scenario['name']} not written: the run did not send {missing}; run it again, and if they stay missing the framework no longer does what the scenario needs"
             )
         version = result["versions"][framework["package"]]
         out_dir = FIXTURES / f"{scenario['framework']}-{version}" / scenario["name"]
@@ -563,7 +737,7 @@ def _record(scenario: dict[str, Any]) -> Path:
                 "about": scenario["about"],
                 "framework": scenario["framework"],
                 "instrumentation": framework["instrumentation"],
-                "model": framework["model"],
+                "model": scenario.get("model", framework["model"]),
                 "protocol": protocol,
                 "env": scenario.get("env", {}),
                 "runner_args": scenario["args"],
@@ -571,7 +745,7 @@ def _record(scenario: dict[str, Any]) -> Path:
                 "provider_calls": result["provider_calls"],
                 "versions": result["versions"],
             },
-            scrubber(work, framework["python"]),
+            cleaner(scrubber(work, framework["python"]), rec.requests),
         )
         return out_dir
     finally:

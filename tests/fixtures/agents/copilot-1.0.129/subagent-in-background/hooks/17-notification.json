@@ -1,0 +1,9 @@
+{
+ "sessionId": "7868572c-3899-486c-ad06-d1ca58c6dc0a",
+ "timestamp": 1798209376373,
+ "cwd": "/home/user/project",
+ "message": "[Copilot text: 72 characters]",
+ "title": "[Copilot text: 16 characters]",
+ "hook_event_name": "Notification",
+ "notification_type": "agent_idle"
+}

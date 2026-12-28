@@ -1,0 +1,6710 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "flightdeck.capture_prompts",
+      "value": {
+       "stringValue": "true"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "github-copilot"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "169f8282-9495-400d-9b13-677613e425ec"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "1.0.129"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0,
+    "entityRefs": []
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "github.copilot",
+      "version": "1.0.129",
+      "attributes": [],
+      "droppedAttributesCount": 0
+     },
+     "spans": [
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "4aff125b476731f1",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.construction_input",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979798240470",
+       "endTimeUnixNano": "1798209979798240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "construction_input"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "a0f29bd0ea0b819e",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.construction_lock",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979798240470",
+       "endTimeUnixNano": "1798209979798240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "construction_lock"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "6134e220ae65cd56",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.construction_options",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979798240470",
+       "endTimeUnixNano": "1798209979798240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "construction_options"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "6b4579ab04acd3e8",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.native_session_materialization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979798240470",
+       "endTimeUnixNano": "1798209979802240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "native_session_materialization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "f85da0c81192428e",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.browser_use_reconciliation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979804240470",
+       "endTimeUnixNano": "1798209979804240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "browser_use_reconciliation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "9"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "6f003a8bdd6d6286",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.browser_use_reconciliation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979805240470",
+       "endTimeUnixNano": "1798209979805240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "browser_use_reconciliation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "10"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "1"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "739043cdc3c0bf0b",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.feature_flags_initialization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979804240470",
+       "endTimeUnixNano": "1798209979807240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "feature_flags_initialization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "9"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "c36071c79ec87708",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.process_assurance_start",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979807240470",
+       "endTimeUnixNano": "1798209979807240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "process_assurance_start"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "12"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "6ad9a52e7162188e",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.construction_plan_parse",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979807240470",
+       "endTimeUnixNano": "1798209979807240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "construction_plan_parse"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "12"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "2ae49d049cf4f0dd",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.additional_directory_permissions",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979813240470",
+       "endTimeUnixNano": "1798209979813240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "additional_directory_permissions"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "18"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "fad26daca0b44390",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_host_configuration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979813240470",
+       "endTimeUnixNano": "1798209979813240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_host_configuration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "18"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "655b2e4c13241d96",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_update_options_feature_flags",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_update_options_feature_flags"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "07eb8e1cb28e12bf",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_update_options_skills_cache",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_update_options_skills_cache"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "69564d3a83f98ccf",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_update_options_plugin_caches",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_update_options_plugin_caches"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "beec9f29254343f6",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_update_options_plugin_mcp",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_update_options_plugin_mcp"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "a5f845f65500ac33",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_update_options_tail",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_update_options_tail"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "bdd631af63fcbd0a",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_update_options",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979813240470",
+       "endTimeUnixNano": "1798209979814240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_update_options"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "18"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "b22783c90a211590",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_pending_noop",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_pending_noop"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "5978db58e2a2d7af",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_pending_callback_runtime",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_pending_callback_runtime"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "e2f850a5cf4baa35",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_pending_noop",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_pending_noop"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "1"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "89f3b25f0efed90a",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_pending_noop",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_pending_noop"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "2"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "bffacc99717e08cf",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_pending_noop",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979815240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_pending_noop"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "3"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "ec6d2bd61a8ddda8",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_pending_sidekick_initialization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979815240470",
+       "endTimeUnixNano": "1798209979817240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_pending_sidekick_initialization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "20"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "0b948e77b171fc84",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_completion",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979813240470",
+       "endTimeUnixNano": "1798209979817240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_completion"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "18"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "dfbb375885f7dc41",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.custom_agent_configuration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979817240470",
+       "endTimeUnixNano": "1798209979817240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "custom_agent_configuration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "22"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "b29e186d9afc9b73",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_descriptor",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979817240470",
+       "endTimeUnixNano": "1798209979817240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_descriptor"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "22"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "ae22b61f65b0b145",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_construction",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979797240470",
+       "endTimeUnixNano": "1798209979826240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_construction"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "29"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "f525d4de8e072a92",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_context_feature_preferences",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979826240470",
+       "endTimeUnixNano": "1798209979826240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_context_feature_preferences"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "31"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "eed1a567be66ffd4",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_request_preparation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979827240470",
+       "endTimeUnixNano": "1798209979827240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_request_preparation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "32"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "1210e7eeefd637d4",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_callback_request_encoding",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979827240470",
+       "endTimeUnixNano": "1798209979827240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_callback_request_encoding"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "32"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "46147110881a2ca7",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.hook_policy",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979828240470",
+       "endTimeUnixNano": "1798209979828240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "hook_policy"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "33"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "f137d24d82c84698",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.dynamic_context_board_initialization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "dynamic_context_board_initialization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "37e3a0b4590a11d8",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_callback_reply_delivery",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_callback_reply_delivery"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "0ed17715f596c694",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_callback_response_decoding",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_callback_response_decoding"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "ba6cbef37dce236b",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_callback",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979827240470",
+       "endTimeUnixNano": "1798209979833240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_callback"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "32"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "9d33a890b1ff9a61",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_response_merge",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_response_merge"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "8290a67e4e9d3e07",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.host_initialization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979826240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "host_initialization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "31"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "8"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "e920958e05fa92c7",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.response_adoption",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "response_adoption"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "708a5166d65ee207",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.workflow_validation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "workflow_validation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "1bb972f704417015",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.external_tool_registration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "external_tool_registration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "315113b07af7005e",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.command_registration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "command_registration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "b7ad09d33ab23401",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.capability_registration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "capability_registration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "3f10eea44cff5fa8",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.permission_registration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979835240470",
+       "endTimeUnixNano": "1798209979835240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "permission_registration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "84c270a1943662cf",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.workflow_registration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979835240470",
+       "endTimeUnixNano": "1798209979835240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "workflow_registration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "5a3fd33fafc30658",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.hook_registration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979835240470",
+       "endTimeUnixNano": "1798209979835240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "hook_registration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "d5ad414884639b3d",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.connection_configuration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979834240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "connection_configuration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "b5556be0b9ef6d23",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.canvas_registration",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979835240470",
+       "endTimeUnixNano": "1798209979835240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "canvas_registration"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "5eba3b01fd499715",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.session_event_drain",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979835240470",
+       "endTimeUnixNano": "1798209979835240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "session_event_drain"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "d0d245a72a161c95",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.connection_finalization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979835240470",
+       "endTimeUnixNano": "1798209979836240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "connection_finalization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "82998bfa575fc141",
+       "traceState": "",
+       "parentSpanId": "5ade87367ff954f1",
+       "flags": 257,
+       "name": "session.timing.connection_readiness",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979834240470",
+       "endTimeUnixNano": "1798209979836240470",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "connection_readiness"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "cff22920d8dfbdc820ee7bc1178e534f",
+       "spanId": "5ade87367ff954f1",
+       "traceState": "",
+       "parentSpanId": "",
+       "flags": 257,
+       "name": "session.provisioning",
+       "kind": 1,
+       "startTimeUnixNano": "1798209979795240470",
+       "endTimeUnixNano": "1798209979836871000",
+       "attributes": [
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.segment",
+         "value": {
+          "stringValue": "provisioning"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.creationOrigin",
+         "value": {
+          "stringValue": "intentional_fresh"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.outcome",
+         "value": {
+          "stringValue": "success"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.stageStartUptimeMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.totalMs",
+         "value": {
+          "intValue": "41"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.phaseCount",
+         "value": {
+          "intValue": "50"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionInputStartOffsetMs",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionInputDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionLockStartOffsetMs",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionLockDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionOptionsStartOffsetMs",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionOptionsDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.nativeSessionMaterializationStartOffsetMs",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.nativeSessionMaterializationDurationMs",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionPlanParseStartOffsetMs",
+         "value": {
+          "intValue": "12"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.constructionPlanParseDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.additionalDirectoryPermissionsStartOffsetMs",
+         "value": {
+          "intValue": "18"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.additionalDirectoryPermissionsDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionCompletionStartOffsetMs",
+         "value": {
+          "intValue": "18"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionCompletionDurationMs",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.customAgentConfigurationStartOffsetMs",
+         "value": {
+          "intValue": "22"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.customAgentConfigurationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionDescriptorStartOffsetMs",
+         "value": {
+          "intValue": "22"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionDescriptorDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionConstructionStartOffsetMs",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionConstructionDurationMs",
+         "value": {
+          "intValue": "29"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostRequestPreparationStartOffsetMs",
+         "value": {
+          "intValue": "32"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostRequestPreparationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostCallbackStartOffsetMs",
+         "value": {
+          "intValue": "32"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostCallbackDurationMs",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostResponseMergeStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostResponseMergeDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostInitializationStartOffsetMs",
+         "value": {
+          "intValue": "31"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hostInitializationDurationMs",
+         "value": {
+          "intValue": "8"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.responseAdoptionStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.responseAdoptionDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.factoryValidationStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.factoryValidationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.externalToolRegistrationStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.externalToolRegistrationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.commandRegistrationStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.commandRegistrationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.capabilityRegistrationStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.capabilityRegistrationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.permissionRegistrationStartOffsetMs",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.permissionRegistrationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.factoryRegistrationStartOffsetMs",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.factoryRegistrationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hookRegistrationStartOffsetMs",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.hookRegistrationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.connectionConfigurationStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.connectionConfigurationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.canvasRegistrationStartOffsetMs",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.canvasRegistrationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionEventDrainStartOffsetMs",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionEventDrainDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.connectionFinalizationStartOffsetMs",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.connectionFinalizationDurationMs",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.connectionReadinessStartOffsetMs",
+         "value": {
+          "intValue": "39"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.connectionReadinessDurationMs",
+         "value": {
+          "intValue": "2"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "78633995c383f35fc687c754770eb380",
+       "spanId": "43ea32cd51f7483b",
+       "traceState": "",
+       "parentSpanId": "",
+       "flags": 257,
+       "name": "session.mcp_startup_wait",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985484603772",
+       "endTimeUnixNano": "1798209985484987249",
+       "attributes": [
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.segment",
+         "value": {
+          "stringValue": "mcp_startup_wait"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.creationOrigin",
+         "value": {
+          "stringValue": "intentional_fresh"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.outcome",
+         "value": {
+          "stringValue": "success"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.stageStartUptimeMs",
+         "value": {
+          "intValue": "4459"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.totalMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.phaseCount",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "edfa6f7313735ec8",
+       "traceState": "",
+       "parentSpanId": "158872a5e15fbfe8",
+       "flags": 257,
+       "name": "chat stub-model",
+       "kind": 3,
+       "startTimeUnixNano": "1798209985666000000",
+       "endTimeUnixNano": "1798209985682000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "gen_ai.request.stream",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "127.0.0.1"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "44925"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "100"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_read.input_tokens",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_write.input_tokens",
+         "value": {
+          "intValue": "10"
+         }
+        },
+        {
+         "key": "gen_ai.usage.reasoning.output_tokens",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "chatcmpl-1"
+         }
+        },
+        {
+         "key": "github.copilot.cost",
+         "value": {
+          "doubleValue": 0.0
+         }
+        },
+        {
+         "key": "github.copilot.server_duration",
+         "value": {
+          "doubleValue": 13.0
+         }
+        },
+        {
+         "key": "github.copilot.initiator",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "github.copilot.turn_id",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.interaction_id",
+         "value": {
+          "stringValue": "058f60fa-6fab-4c66-90ae-b122cf1791f2"
+         }
+        },
+        {
+         "key": "gen_ai.response.time_to_first_chunk",
+         "value": {
+          "doubleValue": 0.012933328
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"<current_datetime>2026-12-25T14:46:25.569+00:00</current_datetime>\\n\\nfirst prompt\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"answer one\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[dropped by the recorder]\"}]"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "606c4d95f54e52bc",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.model_resolution",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985486997204",
+       "endTimeUnixNano": "1798209985486997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "model_resolution"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "f209b747d6c6bd94",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.content_exclusion_policy_resolution",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985486997204",
+       "endTimeUnixNano": "1798209985486997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "content_exclusion_policy_resolution"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "118ecd2f6d8b1d40",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.content_exclusion_preparation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985486997204",
+       "endTimeUnixNano": "1798209985486997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "content_exclusion_preparation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "72d4add5b8508bdb",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.custom_agent_loading",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985486997204",
+       "endTimeUnixNano": "1798209985486997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "custom_agent_loading"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "fe63b628a0adbbc5",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.skills_loading",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985486997204",
+       "endTimeUnixNano": "1798209985486997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "skills_loading"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "c5a76b9b71dab656",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_bridge_reconciliation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985487997204",
+       "endTimeUnixNano": "1798209985487997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_bridge_reconciliation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "0a13717fe7a76dbe",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_initialization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985487997204",
+       "endTimeUnixNano": "1798209985487997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_initialization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "93d8f24fced475ee",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.github_mcp_authentication",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985487997204",
+       "endTimeUnixNano": "1798209985487997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "github_mcp_authentication"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "2f7c2013d8f84d22",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_snapshot_publication",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985488997204",
+       "endTimeUnixNano": "1798209985488997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_snapshot_publication"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "c8d3f6664f539c92",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.security_review_opt_in",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985488997204",
+       "endTimeUnixNano": "1798209985488997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "security_review_opt_in"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "7e86a682763141d3",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.lsp_initialization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985488997204",
+       "endTimeUnixNano": "1798209985488997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "lsp_initialization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "902c9ca5985823c2",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_projection_load",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985489997204",
+       "endTimeUnixNano": "1798209985489997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_projection_load"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "67dffec9ce8cda51",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_projection_normalize",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985489997204",
+       "endTimeUnixNano": "1798209985489997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_projection_normalize"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "c776157d2e0c96c0",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.prompt_environment",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985489997204",
+       "endTimeUnixNano": "1798209985489997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "prompt_environment"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "bc63dc40166f0d5e",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_catalog",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985489997204",
+       "endTimeUnixNano": "1798209985489997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_catalog"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "33e014190ff38966",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.system_message_inputs",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985489997204",
+       "endTimeUnixNano": "1798209985489997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "system_message_inputs"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "0c52a7451f3fe3c7",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.skills_custom_agents",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985490997204",
+       "endTimeUnixNano": "1798209985490997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "skills_custom_agents"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "5"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "5774096acb7129a0",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.turn_preparation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985485997204",
+       "endTimeUnixNano": "1798209985490997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "turn_preparation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "5"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "e8533a6f42952040",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.model_resolution",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985491997204",
+       "endTimeUnixNano": "1798209985491997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "model_resolution"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "1"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "f6e603d7e9f9a55e",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.context_assembly",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985491997204",
+       "endTimeUnixNano": "1798209985491997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "context_assembly"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "a781e95165cb93e0",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.turn_setup",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985492997204",
+       "endTimeUnixNano": "1798209985492997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "turn_setup"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "6852d6139a92328b",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_projection_load",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985492997204",
+       "endTimeUnixNano": "1798209985492997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_projection_load"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "1"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "dce5722c2b49f6dc",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.mcp_projection_normalize",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985493997204",
+       "endTimeUnixNano": "1798209985493997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "mcp_projection_normalize"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "8"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "1"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "5fc8e7c91928866b",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.hook_session_start_command",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985487997204",
+       "endTimeUnixNano": "1798209985553997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "hook_session_start_command"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "66"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "19ab072c34ba48d3",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.hook_user_prompt_submitted_command",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985501997204",
+       "endTimeUnixNano": "1798209985566997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "hook_user_prompt_submitted_command"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "16"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "65"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "623f6c0f638ea820",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_prompt_hooks",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985497997204",
+       "endTimeUnixNano": "1798209985566997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_prompt_hooks"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "12"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "69"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "faaa3812a2353b8e",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_preamble_context",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985567997204",
+       "endTimeUnixNano": "1798209985567997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_preamble_context"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "82"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "c09bd1d58c1bd02b",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_preamble_producers",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985567997204",
+       "endTimeUnixNano": "1798209985567997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_preamble_producers"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "82"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "5e76f78488ee042e",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_attachment_gate",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985567997204",
+       "endTimeUnixNano": "1798209985567997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_attachment_gate"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "82"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "229e426f2c7de4fe",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_attachment_preparation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985568997204",
+       "endTimeUnixNano": "1798209985568997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_attachment_preparation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "83"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "5374d36cce3b30ef",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_preamble_assembly",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985568997204",
+       "endTimeUnixNano": "1798209985568997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_preamble_assembly"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "83"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "57c1c09d774f7d2e",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.hook_user_prompt_transformed_command",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985571997204",
+       "endTimeUnixNano": "1798209985645997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "hook_user_prompt_transformed_command"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "86"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "74"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "4d9b78879e973dd6",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_prompt_transformed",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985568997204",
+       "endTimeUnixNano": "1798209985645997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_prompt_transformed"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "83"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "77"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "51552b0d409d273b",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_event_emission",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985645997204",
+       "endTimeUnixNano": "1798209985653997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_event_emission"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "160"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "8"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "e61f66dea4f67e81",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.user_message_emission",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985567997204",
+       "endTimeUnixNano": "1798209985653997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "user_message_emission"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "82"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "86"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "6646be0fe5eedfa8",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_capability_pruning",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985658997204",
+       "endTimeUnixNano": "1798209985658997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_capability_pruning"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "173"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "b0262384bca5c161",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_compaction",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985658997204",
+       "endTimeUnixNano": "1798209985662997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_compaction"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "173"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "f23a2c9cba26fdb3",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_jit_instruction",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985662997204",
+       "endTimeUnixNano": "1798209985662997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_jit_instruction"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "177"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "9bb44750aa1b8022",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_response_limits",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985662997204",
+       "endTimeUnixNano": "1798209985662997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_response_limits"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "177"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "d1257e1f62c6dcd7",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_truncation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985662997204",
+       "endTimeUnixNano": "1798209985662997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_truncation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "177"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "1fb39dbbb619bb19",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_immediate_prompts",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985663997204",
+       "endTimeUnixNano": "1798209985663997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_immediate_prompts"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "178"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "aa067fab32f11240",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_image_processing",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985663997204",
+       "endTimeUnixNano": "1798209985663997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_image_processing"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "178"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "58d82674bdbfe2a3",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.pre_request_finalization",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985663997204",
+       "endTimeUnixNano": "1798209985663997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "pre_request_finalization"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "178"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "2bff51335648b266",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.attempt_pre_request",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985658997204",
+       "endTimeUnixNano": "1798209985663997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "attempt_pre_request"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "173"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "5"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "fd9e288091667569",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.attempt_cache_control",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985664997204",
+       "endTimeUnixNano": "1798209985664997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "attempt_cache_control"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "a9bf9382d725e462",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.attempt_message_assembly",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985664997204",
+       "endTimeUnixNano": "1798209985664997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "attempt_message_assembly"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "8261111b79ab84bf",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.attempt_incremental_input",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985664997204",
+       "endTimeUnixNano": "1798209985664997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "attempt_incremental_input"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "98473abad884732e",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.attempt_request_capture",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985664997204",
+       "endTimeUnixNano": "1798209985664997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "attempt_request_capture"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "8add8010ec0ee074",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.prompt_cache_prefix_capture",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985666997204",
+       "endTimeUnixNano": "1798209985666997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "prompt_cache_prefix_capture"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "181"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "e54039f50ffb88a4",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.model_request_preparation",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985665997204",
+       "endTimeUnixNano": "1798209985666997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "model_request_preparation"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "180"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "0ad7397067fa9d41",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.model_physical_dispatch_to_completion",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985667997204",
+       "endTimeUnixNano": "1798209985678997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "model_physical_dispatch_to_completion"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "182"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "11"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "d9fdc83d2bac8f7d",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.model_http_to_response_headers",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985667997204",
+       "endTimeUnixNano": "1798209985677997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "model_http_to_response_headers"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "182"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "10"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "aafb9c533f347718",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.model_http_response_headers_to_first_token",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985677997204",
+       "endTimeUnixNano": "1798209985677997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "model_http_response_headers_to_first_token"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "192"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "8ceae009cd3349fd",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.model_http_response_headers_to_first_output",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985677997204",
+       "endTimeUnixNano": "1798209985677997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "model_http_response_headers_to_first_output"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "192"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "d7eabde02949abe6",
+       "traceState": "",
+       "parentSpanId": "67a2250eba013365",
+       "flags": 257,
+       "name": "session.timing.output_forwarding",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985677997204",
+       "endTimeUnixNano": "1798209985677997204",
+       "attributes": [
+        {
+         "key": "github.copilot.session.timing.phase",
+         "value": {
+          "stringValue": "output_forwarding"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.start_offset_ms",
+         "value": {
+          "intValue": "192"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.duration_ms",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.ordinal",
+         "value": {
+          "intValue": "0"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "67a2250eba013365",
+       "traceState": "",
+       "parentSpanId": "158872a5e15fbfe8",
+       "flags": 257,
+       "name": "session.first_turn",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985485997204",
+       "endTimeUnixNano": "1798209985679508661",
+       "attributes": [
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.segment",
+         "value": {
+          "stringValue": "first_turn"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.creationOrigin",
+         "value": {
+          "stringValue": "intentional_fresh"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.outcome",
+         "value": {
+          "stringValue": "success"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelCallsTruncated",
+         "value": {
+          "stringValue": "false"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.stageStartUptimeMs",
+         "value": {
+          "intValue": "4460"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.totalMs",
+         "value": {
+          "intValue": "193"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.phaseCount",
+         "value": {
+          "intValue": "56"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelResolutionStartOffsetMs",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelResolutionDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.lspInitializationStartOffsetMs",
+         "value": {
+          "intValue": "3"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.lspInitializationDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.promptEnvironmentStartOffsetMs",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.promptEnvironmentDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.mcpCatalogStartOffsetMs",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.mcpCatalogDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.systemMessageInputsStartOffsetMs",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.systemMessageInputsDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.skillsCustomAgentsStartOffsetMs",
+         "value": {
+          "intValue": "5"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.skillsCustomAgentsDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.turnPreparationStartOffsetMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.turnPreparationDurationMs",
+         "value": {
+          "intValue": "5"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.contextAssemblyStartOffsetMs",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.contextAssemblyDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.turnSetupStartOffsetMs",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.turnSetupDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptPreRequestStartOffsetMs",
+         "value": {
+          "intValue": "173"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptPreRequestDurationMs",
+         "value": {
+          "intValue": "5"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptCacheControlStartOffsetMs",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptCacheControlDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptMessageAssemblyStartOffsetMs",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptMessageAssemblyDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptIncrementalInputStartOffsetMs",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptIncrementalInputDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptRequestCaptureStartOffsetMs",
+         "value": {
+          "intValue": "179"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.attemptRequestCaptureDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelCallCount",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelCallDurationMs",
+         "value": {
+          "doubleValue": 13.0
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelCallToolRequestCount",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelCallOutputCount",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelCallErrorCount",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.modelCallAbortedCount",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.sessionRenameCallCount",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.cacheReadCallCount",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.firstModelCallStartOffsetMs",
+         "value": {
+          "intValue": "182"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.firstModelCallDurationMs",
+         "value": {
+          "doubleValue": 13.0
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.firstModelCallTimeToFirstTokenMs",
+         "value": {
+          "doubleValue": 10.699104
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.firstModelCallOutputTtftMs",
+         "value": {
+          "doubleValue": 10.699462
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.outputModelCallStartOffsetMs",
+         "value": {
+          "intValue": "182"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.outputModelCallDurationMs",
+         "value": {
+          "doubleValue": 13.0
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.outputModelCallTimeToFirstTokenMs",
+         "value": {
+          "doubleValue": 10.699104
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.outputModelCallOutputTtftMs",
+         "value": {
+          "doubleValue": 10.699462
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.interCallCount",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.interCallDurationMs",
+         "value": {
+          "intValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.session.timing.interactionId",
+         "value": {
+          "stringValue": "058f60fa-6fab-4c66-90ae-b122cf1791f2"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "08a2d9a7f6890edd95ce9ae80d212999",
+       "spanId": "158872a5e15fbfe8",
+       "traceState": "",
+       "parentSpanId": "",
+       "flags": 257,
+       "name": "invoke_agent",
+       "kind": 1,
+       "startTimeUnixNano": "1798209985488000000",
+       "endTimeUnixNano": "1798209985759000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "gen_ai.agent.invocation.root",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "127.0.0.1"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "44925"
+         }
+        },
+        {
+         "key": "github.copilot.context.skills",
+         "value": {
+          "stringValue": "[\"customize-cloud-agent\",\"github-pr-media\",\"pr-stack\"]"
+         }
+        },
+        {
+         "key": "github.copilot.context.custom_agent_names",
+         "value": {
+          "stringValue": "[]"
+         }
+        },
+        {
+         "key": "github.copilot.agent.type",
+         "value": {
+          "stringValue": "builtin"
+         }
+        },
+        {
+         "key": "github.copilot.context.mcp_server_names",
+         "value": {
+          "stringValue": "[]"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "100"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "github.copilot.turn_count",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"<current_datetime>2026-12-25T14:46:25.569+00:00</current_datetime>\\n\\nfirst prompt\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"answer one\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[dropped by the recorder]\"}]"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [
+        {
+         "timeUnixNano": "1798209985488000000",
+         "name": "github.copilot.hook.start",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "sessionStart"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "a6c83268-95fa-4b97-92c3-2a54c2d5f3e7"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985502000000",
+         "name": "github.copilot.hook.start",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "userPromptSubmitted"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "485f1e8a-692d-4848-a77c-88ae9bd3a049"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985555000000",
+         "name": "github.copilot.hook.end",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "sessionStart"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "a6c83268-95fa-4b97-92c3-2a54c2d5f3e7"
+           }
+          },
+          {
+           "key": "github.copilot.hook.duration",
+           "value": {
+            "doubleValue": 0.067490589
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985568000000",
+         "name": "github.copilot.hook.end",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "userPromptSubmitted"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "485f1e8a-692d-4848-a77c-88ae9bd3a049"
+           }
+          },
+          {
+           "key": "github.copilot.hook.duration",
+           "value": {
+            "doubleValue": 0.0659236
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985571000000",
+         "name": "github.copilot.hook.start",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "userPromptTransformed"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "ddab13c2-8967-4675-97b5-3ded6644a09f"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985646000000",
+         "name": "github.copilot.hook.end",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "userPromptTransformed"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "ddab13c2-8967-4675-97b5-3ded6644a09f"
+           }
+          },
+          {
+           "key": "github.copilot.hook.duration",
+           "value": {
+            "doubleValue": 0.074602315
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985647000000",
+         "name": "github.copilot.user.message",
+         "attributes": [
+          {
+           "key": "github.copilot.user.message.source",
+           "value": {
+            "stringValue": "user"
+           }
+          },
+          {
+           "key": "github.copilot.user.message.interaction_id",
+           "value": {
+            "stringValue": "058f60fa-6fab-4c66-90ae-b122cf1791f2"
+           }
+          },
+          {
+           "key": "github.copilot.user.message.turn_id",
+           "value": {
+            "stringValue": "0"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985664000000",
+         "name": "github.copilot.session.usage_info",
+         "attributes": [
+          {
+           "key": "github.copilot.token_limit",
+           "value": {
+            "intValue": "128000"
+           }
+          },
+          {
+           "key": "github.copilot.current_tokens",
+           "value": {
+            "intValue": "15529"
+           }
+          },
+          {
+           "key": "github.copilot.messages_length",
+           "value": {
+            "intValue": "3"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985687000000",
+         "name": "github.copilot.hook.start",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "agentStop"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "ab774d8a-9e30-4f04-ab6a-0ce335146b1a"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209985754000000",
+         "name": "github.copilot.hook.end",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "agentStop"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "ab774d8a-9e30-4f04-ab6a-0ce335146b1a"
+           }
+          },
+          {
+           "key": "github.copilot.hook.duration",
+           "value": {
+            "doubleValue": 0.066804998
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        }
+       ],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "b58a99b92165c80a87e029c87131074d",
+       "spanId": "eb7ffdccb7765b88",
+       "traceState": "",
+       "parentSpanId": "b866ab7b488fe79c",
+       "flags": 257,
+       "name": "chat stub-model",
+       "kind": 3,
+       "startTimeUnixNano": "1798209988047000000",
+       "endTimeUnixNano": "1798209988054000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "gen_ai.request.stream",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "127.0.0.1"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "44925"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "100"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_read.input_tokens",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_write.input_tokens",
+         "value": {
+          "intValue": "10"
+         }
+        },
+        {
+         "key": "gen_ai.usage.reasoning.output_tokens",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "chatcmpl-2"
+         }
+        },
+        {
+         "key": "github.copilot.cost",
+         "value": {
+          "doubleValue": 0.0
+         }
+        },
+        {
+         "key": "github.copilot.server_duration",
+         "value": {
+          "doubleValue": 4.0
+         }
+        },
+        {
+         "key": "github.copilot.initiator",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "github.copilot.turn_id",
+         "value": {
+          "stringValue": "0"
+         }
+        },
+        {
+         "key": "github.copilot.interaction_id",
+         "value": {
+          "stringValue": "ca46d353-d831-436b-93fe-9dcfb1d5aa90"
+         }
+        },
+        {
+         "key": "gen_ai.response.time_to_first_chunk",
+         "value": {
+          "doubleValue": 0.004552212
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"<current_datetime>2026-12-25T14:46:27.978+00:00</current_datetime>\\n\\nsecond prompt\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"answer two\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[dropped by the recorder]\"}]"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "b58a99b92165c80a87e029c87131074d",
+       "spanId": "b866ab7b488fe79c",
+       "traceState": "",
+       "parentSpanId": "",
+       "flags": 257,
+       "name": "invoke_agent",
+       "kind": 1,
+       "startTimeUnixNano": "1798209988041000000",
+       "endTimeUnixNano": "1798209988121000000",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "gen_ai.agent.invocation.root",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "127.0.0.1"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "44925"
+         }
+        },
+        {
+         "key": "github.copilot.context.skills",
+         "value": {
+          "stringValue": "[\"customize-cloud-agent\",\"github-pr-media\",\"pr-stack\"]"
+         }
+        },
+        {
+         "key": "github.copilot.context.mcp_server_names",
+         "value": {
+          "stringValue": "[]"
+         }
+        },
+        {
+         "key": "github.copilot.context.custom_agent_names",
+         "value": {
+          "stringValue": "[]"
+         }
+        },
+        {
+         "key": "github.copilot.agent.type",
+         "value": {
+          "stringValue": "builtin"
+         }
+        },
+        {
+         "key": "gen_ai.response.finish_reasons",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "stop"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "100"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "github.copilot.turn_count",
+         "value": {
+          "intValue": "1"
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"<current_datetime>2026-12-25T14:46:27.978+00:00</current_datetime>\\n\\nsecond prompt\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.output.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"answer two\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.system_instructions",
+         "value": {
+          "stringValue": "[{\"type\":\"text\",\"content\":\"[dropped by the recorder]\"}]"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [
+        {
+         "timeUnixNano": "1798209988041000000",
+         "name": "github.copilot.user.message",
+         "attributes": [
+          {
+           "key": "github.copilot.user.message.source",
+           "value": {
+            "stringValue": "user"
+           }
+          },
+          {
+           "key": "github.copilot.user.message.interaction_id",
+           "value": {
+            "stringValue": "ca46d353-d831-436b-93fe-9dcfb1d5aa90"
+           }
+          },
+          {
+           "key": "github.copilot.user.message.turn_id",
+           "value": {
+            "stringValue": "0"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209988046000000",
+         "name": "github.copilot.session.usage_info",
+         "attributes": [
+          {
+           "key": "github.copilot.token_limit",
+           "value": {
+            "intValue": "128000"
+           }
+          },
+          {
+           "key": "github.copilot.current_tokens",
+           "value": {
+            "intValue": "15568"
+           }
+          },
+          {
+           "key": "github.copilot.messages_length",
+           "value": {
+            "intValue": "5"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209988058000000",
+         "name": "github.copilot.hook.start",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "agentStop"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "9400d03a-eded-45d8-a281-4e13f571234d"
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        },
+        {
+         "timeUnixNano": "1798209988117000000",
+         "name": "github.copilot.hook.end",
+         "attributes": [
+          {
+           "key": "github.copilot.hook.type",
+           "value": {
+            "stringValue": "agentStop"
+           }
+          },
+          {
+           "key": "github.copilot.hook.invocation_id",
+           "value": {
+            "stringValue": "9400d03a-eded-45d8-a281-4e13f571234d"
+           }
+          },
+          {
+           "key": "github.copilot.hook.duration",
+           "value": {
+            "doubleValue": 0.058641203
+           }
+          }
+         ],
+         "droppedAttributesCount": 0
+        }
+       ],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      },
+      {
+       "traceId": "add73b453c41c0e3eeab2e57654b9b3b",
+       "spanId": "3b9a57a09b3a2f22",
+       "traceState": "",
+       "parentSpanId": "",
+       "flags": 257,
+       "name": "chat stub-model",
+       "kind": 3,
+       "startTimeUnixNano": "1798209991040556708",
+       "endTimeUnixNano": "1798209991054360074",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "stub-model"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "127.0.0.1"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "44925"
+         }
+        },
+        {
+         "key": "gen_ai.conversation.id",
+         "value": {
+          "stringValue": "669799b9-7ab3-4bbd-97e9-46cf0c9fbce4"
+         }
+        },
+        {
+         "key": "github.copilot.request.type",
+         "value": {
+          "stringValue": "compaction"
+         }
+        },
+        {
+         "key": "gen_ai.request.stream",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "github.copilot.initiator",
+         "value": {
+          "stringValue": "agent"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "chatcmpl-3"
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "100"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_read.input_tokens",
+         "value": {
+          "intValue": "40"
+         }
+        },
+        {
+         "key": "gen_ai.usage.cache_write.input_tokens",
+         "value": {
+          "intValue": "10"
+         }
+        },
+        {
+         "key": "gen_ai.usage.reasoning.output_tokens",
+         "value": {
+          "intValue": "2"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "events": [],
+       "droppedEventsCount": 0,
+       "links": [],
+       "droppedLinksCount": 0,
+       "status": {
+        "message": "",
+        "code": 0
+       }
+      }
+     ],
+     "schemaUrl": ""
+    }
+   ],
+   "schemaUrl": "https://opentelemetry.io/schemas/1.46.0"
+  }
+ ]
+}

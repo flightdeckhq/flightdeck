@@ -1,0 +1,330 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.1"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "a15f5cd1-c787-424b-9555-26f766654ca1"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "strands-agents"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "1.69.0"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "strands.telemetry.tracer"
+     },
+     "spans": [
+      {
+       "traceId": "54172ee9dcd78a0dc5d845e38661ec68",
+       "spanId": "751a1a2072aef251",
+       "parentSpanId": "7d34f20b1f2be94a",
+       "flags": 256,
+       "name": "chat",
+       "kind": 1,
+       "startTimeUnixNano": "1798215322399892725",
+       "endTimeUnixNano": "1798215322877337375",
+       "attributes": [
+        {
+         "key": "gen_ai.event.start_time",
+         "value": {
+          "stringValue": "2026-12-25T16:15:22.399894+00:00"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "strands-agents"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "gen_ai.event.end_time",
+         "value": {
+          "stringValue": "2026-12-25T16:15:22.875673+00:00"
+         }
+        }
+       ],
+       "events": [
+        {
+         "timeUnixNano": "1798215322399920888",
+         "name": "gen_ai.user.message",
+         "attributes": [
+          {
+           "key": "content",
+           "value": {
+            "stringValue": "[{\"text\": \"Reply with one word.\"}]"
+           }
+          }
+         ]
+        },
+        {
+         "timeUnixNano": "1798215322877326458",
+         "name": "exception",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "openai.NotFoundError"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it."
+           }
+          },
+          {
+           "key": "exception.stacktrace",
+           "value": {
+            "stringValue": "Traceback (most recent call last):\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 938, in terminal\n    async for event in ModelProxy(ctx.model, agent).stream(\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/models/_model_proxy.py\", line 140, in stream\n    async for event in process_stream(chunks, start_time, cancel_signal, invocation_context, model_key):\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/streaming.py\", line 486, in process_stream\n    async for chunk in chunks:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/models/openai.py\", line 804, in stream\n    response = await client.chat.completions.create(**request)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py\", line 3413, in create\n    return await self._post(\n           ^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/_base_client.py\", line 2095, in post\n    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/_base_client.py\", line 1880, in request\n    raise self._make_status_error_from_response(err.response) from None\nopenai.NotFoundError: Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.\n"
+           }
+          },
+          {
+           "key": "exception.escaped",
+           "value": {
+            "stringValue": "False"
+           }
+          }
+         ]
+        }
+       ],
+       "status": {
+        "message": "Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.",
+        "code": 2
+       }
+      },
+      {
+       "traceId": "54172ee9dcd78a0dc5d845e38661ec68",
+       "spanId": "7d34f20b1f2be94a",
+       "parentSpanId": "3f250aa536b7c086",
+       "flags": 256,
+       "name": "execute_event_loop_cycle",
+       "kind": 1,
+       "startTimeUnixNano": "1798215322399638182",
+       "endTimeUnixNano": "1798215322878153988",
+       "attributes": [
+        {
+         "key": "gen_ai.event.start_time",
+         "value": {
+          "stringValue": "2026-12-25T16:15:22.399640+00:00"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "execute_event_loop_cycle"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "strands-agents"
+         }
+        },
+        {
+         "key": "event_loop.cycle_id",
+         "value": {
+          "stringValue": "55ad0e90-75bb-42ea-b0d1-a9b60bc71646"
+         }
+        },
+        {
+         "key": "gen_ai.event.end_time",
+         "value": {
+          "stringValue": "2026-12-25T16:15:22.877466+00:00"
+         }
+        }
+       ],
+       "events": [
+        {
+         "timeUnixNano": "1798215322399674336",
+         "name": "gen_ai.user.message",
+         "attributes": [
+          {
+           "key": "content",
+           "value": {
+            "stringValue": "[{\"text\": \"Reply with one word.\"}]"
+           }
+          }
+         ]
+        },
+        {
+         "timeUnixNano": "1798215322878148924",
+         "name": "exception",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "openai.NotFoundError"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it."
+           }
+          },
+          {
+           "key": "exception.stacktrace",
+           "value": {
+            "stringValue": "Traceback (most recent call last):\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 282, in event_loop_cycle\n    async for model_event in model_events:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 857, in _handle_model_execution\n    raise e\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 748, in _handle_model_execution\n    async for event in agent._middleware_registry.invoke(\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/middleware/_registry.py\", line 154, in invoke\n    async for event in gen:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 938, in terminal\n    async for event in ModelProxy(ctx.model, agent).stream(\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/models/_model_proxy.py\", line 140, in stream\n    async for event in process_stream(chunks, start_time, cancel_signal, invocation_context, model_key):\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/streaming.py\", line 486, in process_stream\n    async for chunk in chunks:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/models/openai.py\", line 804, in stream\n    response = await client.chat.completions.create(**request)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py\", line 3413, in create\n    return await self._post(\n           ^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/_base_client.py\", line 2095, in post\n    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/_base_client.py\", line 1880, in request\n    raise self._make_status_error_from_response(err.response) from None\nopenai.NotFoundError: Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.\n"
+           }
+          },
+          {
+           "key": "exception.escaped",
+           "value": {
+            "stringValue": "False"
+           }
+          }
+         ]
+        }
+       ],
+       "status": {
+        "message": "Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.",
+        "code": 2
+       }
+      },
+      {
+       "traceId": "54172ee9dcd78a0dc5d845e38661ec68",
+       "spanId": "3f250aa536b7c086",
+       "flags": 256,
+       "name": "invoke_agent missing_model_agent",
+       "kind": 1,
+       "startTimeUnixNano": "1798215322398678586",
+       "endTimeUnixNano": "1798215322879449902",
+       "attributes": [
+        {
+         "key": "gen_ai.event.start_time",
+         "value": {
+          "stringValue": "2026-12-25T16:15:22.398688+00:00"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "strands-agents"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "missing_model_agent"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "gen_ai.event.end_time",
+         "value": {
+          "stringValue": "2026-12-25T16:15:22.878374+00:00"
+         }
+        }
+       ],
+       "events": [
+        {
+         "timeUnixNano": "1798215322398769871",
+         "name": "gen_ai.user.message",
+         "attributes": [
+          {
+           "key": "content",
+           "value": {
+            "stringValue": "[{\"text\": \"Reply with one word.\"}]"
+           }
+          }
+         ]
+        },
+        {
+         "timeUnixNano": "1798215322879445881",
+         "name": "exception",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "openai.NotFoundError"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it."
+           }
+          },
+          {
+           "key": "exception.stacktrace",
+           "value": {
+            "stringValue": "Traceback (most recent call last):\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/agent/agent.py\", line 1646, in stream_async\n    async for event in events:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/agent/agent.py\", line 1803, in _run_loop\n    async for event in self._middleware_registry.invoke(\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/middleware/_registry.py\", line 154, in invoke\n    async for event in gen:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/agent/agent.py\", line 1985, in terminal\n    async for event in events:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/agent/agent.py\", line 2037, in _execute_event_loop_cycle\n    async for event in events:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 282, in event_loop_cycle\n    async for model_event in model_events:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 857, in _handle_model_execution\n    raise e\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 748, in _handle_model_execution\n    async for event in agent._middleware_registry.invoke(\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/middleware/_registry.py\", line 154, in invoke\n    async for event in gen:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/event_loop.py\", line 938, in terminal\n    async for event in ModelProxy(ctx.model, agent).stream(\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/models/_model_proxy.py\", line 140, in stream\n    async for event in process_stream(chunks, start_time, cancel_signal, invocation_context, model_key):\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/event_loop/streaming.py\", line 486, in process_stream\n    async for chunk in chunks:\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/strands/models/openai.py\", line 804, in stream\n    response = await client.chat.completions.create(**request)\n               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/resources/chat/completions/completions.py\", line 3413, in create\n    return await self._post(\n           ^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/_base_client.py\", line 2095, in post\n    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/user/.cache/fd-genai-capture-2026-12/venv/lib/python3.12/site-packages/openai/_base_client.py\", line 1880, in request\n    raise self._make_status_error_from_response(err.response) from None\nopenai.NotFoundError: Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.\n"
+           }
+          },
+          {
+           "key": "exception.escaped",
+           "value": {
+            "stringValue": "False"
+           }
+          }
+         ]
+        }
+       ],
+       "status": {
+        "message": "Error code: 404 - The model `gpt-fd-does-not-exist` does not exist or you do not have access to it.",
+        "code": 2
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

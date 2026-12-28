@@ -18,6 +18,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
+# The developer's Flightdeck settings win over the server and token a test
+# passes to init(), so a run would report to the Flightdeck they name.
+# Removed before the sensor or a test module is imported, and so from every
+# child a test starts; a test that needs one sets it itself.
+for _name in [name for name in os.environ if name.startswith("FLIGHTDECK_")]:
+    del os.environ[_name]
+
 # litellm fetches its model-cost map from GitHub when it is imported
 # unless told to use the bundled copy; the unit suite must not touch
 # the network (nor stall on DNS). Set before any test module imports it.
@@ -25,6 +32,13 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 # The same for the list of Anthropic beta headers it fetches at the first
 # call to an Anthropic model (litellm 1.113).
 os.environ.setdefault("LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS", "True")
+
+from tests import tiktoken_cache  # noqa: E402
+
+# Where tiktoken reads its encodings, fixed before any test runs, so every
+# test sees the same encodings whatever ran before it in its process (see
+# tests/tiktoken_cache.py). Child processes inherit the setting.
+tiktoken_cache.RUN = tiktoken_cache.fix_for_the_run(os.environ)
 
 
 def _sdk_uses_httpx2() -> bool:
@@ -96,6 +110,10 @@ sys.addaudithook(
     )
 )
 
+# For the whole life of the process, not only while a test runs: a session a
+# test leaves open is ended when the process exits.
+sys.addaudithook(network_guard.flightdeck_port_hook())
+
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
@@ -154,6 +172,24 @@ def _tiktoken_downloads_refused(monkeypatch: pytest.MonkeyPatch) -> None:
         return real_read_file(blobpath)
 
     monkeypatch.setattr(tiktoken.load, "read_file", _read_file)
+
+
+@pytest.fixture
+def tiktoken_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """tiktoken without its encodings for the test, as on a machine with
+    none of them cached: loading one fails as a refused download does, so
+    the sensor takes its character estimate. Encodings another test loaded
+    into this process are not used either."""
+    if importlib.util.find_spec("tiktoken") is None:
+        return
+    import requests
+    import tiktoken
+
+    def _refused(name: str, *_args: object, **_kwargs: object) -> Any:
+        raise requests.exceptions.ConnectionError(f"no tiktoken encoding for {name} in this test")
+
+    monkeypatch.setattr(tiktoken, "get_encoding", _refused)
+    monkeypatch.setattr(tiktoken, "encoding_for_model", _refused)
 
 
 @pytest.fixture(autouse=True)

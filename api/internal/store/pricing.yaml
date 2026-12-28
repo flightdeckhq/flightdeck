@@ -1,0 +1,142 @@
+# Flightdeck price overrides.
+#
+# Model prices come from a vendored copy of litellm's price list
+# (api/internal/store/pricing_catalogue.json, refreshed with
+# `make pricing-refresh`). This file is the layer on top of it, and the
+# binary carries both. To set prices of your own, copy this file to
+# /etc/flightdeck/pricing.yaml (or name it in FLIGHTDECK_PRICING_PATH)
+# and edit the copy: your file replaces this one as a whole, so what you
+# delete from it no longer applies. See ARCHITECTURE.md, "Cost
+# estimation", and CONTRIBUTING.md, "Updating pricing data".
+#
+# Rates are USD per 1,000,000 tokens. Model ids are canonicalised the way
+# event model ids are (dated snapshots kept; gateway, Bedrock and Vertex
+# spellings reduced to the provider's API id), so write the id the
+# dashboard shows.
+#
+# The API reads your file at startup. An entry that fails validation
+# makes the API ignore the whole file, log the line and the reason, and
+# use the overrides it carries.
+
+version: 2
+updated: 2026-12-26
+
+# ---------------------------------------------------------------------
+# overrides: replace a catalogue row's rates field by field, or add a
+# model the catalogue does not list (then provider, input and output are
+# required). Fields: model_id, platform (direct, bedrock, vertex, azure,
+# foundry; default direct), provider, input, output, cache_read,
+# cache_write_5m, cache_write_1h, reasoning, priority_multiplier,
+# fast_multiplier, deprecated_on (YYYY-MM-DD: the provider retires the
+# model that day, and a token policy can no longer degrade to it).
+#
+# Negotiated prices, for example:
+#
+#   - model_id: claude-sonnet-4-5
+#     input: 2.40
+#     output: 12.00
+# ---------------------------------------------------------------------
+overrides:
+  # Retired models litellm no longer lists, kept so sessions recorded
+  # while they were served keep a cost. List prices at retirement.
+  - model_id: claude-opus-4-1-20250805
+    provider: anthropic
+    input: 15.00
+    output: 75.00
+    cache_read: 1.50
+    cache_write_5m: 18.75
+    cache_write_1h: 30.00
+    deprecated_on: 2026-08-05
+    notes: Retired 2026-08-05
+
+  - model_id: claude-opus-4-20250514
+    provider: anthropic
+    input: 15.00
+    output: 75.00
+    cache_read: 1.50
+    cache_write_5m: 18.75
+    cache_write_1h: 30.00
+    deprecated_on: 2026-06-15
+    notes: Retired 2026-06-15
+
+  - model_id: claude-3-opus-20240229
+    provider: anthropic
+    input: 15.00
+    output: 75.00
+    cache_read: 1.50
+    cache_write_5m: 18.75
+    cache_write_1h: 30.00
+    deprecated_on: 2026-01-05
+    notes: Retired 2026-01-05
+
+  - model_id: claude-sonnet-4-20250514
+    provider: anthropic
+    input: 3.00
+    output: 15.00
+    cache_read: 0.30
+    cache_write_5m: 3.75
+    cache_write_1h: 6.00
+    deprecated_on: 2026-06-15
+    notes: Retired 2026-06-15
+
+  - model_id: claude-3-5-sonnet-20241022
+    provider: anthropic
+    input: 3.00
+    output: 15.00
+    cache_read: 0.30
+    cache_write_5m: 3.75
+    cache_write_1h: 6.00
+    deprecated_on: 2025-10-22
+    notes: Retired 2025-10-22
+
+  - model_id: claude-3-5-haiku-20241022
+    provider: anthropic
+    input: 0.80
+    output: 4.00
+    cache_read: 0.08
+    cache_write_5m: 1.00
+    cache_write_1h: 1.60
+    deprecated_on: 2026-02-19
+    notes: Retired 2026-02-19
+
+  # Fast mode of Claude Opus 5.6 on Claude Models on Google Cloud
+  # (Anthropic managed): USD 8 in / 40 out against 4 / 20, which litellm
+  # does not list. Read on 2026-12-26 from
+  # https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing
+  # which says Google sets the price on the Google managed offering
+  # (platform vertex), so none is set for it here.
+  - model_id: claude-opus-5-6
+    fast_multiplier: 2
+
+# ---------------------------------------------------------------------
+# aliases: price a deployment or route name (an Azure deployment, a
+# gateway's custom route) as a known model. Fields: alias, model_id,
+# platform (default direct). An alias must not reuse a catalogue id.
+#
+#   - alias: prod-gpt4o
+#     model_id: gpt-4o
+#     platform: azure
+# ---------------------------------------------------------------------
+aliases: []
+
+# ---------------------------------------------------------------------
+# multipliers: applied to a call's cost by the value of a field the call
+# reports. A value not listed multiplies by 1. These are the defaults;
+# each value listed here replaces the default for that value only (set
+# one to 1 to cancel it). Anthropic's fast mode is priced per model in
+# the catalogue (fast_multiplier), not here.
+# ---------------------------------------------------------------------
+multipliers:
+  service_tier:
+    batch: 0.5
+    flex: 0.5
+  inference_geo:
+    us: 1.1
+  inference_scope:
+    regional: 1.1
+
+# ---------------------------------------------------------------------
+# server_tools: USD per request, by server_tool_use counter.
+# ---------------------------------------------------------------------
+server_tools:
+  web_search_requests: 0.01

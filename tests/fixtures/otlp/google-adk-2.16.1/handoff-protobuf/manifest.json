@@ -1,0 +1,134 @@
+{
+ "scenario": "handoff-protobuf",
+ "about": "a triage agent that transfers to its sub-agent (transfer_to_agent), which calls get_weather",
+ "framework": "google-adk",
+ "instrumentation": "built in (maybe_set_otel_providers, telemetry schema 2)",
+ "model": "openai gpt-4o-mini through LiteLLM",
+ "protocol": "http/protobuf",
+ "env": {
+  "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "true"
+ },
+ "runner_args": [
+  "handoff"
+ ],
+ "outcome": "completed",
+ "provider_calls": [
+  {
+   "path": "/v1/chat/completions",
+   "status": 200,
+   "usage": {
+    "prompt_tokens": 244,
+    "completion_tokens": 17,
+    "total_tokens": 261,
+    "prompt_tokens_details": {
+     "cached_tokens": 0,
+     "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0,
+     "audio_tokens": 0,
+     "accepted_prediction_tokens": 0,
+     "rejected_prediction_tokens": 0
+    }
+   }
+  },
+  {
+   "path": "/v1/chat/completions",
+   "status": 200,
+   "usage": {
+    "prompt_tokens": 553,
+    "completion_tokens": 14,
+    "total_tokens": 567,
+    "prompt_tokens_details": {
+     "cached_tokens": 0,
+     "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0,
+     "audio_tokens": 0,
+     "accepted_prediction_tokens": 0,
+     "rejected_prediction_tokens": 0
+    }
+   }
+  },
+  {
+   "path": "/v1/chat/completions",
+   "status": 200,
+   "usage": {
+    "prompt_tokens": 587,
+    "completion_tokens": 15,
+    "total_tokens": 602,
+    "prompt_tokens_details": {
+     "cached_tokens": 0,
+     "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0,
+     "audio_tokens": 0,
+     "accepted_prediction_tokens": 0,
+     "rejected_prediction_tokens": 0
+    }
+   }
+  }
+ ],
+ "versions": {
+  "google-adk": "2.16.1",
+  "litellm": "1.113.2",
+  "openai": "3.67.0",
+  "google-genai": "3.9.0",
+  "opentelemetry-sdk": "1.45.2",
+  "opentelemetry-semantic-conventions": "0.66b2",
+  "opentelemetry-exporter-otlp-proto-http": "1.45.2"
+ },
+ "requests": [
+  {
+   "file": "001-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215284493683516"
+  },
+  {
+   "file": "002-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215285496440003"
+  },
+  {
+   "file": "003-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215287484698716"
+  },
+  {
+   "file": "004-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215287844163074"
+  },
+  {
+   "file": "005-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215287846158297"
+  },
+  {
+   "file": "006-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215287849063771"
+  },
+  {
+   "file": "007-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215287851219330"
+  }
+ ]
+}

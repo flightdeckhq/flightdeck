@@ -1,0 +1,11 @@
+{
+ "sessionId": "c8691b33-a3b1-49d4-a931-ebe10dfb1d72",
+ "timestamp": 1798209511509,
+ "cwd": "/home/user/project",
+ "errorContext": "model_call",
+ "recoverable": true,
+ "error": {
+  "message": "[error: 72 characters]",
+  "name": "Error"
+ }
+}

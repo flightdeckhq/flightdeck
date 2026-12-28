@@ -1,0 +1,10 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "a4d6ed8d-7531-4013-a73f-c0b4951ead53",
+ "timestamp": 1798209396226,
+ "cwd": "/home/user/project",
+ "toolName": "reference/echo",
+ "toolInput": {
+  "text": "hello"
+ }
+}

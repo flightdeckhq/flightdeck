@@ -16,18 +16,37 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// OTLP request size limits. maxOTLPCompressedBytes is the body as sent:
-// four times the 1 MiB /v1/events cap, since one export batches many
-// records (512 per request by default in the OpenTelemetry SDKs), each
-// possibly carrying prompt text, while still bounding what one request
-// makes the receiver buffer. maxOTLPDecompressedBytes bounds the body
-// after gzip: OTLP payloads compress several times over, so a 4 MiB
-// gzip body may legitimately inflate past 4 MiB, and 16 MiB stops a
-// decompression bomb long before it exhausts memory. The edge proxy
-// must allow maxOTLPCompressedBytes on /ingest/.
+// OTLP request size limits. maxOTLPCompressedBytes is a gzip body as
+// sent: four times the 1 MiB /v1/events cap, since one export batches
+// many records (512 per request by default in the OpenTelemetry SDKs),
+// each possibly carrying prompt text. maxOTLPDecompressedBytes bounds
+// the body after gzip: OTLP payloads compress several times over, so a
+// 4 MiB gzip body may legitimately inflate past 4 MiB, and 16 MiB stops
+// a decompression bomb long before it exhausts memory.
+// maxOTLPPlainBytes is a body sent uncompressed. It is what a gzip body
+// may inflate to, because it costs the same to decode and an exporter
+// that cannot compress has no other way to send it: Gemini CLI neither
+// compresses nor splits an export, and its model calls repeat the whole
+// conversation, about 5 MB with one image in it. The edge proxy must
+// allow maxOTLPPlainBytes on /ingest/.
 const (
 	maxOTLPCompressedBytes   = 4 << 20
 	maxOTLPDecompressedBytes = 16 << 20
+	maxOTLPPlainBytes        = maxOTLPDecompressedBytes
+)
+
+// Bodies past otlpUngatedBodyBytes. What every request may make the
+// receiver buffer before it holds a decode slot is otlpUngatedBodyBytes,
+// the gzip limit, so only uncompressed bodies go past it. Those take one
+// of otlpLargeBodyPlaces, held until the body is decoded and mapped, so
+// their buffers add at most otlpLargeBodyPlaces * maxOTLPPlainBytes,
+// 32 MiB, whatever the number of connections. Two, so that one slow
+// upload does not hold up every other large export; more would only queue
+// for the decode slots. A request that finds no place within
+// otlpDecodeSlotWait is answered as one that finds no slot is.
+const (
+	otlpUngatedBodyBytes = maxOTLPCompressedBytes
+	otlpLargeBodyPlaces  = 2
 )
 
 // Decode cost. Decoding allocates far more than the body for some
@@ -62,12 +81,13 @@ const maxOTLPNestingDepth = 128
 // while holding one of otlpDecodeSlots, so what inflating, decoding and
 // mapping hold in memory at once is bounded by otlpDecodeMemoryBudget
 // whatever the traffic. A slot is sized for the worst request admitted:
-// its body as sent, inflated, and decoded at the estimate cap. The body
-// as sent (up to maxOTLPCompressedBytes) is read before the slot is
-// taken, so requests still being read or waiting for a slot are outside
-// the budget: they are bounded only by the server's read timeout and
-// the number of connections, as /v1/events bodies are. Taking the slot
-// before reading would let slow uploads hold every slot. The budget is half
+// a gzip body as sent, inflated, and decoded at the estimate cap (an
+// uncompressed body holds less). The body as sent is read before the slot
+// is taken, so requests still being read or waiting for a slot are
+// outside the budget: their first otlpUngatedBodyBytes are bounded only
+// by the server's read timeout and the number of connections, as
+// /v1/events bodies are, and the rest by the large-body places. Taking
+// the slot before reading would let slow uploads hold every slot. The budget is half
 // the Helm chart's default 512 MiB ingestion memory limit, leaving the
 // rest for /v1/events and the runtime; it gives 3 slots, which is no
 // constraint on throughput because decoding is CPU-bound and an
@@ -82,27 +102,35 @@ const (
 	otlpDecodeRetryAfterSeconds = 1
 )
 
+// otlpBusyMessage is the message of a 503 for want of a decode slot or a
+// place for a large body.
+const otlpBusyMessage = "receiver busy; retry the export"
+
 // errOTLPDecodeTooLarge marks a request whose decode would pass
 // maxOTLPDecodeHeapBytes (413).
 var errOTLPDecodeTooLarge = errors.New("request decodes past the receiver's memory limit")
 
-// otlpDecodeGate is the global semaphore of decode slots shared by the
-// three OTLP routes.
-type otlpDecodeGate struct {
+// otlpGate is a semaphore shared by the three OTLP routes, whose wait is
+// bounded.
+type otlpGate struct {
 	slots chan struct{}
 	wait  time.Duration
 }
 
-func newOTLPDecodeGate(slots int, wait time.Duration) *otlpDecodeGate {
-	return &otlpDecodeGate{slots: make(chan struct{}, slots), wait: wait}
+func newOTLPGate(slots int, wait time.Duration) *otlpGate {
+	return &otlpGate{slots: make(chan struct{}, slots), wait: wait}
 }
 
 // otlpDecodes is the process-wide decode gate.
-var otlpDecodes = newOTLPDecodeGate(otlpDecodeSlots, otlpDecodeSlotWait)
+var otlpDecodes = newOTLPGate(otlpDecodeSlots, otlpDecodeSlotWait)
+
+// otlpLargeBodies is the process-wide gate of bodies past
+// otlpUngatedBodyBytes.
+var otlpLargeBodies = newOTLPGate(otlpLargeBodyPlaces, otlpDecodeSlotWait)
 
 // acquire takes a slot, waiting at most g.wait; it reports false when
 // none came free or ctx ended first.
-func (g *otlpDecodeGate) acquire(ctx context.Context) bool {
+func (g *otlpGate) acquire(ctx context.Context) bool {
 	select {
 	case g.slots <- struct{}{}:
 		return true
@@ -120,18 +148,16 @@ func (g *otlpDecodeGate) acquire(ctx context.Context) bool {
 	}
 }
 
-func (g *otlpDecodeGate) release() { <-g.slots }
+func (g *otlpGate) release() { <-g.slots }
 
-// readCapped reads r to EOF into a buffer first sized for hint bytes,
-// and reports over, with nothing returned, once it holds more than
-// limit. A short hint grows the buffer by doubling, never past
-// limit+1.
-func readCapped(r io.Reader, hint, limit int) (b []byte, over bool, err error) {
-	buf := make([]byte, 0, min(max(hint, 0), limit)+1)
+// readCapped appends r to buf until EOF, and reports over, returning the
+// limit+1 bytes it has, once they are more than limit. A buffer that is
+// too small grows by doubling, never past limit+1.
+func readCapped(r io.Reader, buf []byte, limit int) (b []byte, over bool, err error) {
 	for {
 		if len(buf) == cap(buf) {
 			if len(buf) > limit {
-				return nil, true, nil
+				return buf, true, nil
 			}
 			grown := make([]byte, len(buf), min(2*cap(buf), limit+1))
 			copy(grown, buf)
@@ -140,10 +166,7 @@ func readCapped(r io.Reader, hint, limit int) (b []byte, over bool, err error) {
 		n, err := r.Read(buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
 		if errors.Is(err, io.EOF) {
-			if len(buf) > limit {
-				return nil, true, nil
-			}
-			return buf, false, nil
+			return buf, len(buf) > limit, nil
 		}
 		if err != nil {
 			return nil, false, err
@@ -157,26 +180,66 @@ func readCapped(r io.Reader, hint, limit int) (b []byte, over bool, err error) {
 // 4 MiB and sends nothing make the receiver allocate 4 MiB.
 const otlpInitialReadBytes = 64 << 10
 
+// otlpBody is a request body as sent. One past otlpUngatedBodyBytes
+// holds a place of otlpLargeBodies until release.
+type otlpBody struct {
+	raw   []byte
+	place *otlpGate
+}
+
+func (b otlpBody) release() {
+	if b.place != nil {
+		b.place.release()
+	}
+}
+
 // readOTLPBody reads the request body as sent, within
-// maxOTLPCompressedBytes. It returns the body, or a non-zero HTTP
-// status and a message: 413 past the limit, 400 for a body that
-// cannot be read.
-func readOTLPBody(r *http.Request) ([]byte, int, string) {
-	if r.ContentLength > maxOTLPCompressedBytes {
-		return nil, http.StatusRequestEntityTooLarge, "request body exceeds 4 MiB"
+// maxOTLPCompressedBytes when it is gzip and maxOTLPPlainBytes when it is
+// not. It returns the body, which the caller releases, or a non-zero HTTP
+// status and a message: 413 past the limit, 400 for a body that cannot be
+// read, 503 when no place for a large body came free.
+func readOTLPBody(r *http.Request, gzipped bool) (otlpBody, int, string) {
+	limit, tooLarge := maxOTLPPlainBytes, "request body exceeds 16 MiB"
+	if gzipped {
+		limit, tooLarge = maxOTLPCompressedBytes, "gzip request body exceeds 4 MiB"
+	}
+	if r.ContentLength > int64(limit) {
+		return otlpBody{}, http.StatusRequestEntityTooLarge, tooLarge
 	}
 	hint := otlpInitialReadBytes
 	if r.ContentLength >= 0 {
 		hint = min(int(r.ContentLength), otlpInitialReadBytes)
 	}
-	raw, over, err := readCapped(r.Body, hint, maxOTLPCompressedBytes)
+	raw, over, err := readCapped(r.Body, make([]byte, 0, hint+1), otlpUngatedBodyBytes)
 	if err != nil {
-		return nil, http.StatusBadRequest, "unable to read request body"
+		return otlpBody{}, http.StatusBadRequest, "unable to read request body"
 	}
-	if over {
-		return nil, http.StatusRequestEntityTooLarge, "request body exceeds 4 MiB"
+	if !over {
+		return otlpBody{raw: raw}, 0, ""
 	}
-	return raw, 0, ""
+	if limit <= otlpUngatedBodyBytes {
+		return otlpBody{}, http.StatusRequestEntityTooLarge, tooLarge
+	}
+
+	gate := otlpLargeBodies
+	if !gate.acquire(r.Context()) {
+		return otlpBody{}, http.StatusServiceUnavailable, otlpBusyMessage
+	}
+	// One buffer for the whole body, so a place never costs more than
+	// limit+1 bytes: growing by doubling would hold two at a time.
+	size := limit
+	if r.ContentLength > otlpUngatedBodyBytes {
+		size = int(r.ContentLength)
+	}
+	raw, over, err = readCapped(r.Body, append(make([]byte, 0, size+1), raw...), limit)
+	if err != nil || over {
+		gate.release()
+		if over {
+			return otlpBody{}, http.StatusRequestEntityTooLarge, tooLarge
+		}
+		return otlpBody{}, http.StatusBadRequest, "unable to read request body"
+	}
+	return otlpBody{raw: raw, place: gate}, 0, ""
 }
 
 // gzipTrailerSizeBytes is the length of the ISIZE field that ends a
@@ -203,7 +266,7 @@ func inflateOTLPBody(raw []byte) ([]byte, int, string) {
 	if declared > maxOTLPDecompressedBytes {
 		return nil, http.StatusRequestEntityTooLarge, "request body exceeds 16 MiB decompressed"
 	}
-	body, over, err := readCapped(zr, int(declared), int(declared))
+	body, over, err := readCapped(zr, make([]byte, 0, int(declared)+1), int(declared))
 	if err != nil || over || len(body) != int(declared) {
 		return nil, http.StatusBadRequest, "request body is not valid gzip"
 	}

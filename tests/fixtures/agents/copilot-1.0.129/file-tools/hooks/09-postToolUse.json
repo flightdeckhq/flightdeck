@@ -1,0 +1,16 @@
+{
+ "sessionId": "de614606-c690-4864-a5c2-ddda4a919cac",
+ "timestamp": 1798209364934,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_2_0",
+ "toolName": "edit",
+ "toolArgs": {
+  "path": "/home/user/project/made.txt",
+  "old_str": "planted-file-body",
+  "new_str": "planted-file-body-2"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "[tool output: 54 characters]"
+ }
+}

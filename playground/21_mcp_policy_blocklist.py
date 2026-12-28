@@ -32,6 +32,7 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    API_TOKEN,
     API_URL,
     fetch_events_for_session,
     init_sensor,
@@ -42,7 +43,7 @@ from _helpers import (
 
 
 def _admin_headers(content_type: str | None = None) -> dict[str, str]:
-    headers = {"Authorization": "Bearer tok_dev"}
+    headers = {"Authorization": f"Bearer {API_TOKEN}"}
     if content_type:
         headers["Content-Type"] = content_type
     return headers
@@ -51,7 +52,7 @@ def _admin_headers(content_type: str | None = None) -> dict[str, str]:
 def get_global_policy() -> dict:
     req = urllib.request.Request(
         f"{API_URL}/v1/mcp-policies/global",
-        headers={"Authorization": "Bearer tok_dev"},
+        headers={"Authorization": f"Bearer {API_TOKEN}"},
     )
     with urllib.request.urlopen(req, timeout=3) as resp:
         return json.loads(resp.read())

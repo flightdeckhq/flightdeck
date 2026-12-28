@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -108,7 +109,7 @@ var validEstimatedVias = map[string]bool{
 // SessionsListHandler handles GET /v1/sessions.
 //
 // @Summary      List sessions with filters, search, and pagination
-// @Description  Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. `q` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array.
+// @Description  Returns sessions matching time range, state, flavor, client_type, agent_type, model, framework, agent_id, context-scalar (user/os/hostname/git_branch/orchestration/...), and search filters with pagination and sort support. Multi-value filters (state, flavor, client_type, framework, agent_type, context-scalar) accept repeated query params and comma-separated values; values within a dimension are OR, values across dimensions are AND. `q` is a case-insensitive substring search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, and the frameworks array. Each row carries `attachment_count`, the number of times the run was re-attached, and `attachments`, those times, oldest first, always an array, the newest 100. `end_reason` is the reason the run's newest `session_end` event gives, whatever the run's state, and is absent when the run has no end or that end names none.
 // @Tags         sessions
 // @Produce      json
 // @Param        q          query  string  false  "Full-text search across agent_name, flavor, host, model, session_id, context.hostname, context.os, context.git_branch, context.python_version, frameworks"
@@ -128,6 +129,10 @@ var validEstimatedVias = map[string]bool{
 // @Param        git_branch query  string  false  "Filter by context.git_branch (repeatable)"
 // @Param        git_repo   query  string  false  "Filter by context.git_repo (repeatable)"
 // @Param        orchestration query string false "Filter by context.orchestration (repeatable)"
+// @Param        process_name query string false "Filter by context.process_name (repeatable)"
+// @Param        node_version query string false "Filter by context.node_version (repeatable)"
+// @Param        python_version query string false "Filter by context.python_version (repeatable)"
+// @Param        git_commit query string false "Filter by context.git_commit (repeatable)"
 // @Param        error_type query  string  false  "Filter to sessions that emitted an error event (an llm_error, or a tool_call whose payload carries an error object: a failed tool call, error_type other) of one of the listed taxonomy values (repeatable/comma). Matches the error_types[] aggregate each row carries. 14-entry vocabulary: rate_limit, quota_exceeded, context_overflow, content_filter, invalid_request, authentication, permission, not_found, request_too_large, api_error, overloaded, timeout, stream_error, other."
 // @Param        policy_event_type query  string  false  "Filter to sessions that emitted at least one policy enforcement event of the listed types (repeatable/comma). Vocabulary: policy_warn, policy_degrade, policy_block, policy_mcp_warn, policy_mcp_block, mcp_server_name_changed, mcp_policy_user_remembered."
 // @Param        mcp_server query  string  false  "Filter to sessions that connected to an MCP server with the given name (repeatable/comma); backed by the JSONB array sessions.context.mcp_servers. Each row in the response carries mcp_server_names[] for facet rendering."
@@ -526,6 +531,10 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetSessions(r.Context(), params)
 		if err != nil {
+			if requestCancelled(r, err) {
+				return
+			}
+			slog.Error("list sessions error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}

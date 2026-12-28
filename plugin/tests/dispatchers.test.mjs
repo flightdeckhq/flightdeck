@@ -15,6 +15,7 @@
 // (no real Claude Code binary, no real network) per the
 // supervisor's commit-6 scope.
 
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -412,7 +413,7 @@ describe("dispatchMcpPolicySessionStart", () => {
         assert.equal(typeof ev[field], "string", `${field} must be a string`);
         assert.notEqual(ev[field], "", `${field} must be non-empty`);
       }
-      assert.equal(ev.server_url, "npx -y x");
+      assert.equal(ev.server_url, "stdio://npx -y x");
       assert.equal(ev.server_name, "x");
       assert.equal(ev.fingerprint, expectedFp);
       assert.equal(ev.policy_id, "flavor-production-id");

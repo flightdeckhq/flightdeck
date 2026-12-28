@@ -200,10 +200,9 @@ type otlpFixtureManifest struct {
 // Every recorded request estimates under a tenth of the cap and the
 // estimate bounds its decode: the cap is far from real traffic.
 func TestOTLPDecodeEstimateOnFixtures(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "tests", "fixtures", "otlp", "claude-code-2.1.316")
-	manifests, err := filepath.Glob(filepath.Join(root, "*", "manifest.json"))
-	if err != nil || len(manifests) == 0 {
-		t.Fatalf("no fixtures under %s: %v", root, err)
+	var manifests []string
+	for _, dir := range ccScenarioDirs(t) {
+		manifests = append(manifests, filepath.Join(dir, "manifest.json"))
 	}
 	newReq := map[string]func() proto.Message{
 		"/v1/logs":    func() proto.Message { return &collogs.ExportLogsServiceRequest{} },
@@ -280,6 +279,15 @@ func gzipped(t *testing.T, b []byte) []byte {
 	return buf.Bytes()
 }
 
+// postOTLPDeclaring is postOTLP with the lines of an
+// X-Flightdeck-Attributes header.
+func postOTLPDeclaring(h http.Handler, contentType string, header []string, body []byte) *httptest.ResponseRecorder {
+	return postOTLP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header[otlpAttributesHeader] = header
+		h.ServeHTTP(w, r)
+	}), contentType, false, body)
+}
+
 func postOTLP(h http.Handler, contentType string, gz bool, body []byte) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/v1/logs", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer tok")
@@ -335,7 +343,7 @@ func TestOTLPHandlerAdmittedWithinSlot(t *testing.T) {
 // with Retry-After, having published nothing.
 func TestOTLPDecodeGateFull503(t *testing.T) {
 	saved := otlpDecodes
-	otlpDecodes = newOTLPDecodeGate(1, 10*time.Millisecond)
+	otlpDecodes = newOTLPGate(1, 10*time.Millisecond)
 	defer func() { otlpDecodes = saved }()
 	if !otlpDecodes.acquire(context.Background()) {
 		t.Fatal("could not take the only slot")
@@ -376,7 +384,7 @@ func (panicDialect) MapLogs(context.Context, *collogs.ExportLogsServiceRequest) 
 // recovery to answer) and leaves the slot free.
 func TestDecodeInSlotReleasesOnPanic(t *testing.T) {
 	saved := otlpDecodes
-	otlpDecodes = newOTLPDecodeGate(1, 10*time.Millisecond)
+	otlpDecodes = newOTLPGate(1, 10*time.Millisecond)
 	defer func() { otlpDecodes = saved }()
 
 	h := OTLPLogsHandler(allowAll{}, nopPublisher{}, nil, panicDialect{}, nil)
@@ -395,7 +403,7 @@ func TestDecodeInSlotReleasesOnPanic(t *testing.T) {
 
 // A gate's wait ends with the request's context.
 func TestOTLPDecodeGateHonoursContext(t *testing.T) {
-	g := newOTLPDecodeGate(1, time.Hour)
+	g := newOTLPGate(1, time.Hour)
 	g.acquire(context.Background())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -436,21 +444,21 @@ func TestReadCapped(t *testing.T) {
 		{"exact hint", 100, 100, 1000, false, 101},
 		{"short hint grows", 5000, 10, 10000, false, 10001},
 		{"at the limit", 1000, 0, 1000, false, 1001},
-		{"past the limit", 1001, 0, 1000, true, 0},
-		{"past the limit with an exact hint", 1001, 1001, 1000, true, 0},
+		{"past the limit", 1001, 0, 1000, true, 1001},
+		{"far past the limit", 5000, 10, 1000, true, 1001},
 		{"empty", 0, 0, 1000, false, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			b, over, err := readCapped(bytes.NewReader(make([]byte, tc.in)), tc.hint, tc.limit)
+			b, over, err := readCapped(bytes.NewReader(make([]byte, tc.in)), make([]byte, 0, tc.hint+1), tc.limit)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if over != tc.wantOver {
 				t.Fatalf("over = %v", over)
 			}
-			if !over && (len(b) != tc.in || cap(b) > tc.wantCapAtMost) {
-				t.Errorf("len %d cap %d, want len %d cap <= %d", len(b), cap(b), tc.in, tc.wantCapAtMost)
+			if want := min(tc.in, tc.limit+1); len(b) != want || cap(b) > tc.wantCapAtMost {
+				t.Errorf("len %d cap %d, want len %d cap <= %d", len(b), cap(b), want, tc.wantCapAtMost)
 			}
 		})
 	}

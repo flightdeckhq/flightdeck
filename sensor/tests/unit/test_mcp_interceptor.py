@@ -23,6 +23,7 @@ Test strategy:
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -82,17 +83,18 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------
 
 
-def _mcp_error(code: int, message: str) -> BaseException:
+def _mcp_error(code: int, message: str, data: Any = None) -> BaseException:
     """The installed mcp's error class: ``McpError(ErrorData)`` on 1.x,
     ``MCPError(code, message)`` on 2.x."""
     error_cls = mcp_interceptor._MCPError
     assert error_cls is not None
     try:
-        return error_cls(code, message)  # type: ignore[call-arg]
+        return error_cls(code, message, data)  # type: ignore[call-arg]
     except TypeError:
         from mcp.types import ErrorData
 
-        return error_cls(ErrorData(code=code, message=message))  # type: ignore[call-arg]
+        error = ErrorData(code=code, message=message, data=data)
+        return error_cls(error)  # type: ignore[call-arg]
 
 
 def _make_sensor_session(*, capture_prompts: bool = False) -> Session:
@@ -290,8 +292,40 @@ async def test_call_tool_error_path_emits_structured_error_and_reraises(
     assert payload["event_type"] == "mcp_tool_call"
     assert payload["error"]["error_type"] == "invalid_params"
     assert payload["error"]["code"] == -32602
-    assert payload["error"]["message"] == "bad arg"
     assert "result" not in payload
+
+
+def _raising(exc: BaseException) -> Any:
+    async def fake_orig(self: Any, *_args: Any, **_kwargs: Any) -> Any:
+        raise exc
+
+    return fake_orig
+
+
+@pytest.mark.parametrize("method", list(_PATCH_TABLE))
+@pytest.mark.parametrize("capture_prompts", [True, False])
+@pytest.mark.asyncio
+async def test_a_failures_text_and_data_are_sent_with_capture_on_only(
+    monkeypatch: pytest.MonkeyPatch, method: str, capture_prompts: bool
+) -> None:
+    """Either can quote what the tool returned."""
+    import flightdeck_sensor
+
+    session = _make_sensor_session(capture_prompts=capture_prompts)
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    exc = _mcp_error(-32000, "row 1: TOOL-OUTPUT", {"rows": ["TOOL-OUTPUT"]})
+    wrapped = _make_async_wrapper(method, _raising(exc), *_PATCH_TABLE[method])
+    with pytest.raises(type(exc)):
+        await wrapped(_bound_receiver(), "x")
+
+    payload = _last_enqueue(session)
+    error = {"error_type": "connection_closed", "error_class": type(exc).__name__, "code": -32000}
+    if capture_prompts:
+        text = {"message": "row 1: TOOL-OUTPUT", "data": {"rows": ["TOOL-OUTPUT"]}}
+        assert payload["error"] == error | text
+    else:
+        assert payload["error"] == error | {"message": "<redacted>"}
+        assert "TOOL-OUTPUT" not in json.dumps(payload, default=str)
 
 
 @pytest.mark.asyncio
@@ -597,10 +631,8 @@ async def test_initialize_records_server_fingerprint_and_emits_attached(
     # attached_at is an ISO 8601 timestamp.
     assert "T" in payload["attached_at"]
     assert payload["attached_at"].endswith("+00:00")
-    # server_url_canonical present (empty string when transport
-    # didn't expose a URL marker — matches MCPServerFingerprint
-    # default; canonicalize_url("") returns "").
-    assert "server_url_canonical" in payload
+    # The transport showed no address, so the server's name stands in.
+    assert payload["server_url_canonical"] == "named://unidentified/demo-server"
 
 
 @pytest.mark.asyncio
@@ -608,7 +640,7 @@ async def test_initialize_dedup_does_not_re_emit_attached(
     install_session: Session,
 ) -> None:
     """Idempotency at the source — a second initialize on the
-    same (name, transport) pair must not re-broadcast the attached
+    same (name, address) pair must not re-broadcast the attached
     event. Worker dedups again at the sink, but suppressing the
     duplicate at the source keeps the wire quiet."""
     fake_caps = SimpleNamespace()
@@ -649,7 +681,7 @@ def test_record_mcp_server_returns_true_for_new_server() -> None:
         version="1.0.0",
     )
     assert session.record_mcp_server(fp) is True
-    # Same (name, transport) tuple — dedup hit.
+    # Same (name, server_url) tuple — dedup hit.
     fp_dup = MCPServerFingerprint(
         name="demo",
         transport="stdio",
@@ -657,17 +689,18 @@ def test_record_mcp_server_returns_true_for_new_server() -> None:
         version="2.0.0",  # different version — still dedups
     )
     assert session.record_mcp_server(fp_dup) is False
-    # Different transport — distinct entry.
+    # Different address — distinct entry.
     fp_other = MCPServerFingerprint(
         name="demo",
-        transport="http",
+        transport="stdio",
         protocol_version="2025-03-26",
         version="1.0.0",
+        server_url="stdio://npx other",
     )
     assert session.record_mcp_server(fp_other) is True
 
 
-def test_session_records_mcp_server_dedup_by_name_transport() -> None:
+def test_session_records_mcp_server_dedup_by_name_and_address() -> None:
     session = _make_sensor_session()
     fp1 = MCPServerFingerprint(
         name="demo",
@@ -686,10 +719,11 @@ def test_session_records_mcp_server_dedup_by_name_transport() -> None:
         transport="sse",
         protocol_version="2025-03-26",
         version="1.0.0",
+        server_url="https://demo.example/sse",
     )
     session.record_mcp_server(fp1)
-    session.record_mcp_server(fp2)  # dedup -- same name + transport as fp1
-    session.record_mcp_server(fp3)  # different transport -- distinct entry
+    session.record_mcp_server(fp2)  # dedup -- same name + address as fp1
+    session.record_mcp_server(fp3)  # different address -- distinct entry
     assert len(session._mcp_servers) == 2
     assert session._mcp_servers[0].version == "1.0.0"  # original wins on dedup
     assert session._mcp_servers[1].transport == "sse"
@@ -878,7 +912,7 @@ def test_init_wrapper_unmarked_stream_yields_none_transport() -> None:
 
 def test_classify_mcp_error_handles_jsonrpc_codes() -> None:
     err = _mcp_error(-32602, "bad params")
-    classified = _classify_mcp_error(err)
+    classified = _classify_mcp_error(err, capture_prompts=True)
     assert classified["error_type"] == "invalid_params"
     assert classified["code"] == -32602
     assert classified["message"] == "bad params"
@@ -889,7 +923,7 @@ def test_classify_mcp_error_handles_jsonrpc_codes() -> None:
 def test_classify_mcp_error_maps_the_request_timeout_code() -> None:
     """mcp 2.x's dispatchers raise the JSON-RPC request-timeout code
     (-32001) when a request outlives its read timeout."""
-    classified = _classify_mcp_error(_mcp_error(-32001, "request timed out"))
+    classified = _classify_mcp_error(_mcp_error(-32001, "request timed out"), capture_prompts=False)
     assert classified["error_type"] == "timeout"
     assert classified["code"] == -32001
 
@@ -918,13 +952,13 @@ def test_client_target_reads_url_and_stdio_parameters() -> None:
 
 
 def test_classify_mcp_error_handles_timeout() -> None:
-    classified = _classify_mcp_error(TimeoutError("slow"))
+    classified = _classify_mcp_error(TimeoutError("slow"), capture_prompts=False)
     assert classified["error_type"] == "timeout"
     assert classified["error_class"] == "TimeoutError"
 
 
 def test_classify_mcp_error_falls_back_to_other() -> None:
-    classified = _classify_mcp_error(RuntimeError("boom"))
+    classified = _classify_mcp_error(RuntimeError("boom"), capture_prompts=False)
     assert classified["error_type"] == "other"
     assert classified["error_class"] == "RuntimeError"
 

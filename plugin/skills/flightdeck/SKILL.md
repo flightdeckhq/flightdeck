@@ -16,20 +16,25 @@ Every hook Claude Code exposes runs the same script, so the session is
 reported from start to end:
 
 - Session start and end, including sub-agent sessions spawned through the
-  Agent tool (reported under their own session id, linked to the parent).
+  Agent tool (reported under their own session id, linked to the parent,
+  and marked interrupted when an interrupt or `TaskStop` cut them off).
 - Every tool call by name, successful or failed, with Claude Code's
   measured duration and `tool_use_id`, a structured error on failure
   (its text only while both capture flags are on; `<redacted>`
   otherwise), and a sanitised whitelist of arguments (`file_path`,
   `command`, `query`, `pattern`, `prompt`) while
-  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` is on. MCP tool calls carry their full
+  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` and `FLIGHTDECK_CAPTURE_PROMPTS` are
+  both on. MCP tool calls carry their full
   arguments because the whitelist would empty them, plus the server
   identity Claude Code reports (`mcp_server`) when it sends one.
 - Every LLM turn read from the session transcript: model, input and output
   tokens, cache tokens (with their one-hour share), thinking tokens,
   service tier, data residency, web search counts, stop reason, latency,
   and the prompt and response bodies while `FLIGHTDECK_CAPTURE_PROMPTS`
-  is on. Each turn also carries the session's billing mode: a Claude
+  is on (tool results included, and the model's tool calls with their
+  whole arguments, such as the body of a written file, while
+  `FLIGHTDECK_CAPTURE_TOOL_INPUTS` is on too). Each turn also carries the
+  session's billing mode: a Claude
   subscription login is `subscription` (not counted as spend), an API
   key or a Bedrock / Vertex AI / Foundry session is `metered`.
 - A turn that ends on an API error (rate limit, overload, authentication,
@@ -37,15 +42,19 @@ reported from start to end:
   Code's error code; the error text only while `FLIGHTDECK_CAPTURE_PROMPTS`
   is on.
 - Context compactions (started and finished, with the generated summary
-  while `FLIGHTDECK_CAPTURE_PROMPTS` is on), model switches, Claude Code
+  while `FLIGHTDECK_CAPTURE_PROMPTS` is on, and the tokens of the model
+  call that wrote it), model switches, Claude Code
   notifications (waiting on a permission prompt or on you), permission
-  prompts and auto-mode denials, slash commands and MCP prompts (their
-  arguments while `FLIGHTDECK_CAPTURE_PROMPTS` is on), tasks created and
-  completed, idle agent-team teammates, working-directory and settings
-  changes, and MCP servers' requests for input with your response (the
-  text and what you entered only while `FLIGHTDECK_CAPTURE_PROMPTS` is
-  on), as `session_signal` events; the MCP servers declared in
-  `.mcp.json`.
+  prompts and auto-mode denials (with a built-in tool's sanitised
+  arguments while both capture flags are on), slash commands and MCP
+  prompts (their arguments while `FLIGHTDECK_CAPTURE_PROMPTS` is on),
+  tasks created and completed, idle agent-team teammates, working-directory and settings
+  changes, directories added to the ones Claude may work in, interrupted
+  turns with who stopped them, shell commands embedded in a skill or
+  command file (the command's text only while both capture flags are on),
+  and MCP servers' requests for input with your response (the text and
+  what you entered only while `FLIGHTDECK_CAPTURE_PROMPTS` is on), as
+  `session_signal` events; the MCP servers declared in `.mcp.json`.
 - MCP policy decisions: when a server is warned or blocked by the
   Flightdeck MCP policy for this flavor, the session emits a
   `policy_mcp_warn` or `policy_mcp_block` event.
@@ -113,8 +122,8 @@ override the saved options for one shell or run.
 | `FLIGHTDECK_SERVER` | the `server` option, else `http://localhost:4000` | Control plane address: its base URL, or the ingestion URL the `flightdeck` start-up block prints (the base plus `/ingest`); events go to `/ingest`, policies come from `/api`. |
 | `FLIGHTDECK_ENFORCEMENT` | the `enforcement` option, else off | `1` lets an operator stop the session and token policies hold it to a budget. |
 | `FLIGHTDECK_TOKEN` | the `token` option, else `tok_dev` | Access token. The default is the development seed token and prints a warning; set a real token outside local development. |
-| `FLIGHTDECK_CAPTURE_PROMPTS` | `true` | `false` strips prompt, response and tool-result bodies while keeping metadata and token counts. |
-| `FLIGHTDECK_CAPTURE_TOOL_INPUTS` | `true` | `false` strips the sanitised tool arguments. |
+| `FLIGHTDECK_CAPTURE_PROMPTS` | `true` | `false` strips prompt, response and tool-result bodies while keeping metadata and token counts; the plugin then sends no tool arguments either, of tool calls or of permission and skill-command signals, whatever `FLIGHTDECK_CAPTURE_TOOL_INPUTS` says. |
+| `FLIGHTDECK_CAPTURE_TOOL_INPUTS` | `true` | `false` strips tool arguments: of tool and MCP calls, of permission and skill-command signals, and of the model's tool calls in a captured response, which keep the tool's name. Prompts and responses stay. A built-in tool's own event then has no result either: the result is sent only if the next model call's captured message holds it. An MCP call keeps its result. |
 | `FLIGHTDECK_BILLING_MODE` | detected | `metered`, `subscription` or `local`; overrides the billing mode the plugin detects from `claude auth status` and the cloud-provider variables (set `metered` when a subscription runs on extra usage). |
 | `FLIGHTDECK_QUIET` | unset | `1` silences the default-token warning. |
 | `CLAUDE_SESSION_ID` | unset | Forces the session id reported to Flightdeck. |
@@ -138,6 +147,11 @@ servers bundled with other plugins are reported but not gated.
 ## Privacy
 
 Everything the plugin captures goes only to the Flightdeck server you
-configured, never to a third party. Turn either capture flag off to keep
-content bodies on your machine; the session, tool names and token counts
-still ship so the dashboard stays useful.
+configured, never to a third party. Set `FLIGHTDECK_CAPTURE_PROMPTS=false`
+to keep all content on your machine, tool arguments included.
+`FLIGHTDECK_CAPTURE_TOOL_INPUTS=false` alone strips the arguments from
+tool events, from permission and skill-command signals and from the
+model's tool calls; the prompt given to a sub-agent, a message that
+resumes it, the report it hands back, and a created or completed task's
+subject and description are still sent. The session, tool names and token
+counts still ship either way, so the dashboard stays useful.

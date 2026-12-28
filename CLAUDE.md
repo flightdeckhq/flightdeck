@@ -163,7 +163,9 @@ Sensor rules (27-32) live in `sensor/CLAUDE.md`.
     `api/internal/auth`), `ingestion/internal/session`,
     `ingestion/internal/auth`, `ingestion/internal/directive`,
     `ingestion/internal/otlpstage` and `workers/internal/writer`; the `storage` module applies the
-    migration files. Stores open their database through the `storage`
+    migration files. The `storage` module also runs SQL of its own for the
+    Postgres bus, the migration lock, the SQLite checkpoint and the backup
+    copy and its checks. Stores open their database through the `storage`
     module (`storage.Open`, `storage.Dialect`, `storage.Bus`; the
     Storage section of ARCHITECTURE.md), never through pgx directly.
     The current places outside store packages that run SQL are:
@@ -310,6 +312,11 @@ Sensor rules (27-32) live in `sensor/CLAUDE.md`.
        ``/home/omria/go/bin/golangci-lint`` on the dev box (PATH may
        not include it). ``go test ./...`` alone misses ``unused``
        and other lints CI enforces.
+     - Root module (Go: ``cmd/``, ``internal/``, ``webui/``):
+       ``make lint-flightdeck`` from the repository root. Do not run
+       ``gofmt -l .`` or ``./...`` there: both walk
+       ``dashboard/node_modules``.
+     - Storage module (Go): ``make -C storage lint``.
      - Dashboard (TypeScript): ``npm run lint`` and
        ``npm run typecheck`` from ``dashboard/``.
 

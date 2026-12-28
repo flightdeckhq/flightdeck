@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -21,9 +24,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/internal/agenthook"
 	"github.com/flightdeckhq/flightdeck/internal/connect"
 	"github.com/flightdeckhq/flightdeck/internal/connect/fakeclaude"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
+	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/gorilla/websocket"
 )
 
@@ -43,6 +48,21 @@ const runBinaryEnv = "FLIGHTDECK_TEST_RUN_BINARY"
 // asks no agent: every other test's start would run whatever claude the
 // machine has, the developer's own included.
 const agentCheckEnv = "FLIGHTDECK_TEST_AGENT_CHECK"
+
+// deafHubEnv, set to "1" beside runBinaryEnv, gives the child a bus that
+// refuses the hub's subscription and has it log debug lines.
+const deafHubEnv = "FLIGHTDECK_TEST_DEAF_HUB"
+
+// deafBus refuses every subscription to the fleet channel, so the query
+// API's hub is never subscribed and every stream request waits.
+type deafBus struct{ storage.Bus }
+
+func (b deafBus) Subscribe(ctx context.Context, channel string) (<-chan string, error) {
+	if channel == storage.ChannelFleet {
+		return nil, errors.New("no fleet subscription in this test")
+	}
+	return b.Bus.Subscribe(ctx, channel)
+}
 
 const (
 	// startTimeout bounds the wait for a child to answer /api/health.
@@ -107,6 +127,11 @@ func TestMain(m *testing.M) {
 		if os.Getenv(agentCheckEnv) != "1" {
 			agentRegistry = func([]string) connect.Registry { return nil }
 		}
+		if os.Getenv(deafHubEnv) == "1" {
+			newBus = func(db *storage.DB) storage.Bus { return deafBus{storage.NewBus(db)} }
+			slog.SetLogLoggerLevel(slog.LevelDebug)
+		}
+		hookAgents = []agenthook.Agent{testHookAgent}
 		main() // exits the process
 		return
 	}
@@ -315,6 +340,13 @@ func (c *child) dashboardToken(t *testing.T) string {
 // postEvent sends one event and requires ingestion to accept it.
 func (c *child) postEvent(t *testing.T, token, sessionID, agentID, flavor, eventType string) {
 	t.Helper()
+	c.postEventWith(t, token, sessionID, agentID, flavor, eventType, nil)
+}
+
+// postEventWith is postEvent with fields of the caller's laid over the
+// event.
+func (c *child) postEventWith(t *testing.T, token, sessionID, agentID, flavor, eventType string, fields map[string]any) {
+	t.Helper()
 	// The event carries an id, as every event of the sensor and the
 	// plugin does: the worker drops a redelivered copy of an event it
 	// has stored by that id.
@@ -334,6 +366,7 @@ func (c *child) postEvent(t *testing.T, token, sessionID, agentID, flavor, event
 		event["tokens_input"], event["tokens_output"], event["tokens_total"] = 10, 5, 15
 		event["latency_ms"] = 12
 	}
+	maps.Copy(event, fields)
 	body, err := json.Marshal(event)
 	if err != nil {
 		t.Fatal(err)
@@ -837,7 +870,7 @@ func TestBinary_FleetFeedReachesTheWebSocketOnSQLite(t *testing.T) {
 	for {
 		_, msg, err := ws.ReadMessage()
 		if err != nil {
-			t.Fatalf("no fleet frame for session %s within %s: %v", sid, storeTimeout, err)
+			t.Fatalf("no fleet frame for session %s within %s: %v\n%s", sid, storeTimeout, err, c.out.String())
 		}
 		var frame struct {
 			Type    string `json:"type"`
@@ -857,6 +890,42 @@ func TestBinary_FleetFeedReachesTheWebSocketOnSQLite(t *testing.T) {
 	}
 	if err := c.stop(t, syscall.SIGINT); err != nil {
 		t.Fatalf("exit after SIGINT: %v\n%s", err, c.out.String())
+	}
+}
+
+// A dashboard's stream request that still waits for the hub is refused
+// when the binary is told to stop. It does not hold the stop until its own
+// wait ends, ten seconds, which is all `docker stop` gives a container.
+func TestBinary_AStopEndsAStreamsWaitForTheHub(t *testing.T) {
+	skipWithoutSignals(t)
+	port := freePort(t)
+	c := startWithEnv(t, []string{deafHubEnv + "=1"}, "127.0.0.1:"+port, port, filepath.Join(tempDir(t), "data"))
+
+	status := make(chan int, 1)
+	go func() {
+		resp, err := http.Get(c.base + "/api/v1/stream?token=tok_dev")
+		if err != nil {
+			t.Errorf("GET /api/v1/stream: %v", err)
+			status <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	// The handler logs this before it waits, so the request is in flight
+	// when the signal comes.
+	waitFor(t, "the stream request in its handler", logTimeout, func() bool {
+		return strings.Contains(c.out.String(), "stream: token sourced from query parameter")
+	})
+	if err := c.stop(t, syscall.SIGINT); err != nil {
+		t.Fatalf("exit after SIGINT: %v\n%s", err, c.out.String())
+	}
+	if got := <-status; got != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", got)
+	}
+	// The reason tells the stop from the end of the wait.
+	if !strings.Contains(c.out.String(), `err="the server is shutting down"`) {
+		t.Errorf("the request was not ended by the stop:\n%s", c.out.String())
 	}
 }
 
@@ -1011,6 +1080,43 @@ func TestBinary_KeepsItsTemporaryFilesInTheDataDir(t *testing.T) {
 	}
 	if _, err := os.Stat(foreign); err != nil {
 		t.Errorf("a file in tmp that is not SQLite's was removed: %v", err)
+	}
+}
+
+// Nothing but the binary is needed to price a model only the default
+// overrides know: the child finds no pricing.yaml in its directory.
+func TestBinary_PricesARetiredModelWithNoPricingFile(t *testing.T) {
+	port := freePort(t)
+	c := start(t, "127.0.0.1:"+port, port, tempDir(t))
+	token := c.dashboardToken(t)
+	session, agent := newUUID(t), newUUID(t)
+	const flavor = "binary-pricing"
+	c.postEvent(t, token, session, agent, flavor, "session_start")
+	c.postEventWith(t, token, session, agent, flavor, "post_call", map[string]any{
+		// Not now: the range below ends before the moment it is asked for,
+		// which is this one when the clock has not moved since.
+		"timestamp": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano),
+		"model":     "claude-opus-4-1-20250805", "billing_mode": "metered",
+		"tokens_input": 1_000_000, "tokens_output": 0, "tokens_total": 1_000_000,
+	})
+	waitFor(t, "both events stored", storeTimeout, func() bool {
+		return c.storedEvents(t, token, flavor) == 2
+	})
+
+	var cost struct {
+		Totals struct {
+			GrandTotal float64 `json:"grand_total"`
+		} `json:"totals"`
+		ModelsUnpriced []string `json:"models_unpriced"`
+	}
+	path := "/api/v1/analytics?metric=estimated_cost&group_by=model&range=7d&filter_flavor=" + flavor
+	if code := c.get(t, path, token, &cost); code != http.StatusOK {
+		t.Fatalf("GET %s: %d", path, code)
+	}
+	// The default overrides price the model at USD 15 per million input
+	// tokens; the catalogue does not list it.
+	if math.Abs(cost.Totals.GrandTotal-15) > 0.001 || len(cost.ModelsUnpriced) != 0 {
+		t.Errorf("estimated cost = %v, unpriced %v; want 15 and none\n%s", cost.Totals.GrandTotal, cost.ModelsUnpriced, c.out.String())
 	}
 }
 

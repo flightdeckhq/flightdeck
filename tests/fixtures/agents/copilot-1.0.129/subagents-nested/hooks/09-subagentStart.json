@@ -1,0 +1,10 @@
+{
+ "sessionId": "fb95c58c-93c6-4b82-b292-ad78d0f4c026",
+ "timestamp": 1798209371456,
+ "cwd": "/home/user/project",
+ "transcriptPath": "/home/user/.copilot/session-state/f4dd817a-1130-4ce0-afd7-a153def8e567/events.jsonl",
+ "agentName": "explore",
+ "agentId": "9713bad2-dd6a-4868-8abc-367169a337b9",
+ "agentType": "explore",
+ "parentAgentId": "3f3fe276-71fc-4965-b190-7cc9b2f905ab"
+}

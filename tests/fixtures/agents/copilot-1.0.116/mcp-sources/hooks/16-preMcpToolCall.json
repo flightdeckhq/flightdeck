@@ -1,0 +1,11 @@
+{
+ "sessionId": "5b31826c-f659-4158-97ed-a84e715ab712",
+ "timestamp": 1798211105223,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "serverName": "dotted.name",
+ "toolName": "echo",
+ "arguments": {
+  "text": "dotted.name"
+ }
+}

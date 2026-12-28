@@ -1443,6 +1443,56 @@ func TestSweepContentIsTheBackstop(t *testing.T) {
 	})
 }
 
+// A server that keeps no OTLP content sweeps all of it, whatever its
+// timestamp, its trace's state and however much there is, and the records
+// stay. The clock stands still, so the content carries the sweep's own
+// time, which a restart within one tick of the database's clock gives it.
+func TestSweepContentWithContentOff(t *testing.T) {
+	storagetest.Each(t, func(t *testing.T, db *storage.DB) {
+		e := newTestEnv(t, db)
+		ctx := context.Background()
+		pending, big := e.newKey(), e.newKey()
+		e.stage(e.batch(pending, captured(span(1, 0), `{"a":1}`)))
+		records := make([]Record, SweepBatch+1)
+		for i := range records {
+			records[i] = captured(span(1, 0), `{"b":2}`)
+			records[i].SpanID = [8]byte{0xa1, 5: byte(i >> 16), 6: byte(i >> 8), 7: byte(i)}
+		}
+		e.stage(e.batch(big, records...))
+
+		sweeper := NewStore(db, WithClock(e.clock.Now), WithContentOff())
+		if _, err := e.store.SweepContent(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := e.contentRows(pending) + e.contentRows(big); n != len(records)+1 {
+			t.Fatalf("%d content rows after a sweep at the backstop age, want all %d", n, len(records)+1)
+		}
+		n, err := sweeper.SweepContent(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n < int64(len(records)+1) || e.contentRows(pending)+e.contentRows(big) != 0 {
+			t.Fatalf("deleted %d, %d and %d content rows left, want none", n, e.contentRows(pending), e.contentRows(big))
+		}
+		if e.spanRows(pending) != 1 || e.spanRows(big) != len(records) {
+			t.Fatalf("records=%d and %d, want all kept", e.spanRows(pending), e.spanRows(big))
+		}
+
+		// A later sweep, of content another process staged on a clock an
+		// hour ahead of the sweeper's.
+		ahead := e.newKey()
+		e.clock.Advance(time.Hour)
+		e.stage(e.batch(ahead, captured(span(1, 0), `{"c":3}`)))
+		e.clock.Advance(-time.Hour)
+		if _, err := sweeper.SweepContent(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if e.contentRows(ahead) != 0 || e.spanRows(ahead) != 1 {
+			t.Fatalf("content=%d records=%d, want the content gone and the record kept", e.contentRows(ahead), e.spanRows(ahead))
+		}
+	})
+}
+
 // eachPostgres runs fn on Postgres when the run covers it, for the
 // tests of the Postgres migration files, which have no SQLite
 // counterpart (SQLite starts from one baseline). A run that covers

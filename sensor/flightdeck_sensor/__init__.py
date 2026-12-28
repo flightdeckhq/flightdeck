@@ -83,6 +83,12 @@ if TYPE_CHECKING:
     from flightdeck_sensor.interceptor.google_genai import (
         unpatch_google_genai as unpatch_google_genai,
     )
+    from flightdeck_sensor.interceptor.google_interactions import (
+        patch_google_interactions as patch_google_interactions,
+    )
+    from flightdeck_sensor.interceptor.google_interactions import (
+        unpatch_google_interactions as unpatch_google_interactions,
+    )
     from flightdeck_sensor.interceptor.langgraph import (
         patch_langgraph_classes as patch_langgraph_classes,
     )
@@ -232,7 +238,10 @@ class _SDKTarget:
 # ``llama_index.core`` for the same reason as LangGraph (``llama_index`` is
 # a namespace package). google-genai is keyed on ``google.genai.models``,
 # the module of the classes it patches, which ``google.genai`` imports as
-# it is imported (``google`` is a namespace package). Google ADK is keyed
+# it is imported (``google`` is a namespace package). Its second target,
+# ``google.genai._gaos.interactions``, holds the classes of the
+# Interactions API, which it imports only at the first use of
+# ``client.interactions``. Google ADK is keyed
 # on ``google.adk.runners``, the module of the runner it patches:
 # ``google.adk`` loads its runner only when first asked for one. google-genai
 # comes before ADK, whose Gemini model calls through it.
@@ -305,6 +314,13 @@ _SDK_TARGETS: tuple[_SDKTarget, ...] = (
         "google_genai",
         "patch_google_genai",
         "unpatch_google_genai",
+    ),
+    _SDKTarget(
+        Provider.GOOGLE_GENAI,
+        "google.genai._gaos.interactions",
+        "google_interactions",
+        "patch_google_interactions",
+        "unpatch_google_interactions",
     ),
     _SDKTarget(
         Provider.GOOGLE_ADK,

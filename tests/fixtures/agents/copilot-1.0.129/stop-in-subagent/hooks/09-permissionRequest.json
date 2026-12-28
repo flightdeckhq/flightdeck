@@ -1,0 +1,13 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "45ad65cb-975d-46b1-9236-7e8aea0a95fd",
+ "timestamp": 1798209412422,
+ "cwd": "/home/user/project",
+ "toolName": "bash",
+ "toolInput": {
+  "command": "touch ran.txt"
+ },
+ "agentId": "b18c9676-d2c4-4091-b910-8f4614055b3e",
+ "agentType": "general-purpose",
+ "parentAgentId": "45ad65cb-975d-46b1-9236-7e8aea0a95fd"
+}

@@ -1,0 +1,10 @@
+{
+ "hookName": "permissionRequest",
+ "sessionId": "511bc591-82c9-42f4-9179-e692efcb9418",
+ "timestamp": 1798209643960,
+ "cwd": "/home/user/project",
+ "toolName": "bash",
+ "toolInput": {
+  "command": "cat note.txt"
+ }
+}

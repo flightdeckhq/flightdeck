@@ -44,6 +44,7 @@ _VERSIONED = (
     "litellm",
     "openai",
     "anthropic",
+    "google-genai",
     "opentelemetry-sdk",
     "opentelemetry-semantic-conventions",
     "opentelemetry-util-genai",

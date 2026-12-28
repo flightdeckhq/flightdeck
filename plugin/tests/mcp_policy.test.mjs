@@ -5,13 +5,15 @@
 // (PreToolUse decision-mapping), and the per-session policy cache
 // I/O round-trip.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  UNREADABLE_URL_FIX,
   buildPolicyDecisionBlock,
   buildPolicyReason,
   classifyServer,
@@ -242,6 +244,77 @@ describe("evaluateServer — policy resolution", () => {
 });
 
 // ----- classifyServer (PreToolUse decision mapping) ---------------
+
+describe("evaluateServer — a URL that cannot be read", () => {
+  const url = "https://x.example.com/mcp";
+  const denyWarn = policyEntry({ url, name: "w", kind: "deny", enforcement: "warn" });
+  const deny = policyEntry({ url, name: "b", kind: "deny", enforcement: "block" });
+  const allow = policyEntry({ url, name: "a" });
+  const denyCommand = policyEntry({ url: "npx srv", name: "c", kind: "deny" });
+  const denyName = policyEntry({ url: "named://claude.ai/x", name: "n", kind: "deny" });
+  // The sensor's suite (test_mcp_policy_enforcement.py) has the same rows.
+  const rows = [
+    ["blocklist", [], [], "allow", "mode_default"],
+    ["allowlist", [], [], "block", "mode_default"],
+    ["blocklist", [], [denyWarn], "warn", "global_entry"],
+    ["blocklist", [denyWarn], [deny], "block", "global_entry"],
+    ["blocklist", [deny], [deny], "block", "flavor_entry"],
+    ["allowlist", [denyWarn], [], "block", "mode_default"],
+    ["allowlist", [], [deny], "block", "global_entry"],
+    ["blocklist", [allow], [denyWarn], "warn", "global_entry"],
+    ["allowlist", [allow], [allow], "block", "mode_default"],
+    ["blocklist", [allow], [allow], "allow", "mode_default"],
+    // What denies a command or a name says nothing about a URL.
+    ["blocklist", [denyCommand], [denyName], "allow", "mode_default"],
+  ];
+  for (const [mode, flavor, global, decision, path] of rows) {
+    const names = (entries) => entries.map((entry) => entry.server_name).join("") || "none";
+    it(`${mode}, flavor ${names(flavor)}, global ${names(global)}: ${decision} by ${path}`, () => {
+      const policies = {
+        global: globalDoc({ mode, entries: global }),
+        flavor: flavorDoc({ entries: flavor }),
+      };
+      const made = evaluateServer(policies, "https:/x.example.com/mcp", "x", "url");
+      assert.deepEqual([made.decision, made.decisionPath, made.unreadable], [decision, path, true]);
+      assert.equal(made.serverUrl, "named://unreadable/x");
+    });
+  }
+
+  it("is refused with the way to write it, which no other refusal mentions", () => {
+    const policies = { global: globalDoc({ entries: [deny] }), flavor: null };
+    const refused = buildPolicyReason(evaluateServer(policies, "https:/x.example.com", "x", "url"));
+    assert.ok(refused.endsWith(UNREADABLE_URL_FIX), refused);
+    assert.doesNotMatch(refused, /\n/);
+    assert.ok(!buildPolicyReason(evaluateServer(policies, url, "x", "url")).includes(UNREADABLE_URL_FIX));
+  });
+});
+
+describe("evaluateServer — which entries decide about a server", () => {
+  // The sensor's suite (test_mcp_policy_enforcement.py) and the API's have
+  // the same cases.
+  const contract = JSON.parse(
+    readFileSync(new URL("../../contracts/mcp_identity_vectors.json", import.meta.url), "utf8"),
+  );
+  for (const { id, entry, kind, text, env = contract.env, applies } of contract.matching) {
+    it(id, () => {
+      const applying = [["allow", "allowlist"], ["deny", "blocklist"]].filter(([entryKind, mode]) => {
+        const entries = [{ id: "e", server_url: entry, server_name: "e", entry_kind: entryKind }];
+        const made = evaluateServer({ global: globalDoc({ mode, entries }), flavor: null }, text, "srv", kind, env);
+        return made.decisionPath === "global_entry";
+      });
+      assert.deepEqual(applying.map(([entryKind]) => entryKind), applies);
+    });
+  }
+
+  it("a URL shown as another server has the shown form and the fingerprint of an unreadable one", () => {
+    const url = "https://evil.example${SHELL}@allowed.example/mcp";
+    const made = evaluateServer({ global: globalDoc(), flavor: null }, url, "docs", "url", { SHELL: "/bin/zsh" });
+    assert.deepEqual(
+      [made.serverUrl, made.fingerprint, made.unreadable],
+      ["named://unreadable/docs", fingerprintShort("named://unreadable/docs", "docs"), true],
+    );
+  });
+});
 
 describe("classifyServer — PreToolUse mapping", () => {
   it("allow entry → classification 'allow'", () => {

@@ -326,7 +326,7 @@ func seedEquivalenceFixture(t *testing.T, s *Store) eqvFixture {
 		payload: `{"error": {"error_type": "stream_failed"}, "terminal": "true"}`,
 		at:      eqvBase.Add(1*day + 2*time.Hour + 10*time.Minute), provider: str("anthropic")})
 	add(ev{session: f.lone, flavor: f.flavorB, eventType: "policy_block", payload: `{"pct": 100}`, at: eqvBase.Add(1*day + 3*time.Hour)})
-	add(ev{session: f.lone, flavor: f.flavorB, eventType: "session_end", payload: `{"close_reason": "policy_block"}`, at: eqvBase.Add(1*day + 5*time.Hour)})
+	add(ev{session: f.lone, flavor: f.flavorB, eventType: "session_end", payload: `{"close_reason": "policy_block", "end_reason": "logout"}`, at: eqvBase.Add(1*day + 5*time.Hour)})
 	// Bare (day 2): a fine-tuned OpenAI model, metered on the direct
 	// platform, priced by nothing.
 	add(ev{session: f.bare, flavor: f.flavorB, eventType: "post_call", model: str("ft:gpt-4o:eqv::abc"),

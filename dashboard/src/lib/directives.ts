@@ -8,9 +8,11 @@
 // registry entry says which kind it is (CLIENT_TYPE_META), and a
 // session can override that with ``context.supports_directives``.
 
-import type { Session } from "@/lib/types";
+import type { CustomDirective, CustomDirectiveParameter, Session } from "@/lib/types";
 import { CLIENT_TYPE_META, isClientType } from "@/lib/agent-identity";
+import { jsonText } from "@/lib/json-text";
 import { isClaudeCodeSession } from "@/lib/models";
+import { isUuid } from "@/lib/uuid";
 
 /**
  * True when the session can receive and act on a directive:
@@ -91,7 +93,56 @@ export function hasLiveCustomDirectiveSession(sessions: Session[]): boolean {
   return liveSessions(sessions).some(sessionRunsCustomDirectives);
 }
 
+/** Where the Directives page sends a directive, or why it must not. */
+export type DirectivePageTarget =
+  | { fields: { session_id?: string; flavor: string }; problem: null }
+  | { fields: null; problem: string };
+
+/**
+ * The target of a send from the Directives page: every run of
+ * ``flavor`` that is not a sub-agent, or the one run named in the Run ID
+ * field. A run id that is missing or malformed is a problem to show,
+ * never a send to the flavor.
+ */
+export function directivePageTarget(
+  mode: "session" | "flavor",
+  runIdField: string,
+  flavor: string,
+): DirectivePageTarget {
+  if (mode === "flavor") return { fields: { flavor }, problem: null };
+  const runId = runIdField.trim();
+  if (runId === "") return { fields: null, problem: "Enter the run's ID to send to one run." };
+  if (!isUuid(runId)) {
+    return {
+      fields: null,
+      problem: "This is not a run ID. Enter the whole ID (36 characters), not its short form.",
+    };
+  }
+  return { fields: { session_id: runId, flavor }, problem: null };
+}
+
 /** "1 run" / "3 runs": how many runs a directive reached. */
 export function runCountLabel(count: number): string {
   return `${count} ${count === 1 ? "run" : "runs"}`;
+}
+
+/**
+ * A registered directive as its form reads it. Registration takes
+ * ``parameters`` as any JSON: what is not a list of objects is left out, and
+ * each parameter's name, type, description and options are made text. A ``default``
+ * stays as it was registered, because the form sends it back.
+ */
+export function withFormParameters(directive: CustomDirective): CustomDirective {
+  const registered: unknown = directive.parameters;
+  const parameters = (Array.isArray(registered) ? registered : [])
+    .filter((p): p is CustomDirectiveParameter => typeof p === "object" && p !== null)
+    .map((p) => ({
+      ...p,
+      name: jsonText(p.name ?? ""),
+      type: jsonText(p.type ?? "") as CustomDirectiveParameter["type"],
+      description: jsonText(p.description ?? ""),
+      // An empty option cannot be chosen: the select refuses one.
+      options: Array.isArray(p.options) ? p.options.map(jsonText).filter((option) => option !== "") : [],
+    }));
+  return { ...directive, parameters };
 }

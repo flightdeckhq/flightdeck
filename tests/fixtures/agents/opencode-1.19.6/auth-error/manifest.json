@@ -1,0 +1,90 @@
+{
+ "scenario": "auth-error",
+ "about": "a key the provider refuses with HTTP 401: the session and its message both say so",
+ "agent": "opencode",
+ "version": "1.19.6",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "Reply with the single word ok"
+  ]
+ ],
+ "config": {
+  "autoupdate": false,
+  "share": "disabled",
+  "permission": {
+   "*": "allow",
+   "read": "allow"
+  },
+  "mcp": {},
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "Stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     },
+     "small": {
+      "name": "small",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     }
+    }
+   }
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 1,
+   "errors": [
+    {
+     "name": "APIError",
+     "data": {
+      "message": "stub error text",
+      "statusCode": 401,
+      "isRetryable": false,
+      "responseHeaders": {
+       "content-length": "88",
+       "content-type": "application/json",
+       "date": "[error: 29 characters]",
+       "server": "[error: 27 characters]"
+      },
+      "responseBody": "{\"error\": {\"message\": \"stub error text\", \"type\": \"invalid_request_error\", \"code\": null}}",
+      "metadata": {
+       "url": "http://127.0.0.1:8080/v1/chat/completions"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

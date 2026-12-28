@@ -20,6 +20,7 @@
 // session itself ran 2.1.306 (`claude --version`): the variable
 // cannot be trusted for the version and the plugin does not use it.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -282,16 +283,14 @@ describe("recorded Claude Code 2.1.306 hooks replayed through the plugin", () =>
         interrupted: false,
       });
       // The tool's error text ("cannot access ...") must not leave the
-      // machine; the sanitised tool_input is governed by its own knob.
+      // machine, nor its input with either knob off.
       assert.equal(
         JSON.stringify(failed).includes("cannot access"),
         false,
         "the tool's error text must not leave the machine with capture off",
       );
-      if (knob.FLIGHTDECK_CAPTURE_TOOL_INPUTS === "false") {
-        assert.equal(failed.tool_input, null);
-        assert.equal(failed.has_content, false);
-      }
+      assert.equal(failed.tool_input, null);
+      assert.equal(failed.has_content, false);
     }
   });
 

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -144,5 +146,42 @@ func TestLoad_MetricsPort_OutOfRangePanics(t *testing.T) {
 			}()
 			Load()
 		})
+	}
+}
+
+// OTLP content is stored when declared unless the operator turned it off,
+// and a value that is neither refuses the start, naming both, as in
+// ingestion: a typo must not leave content on.
+func TestLoad_OTLPContent(t *testing.T) {
+	t.Setenv("FLIGHTDECK_POSTGRES_URL", "postgres://test")
+	load := func() (got, refusal string) {
+		defer func() {
+			if r := recover(); r != nil {
+				refusal = fmt.Sprint(r)
+			}
+		}()
+		return Load().OTLPContent, ""
+	}
+	t.Setenv("FLIGHTDECK_OTLP_CONTENT", "")
+	if err := os.Unsetenv("FLIGHTDECK_OTLP_CONTENT"); err != nil {
+		t.Fatal(err)
+	}
+	if got, refusal := load(); got != OTLPContentDeclared || refusal != "" {
+		t.Errorf("unset: %q, refusal %q", got, refusal)
+	}
+	for raw, want := range map[string]string{"": OTLPContentDeclared, "declared": OTLPContentDeclared, "off": OTLPContentOff} {
+		t.Setenv("FLIGHTDECK_OTLP_CONTENT", raw)
+		if got, refusal := load(); got != want || refusal != "" {
+			t.Errorf("%q: %q, refusal %q, want %q", raw, got, refusal, want)
+		}
+	}
+	for _, raw := range []string{"of", "OFF", "false", "none", " off"} {
+		t.Setenv("FLIGHTDECK_OTLP_CONTENT", raw)
+		got, refusal := load()
+		for _, part := range []string{"FLIGHTDECK_OTLP_CONTENT", `"declared"`, `"off"`, fmt.Sprintf("%q", raw)} {
+			if !strings.Contains(refusal, part) {
+				t.Errorf("%q: loaded %q, refusal %q does not name %s", raw, got, refusal, part)
+			}
+		}
 	}
 }

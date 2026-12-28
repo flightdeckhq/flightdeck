@@ -1,0 +1,8 @@
+{
+ "sessionId": "925aac94-2b3c-40f8-80e1-103ae8543536",
+ "timestamp": 1798209923086,
+ "cwd": "/home/user/project",
+ "prompt": "go",
+ "transformedPrompt": "<current_datetime>2026-12-25T14:45:23.083+00:00</current_datetime>\n\ngo",
+ "traceparent": "00-4ca3b862f1d05895d9b4220d6c09c593-4d160de1c2df771f-01"
+}

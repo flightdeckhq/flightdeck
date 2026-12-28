@@ -132,7 +132,8 @@ class ErrorClassification:
 # must stay install-optional (a user with ``openai`` but not ``anthropic``
 # installed cannot pay a hard import cost).
 #
-# Exception class names (SDK, stdlib and httpx) that mean the request or
+# Exception class names (SDK, stdlib and httpx; litellm's is ``Timeout``)
+# that mean the request or
 # the response timed out. Shared with the stream guard, which reports such
 # a failure with ``abort_reason=timeout`` whatever its classification.
 TIMEOUT_EXCEPTION_NAMES: tuple[str, ...] = (
@@ -143,6 +144,7 @@ TIMEOUT_EXCEPTION_NAMES: tuple[str, ...] = (
     "ReadTimeout",
     "WriteTimeout",
     "PoolTimeout",
+    "Timeout",
 )
 
 
@@ -237,6 +239,12 @@ _CLASS_TO_TYPE: list[tuple[tuple[str, ...], ErrorType]] = [
     # filter replacing the completion.
     (("LengthFinishReasonError",), ErrorType.INVALID_REQUEST),
     (("ContentFilterFinishReasonError",), ErrorType.CONTENT_FILTER),
+    # litellm raises these three, subclasses of its BadRequestError, for a
+    # prompt over the model's window, a provider's content filter and a
+    # parameter the model does not take.
+    (("ContextWindowExceededError",), ErrorType.CONTEXT_OVERFLOW),
+    (("ContentPolicyViolationError",), ErrorType.CONTENT_FILTER),
+    (("UnsupportedParamsError",), ErrorType.INVALID_REQUEST),
     (("NotFoundError",), ErrorType.NOT_FOUND),
     (("UnprocessableEntityError",), ErrorType.INVALID_REQUEST),
     (("BadRequestError",), ErrorType.INVALID_REQUEST),
@@ -316,6 +324,9 @@ def _override_from_status_and_code(
     # message, not its type, says the cap was hit.
     if http_status == 429 and _mentions_billing(message_hint):
         return ErrorType.QUOTA_EXCEEDED
+    # litellm raises some providers' 404 as its general APIError.
+    if http_status == 404:
+        return ErrorType.NOT_FOUND
     if http_status == 413:
         return ErrorType.REQUEST_TOO_LARGE
     if http_status == 529:  # Anthropic-specific "overloaded"
@@ -338,13 +349,59 @@ def _override_from_status_and_code(
     return base
 
 
+# The string codes a provider names a failure with, in lower case. They are
+# those of Google's Interactions API, which sends the same code in the body
+# of an HTTP error, in an ``error`` event of a stream and among the
+# ``errors`` of an interaction that failed after an HTTP 200, where they are
+# gRPC status names (``RESOURCE_EXHAUSTED``).
+_FAILURE_CODE_TO_TYPE: dict[str, ErrorType] = {
+    "authentication": ErrorType.AUTHENTICATION,
+    "unauthenticated": ErrorType.AUTHENTICATION,
+    "permission_denied": ErrorType.PERMISSION,
+    "not_found": ErrorType.NOT_FOUND,
+    "model_not_found": ErrorType.NOT_FOUND,
+    "rate_limit_exceeded": ErrorType.RATE_LIMIT,
+    "too_many_requests": ErrorType.RATE_LIMIT,
+    "resource_exhausted": ErrorType.RATE_LIMIT,
+    # The daily quota; a depleted credit balance.
+    "quota_exceeded": ErrorType.QUOTA_EXCEEDED,
+    "payment_required": ErrorType.QUOTA_EXCEEDED,
+    "service_unavailable": ErrorType.OVERLOADED,
+    "unavailable": ErrorType.OVERLOADED,
+    "deadline_exceeded": ErrorType.TIMEOUT,
+    "gateway_timeout": ErrorType.TIMEOUT,
+    "api_error": ErrorType.API_ERROR,
+    "internal": ErrorType.API_ERROR,
+    "safety": ErrorType.CONTENT_FILTER,
+    "recitation": ErrorType.CONTENT_FILTER,
+    "prohibited_content": ErrorType.CONTENT_FILTER,
+    "spii": ErrorType.CONTENT_FILTER,
+    "blocklist": ErrorType.CONTENT_FILTER,
+    "content_blocked": ErrorType.CONTENT_FILTER,
+    "image_safety": ErrorType.CONTENT_FILTER,
+    "image_prohibited_content": ErrorType.CONTENT_FILTER,
+    "image_recitation": ErrorType.CONTENT_FILTER,
+    "invalid_request": ErrorType.INVALID_REQUEST,
+    "invalid_argument": ErrorType.INVALID_REQUEST,
+    "failed_precondition": ErrorType.INVALID_REQUEST,
+    "out_of_range": ErrorType.INVALID_REQUEST,
+    "parameter_unknown": ErrorType.INVALID_REQUEST,
+    "already_exists": ErrorType.INVALID_REQUEST,
+    "aborted": ErrorType.INVALID_REQUEST,
+    "unimplemented": ErrorType.INVALID_REQUEST,
+}
+
+
 # ---------------------------------------------------------------------------
 # google-genai. Its ``APIError`` (``ClientError`` for 4xx, ``ServerError``
 # for 5xx) carries the HTTP status as ``code``, the canonical gRPC status
 # name as ``status`` (``RESOURCE_EXHAUSTED``, ``INVALID_ARGUMENT``, ...)
 # and the response's error body as ``details``. The class names say only
 # client or server side, so the status decides the type, with the body's
-# ``google.rpc`` details where one status covers two outcomes.
+# ``google.rpc`` details where one status covers two outcomes. The errors of
+# its Interactions API (``GenAiError`` and the classes the SDK raises in its
+# place) carry the HTTP status as ``status_code`` and the error body as
+# ``body``, whose ``code`` is a string (see ``_FAILURE_CODE_TO_TYPE``).
 # ---------------------------------------------------------------------------
 
 # The module the SDK's exceptions live in.
@@ -393,29 +450,39 @@ def _is_google_error(exc: BaseException) -> bool:
 _GOOGLE_ERROR_TEXT_LIMIT = 64 * 1024
 
 
+def _parsed_error_text(value: Any) -> dict[str, Any] | None:
+    """The JSON object ``value`` is the text of; ``None`` for any other
+    value and for a text over :data:`_GOOGLE_ERROR_TEXT_LIMIT`."""
+    if (
+        not isinstance(value, str)
+        or len(value) > _GOOGLE_ERROR_TEXT_LIMIT
+        or not value.lstrip().startswith("{")
+    ):
+        return None
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _google_error_body(exc: BaseException) -> dict[str, Any] | None:
     """The error object of a google-genai error's body (``{"error":
     {...}}``'s inner object, or the body itself). The SDK keeps the body
     as text, under ``message`` with the HTTP reason phrase as ``status``,
     when the response did not declare JSON (its async stream over
     aiohttp, whose error responses come typed as an event stream): that
-    text is parsed."""
+    text is parsed. An Interactions API error keeps it under ``body``, as
+    text or already parsed."""
     body = getattr(exc, "details", None)
     if not isinstance(body, dict):
+        body = getattr(exc, "body", None)
+    if not isinstance(body, dict):
+        body = _parsed_error_text(body)
+    if body is None:
         return None
-    text = body.get("message")
-    if (
-        "error" not in body
-        and isinstance(text, str)
-        and len(text) <= _GOOGLE_ERROR_TEXT_LIMIT
-        and text.lstrip().startswith("{")
-    ):
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict):
-            body = parsed
+    if "error" not in body:
+        body = _parsed_error_text(body.get("message")) or body
     inner = body.get("error")
     return inner if isinstance(inner, dict) else body
 
@@ -432,15 +499,30 @@ def _google_error_details(exc: BaseException) -> list[dict[str, Any]]:
         return []
 
 
+def _google_error_code(exc: BaseException) -> str | None:
+    """The string ``code`` of a google-genai error's body: an Interactions
+    API error's. A ``generateContent`` error's code is the HTTP status, a
+    number, and gives ``None``."""
+    try:
+        body = _google_error_body(exc)
+        code = body.get("code") if body is not None else None
+    except Exception:
+        return None
+    return code if isinstance(code, str) and code else None
+
+
 def _google_detail_kind(detail: dict[str, Any]) -> str:
     kind = detail.get("@type")
     return kind if isinstance(kind, str) else ""
 
 
 def _google_error_type(exc: BaseException, http_status: int | None) -> ErrorType:
-    """The taxonomy entry for a google-genai ``APIError`` by its status,
-    refined by the body's details: a per-day quota on a 429, a rejected
-    API key on a 400."""
+    """The taxonomy entry for a google-genai error: by the body's details
+    (a per-day quota on a 429, a rejected API key on a 400), then by its
+    string code when it has one the table knows, then by its status. An
+    error with no status is a request that was not answered: a timeout by
+    its class name (the Interactions API's ``APITimeoutError``), else an API
+    error."""
     details = _google_error_details(exc)
     if http_status == 429:
         for detail in details:
@@ -450,15 +532,19 @@ def _google_error_type(exc: BaseException, http_status: int | None) -> ErrorType
                 quota = violation.get("quotaId") if isinstance(violation, dict) else None
                 if isinstance(quota, str) and _GOOGLE_DAILY_QUOTA_MARKER in quota.lower():
                     return ErrorType.QUOTA_EXCEEDED
-        return ErrorType.RATE_LIMIT
     for detail in details:
         if (
             _google_detail_kind(detail).endswith(_GOOGLE_ERROR_INFO)
             and detail.get("reason") in _GOOGLE_AUTH_REASONS
         ):
             return ErrorType.AUTHENTICATION
+    by_code = _FAILURE_CODE_TO_TYPE.get((_google_error_code(exc) or "").lower())
+    if by_code is not None:
+        return by_code
     if http_status is None:
-        return ErrorType.API_ERROR
+        # No answer: the request timed out or never got through.
+        timed_out = type(exc).__name__ in TIMEOUT_EXCEPTION_NAMES
+        return ErrorType.TIMEOUT if timed_out else ErrorType.API_ERROR
     mapped = _GOOGLE_STATUS_TO_TYPE.get(http_status)
     if mapped is not None:
         return mapped
@@ -521,6 +607,38 @@ def _provider_from_module(module_name: str) -> str:
     return "unknown"
 
 
+_LITELLM_MODULE = "litellm"
+_HTTP_STATUS_NOT_FOUND = 404
+
+
+def _behind_litellm(exc: BaseException) -> BaseException:
+    """The error litellm raised ``exc`` in place of, when ``exc`` hides what
+    the provider answered; else ``exc``. Two of litellm's do:
+
+    * ``MidStreamFallbackError``, which a stream that fails raises so that
+      a Router runs its fallbacks, carries it as ``original_exception``.
+    * ``APIConnectionError``, which litellm 1.83 raises with a status of 500
+      for the error of a provider it has no mapping for, is raised while
+      that error is handled. Only a 404 is looked for: every other status
+      keeps litellm's own reading.
+    """
+    if not type(exc).__module__.startswith(_LITELLM_MODULE):
+        return exc
+    name = type(exc).__name__
+    if name == "MidStreamFallbackError":
+        original = getattr(exc, "original_exception", None)
+        return original if isinstance(original, BaseException) else exc
+    if name == "APIConnectionError":
+        handled = exc.__cause__ or exc.__context__
+        if (
+            handled is not None
+            and type(handled).__module__.startswith(_LITELLM_MODULE)
+            and getattr(handled, "status_code", None) == _HTTP_STATUS_NOT_FOUND
+        ):
+            return handled
+    return exc
+
+
 def classify_exception(
     exc: BaseException,
     *,
@@ -549,10 +667,15 @@ def classify_exception(
     ``_PARSE_FAILURE_DETAILS`` carry a sensor-authored message under
     either posture, which echoes nothing from the provider.
 
+    An error litellm raised in place of the provider's is classified as the
+    provider's (:func:`_behind_litellm`); ``error_message`` still names the
+    exception the caller sees.
+
     Never raises. An internal failure falls through to
     ``error_type="other"``.
     """
     try:
+        raised, exc = exc, _behind_litellm(exc)
         cls_name = type(exc).__name__
         module = type(exc).__module__
         provider = provider_hint or _provider_from_module(module)
@@ -569,7 +692,9 @@ def classify_exception(
         retry_after = _extract_retry_after(exc)
         google = _is_google_error(exc)
         if google:
-            provider_error_code = provider_error_code or _google_status(exc)
+            provider_error_code = (
+                provider_error_code or _google_error_code(exc) or _google_status(exc)
+            )
             if retry_after is None:
                 retry_after = _google_retry_after(exc)
 
@@ -599,7 +724,9 @@ def classify_exception(
         if parse_failure is not None:
             message = f"{cls_name}: {parse_failure[1]}"
         else:
-            message = _redacted_message(exc, cls_name, capture_prompts=capture_prompts)
+            message = _redacted_message(
+                raised, type(raised).__name__, capture_prompts=capture_prompts
+            )
         retryable = _RETRYABLE.get(base, False)
 
         return ErrorClassification(
@@ -705,6 +832,43 @@ def classify_stop_reason(
         )
     except Exception:  # pragma: no cover — defence in depth
         return None
+
+
+def classify_failure_code(
+    code: str,
+    *,
+    provider: str,
+    http_status: int | None = STOP_REASON_HTTP_STATUS,
+    is_stream_error: bool = False,
+    request_id: str | None = None,
+) -> ErrorClassification:
+    """Classify a failure the provider named by code in an answer rather
+    than by raising: an HTTP 200 response that says it failed, or an error
+    event of a stream (``http_status`` ``None``).
+
+    The code decides the type (:data:`_FAILURE_CODE_TO_TYPE`, any case;
+    ``other`` when it is not there), unless ``is_stream_error`` says the
+    stream had delivered data. ``error_message`` names the code only, never
+    the provider's text, so the result is safe under capture-off."""
+    if is_stream_error:
+        error_type = ErrorType.STREAM_ERROR
+    else:
+        error_type = _FAILURE_CODE_TO_TYPE.get(code.lower(), ErrorType.OTHER)
+    return ErrorClassification(
+        error_type=error_type,
+        provider=provider,
+        http_status=http_status,
+        provider_error_code=code,
+        error_message=f"error_code={code}",
+        request_id=request_id,
+        retry_after=None,
+        is_retryable=_RETRYABLE.get(error_type, False),
+    )
+
+
+def is_timeout_code(code: str) -> bool:
+    """Whether a provider's failure code means the call timed out."""
+    return _FAILURE_CODE_TO_TYPE.get(code.lower()) is ErrorType.TIMEOUT
 
 
 # ---------------------------------------------------------------------------

@@ -224,6 +224,29 @@ SIGNALS_WITHOUT_TEXT_DATA: dict[str, dict[str, Any]] = {
         "signal": "elicitation_responded",
         "signal_data": {"mcp_server": "e2e-asker", "mode": "form", "action": "decline"},
     },
+    "signal_turn_interrupted": {
+        "signal": "turn_ended",
+        "signal_data": {
+            "outcome": "interrupted",
+            "interrupted_by": "user",
+            "reason": "permission_denied",
+            "via": "terminal",
+        },
+    },
+    "signal_skill_command_requested": {
+        "signal": "skill_command_requested",
+        "signal_data": {
+            "tool_name": "Bash",
+            "command_name": "pr-summary",
+            "command_source": "plugin",
+            "invoked_by": "user",
+            "command": "gh pr diff --stat",
+        },
+    },
+    "signal_directory_added": {
+        "signal": "directory_added",
+        "signal_data": {"source": "slash_command", "directory": "/work/e2e-other"},
+    },
 }
 SIGNALS_WITHOUT_TEXT = (
     "signal_notification",
@@ -653,8 +676,9 @@ def _post_session_events(
         elif extra in SIGNALS_WITHOUT_TEXT:
             # A Claude Code notification, an auto-mode denial, a slash
             # command, a finished task, a directory change, a settings
-            # change and a declined MCP form as session_signal events,
-            # seeded without their text.
+            # change, a declined MCP form, an interrupted turn, a skill's
+            # shell command and an added directory as session_signal
+            # events, seeded without their text.
             # T126 reads their feed lines.
             if extra in SIGNALS_WITHOUT_TEXT_DATA:
                 signal_fields_b: dict[str, Any] = dict(SIGNALS_WITHOUT_TEXT_DATA[extra])

@@ -131,25 +131,34 @@ var sqliteQueries = queries{
 		WHERE session_id = $1`,
 
 	// json($2) marks the dict as a JSON value, so json_insert appends
-	// an object rather than a string.
+	// an object rather than a string. The list is the client's: a value
+	// that is not an array is taken as an empty list, and the CASE keeps
+	// json_extract off an element that is not an object, since it refuses
+	// the plain text json_each yields for a string as malformed JSON.
 	appendMCPServer: `
 		UPDATE sessions
 		SET context = json_set(
 			COALESCE(context, '{}'),
 			'$.mcp_servers',
-			json_insert(COALESCE(json_extract(context, '$.mcp_servers'), '[]'), '$[#]', json($2))
+			json_insert(CASE WHEN json_type(context, '$.mcp_servers') = 'array'
+			                 THEN json_extract(context, '$.mcp_servers') ELSE '[]' END,
+			            '$[#]', json($2))
 		)
 		WHERE session_id = $1
 		  AND NOT EXISTS (
 			SELECT 1
-			  FROM json_each(COALESCE(context, '{}'), '$.mcp_servers') AS s
-			 WHERE json_extract(s.value, '$.name') = $3
-			   AND COALESCE(json_extract(s.value, '$.server_url'), '') = COALESCE($4, '')
+			  FROM json_each(CASE WHEN json_type(context, '$.mcp_servers') = 'array'
+			                      THEN json_extract(context, '$.mcp_servers') ELSE '[]' END) AS s
+			 WHERE CASE WHEN s.type = 'object'
+			            THEN json_extract(s.value, '$.name') = $3
+			             AND COALESCE(json_extract(s.value, '$.server_url'), '') = COALESCE($4, '')
+			       END
 		  )`,
 
 	updateSessionFromCall: `
 		UPDATE sessions
-		SET model = COALESCE(NULLIF($2, ''), model),
+		SET model = CASE WHEN $4 THEN COALESCE(NULLIF($2, ''), model)
+		                 ELSE COALESCE(model, NULLIF($2, '')) END,
 		    framework = COALESCE(framework, NULLIF($3, '')),
 		    context = CASE
 		        WHEN $3 <> ''
@@ -179,6 +188,11 @@ var sqliteQueries = queries{
 		WHERE e.model IS NOT NULL AND e.model_requested IS NULL
 		ORDER BY e.occurred_at
 		LIMIT $1`,
+
+	// No row lock, for the same reason.
+	storedHasContent: `
+		SELECT has_content FROM events
+		WHERE id = $1 AND occurred_at = $2`,
 }
 
 // bumpParentSQLite is BumpParentLastSeen's write on SQLite: the prior
@@ -305,8 +319,8 @@ func (w *Writer) reapOrphansSQLite(ctx context.Context, cutoffSecs int64) ([]fle
 		}
 		p := fleetNotifyPayload{SessionID: e.sessionID, EventType: orphanCloseEventType}
 		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO events (session_id, flavor, event_type, payload)
-			VALUES ($1, $2, $3, json_object('close_reason', 'orphan_timeout'))
+			INSERT INTO events (session_id, flavor, event_type, payload, holds_content)
+			VALUES ($1, $2, $3, json_object('close_reason', 'orphan_timeout'), FALSE)
 			RETURNING CAST(id AS TEXT)`, e.sessionID, e.flavor, orphanCloseEventType).Scan(&p.EventID); err != nil {
 			return nil, err
 		}

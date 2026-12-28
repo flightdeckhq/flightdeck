@@ -464,10 +464,13 @@ def _litellm_response(cost: Any) -> ModelResponse:
     return response
 
 
-def test_litellm_reports_its_computed_cost() -> None:
-    details = LitellmProvider().call_details(_litellm_response(0.0042))
+@pytest.mark.parametrize("cost", [0.0042, 0.0])
+def test_litellm_reports_its_computed_cost(cost: float) -> None:
+    """A whole response's zero is a price like any other (a free model, an
+    answer from litellm's cache)."""
+    details = LitellmProvider().call_details(_litellm_response(cost))
     assert details == CallDetails(
-        model_served="claude-sonnet-4-5", cost_reported=0.0042, cost_source="agent"
+        model_served="claude-sonnet-4-5", cost_reported=cost, cost_source="agent"
     )
 
 

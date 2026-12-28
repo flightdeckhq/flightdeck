@@ -13,7 +13,7 @@ const NO_EVENTS: AgentEvent[] = [];
 
 /** One load of a window. A new object per range pick and per reload,
  *  so picking a range again (1m → 1h → 1m) or a reload after the live
- *  stream reconnected is a new load, not the old one. */
+ *  stream opened is a new load, not the old one. */
 interface WindowRequest {
   range: TimeRange;
   reloadKey: number;
@@ -93,9 +93,9 @@ async function drainWindow(
  * Returns the events loaded so far, oldest first, updated after every
  * page; the previous range's events stay until the new range's first
  * page arrives. A range change or unmount aborts the drain in flight.
- * A new ``reloadKey`` loads the window again, ending now: Fleet passes
- * the store's ``resyncSeq``, so events sent while the live stream was
- * down are loaded once it is back.
+ * A new ``reloadKey`` loads the window again, ending now: Fleet changes
+ * it when the live stream first opens and after every reconnect
+ * (``useFleetWindow``), so events the stream did not carry are loaded.
  */
 export function useHistoricalEvents(timeRange: TimeRange, reloadKey = 0) {
   const request = useMemo<WindowRequest>(

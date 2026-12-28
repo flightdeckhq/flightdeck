@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 )
 
 // The fixed identity of a GenAI session.
@@ -61,7 +61,7 @@ func newTraceIdentity(resource json.RawMessage, label string) traceIdentity {
 	id := traceIdentity{
 		flavor:    get(attrFlavor),
 		agentType: get(attrAgentType),
-		user:      get(attrUserID),
+		user:      get(attrFlightdeckUser),
 		host:      get(attrHostName),
 		billing:   get(attrBillingMode),
 	}
@@ -76,6 +76,9 @@ func newTraceIdentity(resource json.RawMessage, label string) traceIdentity {
 	}
 	if !validAgentTypes[id.agentType] {
 		id.agentType = defaultAgentType
+	}
+	if id.user == "" {
+		id.user = get(attrUserID)
 	}
 	if id.user == "" {
 		id.user = get(attrUserName)

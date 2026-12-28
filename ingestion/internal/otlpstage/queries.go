@@ -37,6 +37,9 @@ type queries struct {
 	// sweepContent deletes one batch of content past the backstop age:
 	// $1 the cutoff, $2 the batch size.
 	sweepContent string
+	// sweepAllContent deletes one batch of content whatever its age: $1
+	// the batch size.
+	sweepAllContent string
 
 	// keyArgs renders a list of record keys as the arguments the
 	// IN-list statements above take after token_key and trace_id (two

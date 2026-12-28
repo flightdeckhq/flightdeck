@@ -44,6 +44,12 @@ func TestNormalizeModelFields(t *testing.T) {
 				Provider: "anthropic", BillingMode: "subscription"},
 		},
 		{
+			name: "a context-window tag leaves the canonical model; requested keeps it",
+			in:   consumer.EventPayload{EventType: "tool_call", ClientType: "claude_code", Model: "claude-opus-5-5[1m]"},
+			want: consumer.EventPayload{EventType: "tool_call", ClientType: "claude_code",
+				Model: "claude-opus-5-5", ModelRequested: "claude-opus-5-5[1m]", Provider: "anthropic"},
+		},
+		{
 			name: "values the client sent are kept",
 			in: consumer.EventPayload{EventType: "post_call", ClientType: "claude_code",
 				Model: "global.anthropic.claude-opus-4-6-v1", Provider: "anthropic",

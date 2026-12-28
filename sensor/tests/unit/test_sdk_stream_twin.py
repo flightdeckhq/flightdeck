@@ -258,6 +258,61 @@ def test_a_twin_dropped_mid_read_is_settled_without_the_cyclic_collector(
         gc.enable()
 
 
+class ClosableStream(SDKStream):
+    """A stream with a sync and an async close, which can fail."""
+
+    def __init__(self, chunks: list[str], *, close_fails: Exception | None = None) -> None:
+        super().__init__(chunks)
+        self.closes = 0
+        self.close_fails = close_fails
+
+    def close(self) -> str:
+        self.closes += 1
+        if self.close_fails is not None:
+            raise self.close_fails
+        return "closed"
+
+    async def aclose(self) -> str:
+        return self.close()
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["close", "aclose"])
+@pytest.mark.parametrize("fails", [False, True], ids=["closes", "raises"])
+def test_closing_the_twin_settles_the_call_and_is_the_sdks_close(
+    session: Session, monkeypatch: pytest.MonkeyPatch, is_async: bool, fails: bool
+) -> None:
+    """The call is reported before the stream closes, and the caller gets
+    what the SDK's close returns or raises; a settle that fails leaves the
+    close as it is."""
+    failure = OSError("the socket's own")
+    stream = ClosableStream(["a", "b"], close_fails=failure if fails else None)
+    guard, _mark = _guard(session, stream)
+    twin = base.sdk_stream_twin(guard, sending=SENDING, closing=("close", "aclose", "no_such"))
+    assert next(twin) == "a"
+
+    def _close() -> Any:
+        return asyncio.run(twin.aclose()) if is_async else twin.close()
+
+    if fails:
+        with pytest.raises(OSError) as raised:
+            _close()
+        assert raised.value is failure
+    else:
+        assert _close() == "closed"
+    assert stream.closes == 1
+    (post_call,) = events_of(session, "post_call")
+    assert post_call["streaming"]["final_outcome"] == "aborted"
+
+    def _raises() -> None:
+        raise RuntimeError("the sensor's own")
+
+    monkeypatch.setattr(guard, "settle_closed", _raises)
+    if not fails:
+        assert _close() == "closed"
+        assert stream.closes == 2
+    assert not hasattr(twin, "no_such")
+
+
 def test_a_copy_reads_as_the_sdk_streams_copy(session: Session) -> None:
     stream = SDKStream(["a", "b"])
     guard, _mark = _guard(session, stream)

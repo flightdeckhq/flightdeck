@@ -1,6 +1,7 @@
 // claude_code/control.mjs: how a directive becomes a stopped session, a
 // budget notice and the events it owes, and the gate's decision.
 
+import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,6 +21,7 @@ import {
 } from "../hooks/scripts/claude_code/control.mjs";
 import { setDirectiveSink } from "../hooks/scripts/core/poster.mjs";
 import { readControlState, updateControlState } from "../hooks/scripts/core/state.mjs";
+import { startFaultyServer } from "./contract_harness.mjs";
 
 let root;
 let savedData;
@@ -127,7 +129,16 @@ describe("gateDecision", () => {
     assert.equal(await gateDecision({ cfg, hookName: "PreToolUse", sessionIds: ["s1"], stopOnly: true }), null);
     const first = await gateDecision({ cfg, hookName: "PreToolUse", sessionIds: ["s1"] });
     assert.match(first.systemMessage, /warning threshold/);
+    assert.equal("decision" in first, false);
     assert.equal(await gateDecision({ cfg, hookName: "PreToolUse", sessionIds: ["s1"] }), null);
+  });
+
+  it("answers a prompt with a decision only for a stopped session, since Claude Code blocks on one", async () => {
+    recentPoll();
+    assert.equal(await gateDecision({ cfg, hookName: "UserPromptSubmit", sessionIds: ["s1"] }), null);
+    recordDirective(true, "s1", { id: "g", action: "degrade", degrade_to: "claude-haiku-5-5" });
+    const notice = await gateDecision({ cfg, hookName: "UserPromptSubmit", sessionIds: ["s1"] });
+    assert.deepEqual(Object.keys(notice), ["systemMessage"]);
   });
 
   it("polls the heartbeat for a pending stop when the session has been quiet, and allows when the server is down", async () => {
@@ -195,6 +206,28 @@ describe("sendPendingControlEvents", () => {
     } finally {
       server.closeAllConnections();
       server.close();
+    }
+  });
+});
+
+describe("the turn of a directive's events", () => {
+  it("is the one the directive arrived in, on a second attempt too, and none for a record without one", async () => {
+    const capture = await startFaultyServer();
+    try {
+      const cfg = { enforcement: true, server: `http://127.0.0.1:${capture.port}`, token: "t" };
+      const warn = { action: "warn", reason: "token_budget_warning" };
+      recordDirective(true, "s1", { id: "a", ...warn }, "prompt-1");
+      // As an earlier plugin release recorded it.
+      recordDirective(true, "s1", { id: "b", ...warn });
+      capture.fail(() => true);
+      for (const turn of ["prompt-2", "prompt-3"]) {
+        await sendPendingControlEvents({ cfg, sessionId: "s1", basePayload: { ...base, turn_id: turn } });
+      }
+      assert.deepEqual(capture.attempts().map((b) => b.turn_id), ["prompt-1", undefined, "prompt-1"]);
+      assert.deepEqual(readControlState("s1").pending, []);
+    } finally {
+      capture.server.closeAllConnections();
+      capture.server.close();
     }
   });
 });

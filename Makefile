@@ -1,4 +1,4 @@
-.PHONY: help build build-webui build-flightdeck run-flightdeck test-flightdeck lint-flightdeck lint-playground test test-plugin test-integration test-go-db test-sensor-e2e test-e2e test-e2e-ui seed-e2e lint dev dev-restart dev-reset down logs dev-split test-split down-split release-prep release-tag version-check installer-copies vuln-scan release-snapshot pypi-wheels pricing-refresh playground-anthropic playground-openai playground-google-genai playground-langchain playground-langgraph playground-llamaindex playground-crewai playground-litellm playground-mcp playground-claude-code playground-bifrost playground-policies playground-subagents-crewai playground-subagents-langgraph playground-mcp-policy-warn playground-mcp-policy-block playground-mcp-policy-block-on-uncertainty playground-mcp-policy-blocklist playground-mcp-policy-crewai playground-mcp-policy-langgraph playground-mcp-policy-langchain playground-mcp-policy-llamaindex playground-mcp-policy-template-apply playground-anthropic-platforms playground-claude-agent-sdk playground-stream-capture playground-parse-litellm-routes playground-lazy-patch-signals playground-agent-handoff playground-llamaindex-agents playground-genai-pydantic-ai playground-genai-strands playground-genai-openai-agents playground-genai-google-adk playground-all playground-openai-agents playground-langgraph-runnable-nodes playground-deepagents playground-google-adk playground-litellm-router playground-litellm-callback-sdk-calls test-integration-google-adk
+.PHONY: help build build-webui build-flightdeck run-flightdeck test-flightdeck lint-flightdeck lint-playground test test-plugin test-integration test-go-db test-scale test-sensor-e2e test-e2e test-e2e-ui seed-e2e lint dev dev-restart dev-reset down logs dev-split test-split down-split release-prep release-tag version-check installer-copies vuln-scan release-snapshot pypi-wheels pricing-refresh playground-anthropic playground-openai playground-google-genai playground-langchain playground-langgraph playground-llamaindex playground-crewai playground-litellm playground-mcp playground-claude-code playground-bifrost playground-policies playground-subagents-crewai playground-subagents-langgraph playground-mcp-policy-warn playground-mcp-policy-block playground-mcp-policy-block-on-uncertainty playground-mcp-policy-blocklist playground-mcp-policy-crewai playground-mcp-policy-langgraph playground-mcp-policy-langchain playground-mcp-policy-llamaindex playground-mcp-policy-template-apply playground-anthropic-platforms playground-claude-agent-sdk playground-stream-capture playground-parse-litellm-routes playground-lazy-patch-signals playground-agent-handoff playground-llamaindex-agents playground-genai-pydantic-ai playground-genai-strands playground-genai-openai-agents playground-genai-google-adk playground-all playground-openai-agents playground-langgraph-runnable-nodes playground-deepagents playground-google-adk playground-litellm-router playground-litellm-callback-sdk-calls playground-google-interactions test-integration-google-adk
 
 # ---------------------------------------------------------------------------
 # Python interpreter resolution.
@@ -10,7 +10,7 @@
 # pinned the right interpreter at job start.
 #
 # Required Python for the playground and integration tests: 3.11 ≤ x < 3.14.
-# The sensor itself supports 3.14 (sensor/pyproject.toml requires-python),
+# The sensor itself supports 3.14 and 3.15 (sensor/pyproject.toml requires-python),
 # but crewai 1.x declares <3.14 and is not installed there, so its demos
 # and tests would SKIP. The single 3.12 venv discipline is what
 # eliminates that "silent skip on wrong Python" failure mode.
@@ -145,6 +145,10 @@ test-integration-google-adk: ## Run the Google ADK integration test against the 
 test-go-db: ## Run the Go tests that need Postgres or NATS (requires the dev stack on Postgres)
 	$(STACK_ENV); ./scripts/go-db-tests.sh
 
+test-scale: ## The scale check: time the dashboard's requests on seeded 100k and 1M event histories (SCALE_DIR required; SCALE_POSTGRES_URL adds Postgres; CONTRIBUTING.md)
+	@test -n "$$SCALE_DIR" || { echo "test-scale: set SCALE_DIR to a directory for the fixtures (about 3 GB for SQLite)"; exit 2; }
+	cd api && go test -tags scale ./internal/store/ -run TestScale -count=1 -timeout 180m -v
+
 test-sensor-e2e: ## Run sensor respx-driven end-to-end tests against the dev stack (starts it when none runs)
 	@[ -n "$$FLIGHTDECK_TEST_BASE_URL" ] || scripts/dev-stack.sh up $(DB)
 	$(STACK_ENV); $(PYTHON) -m pytest tests/integration/test_sensor_e2e.py -p no:respx -v
@@ -191,7 +195,7 @@ down-split: ## Remove the split test stack and its volumes (test data only)
 # script against a live provider; NONE of these run in CI (they cost
 # money and need real API keys). Run manually before a release that
 # touches framework-emission behaviour and document the results in
-# the matching audit doc.
+# the pull request description.
 #
 # Each playground script self-skips (exit 2) when the relevant API
 # key / framework / optional gateway URL is missing, so the matrix
@@ -243,6 +247,9 @@ playground-openai: ## Rule 40d playground: OpenAI SDK. Requires OPENAI_API_KEY.
 
 playground-google-genai: ## Rule 40d playground: google-genai (Gemini API): generate, stream, async, chat, automatic function calling, thinking, embeddings and a policy block. Requires GEMINI_API_KEY.
 	$(PYTHON) playground/43_google_genai.py
+
+playground-google-interactions: ## Rule 40d playground: google-genai's Interactions API: whole, streamed, async, raw view, a second turn, a function call, Google Search, URL context, a policy block and background runs. Requires GEMINI_API_KEY.
+	$(PYTHON) playground/52_google_interactions.py
 
 playground-openai-floor: ## Rule 40d playground: chat, streams and embeddings on the oldest supported openai (built-in-constructor resources). Requires the OpenAI floor venv + OPENAI_API_KEY.
 	$(OPENAI_FLOOR_PYTHON) playground/36_openai_floor.py

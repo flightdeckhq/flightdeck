@@ -30,10 +30,10 @@ test.describe("T96 — per-agent modal: close X + scoped LiveFeed", () => {
   test("close X dismisses the modal", async ({ page }) => {
     await page.goto("/agents");
     await expect(
-      page.locator('[data-testid^="agent-row-"]').first(),
+      page.locator('[data-testid^="agent-row-"][data-agent-id]').first(),
     ).toBeVisible({ timeout: 10_000 });
     // Open the modal from any row's STATUS chip.
-    const firstRow = page.locator('[data-testid^="agent-row-"]').first();
+    const firstRow = page.locator('[data-testid^="agent-row-"][data-agent-id]').first();
     const agentId = await firstRow.getAttribute("data-agent-id");
     expect(agentId).toBeTruthy();
     await page
@@ -62,9 +62,9 @@ test.describe("T96 — per-agent modal: close X + scoped LiveFeed", () => {
   test("LiveFeed strip mounts inside the modal body", async ({ page }) => {
     await page.goto("/agents");
     await expect(
-      page.locator('[data-testid^="agent-row-"]').first(),
+      page.locator('[data-testid^="agent-row-"][data-agent-id]').first(),
     ).toBeVisible({ timeout: 10_000 });
-    const firstRow = page.locator('[data-testid^="agent-row-"]').first();
+    const firstRow = page.locator('[data-testid^="agent-row-"][data-agent-id]').first();
     const agentId = await firstRow.getAttribute("data-agent-id");
     await page
       .locator(`[data-testid="agent-row-open-swimlane-modal-${agentId}"]`)
@@ -101,7 +101,7 @@ test.describe("T96 — per-agent modal: close X + scoped LiveFeed", () => {
     // would time out.
     await page.goto("/agents");
     const row = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-connector-parent" })
       .first();
     await row.scrollIntoViewIfNeeded();
@@ -180,7 +180,7 @@ test.describe("T96 — per-agent modal: close X + scoped LiveFeed", () => {
     // ``scrollLeft`` snap regressed entirely.
     await page.goto("/agents");
     const row = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-connector-parent" })
       .first();
     await row.scrollIntoViewIfNeeded();
@@ -223,7 +223,7 @@ test.describe("T96 — per-agent modal: close X + scoped LiveFeed", () => {
     // events on both endpoints from the keep-alive watchdog.
     await page.goto("/agents");
     const row = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-connector-parent" })
       .first();
     await row.scrollIntoViewIfNeeded();

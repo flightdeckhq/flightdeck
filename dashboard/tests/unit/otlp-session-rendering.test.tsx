@@ -209,6 +209,10 @@ describe("OpenTelemetry GenAI framework sessions", () => {
     expect(otlpFrameworkName("openai_agents")).toBe("OpenAI Agents");
     expect(otlpFrameworkName(undefined)).toBeNull();
     expect(otlpFrameworkName("/1.0")).toBeNull();
+    // Members of every object, not frameworks the table names.
+    for (const name of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      expect(otlpFrameworkName(`${name}/1.0`)).toBe(name);
+    }
     expect(frameworkVersion("pydantic_ai/2.64.0")).toBe("2.64.0");
     expect(frameworkVersion("openai_agents")).toBeNull();
     expect(frameworkVersion(42)).toBeNull();

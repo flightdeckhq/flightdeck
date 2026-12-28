@@ -67,7 +67,11 @@ func (b *PostgresBus) Subscribe(ctx context.Context, channel string) (<-chan str
 	if b.isClosed() {
 		return nil, ErrBusClosed
 	}
-	conn, err := pgx.Connect(ctx, b.connURL)
+	cfg, err := postgresConfig(b.connURL)
+	if err != nil {
+		return nil, fmt.Errorf("storage: connect for LISTEN: %w", err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("storage: connect for LISTEN: %w", err)
 	}

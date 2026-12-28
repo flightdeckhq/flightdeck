@@ -20,9 +20,9 @@ import (
 const unreadableFor = time.Minute
 
 // gateOwed is how much of a gate's time goes to kept events, over all its
-// calls of Post: what the design allows for a hook's start. A person waits
-// for a gate before each tool call, and with 60 kept events and a server
-// that answers in 60 ms one that sent them all took over two seconds.
+// calls of Post. A person waits for a gate before each tool call, and with
+// 60 kept events and a server that answers in 60 ms one that sent them all
+// took over two seconds.
 const gateOwed = 100 * time.Millisecond
 
 // owed is an event that could not be sent, in a file of its own under

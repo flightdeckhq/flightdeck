@@ -251,7 +251,9 @@ function RunRow({
   onClick: (sessionId: string) => void;
 }) {
   const errorCount = run.error_types?.length ?? 0;
-  const closeReason = run.close_reasons?.[0];
+  // Only a closed run has an end to give a reason for: close_reasons keeps
+  // the reason of an end the run was resumed after.
+  const closeReason = run.state === "closed" ? run.close_reasons?.[0] : undefined;
   const attached = (run.attachment_count ?? 0) > 0;
   return (
     <tr

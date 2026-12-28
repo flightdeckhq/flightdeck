@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import { AgentDrawerRunsTab } from "@/components/agents/AgentDrawerRunsTab";
 import { fetchSessions } from "@/lib/api";
 import type { SessionListItem, SessionsResponse } from "@/lib/types";
@@ -95,6 +95,27 @@ describe("AgentDrawerRunsTab", () => {
       screen.getAllByTestId("agent-drawer-run-attached-pill"),
     ).toHaveLength(1);
   });
+
+  it("shows a closed run's close reason", async () => {
+    await renderTab([mkRun("r1", { state: "closed", close_reasons: ["normal_exit"] })], 1);
+    const row = within(screen.getByTestId("agent-drawer-run-row-r1"));
+    expect(row.getByText("normal_exit")).toBeInTheDocument();
+  });
+
+  // The listing keeps the reason of an end the run was resumed after. The
+  // worker marks only a stale run lost, so a lost run's is an earlier end's too.
+  it.each(["active", "idle", "stale", "lost"] as const)(
+    "shows no close reason for a run that ended before and is %s now",
+    async (state) => {
+      await renderTab(
+        [mkRun("r1", { state, close_reasons: ["normal_exit"], attachment_count: 1 })],
+        1,
+      );
+      const row = within(screen.getByTestId("agent-drawer-run-row-r1"));
+      expect(row.queryByText("normal_exit")).not.toBeInTheDocument();
+      expect(row.getByTestId("agent-drawer-run-attached-pill")).toBeInTheDocument();
+    },
+  );
 
   it("opens the run drawer on a row click", async () => {
     const onRunClick = vi.fn();

@@ -1303,6 +1303,10 @@ All notable changes to Flightdeck are documented here.
   one level too low, from the sub-agents' own sub-agents, so a parent whose
   sub-agents had started none showed 0 tokens and 0 children and had no
   latency.
+- **The agent drawer's Runs tab gives no reason for an end that is
+  over.** A run that had ended and was resumed read "Active normal_exit":
+  its state now beside the reason of its earlier end. The reason now
+  shows on closed runs only.
 
 ## v0.11.0 — 2026-11-15
 

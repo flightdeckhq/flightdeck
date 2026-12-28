@@ -554,7 +554,10 @@ def test_no_connection_says_what_a_servers_address_stands_for(
     plane = _ControlPlane()
     allowed = {**_deny("https://mcp.example/${API_KEY}/mcp", ""), "entry_kind": "allow"}
     warned = _deny("npx srv --key ${API_KEY}", "warn")
-    plane.policies["global"] = _policy("allowlist", allowed, warned)
+    # Holds the value of the second connection's variable only, so a client
+    # that judged every connection by its first one's would not block there.
+    denied = _deny(f"https://mcp.example/{PLANTED}-2/mcp", "block")
+    plane.policies["global"] = _policy("allowlist", allowed, warned, denied)
     try:
         flightdeck_sensor.init(server=plane.url, token="tok", capture_prompts=capture_prompts)
         asyncio.run(go())
@@ -585,7 +588,8 @@ def test_no_connection_says_what_a_servers_address_stands_for(
         return [(e["server_name"], e["server_url"]) for e in events]
 
     blocked = [("typed", "https://mcp.example/typed"), ("whole", "${API_URL}")]
-    assert addresses("policy_mcp_block") == blocked * 2
+    second_only = ("path", "https://mcp.example/${API_KEY}/mcp")
+    assert addresses("policy_mcp_block") == [*blocked, *blocked, second_only]
     assert addresses("policy_mcp_warn") == [("command", "stdio://npx srv --key ${API_KEY}")] * 2
     (attached,) = plane.events("mcp_server_attached")
     assert attached["server_url_canonical"] == "https://mcp.example/typed"

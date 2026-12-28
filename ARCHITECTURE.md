@@ -15392,8 +15392,8 @@ are spelled out because the languages' own versions differ.
    reads as a URL. An `entry` that the text alone does not show to be a URL,
    but that is one where its first reference holds one (`${MCP_BASE}/mcp`)
    or the rest of its scheme (`http${TLS}://host/mcp`), loses its query,
-   fragment and user-info here. One with a space in it is a command, unless
-   `://` follows the scheme.
+   fragment and user-info here. One with a space or a backslash in it is a
+   command (`${USERPROFILE}\bin\server.exe`), unless `://` follows the scheme.
 2. Expand the references from the agent's environment. A variable that is
    not set and has no default stays as written; one set to empty is empty.
 3. The text is a URL when the input is `url`, or when an `entry` now starts
@@ -15422,7 +15422,7 @@ are spelled out because the languages' own versions differ.
      Repeated slashes and any other trailing slash stay.
    - Anything else is an **unreadable URL**: a backslash, a missing or extra
      slash, an encoded or non-ASCII host, `127.1`, a bad port. So is one whose
-     shown form holds no reference and is not this URL (see Shown form).
+     shown form, its references expanded, is not this URL (see Shown form).
 5. A command: a bare `$NAME` is expanded too, in the same pass as the
    references, every leading `stdio://` is dropped, runs of whitespace
    collapse to one space, and the result is trimmed and prefixed
@@ -15490,28 +15490,37 @@ URL goes. `https://evil.example${SHELL}@allowed.example/mcp` connects to
 `evil.example`, because the value starts with a slash and ends the
 authority, while the text without its user-info is
 `https://allowed.example/mcp`. So a client, which has the environment,
-compares: when the shown form holds no reference, it must be the match form
-too. When it is not, the URL counts as unreadable everywhere: in events, in
-the session's context, in the fingerprint, for an approval and for the
-policy. A credential given by reference (`https://user:${TOKEN}@host/mcp`)
-changes neither host nor path and passes. A shown form that still holds a
-reference is left as it is, since it says that the address depends on a
-variable.
+compares: it expands the references that are left in the shown form, and the
+result must be the match form. When it is not, the URL counts as unreadable
+everywhere: in events, in the session's context, in the fingerprint, for an
+approval and for the policy. Another reference beside the first changes
+nothing (`https://evil.example${SHELL}@allowed.example/${TENANT}/mcp`). An
+address whose host is a variable (`https://${HOST}/mcp`) and a credential
+given by reference (`https://user:${TOKEN}@host/mcp`) lead where their shown
+form says, and pass.
 
 **Stored form.** The API never expands a reference: the environment that
 counts is the agent's, not the server's. On save it stores the match form of
 a text without references. A URL with references, and an entry that could be
 a URL (step 1), keeps them as typed, defaults included, and loses its query,
 fragment and user-info as the shown form does: what the variable holds is
-known to the agent only, so a text that may be a URL is not stored with what
-may be its password. A command with references is kept as typed, trimmed.
-Storing a stored form changes nothing. It answers 400, naming the entry, to a
-URL it cannot read, to a `named://` address whose authority it does not know
-or that has no name, to `named://unreadable/...`, and to an entry that
-repeats another's server and name.
+known to the agent only, and what follows it may be a password. A default is
+not looked into, because without a part of it the entry would name another
+server: `${BASE:-https://user:pw@host}/mcp` is stored and returned as it is,
+so a default must not hold a credential. A command with references is kept as
+typed, trimmed. Storing a stored form changes nothing. It answers 400, naming
+the entry, to a URL it cannot read, to a `named://` address whose authority it
+does not know or that has no name, to `named://unreadable/...`, and to an
+entry that repeats another's server and name.
+
+A PUT replaces the whole policy, and a client changes one entry by sending
+all of them. So an entry whose text is exactly that of one the policy holds
+is kept as it is and not read again: only a new or a changed entry is held to
+the rules above.
 
 **Entries stored by version 0.11 and earlier.** They stay in the database as
-they are, and the clients and `/resolve` read them as the servers they name.
+they are until somebody types them again, also when their policy is saved,
+and the clients and `/resolve` read them as the servers they name.
 Most need nothing more than being read as an `entry`: a WebSocket URL stored
 as a command (`stdio://wss://...`), a host with a trailing dot, an unescaped
 or unresolved path, a command holding the value a variable had when it was
@@ -15526,11 +15535,17 @@ first, in a stored entry only and never in a server's address:
   sensor does not ship. A server whose own URL has a host in Unicode is still
   unreadable, so a deny entry applies to it and an allow entry does not.
 
-The API answers 400 when such a spelling is saved again, so an entry is
+Some stored texts can be read in no way: a host such as `127.1`, a zone
+(`http://fe80::1%eth0/mcp`), a port over 65535, a backslash. Such an entry
+names no server. A server whose own URL is written like that is unreadable
+too, so a deny entry applies to it and an allow entry does not.
+
+The API answers 400 to a new entry in any of these spellings, so an entry is
 written the one way that names one server. Clients of version 0.11 and
 earlier compare the stored text itself with an address spelled by rules of
 their own: they do not match an entry saved for a WebSocket URL or with a
-reference, nor does their sensor match one for an IPv6 address.
+reference, nor one for a URL that the agent spells otherwise than the entry,
+and their sensor does not match one for an IPv6 address.
 
 **Servers known by a name alone.** `named://` addresses a server that has
 no URL or command to read, by a name its platform gives it:
@@ -15582,10 +15597,11 @@ as its own:
 
 - a URL that cannot be read once its references are expanded, because of a
   value or because one is not set;
-- a URL with a reference in its user-info whose value ends the authority
-  (see Shown form): for `https://evil.example${SHELL}@allowed.example/mcp` as
-  typed, with an allow entry for `https://allowed.example/mcp`, the preview
-  says allow, and the client treats the URL as unreadable;
+- a URL with a reference in its user-info whose value leads to another
+  server (see Shown form): for
+  `https://evil.example${SHELL}@allowed.example/mcp` as typed, with an allow
+  entry for `https://allowed.example/mcp`, the preview says allow, and the
+  client treats the URL as unreadable;
 - a reference that is not set and has another default than the entry's;
 - a command that reads as a URL, such as `${API_BASE_URL}/mcp` above.
 

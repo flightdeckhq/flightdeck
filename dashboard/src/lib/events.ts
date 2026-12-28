@@ -1,4 +1,5 @@
 import { formatCost, formatDuration, formatLatencyMs } from "./agents-format";
+import { entryFor } from "./entry-for";
 import type { AgentEvent, EventPayloadFields, ServerToolUse } from "./types";
 
 /* ---- Directive activity color helper ---- */
@@ -221,16 +222,6 @@ export const attachBadge: BadgeConfig = {
   textVar: "var(--warning-badge-text)",
   label: "ATTACH",
 };
-
-/**
- * What a table holds for a name that a client sent, or undefined. Only the
- * table's own entries count: every plain object also has members such as
- * `constructor` and `__proto__`, and one of those handed to React as a label
- * takes the whole page down.
- */
-function entryFor<T>(table: Readonly<Record<string, T>>, name: string): T | undefined {
-  return Object.hasOwn(table, name) ? table[name] : undefined;
-}
 
 export function getBadge(eventType: string): BadgeConfig {
   return entryFor(eventBadgeConfig, eventType) ?? defaultBadge;

@@ -364,11 +364,11 @@ All notable changes to Flightdeck are documented here.
   `DirectiveError` come when the manager is entered, where the request
   goes out. Code that catches them around `stream()` alone must move the
   handler to the `with` or `async with`.
-- **`close()` and `with` on a litellm stream need litellm 1.113.** The
-  stream the sensor hands back has what the installed litellm's own has,
-  and older releases have neither; the sensor of v0.11.0 added both. On an
-  older litellm use `aclose()` on an async chat stream, or read the stream
-  to its end.
+- **`close()` and `with` work on a litellm stream only where litellm has
+  them** (1.113 does, 1.106 does not). The stream the sensor hands back
+  has what the installed litellm's own has; the sensor of v0.11.0 added
+  both. On an older litellm use `aclose()` on an async chat stream, or
+  read the stream to its end.
 - **A litellm custom provider that sends its request through a patched SDK
   is reported twice,** as the litellm call and as the SDK call, and both
   count toward a token budget. "An SDK call a litellm callback makes" under
@@ -449,12 +449,13 @@ All notable changes to Flightdeck are documented here.
   other daily charts take about a third less on SQLite.
 - **A custom directive sent to a flavor no longer goes to its
   sub-agents.** `POST /v1/directives` with `action=custom` and `flavor`
-  (a send to the whole flavor from the Directives page) reaches the flavor's live sessions
-  that are not sub-agents, which run in their parent's process, and
-  answers 404 when there are none. A custom directive reaches the run it
-  is sent to, so send one meant for a sub-agent to its parent run.
-  The Directives page says so where it offers the target, and
-  names how many runs a send reached. Stopping a flavor still stops its sub-agents.
+  (a send to the whole flavor from the Directives page) reaches the
+  flavor's live sessions that are not sub-agents, which run in their
+  parent's process, and answers 404 when there are none. A custom
+  directive reaches the run it is sent to, so send one meant for a
+  sub-agent to its parent run. The Directives page says so where it
+  offers the target, and names how many runs a send reached. Stopping a
+  flavor still stops its sub-agents.
 - **The response to an event says which session a directive is for**, in
   `directive.session_id`, and an event may ask for the directives of up to
   16 other sessions in `directive_session_ids`, so a client that runs

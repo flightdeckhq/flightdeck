@@ -98,9 +98,9 @@ It installs the Flightdeck plugin for your user, and the sessions you start from
 /reload-plugins
 ```
 
-The plugin's hooks run on Node.js 22 or later, which must be on your `PATH`. Stopping a session and holding it to a token budget are off for Claude Code until you run `flightdeck connect claude-code --enforce`; the MCP policy needs no switch.
+The plugin's hooks run on Node.js 22 or later, which must be on your `PATH`. Stopping a session and holding it to a token budget are off for Claude Code until you run `flightdeck connect claude-code --enforce` (v0.12.0 and later); the MCP policy needs no switch.
 
-The plugin captures the conversation by default (prompts, responses, tool calls and their results), since you are watching your own session; `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps all of it on your machine. [plugin/README.md](plugin/README.md) covers its options, `claude -p` and CI runs, enforcement and privacy.
+The plugin captures the conversation by default (prompts, responses, tool calls and their results), since you are watching your own session. `FLIGHTDECK_CAPTURE_PROMPTS=false` keeps that content on your machine; tool names, models, token counts and times are still sent. [plugin/README.md](plugin/README.md) covers its options, `claude -p` and CI runs, enforcement and privacy.
 
 ### Python agents
 
@@ -147,7 +147,7 @@ Flightdeck is an observability and control plane for AI agents that you host you
 
 | | Covered |
 |---|---|
-| LLM SDKs | Anthropic (`messages.create`, `.stream`, `.parse`, on every client class: first-party, Bedrock, Vertex, Foundry), OpenAI (Chat Completions, Responses, embeddings), Gemini through `google-genai` (`generate_content`, `generate_content_stream`, `embed_content`, chats, `interactions.create`; the Gemini API and Vertex AI) and litellm, sync, async and streaming. Not yet: boto3 Bedrock Converse ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)). |
+| LLM SDKs | Anthropic (`messages.create`, `.stream`, `.parse`, on every client class: first-party, Bedrock, Vertex, Foundry), OpenAI (Chat Completions, Responses, embeddings), Gemini through `google-genai` (`generate_content`, `generate_content_stream`, `embed_content`, chats, and `interactions.create` on google-genai 2.9 and later; the Gemini API and Vertex AI) and litellm, sync, async and streaming. Not yet: boto3 Bedrock Converse ([#277](https://github.com/flightdeckhq/flightdeck/issues/277)). |
 | Coding agents | Claude Code, through the plugin or its own OpenTelemetry export. |
 | Sub-agents | A child session per sub-agent, linked to its parent: Claude Code sub-agents, CrewAI agents, LangGraph nodes and nested graph runs, Deep Agents sub-agents, LlamaIndex agent workflows, OpenAI Agents SDK agents, Google ADK sub-agents. |
 | MCP | Tool calls, resource reads and prompt fetches through the official `mcp` SDK (1.30 and later, and 2.x), whichever framework drives it; tool calls for Claude Code. |

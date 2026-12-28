@@ -979,8 +979,12 @@ All notable changes to Flightdeck are documented here.
   stream `litellm.completion` / `acompletion` return with `stream=True`
   now iterates both ways, as litellm's own. A deep copy or a pickle of
   what these paths return does what it does to the SDK object it stands
-  for, and a shallow copy works and is the object itself, so the call is
-  still metered once. One difference is left: an OpenAI sync client's
+  for. A shallow copy of a manager is the manager itself, and a shallow
+  copy of a stream shares its call, so the call is still metered once.
+  One exception: a copy of a Gemini stream from litellm, made before the
+  stream is read, now sends a request of its own, as it does without the
+  sensor, and is reported as a second call; v0.11.0 sent one request for
+  both. One difference from the SDK is left: an OpenAI sync client's
   streaming view, whose deep copy works and whose pickle raises
   `PicklingError` where the SDK's raise `TypeError`. A BLOCK still stops
   every form before a request is sent.

@@ -15505,18 +15505,18 @@ a URL (step 1), keeps them as typed, defaults included, and loses its query,
 fragment and user-info as the shown form does: what the variable holds is
 known to the agent only, so a text that may be a URL is not stored with what
 may be its password. A command with references is kept as typed, trimmed.
-Storing a stored form changes nothing. It answers 400, naming the entry, to a URL it cannot read, to a
-`named://` address whose authority it does not know or that has no name, to
-`named://unreadable/...`, and to an entry that repeats another's server and
-name.
+Storing a stored form changes nothing. It answers 400, naming the entry, to a
+URL it cannot read, to a `named://` address whose authority it does not know
+or that has no name, to `named://unreadable/...`, and to an entry that
+repeats another's server and name.
 
 **Entries stored by version 0.11 and earlier.** They stay in the database as
 they are, and the clients and `/resolve` read them as the servers they name.
 Most need nothing more than being read as an `entry`: a WebSocket URL stored
 as a command (`stdio://wss://...`), a host with a trailing dot, an unescaped
 or unresolved path, a command holding the value a variable had when it was
-saved. Two spellings of a host are none a URL has, and are rewritten first,
-in a stored entry only and never in a server's address:
+saved. Two spellings of a host cannot stand in a URL, and are rewritten
+first, in a stored entry only and never in a server's address:
 
 - An IPv6 address without its brackets. The last group can be a port:
   `https://::1:8080/mcp` was stored for `https://[::1]:8080/mcp` and for

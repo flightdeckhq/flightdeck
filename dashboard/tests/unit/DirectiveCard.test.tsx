@@ -212,4 +212,21 @@ describe("DirectiveCard", () => {
       "no live session of this agent can take this directive",
     );
   });
+
+  it.each(["string", "integer", "float", "boolean"] as const)(
+    "opens when the registered default of a %s parameter is any JSON",
+    (type) => {
+      const defaults: unknown[] = [JSON.parse('{"toString":"x"}'), [JSON.parse('{"toString":"x"}')], { a: 1 }, [1], true, "x"];
+      for (const value of defaults) {
+        for (const options of [[], ["a"]]) {
+          const parameter = { name: "p", type, description: "", options, required: false, default: value };
+          const { unmount } = render(
+            <DirectiveCard directive={{ ...rotateModel, parameters: [parameter] }} agentId="agent-1" />,
+          );
+          expect(screen.getByTestId("directive-run-rotate-model")).toBeInTheDocument();
+          unmount();
+        }
+      }
+    },
+  );
 });

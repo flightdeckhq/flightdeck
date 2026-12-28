@@ -21,6 +21,7 @@ import type {
 import { triggerCustomDirective } from "@/lib/api";
 import { SUCCESS_MESSAGE_DISPLAY_MS } from "@/lib/constants";
 import { runCountLabel } from "@/lib/directives";
+import { jsonText } from "@/lib/json-text";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -194,6 +195,12 @@ export function DirectiveCard({ directive, sessionId, agentId }: DirectiveCardPr
   );
 }
 
+/** A parameter's value as a number field shows it. A default is any JSON the
+ *  client registered, and Number() throws where jsonText() does not. */
+function numberOf(value: unknown): number {
+  return Number(typeof value === "object" ? jsonText(value) : value);
+}
+
 export function ParameterField({
   param,
   value,
@@ -236,7 +243,7 @@ export function ParameterField({
       <div className="mb-1.5">
         {label}
         <Select
-          value={String(value ?? "")}
+          value={jsonText(value ?? "")}
           onValueChange={(v) => onChange(v)}
         >
           <SelectTrigger className="h-6 text-[11px]">
@@ -261,7 +268,7 @@ export function ParameterField({
         <input
           type="number"
           step={1}
-          value={value === "" ? "" : Number(value)}
+          value={value === "" ? "" : numberOf(value)}
           onChange={(e) =>
             onChange(e.target.value === "" ? "" : Number(e.target.value))
           }
@@ -280,7 +287,7 @@ export function ParameterField({
         <input
           type="number"
           step={0.01}
-          value={value === "" ? "" : Number(value)}
+          value={value === "" ? "" : numberOf(value)}
           onChange={(e) =>
             onChange(e.target.value === "" ? "" : Number(e.target.value))
           }
@@ -298,7 +305,7 @@ export function ParameterField({
       {label}
       <input
         type="text"
-        value={String(value ?? "")}
+        value={jsonText(value ?? "")}
         onChange={(e) => onChange(e.target.value)}
         placeholder={param.description || param.name}
         aria-label={param.name}

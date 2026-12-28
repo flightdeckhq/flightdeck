@@ -4,6 +4,7 @@ import {
   ApiError,
   DIRECTIVE_COUNT_HEADER,
   createDirective,
+  fetchCustomDirectives,
   triggerCustomDirective,
 } from "@/lib/api";
 
@@ -142,5 +143,35 @@ describe("a directive whose run or agent has no id", () => {
     const spy = answer(201, ROW);
     await triggerCustomDirective(custom);
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Registration takes ``parameters`` as any JSON and the API returns it as it
+// was registered; the forms loop over it and show its texts.
+describe("fetchCustomDirectives", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const parametersOf = async (parameters: unknown) => {
+    answer(200, { directives: [{ id: "cd-1", name: "d", parameters }] });
+    return (await fetchCustomDirectives())[0]!.parameters;
+  };
+
+  it.each([null, "x", 7, {}, [null, "x", 7]])("reads parameters registered as %j as none", async (parameters) => {
+    expect(await parametersOf(parameters)).toEqual([]);
+  });
+
+  it("makes each text of a parameter one, and keeps its default as registered", async () => {
+    const noText = JSON.parse('{"toString":"x"}') as unknown;
+    expect(
+      await parametersOf([
+        { name: noText, type: "string", description: { a: 1 }, options: ["a", 2, "", noText], default: noText },
+        { name: "level", type: "integer", required: true, default: 3 },
+      ]),
+    ).toEqual([
+      { name: '{"toString":"x"}', type: "string", description: "[object Object]", options: ["a", "2", '{"toString":"x"}'], default: noText },
+      { name: "level", type: "integer", description: "", options: [], required: true, default: 3 },
+    ]);
   });
 });

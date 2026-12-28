@@ -192,12 +192,22 @@ def test_run_rows_carry_the_newest_ends_reason() -> None:
     def expect(reason: str | None) -> None:
         assert reasons() == {"sessions": reason, "fleet": reason}
 
+    def wait_for_ends(count: int) -> None:
+        # The reason is read from the stored end, which the worker writes
+        # after it has closed the row: a closed row alone may still show
+        # the reason from before.
+        def stored() -> bool:
+            events = get_session_detail(sid)["events"]
+            return sum(e["event_type"] == "session_end" for e in events) == count
+
+        wait_until(stored, msg=f"{count} ends of {sid} were not stored")
+
     post("session_start", 0)
     agent_id = wait_for_state(sid, "active")["session"]["agent_id"]
     expect(None)
 
     post("session_end", 2, end_reason="interrupted")
-    wait_for_state(sid, "closed")
+    wait_for_ends(1)
     expect("interrupted")
 
     post("session_start", 3)
@@ -205,15 +215,11 @@ def test_run_rows_carry_the_newest_ends_reason() -> None:
     expect("interrupted")
 
     post("session_end", 5, close_reason="normal_exit", end_reason="clear")
-    wait_for_state(sid, "closed")
+    wait_for_ends(2)
     expect("clear")
 
-    def ends() -> int:
-        events = get_session_detail(sid)["events"]
-        return sum(e["event_type"] == "session_end" for e in events)
-
     post("session_end", 1, end_reason="logout")
-    wait_until(lambda: ends() == 3, msg=f"the late end of {sid} was not stored")
+    wait_for_ends(3)
     expect("clear")
 
 

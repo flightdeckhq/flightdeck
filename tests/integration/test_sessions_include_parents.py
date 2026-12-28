@@ -40,10 +40,10 @@ from .conftest import (
     API_URL,
     auth_headers,
     exec_sql,
+    get_session_event_count,
     make_event,
     post_event,
     session_exists_in_fleet,
-    wait_for_state,
     wait_until,
 )
 
@@ -155,7 +155,13 @@ def test_include_parents_on_brings_in_parent_for_orphaned_child() -> None:
     _seed_parent_outside_window(flavor=flavor, parent_sid=parent_sid)
     _seed_child_in_window(flavor=flavor, parent_sid=parent_sid, child_sid=child_sid)
     post_event(make_event(parent_sid, flavor, "session_end", end_reason="interrupted"))
-    wait_for_state(parent_sid, "closed")
+    # Its start and its end. The worker stores the end, which holds the
+    # reason, after it has closed the row.
+    wait_until(
+        lambda: get_session_event_count(parent_sid) == 2,
+        timeout=10,
+        msg=f"the end of parent {parent_sid} was not stored",
+    )
 
     since = (
         datetime.now(timezone.utc) - timedelta(minutes=_FROM_WINDOW_MINUTES)

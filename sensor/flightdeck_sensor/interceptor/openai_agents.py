@@ -738,19 +738,16 @@ def _check_double_count(session: Session, run_config: Any) -> None:
             _log.debug(
                 "OpenAI Agents traces also go to an OpenTelemetry exporter at %s, "
                 "not this sensor's server",
-                endpoint,
+                _double_count.shown_endpoint(endpoint),
             )
             return
-        where = (
-            f"to {endpoint}" if endpoint is not None else "to an endpoint the sensor cannot read"
-        )
         _log.warning(
             "flightdeck_sensor: this process also exports OpenAI Agents traces through "
-            "%s %s. If that exporter sends them "
+            "%s to %s. If that exporter sends them "
             "to this Flightdeck, each run may be counted twice: once by the sensor and once "
             "as an OTLP session. Report each run one way (see %s).",
             _OTEL_DISTRIBUTION,
-            where,
+            _double_count.shown_endpoint(endpoint),
             _double_count.DOUBLE_COUNT_ISSUE,
         )
     except Exception:  # noqa: BLE001 - fail open

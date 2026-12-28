@@ -53,6 +53,7 @@ from urllib.parse import urlsplit
 from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.context import framework_label
 from flightdeck_sensor.core.session import _sensor_version
+from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.core.types import MCPServerFingerprint
 from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
 from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
@@ -144,7 +145,6 @@ _MAX_NAME_CHARS = 256
 # Bound on a failed tool's error text, which is stored inline on the
 # event: the plugin's.
 _MAX_ERROR_CHARS = 1000
-_REDACTED = "<redacted>"
 _NO_ERROR_DETAIL = "tool failed (the Claude Agent SDK reported no error detail)"
 # The CLI's flags that continue an earlier session, which an application
 # can pass through the options' extra_args.
@@ -1184,7 +1184,7 @@ class SdkRun:
 
     def _tool_error(self, tool: _Tool, *, aborted: bool) -> dict[str, Any]:
         rejected = tool.started is None and not tool.failed
-        message = _REDACTED
+        message = REDACTED
         if self._session.config.capture_prompts:
             message = tool.error_text or _result_text(tool.output) or _NO_ERROR_DETAIL
             if len(message) > _MAX_ERROR_CHARS:

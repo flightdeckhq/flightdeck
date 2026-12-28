@@ -4,6 +4,101 @@ All notable changes to Flightdeck are documented here.
 
 ## Unreleased
 
+## v0.12.0 — 2026-12-28
+
+The sensor meters Gemini calls made through the google-genai SDK, the
+Interactions API included, holds them to policies, and supports Python
+3.15. Claude Agent SDK runs show what each tool did, how each turn ended
+and the tokens the SDK's messages leave out, and Claude Code sessions
+show interrupted turns, commands run by skills and the tokens of a
+compaction. `flightdeck --otlp-content off` keeps content from
+OpenTelemetry sources out of storage, the Fleet, Events and Analytics
+pages load faster on a large database, and several fixes keep secrets and
+captured text out of what the sensor and the Claude Code plugin send; the
+upgrade notes say what older versions may have left on your server.
+
+**Upgrade notes**
+
+- **Make a backup before you upgrade.** The first start moves the database
+  schema from version 37 to 40, and going back to v0.11.0 or older then
+  takes a restore. On SQLite that start keeps a copy in `backups/` in the
+  data dir by itself, unless the disk is short of space; for a copy on
+  another disk, install the new release and run `flightdeck backup <file>`
+  before its first start (v0.11.0 has no such command). On Postgres, run
+  `pg_dump --no-owner -d '<database url>' > flightdeck.sql`. How to
+  restore is in `guides/self-hosting.md`.
+- **Update the sensor and the Claude Code plugin together with the
+  server:** `pip install -U flightdeck-sensor`, and `claude plugin update
+  flightdeck@flightdeck-plugins`, then restart Claude Code (marketplace
+  installs do not update themselves). Those of v0.11.0 keep working, but
+  they do not match every MCP policy entry that you add, or type again, on
+  the new server: not one for a `ws://` or `wss://` server, not one with a
+  `${VAR}` reference, not one spelled otherwise than the agent spells the
+  address, and in the sensor not one for an IPv6 address in brackets.
+  There, a deny entry blocks nothing and an allow entry lets nothing
+  through.
+- **The text of failed Claude Agent SDK runs, with capture off.** The
+  sensor of v0.9.0 to v0.11.0 sent the result text of a failed run, up to
+  1,000 characters, with `capture_prompts` off too, and the server stored
+  it in the run's `session_end` event. Updating the sensor stops it;
+  updating the server alone does not. To remove the text already stored,
+  first update the sensors. On SQLite, stop Flightdeck and run this with
+  `sqlite3` on `flightdeck.db` in the data dir, then `VACUUM;`, which
+  clears the old text from the file:
+
+  ```sql
+  UPDATE events SET payload = json_remove(payload, '$.error.message')
+   WHERE event_type = 'session_end'
+     AND json_type(payload, '$.error.message') IS NOT NULL
+     AND session_id IN (SELECT session_id FROM sessions
+                         WHERE client_type = 'claude_agent_sdk'
+                           AND capture_prompts IS NOT TRUE);
+  ```
+
+  On Postgres, run this with `psql`:
+
+  ```sql
+  UPDATE events SET payload = payload #- '{error,message}'
+   WHERE event_type = 'session_end'
+     AND payload #> '{error,message}' IS NOT NULL
+     AND session_id IN (SELECT session_id FROM sessions
+                         WHERE client_type = 'claude_agent_sdk'
+                           AND capture_prompts IS NOT TRUE);
+  ```
+
+  Runs with capture on keep their text. A backup taken before still holds
+  all of it, the copy the first start makes included.
+- **The text of failed MCP requests, with capture off.** The sensor of
+  v0.11.0 and earlier sent the error message of a failed request to an MCP
+  server, and the error data the server returned, with `capture_prompts`
+  off too. Flightdeck stored both with the event, where they stay.
+  Updating the sensor stops it.
+- **Tool input of Claude Code sessions, with capture off.** With
+  `FLIGHTDECK_CAPTURE_PROMPTS=false` the plugin of v0.11.0 and earlier
+  still sent what tools were called with. The server kept the input of
+  tool calls out of its database, but stored that of permission prompts
+  and refusals (from v0.8.0 on), and those events keep it. Every event
+  also passes through the file of the server's message bus, where it
+  stays for up to 72 hours by default. Updating the plugin stops it;
+  updating the server alone does not.
+- **Secrets in the addresses of MCP servers.** The sensor and the plugin
+  of v0.11.0 and earlier sent the values of environment variables that a
+  server's address refers to, and a URL's password and query as typed. On
+  a server that ran with them, look in events about MCP servers, such as
+  `mcp_server_attached`, `mcp_policy_user_remembered`, `policy_mcp_warn`
+  and `policy_mcp_block`, and in a run's list of MCP servers: what is
+  stored there stays. An MCP policy entry saved with a credential keeps it
+  until you type the entry again without it, which you do once your agents
+  are updated. Change every credential that was in such an address.
+
+**Known limits**
+
+- The Prompts tab has no view of its own for a call of Gemini's
+  Interactions API: it draws one as a `generateContent` call, so the steps
+  show as JSON.
+- When a streamed litellm call carries no cost, its estimated cost is at
+  list price, not at a price you gave litellm yourself.
+
 ### Security
 
 - **A secret in an MCP server's address stays on the machine.** An address

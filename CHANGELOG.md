@@ -1303,12 +1303,21 @@ All notable changes to Flightdeck are documented here.
   nothing to the estimated cost and was not listed as unpriced either.
   litellm puts a figure on the stream when it opens, before the first
   token, and the sensor took it for the call's cost. The call now carries
-  the cost litellm reports at the end of the stream (litellm 1.113 or
-  later, when the caller asks for usage with
-  `stream_options={"include_usage": True}`), and otherwise none, so
-  Flightdeck prices it from its own list. A `litellm.responses` stream left
-  early is priced the same way. A stream that is really free, from a model
-  or deployment priced at zero or from litellm's cache, still reports $0.
+  the cost litellm puts on the stream's last chunk. Where litellm puts none
+  there (before 1.113, or on a stream that shows no usage), the call
+  reports none and Flightdeck prices it from its own list, as it does a
+  `litellm.responses` stream left early. A stream that is really free, from
+  a model or deployment priced at zero or from litellm's cache, still
+  reports $0.
+
+- **A warning or a degrade the server ordered says what happened.** The
+  event the sensor sends for it named the degraded model as the model
+  degraded from when the sensor had already swapped a call itself, and its
+  reason read like "Token usage 15/None (1500%)", with `token_limit`
+  missing. `from_model` is now the model your code asked for, and
+  `token_limit` and the reason carry the limit of the policy the sensor
+  fetched when the session started. When it fetched none, because the
+  policy was created later, the event names no limit and no percentage.
 
 ## v0.11.0 — 2026-11-15
 

@@ -1363,6 +1363,7 @@ def test_a_directive_without_policy_details_names_the_server_on_a_child(
     assert on_child["tokens_used"] == 7
     (on_root,) = run.on(None, event_type)
     assert on_root["policy_decision"]["policy_id"] == POLICY_ID
+    assert on_root["token_limit"] == 100
 
 
 def test_a_warn_names_the_directives_policy_on_the_sensors_session_too() -> None:

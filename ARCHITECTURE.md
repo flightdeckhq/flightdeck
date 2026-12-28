@@ -14621,10 +14621,11 @@ Payload fields: `source`, `threshold_pct`, `tokens_used`,
 A `warn` or `degrade` directive may carry the policy it comes from in its
 `payload`: `policy_id`, `policy_scope`, `token_limit` and
 `threshold_pct`. The event then reports those. Without them it reports
-the policy fetched at `init`, or, for a directive addressed to a child,
-which that policy does not govern, `policy_id` and `scope` `"server"` with
-a null limit and percentage. On a child, `tokens_used` is the child's own
-total. `policy_degrade` follows the same rule.
+the policy fetched at `init`, or, when none was fetched and for a
+directive addressed to a child, which that policy does not govern,
+`policy_id` and `scope` `"server"` with a null limit and percentage. On a
+child, `tokens_used` is the child's own total. `policy_degrade` follows
+the same rule.
 
 ### `policy_degrade`
 

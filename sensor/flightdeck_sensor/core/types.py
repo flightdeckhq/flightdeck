@@ -538,6 +538,8 @@ class SubagentScope:
     # The tokens of the child's own calls.
     tokens_used: int = 0
     model: str | None = None
+    # The model its latest call asked for, before a degrade swapped it.
+    model_requested: str | None = None
     # The id of the child's latest post_call.
     call_event_id: str | None = None
     ended: bool = False

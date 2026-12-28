@@ -3948,6 +3948,9 @@ def _pre_call(
     """
     drain_deferred_settles(session)
     session.raise_if_shutdown()
+    asked_model = provider.get_model(kwargs)
+    if asked_model:
+        session.record_requested_model(asked_model)
 
     # The budget is the run's, so it is checked against the tokens of the
     # whole process; a sub-agent's event says so, since the sub-agent's own

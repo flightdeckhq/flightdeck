@@ -1302,13 +1302,14 @@ All notable changes to Flightdeck are documented here.
   reported cost of $0 whenever litellm knows the model's price, so it added
   nothing to the estimated cost and was not listed as unpriced either.
   litellm puts a figure on the stream when it opens, before the first
-  token, and the sensor took it for the call's cost. The call now carries
-  the cost litellm puts on the stream's last chunk. Where litellm puts none
-  there (older releases, such as 1.106, or a stream that shows no usage),
-  the call reports none and Flightdeck prices it from its own list, as it
-  does a `litellm.responses` stream left early. A stream that is really free, from
-  a model or deployment priced at zero or from litellm's cache, still
-  reports $0.
+  token, and the sensor took it for the call's cost. A streamed call now
+  reports what the same call reports when it is not streamed: the cost on
+  the stream's last chunk, or, where litellm shows none, litellm's own price
+  for the tokens the provider counted, with the prices you gave a call or a
+  Router deployment. A free model, a local one among them, and an answer
+  from litellm's cache are still $0. A stream that ends before the provider
+  has counted its tokens reports no cost, unless the model is free, and
+  Flightdeck prices it from its own list.
 
 - **A warning or a degrade the server ordered says what happened.** The
   event the sensor sends for it named the degraded model as the model

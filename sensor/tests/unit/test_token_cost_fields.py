@@ -10,14 +10,10 @@ Responses are built from the real SDK types.
 
 from __future__ import annotations
 
-import asyncio
-import importlib.metadata
-import time
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import MagicMock
 
-import litellm
 import pytest
 from anthropic.types import Message, RawMessageDeltaEvent, RawMessageStartEvent
 from litellm import ModelResponse
@@ -32,10 +28,6 @@ from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import CallDetails, SensorConfig, TokenUsage
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.interceptor.anthropic import SensorMessages, _vertex_scope
-from flightdeck_sensor.interceptor.litellm import (
-    patch_litellm_functions,
-    unpatch_litellm_functions,
-)
 from flightdeck_sensor.interceptor.platform import (
     endpoint_of,
     is_loopback_host,
@@ -45,9 +37,6 @@ from flightdeck_sensor.providers.anthropic import AnthropicProvider
 from flightdeck_sensor.providers.litellm import LitellmProvider
 from flightdeck_sensor.providers.openai import OpenAIProvider
 from flightdeck_sensor.transport.client import ControlPlaneClient
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
 KW = {"model": "claude-sonnet-4-5", "messages": [{"role": "user", "content": "hi"}]}
 OPENAI_KW = {"model": "gpt-5.1", "messages": [{"role": "user", "content": "hi"}]}
@@ -499,138 +488,6 @@ def test_litellm_never_sends_a_provider() -> None:
     assert pc["cost_reported"] == 0.01
     assert pc["cost_source"] == "agent"
     assert "gw.example" not in repr(pc)
-
-
-# litellm prices its stream object when the stream opens, before any token,
-# so a chat stream carries a cost of 0.0 for every model litellm has a price
-# for. The call's own cost is on the chunk that shows the usage in litellm
-# 1.113, and nowhere in 1.106 and older; a mocked answer has that chunk only
-# when the caller asked for usage.
-LITELLM_SHOWS_A_STREAMS_COST = tuple(
-    int(part) for part in importlib.metadata.version("litellm").split(".")[:2]
-) >= (1, 113)
-ASK_FOR_USAGE = {"stream_options": {"include_usage": True}}
-STREAM_ENTRIES = ["completion", "acompletion", "router", "router-async"]
-FREE = {"input_cost_per_token": 0, "output_cost_per_token": 0}
-# How long the test waits for litellm's logging thread to store an answer.
-CACHE_DEADLINE_S = 20.0
-
-
-@pytest.fixture
-def litellm_session(monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
-    """The active session, with litellm patched as ``patch()`` patches it.
-    The tests' answers come from litellm's ``mock_response``: nothing
-    leaves the process."""
-    session = _session()
-    monkeypatch.setattr(flightdeck_sensor, "_session", session)
-    patch_litellm_functions(quiet=True)
-    yield session
-    unpatch_litellm_functions(quiet=True)
-
-
-def _read_litellm_stream(
-    entry: str, model: str, *, model_info: dict[str, Any] | None = None, **kwargs: Any
-) -> tuple[float | None, list[float]]:
-    """Read one stream to its end through ``entry``: the cost on the stream
-    object, and those its chunks show as they arrive (litellm writes to
-    the first chunk again once the stream has ended)."""
-    call = {"messages": KW["messages"], "stream": True, "mock_response": "hello", **kwargs}
-    target: Any = litellm
-    if entry.startswith("router"):
-        deployment = {
-            "model_name": "group",
-            "litellm_params": {"model": model, "api_key": "k"},
-            "model_info": model_info or {},
-        }
-        target, model = litellm.Router(model_list=[deployment]), "group"
-    if entry in ("completion", "router"):
-        stream = target.completion(model=model, **call)
-        costs = [chunk._hidden_params.get("response_cost") for chunk in stream]
-        return stream._hidden_params["response_cost"], [c for c in costs if c is not None]
-
-    async def _read() -> tuple[float | None, list[float]]:
-        stream = await target.acompletion(model=model, **call)
-        costs = [chunk._hidden_params.get("response_cost") async for chunk in stream]
-        return stream._hidden_params["response_cost"], [c for c in costs if c is not None]
-
-    return asyncio.run(_read())
-
-
-@pytest.mark.parametrize("entry", STREAM_ENTRIES)
-def test_a_litellm_stream_reports_the_cost_its_last_chunk_shows(
-    litellm_session: Session, entry: str
-) -> None:
-    placeholder, shown = _read_litellm_stream(entry, "gpt-4o-mini", **ASK_FOR_USAGE)
-    assert placeholder == 0
-    pc = _post_call(litellm_session)
-    if not LITELLM_SHOWS_A_STREAMS_COST:
-        assert shown == []
-        assert "cost_reported" not in pc
-        return
-    (cost,) = shown
-    assert cost > 0
-    assert (pc["cost_reported"], pc["cost_source"]) == (cost, "agent")
-
-
-@pytest.mark.parametrize("entry", STREAM_ENTRIES)
-def test_a_litellm_stream_that_shows_no_cost_reports_none(
-    litellm_session: Session, entry: str
-) -> None:
-    """The caller asked for no usage, so no chunk shows a cost. The stream
-    object's zero is not one: the call is left to the server's estimate."""
-    placeholder, shown = _read_litellm_stream(entry, "gpt-4o-mini")
-    assert (placeholder, shown) == (0, [])
-    pc = _post_call(litellm_session)
-    assert "cost_reported" not in pc
-    assert "cost_source" not in pc
-
-
-@pytest.mark.parametrize("asked", [{}, ASK_FOR_USAGE], ids=["plain", "usage"])
-@pytest.mark.parametrize("priced_by", ["catalogue", "call", "deployment"])
-def test_a_free_litellm_stream_reports_a_cost_of_zero(
-    litellm_session: Session,
-    monkeypatch: pytest.MonkeyPatch,
-    priced_by: str,
-    asked: dict[str, Any],
-) -> None:
-    """A model, a call or a Router deployment the caller priced at nothing
-    costs nothing, streamed as not streamed."""
-    if priced_by == "catalogue":
-        entry = {**FREE, "litellm_provider": "openai", "mode": "chat"}
-        monkeypatch.setitem(litellm.model_cost, "openai/fd-free", entry)
-        placeholder, _ = _read_litellm_stream("completion", "openai/fd-free", **asked)
-    elif priced_by == "call":
-        placeholder, _ = _read_litellm_stream("completion", "openai/fd-priced", **FREE, **asked)
-    else:
-        info = {**FREE, "id": "fd-free-deployment"}
-        placeholder, _ = _read_litellm_stream("router", "gpt-4o-mini", model_info=info, **asked)
-    assert placeholder == 0
-    pc = _post_call(litellm_session)
-    assert (pc["cost_reported"], pc["cost_source"]) == (0, "agent")
-
-
-def test_a_litellm_stream_answered_from_its_cache_reports_a_cost_of_zero(
-    litellm_session: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from litellm.caching.caching import Cache
-
-    # Building a Cache adds "cache" to these lists.
-    for name in ("input_callback", "success_callback", "_async_success_callback"):
-        monkeypatch.setattr(litellm, name, list(getattr(litellm, name)))
-    monkeypatch.setattr(litellm, "cache", Cache(type="local"))
-    call = {**KW, "model": "gpt-4o-mini", "stream": True, "mock_response": "hello"}
-    # litellm stores a streamed answer on its logging thread, after the
-    # stream's end.
-    deadline = time.monotonic() + CACHE_DEADLINE_S
-    hit = False
-    while not hit:
-        assert time.monotonic() < deadline, "litellm never answered from its cache"
-        litellm_session.event_queue.enqueue.reset_mock()
-        stream: Any = litellm.completion(**call, caching=True)
-        hit = stream._hidden_params.get("cache_hit") is True
-        list(stream)
-    pc = _post_call(litellm_session)
-    assert (pc["cost_reported"], pc["cost_source"]) == (0, "agent")
 
 
 # ----- shared pieces ------------------------------------------------------

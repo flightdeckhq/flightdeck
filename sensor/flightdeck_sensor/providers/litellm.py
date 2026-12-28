@@ -21,6 +21,7 @@ return zero/empty defaults. See :class:`AnthropicProvider` /
 from __future__ import annotations
 
 import contextlib
+import copy
 import logging
 from datetime import UTC
 from typing import Any
@@ -324,8 +325,7 @@ class LitellmProvider:
         """The served model and the cost litellm computed for the call
         (``_hidden_params["response_cost"]``, reported as
         ``cost_source="agent"``: litellm prices it from its own catalogue,
-        including any custom pricing the caller registered). A stream
-        object's cost counts only when the call is free."""
+        including any custom pricing the caller registered)."""
         try:
             return _litellm_details(response)
         except Exception:
@@ -337,6 +337,35 @@ class LitellmProvider:
         try:
             return _litellm_details(chunk)
         except Exception:
+            return None
+
+    def cost_of_stream(
+        self, stream: Any, usage: TokenUsage | None, details: CallDetails
+    ) -> float | None:
+        """The cost of the call a stream answered, the one litellm reports
+        for the same call when it is not streamed: zero for an answer from
+        litellm's cache; else the cost a chunk carried (``details``); else
+        litellm's price for the ``usage`` the provider reported
+        (:func:`_litellm_price`). ``None`` when litellm has no price, and
+        when there is no such usage, unless the call is free whatever its
+        usage."""
+        try:
+            opened = getattr(stream, "_hidden_params", None)
+            if _field(opened, "cache_hit") is True:
+                return 0.0
+            if details.cost_reported is not None:
+                return details.cost_reported
+            # No figure on the stream object: litellm has no price for the call.
+            if _field(opened, "response_cost") is None:
+                return None
+            returned = [_field(chunk, "usage") for chunk in getattr(stream, "chunks", None) or []]
+            returned.append(getattr(self.outer_call, "returned_usage", None))
+            if usage is not None and usage.total > 0:
+                return _litellm_price(stream, usage, returned, details.model_served)
+            free = _litellm_price(stream, _SOME_USAGE, [], details.model_served) == 0
+            return 0.0 if free else None
+        except Exception:
+            _log.debug("pricing a litellm stream failed", exc_info=True)
             return None
 
     def usage_from_finished_stream(self, stream: Any) -> TokenUsage | None:
@@ -621,8 +650,20 @@ class LitellmProvider:
 _MAX_REPORTED_COST = 999_999.99999999
 
 
-# A price entry's rates that decide whether litellm prices a call at zero.
-_TOKEN_RATES = ("input_cost_per_token", "output_cost_per_token")
+# The providers litellm prices at zero in its code: a model without an entry
+# in its catalogue costs nothing, which it finds out by asking the Ollama
+# server about the model over HTTP.
+_FREE_WITHOUT_AN_ENTRY = frozenset({"ollama", "ollama_chat"})
+# What a call whose usage is not known is priced at to see whether it is
+# free: enough tokens that no rate rounds to zero.
+_SOME_USAGE = TokenUsage(input_tokens=1000, output_tokens=1000)
+
+
+def _reportable(cost: Any) -> float | None:
+    """``cost`` when it is a number the ingestion API accepts as one."""
+    if isinstance(cost, bool) or not isinstance(cost, int | float):
+        return None
+    return float(cost) if 0 <= cost <= _MAX_REPORTED_COST else None
 
 
 def _is_stream(obj: Any) -> bool:
@@ -631,56 +672,91 @@ def _is_stream(obj: Any) -> bool:
     return hasattr(type(obj), "__next__") or hasattr(type(obj), "__anext__")
 
 
-def _stream_is_free(stream: Any, hidden: dict[str, Any]) -> bool:
-    """Whether the call behind a litellm stream costs nothing: the answer
-    came from litellm's cache, or the price litellm has for the call is
-    zero for input and output tokens. That price is the first one set of
-    the call's own arguments, its Router deployment's ``model_info`` and
-    the model's entry in litellm's catalogue. Only dictionaries are read:
-    ``litellm.get_model_info`` asks an Ollama server over HTTP."""
-    if hidden.get("cache_hit") is True:
-        return True
+def _custom_priced(params: Any) -> bool:
+    """Whether a call was given a price of its own, as arguments or by its
+    Router deployment."""
+    return any(
+        _field(source, "input_cost_per_token") is not None
+        for source in (
+            params,
+            _field(_field(params, "metadata"), "model_info"),
+            _field(_field(params, "litellm_metadata"), "model_info"),
+        )
+    )
+
+
+def _litellm_price(
+    stream: Any, usage: TokenUsage, returned: list[Any], model: str | None
+) -> float | None:
+    """What litellm's own calculator makes of ``usage`` for the call behind
+    one of its stream objects, as it does for a whole response: with the
+    call's provider, its own or its deployment's price, and the catalogue's
+    rates. ``returned`` holds the usage objects litellm kept or the provider
+    sent, for the breakdowns the counts lack (one-hour cache writes, audio
+    and image tokens); ``model`` is the served one, ``None`` when no chunk
+    named it.
+
+    The calculator keeps notes on the call's logging object, which
+    litellm's logging thread reads, so it gets a copy."""
     import litellm as _litellm
 
-    params = getattr(getattr(stream, "logging_obj", None), "litellm_params", None)
-    model = getattr(stream, "model", None)
-    provider = getattr(stream, "custom_llm_provider", None)
-    for entry in (
-        params,
-        _field(_field(params, "metadata"), "model_info"),
-        _field(_field(params, "litellm_metadata"), "model_info"),
-        _litellm.model_cost.get(f"{provider}/{model}"),
-        _litellm.model_cost.get(model),
+    call = copy.copy(stream.logging_obj)
+    call.model_call_details = dict(call.model_call_details)
+    # litellm warns of a zero price itself; the copy is not to repeat it.
+    call.zero_cost_warned = True
+    provider = call.model_call_details.get("custom_llm_provider")
+    if (
+        provider in _FREE_WITHOUT_AN_ENTRY
+        and f"{provider}/{call.model}" not in _litellm.model_cost
+        and not _custom_priced(call.litellm_params)
     ):
-        rates = [_field(entry, name) for name in _TOKEN_RATES]
-        if rates != [None, None]:
-            return not any(rates)
-    return False
+        return 0.0
+    breakdowns: dict[str, Any] = {}
+    for kept in returned:
+        for count, name, total in (
+            ("prompt_tokens", "prompt_tokens_details", usage.input_tokens),
+            ("completion_tokens", "completion_tokens_details", usage.output_tokens),
+        ):
+            if _field(kept, count) == total:
+                # A copy, since litellm's Usage writes into what it is given.
+                breakdowns[name] = copy.copy(_field(kept, name))
+    answer = _litellm.ModelResponse(
+        model=model or call.model,
+        # Some models are priced by the character of the answer.
+        choices=[{"message": {"role": "assistant", "content": _stream_text(stream) or "-"}}],
+        usage=_litellm.Usage(
+            prompt_tokens=usage.input_tokens,
+            completion_tokens=usage.output_tokens,
+            total_tokens=usage.total,
+            reasoning_tokens=usage.reasoning_tokens,
+            cache_read_input_tokens=usage.cache_read_tokens,
+            cache_creation_input_tokens=usage.cache_creation_tokens,
+            **breakdowns,
+        ),
+    )
+    # The names litellm priced the stream object under when it opened it.
+    opened = stream._hidden_params
+    return _reportable(
+        call._response_cost_calculator(
+            result=answer,
+            litellm_model_name=opened.get("litellm_model_name"),
+            router_model_id=opened.get("model_id"),
+        )
+    )
 
 
 def _litellm_details(obj: Any) -> CallDetails | None:
-    """The served model and litellm's computed cost on a response, a chunk
-    or a stream object, or ``None`` when it carries neither. Only
-    ``response_cost`` is read from ``_hidden_params``, which also holds the
-    caller's ``api_base`` verbatim.
-
-    litellm prices a stream object when the stream opens, before any token
-    of the answer: zero, or a fraction of the cost on some releases, for
-    every model it has a price for. That is not the call's cost, which is
-    the one the last chunk carries, if any. So a stream object reports a
-    cost only when the call is free (:func:`_stream_is_free`): zero."""
+    """The served model and litellm's computed cost on a response or
+    chunk, or ``None`` when it carries neither. Only ``response_cost`` is
+    read from ``_hidden_params``, which also holds the caller's
+    ``api_base`` verbatim. The figure on a stream object is left out:
+    litellm sets it when the stream opens, before any token of the answer
+    (see :meth:`LitellmProvider.cost_of_stream`)."""
     model = getattr(obj, "model", None)
     hidden = getattr(obj, "_hidden_params", None)
-    cost = None
-    if isinstance(hidden, dict):
-        cost = hidden.get("response_cost")
-        if cost is not None and _is_stream(obj):
-            cost = 0.0 if _stream_is_free(obj, hidden) else None
     reported = (
-        float(cost)
-        if isinstance(cost, int | float)
-        and not isinstance(cost, bool)
-        and 0 <= cost <= _MAX_REPORTED_COST
+        _reportable(hidden.get("response_cost"))
+        if isinstance(hidden, dict) and not _is_stream(obj)
         else None
     )
     details = CallDetails(
@@ -821,6 +897,13 @@ class LitellmTextCompletionProvider(LitellmProvider):
             )
         except Exception:
             return 0, "none"
+
+    def cost_of_stream(
+        self, stream: Any, usage: TokenUsage | None, details: CallDetails
+    ) -> float | None:
+        """``None``, as for a whole ``text_completion``: litellm puts no cost
+        on either where :meth:`call_details` reads it."""
+        return None
 
     def usage_from_stream_chunk(self, chunk: Any) -> TokenUsage | None:
         """The trailing chunk's usage; the zero ``Usage`` every other
@@ -1005,6 +1088,17 @@ class LitellmResponsesProvider(LitellmProvider):
             return result if result.total > 0 else None
         except Exception:
             return None
+
+    def cost_of_stream(
+        self, stream: Any, usage: TokenUsage | None, details: CallDetails
+    ) -> float | None:
+        """On a route litellm bridges, the price of the chat stream behind
+        this one, from that stream's usage: the Responses shape has no
+        count of cache writes."""
+        chat = getattr(stream, "litellm_custom_stream_wrapper", None)
+        if chat is None:
+            return super().cost_of_stream(stream, usage, details)
+        return super().cost_of_stream(chat, self.kept_usage(chat), details)
 
     def call_details_from_stream_chunk(self, chunk: Any) -> CallDetails | None:
         """Responses events carry the model on ``event.response``."""

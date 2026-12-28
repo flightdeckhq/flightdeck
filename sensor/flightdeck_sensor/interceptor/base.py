@@ -30,6 +30,7 @@ import sys
 import time
 import types
 import weakref
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypeVar, cast
 
 from flightdeck_sensor.core.errors import (
@@ -2519,6 +2520,22 @@ class _GuardCore(HandedToCaller):
         if settled is not None:
             self._usage = _merge_usage(self._usage, settled)
 
+    def _price_stream(self) -> None:
+        """Report the cost the client library computes for the call, where
+        the provider can ask it (litellm's ``cost_of_stream``)."""
+        price = getattr(self._provider, "cost_of_stream", None)
+        if price is None:
+            return
+        details = self._details or CallDetails()
+        try:
+            cost = price(self._stream, self._usage, details)
+        except Exception:
+            self._hook_failed("cost_of_stream")
+            return
+        self._details = replace(
+            details, cost_reported=cost, cost_source=None if cost is None else "agent"
+        )
+
     def _is_complete(self) -> bool:
         """Whether the response was read in full: the SDK iterator ended, a
         terminal event passed through the guard (a consumer that stops at
@@ -2667,6 +2684,7 @@ class _GuardCore(HandedToCaller):
         latency_ms = int((end_t - self._t0) * 1000)
         try:
             self._merge_settled_usage()
+            self._price_stream()
             _post_call(
                 self._session,
                 self._provider,

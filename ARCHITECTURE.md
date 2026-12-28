@@ -10698,7 +10698,10 @@ For a `metered` call, Flightdeck uses the first of these that exists:
    own (litellm's `response_cost`, a coding agent's own cost figure,
    `cost_source=agent`). A client that reports a cost applies pricing
    Flightdeck cannot see (negotiated rates, a custom price table), so
-   a reported cost is preferred over Flightdeck's own estimate.
+   a reported cost is preferred over Flightdeck's own estimate. A
+   streamed litellm call reports what the same call reports when it is
+   not streamed: where litellm shows no cost on the stream, the sensor
+   asks litellm's own calculator, with the usage the provider reported.
 2. **Estimate** from the pricing table and the call's token counts,
    below.
 3. **Unpriced**: the model has no price and no cost was reported. The
@@ -14637,11 +14640,12 @@ via `post_call.model` only; subsequent `_pre_call` invocations on the
 armed session do NOT re-emit.
 
 Payload fields: `source`, `threshold_pct` (`policy.degrade_at_pct`),
-`tokens_used`, `token_limit`, `from_model`, `to_model` (the directive's
-`degrade_to`). Co-emitted with a `DIRECTIVE_RESULT` (acknowledged) ack
-event so both the user-facing decision (`policy_degrade`) and the
-control-plane plumbing (`directive_result`) land on the timeline in
-chronological order.
+`tokens_used`, `token_limit`, `from_model` (the model the caller asked for
+in the latest call, whatever the sensor had already swapped it to),
+`to_model` (the directive's `degrade_to`). Co-emitted with a
+`DIRECTIVE_RESULT` (acknowledged) ack event so both the user-facing
+decision (`policy_degrade`) and the control-plane plumbing
+(`directive_result`) land on the timeline in chronological order.
 
 ### `policy_block`
 

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
+	"github.com/flightdeckhq/flightdeck/api/mcpidentity"
 )
 
 // stubQuerier is a Querier that delegates only the methods this test
@@ -34,10 +35,17 @@ type stubQuerier struct {
 	resolvedURL   string
 }
 
+// A write reads the policy it changes. A test that sets no reader has none.
 func (q *stubQuerier) GetGlobalMCPPolicy(ctx context.Context) (*store.MCPPolicy, error) {
+	if q.getGlobal == nil {
+		return nil, nil
+	}
 	return q.getGlobal(ctx)
 }
 func (q *stubQuerier) GetMCPPolicy(ctx context.Context, flavor string) (*store.MCPPolicy, error) {
+	if q.getFlavor == nil {
+		return nil, nil
+	}
 	return q.getFlavor(ctx, flavor)
 }
 func (q *stubQuerier) CreateMCPPolicy(ctx context.Context, flavor string, mut store.MCPPolicyMutation, resolved []store.MCPPolicyEntry, actor *string) (*store.MCPPolicy, error) {
@@ -547,6 +555,104 @@ func TestMCPPolicyEntryRefusals(t *testing.T) {
 			}
 			if !strings.Contains(body.Error, tc.want) {
 				t.Errorf("error = %q, want it to hold %q", body.Error, tc.want)
+			}
+		})
+	}
+}
+
+// held is an entry of a policy as a version stored it: 0.11 hashed the text
+// itself.
+func held(address, name string) store.MCPPolicyEntry {
+	return store.MCPPolicyEntry{
+		ServerURLCanonical: address,
+		ServerName:         name,
+		Fingerprint:        mcpidentity.FingerprintShort(address, name),
+		EntryKind:          "deny",
+	}
+}
+
+func TestAnEntryAPolicyHoldsIsKeptAsItIs(t *testing.T) {
+	const v6, intl = "https://::1:8080/mcp", "https://bücher.example/mcp"
+	socket := "stdio://wss://u:p@ws.example/s?t=1"
+	// Saved by this version: the fingerprint is the shown form's.
+	reference := store.MCPPolicyEntry{ServerURLCanonical: "npx srv ${X:-d}", ServerName: "a", Fingerprint: "of-the-shown-form"}
+	type sent struct{ address, name string }
+	for name, tc := range map[string]struct {
+		held []store.MCPPolicyEntry
+		sent []sent
+		want []store.MCPPolicyEntry // address, name and fingerprint
+		msg  string
+	}{
+		"in a spelling refused today": {
+			held: []store.MCPPolicyEntry{held(v6, "a"), held(intl, "a")},
+			sent: []sent{{intl, "a"}, {v6, "a"}},
+			want: []store.MCPPolicyEntry{held(intl, "a"), held(v6, "a")},
+		},
+		"in a spelling that would be rewritten": {
+			held: []store.MCPPolicyEntry{held(socket, "a"), reference},
+			sent: []sent{{socket, "a"}, {reference.ServerURLCanonical, "a"}},
+			want: []store.MCPPolicyEntry{held(socket, "a"), reference},
+		},
+		"under another name": {
+			held: []store.MCPPolicyEntry{held(v6, "a"), held(intl, "a")},
+			sent: []sent{{v6, "b"}, {intl, "b"}},
+			want: []store.MCPPolicyEntry{held(v6, "b"), held(intl, "b")},
+		},
+		"twice under two names": {
+			held: []store.MCPPolicyEntry{held(v6, "a")},
+			sent: []sent{{v6, "a"}, {v6, "b"}},
+			want: []store.MCPPolicyEntry{held(v6, "a"), held(v6, "b")},
+		},
+		"two spellings of one server": {
+			held: []store.MCPPolicyEntry{held("https://h.example./mcp", "a"), held("https://h.example/mcp", "a")},
+			sent: []sent{{"https://h.example./mcp", "a"}, {"https://h.example/mcp", "a"}},
+			want: []store.MCPPolicyEntry{held("https://h.example./mcp", "a"), held("https://h.example/mcp", "a")},
+		},
+		"a new one is read": {
+			held: []store.MCPPolicyEntry{held(v6, "a")},
+			sent: []sent{{v6, "a"}, {"wss://H.example:443/s?t=1", "a"}},
+			want: []store.MCPPolicyEntry{held(v6, "a"), held("wss://h.example/s", "a")},
+		},
+		"a new one in an old spelling is refused": {
+			held: []store.MCPPolicyEntry{held(v6, "a")},
+			sent: []sent{{v6, "a"}, {"https://::1:9090/mcp", "a"}},
+			msg:  "entry[1]: server_url cannot be read for certain",
+		},
+		"another spelling of a refused one is refused": {
+			held: []store.MCPPolicyEntry{held(v6, "a")},
+			sent: []sent{{v6 + " ", "a"}},
+			msg:  "entry[0]: server_url cannot be read for certain",
+		},
+		"the same entry twice": {
+			held: []store.MCPPolicyEntry{held(v6, "a")},
+			sent: []sent{{v6, "a"}, {v6, "a"}},
+			msg:  "entry[1]: the same server and name as entry[0]",
+		},
+		"a new one for the server of a kept one": {
+			held: []store.MCPPolicyEntry{held(socket, "a")},
+			sent: []sent{{"wss://ws.example/s", "a"}, {socket, "a"}},
+			msg:  "entry[1]: the same server and name as entry[0]",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mut store.MCPPolicyMutation
+			for _, e := range tc.sent {
+				mut.Entries = append(mut.Entries, store.MCPPolicyEntryMutation{ServerURL: e.address, ServerName: e.name, EntryKind: "deny"})
+			}
+			got, msg := resolveMutationEntries(mut, tc.held)
+			if tc.msg != "" {
+				if !strings.HasPrefix(msg, tc.msg) || got != nil {
+					t.Errorf("message %q, entries %v, want %q and none", msg, got, tc.msg)
+				}
+				return
+			}
+			if msg != "" || len(got) != len(tc.want) {
+				t.Fatalf("message %q, entries %v, want %v", msg, got, tc.want)
+			}
+			for i, want := range tc.want {
+				if got[i].ServerURLCanonical != want.ServerURLCanonical || got[i].ServerName != want.ServerName || got[i].Fingerprint != want.Fingerprint {
+					t.Errorf("entry %d = %+v, want %+v", i, got[i], want)
+				}
 			}
 		})
 	}

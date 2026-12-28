@@ -21,12 +21,12 @@ const TOOL_ERROR_MESSAGE_MAX_CHARS = 1000;
 // Tool input sanitisation -- safe whitelist only.
 // ---------------------------------------------------------------------
 
-// How much of a free-text tool input leaves the machine, in characters
-// (code points): a shell command, a search query or a glob pattern up
-// to 200, a sub-agent's prompt up to 100. They are privacy and size
-// bounds: the values ride inline on the event row, next to the
-// metadata, whatever the capture of prompts, and a prompt can carry
-// anything the user typed.
+// How much of a free-text tool input a tool event or a signal carries, in
+// characters (code points): a shell command, a search query or a glob
+// pattern up to 200, a sub-agent's prompt up to 100. They are privacy and
+// size bounds: the values ride inline on the event row, next to the
+// metadata, and a prompt can carry anything the user typed. The model's
+// own tool_use blocks, in a captured response, are not cut.
 export const TOOL_INPUT_TEXT_MAX_CHARS = 200;
 export const TOOL_INPUT_PROMPT_MAX_CHARS = 100;
 

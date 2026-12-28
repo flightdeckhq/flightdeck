@@ -23,6 +23,21 @@ All notable changes to Flightdeck are documented here.
   value by then: you are asked again, and the old record stays. To drop such
   records, delete `~/.claude/flightdeck/remembered_mcp_decisions-*.json`;
   you are then asked once more about each server.
+- **With capture off, the Claude Code plugin sends no tool input.** With
+  `FLIGHTDECK_CAPTURE_PROMPTS=false` the plugin of v0.11.0 and earlier
+  still sent what tools were called with: the command, file path or search
+  text of a tool call or a permission prompt, and the whole arguments of an
+  MCP call. The server kept the input of tool calls out of its database
+  (for permission prompts, see "A run with capture off stores no tool
+  input" under Fixed), but every event passes through the file of the
+  server's message bus, where it stays for up to 72 hours by default. Now
+  the input does not leave the machine, and the events keep the tool's
+  name, time and outcome. Updating the plugin stops it; updating the server
+  alone does not. `FLIGHTDECK_CAPTURE_TOOL_INPUTS=false`, with prompts
+  captured, now also strips the arguments from the model's tool calls in a
+  `post_call`, which until now held them whole, the body of a written file
+  included: each keeps its type, id and name. With both settings on, what
+  is sent does not change.
 - **gorilla/websocket is on the upstream commit that fixes GO-2026-6278**
   (GHSA-w67g-5rqw-f597): v1.5.3 draws a WebSocket client's frame mask
   keys from `math/rand`, which is predictable. Flightdeck uses the

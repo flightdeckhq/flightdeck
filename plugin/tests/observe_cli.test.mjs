@@ -1575,6 +1575,14 @@ describe("observe_cli helpers", () => {
       assert.equal(cfg.capturePrompts, false);
     });
 
+    it("captures tool inputs only while prompts are captured", () => {
+      const inputs = (env) => resolveConfig(env).captureToolInputs;
+      assert.equal(inputs({}), true);
+      assert.equal(inputs({ FLIGHTDECK_CAPTURE_TOOL_INPUTS: "false" }), false);
+      assert.equal(inputs({ FLIGHTDECK_CAPTURE_PROMPTS: "false" }), false);
+      assert.equal(inputs({ FLIGHTDECK_CAPTURE_PROMPTS: "false", FLIGHTDECK_CAPTURE_TOOL_INPUTS: "true" }), false);
+    });
+
     it("honours explicit opt-in via FLIGHTDECK_CAPTURE_PROMPTS=true", () => {
       // No-op for the new default, but kept so an accidental default
       // flip in the other direction still leaves the env var wired up.

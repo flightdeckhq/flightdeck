@@ -4181,7 +4181,8 @@ Two shared modules read variables Claude Code sets, and use a default
 where they are absent. `core/config.mjs` takes the server, the token and
 enforcement from `CLAUDE_PLUGIN_OPTION_*` when the `FLIGHTDECK_*` variable
 is not set, and has prompt and tool input capture on unless a
-`FLIGHTDECK_*` variable turns it off. `core/state.mjs` keeps its files
+`FLIGHTDECK_*` variable turns it off; prompt capture off turns tool input
+capture off too. `core/state.mjs` keeps its files
 under `CLAUDE_PLUGIN_DATA`, or in the system temp folder without it. What
 else differs between agents is passed in:
 
@@ -4522,8 +4523,10 @@ cannot observe it.
 `file_path`, `command`, `query`, `pattern` (each of the last three cut
 to 200 characters) and `prompt` (cut to 100). Everything else (content,
 message bodies, sub-agent contexts) is dropped. Returns `null` if no
-whitelisted field was present. Raw file bodies written by `Write` /
-`Edit` are never forwarded. The bounds count characters (code points),
+whitelisted field was present. The whitelist bounds the input of a
+`tool_call` and of a signal, which therefore never holds the body of a file written by
+`Write` / `Edit`; the captured conversation has no such bound (see
+Content Capture). The bounds count characters (code points),
 so a cut never splits one. A cut value keeps its first characters and
 ends with `…`, so a command cut mid-way does not read as the whole
 command, in the event's `tool_input` or in the Prompts tab. A value at
@@ -4577,7 +4580,7 @@ session's own parent: null when the main session made the call.
 
 ### Tool output
 
-With `capturePrompts` on, a `tool_call`'s content carries the tool's
+With both capture knobs on, a `tool_call`'s content carries the tool's
 response as one `tool_result` block under `response`, whose `content` is
 a string of at most 2000 characters (`TOOL_OUTPUT_MAX_CHARS` in
 `core/tool_content.mjs`). The bound keeps a preview: the head of a command's output
@@ -14114,7 +14117,7 @@ emits one `tool_call` per tool invocation in the response, streamed or
 not: a stream read to its end is assembled into the message a
 non-streamed call returns (see Streaming metering), and a stream the
 caller left early emits none. Carries
-`tool_name`, optionally `tool_input` (when `captureToolInputs=true` for
+`tool_name`, optionally `tool_input` (when both capture knobs are on for
 the plugin or `capture_prompts=true` for the sensor), `tool_result` (when
 the next assistant turn shows the tool's output and capture is on).
 
@@ -14738,13 +14741,13 @@ else `unknown`. It is sent once per server and session, without content.
 The sanitised input fields are the whitelist `tool_call` events use
 (`file_path`, `command`, `query`, `pattern`, `prompt`; see Content
 Capture), with line breaks and tabs turned into spaces and each cut
-to 256 bytes, sent only while `captureToolInputs` is on and only for
+to 256 bytes, sent only while both capture knobs are on and only for
 built-in tools: an MCP tool's arguments stay in its `mcp_tool_call`
-content. When the run's capture is off the worker drops them, as it
-drops a `tool_call`'s input: of these three signals' `signal_data` it
-keeps `tool_name`, `tool_use_id`, `reason`, `mcp_server`, `command_name`,
-`command_source` and `invoked_by`, and removes every other key,
-`truncated` included. The gate is the session's stored capture posture,
+content. When the run's capture is off the worker drops them, should a
+client send them all the same, as it drops a `tool_call`'s input: of
+these three signals' `signal_data` it keeps `tool_name`, `tool_use_id`,
+`reason`, `mcp_server`, `command_name`, `command_source` and
+`invoked_by`, and removes every other key, `truncated` included. The gate is the session's stored capture posture,
 whatever client sent the event, and such a signal that carries another
 key waits for its session's posture as any event
 with content does. The directory paths and the settings-file path are
@@ -14996,35 +14999,56 @@ emits the framework label (`pydantic_ai`, `strands`, `openai_agents`,
 Event payloads carry two classes of captured content, each with its own
 knob in the plugin. The knobs are not equals: `capturePrompts` is the
 run's capture setting, and capture off wins. With it off no content of
-either class is stored, whatever `captureToolInputs` says; with it on,
-`captureToolInputs` decides whether tool-call arguments are captured
-too.
+either class is sent or stored, whatever `captureToolInputs` says; with
+it on, `captureToolInputs` decides whether tool-call arguments are
+captured too.
 
 ### `captureToolInputs` — tool-call arguments
 
-Governs tool-call arguments: file paths, command strings, query strings,
-search patterns, and prompt strings on tools that accept one.
+Governs the arguments tools are called with, wherever the plugin sends
+them, and counts as off while `capturePrompts` is off (`resolveConfig` in
+`core/config.mjs`):
 
-Every tool_input passes through the sanitiser before emission. The
-sanitiser is a strict whitelist implemented in
+- the tool's own event: a `tool_call`'s `tool_input` and the `tool_use`
+  block of its content, sanitised as below, and an `mcp_tool_call`'s
+  arguments, whole;
+- the `permission_requested`, `permission_denied` and
+  `skill_command_requested` signals, sanitised;
+- a `post_call`'s content: the model's calls to tools, as the transcript
+  has them. With the knob off each such block, a server tool's
+  (`server_tool_use`) included, keeps its `type`, `id` and `name` only.
+
+With the knob off a `tool_call` has no content at all, so the tool's
+response is not on it either; an `mcp_tool_call` keeps its result.
+
+The input of a `tool_call` and of a signal passes through the sanitiser,
+a strict whitelist implemented in
 `plugin/hooks/scripts/core/tool_content.mjs::sanitizeToolInput`:
 
 - Keys kept: `file_path`, `command`, `query`, `pattern`, `prompt`. Every
-  other field is dropped at the source; structured inputs that don't map
-  onto one of these keys never reach the network.
+  other field is left out, so a structured input that doesn't map onto
+  one of these keys is not in the event's `tool_input`.
 - String values cut: `prompt` at 100 characters, `command`, `query` and
   `pattern` at 200; `file_path` is sent whole. A cut value ends with `…`
   and is listed in the `tool_use` content block's `truncated`, beside the
   input (see Plugin > Cut values in tool content). The cut happens
   before JSON serialisation.
-- Raw file bodies written by `Write` / `Edit` are never forwarded. Those
-  tools carry their body as the `content` key, which is not on the
-  whitelist.
+- The body of a file written by `Write` / `Edit` is not in `tool_input`.
+  Those tools carry it as `content`, `old_string` and `new_string`, which
+  are not on the whitelist.
 
-The knob narrows what a run with capture on records. On a run whose
-capture is off the worker stores no tool input: a `tool_call`'s and an
-`mcp_tool_call`'s content is dropped, and so are the input fields of a
-permission or skill-command signal (see `session_signal`).
+The whitelist and the cuts bound that input, not the conversation. With
+both knobs on, a `post_call` holds the model's `tool_use` blocks whole,
+the body of a written file included, and a `tool_call`'s response can
+hold file text too (Claude Code's response to a `Write` repeats the
+body), up to the bound of a tool's output. Only `capturePrompts=false`
+keeps all content on the machine.
+
+The worker stores no tool input of a run whose capture is off either,
+since an installed plugin can be older than the server, and older ones
+send it: a `tool_call`'s and an `mcp_tool_call`'s content is dropped, and
+so are the input fields of a permission or skill-command signal (see
+`session_signal`).
 
 Plugin default: ON. The Python sensor has no direct equivalent because it
 captures tool use via the LLM message array when `capture_prompts=true`.
@@ -15046,10 +15070,14 @@ No sanitiser applies. Outputs can carry arbitrary prompt-like content
 (model-generated text, tool-fetched web pages, search results) and a
 whitelist cannot express "keep the parts that are safe" without mangling
 the structure or leaking the content it was trying to protect. The knob
-is all-or-nothing per session. The plugin keeps the head of each tool's
-output, at most 2000 characters cut inside its structure and the cut
-values named beside it (see Plugin > Tool output); that is a size
-bound, not a filter.
+is all-or-nothing per session. The plugin keeps the head of a built-in
+tool's output in the tool's own event, at most 2000 characters cut inside
+its structure and the cut values named beside it (see Plugin > Tool
+output); that is a size bound, not a filter, and a result that a
+`post_call` carries in `messages` is whole, as the model was given it. A
+sub-agent's prompt and answer (`incoming_message`, `outgoing_message`)
+are conversation too, though the prompt is an argument of the parent's
+`Agent` call: this knob governs them.
 
 The plugin and the sensor cut captured content that would take an
 event past the 768 KiB body limit, marking each cut string (see
@@ -15086,18 +15114,22 @@ input), or from framework state handed to a sub-agent. A value outside
 drain thread, which logs it, rather than going out as a body ingestion
 rejects.
 
-When `capture_prompts=false`, every content field on every event type is
-zeroed: `has_content=false`, `content=null`. The event still ships, so
-the dashboard shows the session, token counts, and metadata; only the
-bodies are absent. The Prompts tab renders "Prompt capture is not
+When `capture_prompts=false`, no event carries content: `has_content` is
+false and `content` null, or both are left out, a tool event has no
+`tool_input`, a signal's `signal_data` holds no tool input, and a failed
+tool's error text is redacted (below). The event still ships, so the
+dashboard shows the session, token counts, and metadata; only the bodies
+are absent. The Prompts tab renders "Prompt capture is not
 enabled for this deployment."
 
 A failed tool call's error text is content of both classes at once: a
 command's stderr is a tool result, and an `Edit` failure quotes the
 `old_string` argument it could not find. The plugin therefore sends
 `error.message` only when both knobs are on and otherwise ships it as
-`<redacted>`, with `error_type`, `error_class` and `interrupted` intact;
-the workers service applies the session's stored capture posture to the
+`<redacted>`, with `error_type`, `error_class` and `interrupted` intact.
+That is the tool event's own copy: while prompts are captured, the same
+text can be in the next `post_call`'s `messages`, as any tool result can.
+The workers service applies the session's stored capture posture to the
 same field for every client type the registry marks as stripping tool
 error text (the hook-based clients and OTLP), so a forged per-event flag
 cannot smuggle the text in.
@@ -15114,8 +15146,11 @@ posture.
 
 A developer who wants the conversation but not the arguments tools were
 called with (commands, file paths, search strings) sets
-`captureToolInputs=false` and keeps `capturePrompts=true`. The reverse,
-`capturePrompts=false` with `captureToolInputs=true`, stores no tool
+`captureToolInputs=false` and keeps `capturePrompts=true`. The arguments
+then leave the tool events, the signals and the model's `tool_use`
+blocks; what the conversation itself quotes of them, in the model's text,
+a tool's result or a sub-agent's prompt, stays. The reverse,
+`capturePrompts=false` with `captureToolInputs=true`, sends no tool
 input: a run whose capture is off holds tool names, durations, token
 counts and model names, and no tool inputs or outputs.
 

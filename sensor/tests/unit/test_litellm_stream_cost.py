@@ -385,6 +385,21 @@ def test_pricing_a_stream_leaves_litellms_record_of_the_call_alone() -> None:
     assert (dict(vars(record)), dict(record.model_call_details)) == before
 
 
+@pytest.mark.parametrize("provider", ["ollama", "ollama_chat", "lemonade"])
+def test_a_local_model_outside_the_catalogue_is_priced_without_asking_its_server(
+    provider: str,
+) -> None:
+    """litellm's calculator would look the model up on the local server, on
+    the caller's thread. The logging object here has none to call."""
+    record = SimpleNamespace(
+        model="fd-in-no-catalogue:8b",
+        model_call_details={"custom_llm_provider": provider},
+        litellm_params={},
+    )
+    stream = SimpleNamespace(_hidden_params={"response_cost": 0.0}, logging_obj=record)
+    assert LitellmProvider().cost_of_stream(stream, None, CallDetails()) == 0
+
+
 def test_a_stream_the_calculator_cannot_price_reports_no_cost() -> None:
     usage = TokenUsage(input_tokens=1000, output_tokens=100)
     stream = SimpleNamespace(_hidden_params={"response_cost": 0.0}, logging_obj=None)

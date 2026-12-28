@@ -650,10 +650,10 @@ class LitellmProvider:
 _MAX_REPORTED_COST = 999_999.99999999
 
 
-# The providers litellm prices at zero in its code: a model without an entry
-# in its catalogue costs nothing, which it finds out by asking the Ollama
-# server about the model over HTTP.
-_FREE_WITHOUT_AN_ENTRY = frozenset({"ollama", "ollama_chat"})
+# The local providers litellm prices at zero in its code: a model without an
+# entry in its catalogue costs nothing, which its calculator finds out by
+# asking the local server about the model over HTTP.
+_FREE_WITHOUT_AN_ENTRY = frozenset({"ollama", "ollama_chat", "lemonade"})
 # What a call whose usage is not known is priced at to see whether it is
 # free: enough tokens that no rate rounds to zero.
 _SOME_USAGE = TokenUsage(input_tokens=1000, output_tokens=1000)

@@ -10705,8 +10705,9 @@ For a `metered` call, Flightdeck uses the first of these that exists:
    deployment or litellm's local catalogue, or a provider whose models
    litellm bills at zero without a catalogue entry: Ollama, Lemonade,
    Hugging Face), and any other call reports no cost, so the estimate
-   below prices it. The figure on litellm's stream object is never taken:
-   litellm sets it before the first token.
+   below prices it at list price, also when the caller or the deployment
+   gave litellm a price of its own. The figure on litellm's stream object
+   is never taken: litellm sets it before the first token.
 2. **Estimate** from the pricing table and the call's token counts,
    below.
 3. **Unpriced**: the model has no price and no cost was reported. The

@@ -1306,9 +1306,13 @@ All notable changes to Flightdeck are documented here.
   reports the cost its last chunk carries, which litellm 1.113 puts there
   when the stream shows its usage. When no chunk carries one, the call
   reports no cost and the server's estimate prices it, as it does a call
-  through any other SDK. An answer from litellm's cache reports $0, and so
-  does a free call: one priced at zero, or one to Ollama, Lemonade or
-  Hugging Face without a price of its own, which litellm bills at nothing.
+  through any other SDK. That estimate is at list price: a price you gave
+  litellm yourself, for a call or a Router deployment, counts on a stream
+  only when a chunk carries the cost. With litellm 1.113,
+  `stream_options={"include_usage": True}` makes it do so. An answer from
+  litellm's cache reports $0, and so does a free call: one priced at zero,
+  or one to Ollama, Lemonade or Hugging Face without a price of its own,
+  which litellm bills at nothing.
 
 - **A warning or a degrade the server ordered says what happened.** The
   event the sensor sends for it named the degraded model as the model

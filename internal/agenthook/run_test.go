@@ -27,8 +27,9 @@ const (
 	childHangs   = "hangs"
 	childPanics  = "panics"
 	childAnswers = "answers"
-	childCounts  = "counts" // adds one to a session's count, countTimes times
-	childPosts   = "posts"
+	childCounts  = "counts"  // adds one to a session's count, countTimes times
+	childPosts   = "posts"   // a gate that posts one event
+	childReports = "reports" // the same in a hook that can only report
 	childGates   = "gates"
 )
 
@@ -57,7 +58,7 @@ func TestMain(m *testing.M) {
 					return []byte(err.Error())
 				}
 			}
-		case childPosts:
+		case childPosts, childReports:
 			_, _ = r.Post(ctx, Event{Type: "tool_call", Session: "s", Unique: fmt.Sprint(os.Getpid())})
 		case childGates:
 			return childGate(ctx, r)
@@ -66,7 +67,8 @@ func TestMain(m *testing.M) {
 		return []byte(`{"decision":"none"}`)
 	}
 	agent.Words = childWords
-	if mode == childCounts || mode == childGates {
+	agent.Reports = func(string) bool { return mode == childReports }
+	if mode == childCounts || mode == childGates || mode == childReports {
 		agent.Limit = func(string) time.Duration { return time.Minute }
 	}
 	Main(os.Args[1:], IO{Agents: []Agent{agent}, Getenv: os.Getenv, Stdin: os.Stdin, Stdout: os.Stdout, Exit: os.Exit})

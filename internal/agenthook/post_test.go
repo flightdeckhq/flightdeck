@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -828,43 +830,285 @@ func TestWhichEventsOnlyReport(t *testing.T) {
 	}
 }
 
-// Hooks that run together send each kept event once.
+// Hooks that run together do not each send the kept events. Those that can
+// only report wait for one another and send every event once. A gate gives up
+// the request that is under way when its time for kept events is over, one at
+// most, and the server may have taken it: that event goes again.
 func TestHooksThatRunTogetherSendEachEventOnce(t *testing.T) {
+	const kept, hooks = 30, 4
+	for _, tc := range []struct {
+		mode  string
+		again int // copies allowed
+	}{{childReports, 0}, {childPosts, hooks}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			s := newServer(t)
+			h := newHookTest(t, s.URL)
+			s.answers(status(503, ""))
+			for i := range kept {
+				h.post(tool("s", fmt.Sprint(i)))
+			}
+			s.got()
+			s.answers(nil)
+			var cmds []*exec.Cmd
+			for range hooks {
+				cmd := h.child(tc.mode)
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				cmds = append(cmds, cmd)
+			}
+			for _, cmd := range cmds {
+				if err := cmd.Wait(); err != nil {
+					t.Error(err)
+				}
+			}
+			h.post(tool("s", "after")) // whatever the gates left
+			times := map[string]int{}
+			sent := s.got()
+			for _, q := range sent {
+				times[fmt.Sprint(q.body["id"])]++
+			}
+			if len(times) != kept+hooks+1 {
+				t.Errorf("%d events, want %d", len(times), kept+hooks+1)
+			}
+			if again := len(sent) - len(times); again > tc.again {
+				t.Errorf("%d copies sent, want at most %d: %v", again, tc.again, times)
+			}
+		})
+	}
+}
+
+// A request that is given up may have reached the server, and its answer can
+// hold a directive, which is handed out once. So a hook starts no kept event
+// that its time is too short for, by what its requests took so far.
+func TestAGateStartsNoKeptEventItCannotFinish(t *testing.T) {
 	s := newServer(t)
 	h := newHookTest(t, s.URL)
 	s.answers(status(503, ""))
-	const kept, hooks = 30, 4
+	h.post(tool("s", "kept"))
+	s.got()
+	ids := h.ids("s", "kept", "gate", "after")
+	s.answers(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(2 * gateOwed)
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	})
+	h.gate(tool("s", "gate"))
+	if got := uniques(s.got(), ids); got != "gate" {
+		t.Errorf("a gate sent %q to a slow server, want only its own", got)
+	}
+	h.post(tool("s", "after"))
+	if got := uniques(s.got(), ids); got != "kept after" {
+		t.Errorf("a hook that only reports sent %q, want kept and after", got)
+	}
+}
+
+// A hook makes one connection, and only its first request waits for it. That
+// wait says nothing of how long the next request takes: counted, a gate would
+// never send a kept event to a server that is far away.
+func TestTheConnectionIsNotCounted(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	h.post(tool("s", "kept"))
+	s.got()
+	s.answers(nil)
+	ids := h.ids("s", "kept", "own")
+	h.main(Agent{
+		ID:    "codex",
+		Limit: func(string) time.Duration { return time.Minute },
+		Handle: func(ctx context.Context, r *Run) []byte {
+			r.client.http.Transport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				time.Sleep(2 * gateOwed)
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}}
+			if sent, err := r.Post(ctx, tool("s", "own")); !sent || err != nil {
+				t.Errorf("sent %v, %v", sent, err)
+			}
+			return nil
+		},
+	}, `{}`, "codex", ConfigFlag, h.place.File)
+	if got := uniques(s.got(), ids); got != "own kept" {
+		t.Errorf("sent %q over a slow connection, want its own and the kept one", got)
+	}
+}
+
+// An event the server took and whose answer came after the hook's time is
+// sent again as it was, so the worker knows it by its id.
+func TestAnEventWhoseAnswerIsLostGoesAgainAsItWas(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	h.post(tool("s", "1"))
+	s.got()
+	h.hook(func(ctx context.Context, r *Run) []byte {
+		ctx, over := context.WithCancel(ctx)
+		defer over()
+		s.answers(func(_ http.ResponseWriter, q *http.Request) {
+			over()
+			<-q.Context().Done()
+		})
+		if sent, err := r.Post(ctx, tool("s", "2")); sent || err != nil {
+			t.Errorf("sent %v, %v", sent, err)
+		}
+		return nil
+	})
+	first := s.one(t)
+	s.answers(nil)
+	h.post(tool("s", "3"))
+	again := s.got()
+	if got := uniques(again, h.ids("s", "1", "2", "3")); got != "1 2 3" {
+		t.Fatalf("sent %q, want 1 2 3", got)
+	}
+	if again[0].raw != first.raw {
+		t.Errorf("sent %s\nand then %s", first.raw, again[0].raw)
+	}
+}
+
+// hold lets nobody delete the kept events until release is called, though
+// they can be read: on Windows as another hook or a virus scanner that has
+// them open does, elsewhere by the folder's mode.
+func (h *hookTest) hold() (release func()) {
+	h.Helper()
+	if runtime.GOOS != "windows" {
+		if os.Geteuid() == 0 {
+			h.Skip("root deletes files in any folder")
+		}
+		mode := func(m os.FileMode) {
+			if err := os.Chmod(h.path(owedDir), m); err != nil {
+				h.Error(err)
+			}
+		}
+		mode(0o500)
+		release = sync.OnceFunc(func() { mode(0o700) })
+	} else {
+		var open []*os.File
+		for _, name := range h.names(owedDir) {
+			f, err := os.Open(h.path(owedDir, name)) // without FILE_SHARE_DELETE
+			if err != nil {
+				h.Fatal(err)
+			}
+			open = append(open, f)
+		}
+		release = sync.OnceFunc(func() {
+			for _, f := range open {
+				_ = f.Close()
+			}
+		})
+	}
+	h.Cleanup(release)
+	return release
+}
+
+// An event whose file cannot be deleted after it was sent is not sent twice
+// when the file is free a moment later, and holds up nothing when it is not.
+func TestAKeptEventThatCannotBeDeleted(t *testing.T) {
+	for _, brief := range []bool{true, false} {
+		t.Run(fmt.Sprintf("brief %v", brief), func(t *testing.T) {
+			s := newServer(t)
+			h := newHookTest(t, s.URL)
+			s.answers(status(503, ""))
+			h.post(tool("s", "0"), tool("s", "1"))
+			s.got()
+			ids := h.ids("s", "0", "1", "own", "next")
+			release := h.hold()
+			var once sync.Once
+			s.answers(func(w http.ResponseWriter, _ *http.Request) {
+				if brief {
+					once.Do(func() { time.AfterFunc(5*lockPoll, release) })
+				}
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
+			})
+			h.post(tool("s", "own"))
+			if got := uniques(s.got(), ids); got != "0 1 own" {
+				t.Errorf("sent %q, want each once and its own", got)
+			}
+			release()
+			h.post(tool("s", "next"))
+			want := "next"
+			if !brief {
+				want = "0 1 next"
+			}
+			if got := uniques(s.got(), ids); got != want {
+				t.Errorf("the next hook sent %q, want %q", got, want)
+			}
+			if left := h.names(owedDir); len(left) != 0 {
+				t.Errorf("%q still kept", left)
+			}
+		})
+	}
+}
+
+// A gate goes on past a kept event whose file stays, though it has only
+// gateOwed for all of them. On a slow machine the first alone can take that
+// long, so one gate of a few is enough.
+func TestAGateGoesOnPastAKeptEventThatCannotBeDeleted(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	h.post(tool("s", "0"), tool("s", "1"))
+	s.got()
+	s.answers(nil)
+	ids := h.ids("s", "0", "1", "own")
+	h.hold()
+	var got []string
+	for range 5 {
+		h.gate(tool("s", "own"))
+		got = append(got, uniques(s.got(), ids))
+		if got[len(got)-1] == "own 0 1" {
+			return
+		}
+	}
+	t.Errorf("gates sent %q, want own 0 1", got)
+}
+
+// However many files stay, a hook waits for them once and not for each: its
+// own event comes after.
+func TestAHookWaitsOnceForFilesThatCannotBeDeleted(t *testing.T) {
+	const kept = 30
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
 	for i := range kept {
 		h.post(tool("s", fmt.Sprint(i)))
 	}
 	s.got()
 	s.answers(nil)
-	var cmds []*exec.Cmd
-	for range hooks {
-		cmd := h.child(childPosts)
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
+	h.hold()
+	start := time.Now()
+	h.post(tool("s", "own"))
+	// By its pauses alone, a wait for each cannot take less than this.
+	if took, each := time.Since(start), kept*renameTries*lockPoll; took >= each {
+		t.Errorf("took %s, want less than %s", took, each)
+	}
+	if n := len(s.got()); n != kept+1 {
+		t.Errorf("%d requests, want %d", n, kept+1)
+	}
+}
+
+// That wait ends with the hook's time. A whole one cannot take less than its
+// pauses, so one of a few that does is enough on a slow machine.
+func TestTheWaitForAFileEndsWithTheHooksTime(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	h.post(tool("s", "0"))
+	h.hold()
+	h.hook(func(ctx context.Context, r *Run) []byte {
+		ctx, over := context.WithCancel(ctx)
+		over()
+		r.held = h.names(owedDir)
+		const whole = renameTries * lockPoll
+		took := whole
+		for range 5 {
+			start := time.Now()
+			r.dropHeld(ctx)
+			took = min(took, time.Since(start))
 		}
-		cmds = append(cmds, cmd)
-	}
-	for _, cmd := range cmds {
-		if err := cmd.Wait(); err != nil {
-			t.Error(err)
+		if took >= whole || len(r.held) != 1 {
+			t.Errorf("waited %s for %q after the hook's time was over", took, r.held)
 		}
-	}
-	h.post(tool("s", "after")) // whatever a slow child left
-	times := map[string]int{}
-	for _, q := range s.got() {
-		times[fmt.Sprint(q.body["id"])]++
-	}
-	if len(times) != kept+hooks+1 {
-		t.Errorf("%d events, want %d", len(times), kept+hooks+1)
-	}
-	for id, n := range times {
-		if n != 1 {
-			t.Errorf("%s was sent %d times", id, n)
-		}
-	}
+		return nil
+	})
 }
 
 func TestARefusedTokenIsNoted(t *testing.T) {

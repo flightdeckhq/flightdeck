@@ -39,9 +39,9 @@ type owed struct {
 	Event   json.RawMessage `json:"event"`
 }
 
-// owedSeq tells apart the events one process keeps within one tick of the
-// clock, should they get the same place: another hook can send and delete the
-// first before the second is kept.
+// owedSeq keeps two names of one process apart when both have the same place
+// and time, which can be when the first was sent and deleted before the
+// second is kept.
 var owedSeq atomic.Uint32
 
 func (r *Run) owedPath(name string) string { return filepath.Join(r.state.dir, owedDir, name) }
@@ -128,6 +128,7 @@ func (r *Run) sendOwed(ctx context.Context) bool {
 		return false
 	}
 	defer lock.Release()
+	defer r.dropHeld(ctx) // under the lock, or another hook sends them again
 	// Again until none is left: another hook may keep one meanwhile.
 	for {
 		names := r.pending()
@@ -164,16 +165,15 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 		if age < unreadableFor {
 			return false
 		}
-		if age < owedFor || gone(os.Remove(r.owedPath(name))) != nil {
-			if r.passed == nil {
-				r.passed = map[string]bool{}
-			}
-			r.passed[name] = true
+		if age < owedFor {
+			r.pass(name)
+		} else {
+			r.drop(name)
 		}
 		return true
 	}
 	if found && o.Server == r.base && time.Since(o.At) < owedFor {
-		if !r.maySend(ctx) {
+		if !r.maySend(ctx) || !r.inTime(ctx) {
 			return false
 		}
 		switch r.send(ctx, o.Session, eventsPath, o.Event) {
@@ -187,5 +187,47 @@ func (r *Run) sendOne(ctx context.Context, name string) bool {
 			}
 		}
 	}
-	return gone(os.Remove(r.owedPath(name))) == nil
+	r.drop(name)
+	return true
+}
+
+// inTime reports whether a request that takes as long as the longest of this
+// run is answered before ctx ends. The server may have taken one that is
+// given up: the event goes again, and a directive in its answer is lost.
+func (r *Run) inTime(ctx context.Context) bool {
+	end, limited := ctx.Deadline()
+	return !limited || time.Until(end) > r.longest
+}
+
+// drop deletes a kept event that is done with. One whose file stays is
+// passed over at once, because a gate has little time for those behind it,
+// and is left to dropHeld.
+func (r *Run) drop(name string) {
+	if gone(os.Remove(r.owedPath(name))) != nil {
+		r.pass(name)
+		r.held = append(r.held, name)
+	}
+}
+
+// dropHeld tries again to delete the files that drop could not, all of them
+// together renameTries times at most and never past ctx. An event whose file
+// stays all the same is sent again by the next hook, and by its id the
+// server stores it once.
+func (r *Run) dropHeld(ctx context.Context) {
+	for i := 0; i < renameTries && len(r.held) > 0; i++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(lockPoll):
+		}
+		r.held = slices.DeleteFunc(r.held, func(name string) bool { return gone(os.Remove(r.owedPath(name))) == nil })
+	}
+}
+
+// pass leaves a kept event to later hooks.
+func (r *Run) pass(name string) {
+	if r.passed == nil {
+		r.passed = map[string]bool{}
+	}
+	r.passed[name] = true
 }

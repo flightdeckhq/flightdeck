@@ -46,9 +46,9 @@ const (
 	// state's lock is done within a millisecond or two.
 	lockPoll = 2 * time.Millisecond
 
-	// renameTries bounds the attempts to replace a file, lockPoll apart. On
-	// Windows a reader or a virus scanner that has the file open makes one
-	// fail.
+	// renameTries bounds the attempts to replace or delete a file, lockPoll
+	// apart. On Windows a reader or a virus scanner that has the file open
+	// makes one fail.
 	renameTries = 50
 )
 

@@ -9,6 +9,7 @@ import (
 
 	apidocs "github.com/flightdeckhq/flightdeck/api/docs"
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
+	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
 type apiSpec struct {
@@ -16,6 +17,10 @@ type apiSpec struct {
 	BasePath string                `json:"basePath"`
 	Security []map[string][]string `json:"security"`
 	Paths    map[string]map[string]struct {
+		Parameters []struct {
+			Name string `json:"name"`
+			In   string `json:"in"`
+		} `json:"parameters"`
 		Responses map[string]json.RawMessage `json:"responses"`
 	} `json:"paths"`
 	SecurityDefinitions map[string]struct {
@@ -61,6 +66,20 @@ func TestSpecSendsRequestsToTheServerThatServesIt(t *testing.T) {
 	for name := range spec.Security[0] {
 		if d := spec.SecurityDefinitions[name]; d.Type != "apiKey" || d.In != "header" || d.Name != "Authorization" {
 			t.Errorf("securityDefinitions[%q] = %+v, want the Authorization header", name, d)
+		}
+	}
+}
+
+// Every runtime-context key the session list filters on is a query
+// parameter in the spec.
+func TestSessionContextFiltersAreInTheSpec(t *testing.T) {
+	documented := map[string]bool{}
+	for _, p := range loadSpec(t).Paths["/v1/sessions"]["get"].Parameters {
+		documented[p.Name] = p.In == "query"
+	}
+	for _, key := range store.AllowedContextFilterKeys {
+		if !documented[key] {
+			t.Errorf("GET /v1/sessions filters on %s, which the spec does not name", key)
 		}
 	}
 }

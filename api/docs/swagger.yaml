@@ -3313,6 +3313,22 @@ paths:
         in: query
         name: orchestration
         type: string
+      - description: Filter by context.process_name (repeatable)
+        in: query
+        name: process_name
+        type: string
+      - description: Filter by context.node_version (repeatable)
+        in: query
+        name: node_version
+        type: string
+      - description: Filter by context.python_version (repeatable)
+        in: query
+        name: python_version
+        type: string
+      - description: Filter by context.git_commit (repeatable)
+        in: query
+        name: git_commit
+        type: string
       - description: 'Filter to sessions that emitted an error event (an llm_error,
           or a tool_call whose payload carries an error object: a failed tool call,
           error_type other) of one of the listed taxonomy values (repeatable/comma).

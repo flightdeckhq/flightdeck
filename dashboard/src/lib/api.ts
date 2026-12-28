@@ -29,6 +29,7 @@ import type {
   MCPPolicyResolveResult,
   MCPPolicyTemplate,
 } from "./types";
+import { withFormParameters } from "./directives";
 import { getAccessTokenSync } from "./runtime-config";
 
 const BASE = import.meta.env.VITE_API_BASE_URL || "/api";
@@ -366,7 +367,7 @@ export async function fetchFlavors(): Promise<string[]> {
 export async function fetchCustomDirectives(flavor?: string): Promise<CustomDirective[]> {
   const url = flavor ? `/v1/directives/custom?flavor=${encodeURIComponent(flavor)}` : '/v1/directives/custom';
   const resp = await fetchJson<{ directives: CustomDirective[] }>(url);
-  return resp.directives ?? [];
+  return (resp.directives ?? []).map(withFormParameters);
 }
 
 /** Send a custom directive to one session, every live session of a

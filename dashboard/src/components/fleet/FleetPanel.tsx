@@ -126,9 +126,13 @@ export function FleetPanel({
   // button only when its flavor actually has directives registered.
   const customDirectives = useFleetStore((s) => s.customDirectives);
   const customDirectivesByFlavor = useMemo(() => {
-    const map: Record<string, CustomDirective[]> = {};
+    // A Map, because clients name the flavors: a plain object also has a
+    // member named `constructor`.
+    const map = new Map<string, CustomDirective[]>();
     for (const d of customDirectives) {
-      (map[d.flavor] ??= []).push(d);
+      const known = map.get(d.flavor);
+      if (known) known.push(d);
+      else map.set(d.flavor, [d]);
     }
     return map;
   }, [customDirectives]);
@@ -735,12 +739,12 @@ const SIDEBAR_NAME_MIN_PX = 64;
  */
 export function directivesForAgent(
   agent: FlavorSummary,
-  byFlavor: Record<string, CustomDirective[]>,
+  byFlavor: ReadonlyMap<string, CustomDirective[]>,
 ): CustomDirective[] {
   const seen = new Set<string>();
   const out: CustomDirective[] = [];
   for (const flavor of new Set(agent.sessions.map((s) => s.flavor))) {
-    for (const d of byFlavor[flavor] ?? []) {
+    for (const d of byFlavor.get(flavor) ?? []) {
       if (seen.has(d.id)) continue;
       seen.add(d.id);
       out.push(d);

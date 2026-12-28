@@ -39,3 +39,25 @@ describe("EventRow's line", () => {
     expect(screen.getByTestId("stream-badge-e1")).toHaveClass("shrink-0");
   });
 });
+
+describe("an expanded session_signal whose client names what every object has", () => {
+  // Parsed, as the API's answer is: a literal's `__proto__` is not a key.
+  const signal = (data: string): AgentEvent => ({
+    ...call,
+    event_type: "session_signal",
+    model: null,
+    payload: { signal: "turn_ended", signal_data: JSON.parse(data) },
+  });
+
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])("shows %s as a key and as a value", (name) => {
+    const { unmount } = render(
+      <EventRow event={signal(`{"${name}":"x"}`)} isExpanded onToggleExpand={() => {}} />,
+    );
+    // An unknown key is listed under its own name.
+    expect(screen.getByText(name).nextElementSibling).toHaveTextContent(/^x$/);
+    unmount();
+
+    render(<EventRow event={signal(`{"cost_source":"${name}"}`)} isExpanded onToggleExpand={() => {}} />);
+    expect(screen.getByText("Cost source").nextElementSibling).toHaveTextContent(name);
+  });
+});

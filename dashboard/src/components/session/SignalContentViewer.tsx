@@ -2,6 +2,7 @@ import { useKeyedFetch } from "@/hooks/useKeyedFetch";
 import { useSession } from "@/hooks/useSession";
 import { ClientType } from "@/lib/agent-identity";
 import { fetchEventContent } from "@/lib/api";
+import { entryFor } from "@/lib/entry-for";
 import type { AgentEvent, EventContent, Session } from "@/lib/types";
 
 /**
@@ -94,7 +95,7 @@ export function SignalContentViewer({ eventId, hasContent }: SignalContentViewer
             className="mb-1 text-[11px] font-semibold uppercase tracking-wide"
             style={{ color: "var(--muted-text)" }}
           >
-            {SIGNAL_TEXT_LABELS[key] ?? key}
+            {entryFor(SIGNAL_TEXT_LABELS, key) ?? key}
           </div>
           <div
             className="whitespace-pre-wrap rounded-md p-2.5 font-mono text-[12px]"

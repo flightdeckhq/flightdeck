@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { jsonText } from "@/lib/json-text";
 import type { LLMErrorPayload } from "@/lib/types";
 import { AccordionHeader } from "./AccordionHeader";
 
@@ -48,14 +49,14 @@ export function ErrorEventDetails({
         >
           <DetailRow
             label="Request ID"
-            value={error.request_id ?? "—"}
+            value={jsonText(error.request_id ?? "—")}
             mono
             testId={`error-event-detail-request-id-${eventId}`}
           />
           <DetailRow
             label="Retry after"
             value={
-              error.retry_after != null ? `${error.retry_after}s` : "—"
+              error.retry_after != null ? `${jsonText(error.retry_after)}s` : "—"
             }
             testId={`error-event-detail-retry-after-${eventId}`}
           />

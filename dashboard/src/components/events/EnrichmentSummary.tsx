@@ -1,3 +1,4 @@
+import { jsonText } from "@/lib/json-text";
 import type { AgentEvent, PolicyDecisionBlock } from "@/lib/types";
 
 interface EnrichmentSummaryProps {
@@ -100,7 +101,7 @@ export function EnrichmentSummary({
         <Section title="Provider metadata">
           <Grid>
             {Object.entries(p.provider_metadata).map(([k, v]) => (
-              <Pair key={k} label={k} value={String(v)} />
+              <Pair key={k} label={k} value={jsonText(v)} />
             ))}
           </Grid>
         </Section>
@@ -152,15 +153,16 @@ export function EnrichmentSummary({
           <Grid>
             <Pair
               label="count"
-              value={String(p.policy_entries_orphaned.count)}
+              value={jsonText(p.policy_entries_orphaned.count)}
               accent="var(--event-warn)"
             />
-            {p.policy_entries_orphaned.sample_entry_ids?.length > 0 && (
+            {Array.isArray(p.policy_entries_orphaned.sample_entry_ids)
+              && p.policy_entries_orphaned.sample_entry_ids.length > 0 && (
               <Pair
                 label="sample IDs"
                 value={p.policy_entries_orphaned.sample_entry_ids
                   .slice(0, 3)
-                  .map((id) => id.slice(0, 8))
+                  .map(shortId)
                   .join(", ")}
               />
             )}
@@ -187,7 +189,7 @@ export function EnrichmentSummary({
               <>
                 <Pair
                   label="token_budget.policy_id"
-                  value={p.policy_snapshot.token_budget.policy_id.slice(0, 8)}
+                  value={shortId(p.policy_snapshot.token_budget.policy_id)}
                 />
                 <Pair label="scope" value={p.policy_snapshot.token_budget.scope} />
               </>
@@ -197,13 +199,13 @@ export function EnrichmentSummary({
                 {p.policy_snapshot.mcp.global_policy_id && (
                   <Pair
                     label="mcp.global_policy_id"
-                    value={p.policy_snapshot.mcp.global_policy_id.slice(0, 8)}
+                    value={shortId(p.policy_snapshot.mcp.global_policy_id)}
                   />
                 )}
                 {p.policy_snapshot.mcp.flavor_policy_id && (
                   <Pair
                     label="mcp.flavor_policy_id"
-                    value={p.policy_snapshot.mcp.flavor_policy_id.slice(0, 8)}
+                    value={shortId(p.policy_snapshot.mcp.flavor_policy_id)}
                   />
                 )}
                 {p.policy_snapshot.mcp.flavor && (
@@ -216,6 +218,11 @@ export function EnrichmentSummary({
       )}
     </div>
   );
+}
+
+/** An id by its first characters. The policy blocks take any JSON. */
+function shortId(id: unknown): string {
+  return jsonText(id ?? "").slice(0, 8);
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -249,7 +256,8 @@ function Pair({
   accent,
 }: {
   label: string;
-  value: string;
+  /** Text, or whatever JSON a client sent in its place. */
+  value: unknown;
   accent?: string;
 }) {
   return (
@@ -261,7 +269,7 @@ function Pair({
         className="font-mono text-xs"
         style={{ color: accent ?? "var(--text)" }}
       >
-        {value}
+        {jsonText(value ?? "")}
       </span>
     </>
   );
@@ -294,7 +302,7 @@ function PolicyDecisionRow({
         <Pair
           label="policy_id"
           value={
-            block.policy_id === "local" ? "local" : block.policy_id.slice(0, 8)
+            block.policy_id === "local" ? "local" : shortId(block.policy_id)
           }
         />
         {block.matched_entry_label && (

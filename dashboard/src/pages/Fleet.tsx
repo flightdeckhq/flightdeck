@@ -19,6 +19,7 @@ import type {
   Session,
 } from "@/lib/types";
 import { bucketFor, sortByActivityBucket } from "@/lib/fleet-ordering";
+import { jsonText } from "@/lib/json-text";
 import type { ContextFilters } from "@/types/context";
 import {
   DEFAULT_TIME_RANGE,
@@ -247,7 +248,7 @@ export function Fleet() {
       if (entries.length === 0) return true;
       return entries.every(([key, values]) => {
         const v = session.context?.[key];
-        return values.includes(String(v ?? ""));
+        return values.includes(jsonText(v ?? ""));
       });
     },
     [contextFilters],

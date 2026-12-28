@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { EVENT_TYPE_GROUPS, getBadge, getEventDetail, getSummaryRows } from "@/lib/events";
+import { defaultBadge, EVENT_TYPE_GROUPS, getBadge, getEventDetail, getSummaryRows } from "@/lib/events";
 import type { AgentEvent } from "@/lib/types";
 
 // session_signal rendering at the pure-function layer: the feed line
@@ -79,8 +79,34 @@ describe("session_signal", () => {
 
   it("prints the number of a key that is also a member of every object", () => {
     const rows = getSummaryRows(signal("brand_new_signal", { constructor: 5, valueOf: 1200 } as never));
-    expect(rows.slice(1).map(([, value]) => value)).toEqual(["5", (1200).toLocaleString()]);
+    expect(rows.slice(1)).toEqual([
+      ["constructor", "5"],
+      ["valueOf", (1200).toLocaleString()],
+    ]);
   });
+
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "reads %s, a name every object has, as any other unknown name",
+    (name) => {
+      const words = name.replace(/_/g, " ");
+      // Parsed, as the API's answer is: a literal's `__proto__` is not a key.
+      expect(getSummaryRows(signal("brand_new_signal", JSON.parse(`{"${name}":"x"}`)))).toEqual([
+        ["Signal", "brand new signal"],
+        [name, "x"],
+      ]);
+      expect(getSummaryRows(signal("turn_ended", { cost_source: name }))).toContainEqual(["Cost source", name]);
+      expect(getEventDetail(signal("turn_ended", { outcome: "interrupted", interrupted_by: name }))).toBe(
+        `turn interrupted · by ${words}`,
+      );
+      expect(getEventDetail(signal("elicitation_responded", { action: name }))).toBe("MCP input answered");
+      expect(getBadge(name)).toBe(defaultBadge);
+
+      const call = { ...signal(undefined), event_type: "post_call", billing_mode: name, cost_reported: 1, cost_source: name };
+      const rows = getSummaryRows(call as never);
+      expect(rows).toContainEqual(["Billing", name]);
+      expect(rows).toContainEqual(["Reported cost", `$1.00 · ${name}`]);
+    },
+  );
 
   it("names notifications and permission signals in the feed line", () => {
     expect(getEventDetail(signal("notification", { notification_type: "idle_prompt" }))).toBe(

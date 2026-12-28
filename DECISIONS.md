@@ -2123,6 +2123,9 @@ When the run's stored capture is off, the worker drops the tool input a
 signal carries, as it does a `tool_call`'s, and keeps a fixed list of
 metadata keys. This supersedes the two-knob amendment of D103, which
 allowed tool inputs with `capturePrompts=false`.
+The Claude Code plugin counts its tool-input knob as off while prompts are
+not captured, so the input does not reach the message bus's file either; the
+worker's drop stays for older installed versions and other clients.
 **Why:** capture off means that no prompt and no tool input or output is
 stored. A command line can hold a secret as a prompt can, and one setting
 that settles it can be checked on the server for every client.

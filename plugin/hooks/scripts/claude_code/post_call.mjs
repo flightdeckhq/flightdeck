@@ -157,14 +157,23 @@ export function resolvePreCallModel(sessionId, hookEvent, transcriptPath) {
 // sensor's AnthropicProvider.extract_content shape: provider, model,
 // messages (user turn), tools (assistant tool_use blocks), response
 // (assistant text + thinking blocks). system is null -- Claude Code's
-// system prompt is not in the transcript.
+// system prompt is not in the transcript. With tool-input capture off a
+// block that calls a tool keeps its type, id and name, not its input.
 // ---------------------------------------------------------------------
 
-function buildContent(turn) {
+// The blocks that call a tool, with its arguments in ``input``: one of
+// Claude Code's own or MCP tools, and one the provider ran.
+const TOOL_CALL_BLOCKS = new Set(["tool_use", "server_tool_use", "mcp_tool_use"]);
+
+function buildContent(turn, captureToolInputs) {
   const toolUses = [];
   const responseBlocks = [];
-  for (const block of turn.contentBlocks) {
-    if (!block || !block.type) continue;
+  for (const recorded of turn.contentBlocks) {
+    if (!recorded || !recorded.type) continue;
+    const block =
+      !captureToolInputs && TOOL_CALL_BLOCKS.has(recorded.type)
+        ? { type: recorded.type, id: recorded.id, name: recorded.name }
+        : recorded;
     if (block.type === "tool_use") {
       toolUses.push(block);
     } else {
@@ -346,7 +355,7 @@ export async function flushPostCallTurns({
     const latencyMs = computeLatencyMs(turn.userTurn, turn.lastTimestamp);
     // Claude Code records no response for a call it made for itself.
     const hasContent = capturePrompts && !turn.querySource;
-    const content = hasContent ? buildContent(turn) : null;
+    const content = hasContent ? buildContent(turn, cfg.captureToolInputs) : null;
     // Both sources are already synthetic-filtered (``readTurns``
     // skips synthetic records when assigning a group's model;
     // ``basePayload.model`` is gated by ``isRealModel`` at

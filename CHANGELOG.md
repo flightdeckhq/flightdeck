@@ -1298,10 +1298,11 @@ All notable changes to Flightdeck are documented here.
   from retrying a run that was stopped.
 
 - **The Analytics chart "Parent × Child Role Breakdown" counts each
-  parent's own sub-agents**: its tokens, child count and time to the first
-  child (`GET /v1/analytics` grouped by `parent_session_id`) were those of
-  the sub-agents' sub-agents, so a parent whose sub-agents had started none
-  of their own showed 0 tokens and 0 children and had no latency.
+  parent's own sub-agents**: their tokens, their number and the time to the
+  first one (`GET /v1/analytics` grouped by `parent_session_id`) were taken
+  one level too low, from the sub-agents' own sub-agents, so a parent whose
+  sub-agents had started none showed 0 tokens and 0 children and had no
+  latency.
 
 ## v0.11.0 — 2026-11-15
 

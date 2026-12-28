@@ -6456,9 +6456,9 @@ plugin, is the server's shown form (see MCP Protection Policy > Identity
 model); `endpoint` is null for a definition with neither a URL nor a
 command, and `server_url` empty for a server of a Claude Agent SDK run,
 whose `session_start` knows the names only. Or an element is a
-string, which is the server's name alone: the Claude Agent SDK
-interceptor sends the names only. A `name` that is a number or a boolean
-counts as its text. Ingestion does not check the context's
+string, which is the server's name alone: a sensor of version 0.11 or
+earlier sends that for a Claude Agent SDK run. A `name` that is a number or
+a boolean counts as its text. Ingestion does not check the context's
 values, so a reader takes any JSON there. An element of another type, or
 an object without a `name`, names no server; a value that is not an array
 lists none. The stored document keeps what the client sent, except that a

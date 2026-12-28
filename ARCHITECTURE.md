@@ -14748,18 +14748,29 @@ its `post_call` content).
 the product sends: for each, whether its `signal_data` can hold a tool's
 input, and, per source that sends it, the keys that are metadata and stay
 whatever the capture setting. The sources are `claude_code_plugin`,
-`otlp_claude_code`, `otlp_genai`, `sensor` (the methods of the sensor's
-`Session`) and `sensor_claude_agent_sdk` (its Claude Agent SDK
-interceptor). A new signal, a new source of one, or a new `signal_data` key
-is added there first. The worker's gate, the plugin's hook table, the two
-OTLP dialects and the sensor each have a test that compares their code with
-the file, so a signal that carries a tool's input fails a test until the
-worker drops that input from a run whose capture is off. No service reads
+`opencode_plugin`, `otlp_claude_code`, `otlp_genai`, `sensor` (the methods
+of the sensor's `Session`) and `sensor_claude_agent_sdk` (its Claude Agent
+SDK interceptor). A new signal, a new source of one, or a new `signal_data`
+key is added there first. The worker's gate, the Claude Code plugin's hook
+table, the OpenCode plugin's signal table, the two OTLP dialects and the
+sensor each have a test that compares their code with the file, so a signal
+that carries a tool's input fails a test until the worker drops that input
+from a run whose capture is off. No service reads
 the file at run time: the worker's own list is `ToolInputSignals` and
 `ToolInputSignalMetadata` (`workers/internal/writer/inline_content.go`).
 
-The tests differ in what they can see. The plugin's runs every signal
-hook. The sensor's reads the signal's name out of every call in the package
+The tests differ in what they can see. The Claude Code plugin's runs every
+signal hook. The OpenCode plugin makes every signal in one function,
+`signalOf`, from one table, `SIGNALS` (`plugin/opencode/payloads.mjs`): a
+metadata key the table lacks is not sent, and neither is a signal it lacks.
+Its test compares the table with the file and fails on code that makes a
+signal elsewhere, so it sees every signal and every key. Whether the value
+under a listed key is metadata it can tell only from a run: it plays every
+recording of OpenCode 2 with a mark in place of each text a person, a model
+or a tool wrote, a session's title and a tool's input and output among them,
+and a text sent under a listed key in a case no recording has passes unseen.
+Names, ids, folders and the settings of MCP servers stay as recorded. The
+sensor's reads the signal's name out of every call in the package
 that posts one, and fails on a name it cannot read; the keys it takes from
 a run, so a key the sensor sends only in a case that run does not have
 passes unseen. The GenAI dialect's maps every recording under

@@ -130,7 +130,8 @@ def main() -> int:
         # 03_langchain, 04_langgraph, 06_crewai, 44_litellm_router,
         # 45_litellm_callback_sdk_calls and 52_google_interactions make
         # several Gemini calls in a row, and a busy Gemini model has taken
-        # 15 to 37s over one.
+        # 15 to 37s over one. 28_claude_agent_sdk drives Claude Code through
+        # sixteen sections: 97s measured, run on its own.
         if (
             "subagents" in name
             or "_genai_" in name
@@ -141,6 +142,7 @@ def main() -> int:
                 "03_langchain.py",
                 "04_langgraph.py",
                 "06_crewai.py",
+                "28_claude_agent_sdk.py",
                 "38_google_adk.py",
                 "40_openai_agents.py",
                 "41_langgraph_runnable_nodes.py",
@@ -183,7 +185,10 @@ def main() -> int:
             continue
         t0 = time.monotonic()
         try:
-            rc = subprocess.call([python, path], cwd=here, timeout=timeout_s)
+            # Unbuffered, or a script killed at its limit takes what it had
+            # printed with it wherever the output is not a terminal.
+            env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+            rc = subprocess.call([python, path], cwd=here, env=env, timeout=timeout_s)
             reason = ""
         except subprocess.TimeoutExpired:
             rc, reason = 124, f"timeout after {timeout_s}s"

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -898,6 +899,36 @@ func TestAGateStartsNoKeptEventItCannotFinish(t *testing.T) {
 	h.post(tool("s", "after"))
 	if got := uniques(s.got(), ids); got != "kept after" {
 		t.Errorf("a hook that only reports sent %q, want kept and after", got)
+	}
+}
+
+// A hook makes one connection, and only its first request waits for it. That
+// wait says nothing of how long the next request takes: counted, a gate would
+// never send a kept event to a server that is far away.
+func TestTheConnectionIsNotCounted(t *testing.T) {
+	s := newServer(t)
+	h := newHookTest(t, s.URL)
+	s.answers(status(503, ""))
+	h.post(tool("s", "kept"))
+	s.got()
+	s.answers(nil)
+	ids := h.ids("s", "kept", "own")
+	h.main(Agent{
+		ID:    "codex",
+		Limit: func(string) time.Duration { return time.Minute },
+		Handle: func(ctx context.Context, r *Run) []byte {
+			r.client.http.Transport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				time.Sleep(2 * gateOwed)
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}}
+			if sent, err := r.Post(ctx, tool("s", "own")); !sent || err != nil {
+				t.Errorf("sent %v, %v", sent, err)
+			}
+			return nil
+		},
+	}, `{}`, "codex", ConfigFlag, h.place.File)
+	if got := uniques(s.got(), ids); got != "own kept" {
+		t.Errorf("sent %q over a slow connection, want its own and the kept one", got)
 	}
 }
 

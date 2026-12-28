@@ -12,6 +12,7 @@ and 2.x.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -389,6 +390,28 @@ async def test_a_transport_without_an_address_is_known_by_the_servers_name(
     flightdeck_sensor.teardown()
     (block,) = plane.events("policy_mcp_block")
     assert (block["server_url"], block["transport"]) == ("named://unidentified/remote", "http")
+
+
+@pytest.mark.parametrize("by_name", [False, True])
+@pytest.mark.parametrize("enforcement", ["warn", "block"])
+async def test_a_policy_event_for_a_resource_arrives(
+    plane: _ControlPlane, enforcement: str, by_name: bool
+) -> None:
+    """The SDK's ``read_resource`` takes a pydantic ``AnyUrl``, which JSON
+    cannot write."""
+    from pydantic import AnyUrl
+
+    plane.policies["global"] = _policy("blocklist", _deny("https://a.example/mcp", enforcement))
+    _init(plane)
+    uri = AnyUrl("file:///etc/x")
+    async with _connected("http", "https://a.example/mcp", _info("files")) as session:
+        with contextlib.suppress(MCPPolicyBlocked):
+            await (session.read_resource(uri=uri) if by_name else session.read_resource(uri))
+    flightdeck_sensor.teardown()
+    (event,) = plane.events(f"policy_mcp_{enforcement}")
+    _assert_accepted_by_ingestion(event)
+    assert event["originating_call_context"] == "read_resource"
+    assert event["tool_name"] == "file:///etc/x"
 
 
 async def test_two_servers_with_one_name_are_both_recorded(plane: _ControlPlane) -> None:

@@ -1372,7 +1372,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
+                "description": "Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name. An entry whose server_url is exactly the text of one the policy holds is kept as it is and not read again, also in a spelling that is refused in a new entry.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1642,7 +1642,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.",
+                "description": "Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name. An entry whose server_url is exactly the text of one the policy holds is kept as it is and not read again, also in a spelling that is refused in a new entry.",
                 "consumes": [
                     "application/json"
                 ],

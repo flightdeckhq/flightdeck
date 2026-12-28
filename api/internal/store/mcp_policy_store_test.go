@@ -12,12 +12,16 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/mcpidentity"
 	"github.com/flightdeckhq/flightdeck/storage"
 )
 
@@ -661,6 +665,70 @@ func TestResolveMCPPolicyComparesShownForms(t *testing.T) {
 			}
 			if r.DecisionPath != want {
 				t.Errorf("%q: decision_path = %q, want %q", shown, r.DecisionPath, want)
+			}
+		}
+	})
+}
+
+// matchingCase is one server and one entry of the identity algorithm's
+// cases, which the sensor and the plugin decide too.
+type matchingCase struct {
+	ID      string           `json:"id"`
+	Entry   string           `json:"entry"`
+	Kind    mcpidentity.Kind `json:"kind"`
+	Text    string           `json:"text"`
+	Applies []string         `json:"applies"`
+	Preview []string         `json:"preview"`
+}
+
+func loadMatchingCases(t *testing.T) []matchingCase {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "contracts", "mcp_identity_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Matching []matchingCase `json:"matching"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Matching) == 0 {
+		t.Fatal("contracts/mcp_identity_vectors.json holds no matching cases")
+	}
+	return file.Matching
+}
+
+// A client decides on the server's address and the agent's environment. The
+// API is given the shown form alone, so it answers some cases otherwise.
+func TestResolveMCPPolicyAnswersTheSharedCases(t *testing.T) {
+	cases := loadMatchingCases(t)
+	eachStore(t, func(t *testing.T, store *Store) {
+		ctx := context.Background()
+		setGlobalPolicy(t, store, "blocklist", nil)
+		for _, tc := range cases {
+			want := tc.Preview
+			if want == nil {
+				want = tc.Applies
+			}
+			shown := mcpidentity.ShownForm(tc.Text, tc.Kind, "srv")
+			got := []string{}
+			for kind, mode := range map[string]string{"allow": "allowlist", "deny": "blocklist"} {
+				if _, err := store.UpdateMCPPolicy(ctx, "global", "", MCPPolicyMutation{Mode: &mode},
+					[]MCPPolicyEntry{policyEntry(tc.Entry, kind, "")}, nil, nil); err != nil {
+					t.Fatalf("%s: set global: %v", tc.ID, err)
+				}
+				r, err := store.ResolveMCPPolicy(ctx, "", shown, "fp")
+				if err != nil {
+					t.Fatalf("%s: resolve: %v", tc.ID, err)
+				}
+				if r.DecisionPath == "global_entry" {
+					got = append(got, kind)
+				}
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: entry %q for %q: applies to %q, want %q", tc.ID, tc.Entry, shown, got, want)
 			}
 		}
 	})

@@ -14,6 +14,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+# Stands for the text of a failed tool call or MCP request on a run whose
+# capture is off: it can quote what the tool was given or what it returned.
+REDACTED = "<redacted>"
+
 
 def build_tool_capture_content(
     *,

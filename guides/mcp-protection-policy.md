@@ -16,7 +16,34 @@ On install, Flightdeck auto-creates an empty global policy in `blocklist` mode w
 
 Per-server resolution: most-specific scope wins. If the per-flavor policy has an entry for the URL, use it; else if the global policy has an entry, use it; else apply the global mode default (allowlist blocks unknown, blocklist allows unknown).
 
-Server identity is the canonical URL (or stdio command): entries match on it whatever name the server reports, and when a scope has several entries for one URL the most restrictive wins. The name is the display label and tamper-evidence axis; the displayed fingerprint is `sha256(canonical_url + 0x00 + name)`.
+Server identity is the canonical URL (or stdio command): entries match on it whatever name the server reports, and when a scope has several entries for one URL the most restrictive wins. The name is the display label and tamper-evidence axis; the displayed fingerprint is `sha256(address + 0x00 + name)`, the address as events show it: without a user name, a password or a query, and with `${NAME}` where it refers to an environment variable.
+
+## Writing an entry's address
+
+Write a server's URL as `https://host/path`, or its command as the agent starts it (`npx -y my-mcp-server`). Small differences do not matter: the case of the host, the default port, a trailing dot, escaped characters, `..` in the path. A user name, a password, a query and a fragment are dropped, so one entry covers every key a URL is used with. Two things are kept as typed and shown to everyone who can read the policy, so put no credential there: the arguments of a command, and the default of a variable, the part after `:-` in `${BASE_URL:-https://host/path}`.
+
+| Server | Entry |
+|---|---|
+| WebSocket | `wss://host/path` |
+| IPv6 address | in brackets, `https://[::1]:8080/mcp` |
+| International host name | in its `xn--` form, `https://xn--bcher-kva.example/mcp` for `bücher.example` |
+| Address with an environment variable | the reference, `https://${MCP_HOST}/mcp` or `npx srv --region ${REGION:-eu}`. It is kept as typed, and stands for the variable's value on each agent's machine |
+| In the agent's own process, or behind a transport that shows no address (sensor only) | `named://unidentified/<the name the server reports>` |
+
+`named://` also takes `claude.ai`, `claude-code`, `litellm` and `openai` in the place of `unidentified`. No client reports a server under those names today, so such an entry can be saved and blocks nothing.
+
+Flightdeck does not guess at a URL that programs read differently: one with a backslash, a missing slash, a host written with escapes or in Unicode, `127.1`. An entry with such a URL cannot be saved. An agent's server with one gets the strictest decision the policy holds: any deny entry for a URL applies to it, no allow entry does, and in allowlist mode the Claude Code plugin asks about it at every call. The refusal says how to write the URL. The same goes for a server's URL in which a variable in the user name or the password leads to another host than the one that is written after the `@`, whatever other variables the URL has.
+
+### Entries saved with version 0.11 or earlier
+
+They keep applying to the servers they name, also those for a `ws://` or `wss://` server, an IPv6 address (shown without its brackets, `https://::1:8080/mcp`) and a host in Unicode. There is nothing to migrate: an entry stays as it is stored until you type its address again, also when you change another entry of its policy. Four things to know:
+
+- **Update the sensor and the Claude Code plugin together with the server.** Clients of version 0.11 do not recognise an entry you add or type again with the new server when it is for a WebSocket URL, has a `${NAME}` reference, or is spelled otherwise than the agent spells the URL (a trailing dot, for one), and their sensor not one for an IPv6 address. There a deny entry blocks nothing, and an allow entry lets nothing through. Until the agents are updated, leave such entries as they are.
+- **An entry may hold a credential.** Version 0.11 kept the user name, the password and the query of a `wss://` URL and of an address that starts with a `${NAME}`, and replaced a `${NAME}` in a command with the value it had where the server ran. The API and the dashboard show that to everyone who can read the policy until the entry is typed again. Type it again once the agents are updated, and change the credential.
+- **Some spellings are refused when you type them again:** an IPv6 address without its brackets, a host in Unicode, `127.1` and other short forms of an IPv4 address, an IPv6 zone (`%eth0`), a port over 65535, a backslash. Write the address as in the table; for `127.1`, write `127.0.0.1`. The message names the entry.
+- **An agent's server whose own URL has one of these spellings**, brackets aside, is one Flightdeck does not guess at. A deny entry blocks it. For an allow entry to apply, correct the URL in the agent's configuration, with an international host in its `xn--` form.
+
+**The preview** (Policies → MCP Protection, and `/v1/mcp-policies/resolve`) does not know an agent's environment variables. It finds an entry with a reference for the same text only, not for the value, and can say otherwise than the agent decides where the value matters.
 
 ## Configuration
 

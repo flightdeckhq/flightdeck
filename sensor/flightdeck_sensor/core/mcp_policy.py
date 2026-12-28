@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from flightdeck_sensor.interceptor.mcp_identity import (
     entry_may_be_url,
+    entry_texts,
     fingerprint_short,
     match_form,
     shown_form,
@@ -100,7 +101,7 @@ class MCPPolicyDecision:
 class _PolicyEntry:
     """In-memory representation of one entry in either the global or
     flavor policy. Fields mirror the API's MCPPolicyEntry shape;
-    ``address`` is computed when the policy is loaded, so a lookup
+    ``addresses`` is computed when the policy is loaded, so a lookup
     only compares.
 
     Captures the API's per-entry ``id`` (UUID)
@@ -116,15 +117,15 @@ class _PolicyEntry:
     enforcement: str | None  # "warn" | "block" | "interactive" | None
     policy_id: str  # the policy this entry belongs to
     scope: str  # "global" | "flavor:<value>"
-    # The match form in the process's environment; it can hold the value of
-    # a secret variable. None: a URL that cannot be read here.
-    address: str | None = field(repr=False)
+    # The match forms in the process's environment (:func:`_entry_addresses`);
+    # they can hold the value of a secret variable.
+    addresses: frozenset[str] = field(repr=False)
 
-    def address_in(self, env: Mapping[str, str] | None) -> str | None:
-        """The match form in ``env``, the process's own by default."""
+    def addresses_in(self, env: Mapping[str, str] | None) -> frozenset[str]:
+        """The match forms in ``env``, the process's own by default."""
         if env is None or "$" not in self.server_url:
-            return self.address
-        return match_form(self.server_url, "entry", env)
+            return self.addresses
+        return _entry_addresses(self.server_url, env)
 
 
 @dataclass
@@ -271,7 +272,7 @@ class MCPPolicyCache:
                 entry_id=str(raw_entry.get("id", "")),
                 fingerprint=fp,
                 server_url=server_url,
-                address=match_form(server_url, "entry", os.environ),
+                addresses=_entry_addresses(server_url, os.environ),
                 server_name=str(raw_entry.get("server_name", "")),
                 entry_kind=str(raw_entry.get("entry_kind", "allow")),
                 enforcement=raw_entry.get("enforcement"),
@@ -310,11 +311,11 @@ class MCPPolicyCache:
         the sensor enforces as configured, with no soft-launch override.
         """
         address = _server_address(server_url, kind, env)
-        fp = fingerprint_short(shown_form(server_url, kind, server_name), server_name)
+        fp = fingerprint_short(shown_form(server_url, kind, server_name, env), server_name)
 
         def applies(entry: _PolicyEntry) -> bool:
             if address is not None:
-                return entry.address_in(env) == address
+                return address in entry.addresses_in(env)
             # Nobody can say which server this is, so it may be any that a
             # deny entry names, and an allow entry says nothing about it.
             return entry.entry_kind != "allow" and entry_may_be_url(
@@ -431,7 +432,7 @@ class MCPPolicyCache:
             return None
         with self._lock:
             for entry in (*self._flavor_entries.values(), *self._global_entries.values()):
-                if entry.address == address:
+                if address in entry.addresses:
                     return entry.server_name
         return None
 
@@ -456,6 +457,13 @@ def _server_address(server_url: str, kind: Kind, env: Mapping[str, str] | None) 
     if env is None and kind != "url":
         env = os.environ
     return match_form(server_url, kind, env)
+
+
+def _entry_addresses(server_url: str, env: Mapping[str, str]) -> frozenset[str]:
+    """The match forms of the servers an entry can name in ``env``; empty
+    for a URL that cannot be read there."""
+    forms = (match_form(text, "entry", env) for text in entry_texts(server_url))
+    return frozenset(form for form in forms if form is not None)
 
 
 def _strictest_entry(

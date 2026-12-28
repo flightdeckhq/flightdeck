@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
@@ -98,22 +99,41 @@ func itoa(i int) string {
 // the shown form. It returns a message for the first entry whose address
 // cannot be stored, or that repeats an earlier entry's server and name
 // (one policy holds a fingerprint once).
-func resolveMutationEntries(mut store.MCPPolicyMutation) (resolved []store.MCPPolicyEntry, msg string) {
+//
+// held are the entries the policy has. An entry with the very text of one
+// of them is kept and not read again: a client changes one entry and sends
+// them all, and an entry that an earlier version stored in a spelling
+// refused today must not stand in the way of the others.
+func resolveMutationEntries(mut store.MCPPolicyMutation, held []store.MCPPolicyEntry) (resolved []store.MCPPolicyEntry, msg string) {
 	resolved = make([]store.MCPPolicyEntry, 0, len(mut.Entries))
-	firstWith := make(map[string]int, len(mut.Entries))
+	servers := make([]string, 0, len(mut.Entries)) // each entry's shown form and name, hashed
+	keeps := make([]bool, 0, len(mut.Entries))
 	for i, em := range mut.Entries {
-		stored, err := mcpidentity.StoredForm(em.ServerURL)
-		if err != nil {
-			return nil, entryError(i, err.Error())
+		address := em.ServerURL
+		keep := slices.ContainsFunc(held, func(h store.MCPPolicyEntry) bool { return h.ServerURLCanonical == address })
+		if !keep {
+			stored, err := mcpidentity.StoredForm(address)
+			if err != nil {
+				return nil, entryError(i, err.Error())
+			}
+			address = stored
 		}
-		shown := mcpidentity.ShownForm(stored, mcpidentity.KindEntry, em.ServerName)
-		fingerprint := mcpidentity.FingerprintShort(shown, em.ServerName)
-		if first, repeated := firstWith[fingerprint]; repeated {
-			return nil, entryError(i, "the same server and name as entry["+itoa(first)+"]")
+		shown := mcpidentity.ShownForm(address, mcpidentity.KindEntry, em.ServerName)
+		server := mcpidentity.FingerprintShort(shown, em.ServerName)
+		fingerprint := server
+		if keep {
+			fingerprint = keptFingerprint(held, em, shown)
 		}
-		firstWith[fingerprint] = i
+		for first := range resolved {
+			// Two kept entries can be one server in two older spellings.
+			bothKept := keep && keeps[first]
+			if resolved[first].Fingerprint == fingerprint || !bothKept && servers[first] == server {
+				return nil, entryError(i, "the same server and name as entry["+itoa(first)+"]")
+			}
+		}
+		servers, keeps = append(servers, server), append(keeps, keep)
 		resolved = append(resolved, store.MCPPolicyEntry{
-			ServerURLCanonical: stored,
+			ServerURLCanonical: address,
 			ServerName:         em.ServerName,
 			Fingerprint:        fingerprint,
 			EntryKind:          em.EntryKind,
@@ -121,6 +141,30 @@ func resolveMutationEntries(mut store.MCPPolicyMutation) (resolved []store.MCPPo
 		})
 	}
 	return resolved, ""
+}
+
+// keptFingerprint is the fingerprint of an entry that keeps its text: the
+// stored one, or for another name a new one. A text that cannot be read is
+// hashed itself, as version 0.11 did, since all of those have one shown
+// form.
+func keptFingerprint(held []store.MCPPolicyEntry, em store.MCPPolicyEntryMutation, shown string) string {
+	for _, h := range held {
+		if h.ServerURLCanonical == em.ServerURL && h.ServerName == em.ServerName {
+			return h.Fingerprint
+		}
+	}
+	if mcpidentity.IsUnreadable(shown) {
+		shown = em.ServerURL
+	}
+	return mcpidentity.FingerprintShort(shown, em.ServerName)
+}
+
+// entriesOf returns a policy's entries, none for a policy that is not there.
+func entriesOf(policy *store.MCPPolicy) []store.MCPPolicyEntry {
+	if policy == nil {
+		return nil
+	}
+	return policy.Entries
 }
 
 // flavorFromPath extracts the {flavor} segment from a path like
@@ -241,7 +285,7 @@ func CreateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, msg := resolveMutationEntries(mut)
+		resolved, msg := resolveMutationEntries(mut, nil)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
@@ -265,7 +309,7 @@ func CreateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // UpdateGlobalMCPPolicyHandler handles PUT /v1/mcp-policies/global.
 //
 // @Summary      Update global MCP protection policy
-// @Description  Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.
+// @Description  Replaces global policy state — mode, entries, block_on_uncertainty. Writes an audit-log entry in the same transaction. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name. An entry whose server_url is exactly the text of one the policy holds is kept as it is and not read again, also in a spelling that is refused in a new entry.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json
@@ -287,7 +331,13 @@ func UpdateGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, msg := resolveMutationEntries(mut)
+		current, err := s.GetGlobalMCPPolicy(r.Context())
+		if err != nil {
+			slog.Error("read global mcp policy for an update", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		resolved, msg := resolveMutationEntries(mut, entriesOf(current))
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
@@ -310,7 +360,7 @@ func UpdateGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 // UpdateMCPPolicyHandler handles PUT /v1/mcp-policies/{flavor}.
 //
 // @Summary      Update flavor MCP protection policy
-// @Description  Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name.
+// @Description  Replaces flavor policy state — entries, block_on_uncertainty. Mode is global-only and rejected here. Same atomic version + audit semantics as the global PUT. An entry's server_url is kept as typed when it holds a ${VAR} reference (user-info and query dropped) and is stored canonical otherwise; 400, naming the entry, for a URL that cannot be read for certain, a named:// address with an unknown authority or no name, and an entry that repeats another's server and name. An entry whose server_url is exactly the text of one the policy holds is kept as it is and not read again, also in a spelling that is refused in a new entry.
 // @Tags         mcp-policy
 // @Accept       json
 // @Produce      json
@@ -338,7 +388,13 @@ func UpdateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, msg := resolveMutationEntries(mut)
+		current, err := s.GetMCPPolicy(r.Context(), flavor)
+		if err != nil {
+			slog.Error("read mcp policy for an update", "err", err, "flavor", flavor)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		resolved, msg := resolveMutationEntries(mut, entriesOf(current))
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return

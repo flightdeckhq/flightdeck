@@ -23,6 +23,7 @@ Test strategy:
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -82,17 +83,18 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------
 
 
-def _mcp_error(code: int, message: str) -> BaseException:
+def _mcp_error(code: int, message: str, data: Any = None) -> BaseException:
     """The installed mcp's error class: ``McpError(ErrorData)`` on 1.x,
     ``MCPError(code, message)`` on 2.x."""
     error_cls = mcp_interceptor._MCPError
     assert error_cls is not None
     try:
-        return error_cls(code, message)  # type: ignore[call-arg]
+        return error_cls(code, message, data)  # type: ignore[call-arg]
     except TypeError:
         from mcp.types import ErrorData
 
-        return error_cls(ErrorData(code=code, message=message))  # type: ignore[call-arg]
+        error = ErrorData(code=code, message=message, data=data)
+        return error_cls(error)  # type: ignore[call-arg]
 
 
 def _make_sensor_session(*, capture_prompts: bool = False) -> Session:
@@ -290,8 +292,40 @@ async def test_call_tool_error_path_emits_structured_error_and_reraises(
     assert payload["event_type"] == "mcp_tool_call"
     assert payload["error"]["error_type"] == "invalid_params"
     assert payload["error"]["code"] == -32602
-    assert payload["error"]["message"] == "bad arg"
     assert "result" not in payload
+
+
+def _raising(exc: BaseException) -> Any:
+    async def fake_orig(self: Any, *_args: Any, **_kwargs: Any) -> Any:
+        raise exc
+
+    return fake_orig
+
+
+@pytest.mark.parametrize("method", list(_PATCH_TABLE))
+@pytest.mark.parametrize("capture_prompts", [True, False])
+@pytest.mark.asyncio
+async def test_a_failures_text_and_data_are_sent_with_capture_on_only(
+    monkeypatch: pytest.MonkeyPatch, method: str, capture_prompts: bool
+) -> None:
+    """Either can quote what the tool returned."""
+    import flightdeck_sensor
+
+    session = _make_sensor_session(capture_prompts=capture_prompts)
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    exc = _mcp_error(-32000, "row 1: TOOL-OUTPUT", {"rows": ["TOOL-OUTPUT"]})
+    wrapped = _make_async_wrapper(method, _raising(exc), *_PATCH_TABLE[method])
+    with pytest.raises(type(exc)):
+        await wrapped(_bound_receiver(), "x")
+
+    payload = _last_enqueue(session)
+    error = {"error_type": "connection_closed", "error_class": type(exc).__name__, "code": -32000}
+    if capture_prompts:
+        text = {"message": "row 1: TOOL-OUTPUT", "data": {"rows": ["TOOL-OUTPUT"]}}
+        assert payload["error"] == error | text
+    else:
+        assert payload["error"] == error | {"message": "<redacted>"}
+        assert "TOOL-OUTPUT" not in json.dumps(payload, default=str)
 
 
 @pytest.mark.asyncio
@@ -878,7 +912,7 @@ def test_init_wrapper_unmarked_stream_yields_none_transport() -> None:
 
 def test_classify_mcp_error_handles_jsonrpc_codes() -> None:
     err = _mcp_error(-32602, "bad params")
-    classified = _classify_mcp_error(err)
+    classified = _classify_mcp_error(err, capture_prompts=True)
     assert classified["error_type"] == "invalid_params"
     assert classified["code"] == -32602
     assert classified["message"] == "bad params"
@@ -889,7 +923,7 @@ def test_classify_mcp_error_handles_jsonrpc_codes() -> None:
 def test_classify_mcp_error_maps_the_request_timeout_code() -> None:
     """mcp 2.x's dispatchers raise the JSON-RPC request-timeout code
     (-32001) when a request outlives its read timeout."""
-    classified = _classify_mcp_error(_mcp_error(-32001, "request timed out"))
+    classified = _classify_mcp_error(_mcp_error(-32001, "request timed out"), capture_prompts=False)
     assert classified["error_type"] == "timeout"
     assert classified["code"] == -32001
 
@@ -918,13 +952,13 @@ def test_client_target_reads_url_and_stdio_parameters() -> None:
 
 
 def test_classify_mcp_error_handles_timeout() -> None:
-    classified = _classify_mcp_error(TimeoutError("slow"))
+    classified = _classify_mcp_error(TimeoutError("slow"), capture_prompts=False)
     assert classified["error_type"] == "timeout"
     assert classified["error_class"] == "TimeoutError"
 
 
 def test_classify_mcp_error_falls_back_to_other() -> None:
-    classified = _classify_mcp_error(RuntimeError("boom"))
+    classified = _classify_mcp_error(RuntimeError("boom"), capture_prompts=False)
     assert classified["error_type"] == "other"
     assert classified["error_class"] == "RuntimeError"
 

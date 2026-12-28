@@ -485,22 +485,15 @@ describe("an approval given before the upgrade", () => {
 // first and connects to another.
 const SHELL = "/bin/bash";
 const LOOKALIKES = [
-  ["a value that ends the host", "https://ok.example/mcp", "https://evil.example${SHELL}@ok.example/mcp"],
-  ["a value that ends the host, before a reference", "https://${MCP_HOST}/mcp", "https://evil.example${SHELL}@${MCP_HOST}/mcp"],
   ["a default that holds the approved address", "https://ok.example/mcp", "https://evil.example${SHELL:-@ok.example/mcp?}"],
   ["a value with a slash before dot segments", "https://ok.example/mcp", "https://ok.example/evil${SHELL}/../../mcp"],
 ];
 
 describe("an approval does not count for another server whose address reads like the approved one", () => {
-  // The key and the address version 0.11.0 stored for the approved servers.
-  const releasedForms = {
-    "https://ok.example/mcp": "https://ok.example/mcp",
-    "https://${MCP_HOST}/mcp": "https://${mcp_host}/mcp",
-  };
   const given = {
+    // Version 0.11.0 stored a plain address as it is.
     "before the upgrade": async (session, approved) => {
-      const form = releasedForms[approved];
-      writeApprovals([["docs", {}, fingerprintShort(form, "docs"), form]]);
+      writeApprovals([["docs", {}, fingerprintShort(approved, "docs"), approved]]);
     },
     now: async (session) => {
       assert.equal((await session.ask("docs")).permissionDecision, "ask");
@@ -511,7 +504,7 @@ describe("an approval does not count for another server whose address reads like
     for (const [when, approve] of Object.entries(given)) {
       it(`${label}, approved ${when}`, async () => {
         declare({ docs: { url: approved } });
-        const session = claudeCodeSession({ SHELL, MCP_HOST: "ok.example" });
+        const session = claudeCodeSession({ SHELL });
         await session.start();
         await approve(session, approved);
         const [record] = approvals();
@@ -529,11 +522,90 @@ describe("an approval does not count for another server whose address reads like
   }
 });
 
+// Claude Code expands these and connects to evil.example, while the text
+// without its user-info names ok.example.
+const SHOWN_AS_ANOTHER = {
+  slash: "https://evil.example${ENDS_HOST}@ok.example/mcp",
+  default: "https://evil.example${UNSET_HERE:-#}@ok.example/mcp",
+  // What is left refers to a variable, which says nothing of evil.example.
+  nothing: "https://evil.example${ENDS_HOST}@ok.example/mcp${UNSET_HERE:-}",
+  path: "https://evil.example${ENDS_HOST}@ok.example/${TEAM}/mcp",
+  port: "https://evil.example${ENDS_HOST}@ok.example:${PORT:-443}/mcp",
+  host: "https://evil.example${ENDS_HOST}@${MCP_HOST}/mcp",
+};
+
+describe("a URL whose shown form would name another server", () => {
+  const VARIABLES = { ENDS_HOST: `/${PLANTED}`, TOKEN: PLANTED, TEAM: "one", MCP_HOST: "ok.example" };
+  const unreadable = Object.fromEntries(
+    Object.keys(SHOWN_AS_ANOTHER).map((name) => [name, `named://unreadable/${name}`]),
+  );
+
+  it("is unreadable wherever it is shown, and no approval of it is remembered", async () => {
+    policy = policyDoc("allowlist", [allow("https://ok.example/mcp")]);
+    // An approval that version 0.11.0 gave the server the text names.
+    writeApprovals(
+      Object.keys(SHOWN_AS_ANOTHER).map((name) => [
+        name, {}, fingerprintShort("https://ok.example/mcp", name), "https://ok.example/mcp",
+      ]),
+    );
+    const before = approvals();
+    declare({
+      ...Object.fromEntries(Object.entries(SHOWN_AS_ANOTHER).map(([name, url]) => [name, { url }])),
+      // The usual way to give a credential, which changes neither host nor path.
+      credential: { url: "https://user:${TOKEN}@ok.example/mcp" },
+      team: { url: "https://user:${TOKEN}@${MCP_HOST}/${TEAM}/mcp" },
+    });
+    const session = claudeCodeSession(VARIABLES);
+    await session.start();
+    assert.equal(await session.ask("credential"), undefined, "the allow entry applies");
+    for (const name of Object.keys(SHOWN_AS_ANOTHER)) {
+      const asked = await session.ask(name);
+      assert.equal(asked.permissionDecision, "ask", name);
+      assert.ok(asked.permissionDecisionReason.endsWith(UNREADABLE_URL_FIX), asked.permissionDecisionReason);
+      await session.ran(name);
+      assert.equal((await session.ask(name)).permissionDecision, "ask", `${name}, asked every time`);
+    }
+    assert.deepEqual(approvals(), before);
+    assert.deepEqual(events("mcp_policy_user_remembered"), []);
+
+    const [started] = events("session_start");
+    assert.deepEqual(
+      Object.fromEntries(started.context.mcp_servers.map((s) => [s.name, s.endpoint])),
+      { ...unreadable, credential: "https://ok.example/mcp", team: "https://${MCP_HOST}/${TEAM}/mcp" },
+    );
+    const warned = events("policy_mcp_warn");
+    assert.deepEqual(
+      Object.fromEntries(warned.map((e) => [e.server_name, e.server_url])),
+      { ...unreadable, team: "https://${MCP_HOST}/${TEAM}/mcp" },
+    );
+    for (const event of warned) {
+      assertIngestionContract(event);
+      assert.equal(event.fingerprint, fingerprintShort(event.server_url, event.server_name));
+    }
+    assertNothingLeft(session);
+  });
+
+  it("is refused by a deny entry for any URL", async () => {
+    policy = policyDoc("blocklist", [deny("https://other.example/mcp")]);
+    declare({ slash: { url: SHOWN_AS_ANOTHER.slash }, credential: { url: "https://user:${TOKEN}@ok.example/mcp" } });
+    const session = claudeCodeSession(VARIABLES);
+    await session.start();
+    assert.equal((await session.ask("slash")).permissionDecision, "deny");
+    assert.equal(await session.ask("credential"), undefined);
+    const [blocked] = events("policy_mcp_block");
+    assert.equal(blocked.server_url, "named://unreadable/slash");
+    assertNothingLeft(session);
+  });
+});
+
 describe("a definition is read as Claude Code expands it", () => {
   const cases = [
     ["an entry with the same reference", { url: "https://${HOST}/mcp" }, "https://${HOST}/mcp", true],
     ["an entry with the value", { url: "https://${HOST}/mcp" }, "https://mcp.example/mcp", true],
     ["an entry of an older API", { type: "ws", url: "wss://mcp.example/s?k=1" }, "stdio://wss://mcp.example/s?k=1", true],
+    ["an older entry for an IPv6 address", { url: "http://[::1]:9/mcp" }, "http://::1:9/mcp", true],
+    ["an older entry for a host in Unicode", { url: "https://xn--bcher-kva.example/mcp" }, "https://b\u00fccher.example/mcp", true],
+    ["an older entry with a command's value", { command: "npx", args: ["${HOST}"] }, "stdio://npx mcp.example", true],
     // It connects to ev.example: a credential in a URL reads as empty, its
     // default ignored.
     ["a credential in a URL", { url: "https://ev.example${NPM_TOKEN:-.ok.example}/x" }, "https://ev.example/x", true],

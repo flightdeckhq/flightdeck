@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -391,6 +392,56 @@ def test_an_unreadable_url_gets_the_strictest_decision_the_policy_holds(
     )
     made = cache.evaluate("https:/x.example.com/mcp", "x", "url")
     assert (made.decision, made.decision_path, made.unreadable) == (decision, path, True)
+
+
+_CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "mcp_identity_vectors.json"
+_VECTORS = json.loads(_CONTRACT.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", _VECTORS["matching"], ids=lambda case: case["id"])
+@pytest.mark.parametrize("given", [True, False], ids=["given env", "process env"])
+def test_an_entry_decides_about_the_servers_the_shared_cases_name(
+    monkeypatch: pytest.MonkeyPatch, case: dict[str, Any], given: bool
+) -> None:
+    """The plugin's suite (mcp_policy.test.mjs) and the API's have the same
+    cases. An environment is given for a program that expands an address
+    itself; a command is otherwise read in the process's own."""
+    env = case.get("env", _VECTORS["env"])
+    if not given:
+        if case["kind"] == "url" and "$" in case["text"]:
+            pytest.skip("this process expands no reference in a URL")
+        for name in {**_VECTORS["env"], **env}:
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+    applying = []
+    for kind, mode in (("allow", "allowlist"), ("deny", "blocklist")):
+        cache = MCPPolicyCache()
+        entry = {"id": "e", "fingerprint": "f", "server_url": case["entry"], "entry_kind": kind}
+        _populate_cache(cache, global_doc=_global_doc(mode=mode, entries=[entry]))
+        made = cache.evaluate(case["text"], "srv", case["kind"], env if given else None)
+        if made.decision_path == "global_entry":
+            assert made.decision == {"allow": "allow", "deny": "block"}[kind]
+            applying.append(kind)
+    assert applying == case["applies"]
+
+
+def test_an_older_entry_names_the_server_that_reports_another_name() -> None:
+    cache = MCPPolicyCache()
+    entry = {**_DENY, "server_url": "https://::1:8080/mcp"}
+    _populate_cache(cache, global_doc=_global_doc(entries=[entry]))
+    assert cache.lookup_known_name("https://[::1]:8080/mcp", "url") == "b"
+    assert cache.lookup_known_name("https://[::2]:8080/mcp", "url") is None
+
+
+def test_a_url_shown_as_another_server_counts_as_unreadable() -> None:
+    """Its fingerprint is not the other server's."""
+    cache = MCPPolicyCache()
+    _populate_cache(cache, global_doc=_global_doc(mode="allowlist", entries=[]))
+    url = "https://evil.example${SHELL}@allowed.example/mcp"
+    made = cache.evaluate(url, "docs", "url", {"SHELL": "/bin/zsh"})
+    assert (made.decision, made.unreadable) == ("block", True)
+    assert made.fingerprint == fingerprint_short("named://unreadable/docs", "docs")
 
 
 def test_an_entry_with_a_reference_matches_where_the_variable_is_set(

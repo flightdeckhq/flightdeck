@@ -2634,7 +2634,9 @@ paths:
         reference (user-info and query dropped) and is stored canonical otherwise;
         400, naming the entry, for a URL that cannot be read for certain, a named://
         address with an unknown authority or no name, and an entry that repeats another's
-        server and name.
+        server and name. An entry whose server_url is exactly the text of one the
+        policy holds is kept as it is and not read again, also in a spelling that
+        is refused in a new entry.
       parameters:
       - description: Agent flavor
         in: path
@@ -2841,7 +2843,9 @@ paths:
         kept as typed when it holds a ${VAR} reference (user-info and query dropped)
         and is stored canonical otherwise; 400, naming the entry, for a URL that cannot
         be read for certain, a named:// address with an unknown authority or no name,
-        and an entry that repeats another's server and name.
+        and an entry that repeats another's server and name. An entry whose server_url
+        is exactly the text of one the policy holds is kept as it is and not read
+        again, also in a spelling that is refused in a new entry.
       parameters:
       - description: New policy state
         in: body

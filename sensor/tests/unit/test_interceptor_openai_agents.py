@@ -961,6 +961,22 @@ def test_an_otel_processor_aimed_elsewhere_only_debugs(
     assert "not this sensor's server" in caplog.text
 
 
+@pytest.mark.parametrize("host", ["localhost:4000", "collector.example:4318"])
+def test_the_log_has_no_credential_of_the_exporters_endpoint(
+    otel_processor: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    host: str,
+) -> None:
+    endpoint = f"http://otel:PLANTED@{host}/v1/traces?key=PLANTED"
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint)
+    session, _ = _session()
+    with caplog.at_level(logging.DEBUG):
+        wrap._check_double_count(session, None)
+    assert f"http://{host}/v1/traces" in caplog.text
+    assert "PLANTED" not in caplog.text
+
+
 def test_tracing_off_or_no_otel_processor_never_warns(
     otel_processor: Any, sdk: Any, caplog: pytest.LogCaptureFixture
 ) -> None:

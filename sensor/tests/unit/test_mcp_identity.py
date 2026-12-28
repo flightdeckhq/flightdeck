@@ -16,6 +16,7 @@ import pytest
 
 from flightdeck_sensor.interceptor.mcp_identity import (
     entry_may_be_url,
+    entry_texts,
     fingerprint,
     fingerprint_short,
     match_form,
@@ -46,6 +47,18 @@ def test_shown_form(vec: dict) -> None:
     shown = shown_form(vec["text"], vec["kind"], _DOC["server_name"])
     assert shown == vec["shown_form"]
     assert _DOC["secret"] not in shown
+
+
+@pytest.mark.parametrize("vec", **_BY_ID)
+def test_shown_form_where_the_references_are_expanded(vec: dict) -> None:
+    shown = shown_form(vec["text"], vec["kind"], _DOC["server_name"], _env(vec))
+    assert shown == vec.get("shown_form_with_env", vec["shown_form"])
+    assert _DOC["secret"] not in shown
+
+
+@pytest.mark.parametrize("vec", _DOC["older_entries"], ids=lambda v: v["id"])
+def test_entry_texts(vec: dict) -> None:
+    assert entry_texts(vec["stored"]) == vec["stands_for"]
 
 
 @pytest.mark.parametrize("vec", [v for v in _VECTORS if v.get("stored_form") is not None])

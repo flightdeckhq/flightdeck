@@ -809,7 +809,7 @@ def _check_double_count(session: Session) -> None:
             _log.debug(
                 "Google ADK's traces also go to an OpenTelemetry exporter at %s, "
                 "not this sensor's server",
-                ", ".join(str(e) for e in endpoints),
+                ", ".join(_double_count.shown_endpoint(e) for e in endpoints),
             )
             return
         _log.warning(
@@ -817,7 +817,7 @@ def _check_double_count(session: Session) -> None:
             "OpenTelemetry to %s. If that exporter sends them to this Flightdeck, each run "
             "may be counted twice: once by the sensor and once as an OTLP session. Report "
             "each run one way (see %s).",
-            here[0] or "an endpoint the sensor cannot read",
+            _double_count.shown_endpoint(here[0]),
             _double_count.DOUBLE_COUNT_ISSUE,
         )
     except Exception:  # noqa: BLE001 - fail open

@@ -151,7 +151,7 @@ export function resolveMcpToolIdentity(hookEvent, toolName) {
  * (both null for a definition with neither). Its references are not
  * expanded, but it can hold a password or a token typed into a URL: what
  * may be sent, printed or stored is its shown form
- * (`shownForm(address, kind, name)`).
+ * (`shownForm(address, kind, name, definitionEnv(kind))`).
  *
  * @param {string} cwd
  * @returns {Array<{
@@ -263,7 +263,7 @@ export function loadMcpServerFingerprints(cwd) {
     version: null,
     capabilities: {},
     instructions: null,
-    endpoint: address === null ? null : shownForm(address, kind, name),
+    endpoint: address === null ? null : shownForm(address, kind, name, definitionEnv(kind)),
   }));
 }
 

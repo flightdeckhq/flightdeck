@@ -23,6 +23,22 @@ All notable changes to Flightdeck are documented here.
   value by then: you are asked again, and the old record stays. To drop such
   records, delete `~/.claude/flightdeck/remembered_mcp_decisions-*.json`;
   you are then asked once more about each server.
+- **An MCP policy entry that version 0.11 saved may hold a credential.** It
+  kept the user name, password and query of a `wss://` URL and of an address
+  that starts with a `${VAR}`, and replaced a `${VAR}` in a command with the
+  value it had where the server ran. The API and the dashboard show that to
+  every holder of an access token until the entry is typed again; a new
+  entry is saved without it. Type such an entry again once your sensors and
+  plugins are updated, and change the credential.
+- **With capture off, the sensor no longer sends the text of a failed MCP
+  request.** The exception's message and the error data of the MCP server
+  can quote what the tool returned, and went into the event whatever the
+  capture setting. The message now reads `<redacted>` and the data is left
+  out; the error's type, class and code are sent as before.
+- **The sensor's warning that a run may be counted twice shows the
+  OpenTelemetry exporter's endpoint without its user name, password and
+  query.** It printed the whole URL to the application's log, for the
+  OpenAI Agents SDK and Google ADK.
 - **With capture off, the Claude Code plugin sends no tool input.** With
   `FLIGHTDECK_CAPTURE_PROMPTS=false` the plugin of v0.11.0 and earlier
   still sent what tools were called with: the command, file path or
@@ -408,18 +424,31 @@ All notable changes to Flightdeck are documented here.
 - **The addresses in an MCP policy are read by one written algorithm**,
   not by each language's URL parser, so spellings of one address are one
   server: escaped characters, `..` segments, a trailing dot on the host,
-  IPv6 forms, `ws://` and `wss://`. The API keeps `${VAR}` references
-  in an entry as typed instead of expanding them from its own
-  environment, and drops the query and user-info beside them. It refuses
-  with 400, naming the entry, a URL that common parsers read differently
-  (write it as `https://host/path`, an international host in its `xn--`
-  form) and an entry that repeats another's server and name, which was a
-  500; `/v1/mcp-policies/resolve` gives such a URL the strictest decision
-  the policy holds. An entry can name a server that has no address, as
-  `named://claude.ai/Gmail`. Existing entries stay as they are, but an entry
-  for an IPv6 address (stored without its brackets, `https://::1:8080/mcp`)
-  or for an international host in Unicode matches nothing any more, and
-  its policy cannot be saved until it is typed again.
+  IPv6 forms, `ws://` and `wss://`. The API keeps `${VAR}` references in
+  an entry as typed instead of expanding them from its own environment,
+  and drops the query and user-info beside them, also when the whole start
+  of the address is a reference (`${MCP_BASE}/mcp?key=...`). A reference's
+  default is kept as typed, so it must not hold a credential. The API
+  refuses with 400, naming the entry, a URL that common parsers read
+  differently (write it as `https://host/path`, an IPv6 address in
+  brackets and an international host in its `xn--` form) and an entry that
+  repeats another's server and name, which was a 500;
+  `/v1/mcp-policies/resolve` gives such a URL the strictest decision the
+  policy holds. An entry can name a server that has no address, as
+  `named://unidentified/<name>`. **Entries you have keep applying** to the
+  servers they name, in this version's server, sensor and Claude Code
+  plugin, and stay as they are stored until you type them again, also when
+  another entry of their policy changes. **Update the sensor and the
+  plugin together with the server, and before you add an entry, or type
+  one again, for a `ws://` or `wss://` server, for an IPv6 address, with a
+  `${VAR}` or in another spelling than the agent's:** sensors and plugins
+  of version 0.11 do not match these in this version's form, so a deny
+  entry would block nothing there. Typed again, an entry is refused in a
+  spelling that version 0.11 took: an IPv6 address without its brackets
+  (`https://::1:8080/mcp`), a host in Unicode, `127.1`, an IPv6 zone, a
+  port over 65535, a backslash.
+  [guides/mcp-protection-policy.md](guides/mcp-protection-policy.md) says
+  how to write an address.
 - **The sensor and the Claude Code plugin read addresses by the same
   algorithm.** An entry with a `${VAR}` reference applies on each host to
   the server the reference stands for there, and an entry for a `ws://` or
@@ -427,9 +456,16 @@ All notable changes to Flightdeck are documented here.
   gets the strictest decision the policy holds: an allow entry no longer
   lets it through and any deny entry for a URL applies to it. In allowlist
   mode the plugin asks about it at every call, also when it was approved
-  before, and says how to write the URL. With no entries in blocklist mode,
-  the default, nothing changes. Every other approval given before the
-  upgrade still counts for the server it was given for.
+  before, and says how to write the URL. A server whose own URL has a host
+  in Unicode, `127.1`, a zone, a port over 65535 or a backslash is one of
+  these: an allow entry for it applies once the agent's configuration has
+  the URL in a form that can be read, an international host in its `xn--`
+  form. So is a URL in which a variable in the user name or password leads
+  to another host than the one shown
+  (`https://evil.example${VAR}@allowed.example/mcp`, the value starting
+  with a slash), whatever other variables it has. With no entries in
+  blocklist mode, the default, nothing changes. Every other approval given
+  before the upgrade still counts for the server it was given for.
 - **`context_facets` on `GET /v1/fleet` holds nine keys, 50 values each:**
   `os`, `arch`, `hostname`, `user`, `git_branch`, `git_repo`,
   `orchestration`, `python_version` and `process_name`, the most common
@@ -578,6 +614,10 @@ All notable changes to Flightdeck are documented here.
   address was empty. The first is now `named://unidentified/<name>`, which
   a policy entry can name too, and the second is called `unnamed`; both are
   in the run's list of MCP servers.
+- **A blocked or warned `read_resource` is reported.** The sensor blocked
+  the call, but its `policy_mcp_block` or `policy_mcp_warn` was never sent:
+  the resource's URI was put into the event as an object that JSON cannot
+  write.
 - Two MCP servers that report one name over the same transport are both in
   the run's list of MCP servers. The sensor listed the first only.
 - An MCP policy entry for a URL with an escaped character in its path,

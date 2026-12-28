@@ -67,7 +67,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from flightdeck_sensor.core.tool_capture import build_tool_capture_content
+from flightdeck_sensor.core.tool_capture import REDACTED, build_tool_capture_content
 from flightdeck_sensor.core.types import EventType, MCPServerFingerprint
 from flightdeck_sensor.interceptor.mcp_identity import (
     UNNAMED_SERVER,
@@ -182,7 +182,7 @@ _MCP_HARD_CAP_BYTES = 2 * 1024 * 1024
 # the same (plugin/hooks/scripts/mcp_policy.mjs).
 _UNREADABLE_URL_FIX = (
     "Flightdeck cannot read this server's URL for certain; write it as "
-    "https://host/path, with an international host in its xn-- form"
+    "https://host/path, with an IPv6 address in brackets and an international host in its xn-- form"
 )
 
 # Synchronous flush window when emitting a POLICY_MCP_BLOCK event.
@@ -386,7 +386,7 @@ def _build_overflow_event_content(
 _JSONRPC_REQUEST_TIMEOUT = -32001
 
 
-def _classify_mcp_error(exc: BaseException) -> dict[str, Any]:
+def _classify_mcp_error(exc: BaseException, *, capture_prompts: bool) -> dict[str, Any]:
     """Translate an MCP-side exception into the structured error payload.
 
     Mirrors the ``llm_error`` taxonomy shape so the dashboard can render
@@ -397,12 +397,14 @@ def _classify_mcp_error(exc: BaseException) -> dict[str, Any]:
       api_error / other).
     * ``error_class`` -- the python exception class name, for diagnostic
       detail.
-    * ``message`` -- the exception's ``str()``.
+    * ``message`` -- the exception's ``str()``; ``<redacted>`` with capture
+      off, since it can quote the tool's output.
     * ``code`` -- JSON-RPC error code when the exception is an ``McpError``.
-    * ``data`` -- the ``McpError.error.data`` blob when present.
+    * ``data`` -- the ``McpError.error.data`` blob when present, with
+      capture on only: it is the server's own text.
     """
     error_class = type(exc).__name__
-    message = str(exc)
+    message = str(exc) if capture_prompts else REDACTED
     code: int | None = None
     data: Any = None
 
@@ -410,7 +412,7 @@ def _classify_mcp_error(exc: BaseException) -> dict[str, Any]:
         err = getattr(exc, "error", None)
         if err is not None:
             code = getattr(err, "code", None)
-            data = getattr(err, "data", None)
+            data = getattr(err, "data", None) if capture_prompts else None
 
     if code == -32602:
         error_type = "invalid_params"
@@ -821,6 +823,7 @@ def _common_extras(
     transport: str | None,
     latency_ms: int,
     error: BaseException | None,
+    capture_prompts: bool,
 ) -> dict[str, Any]:
     """Fields every MCP event carries regardless of operation."""
     extras: dict[str, Any] = {
@@ -829,7 +832,7 @@ def _common_extras(
         "duration_ms": latency_ms,
     }
     if error is not None:
-        extras["error"] = _classify_mcp_error(error)
+        extras["error"] = _classify_mcp_error(error, capture_prompts=capture_prompts)
     return extras
 
 
@@ -845,12 +848,12 @@ def _emit_tool_list(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    # ``session_id`` and ``capture_prompts`` are unused for list events
-    # (no capture-gated content) but kept in the signature for ABI
-    # parity with the gated handlers — the wrapper factory passes the
-    # same kwargs to every entry in _PATCH_TABLE.
-    del capture_prompts, session_id
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    # ``session_id`` is unused for list events (they carry no content but a
+    # failure's text) but kept in the signature for ABI parity with the
+    # other handlers — the wrapper factory passes the same kwargs to
+    # every entry in _PATCH_TABLE.
+    del session_id
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     if result is not None and error is None:
         tools = getattr(result, "tools", None) or []
         extras["count"] = len(tools)
@@ -879,7 +882,7 @@ def _emit_tool_call(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     # call_tool(self, name, arguments=None, ...) — name is positional[0]
     # after self is stripped by the wrapper.
     tool_name = args[0] if args else kwargs.get("name")
@@ -916,8 +919,8 @@ def _emit_resource_list(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    del capture_prompts, session_id
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    del session_id
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     if result is not None and error is None:
         resources = getattr(result, "resources", None) or []
         extras["count"] = len(resources)
@@ -946,7 +949,7 @@ def _emit_resource_read(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     # read_resource(self, uri) — uri is positional[0].
     uri = args[0] if args else kwargs.get("uri")
     extras["resource_uri"] = str(uri) if uri is not None else None
@@ -1028,8 +1031,8 @@ def _emit_prompt_list(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    del capture_prompts, session_id
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    del session_id
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     if result is not None and error is None:
         prompts = getattr(result, "prompts", None) or []
         extras["count"] = len(prompts)
@@ -1081,7 +1084,7 @@ def _emit_prompt_get(
     capture_prompts: bool,
     session_id: str,
 ) -> dict[str, Any]:
-    extras = _common_extras(server_name, transport, latency_ms, error)
+    extras = _common_extras(server_name, transport, latency_ms, error, capture_prompts)
     # get_prompt(self, name, arguments=None) — name is positional[0].
     prompt_name = args[0] if args else kwargs.get("name")
     extras["prompt_name"] = prompt_name
@@ -1206,7 +1209,9 @@ def _make_async_wrapper(
             if method_name == "call_tool":
                 tool_name_for_policy = args[0] if args else kwargs.get("name")
             elif method_name == "read_resource":
-                tool_name_for_policy = args[0] if args else kwargs.get("uri")
+                # An AnyUrl, which JSON cannot write.
+                uri = args[0] if args else kwargs.get("uri")
+                tool_name_for_policy = str(uri) if uri is not None else None
             elif method_name == "get_prompt":
                 tool_name_for_policy = args[0] if args else kwargs.get("name")
             blocked = _enforce_mcp_policy(

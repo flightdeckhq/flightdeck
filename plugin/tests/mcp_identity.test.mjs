@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import {
   canonicalizeUrl,
   entryMayBeUrl,
+  entryTexts,
   fingerprint,
   fingerprintShort,
   matchForm,
@@ -28,11 +29,19 @@ describe("contracts/mcp_identity_vectors.json", () => {
       assert.equal(matchForm(vec.text, vec.kind, envOf(vec)), vec.match_form);
       const shown = shownForm(vec.text, vec.kind, DOC.server_name);
       assert.equal(shown, vec.shown_form);
-      assert.ok(!shown.includes(DOC.secret));
+      const shownHere = shownForm(vec.text, vec.kind, DOC.server_name, envOf(vec));
+      assert.equal(shownHere, vec.shown_form_with_env ?? vec.shown_form);
+      assert.ok(!(shown + shownHere).includes(DOC.secret));
       if (vec.stored_form == null) return;
       // An entry the API returns matches and is shown as the text typed.
       assert.equal(matchForm(vec.stored_form, "entry", envOf(vec)), vec.match_form);
       assert.equal(shownForm(vec.stored_form, "entry", DOC.server_name), vec.shown_form);
+    });
+  }
+
+  for (const vec of DOC.older_entries) {
+    it(`the texts an entry stands for: ${vec.id}`, () => {
+      assert.deepEqual(entryTexts(vec.stored), vec.stands_for);
     });
   }
 

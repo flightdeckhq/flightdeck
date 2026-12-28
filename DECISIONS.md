@@ -1758,7 +1758,13 @@ that common parsers read differently matches no entry and takes the
 strictest decision the policy holds; the API refuses to save one. The API
 stores `${NAME}` references as typed and never expands them; what leaves a
 process shows them unexpanded. A server known only by name is
-`named://<authority>/<name>`.
+`named://<authority>/<name>`. The clients and the preview also read the
+spellings that 0.11 stored, in entries only: an IPv6 address without brackets
+stands for each reading it has, a Unicode host for its plain Punycode. On a
+write, an entry with the exact text of one the policy holds is kept unread,
+or two old spellings would lock each other. A URL whose shown form, its
+references expanded, is not the URL connected to counts as unreadable;
+showing the expanded host would send a variable's value.
 **Why:** the three parsers disagreed on encoded, non-ASCII and IPv6 URLs, so
 a deny entry could match no client. For
 `https://evil.example\@allowed.example/mcp` Node connects to one host and

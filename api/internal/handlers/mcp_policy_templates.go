@@ -162,7 +162,7 @@ func ApplyMCPPolicyTemplateHandler(s store.Querier) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, msg)
 			return
 		}
-		resolved, msg := resolveMutationEntries(mut)
+		resolved, msg := resolveMutationEntries(mut, nil)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return

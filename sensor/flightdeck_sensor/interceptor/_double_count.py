@@ -24,6 +24,22 @@ def endpoint_from_env() -> str | None:
     return next((os.environ[k] for k in OTLP_ENDPOINT_ENV if os.environ.get(k)), None)
 
 
+def shown_endpoint(url: str | None) -> str:
+    """``url`` as a log line may hold it: without the user name, the
+    password, the query and the fragment, any of which can hold a
+    credential."""
+    url = url or ""
+    try:
+        parts = urlsplit(url if "://" in url else f"//{url}")
+        named = bool(parts.hostname) and (parts.port is None or parts.port >= 0)
+    except ValueError:  # the port is no number, or the host's brackets are open
+        named = False
+    if not named:
+        return "an endpoint the sensor cannot read"
+    scheme = f"{parts.scheme}://" if parts.scheme else ""
+    return f"{scheme}{parts.netloc.rpartition('@')[2]}{parts.path}"
+
+
 def _endpoint_host(url: str) -> tuple[str, int | None] | None:
     """The host and port ``url`` names, a loopback address as
     ``localhost``; ``None`` when it names none."""

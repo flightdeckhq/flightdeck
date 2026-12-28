@@ -998,6 +998,17 @@ def test_a_run_adk_also_exports_to_this_server_warns_once(
     assert (endpoints[-1] or "an endpoint the sensor cannot read") in warning
 
 
+@pytest.mark.parametrize("host", ["localhost:4000", "collector.example:4318"])
+def test_the_log_has_no_credential_of_an_exporters_endpoint(
+    adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture, host: str
+) -> None:
+    exports_to(f"http://otel:PLANTED@{host}/v1/traces?key=PLANTED")
+    with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"):
+        _run(adk, adk.agent("root_agent", "one"))
+    assert f"http://{host}/v1/traces" in caplog.text
+    assert "PLANTED" not in caplog.text
+
+
 def test_an_exporter_that_sends_each_span_at_once_is_seen(
     adk: ADK, patched: Any, exports_to: Any, caplog: pytest.LogCaptureFixture
 ) -> None:

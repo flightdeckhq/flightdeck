@@ -8,7 +8,7 @@
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -286,6 +286,33 @@ describe("evaluateServer — a URL that cannot be read", () => {
     assert.ok(refused.endsWith(UNREADABLE_URL_FIX), refused);
     assert.doesNotMatch(refused, /\n/);
     assert.ok(!buildPolicyReason(evaluateServer(policies, url, "x", "url")).includes(UNREADABLE_URL_FIX));
+  });
+});
+
+describe("evaluateServer — which entries decide about a server", () => {
+  // The sensor's suite (test_mcp_policy_enforcement.py) and the API's have
+  // the same cases.
+  const contract = JSON.parse(
+    readFileSync(new URL("../../contracts/mcp_identity_vectors.json", import.meta.url), "utf8"),
+  );
+  for (const { id, entry, kind, text, env = contract.env, applies } of contract.matching) {
+    it(id, () => {
+      const applying = [["allow", "allowlist"], ["deny", "blocklist"]].filter(([entryKind, mode]) => {
+        const entries = [{ id: "e", server_url: entry, server_name: "e", entry_kind: entryKind }];
+        const made = evaluateServer({ global: globalDoc({ mode, entries }), flavor: null }, text, "srv", kind, env);
+        return made.decisionPath === "global_entry";
+      });
+      assert.deepEqual(applying.map(([entryKind]) => entryKind), applies);
+    });
+  }
+
+  it("a URL shown as another server has the shown form and the fingerprint of an unreadable one", () => {
+    const url = "https://evil.example${SHELL}@allowed.example/mcp";
+    const made = evaluateServer({ global: globalDoc(), flavor: null }, url, "docs", "url", { SHELL: "/bin/zsh" });
+    assert.deepEqual(
+      [made.serverUrl, made.fingerprint, made.unreadable],
+      ["named://unreadable/docs", fingerprintShort("named://unreadable/docs", "docs"), true],
+    );
   });
 });
 

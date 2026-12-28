@@ -43,6 +43,30 @@ def test_a_default_port_is_the_schemes() -> None:
     assert _double_count.is_another_server("http://fd.example.com", "https://fd.example.com")
 
 
+_UNREADABLE = "an endpoint the sensor cannot read"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "shown"),
+    [
+        ("http://localhost:4000/ingest/v1/traces", "http://localhost:4000/ingest/v1/traces"),
+        ("https://otel:p%40ss@Otel.example/v1?key=k#f", "https://Otel.example/v1"),
+        ("https://otel:p@ss@otel.example:4318/v1", "https://otel.example:4318/v1"),
+        ("http://otel:pass@[::1]:4318", "http://[::1]:4318"),
+        ("otel:pass@localhost:4317", "localhost:4317"),
+        (None, _UNREADABLE),
+        ("", _UNREADABLE),
+        ("http://otel:pass", _UNREADABLE),
+        ("http://otel:pa/ss@otel.example", _UNREADABLE),
+        ("http://otel:pass@[::1", _UNREADABLE),
+    ],
+)
+def test_a_log_line_shows_an_endpoint_without_its_credentials(
+    endpoint: str | None, shown: str
+) -> None:
+    assert _double_count.shown_endpoint(endpoint) == shown
+
+
 def test_the_traces_endpoint_wins_in_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _double_count.OTLP_ENDPOINT_ENV:
         monkeypatch.delenv(name, raising=False)

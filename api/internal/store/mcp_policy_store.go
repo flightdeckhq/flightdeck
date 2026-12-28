@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -370,7 +371,9 @@ func (s *Store) ResolveMCPPolicy(ctx context.Context, flavor, shownForm, fingerp
 	unreadable := mcpidentity.IsUnreadable(shownForm)
 	server := shownAsEntry(shownForm)
 	applies := func(e MCPPolicyEntry) bool {
-		return shownAsEntry(mcpidentity.ShownForm(e.ServerURLCanonical, mcpidentity.KindEntry, e.ServerName)) == server
+		return slices.ContainsFunc(mcpidentity.EntryTexts(e.ServerURLCanonical), func(text string) bool {
+			return shownAsEntry(mcpidentity.ShownForm(text, mcpidentity.KindEntry, e.ServerName)) == server
+		})
 	}
 	if unreadable {
 		// Nobody can say which server this is, so it may be any server a

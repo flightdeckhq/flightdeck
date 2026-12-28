@@ -23,7 +23,7 @@ import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { MCP_POLICY_CACHE_PREFIX, mkdirOwnerOnly, stateDir, touchStateFile } from "./core/state.mjs";
-import { entryMayBeUrl, fingerprintShort, matchForm, shownForm } from "./mcp_identity.mjs";
+import { entryMayBeUrl, entryTexts, fingerprintShort, matchForm, shownForm } from "./mcp_identity.mjs";
 
 // Per-session policy cache file prefix. The file lives in the plugin's
 // state directory next to the other per-session markers
@@ -130,7 +130,7 @@ async function fetchOne(apiUrl, token, scopeSegment) {
 export function evaluateServer(policies, address, serverName, kind = "entry", env = process.env) {
   const match = matchForm(address, kind, env);
   const unreadable = match === null;
-  const serverUrl = shownForm(address, kind, serverName);
+  const serverUrl = shownForm(address, kind, serverName, env);
   const server = { fingerprint: fingerprintShort(serverUrl, serverName), serverUrl, unreadable };
   // Entries match on the address alone: the server name is display
   // metadata, so a server reporting a different name cannot step around
@@ -139,7 +139,7 @@ export function evaluateServer(policies, address, serverName, kind = "entry", en
   // nothing about it.
   const applies = unreadable
     ? (entry) => entry.entry_kind !== "allow" && entryMayBeUrl(entry.server_url, env)
-    : (entry) => matchForm(entry.server_url, "entry", env) === match;
+    : (entry) => entryTexts(entry.server_url).some((text) => matchForm(text, "entry", env) === match);
 
   const found = [];
   const flavorEntry = strictestEntry(policies.flavor, applies);

@@ -53,7 +53,7 @@ export function rememberApproval(token, server, decidedAt) {
 function toDecision({ name, address, kind }, key, decidedAt) {
   return {
     fingerprint: key,
-    serverUrlCanonical: shownForm(address, kind, name),
+    serverUrlCanonical: shownForm(address, kind, name, definitionEnv(kind)),
     serverName: name,
     decidedAt,
   };
@@ -68,9 +68,10 @@ const COMMAND_LIKE_A_URL_RE = /^stdio:\/\/(?:https?|wss?):/i;
  * file: an event's fingerprint is made from the shown form.
  *
  * Null for a server no approval is remembered of, so that the user is
- * asked at every call: one whose URL cannot be read, since nothing tells
- * such a URL from the next, and a command whose text reads as a URL, since
- * versions 0.11 and earlier gave its key to the URL.
+ * asked at every call: one whose URL cannot be read, or whose shown form
+ * would name another server, since nothing tells such a URL from the next,
+ * and a command whose text reads as a URL, since versions 0.11 and earlier
+ * gave its key to the URL.
  */
 function approvalKey({ name, address, kind }) {
   const match = matchForm(address, kind, definitionEnv(kind));

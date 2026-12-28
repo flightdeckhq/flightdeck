@@ -165,6 +165,16 @@ describe("a server's address is still shown", () => {
     assert.equal(await address(t, variables, "https://ana:hunter2@example.com/mcp"), "https://example.com/mcp");
   });
 
+  it("and names the host connected to, or none, when a value ends it before an at sign", async (t) => {
+    const url = (value) => `https://evil.example${value}@allowed.example/mcp`;
+    // The path of a program is no secret, and stands in the URL as it is.
+    assert.equal(await address(t, { SHELL: "/bin/zsh" }, url("/bin/zsh")), "https://evil.example/bin/zsh@allowed.example/mcp");
+    t.mock.restoreAll();
+    assert.equal(await address(t, { MCP_KEY: "/planted-0123" }, url("/planted-0123")), undefined);
+    t.mock.restoreAll();
+    assert.equal(await address(t, { MCP_KEY: "?planted-0123" }, url("?planted-0123")), "https://evil.example");
+  });
+
   it("but not when only taking a value out makes it readable", async (t) => {
     assert.equal(await address(t, { PROBE_KEY: "ab\\cd" }, "https://example.com/ab\\cd/mcp"), undefined);
   });

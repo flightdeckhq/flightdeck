@@ -60,6 +60,12 @@ const MASK = "\0";
 // The start of a masked URL that holds references: what may be a scheme,
 // its colon and the slashes after it.
 const MASKED_START_RE = /^([A-Za-z\0]*)(:?)(\/*)/;
+const MASKED_SCHEME_RE = /^[A-Za-z\0]*:\/\//;
+
+// A host in Unicode, with a port or without.
+const UNICODE_HOST_RE = /^([^:]*[^\x00-\x7f][^:]*)(:[0-9]+)?$/;
+// An address with a port, without brackets.
+const BARE_IPV6_PORT_RE = /^(.*):([0-9]+)$/;
 
 const DEFAULT_PORTS = { http: "80", ws: "80", https: "443", wss: "443" };
 const MAX_PORT = 65535;
@@ -67,8 +73,9 @@ const IPV6_GROUPS = 8;
 
 /**
  * The form two servers are compared in, with references expanded from
- * `env`. Null for a URL that cannot be read for certain: it is no
- * server's address and matches no entry.
+ * `env`. Null for a URL that cannot be read for certain, or whose shown
+ * form would name another server: it is no server's address and matches no
+ * entry.
  *
  * The result can hold the value of a secret variable. It must not be
  * sent, logged or stored; {@link shownForm} is for that.
@@ -86,38 +93,69 @@ export function matchForm(text, kind, env) {
   let address = trim(text);
   if (kind === "entry") {
     if (hasPrefix(address, NAMED_PREFIX)) return canonicalNamed(address);
-    address = dropStdioPrefix(address);
+    ({ address } = entryAddress(address));
   }
   if (kind !== "command") {
     const expanded = trim(expand(REF_RE, address, env));
-    if (kind === "url" || URL_SCHEME_RE.test(expanded)) return canonicalUrl(expanded);
+    if (kind === "url" || URL_SCHEME_RE.test(expanded)) {
+      const form = canonicalUrl(expanded);
+      return shownAsAnother(address, form) ? null : form;
+    }
   }
   return canonicalCommand(expand(COMMAND_VAR_RE, address, env));
 }
 
 /**
- * The form that may leave the process. Computed without an environment: a
- * reference stays `${NAME}`, its default left out. A URL that cannot be
- * read becomes `named://unreadable/<serverName>`, since its text may hold
- * a password.
+ * The form that may leave the process. A reference stays `${NAME}`, its
+ * default left out. A URL that cannot be read becomes
+ * `named://unreadable/<serverName>`, since its text may hold a password.
  *
  * @param {string} text
  * @param {"url"|"command"|"entry"} kind - see {@link matchForm}
  * @param {string} serverName
+ * @param {Record<string, string|undefined>} [env] - what the references
+ *   stand for, where they are expanded. Its values are never in the result:
+ *   they only tell whether the result, with no reference in it, would name
+ *   another server than the one connected to, and such a URL counts as one
+ *   that cannot be read.
  * @returns {string}
  */
-export function shownForm(text, kind, serverName) {
+export function shownForm(text, kind, serverName, env) {
+  const unreadable = () => UNREADABLE_PREFIX + (collapse(serverName) || UNNAMED_SERVER);
   let address = trim(text);
   if (kind === "entry") {
     if (hasPrefix(address, NAMED_PREFIX)) return canonicalNamed(address);
-    address = dropStdioPrefix(address);
+    const entry = entryAddress(address);
+    if (!entry.readable) return unreadable();
+    address = entry.address;
   }
   if (kind === "url" || (kind === "entry" && readsAsUrl(address))) {
     const form = urlKeepingReferences(address);
-    if (form === null) return UNREADABLE_PREFIX + (collapse(serverName) || UNNAMED_SERVER);
+    if (form === null) return unreadable();
+    if (env && !HAS_REF_RE.test(form) && matchForm(address, kind, env) !== form) return unreadable();
     return hideDefaults(form);
   }
   return canonicalCommand(hideDefaults(address));
+}
+
+/**
+ * The texts a stored policy entry is read as, one for each server it can
+ * name. That is the entry itself, unless version 0.11 or earlier stored it
+ * with a host that no URL has: an IPv6 address without its brackets, whose
+ * last group may be a port, or an international name in Unicode. Only an
+ * entry is read this way, never a server's address.
+ *
+ * @param {string} stored
+ * @returns {string[]}
+ */
+export function entryTexts(stored) {
+  const text = dropStdioPrefix(trim(stored));
+  const parts = URL_RE.exec(text);
+  if (!parts || HAS_REF_RE.test(parts[2])) return [stored];
+  const before = `${parts[1]}://`;
+  const after = text.slice(before.length + parts[2].length);
+  const hosts = olderHosts(parts[2].slice(parts[2].lastIndexOf("@") + 1));
+  return hosts.length ? hosts.map((host) => before + host + after) : [stored];
 }
 
 /**
@@ -134,9 +172,7 @@ export function entryMayBeUrl(text, env) {
   const expanded = trim(expand(REF_RE, dropStdioPrefix(entry), env));
   if (URL_SCHEME_RE.test(expanded)) return true;
   const unset = expanded.search(HAS_REF_RE);
-  if (unset < 0) return false;
-  const schemeStart = lower(expanded.slice(0, unset));
-  return Object.keys(DEFAULT_PORTS).some((scheme) => scheme.startsWith(schemeStart));
+  return unset >= 0 && startsAScheme(expanded.slice(0, unset));
 }
 
 /**
@@ -243,6 +279,19 @@ function hideDefaults(text) {
   return text.replace(REF_RE, (_match, name) => `\${${name}}`);
 }
 
+/**
+ * An entry's text without its `stdio://` prefixes, and whether it can be
+ * read. One that could be a URL loses what it would lose as one: a query, a
+ * fragment and a user-info can hold a password. It cannot be read when the
+ * user-info cannot be told from the rest.
+ */
+function entryAddress(text) {
+  const address = dropStdioPrefix(text);
+  if (readsAsUrl(address) || !couldBeUrl(address)) return { address, readable: true };
+  const form = urlKeepingReferences(address);
+  return { address: form ?? address, readable: form !== null };
+}
+
 // ----- Addresses that are not URLs ------------------------------------
 
 function canonicalNamed(text) {
@@ -268,15 +317,50 @@ function readsAsUrl(text) {
 }
 
 /**
+ * Whether an entry's text is a URL where its first reference holds one, or
+ * the rest of its scheme, whatever its default is. A text with a space is a
+ * command, unless `://` follows the scheme.
+ */
+function couldBeUrl(text) {
+  const first = text.search(HAS_REF_RE);
+  if (first < 0 || !startsAScheme(text.slice(0, first))) return false;
+  const masked = maskReferences(text);
+  return MASKED_SCHEME_RE.test(masked) || !/[ \t\n\v\f\r]/.test(masked);
+}
+
+function startsAScheme(text) {
+  const start = lower(text);
+  return Object.keys(DEFAULT_PORTS).some((scheme) => scheme.startsWith(start));
+}
+
+/**
+ * Has the length of the text, so that a position in one is a position in
+ * the other.
+ */
+function maskReferences(text) {
+  return text.replace(REF_RE, (reference) => MASK.repeat(reference.length));
+}
+
+/**
+ * Whether the shown form of a URL that is read as `form` names another
+ * server, and no reference in it says so. A value in the user-info can end
+ * the authority: `https://evil.example${SHELL}@h.example/x` connects to
+ * evil.example.
+ */
+function shownAsAnother(address, form) {
+  if (!HAS_REF_RE.test(address)) return false;
+  const shown = urlKeepingReferences(address);
+  return shown === null || (!HAS_REF_RE.test(shown) && shown !== form);
+}
+
+/**
  * Drop the query, the fragment and the user-info of a URL whose
  * references are not expanded, and canonicalise what does not depend on
  * them. Null when no value of the references makes it readable.
  */
 function urlKeepingReferences(address) {
   if (!HAS_REF_RE.test(address)) return canonicalUrl(address);
-  // Same length as the address, so a position in one is a position in the
-  // other.
-  let masked = address.replace(REF_RE, (reference) => MASK.repeat(reference.length));
+  let masked = maskReferences(address);
   const end = endOfPath(masked);
   // A space the query followed is part of the path; a form must not end in
   // one, or reading it again would trim it.
@@ -407,6 +491,70 @@ function canonicalIpv6(text) {
 
 function splitGroups(text) {
   return text === "" ? [] : text.split(":");
+}
+
+/**
+ * The hosts, each with its port, that one written as version 0.11 and
+ * earlier stored it stands for; none for any other.
+ */
+function olderHosts(hostPort) {
+  const unicode = UNICODE_HOST_RE.exec(hostPort);
+  if (unicode) {
+    // As they are: characters are not mapped to others.
+    const labels = unicode[1]
+      .split(".")
+      .map((label) => (/[^\x00-\x7f]/.test(label) ? `xn--${punycode(label)}` : label));
+    return [labels.join(".") + (unicode[2] ?? "")];
+  }
+  const hosts = [];
+  const [, address, port] = BARE_IPV6_PORT_RE.exec(hostPort) ?? [];
+  if (address && canonicalIpv6(lower(address)) !== null) hosts.push(`[${address}]:${port}`);
+  if (canonicalIpv6(lower(hostPort)) !== null) hosts.push(`[${hostPort}]`);
+  return hosts;
+}
+
+// Punycode's parameters (RFC 3492, section 5).
+const PUNYCODE = { base: 36, tMin: 1, tMax: 26, skew: 38, damp: 700, bias: 72 };
+const PUNYCODE_DIGITS = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+/**
+ * Encode a label (RFC 3492, section 6.3). Node's own function for a host
+ * maps characters to others first, and its punycode module is deprecated.
+ */
+function punycode(label) {
+  const { base, tMin, tMax, skew, damp } = PUNYCODE;
+  const points = Array.from(label, (character) => character.codePointAt(0));
+  const basic = points.filter((point) => point < 0x80);
+  let out = String.fromCharCode(...basic) + (basic.length ? "-" : "");
+  let next = 0x80;
+  let delta = 0;
+  let bias = PUNYCODE.bias;
+  for (let handled = basic.length; handled < points.length; next++, delta++) {
+    const least = Math.min(...points.filter((point) => point >= next));
+    delta += (least - next) * (handled + 1);
+    next = least;
+    for (const point of points) {
+      if (point < next) delta++;
+      if (point !== next) continue;
+      let rest = delta;
+      for (let k = base; ; k += base) {
+        const threshold = Math.min(Math.max(k - bias, tMin), tMax);
+        if (rest < threshold) break;
+        out += PUNYCODE_DIGITS[threshold + ((rest - threshold) % (base - threshold))];
+        rest = Math.floor((rest - threshold) / (base - threshold));
+      }
+      out += PUNYCODE_DIGITS[rest];
+      delta = Math.floor(delta / (handled === basic.length ? damp : 2));
+      handled++;
+      delta += Math.floor(delta / handled);
+      for (bias = 0; delta > ((base - tMin) * tMax) / 2; bias += base) {
+        delta = Math.floor(delta / (base - tMin));
+      }
+      bias += Math.floor(((base - tMin + 1) * delta) / (delta + skew));
+      delta = 0;
+    }
+  }
+  return out;
 }
 
 /**

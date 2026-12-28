@@ -1579,17 +1579,15 @@ class SdkRun:
         server_url, kind, transport = _server_identity(spec)
         if not server_url:
             return None
+        env = _definition_env(self._env, kind)
         decision = self._session.mcp_policy.evaluate(
-            server_url=server_url,
-            server_name=server_name,
-            kind=kind,
-            env=_definition_env(self._env, kind),
+            server_url=server_url, server_name=server_name, kind=kind, env=env
         )
         if decision.decision == "allow":
             return None
         extras = _build_policy_event_extras(
             decision=decision,
-            server_url=shown_form(server_url, kind, server_name),
+            server_url=shown_form(server_url, kind, server_name, env),
             server_name=server_name,
             transport=transport,
             tool_name=tool or tool_name,

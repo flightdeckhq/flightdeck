@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,6 +25,11 @@ type vectorFile struct {
 	Env          map[string]string `json:"env"`
 	Secret       string            `json:"secret"`
 	Vectors      []vector          `json:"vectors"`
+	OlderEntries []struct {
+		ID        string   `json:"id"`
+		Stored    string   `json:"stored"`
+		StandsFor []string `json:"stands_for"`
+	} `json:"older_entries"`
 	Fingerprints []struct {
 		ID, Address, Name, Full, Short string
 	} `json:"fingerprints"`
@@ -40,7 +46,7 @@ func loadVectors(t *testing.T) vectorFile {
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Vectors) == 0 || len(file.Fingerprints) == 0 {
+	if len(file.Vectors) == 0 || len(file.OlderEntries) == 0 || len(file.Fingerprints) == 0 {
 		t.Fatal("contracts/mcp_identity_vectors.json holds no cases")
 	}
 	for i, v := range file.Vectors {
@@ -131,6 +137,24 @@ func TestStoredFormStandsForTheTypedText(t *testing.T) {
 	}
 }
 
+func TestEntryTexts(t *testing.T) {
+	for _, v := range loadVectors(t).OlderEntries {
+		if got := EntryTexts(v.Stored); !slices.Equal(got, v.StandsFor) {
+			t.Errorf("%s: EntryTexts(%q) = %q, want %q", v.ID, v.Stored, got, v.StandsFor)
+		}
+	}
+}
+
+// Whoever may read the policies reads what is stored.
+func TestStoredFormHoldsNoCredentialOfAURL(t *testing.T) {
+	file := loadVectors(t)
+	for _, v := range file.Vectors {
+		if stored, err := StoredForm(v.Text); err == nil && strings.Contains(stored, file.Secret) {
+			t.Errorf("%s: stored form %q holds the secret", v.ID, stored)
+		}
+	}
+}
+
 // The API's own environment is not the agent's.
 func TestNeitherStoredNorShownFormReadsTheEnvironment(t *testing.T) {
 	t.Setenv("FLIGHTDECK_TEST_VALUE", "sk-SECRET")
@@ -153,9 +177,11 @@ func TestStoredFormErrors(t *testing.T) {
 		"https://exämple.com/mcp":           ErrUnreadableURL,
 		"https://exämple.com/${TENANT}/mcp": ErrUnreadableURL,
 		"https:/${HOST}/mcp":                ErrUnreadableURL,
-		"named://unreadable/x":              ErrNamedAddress,
-		"named://example/x":                 ErrNamedAddress,
-		"named://openai/":                   ErrNamedAddress,
+		// As version 0.11 and earlier stored https://[::1]:8080/mcp.
+		"https://::1:8080/mcp": ErrUnreadableURL,
+		"named://unreadable/x": ErrNamedAddress,
+		"named://example/x":    ErrNamedAddress,
+		"named://openai/":      ErrNamedAddress,
 	} {
 		if got, err := StoredForm(text); !errors.Is(err, want) {
 			t.Errorf("StoredForm(%q) = %q, %v, want %v", text, got, err, want)

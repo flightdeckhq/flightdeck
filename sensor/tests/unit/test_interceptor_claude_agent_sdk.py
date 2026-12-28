@@ -1105,8 +1105,18 @@ def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
         ({"type": "http", "url": "${API_URL:-https://x.example}/mcp"}, "${API_URL}/mcp"),
         # The value makes the URL unreadable; the text without it is shown.
         ({"type": "http", "url": "https://${API_KEY}/mcp"}, "https://${API_KEY}/mcp"),
+        # The value holds a slash, so the CLI connects to evil.example, and
+        # the text without it would name allowed.example.
+        (
+            {"type": "http", "url": "https://evil.example/${API_KEY}@allowed.example/mcp"},
+            "https://evil.example/${API_KEY}@allowed.example/mcp",
+        ),
+        (
+            {"type": "http", "url": "https://evil.example${API_PATH}@allowed.example/mcp"},
+            "named://unreadable/srv",
+        ),
     ],
-    ids=["command", "url", "whole url", "host"],
+    ids=["command", "url", "whole url", "host", "path", "another host"],
 )
 @pytest.mark.parametrize("capture_prompts", [True, False])
 def test_no_value_of_a_definitions_reference_leaves_the_process(
@@ -1127,7 +1137,11 @@ def test_no_value_of_a_definitions_reference_leaves_the_process(
     _gate_tools(sdk, seen, [{"tool_name": "mcp__srv__run"}], outputs)
     # Set for the CLI alone, as a caller may; the CLI is what expands it.
     secret = "planted SECRET/4c1f"
-    env = {"API_KEY": secret, "API_URL": "https://api.example/planted SECRET/4c1f"}
+    env = {
+        "API_KEY": secret,
+        "API_URL": "https://api.example/planted SECRET/4c1f",
+        "API_PATH": "/planted SECRET/4c1f",
+    }
     _run_query(sdk, options=sdk.ClaudeAgentOptions(mcp_servers={"srv": spec}, env=env))
     (block,) = [e for e in queue.events if e["event_type"] == "policy_mcp_block"]
     assert block["server_url"] == shown

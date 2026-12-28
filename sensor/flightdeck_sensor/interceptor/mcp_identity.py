@@ -33,6 +33,7 @@ __all__ = [
     "UNNAMED_SERVER",
     "Kind",
     "entry_may_be_url",
+    "entry_texts",
     "fingerprint",
     "fingerprint_short",
     "match_form",
@@ -84,6 +85,12 @@ _MASK = "\0"
 # The start of a masked URL that holds references: what may be a scheme,
 # its colon and the slashes after it.
 _MASKED_START_RE = re.compile(r"([A-Za-z\0]*)(:?)(/*)")
+_MASKED_SCHEME_RE = re.compile(r"[A-Za-z\0]*://")
+
+# A host in Unicode, with a port or without.
+_UNICODE_HOST_RE = re.compile(r"([^:]*[^\x00-\x7f][^:]*)(:[0-9]+)?")
+# An address with a port, without brackets.
+_BARE_IPV6_PORT_RE = re.compile(r"(.*):([0-9]+)")
 
 _DEFAULT_PORTS = {"http": "80", "ws": "80", "https": "443", "wss": "443"}
 _MAX_PORT = 65535
@@ -99,8 +106,9 @@ def match_form(text: str, kind: Kind, env: Mapping[str, str] | None) -> str | No
     With no *env* nothing is expanded: the text is what a connection was
     opened with, and what looks like a reference in it is not one.
 
-    ``None`` is a URL that cannot be read for certain: it is no server's
-    address and matches no entry.
+    ``None`` is a URL that cannot be read for certain, or whose shown form
+    would name another server: it is no server's address and matches no
+    entry.
 
     The result can hold the value of a secret variable. It must not be
     sent, logged or stored; :func:`shown_form` is for that.
@@ -109,33 +117,62 @@ def match_form(text: str, kind: Kind, env: Mapping[str, str] | None) -> str | No
     if kind == "entry":
         if _lower(text[: len(_NAMED_PREFIX)]) == _NAMED_PREFIX:
             return _canonical_named(text)
-        text = _drop_stdio_prefix(text)
+        text = _entry_address(text)[0]
     if kind != "command":
         expanded = _expand(_REF_RE, text, env).strip(_WHITESPACE)
         if kind == "url" or _URL_SCHEME_RE.match(expanded):
-            return _canonical_url(expanded)
+            form = _canonical_url(expanded)
+            return None if env is not None and _shown_as_another(text, form) else form
     return _canonical_command(_expand(_COMMAND_VAR_RE, text, env))
 
 
-def shown_form(text: str, kind: Kind, server_name: str) -> str:
+def shown_form(
+    text: str, kind: Kind, server_name: str, env: Mapping[str, str] | None = None
+) -> str:
     """The form that may leave the process.
 
-    Computed without an environment: a reference stays ``${NAME}``, its
-    default left out. A URL that cannot be read becomes
-    ``named://unreadable/<server_name>``, since its text may hold a
-    password.
+    A reference stays ``${NAME}``, its default left out. A URL that cannot
+    be read becomes ``named://unreadable/<server_name>``, since its text may
+    hold a password.
+
+    *env* is what the references stand for, where they are expanded. Its
+    values are never in the result: they only tell whether the result, with
+    no reference in it, would name another server than the one connected to,
+    and such a URL counts as one that cannot be read.
     """
     text = text.strip(_WHITESPACE)
     if kind == "entry":
         if _lower(text[: len(_NAMED_PREFIX)]) == _NAMED_PREFIX:
             return _canonical_named(text)
-        text = _drop_stdio_prefix(text)
+        text, readable = _entry_address(text)
+        if not readable:
+            return _unreadable(server_name)
     if kind == "url" or (kind == "entry" and _reads_as_url(text)):
         form = _url_keeping_references(text)
         if form is None:
-            return _UNREADABLE_PREFIX + (_collapse(server_name) or UNNAMED_SERVER)
+            return _unreadable(server_name)
+        if env is not None and not _REF_RE.search(form) and match_form(text, kind, env) != form:
+            return _unreadable(server_name)
         return _hide_defaults(form)
     return _canonical_command(_hide_defaults(text))
+
+
+def entry_texts(stored: str) -> list[str]:
+    """The texts a stored policy entry is read as, one for each server it
+    can name.
+
+    That is the entry itself, unless version 0.11 or earlier stored it with
+    a host that no URL has: an IPv6 address without its brackets, whose last
+    group may be a port, or an international name in Unicode. Only an entry
+    is read this way, never a server's address.
+    """
+    text = _drop_stdio_prefix(stored.strip(_WHITESPACE))
+    parts = _URL_RE.match(text)
+    if parts is None or _REF_RE.search(parts[2]):
+        return [stored]
+    before, after = f"{parts[1]}://", text[parts.end(2) :]
+    hosts = _older_hosts(parts[2].rpartition("@")[2])
+    return [before + host + after for host in hosts] or [stored]
 
 
 def unidentified(server_name: str) -> str:
@@ -153,10 +190,7 @@ def entry_may_be_url(text: str, env: Mapping[str, str]) -> bool:
     if _URL_SCHEME_RE.match(text):
         return True
     unset = _REF_RE.search(text)
-    if unset is None:
-        return False
-    scheme_start = _lower(text[: unset.start()])
-    return any(scheme.startswith(scheme_start) for scheme in _DEFAULT_PORTS)
+    return unset is not None and _starts_a_scheme(text[: unset.start()])
 
 
 def fingerprint(canonical_url: str, name: str) -> str:
@@ -225,7 +259,23 @@ def _hide_defaults(text: str) -> str:
     return _REF_RE.sub(r"${\1}", text)
 
 
+def _entry_address(text: str) -> tuple[str, bool]:
+    """An entry's text without its ``stdio://`` prefixes, and whether it can
+    be read. One that could be a URL loses what it would lose as one: a
+    query, a fragment and a user-info can hold a password. It cannot be read
+    when the user-info cannot be told from the rest."""
+    text = _drop_stdio_prefix(text)
+    if _reads_as_url(text) or not _could_be_url(text):
+        return text, True
+    form = _url_keeping_references(text)
+    return (text, False) if form is None else (form, True)
+
+
 # ----- Addresses that are not URLs -------------------------------------
+
+
+def _unreadable(server_name: str) -> str:
+    return _UNREADABLE_PREFIX + (_collapse(server_name) or UNNAMED_SERVER)
 
 
 def _canonical_named(text: str) -> str:
@@ -246,14 +296,45 @@ def _reads_as_url(text: str) -> bool:
     return _URL_SCHEME_RE.match(_expand(_REF_RE, text, {}).strip(_WHITESPACE)) is not None
 
 
+def _could_be_url(text: str) -> bool:
+    """Whether an entry's text is a URL where its first reference holds one,
+    or the rest of its scheme, whatever its default is. A text with a space
+    is a command, unless ``://`` follows the scheme."""
+    first = _REF_RE.search(text)
+    if first is None or not _starts_a_scheme(text[: first.start()]):
+        return False
+    masked = _mask_references(text)
+    return bool(_MASKED_SCHEME_RE.match(masked)) or not _WHITESPACE_RUN_RE.search(masked)
+
+
+def _starts_a_scheme(text: str) -> bool:
+    return any(scheme.startswith(_lower(text)) for scheme in _DEFAULT_PORTS)
+
+
+def _mask_references(text: str) -> str:
+    """Has the length of *text*, so that a position in one is a position in
+    the other."""
+    return _REF_RE.sub(lambda ref: _MASK * len(ref[0]), text)
+
+
+def _shown_as_another(text: str, form: str | None) -> bool:
+    """Whether the shown form of a URL that is read as *form* names another
+    server, and no reference in it says so. A value in the user-info can end
+    the authority: ``https://evil.example${SHELL}@h.example/x`` connects to
+    evil.example."""
+    if not _REF_RE.search(text):
+        return False
+    shown = _url_keeping_references(text)
+    return shown is None or (not _REF_RE.search(shown) and shown != form)
+
+
 def _url_keeping_references(text: str) -> str | None:
     """Drop the query, the fragment and the user-info of a URL whose
     references are not expanded, and canonicalise what does not depend on
     them. ``None`` when no value of the references makes it readable."""
     if not _REF_RE.search(text):
         return _canonical_url(text)
-    # Same length as text, so a position in one is a position in the other.
-    masked = _REF_RE.sub(lambda ref: _MASK * len(ref[0]), text)
+    masked = _mask_references(text)
     end = _first_of(masked, "?#")
     # A space the query followed is part of the path; a form must not end in
     # one, or reading it again would trim it.
@@ -389,6 +470,25 @@ def _canonical_ipv6(address: str) -> str | None:
     if run_start < 0:
         return f"[{':'.join(groups)}]"
     return f"[{':'.join(groups[:run_start])}::{':'.join(groups[run_start + run_length :])}]"
+
+
+def _older_hosts(host_port: str) -> list[str]:
+    """The hosts, each with its port, that one written as version 0.11 and
+    earlier stored it stands for; none for any other."""
+    if parts := _UNICODE_HOST_RE.fullmatch(host_port):
+        # As they are: characters are not mapped to others.
+        labels = (
+            label if label.isascii() else "xn--" + label.encode("punycode").decode("ascii")
+            for label in parts[1].split(".")
+        )
+        return [".".join(labels) + (parts[2] or "")]
+    hosts = []
+    parts = _BARE_IPV6_PORT_RE.fullmatch(host_port)
+    if parts and _canonical_ipv6(_lower(parts[1])):
+        hosts.append(f"[{parts[1]}]:{parts[2]}")
+    if _canonical_ipv6(_lower(host_port)):
+        hosts.append(f"[{host_port}]")
+    return hosts
 
 
 def _canonical_path(path: str) -> str:

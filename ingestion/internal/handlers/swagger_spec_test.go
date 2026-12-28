@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -245,5 +246,50 @@ func TestSwaggerServerIsThePublicPath(t *testing.T) {
 		if s := spec.Components.SecuritySchemes[name]; s.Type != "http" || s.Scheme != "bearer" {
 			t.Errorf("securitySchemes[%q] = %+v, want an HTTP bearer token", name, s)
 		}
+	}
+}
+
+// A heartbeat's answer and the spec name the same keys: the status and the
+// directive, whose key is there, null, when none is pending.
+func TestSwaggerHeartbeatResponseMatchesTheHandler(t *testing.T) {
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Ref string `json:"$ref"`
+				} `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					} `json:"schema"`
+				} `json:"content"`
+			} `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(docs.SwaggerJSON, &spec); err != nil {
+		t.Fatalf("decode swagger.json: %v", err)
+	}
+	const schemas = "#/components/schemas/"
+	ref := spec.Paths["/v1/heartbeat"]["post"].Responses["200"].Content["application/json"].Schema.Ref
+	documented := spec.Components.Schemas[strings.TrimPrefix(ref, schemas)].Properties
+
+	code, body := postTo(HeartbeatHandler(acceptingToken{}, &countingPublisher{}, noDirectives{}), eventWith(t, "latency_ms", "5"))
+	var answer map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &answer); err != nil || code != http.StatusOK {
+		t.Fatalf("status %d, %s, %v", code, body, err)
+	}
+	if got, want := slices.Sorted(maps.Keys(answer)), slices.Sorted(maps.Keys(documented)); !slices.Equal(got, want) {
+		t.Errorf("the handler answers the keys %v, the spec names %v", got, want)
+	}
+	if string(answer["directive"]) != "null" {
+		t.Errorf("directive = %s with none pending, want null", answer["directive"])
+	}
+	directive := spec.Components.Schemas[strings.TrimPrefix(documented["directive"].Ref, schemas)].Properties
+	if _, ok := directive["session_id"]; !ok {
+		t.Errorf("the spec's directive has no session_id: %v", directive)
 	}
 }

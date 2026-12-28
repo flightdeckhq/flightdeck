@@ -849,7 +849,7 @@ func TestBinary_FleetFeedReachesTheWebSocketOnSQLite(t *testing.T) {
 	for {
 		_, msg, err := ws.ReadMessage()
 		if err != nil {
-			t.Fatalf("no fleet frame for session %s within %s: %v", sid, storeTimeout, err)
+			t.Fatalf("no fleet frame for session %s within %s: %v\n%s", sid, storeTimeout, err, c.out.String())
 		}
 		var frame struct {
 			Type    string `json:"type"`

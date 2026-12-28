@@ -503,9 +503,9 @@ def test_litellm_never_sends_a_provider() -> None:
 
 # litellm prices its stream object when the stream opens, before any token,
 # so a chat stream carries a cost of 0.0 for every model litellm has a price
-# for. The call's own cost is on the chunk that shows the usage, from
-# litellm 1.113 on; a mocked answer has that chunk only when the caller
-# asked for usage.
+# for. The call's own cost is on the chunk that shows the usage in litellm
+# 1.113, and nowhere in 1.106 and older; a mocked answer has that chunk only
+# when the caller asked for usage.
 LITELLM_SHOWS_A_STREAMS_COST = tuple(
     int(part) for part in importlib.metadata.version("litellm").split(".")[:2]
 ) >= (1, 113)

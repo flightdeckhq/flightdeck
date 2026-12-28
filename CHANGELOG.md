@@ -1304,9 +1304,9 @@ All notable changes to Flightdeck are documented here.
   litellm puts a figure on the stream when it opens, before the first
   token, and the sensor took it for the call's cost. The call now carries
   the cost litellm puts on the stream's last chunk. Where litellm puts none
-  there (before 1.113, or on a stream that shows no usage), the call
-  reports none and Flightdeck prices it from its own list, as it does a
-  `litellm.responses` stream left early. A stream that is really free, from
+  there (older releases, such as 1.106, or a stream that shows no usage),
+  the call reports none and Flightdeck prices it from its own list, as it
+  does a `litellm.responses` stream left early. A stream that is really free, from
   a model or deployment priced at zero or from litellm's cache, still
   reports $0.
 

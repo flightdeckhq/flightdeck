@@ -39,6 +39,7 @@ from .conftest import (
     auth_headers,
     delete_flavor_data,
     query_rows,
+    sessions_ended,
     wait_until,
 )
 
@@ -359,11 +360,11 @@ def test_sub_agents_hand_off_and_error_land_as_designed(flavor: str) -> None:
             asyncio.run(_run(lead, "go"))
     flightdeck_sensor.teardown()
 
-    def ended() -> bool:
-        rows = _sessions(flavor)
-        return len(rows) >= 4 and all(r["ended"] for r in rows)
-
-    wait_until(ended, timeout=STORED_TIMEOUT_SECS, msg=f"{flavor}: 4 sessions ended")
+    wait_until(
+        lambda: sessions_ended(flavor, 4),
+        timeout=STORED_TIMEOUT_SECS,
+        msg=f"{flavor}: 4 sessions ended",
+    )
     rows = _sessions(flavor)
     by_role = {r["agent_role"]: r for r in rows if r["agent_role"]}
     # The root agents are the sensor's session: no child of their own.

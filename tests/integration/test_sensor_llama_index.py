@@ -35,6 +35,7 @@ from .conftest import (
     delete_flavor_data,
     exec_sql,
     query_rows,
+    sessions_ended,
     wait_until,
 )
 
@@ -180,20 +181,21 @@ def test_agent_workflow_hand_off_lands_per_agent(
     assert "42" in str(result)
     flightdeck_sensor.teardown()
 
-    def _children_closed() -> bool:
-        children = [s for s in _sessions(sensor_flavor) if s["parent_session_id"] == root_id]
-        return len(children) == 2 and all(s["state"] == "closed" for s in children)
-
-    wait_until(_children_closed, timeout=STORED_TIMEOUT_SECS, msg="two closed children")
+    # The sensor's session and a child for each agent.
+    wait_until(
+        lambda: sessions_ended(sensor_flavor, 3),
+        timeout=STORED_TIMEOUT_SECS,
+        msg="three sessions ended",
+    )
+    children = [s for s in _sessions(sensor_flavor) if s["parent_session_id"] == root_id]
+    assert [s["state"] for s in children] == ["closed", "closed"]
 
     def _all_events_stored() -> bool:
         return sum(1 for e in _events(sensor_flavor) if e["event_type"] == "post_call") == 3
 
     wait_until(_all_events_stored, timeout=STORED_TIMEOUT_SECS, msg="three post_calls stored")
 
-    by_role = {
-        s["agent_role"]: s for s in _sessions(sensor_flavor) if s["parent_session_id"] == root_id
-    }
+    by_role = {s["agent_role"]: s for s in children}
     calc_id = by_role["calculator"]["session_id"]
     writer_id = by_role["writer"]["session_id"]
     events = _events(sensor_flavor)

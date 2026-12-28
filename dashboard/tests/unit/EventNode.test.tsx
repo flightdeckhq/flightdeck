@@ -41,6 +41,16 @@ describe("EventNode", () => {
     expect(node.style.backgroundColor).toBe("var(--event-lifecycle)");
   });
 
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "draws an event type named %s, as every object has a member, as any unknown type",
+    (eventType) => {
+      const { container } = renderNode({ eventType });
+      const node = container.querySelector("[style*='background']") as HTMLElement;
+      expect(node.style.backgroundColor).toBe("var(--event-lifecycle)");
+      expect(node.querySelector("svg")).toHaveClass("lucide-circle");
+    },
+  );
+
   it("renders 24px circle by default", () => {
     const { container } = renderNode();
     const node = container.querySelector("[style*='background']") as HTMLElement;

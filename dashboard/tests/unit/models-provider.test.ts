@@ -36,6 +36,11 @@ describe("getProvider", () => {
     expect(getProvider("meta.llama3-70b-instruct-v1:0")).toBe("meta");
     expect(getProvider("deepseek-chat")).toBe("deepseek");
   });
+
+  it("takes no vendor from a prefix that only names a member of every object", () => {
+    expect(getProvider("__proto__.x")).toBe("other");
+    expect(getProvider("constructor.x")).toBe("other");
+  });
 });
 
 describe("isProvider / providerLabel", () => {

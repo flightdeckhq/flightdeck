@@ -103,6 +103,21 @@ describe("FleetPanel", () => {
     expect(screen.getByTestId(`flavor-directives-button-${AGENT_ID}`)).toBeInTheDocument();
   });
 
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "takes a flavor named %s, as every object has a member, as any other flavor",
+    (flavor) => {
+      const row = agentRow().map((f) => ({ ...f, sessions: f.sessions.map((s) => ({ ...s, flavor })) }));
+      mockCustomDirectives = [sensorDirective];
+      const { unmount } = render(<FleetPanel flavors={row} />);
+      expect(screen.queryByTestId(`flavor-directives-button-${AGENT_ID}`)).toBeNull();
+      unmount();
+
+      mockCustomDirectives = [{ ...sensorDirective, flavor }];
+      render(<FleetPanel flavors={row} />);
+      expect(screen.getByTestId(`flavor-directives-button-${AGENT_ID}`)).toBeInTheDocument();
+    },
+  );
+
   it("offers no directives to an observer agent or a plugin agent whose flavor has some", () => {
     mockCustomDirectives = [sensorDirective];
     const { unmount } = render(

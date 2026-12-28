@@ -17,6 +17,7 @@ import {
   siGooglecloud,
   siKubernetes,
 } from "simple-icons";
+import { entryFor } from "@/lib/entry-for";
 import { SimpleIconSvg } from "./OSIcon";
 
 interface OrchestrationIconProps {
@@ -42,7 +43,7 @@ const ORCHESTRATION_COLORS: Record<string, string> = {
 };
 
 export function getOrchestrationLabel(orchestration: string): string {
-  return ORCHESTRATION_LABELS[orchestration] ?? orchestration;
+  return entryFor(ORCHESTRATION_LABELS, orchestration) ?? orchestration;
 }
 
 export function OrchestrationIcon({

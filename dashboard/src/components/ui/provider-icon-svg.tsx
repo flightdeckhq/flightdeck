@@ -1,3 +1,4 @@
+import { entryFor } from "@/lib/entry-for";
 import type { Provider } from "@/lib/models";
 import { PROVIDER_META } from "@/lib/models";
 import { PROVIDER_ICONS, getProviderColor } from "./provider-icons";
@@ -46,7 +47,7 @@ export function ProviderIconSvg({
   opacity,
   title,
 }: ProviderIconSvgProps) {
-  const icon = PROVIDER_ICONS[provider];
+  const icon = entryFor(PROVIDER_ICONS, provider);
   const resolvedDark =
     isDark ??
     (typeof document !== "undefined" &&

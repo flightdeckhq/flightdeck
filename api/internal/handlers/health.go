@@ -2,7 +2,10 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 )
 
@@ -51,4 +54,19 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// requestCancelled reports whether the client cancelled r before the read
+// that returned err had finished, as the dashboard does with a search or a
+// list whose text or filter has changed. Such a read has not failed: it is
+// logged at debug level and needs no answer, because nobody is left to
+// read one. The request is asked and not err, since a database driver may
+// report the interrupted query in its own words. A request that ran into
+// the REST timeout is not cancelled.
+func requestCancelled(r *http.Request, err error) bool {
+	if !errors.Is(r.Context().Err(), context.Canceled) {
+		return false
+	}
+	slog.Debug("request cancelled by the client", "path", r.URL.Path, "err", err)
+	return true
 }

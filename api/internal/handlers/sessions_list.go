@@ -527,6 +527,9 @@ func SessionsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetSessions(r.Context(), params)
 		if err != nil {
+			if requestCancelled(r, err) {
+				return
+			}
 			slog.Error("list sessions error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

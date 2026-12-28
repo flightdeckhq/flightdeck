@@ -10120,7 +10120,10 @@ authoritative parameter-level reference.
 
 A query API request that fails on the server's side is answered 500 with
 a generic message, and the cause goes to the log first (`slog.Error`), so
-no 500 leaves the operator without a reason.
+no 500 leaves the operator without a reason. A search, or a list of
+sessions or events, that the client cancelled has not failed: the
+dashboard cancels a running one when its text or filter changes. It gets
+no answer, and its cause is logged at debug level only.
 
 | Method | Path | Purpose |
 |---|---|---|

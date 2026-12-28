@@ -43,7 +43,7 @@ clusterDomain: cluster.local
 # one external Postgres to another) when it can see the change: the
 # data is not moved, and the pods would start on an empty database.
 # true lets such an upgrade go ahead. See "Changing the database" in
-# the README.
+# guides/self-hosting.md.
 allowDatabaseChange: false
 
 image:
@@ -180,7 +180,8 @@ flightdeck:
   # retention policy says Retain for both): delete it to delete the
   # data. size and storageClassName are fixed once installed: a
   # StatefulSet's claim template cannot change, so an upgrade that
-  # changes either fails. The README says how to grow the claims.
+  # changes either fails. guides/self-hosting.md ("Storage") says how to
+  # grow the claims.
   data:
     size: "10Gi"
     storageClassName: ""

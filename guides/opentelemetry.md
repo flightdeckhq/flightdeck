@@ -10,7 +10,7 @@ report a run one way, since a run reported twice counts twice.
 
 ## Attributes in a request header
 
-Needs a Flightdeck release after v0.11.0. An exporter that lets you set request headers but no resource attributes can declare Flightdeck's keys in one:
+Needs Flightdeck v0.12.0 or later. An exporter that lets you set request headers but no resource attributes can declare Flightdeck's keys in one:
 
 ```
 X-Flightdeck-Attributes: flightdeck.capture_prompts=true,flightdeck.user=ana,host.name=ana-laptop
@@ -24,7 +24,7 @@ X-Flightdeck-Attributes: flightdeck.capture_prompts=true,flightdeck.user=ana,hos
 
 ## Storing no content from OpenTelemetry
 
-Needs a Flightdeck release after v0.11.0. By default content (prompts, responses, tool input and output, error text) is stored when the exporter declares `flightdeck.capture_prompts=true`. Whoever runs the server can turn that off for every OpenTelemetry source at once:
+Needs Flightdeck v0.12.0 or later. By default content (prompts, responses, tool input and output, error text) is stored when the exporter declares `flightdeck.capture_prompts=true`. Whoever runs the server can turn that off for every OpenTelemetry source at once:
 
 ```bash
 flightdeck --otlp-content off
@@ -70,8 +70,8 @@ export OTEL_RESOURCE_ATTRIBUTES="host.name=$(hostname)"
 - `OTEL_EXPORTER_OTLP_ENDPOINT`: the exporter appends `/v1/logs`, which the edge proxy routes to ingestion. On the dev stack: `http://localhost:4000/ingest`.
 - `OTEL_EXPORTER_OTLP_HEADERS`: a Flightdeck token, the kind the sensor and the plugin use (`tok_dev` on the dev stack).
 - `OTEL_LOGS_EXPORT_INTERVAL=1000`: Claude Code sends logs in batches every 5 seconds and flushes at exit under a short timeout, so a `claude -p` or Agent SDK run that is killed, or slow to flush, can lose its last batch. A 1-second interval narrows that window; an interactive session can keep the default.
-- `OTEL_RESOURCE_ATTRIBUTES`: Claude Code sends no host name by itself, so without `host.name` all of a user's machines are one agent, `<user>@unknown`. On Claude Code 2.1.326 and later `OTEL_RESOURCE_INCLUDE_HOST=1` sends the machine's own name instead; a repository cannot set it, and it works in server-managed settings, where one `host.name` would be the same for every machine. It also sends the machine id, which Flightdeck does not store. The same comma-separated list takes Flightdeck's own keys: `flightdeck.flavor` (default `claude-code`), `flightdeck.billing_mode`, `flightdeck.user` (the user of the agent; needs a Flightdeck release after v0.11.0) and `flightdeck.capture_prompts` (below). The billing mode defaults to `subscription`; set `metered` for a run that pays per token, so its cost counts toward estimated cost. A `claude --bare` run always does: it signs in only with `ANTHROPIC_API_KEY`, an `apiKeyHelper` or a cloud provider's credentials, never a claude.ai login.
-- `OTEL_SERVICE_NAME`, if you set it, becomes the flavor unless `flightdeck.flavor` is set. This, and Claude Desktop's Code tab (which names itself `claude-code-desktop` and shows as `claude-code`), need a Flightdeck release after v0.11.0: up to v0.11.0 leave the variable unset, since a session under any other service name is rejected (`source "<name>" is not mapped`).
+- `OTEL_RESOURCE_ATTRIBUTES`: Claude Code sends no host name by itself, so without `host.name` all of a user's machines are one agent, `<user>@unknown`. On Claude Code 2.1.326 and later `OTEL_RESOURCE_INCLUDE_HOST=1` sends the machine's own name instead; a repository cannot set it, and it works in server-managed settings, where one `host.name` would be the same for every machine. It also sends the machine id, which Flightdeck does not store. The same comma-separated list takes Flightdeck's own keys: `flightdeck.flavor` (default `claude-code`), `flightdeck.billing_mode`, `flightdeck.user` (the user of the agent; needs Flightdeck v0.12.0 or later) and `flightdeck.capture_prompts` (below). The billing mode defaults to `subscription`; set `metered` for a run that pays per token, so its cost counts toward estimated cost. A `claude --bare` run always does: it signs in only with `ANTHROPIC_API_KEY`, an `apiKeyHelper` or a cloud provider's credentials, never a claude.ai login.
+- `OTEL_SERVICE_NAME`, if you set it, becomes the flavor unless `flightdeck.flavor` is set. This, and Claude Desktop's Code tab (which names itself `claude-code-desktop` and shows as `claude-code`), need Flightdeck v0.12.0 or later: up to v0.11.0 leave the variable unset, since a session under any other service name is rejected (`source "<name>" is not mapped`).
 
 **Tool names and details (opt-in).** To see which MCP server and tool a call used, set `OTEL_LOG_TOOL_NAMES=1` (Claude Code 2.1.352 and later): it sends the names of MCP servers and tools without any input. `OTEL_LOG_TOOL_DETAILS=1` does more. It makes Claude Code name an MCP tool call's server and tool, which Flightdeck puts on the `mcp_tool_call` and on a denied call's signal (without them the call is a `tool_call` named `mcp_tool`), and a custom sub-agent by its name rather than `custom`. It also sends each tool's parameters and input, such as a Bash command line, and a failed tool's error text. Flightdeck stores a tool's input and a failed tool's error text only on a session whose `flightdeck.capture_prompts` is `true`, and a repository can set that flag (below) unless managed settings, or `--settings`, set `OTEL_RESOURCE_ATTRIBUTES`.
 

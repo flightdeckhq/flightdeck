@@ -44,11 +44,19 @@ tool names) and never message content. The following are especially in scope:
 - Sensor behavior that could exfiltrate captured content to an unintended
   destination.
 
+The Claude Code plugin of v0.11.0 and earlier still sends what tools are called
+with when `FLIGHTDECK_CAPTURE_PROMPTS=false`. A server of v0.12.0 or later
+stores none of it with the run, but every event passes through the message bus's
+file, where it stays until the age limit (72 hours by default). Update the
+plugin to v0.12.0 or later (`claude plugin update
+flightdeck@flightdeck-plugins`, then restart Claude Code); updating the server
+alone does not stop it.
+
 ## Content from OpenTelemetry sources
 
 The exporter declares whether its content is captured, and for Claude Code a
-repository's settings can make that declaration. In releases after v0.11.0 the
-server's operator can rule it out: with `--otlp-content off`
+repository's settings can make that declaration. From v0.12.0 on the server's
+operator can rule it out: with `--otlp-content off`
 (`FLIGHTDECK_OTLP_CONTENT=off`) no content that arrives over OpenTelemetry is
 stored, and nothing a client sends changes that. Its limits:
 

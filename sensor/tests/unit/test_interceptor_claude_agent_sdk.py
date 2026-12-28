@@ -1099,7 +1099,10 @@ def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
             "stdio://npx srv --key ${API_KEY} $API_KEY",
         ),
         (
-            {"type": "http", "url": "https://u:${API_PASS}@Mcp.example/${API_KEY}/mcp?k=${API_KEY}"},
+            {
+                "type": "http",
+                "url": "https://u:${API_PASS}@Mcp.example/${API_KEY}/mcp?k=${API_KEY}",
+            },
             "https://mcp.example/${API_KEY}/mcp",
         ),
         ({"type": "http", "url": "${API_URL:-https://x.example}/mcp"}, "${API_URL}/mcp"),

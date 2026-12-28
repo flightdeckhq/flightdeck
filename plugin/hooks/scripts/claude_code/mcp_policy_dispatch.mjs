@@ -4,16 +4,16 @@
 
 import { MAX_SIGNAL_BYTES, boundedToken } from "../core/config.mjs";
 import { postEvent } from "../core/poster.mjs";
-import { canonicalizeUrl as _mcpCanonicalizeUrl } from "../mcp_identity.mjs";
 import {
+  UNREADABLE_URL_FIX,
   buildPolicyDecisionBlock,
   classifyServer,
   fetchPolicies,
   readSessionPolicyCache,
   writeSessionPolicyCache,
 } from "../mcp_policy.mjs";
-import { lookupRemembered, writeRememberedDecision } from "../remembered_decisions.mjs";
-import { loadMcpServerFingerprints, resolveMcpToolIdentity } from "./mcp.mjs";
+import { definitionEnv, loadMcpServers, resolveMcpToolIdentity } from "./mcp.mjs";
+import { isApproved, rememberApproval } from "./mcp_approvals.mjs";
 import { getSessionId } from "./session.mjs";
 
 // ---------------------------------------------------------------------
@@ -40,13 +40,11 @@ import { getSessionId } from "./session.mjs";
 //     remembered-decisions file AND emits the
 //     mcp_policy_user_remembered event (reactive yes-and-remember).
 //
-// Server-name resolution: the plugin reads .mcp.json fingerprints
-// at hook time. Each fingerprint carries {name, endpoint} where
-// endpoint is the URL (http/sse) or command-and-args (stdio). The
-// canonicalizeUrl helper from mcp_identity.mjs runs the same
-// canonicalization the sensor + API use, so the fingerprint
-// derived here matches the policy's stored fingerprint byte-for-
-// byte.
+// Server-name resolution: the plugin reads the definitions in
+// .mcp.json at hook time. Each has an ``address``, the URL (http/sse) or
+// command-and-args (stdio) as typed. The policy is evaluated on it with
+// its references expanded, in memory; what goes into an event, a file or
+// a hook's answer is the shown form in the decision's ``serverUrl``.
 // ---------------------------------------------------------------------
 
 export async function dispatchMcpPolicySessionStart({
@@ -56,8 +54,8 @@ export async function dispatchMcpPolicySessionStart({
   basePayload,
 }) {
   const cwd = hookEvent.cwd || process.cwd();
-  const fingerprints = loadMcpServerFingerprints(cwd);
-  if (fingerprints.length === 0) {
+  const servers = loadMcpServers(cwd);
+  if (servers.length === 0) {
     // No MCP servers declared in .mcp.json — nothing to enforce.
     // Don't fetch the policy; saves two HTTP calls per
     // session_start for the common case of non-MCP projects.
@@ -81,11 +79,9 @@ export async function dispatchMcpPolicySessionStart({
   // Emit policy_mcp_warn / policy_mcp_block for non-allow
   // decisions per declared server. Allow decisions stay silent —
   // the dashboard event stream would drown in noise otherwise.
-  for (const fp of fingerprints) {
-    if (!fp.endpoint) continue;
-    const { classification, decision } = classifyServer(
-      policies, fp.endpoint, fp.name,
-    );
+  for (const server of servers) {
+    if (!server.address) continue;
+    const { classification, decision } = classify(policies, server);
     if (classification === "allow") continue;
     const eventType =
       classification === "block" ? "policy_mcp_block" : "policy_mcp_warn";
@@ -97,8 +93,8 @@ export async function dispatchMcpPolicySessionStart({
       is_subagent_call: false,
       latency_ms: null,
       timestamp: new Date().toISOString(),
-      server_url: fp.endpoint,
-      server_name: fp.name,
+      server_url: decision.serverUrl,
+      server_name: server.name,
       fingerprint: decision.fingerprint,
       policy_id: decision.policyId,
       scope: decision.scope,
@@ -139,13 +135,18 @@ export function writeHookDecision(permissionDecision, permissionDecisionReason) 
 
 // A project server may itself be named with a plugin_ prefix
 // (plugin_my_server in .mcp.json): its tool name then parses to the
-// plugin:my:server key while the fingerprint keeps the literal name,
+// plugin:my:server key while the definition keeps the literal name,
 // so both forms are matched -- as emitMCPToolCallEvent does -- and the
 // block / ask gate does not fail open for it.
-function findFingerprint(fingerprints, identity) {
-  return fingerprints.find(
-    (f) => f.name === identity.server_name || f.name === identity.server_key,
+function findServer(servers, identity) {
+  return servers.find(
+    (s) => s.name === identity.server_name || s.name === identity.server_key,
   );
+}
+
+/** The policy's word on a declared server, read as Claude Code reads it. */
+function classify(policies, { name, address, kind }) {
+  return classifyServer(policies, address, name, kind, definitionEnv(kind));
 }
 
 export function dispatchMcpPolicyPreToolUse(cfg, hookEvent) {
@@ -171,14 +172,9 @@ export function dispatchMcpPolicyPreToolUse(cfg, hookEvent) {
     return false;
   }
 
-  // Look up the server's endpoint from .mcp.json so we can
-  // canonicalize + fingerprint the same way the policy stored.
-  const fingerprints = loadMcpServerFingerprints(
-    hookEvent.cwd || process.cwd(),
-  );
-  const fp = findFingerprint(fingerprints, parsed);
-  if (!fp || !fp.endpoint) {
-    // Unknown server name — can't fingerprint, can't enforce.
+  const server = findServer(loadMcpServers(hookEvent.cwd || process.cwd()), parsed);
+  if (!server || !server.address) {
+    // Unknown server name — can't identify it, can't enforce.
     // Fail-open per Rule 28.
     return false;
   }
@@ -186,16 +182,14 @@ export function dispatchMcpPolicyPreToolUse(cfg, hookEvent) {
   // Fresh-read: consult the remembered-decisions file on
   // every PreToolUse so concurrent sessions see each other's
   // approvals in real time.
-  const decision = classifyServer(policies, fp.endpoint, fp.name);
-  if (decision.classification === "ask") {
-    const remembered = lookupRemembered(
-      cfg.token, decision.decision.fingerprint,
-    );
-    if (remembered) {
+  const { classification, decision } = classify(policies, server);
+  const fix = decision.unreadable ? `. ${UNREADABLE_URL_FIX}` : "";
+  if (classification === "ask") {
+    if (isApproved(cfg.token, server)) {
       // Previously approved — proceed silently.
       writeHookDecision(
         "allow",
-        `MCP server ${fp.name} was previously approved on this machine (remembered decision)`,
+        `MCP server ${server.name} was previously approved on this machine (remembered decision)`,
       );
       return true;
     }
@@ -204,14 +198,14 @@ export function dispatchMcpPolicyPreToolUse(cfg, hookEvent) {
     // PostToolUse below catches the de-facto approval.
     writeHookDecision(
       "ask",
-      `MCP policy: ${fp.name} is not on the allowlist for this flavor; approve to proceed`,
+      `MCP policy: ${server.name} is not on the allowlist for this flavor; approve to proceed${fix}`,
     );
     return true;
   }
-  if (decision.classification === "block") {
+  if (classification === "block") {
     const reason =
-      `MCP policy blocked tool call to ${fp.name} `
-      + `(${decision.decision.scope}, ${decision.decision.decisionPath})`;
+      `MCP policy blocked tool call to ${server.name} `
+      + `(${decision.scope}, ${decision.decisionPath})${fix}`;
     writeHookDecision("deny", reason);
     return true;
   }
@@ -232,38 +226,23 @@ export async function dispatchMcpPolicyPostToolUse({
   }
   const policies = readSessionPolicyCache(sessionId);
   if (!policies) return;
-  const fingerprints = loadMcpServerFingerprints(
-    hookEvent.cwd || process.cwd(),
-  );
-  const fp = findFingerprint(fingerprints, parsed);
-  if (!fp || !fp.endpoint) return;
+  const server = findServer(loadMcpServers(hookEvent.cwd || process.cwd()), parsed);
+  if (!server || !server.address) return;
 
-  const decision = classifyServer(policies, fp.endpoint, fp.name);
-  if (decision.classification !== "ask") {
+  const { classification, decision } = classify(policies, server);
+  if (classification !== "ask") {
     // Either explicitly allowed/denied/warned by policy. No
     // de-facto-approval write — the policy already has an
     // opinion on this server.
     return;
   }
   // Unknown-allowlist + tool call succeeded = de-facto approval.
-  const fingerprint = decision.decision.fingerprint;
-  if (lookupRemembered(cfg.token, fingerprint)) {
+  if (isApproved(cfg.token, server)) {
     // Already remembered — idempotent.
     return;
   }
   const decidedAt = new Date().toISOString();
-  // canonicalizeUrl is consumed inside classifyServer to compute
-  // the fingerprint; the canonical URL itself isn't on the
-  // decision record so we recompute from fp.endpoint here. Both
-  // the remembered-decisions row AND the event payload below use
-  // the same value to stay in lockstep with the policy entry.
-  const canonicalUrl = canonicalizeForRemembered(fp.endpoint);
-  writeRememberedDecision(cfg.token, {
-    fingerprint,
-    serverUrlCanonical: canonicalUrl,
-    serverName: fp.name,
-    decidedAt,
-  });
+  if (!rememberApproval(cfg.token, server, decidedAt)) return;
   // Emit the operator-visibility event.
   const payload = {
     ...basePayload,
@@ -273,9 +252,9 @@ export async function dispatchMcpPolicyPostToolUse({
     is_subagent_call: false,
     latency_ms: null,
     timestamp: decidedAt,
-    server_url_canonical: canonicalUrl,
-    server_name: fp.name,
-    fingerprint,
+    server_url_canonical: decision.serverUrl,
+    server_name: server.name,
+    fingerprint: decision.fingerprint,
     flavor: basePayload.flavor,
     decided_at: decidedAt,
     // The mode the session was in when the approved call ran; audit
@@ -284,14 +263,4 @@ export async function dispatchMcpPolicyPostToolUse({
     permission_mode: boundedToken(hookEvent.permission_mode, MAX_SIGNAL_BYTES) ?? undefined,
   };
   await postEvent(cfg.server, cfg.token, sessionId, payload);
-}
-
-// Local alias: canonicalizeUrl from mcp_identity.mjs (imported at
-// the top of this file). Used by the PostToolUse de-facto-approval
-// path to compute the canonical URL form for both the remembered-
-// decisions file row AND the mcp_policy_user_remembered event
-// payload. Two call sites, one canonicalization — keeps them in
-// lockstep.
-function canonicalizeForRemembered(rawEndpoint) {
-  return _mcpCanonicalizeUrl(rawEndpoint);
 }

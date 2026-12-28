@@ -28,16 +28,24 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
-from typing import Any, Literal
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Literal
 
 from flightdeck_sensor.interceptor.mcp_identity import (
-    canonicalize_url,
+    entry_may_be_url,
     fingerprint_short,
+    match_form,
+    shown_form,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from flightdeck_sensor.interceptor.mcp_identity import Kind
 
 __all__ = [
     "MCPPolicyCache",
@@ -83,14 +91,17 @@ class MCPPolicyDecision:
     block_on_uncertainty: bool = False
     matched_entry_id: str | None = None
     matched_entry_label: str | None = None  # entry's server_name
+    # The server's URL cannot be read for certain, so no entry matched it
+    # and the strictest decision the policy holds was taken.
+    unreadable: bool = False
 
 
 @dataclass
 class _PolicyEntry:
     """In-memory representation of one entry in either the global or
     flavor policy. Fields mirror the API's MCPPolicyEntry shape;
-    canonical URL + fingerprint are precomputed at cache populate
-    time so per-call lookup is O(1).
+    ``address`` is computed when the policy is loaded, so a lookup
+    only compares.
 
     Captures the API's per-entry ``id`` (UUID)
     so MCP-policy emissions can populate ``matched_entry_id`` on the
@@ -99,12 +110,21 @@ class _PolicyEntry:
 
     entry_id: str  # the entry row's UUID (from the API response)
     fingerprint: str
-    server_url_canonical: str
+    server_url: str  # as the API stores it, references unexpanded
     server_name: str
     entry_kind: str  # "allow" | "deny"
     enforcement: str | None  # "warn" | "block" | "interactive" | None
     policy_id: str  # the policy this entry belongs to
     scope: str  # "global" | "flavor:<value>"
+    # The match form in the process's environment; it can hold the value of
+    # a secret variable. None: a URL that cannot be read here.
+    address: str | None = field(repr=False)
+
+    def address_in(self, env: Mapping[str, str] | None) -> str | None:
+        """The match form in ``env``, the process's own by default."""
+        if env is None or "$" not in self.server_url:
+            return self.address
+        return match_form(self.server_url, "entry", env)
 
 
 @dataclass
@@ -246,10 +266,12 @@ class MCPPolicyCache:
             fp = str(raw_entry.get("fingerprint", ""))
             if not fp:
                 continue
+            server_url = str(raw_entry.get("server_url", ""))
             entries[fp] = _PolicyEntry(
                 entry_id=str(raw_entry.get("id", "")),
                 fingerprint=fp,
-                server_url_canonical=str(raw_entry.get("server_url", "")),
+                server_url=server_url,
+                address=match_form(server_url, "entry", os.environ),
                 server_name=str(raw_entry.get("server_name", "")),
                 entry_kind=str(raw_entry.get("entry_kind", "allow")),
                 enforcement=raw_entry.get("enforcement"),
@@ -262,11 +284,23 @@ class MCPPolicyCache:
     # Evaluate
     # ------------------------------------------------------------------
 
-    def evaluate(self, server_url: str, server_name: str) -> MCPPolicyDecision:
+    def evaluate(
+        self,
+        server_url: str,
+        server_name: str,
+        kind: Kind = "entry",
+        env: Mapping[str, str] | None = None,
+    ) -> MCPPolicyDecision:
         """Apply the resolution algorithm (flavor entry → global entry
         → global-mode default) to the cached policy.
 
-        Entries match on the canonical server URL alone: the server name
+        ``server_url`` is the server's address as it was given to whoever
+        connects to it, and ``kind`` what that text is. ``env`` is that
+        program's environment, when it is another one that expands the
+        references in the address itself (Claude Code); without it a URL is
+        taken as it is, being the one a transport of this process opens.
+
+        Entries match on the server's address alone: the server name
         is display metadata (it still feeds the decision's fingerprint),
         so a server that reports a different name, or none, cannot step
         around an entry for its URL. When a scope holds several entries
@@ -275,22 +309,30 @@ class MCPPolicyCache:
         Returns the canonical decision the emit path acts on directly —
         the sensor enforces as configured, with no soft-launch override.
         """
-        canonical = canonicalize_url(server_url)
-        fp = fingerprint_short(canonical, server_name)
+        address = _server_address(server_url, kind, env)
+        fp = fingerprint_short(shown_form(server_url, kind, server_name), server_name)
+
+        def applies(entry: _PolicyEntry) -> bool:
+            if address is not None:
+                return entry.address_in(env) == address
+            # Nobody can say which server this is, so it may be any that a
+            # deny entry names, and an allow entry says nothing about it.
+            return entry.entry_kind != "allow" and entry_may_be_url(
+                entry.server_url, os.environ if env is None else env
+            )
 
         with self._lock:
-            # Step 1: flavor entry?
-            entry = _strictest_entry_for_url(self._flavor_entries, canonical)
-            if entry is not None:
-                return _decision_from_entry(entry, "flavor_entry", fp)
-
-            # Step 2: global entry?
-            entry = _strictest_entry_for_url(self._global_entries, canonical)
-            if entry is not None:
-                return _decision_from_entry(entry, "global_entry", fp)
-
-            # Step 3: mode default.
-            return self._mode_default_decision(fp)
+            found: list[MCPPolicyDecision] = []
+            if entry := _strictest_entry(self._flavor_entries, applies):
+                found.append(_decision_from_entry(entry, "flavor_entry", fp))
+            if entry := _strictest_entry(self._global_entries, applies):
+                found.append(_decision_from_entry(entry, "global_entry", fp))
+            found.append(self._mode_default_decision(fp))
+        if address is not None:
+            return found[0]
+        # max() keeps the first of equals, so an entry comes before the mode.
+        strictest = max(found, key=lambda decision: _DECISION_RANK[decision.decision])
+        return replace(strictest, unreadable=True)
 
     def _mode_default_decision(self, fp: str) -> MCPPolicyDecision:
         """Mode-default fall-through (no entry matched). Three sub-cases:
@@ -367,33 +409,29 @@ class MCPPolicyCache:
             return out
 
     def known_servers(self) -> list[tuple[str, str]]:
-        """Return ``[(canonical_url, server_name)]`` for every entry
-        across both policies. Used by the initialize-time name-drift
-        detector in ``interceptor/mcp.py`` to look up the policy's
-        registered name for a canonical URL.
-        """
+        """Return ``[(server_url, server_name)]``, as the API stores
+        them, for every entry across both policies."""
         out: list[tuple[str, str]] = []
         with self._lock:
             for entry in self._flavor_entries.values():
-                out.append((entry.server_url_canonical, entry.server_name))
+                out.append((entry.server_url, entry.server_name))
             for entry in self._global_entries.values():
-                out.append((entry.server_url_canonical, entry.server_name))
+                out.append((entry.server_url, entry.server_name))
         return out
 
-    def lookup_known_name(self, server_url: str) -> str | None:
-        """Return the policy-registered server_name for a given raw
-        server_url, or None when no policy entry exists for the
-        canonical form. Used to drive the
+    def lookup_known_name(self, server_url: str, kind: Kind = "entry") -> str | None:
+        """Return the policy-registered server_name for a server's
+        address (see :meth:`evaluate`), or None when no policy entry
+        matches it. Used to drive the
         ``mcp_server_name_changed`` event when the agent's declared
         name disagrees with the policy's recorded name.
         """
-        canonical = canonicalize_url(server_url)
+        address = _server_address(server_url, kind, None)
+        if address is None:
+            return None
         with self._lock:
-            for entry in self._flavor_entries.values():
-                if entry.server_url_canonical == canonical:
-                    return entry.server_name
-            for entry in self._global_entries.values():
-                if entry.server_url_canonical == canonical:
+            for entry in (*self._flavor_entries.values(), *self._global_entries.values()):
+                if entry.address == address:
                     return entry.server_name
         return None
 
@@ -412,21 +450,25 @@ class MCPPolicyCache:
 _DECISION_RANK: dict[str, int] = {"allow": 0, "warn": 1, "block": 2}
 
 
-def _strictest_entry_for_url(
+def _server_address(server_url: str, kind: Kind, env: Mapping[str, str] | None) -> str | None:
+    """The match form of a server's address (see
+    :meth:`MCPPolicyCache.evaluate`), None for an unreadable URL."""
+    if env is None and kind != "url":
+        env = os.environ
+    return match_form(server_url, kind, env)
+
+
+def _strictest_entry(
     entries: dict[str, _PolicyEntry],
-    canonical_url: str,
+    applies: Callable[[_PolicyEntry], bool],
 ) -> _PolicyEntry | None:
-    """The most restrictive entry for ``canonical_url`` in one scope, or
-    None. Ties keep the entry seen first."""
-    best: _PolicyEntry | None = None
-    best_rank = -1
-    for entry in entries.values():
-        if entry.server_url_canonical != canonical_url:
-            continue
-        rank = _DECISION_RANK[_entry_decision(entry)]
-        if rank > best_rank:
-            best, best_rank = entry, rank
-    return best
+    """The most restrictive of one scope's entries that apply, or None.
+    Ties keep the entry seen first."""
+    return max(
+        filter(applies, entries.values()),
+        key=lambda entry: _DECISION_RANK[_entry_decision(entry)],
+        default=None,
+    )
 
 
 def _entry_decision(entry: _PolicyEntry) -> Decision:

@@ -23,6 +23,7 @@ import {
   lookupRemembered,
   readRememberedDecisions,
   rememberedFilePath,
+  replaceRememberedDecision,
   writeRememberedDecision,
 } from "../hooks/scripts/remembered_decisions.mjs";
 
@@ -208,6 +209,35 @@ describe("writeRememberedDecision", () => {
 });
 
 // ----- lookupRemembered ------------------------------------------
+
+describe("replaceRememberedDecision", () => {
+  const decision = (fingerprint, name, address) => ({
+    fingerprint,
+    serverUrlCanonical: address,
+    serverName: name,
+    decidedAt: "2026-05-06T12:00:00Z",
+  });
+
+  it("puts the decision in the record's place and keeps the others", () => {
+    const token = "tok-replace";
+    writeRememberedDecision(token, decision("old", "a", "stdio://a value"));
+    writeRememberedDecision(token, decision("other", "b", "stdio://b"));
+    replaceRememberedDecision(token, "old", decision("new", "a", "stdio://a ${NAME}"));
+    const { decisions } = readRememberedDecisions(token);
+    assert.deepEqual(
+      decisions.map((d) => [d.fingerprint, d.server_url_canonical]),
+      [["other", "stdio://b"], ["new", "stdio://a ${NAME}"]],
+    );
+  });
+
+  it("leaves one record when the decision's fingerprint was there too", () => {
+    const token = "tok-replace-both";
+    writeRememberedDecision(token, decision("old", "a", "stdio://a"));
+    writeRememberedDecision(token, decision("new", "a", "stdio://a"));
+    replaceRememberedDecision(token, "old", decision("new", "a", "stdio://a"));
+    assert.deepEqual(readRememberedDecisions(token).decisions.map((d) => d.fingerprint), ["new"]);
+  });
+});
 
 describe("lookupRemembered", () => {
   it("returns the decision record on hit", () => {

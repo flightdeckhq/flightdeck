@@ -759,6 +759,7 @@ async def test_an_mcp_call_in_flight_stays_with_the_agent_that_made_it(
         decision_path="mode_default",
         fingerprint="f",
         block_on_uncertainty=False,
+        unreadable=False,
     )
     a, b = run.child("a"), run.child("b")
     cell = SubagentScopeCell(current=a)

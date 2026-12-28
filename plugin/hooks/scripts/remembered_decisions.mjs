@@ -104,38 +104,54 @@ export function readRememberedDecisions(token, folder = claudeCodeFolder()) {
  *   serverUrlCanonical: string,
  *   serverName: string,
  *   decidedAt: string
- * }} decision
+ * }} decision - `fingerprint` is the key {@link lookupRemembered} finds
+ *   it by; `serverUrlCanonical` is for a reader of the file and must be
+ *   the server's shown form
  * @param {string} [folder] created when it does not exist
  */
 export function writeRememberedDecision(token, decision, folder = claudeCodeFolder()) {
-  const path = rememberedFilePath(token, folder);
-  const current = readRememberedDecisions(token, folder);
-  if (
-    current.decisions.some(
-      (d) => d?.fingerprint === decision.fingerprint,
-    )
-  ) {
+  const { decisions } = readRememberedDecisions(token, folder);
+  if (decisions.some((d) => d?.fingerprint === decision.fingerprint)) {
     // Already remembered. PostToolUse calls this on every
     // successful unknown-allowlist call until the cache is
     // populated; the idempotent guard makes that safe.
     return;
   }
-  const next = {
-    version: 1,
-    decisions: [
-      ...current.decisions,
-      {
-        fingerprint: decision.fingerprint,
-        server_url_canonical: decision.serverUrlCanonical,
-        server_name: decision.serverName,
-        decided_at: decision.decidedAt,
-      },
-    ],
+  writeDecisions(token, [...decisions, toRecord(decision)], folder);
+}
+
+/**
+ * Put a decision in the place of the record with `fingerprint`, and of
+ * any other record with the decision's own fingerprint.
+ *
+ * @param {string} token
+ * @param {string} fingerprint
+ * @param {object} decision - see {@link writeRememberedDecision}
+ * @param {string} [folder]
+ */
+export function replaceRememberedDecision(token, fingerprint, decision, folder = claudeCodeFolder()) {
+  const { decisions } = readRememberedDecisions(token, folder);
+  const others = decisions.filter(
+    (d) => d?.fingerprint !== fingerprint && d?.fingerprint !== decision.fingerprint,
+  );
+  writeDecisions(token, [...others, toRecord(decision)], folder);
+}
+
+function toRecord(decision) {
+  return {
+    fingerprint: decision.fingerprint,
+    server_url_canonical: decision.serverUrlCanonical,
+    server_name: decision.serverName,
+    decided_at: decision.decidedAt,
   };
+}
+
+function writeDecisions(token, decisions, folder) {
+  const path = rememberedFilePath(token, folder);
   const tmp = `${path}.tmp.${process.pid}`;
   try {
     mkdirSync(folder, { recursive: true });
-    writeFileSync(tmp, JSON.stringify(next, null, 2));
+    writeFileSync(tmp, JSON.stringify({ version: 1, decisions }, null, 2));
     renameSync(tmp, path);
   } catch {
     // Best-effort write. Failure here means the user re-approves

@@ -56,6 +56,7 @@ from flightdeck_sensor.core.session import _sensor_version
 from flightdeck_sensor.core.types import MCPServerFingerprint
 from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
 from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
+from flightdeck_sensor.interceptor.mcp_identity import shown_form
 from flightdeck_sensor.interceptor.platform import (
     PLATFORM_ANTHROPIC,
     PLATFORM_INVALID_HOST,
@@ -68,6 +69,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
 
     from flightdeck_sensor.core.session import Session
+    from flightdeck_sensor.interceptor.mcp_identity import Kind
 
 _log = logging.getLogger("flightdeck_sensor.interceptor.claude_agent_sdk")
 
@@ -111,6 +113,19 @@ _MAX_MCP_NAME_CHARS = 256
 # How far up from the working directory a project .mcp.json is looked
 # for, as the plugin does: deeper than any real checkout.
 _MCP_JSON_WALK_LIMIT = 32
+# Claude Code sets this for its hooks and its servers, not for itself, so a
+# reference to it in a server's definition finds it unset.
+_UNSET_IN_DEFINITIONS = "CLAUDE_PROJECT_DIR"
+# The credential variables Claude Code documents as empty in a server's URL,
+# whatever they hold and whatever default the reference has. The Claude Code
+# plugin has the same list (plugin/hooks/scripts/claude_code/mcp.mjs).
+_EMPTY_IN_URLS = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "HTTPS_PROXY",
+    "NPM_TOKEN",
+)
 
 # The SDK's cap on one line of the CLI's output while the PostToolUse
 # callback is registered. A PostToolUse request repeats the tool's input
@@ -1165,7 +1180,7 @@ class SdkRun:
             return None
         if resolved is None or _flatten(resolved[0]) != _flatten(server):
             return None
-        return _server_identity(resolved[2])[1] if isinstance(resolved[2], dict) else None
+        return _server_identity(resolved[2])[2] if isinstance(resolved[2], dict) else None
 
     def _tool_error(self, tool: _Tool, *, aborted: bool) -> dict[str, Any]:
         rejected = tool.started is None and not tool.failed
@@ -1561,15 +1576,20 @@ class SdkRun:
         spec = spec if isinstance(spec, dict) else {}
         if spec.get("type") == "sdk":
             return None
-        server_url, transport = _server_identity(spec)
+        server_url, kind, transport = _server_identity(spec)
         if not server_url:
             return None
-        decision = self._session.mcp_policy.evaluate(server_url=server_url, server_name=server_name)
+        decision = self._session.mcp_policy.evaluate(
+            server_url=server_url,
+            server_name=server_name,
+            kind=kind,
+            env=_definition_env(self._env, kind),
+        )
         if decision.decision == "allow":
             return None
         extras = _build_policy_event_extras(
             decision=decision,
-            server_url=server_url,
+            server_url=shown_form(server_url, kind, server_name),
             server_name=server_name,
             transport=transport,
             tool_name=tool or tool_name,
@@ -1581,20 +1601,30 @@ class SdkRun:
         return _build_mcp_policy_reason(decision, server_name) if blocked else None
 
 
-def _server_identity(spec: dict[str, Any]) -> tuple[str, str | None]:
-    """An MCP server's policy URL and transport from its options entry:
-    its ``url``, or its command and arguments joined by spaces, as the
-    Claude Code plugin reads them from Claude Code's settings."""
+def _server_identity(spec: dict[str, Any]) -> tuple[str, Kind, str | None]:
+    """An MCP server's address, what that text is, and its transport, from
+    its options entry: its ``url``, or its command and arguments joined by
+    spaces, as the Claude Code plugin reads them from Claude Code's
+    settings. References are not expanded yet."""
     url = spec.get("url")
     if isinstance(url, str) and url:
-        kind = spec.get("type")
-        return url, kind if isinstance(kind, str) else "http"
+        transport = spec.get("type")
+        return url, "url", transport if isinstance(transport, str) else "http"
     command = spec.get("command")
     if isinstance(command, str) and command:
         args = spec.get("args")
         parts = [command, *(str(a) for a in args)] if isinstance(args, list) else [command]
-        return " ".join(parts), "stdio"
-    return "", None
+        return " ".join(parts), "command", "stdio"
+    return "", "command", None
+
+
+def _definition_env(cli_env: Mapping[str, str], kind: Kind) -> dict[str, str]:
+    """What the references in a server's definition stand for when the CLI,
+    started with ``cli_env``, expands them."""
+    env = {name: value for name, value in cli_env.items() if name != _UNSET_IN_DEFINITIONS}
+    if kind == "url":
+        env.update(dict.fromkeys(_EMPTY_IN_URLS, ""))
+    return env
 
 
 # ----------------------------------------------------------------------

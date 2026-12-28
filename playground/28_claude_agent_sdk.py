@@ -552,7 +552,7 @@ def _check_mcp_block(sdk_session: str, denials: list[str], started: float) -> No
     if not blocks:
         problems.append(f"no policy_mcp_block (events: {[e['event_type'] for e in events]})")
     elif (
-        payload.get("server_url") != MCP_SERVER_URL
+        payload.get("server_url") != f"stdio://{MCP_SERVER_URL}"
         or payload.get("decision_path") != "flavor_entry"
     ):
         problems.append(f"unexpected block payload: {payload}")

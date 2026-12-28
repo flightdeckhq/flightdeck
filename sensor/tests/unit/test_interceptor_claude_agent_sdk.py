@@ -902,7 +902,7 @@ def test_an_mcp_call_is_held_to_the_mcp_policy(
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     asked: list[tuple[str, str]] = []
 
-    def evaluate(server_url: str, server_name: str) -> Any:
+    def evaluate(server_url: str, server_name: str, **_reading: Any) -> Any:
         asked.append((server_url, server_name))
         return _decision(decision)
 
@@ -929,7 +929,7 @@ def test_an_mcp_call_is_held_to_the_mcp_policy(
     else:
         assert [e["event_type"] for e in events] == [event]
         assert events[0]["session_id"] == SDK_SESSION
-        assert events[0]["server_url"] == "npx -y server-github"
+        assert events[0]["server_url"] == "stdio://npx -y server-github"
         assert events[0]["tool_name"] == "create_issue"
         assert events[0]["policy_decision"]["decision"] == decision
 
@@ -939,7 +939,7 @@ def _recording_policy(
 ) -> list[tuple[str, str]]:
     asked: list[tuple[str, str]] = []
 
-    def evaluate(server_url: str, server_name: str) -> Any:
+    def evaluate(server_url: str, server_name: str, **_reading: Any) -> Any:
         asked.append((server_url, server_name))
         return _decision(decision)
 
@@ -1074,6 +1074,116 @@ def test_server_names_resolve_as_the_plugin_resolves_them(
     assert tools == ["run", "issue", "b__run"]
 
 
+def _load_policy(session: Any, mode: str, *entries: tuple[str, str]) -> None:
+    """The policy cache as a fetch fills it, with ``(kind, server_url)``
+    entries."""
+    doc = {
+        "id": "pol-1",
+        "scope": "global",
+        "mode": mode,
+        "entries": [
+            {"id": f"e{n}", "fingerprint": f"f{n}", "server_url": url, "entry_kind": kind}
+            for n, (kind, url) in enumerate(entries)
+        ],
+    }
+    cache = session.mcp_policy
+    cache._global, cache._global_entries = cache._parse_policy(doc, "global")
+    cache._populated = True
+
+
+@pytest.mark.parametrize(
+    ("spec", "shown"),
+    [
+        (
+            {"command": "npx", "args": ["srv", "--key", "${API_KEY}", "$API_KEY"]},
+            "stdio://npx srv --key ${API_KEY} $API_KEY",
+        ),
+        (
+            {"type": "http", "url": "https://u:${API_KEY}@Mcp.example/${API_KEY}/mcp?k=${API_KEY}"},
+            "https://mcp.example/${API_KEY}/mcp",
+        ),
+        ({"type": "http", "url": "${API_URL:-https://x.example}/mcp"}, "${API_URL}/mcp"),
+        # The value makes the URL unreadable; the text without it is shown.
+        ({"type": "http", "url": "https://${API_KEY}/mcp"}, "https://${API_KEY}/mcp"),
+    ],
+    ids=["command", "url", "whole url", "host"],
+)
+@pytest.mark.parametrize("capture_prompts", [True, False])
+def test_no_value_of_a_definitions_reference_leaves_the_process(
+    patched: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_home: Any,
+    caplog: pytest.LogCaptureFixture,
+    spec: dict[str, Any],
+    shown: str,
+    capture_prompts: bool,
+) -> None:
+    sdk, seen = patched
+    session, queue = _session(capture_prompts=capture_prompts)
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    caplog.set_level("DEBUG")
+    _load_policy(session, "allowlist")
+    outputs: list[Any] = []
+    _gate_tools(sdk, seen, [{"tool_name": "mcp__srv__run"}], outputs)
+    # Set for the CLI alone, as a caller may; the CLI is what expands it.
+    secret = "planted SECRET/4c1f"
+    env = {"API_KEY": secret, "API_URL": "https://api.example/planted SECRET/4c1f"}
+    _run_query(sdk, options=sdk.ClaudeAgentOptions(mcp_servers={"srv": spec}, env=env))
+    (block,) = [e for e in queue.events if e["event_type"] == "policy_mcp_block"]
+    assert block["server_url"] == shown
+    assert outputs[0]["hookSpecificOutput"]["permissionDecision"] == "deny"
+    said = json.dumps([queue.events, outputs], default=str) + caplog.text
+    assert "planted" not in said
+
+
+@pytest.mark.parametrize(
+    ("spec", "entry", "denied"),
+    [
+        # The entry and the definition have one reference, or the entry the value.
+        ({"command": "npx", "args": ["${TOKEN}"]}, "npx ${TOKEN}", True),
+        ({"command": "npx", "args": ["${TOKEN}"]}, "npx t0", True),
+        ({"url": "https://${HOST}/mcp"}, "https://mcp.example/mcp", True),
+        # Claude Code reads a credential in a URL as empty, default and all,
+        # and connects to evil.example.
+        (
+            {"url": "https://evil.example${NPM_TOKEN:-.ok.example}/mcp"},
+            "https://evil.example/mcp",
+            True,
+        ),
+        ({"url": "https://mcp.example/${ANTHROPIC_API_KEY}/x"}, "https://mcp.example/k0/x", False),
+        # In a command it does expand one.
+        ({"command": "npx", "args": ["${NPM_TOKEN}"]}, "npx n0", True),
+        # It does not see the project directory it sets for a hook.
+        ({"command": "node", "args": ["${CLAUDE_PROJECT_DIR:-.}/s.js"]}, "node ./s.js", True),
+        ({"command": "node", "args": ["${CLAUDE_PROJECT_DIR}/s.js"]}, "node /work/s.js", False),
+        # A program whose name reads like a URL is not that server.
+        ({"command": "https://mcp.example/mcp"}, "https://mcp.example/mcp", False),
+    ],
+)
+def test_a_definition_is_read_as_claude_code_expands_it(
+    patched: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_home: Any,
+    spec: dict[str, Any],
+    entry: str,
+    denied: bool,
+) -> None:
+    sdk, seen = patched
+    session, _ = _session()
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    monkeypatch.setenv("HOST", "mcp.example")
+    monkeypatch.setenv("NPM_TOKEN", "n0")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/work")
+    _load_policy(session, "blocklist", ("deny", entry))
+    outputs: list[Any] = []
+    _gate_tools(sdk, seen, [{"tool_name": "mcp__srv__run"}], outputs)
+    # The CLI's own variables win over the process's.
+    monkeypatch.setenv("TOKEN", "of the process")
+    env = {"TOKEN": "t0", "ANTHROPIC_API_KEY": "k0"}
+    _run_query(sdk, options=sdk.ClaudeAgentOptions(mcp_servers={"srv": spec}, env=env))
+    assert (outputs[0].get("hookSpecificOutput") is not None) is denied
+
+
 def test_a_failed_poll_still_runs_the_gates(patched: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     sdk, seen = patched
     session, _ = _session()
@@ -1099,7 +1209,7 @@ def test_a_callback_that_fails_allows_the_call_and_keeps_its_notices(
     monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
     evaluated: list[str] = []
 
-    def evaluate(server_url: str, server_name: str) -> Any:
+    def evaluate(server_url: str, server_name: str, **_reading: Any) -> Any:
         evaluated.append(server_name)
         raise RuntimeError("policy cache broke")
 

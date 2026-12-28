@@ -362,6 +362,7 @@ flightdeck/
 │           ├── test_mcp_policy_emission_enriched.py
 │           ├── test_mcp_policy_enforcement.py
 │           ├── test_mcp_policy_enforcement_all_paths.py
+│           ├── test_mcp_server_address.py
 │           ├── test_openai_beta_chat.py
 │           ├── test_openai_parse_responses.py
 │           ├── test_originating_event_id.py
@@ -623,6 +624,7 @@ flightdeck/
 │   │       │   ├── tool_events.mjs       # Tool event delivery: owed record kept until the POST is answered, rebuild of a failed POST
 │   │       │   ├── mcp.mjs               # MCP tool-name parsing, server fingerprints, mcp_tool_call emission
 │   │       │   ├── mcp_policy_dispatch.mjs  # MCP policy at SessionStart, PreToolUse decision, PostToolUse approval
+│   │       │   ├── mcp_approvals.mjs     # Which record of the approvals file stands for a server
 │   │       │   ├── control.mjs           # Enforcement: directive control state, PreToolUse / UserPromptSubmit gates, budget notices
 │   │       │   ├── subagent.mjs          # SubagentStart/Stop child sessions, interior-hook routing
 │   │       │   └── session_end.mjs       # SessionEnd hand-off to the detached worker, worker log
@@ -647,7 +649,8 @@ flightdeck/
 │       │                       # hook_commands and quiet_hooks (hooks.json's commands in every shell, and
 │       │                       # against a broken server), host (other programs that run the plugin), claude_sandbox,
 │       │                       # shared_modules (their import boundary and their log), directives, agent_id, uuid5,
-│       │                       # mcp_identity, mcp_policy, remembered_decisions, opencode_* (the OpenCode plugin)
+│       │                       # mcp_identity, mcp_policy, mcp_server_address, remembered_decisions,
+│       │                       # opencode_* (the OpenCode plugin)
 │       ├── opencode_home.mjs   # installs the OpenCode plugin in a throwaway data dir for a test
 │       ├── opencode_replay.mjs # plays a recording of OpenCode to a plugin
 │       ├── opencode_report.mjs # the same to the installed plugin, and what it sent
@@ -3543,10 +3546,11 @@ name when present, else the longest known server name whose tool-name
 form (characters outside `[A-Za-z0-9_-]` become `_`) prefixes the call.
 Known servers are the options' `mcp_servers`, then those Claude Code's
 config declares for the working directory (the nearest `.mcp.json`, and
-`~/.claude.json`'s user-wide and per-project `mcpServers`). The policy
-identity is the server's name and its `url`, or its `command` and
-`args` joined by spaces, the same identity the plugin and the sensor's
-MCP interceptor use. `warn` sends `policy_mcp_warn` and allows the call;
+`~/.claude.json`'s user-wide and per-project `mcpServers`). The server's
+address is its `url`, or its `command` and `args` joined by spaces, read
+as the plugin reads it, with the references expanded as the CLI expands
+them, from the CLI's environment (see MCP Protection Policy > Identity
+model). `warn` sends `policy_mcp_warn` and allows the call;
 `block` sends `policy_mcp_block` and denies it with the policy's reason.
 An in-process server (`type: "sdk"`) is the caller's own code, not an
 external MCP server, and is not gated; nor is a server with no
@@ -6460,10 +6464,15 @@ Session state machine > A context from two sources).
 
 `context.mcp_servers` is an array with one element per MCP server of the
 run. An element is an object whose `name` is the server's name (the
-server fingerprint MCP event types describes, or fewer of its keys), or a
-string, which is the server's name alone: the Claude Agent SDK
-interceptor sends the names only. A `name` that is a number or a boolean
-counts as its text. Ingestion does not check the context's
+server fingerprint MCP event types describes, or fewer of its keys). Its
+address, `server_url` from the sensor and `endpoint` from the Claude Code
+plugin, is the server's shown form (see MCP Protection Policy > Identity
+model); `endpoint` is null for a definition with neither a URL nor a
+command, and `server_url` empty for a server of a Claude Agent SDK run,
+whose `session_start` knows the names only. Or an element is a
+string, which is the server's name alone: a sensor of version 0.11 or
+earlier sends that for a Claude Agent SDK run. A `name` that is a number or
+a boolean counts as its text. Ingestion does not check the context's
 values, so a reader takes any JSON there. An element of another type, or
 an object without a `name`, names no server; a value that is not an array
 lists none. The stored document keeps what the client sent, except that a
@@ -14903,7 +14912,13 @@ over a dispatcher rather than a marked stream pair and binds its
 transport factories at import, so `Client._build_session` is patched
 to stamp the transport and server URL from the `Client`'s target (a
 URL string is `http`; `StdioServerParameters` is `stdio` with
-`<command> <args>`; an in-process server has neither). Result models
+`<command> <args>`; an in-process server has neither). The fingerprint's
+`server_url` is the server's shown form (see MCP Protection Policy >
+Identity model), which for a server without a URL or a command is
+`named://unidentified/<name>`, and its `name` is `unnamed` when the server
+reports none, as `server_name` then is in its events. A session records a
+server once per name and address, so two servers that report one name are
+both there. Result models
 are stored under the protocol's JSON names on both SDK lines
 (`model_dump(by_alias=True)`: 2.x models use snake_case fields with
 camelCase aliases), and the JSON-RPC request-timeout code `-32001`
@@ -15350,7 +15365,8 @@ server with a known URL under a new name, the sensor emits a
 `mcp_server_name_changed` event so operators can see drift. The sensor,
 the plugin and the API's resolve endpoint all match this way, so a
 dashboard preview agrees with enforcement, apart from the addresses named
-under Matching below.
+under Matching below. A server that reports no name is `unnamed` in every
+event, and no `mcp_server_name_changed` is sent for it.
 
 One written algorithm computes the identity, implemented three times:
 `api/mcpidentity` (Go: the API and the `flightdeck` binary),
@@ -15371,7 +15387,13 @@ the next `}`), and what they stand for can be a secret.
 | Stored form | the entry in the API's database | kept as typed, default included |
 
 For a text without references the three are equal. The match form can hold
-a secret, so it is never the form to send or to write down.
+a secret, so it never leaves the process: every server address in an event,
+in a session's context, in the plugin's approvals file, in an error message
+and in a hook's answer is the shown form, and so is the address an event's
+`fingerprint` is computed from. What an agent wrote into its own code is not
+a reference: a token the code puts into a URL's path or a command's
+arguments cannot be told from the rest and is shown. One in the user-info
+or the query is dropped.
 
 **Match form.** The input is a text and what it is: `url` (it comes from a
 field that holds a URL), `command`, or `entry` (a policy entry, or a caller
@@ -15425,7 +15447,39 @@ and httpx to the second. So it matches no entry, and its decision is the
 strictest of the mode default and what each URL entry of both policies
 decides, an allow counting for nothing. It can neither borrow an allow
 entry nor step around a deny entry, and with no entries nothing changes. An
-international host is written in its `xn--` form.
+international host is written in its `xn--` form. The reason in the event,
+and in the refusal the agent or the user reads, says how to write the
+address.
+
+**Who expands what.** Two servers are compared in the environment of the
+program that connects to them:
+
+- The sensor takes a URL from a live transport, where it is already the real
+  one, and expands nothing in it. A command's references, and those of every
+  policy entry, stand for the process's environment; the entries are read
+  once, when the policy is loaded.
+- Claude Code expands the definitions of its servers itself, not with the
+  environment a hook sees, so the plugin and the Claude Agent SDK
+  interceptor read a definition, and the entries they compare it with, by
+  its rules. `CLAUDE_PROJECT_DIR` counts as not set in a project's
+  `.mcp.json` and in `~/.claude.json`. In a URL, the credential variables its
+  documentation names (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `AWS_BEARER_TOKEN_BEDROCK`, `HTTPS_PROXY`, `NPM_TOKEN`) are empty whatever
+  they hold, and their default is ignored. Three things cannot be known
+  from outside: a credential variable it covers and does not name, a
+  variable that changed since Claude Code started, and one that its
+  environment scrub (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) removed from the
+  hook. Such a server gets another identity, usually an unreadable URL,
+  which is strict. An entry written with the same reference still matches in
+  the first two cases.
+
+A reference that is not set on a host stays in the text there. An entry for
+a URL with one in its host or port cannot be read, and matches nothing. With
+one in its path, or in a command, an entry matches only a server that has the
+same reference, not set either: a deny entry `npx srv --key ${UNSET}` blocks
+that very command. And a deny entry that is a URL, or could be one if the
+variable were set (`${UNSET}/mcp`), still counts for a server whose URL
+cannot be read.
 
 **Shown form.** Computed without any environment, so a bare `$NAME` in a
 command stays too. A text without references has the form the steps above
@@ -15463,7 +15517,11 @@ no URL or command to read, by a name its platform gives it:
 
 A name is weaker than a URL, because another server can take it: it never
 stands in for a URL that is known. An entry for one can be saved and
-resolved; the sensor and the plugin do not produce these addresses.
+resolved. The sensor gives a server in the agent's own process, and one
+whose transport shows no address, its `named://unidentified/` address, and
+holds it to the policy under it. The other addresses are not produced: a
+Claude Code server without a definition the plugin or the Agent SDK
+interceptor can read has no address there and is not gated.
 
 **Matching.** `/resolve` compares the shown form of the query with the
 shown form of each entry, so an entry with a reference matches a query with
@@ -15475,19 +15533,39 @@ as a command. So both shown forms are read once more, as an `entry`, before
 they are compared. An entry then always matches its own shown form, and a
 command `${API_BASE_URL}/mcp` matches that URL entry too.
 
-The sensor and the plugin compare the match form of the server, read as an
-`entry`, with the entry's stored text. An entry stored in an older spelling
-(`stdio://wss://...`) therefore matches nothing in them. An address
-they cannot read is `named://unreadable/unnamed` to them, which no entry
-can have, so it gets the mode default there, and an entry with references
-matches only through `/resolve`.
+The sensor and the plugin compare match forms: the server's, read as the
+`url` or the `command` it is, with each entry's, read as an `entry`. So an
+entry an older API stored (`stdio://wss://...`) matches, and an entry with a
+reference matches on each host the server the reference stands for there.
+
+`/resolve` knows neither the environment nor the kind of text, so a preview
+can differ from enforcement. In the client only, an address with a reference
+and one with what the reference stands for match, whichever of the two is the
+entry: a deny entry `https://mcp.example/mcp` blocks a server configured as
+`https://${MCP_HOST}/mcp`, and a preview of that text does not find the entry.
+So do two references with the same value, and two spellings of the host, port
+or path around one. Also in the client only, a URL that cannot be read once
+its references are expanded meets every deny entry for a URL. In `/resolve`
+only, an entry matches these, whose shown form reads as its own:
+
+- a URL that cannot be read once its references are expanded, because of a
+  value or because one is not set;
+- a URL with a reference in its user-info whose value ends the authority.
+  `https://evil.example${SHELL}@allowed.example/mcp` is shown as
+  `https://allowed.example/mcp` and connects to `evil.example`, because the
+  value starts with a slash: with an allow entry for the second address the
+  preview says allow, and the client applies the mode default;
+- a reference that is not set and has another default than the entry's;
+- a command that reads as a URL, such as `${API_BASE_URL}/mcp` above.
 
 **Hash recipe.** `sha256(address + 0x00 + name)`, hex-encoded, over the
-address's shown form in the API. The first 16 hex characters are the
+address's shown form. The first 16 hex characters are the
 display fingerprint stored on each entry and stamped on policy decisions;
 it names a (URL, name) pair for display and drift tracking, and is not the
-matching key. The 0x00 separator prevents `("https://a.com", "bservice")`
-and `("https://a.combservice", "")` from colliding.
+matching key. The plugin's approvals file is the one place that hashes a
+match form (see Plugin remembered decisions). The 0x00 separator prevents
+`("https://a.com", "bservice")` and `("https://a.combservice", "")` from
+colliding.
 
 ### Two-scope policy model
 
@@ -15517,6 +15595,11 @@ then an allow):
    use that.
 3. Else apply the global mode default: `allowlist` mode → block;
    `blocklist` mode → allow.
+
+A server whose URL cannot be read skips these steps and takes the strictest
+of the mode default and every deny entry for a URL, of either scope (see
+Identity model); of equally strict ones the flavor's entry decides, then the
+global one.
 
 Worked example. Global is `allowlist` mode with entries
 `[https://maps.example.com, https://search.example.com]`. Flavor
@@ -15671,8 +15754,8 @@ invoking the wrapped method. The result is one of `allow` / `warn` /
 synchronously (so the block lands at the dashboard before the agent
 sees the failure), and raises `flightdeck.MCPPolicyBlocked` — a typed
 exception that frameworks surface as a tool-call failure to the
-agent's reasoning loop. The exception carries `server_url`,
-`server_name`, `fingerprint`, `policy_id`, and `decision_path` so the
+agent's reasoning loop. The exception carries `server_url` (the shown
+form), `server_name`, `fingerprint`, `policy_id`, and `decision_path` so the
 agent (or its surrounding harness) can render an actionable failure
 message.
 
@@ -15684,7 +15767,7 @@ dispatcher in `claude_code/dispatch.mjs`; it branches on
 `claude_code/mcp_policy_dispatch.mjs`.
 
 - **`SessionStart`** — reads `.mcp.json` (the existing
-  `loadMcpServerFingerprints(cwd)` helper handles
+  `loadMcpServers(cwd)` helper handles
   `~/.claude.json` overrides), fingerprints each declared server,
   and batch-fetches global + flavor policies in parallel via
   `Promise.all` against `GET /v1/mcp-policies/global` +
@@ -15728,7 +15811,8 @@ dispatcher in `claude_code/dispatch.mjs`; it branches on
   exists yet for the active token: write the
   remembered-decisions file AND emit
   `mcp_policy_user_remembered` event, carrying the hook's
-  `permission_mode`. Reactive yes-and-remember
+  `permission_mode`. Nothing is written or sent for a server of which no
+  approval is remembered (see Plugin remembered decisions). Reactive yes-and-remember
  Claude Code's `ask` flow returns yes/no only with
   no built-in "remember" affordance, so the plugin treats a
   successful post-`ask` call as evidence of de-facto approval.
@@ -15850,6 +15934,35 @@ File schema:
 }
 ```
 
+`server_url_canonical` is the server's shown form. `fingerprint` is the key
+an approval is found by, and is computed from the match form: when the
+variable a server's address refers to gets another value, the approval no
+longer applies and the user is asked again. For an address with a reference
+it is therefore not the fingerprint of the server's events.
+
+Version 0.11 and earlier computed the key from the address by other rules (a
+reference in a URL was not expanded, for one). They wrote the values of a
+command's references into the file, and of those in a URL that does not start
+with `http://` or `https://`, which they read as a command. An approval of
+theirs is still found: when no record has a server's key, the one those
+versions wrote for it counts. A record found that way, or one whose address
+is not the shown form, is written again as above, with the date it had. When
+a value in such a record is no longer the variable's, the record is not
+found: the user is asked again, and it stays in the file as it was.
+
+The key those versions gave a URL can be another server's, since they read
+it with its references in it: they took
+`https://evil.example${SHELL}@allowed.example/mcp`, which connects to
+`evil.example`, for `https://allowed.example/mcp`. So their record of a URL
+counts only when the address in it, its references expanded, is the server
+the URL connects to now.
+
+No approval is remembered, and none given before applies, for two kinds of
+server, whose user is asked at every call: one whose URL cannot be read,
+which has no match form (the prompt says how to write the URL), and a
+command whose text reads as a URL, whose key those versions gave to that
+URL.
+
 Atomic writes via temp-file + `fs.rename`. Reads tolerate
 missing or corrupted files by returning an empty list (rather
 than crashing the hook).
@@ -15899,6 +16012,9 @@ entries.
   (true/false — distinguishes the explicit-block-list case from the
   uncertainty-fallback case). A block made without a fetched policy
   has `policy_id` `local` and `scope` `local_failsafe`.
+
+  In both, `server_url` is the server's shown form and never empty: a server
+  with neither a URL nor a command has a `named://` address.
 - **`mcp_server_name_changed`** — emitted by the sensor when an agent
   declares a server whose canonical URL is already known under a
   different name. Payload: `server_url_canonical`, `fingerprint_old`,
@@ -15913,6 +16029,7 @@ entries.
   `sessions.context.mcp_servers` via an idempotent UPSERT-with-dedup
   on `(name, server_url)`, compared with the object elements only: an
   element that is a name alone does not keep the fingerprint out. The
+  sensor sends it once per name and address in a session. The
   dashboard's SessionDrawer re-fetches the session detail when one
   arrives so the MCP SERVERS panel populates live for in-flight
   sessions.

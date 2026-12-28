@@ -625,13 +625,11 @@ class MCPServerFingerprint:
     version: str | None
     capabilities: dict[str, Any] = field(default_factory=dict)
     instructions: str | None = None
-    # Server URL captured at ``ClientSession.initialize()`` time. The
-    # MCP Protection Policy identity model treats URL as the
-    # primary security key — the fingerprint without URL can't be
-    # resolved against a policy. Empty string when the transport
-    # didn't expose a URL marker (rare; preserved verbatim, not
-    # coerced to None, so the dashboard can render "no URL captured"
-    # with intent rather than as a missing field).
+    # The server's address in the form that may leave the process
+    # (``shown_form`` in ``interceptor/mcp_identity.py``): this record is
+    # sent. The dashboard resolves it against the MCP Protection Policy.
+    # Empty where only the server's name is known: a Claude Agent SDK
+    # run's session_start.
     server_url: str = ""
 
     def to_dict(self) -> dict[str, Any]:

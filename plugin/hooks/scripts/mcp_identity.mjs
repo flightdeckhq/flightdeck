@@ -121,6 +121,25 @@ export function shownForm(text, kind, serverName) {
 }
 
 /**
+ * Whether a policy entry is a URL, or could be one if its first
+ * reference, not set in `env`, held one or the rest of its scheme.
+ *
+ * @param {string} text
+ * @param {Record<string, string|undefined>} env
+ * @returns {boolean}
+ */
+export function entryMayBeUrl(text, env) {
+  const entry = trim(text);
+  if (hasPrefix(entry, NAMED_PREFIX)) return false;
+  const expanded = trim(expand(REF_RE, dropStdioPrefix(entry), env));
+  if (URL_SCHEME_RE.test(expanded)) return true;
+  const unset = expanded.search(HAS_REF_RE);
+  if (unset < 0) return false;
+  const schemeStart = lower(expanded.slice(0, unset));
+  return Object.keys(DEFAULT_PORTS).some((scheme) => scheme.startsWith(schemeStart));
+}
+
+/**
  * The match form of `raw` read as an `entry`, in the process's own
  * environment, for a caller that does not say whether it holds a URL or a
  * command: a bare `"npx -y package"` is a command.

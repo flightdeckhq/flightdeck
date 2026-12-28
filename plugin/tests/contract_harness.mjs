@@ -299,13 +299,13 @@ export function assertTokenCostContract(p) {
   }
 }
 
-export function runScript(stdinData, env, extraArgs = []) {
+export function runScript(stdinData, env, extraArgs = [], cwd = undefined) {
   return new Promise((resolve) => {
     const started = performance.now();
     const child = execFile(
       process.execPath,
       [SCRIPT, ...extraArgs],
-      { env, timeout: 20000 },
+      { env, cwd, timeout: 20000 },
       (error, stdout, stderr) => {
         resolve({
           code: error ? error.code ?? 1 : 0,

@@ -10,16 +10,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from flightdeck_sensor.interceptor.mcp_identity import (
-    canonicalize_url,
+    entry_may_be_url,
     fingerprint,
     fingerprint_short,
     match_form,
     shown_form,
+    unidentified,
 )
+
+if TYPE_CHECKING:
+    from flightdeck_sensor.interceptor.mcp_identity import Kind
 
 _VECTORS_PATH = Path(__file__).resolve().parents[3] / "contracts" / "mcp_identity_vectors.json"
 _DOC = json.loads(_VECTORS_PATH.read_text(encoding="utf-8"))
@@ -57,16 +62,47 @@ def test_fingerprints(vec: dict) -> None:
     assert fingerprint_short(vec["address"], vec["name"]) == vec["short"]
 
 
-def test_canonicalize_url_reads_an_entry_in_the_process_environment(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("text", "kind", "form"),
+    [
+        ("HTTPS://H.example:443/${X:-y}", "url", "https://h.example/$%7BX:-y%7D"),
+        ("https://${X:-h.example}/mcp", "url", None),
+        ("npx  srv $X ${X:-y}", "command", "stdio://npx srv $X ${X:-y}"),
+    ],
+)
+def test_match_form_without_an_environment_expands_nothing(
+    text: str, kind: Kind, form: str | None
 ) -> None:
-    monkeypatch.setenv("FLIGHTDECK_TEST_HOST", "h.example")
-    assert canonicalize_url("HTTPS://${FLIGHTDECK_TEST_HOST}:443/x") == "https://h.example/x"
-    assert canonicalize_url("npx  srv $FLIGHTDECK_TEST_HOST") == "stdio://npx srv h.example"
+    assert match_form(text, kind, None) == form
 
 
-def test_canonicalize_url_of_an_unreadable_url_does_not_raise() -> None:
-    assert canonicalize_url("https://example.com:99999/mcp") == "named://unreadable/unnamed"
+@pytest.mark.parametrize(
+    ("text", "env", "expected"),
+    [
+        ("https://h.example/mcp", {}, True),
+        ("stdio://wss://h.example/mcp", {}, True),
+        # Unreadable, and a URL all the same.
+        ("https:/h.example", {}, True),
+        ("npx srv ${X}", {}, False),
+        ("named://claude.ai/Gmail", {}, False),
+        ("${X}/mcp", {"X": "https://h.example"}, True),
+        ("${X}/mcp", {"X": "/opt/srv"}, False),
+        ("${X:-https://h.example}/mcp", {}, True),
+        ("${X:-npx} srv", {}, False),
+        # Not set here: it may be a URL where it is.
+        ("${X}/mcp", {}, True),
+        ("htt${X}/mcp", {}, True),
+        ("npx-${X}/mcp", {}, False),
+    ],
+)
+def test_entry_may_be_url(text: str, env: dict[str, str], expected: bool) -> None:
+    assert entry_may_be_url(text, env) is expected
+
+
+def test_unidentified_names_a_server_by_what_it_reports() -> None:
+    assert unidentified(" Maps \t two ") == "named://unidentified/Maps two"
+    assert unidentified("") == "named://unidentified/unnamed"
+    assert match_form(unidentified("Maps"), "entry", {}) == unidentified("Maps")
 
 
 def test_shown_form_of_an_unreadable_url_carries_the_server_name() -> None:
@@ -78,21 +114,13 @@ def test_shown_form_of_an_unreadable_url_carries_the_server_name() -> None:
 # ----- Standalone edge cases ----------------------------------------
 
 
-def test_canonicalize_empty_string_is_stdio_empty() -> None:
-    """An empty input is treated as stdio with an empty body."""
-    assert canonicalize_url("") == "stdio://"
+@pytest.mark.parametrize("text", ["", "   \t  \n "])
+def test_an_entry_without_text_is_an_empty_command(text: str) -> None:
+    assert match_form(text, "entry", {}) == "stdio://"
 
 
-def test_canonicalize_whitespace_only_is_stdio_empty() -> None:
-    """Whitespace-only input collapses to an empty stdio body."""
-    assert canonicalize_url("   \t  \n ") == "stdio://"
-
-
-def test_canonicalize_explicit_stdio_prefix() -> None:
-    """Input that already carries the ``stdio://`` prefix is
-    canonicalised as stdio without double-prefixing."""
-    raw = "stdio://npx package"
-    assert canonicalize_url(raw) == "stdio://npx package"
+def test_an_explicit_stdio_prefix_is_not_doubled() -> None:
+    assert match_form("stdio://npx package", "entry", {}) == "stdio://npx package"
 
 
 def test_fingerprint_separator_prevents_collision() -> None:
@@ -122,13 +150,6 @@ def test_fingerprint_short_is_prefix_of_full() -> None:
     assert fingerprint_short(canon, name) == fingerprint(canon, name)[:16]
 
 
-def test_canonicalize_url_rejects_non_string() -> None:
-    """Non-string input is a programming error; raise rather than
-    silently converting."""
-    with pytest.raises(TypeError):
-        canonicalize_url(None)  # type: ignore[arg-type]
-
-
 def test_fingerprint_rejects_non_string_canonical() -> None:
     with pytest.raises(TypeError):
         fingerprint(None, "name")  # type: ignore[arg-type]
@@ -139,20 +160,10 @@ def test_fingerprint_rejects_non_string_name() -> None:
         fingerprint("https://example.com", None)  # type: ignore[arg-type]
 
 
-def test_canonicalize_http_default_port_explicit_match() -> None:
-    """Direct test of HTTP default-port stripping (mirrors fixture
-    ``http-default-port-stripped`` but with http:// instead of
-    https:// to lock both default ports)."""
-    assert canonicalize_url("http://example.com:80/api") == "http://example.com/api"
+def test_the_default_port_of_http_is_dropped() -> None:
+    assert match_form("http://example.com:80/api", "url", {}) == "http://example.com/api"
 
 
-def test_canonicalize_stdio_env_var_dollar_form() -> None:
-    """The ``$VAR`` shape (no braces) resolves the same way as
-    ``${VAR}``."""
-    import os
-
-    os.environ["FLIGHTDECK_TEST_DOLLAR_FORM"] = "/x"
-    try:
-        assert canonicalize_url("cmd $FLIGHTDECK_TEST_DOLLAR_FORM/data") == "stdio://cmd /x/data"
-    finally:
-        del os.environ["FLIGHTDECK_TEST_DOLLAR_FORM"]
+def test_a_command_expands_a_bare_variable() -> None:
+    """``$VAR`` is read as ``${VAR}`` is."""
+    assert match_form("cmd $DIR/data", "command", {"DIR": "/x"}) == "stdio://cmd /x/data"

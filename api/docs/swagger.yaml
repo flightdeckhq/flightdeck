@@ -3579,7 +3579,9 @@ paths:
     get:
       description: WebSocket connection for real-time fleet state updates. Upgrades
         HTTP to WebSocket. Accepts bearer token via the Authorization header OR `?token=`
-        query parameter (browsers cannot set headers on the WS upgrade).
+        query parameter (browsers cannot set headers on the WS upgrade). When the
+        server may have missed updates it closes the stream with code 1012; connect
+        again, then load again what you show.
       parameters:
       - description: Bearer token, alternative to Authorization header
         in: query
@@ -3611,7 +3613,8 @@ paths:
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
         "503":
-          description: The server is not receiving fleet notifications yet; try again
+          description: The server is not receiving fleet notifications, or is shutting
+            down; try again
           schema:
             $ref: '#/definitions/handlers.ErrorResponse'
       summary: Real-time fleet stream

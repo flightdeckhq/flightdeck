@@ -1277,6 +1277,130 @@ func TestStreamHandler_ARefusedHandshakeLeavesNoClient(t *testing.T) {
 	})
 }
 
+// pipeConn hands the upgrade one end of an in-memory connection, so that a
+// stream runs inside a synctest bubble, on its clock. A write on it ends
+// when the other end has read it, as on a connection whose buffers are full.
+type pipeConn struct {
+	http.ResponseWriter
+	conn net.Conn
+}
+
+func (p pipeConn) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return p.conn, bufio.NewReadWriter(bufio.NewReader(p.conn), bufio.NewWriter(p.conn)), nil
+}
+
+// openStream opens a stream of the hub over an in-memory connection and
+// returns the client's end once the upgrade is answered, with a channel
+// that is closed when the handler has returned.
+func openStream(t *testing.T, hub *ws.Hub) (*websocket.Conn, <-chan struct{}) {
+	t.Helper()
+	ended := make(chan struct{})
+	dialer := websocket.Dialer{NetDialContext: func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			defer close(ended)
+			req, err := http.ReadRequest(bufio.NewReader(server))
+			if err != nil {
+				t.Errorf("read the handshake: %v", err)
+				return
+			}
+			handlers.StreamHandler(hub, nil)(pipeConn{httptest.NewRecorder(), server}, req)
+		}()
+		return client, nil
+	}}
+	conn, _, err := dialer.Dial("ws://hub.test/v1/stream", nil)
+	if err != nil {
+		t.Fatalf("open the stream: %v", err)
+	}
+	return conn, ended
+}
+
+// losableBus is an in-process bus whose current subscription lose ends, as
+// a dropped LISTEN connection ends one on Postgres.
+type losableBus struct {
+	*storage.InProcessBus
+	lose context.CancelFunc
+}
+
+func (b *losableBus) Subscribe(ctx context.Context, channel string) (<-chan string, error) {
+	ctx, b.lose = context.WithCancel(ctx)
+	return b.InProcessBus.Subscribe(ctx, channel)
+}
+
+// resubscribeDelay is how long the hub waits before it subscribes again
+// (notifyReconnectDelay in the ws package).
+const resubscribeDelay = 3 * time.Second
+
+// A stream that is open when the hub loses its subscription would miss what
+// is announced until the next one, so it is closed with a code and a reason
+// that say so. The client that comes back is let in once the hub is
+// subscribed again, and hears the next change. The clock is the synctest
+// bubble's.
+func TestStreamHandler_ALostSubscriptionClosesTheStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := ws.NewHub(&mockStore{})
+		bus := &losableBus{InProcessBus: storage.NewInProcessBus()}
+		go hub.Run(t.Context())
+		go hub.ListenNotify(t.Context(), bus)
+		conn, ended := openStream(t, hub)
+
+		bus.lose()
+		_, msg, err := conn.ReadMessage()
+		var closed *websocket.CloseError
+		if !errors.As(err, &closed) || closed.Code != websocket.CloseServiceRestart ||
+			closed.Text != "live updates were interrupted; reconnect and load again" {
+			t.Fatalf("read %q, %v; want the close frame of a lost subscription", msg, err)
+		}
+		<-ended // the server's side is closed too
+
+		lost := time.Now()
+		again, _ := openStream(t, hub)
+		defer func() { _ = again.Close() }()
+		if waited := time.Since(lost); waited != resubscribeDelay {
+			t.Errorf("the client was let in again after %s, want %s", waited, resubscribeDelay)
+		}
+		if err := bus.Publish(t.Context(), store.NotifyChannel, store.NotifyDirectiveRegistered); err != nil {
+			t.Fatal(err)
+		}
+		if _, msg, err := again.ReadMessage(); err != nil || string(msg) != `{"type":"directives_changed"}` {
+			t.Errorf("read %q, %v; want the change announced after the stream reopened", msg, err)
+		}
+	})
+}
+
+// streamWriteTimeout is how long the API documents that one message of a
+// stream may take to be written (writeTimeout in the ws package).
+const streamWriteTimeout = 10 * time.Second
+
+// A client that stops reading is let go once a message has waited
+// streamWriteTimeout to be written: its connection is closed, its handler
+// returns and the hub no longer has it. The clock is the synctest bubble's.
+func TestStreamHandler_LetsGoOfAClientThatStopsReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := ws.NewHub(&mockStore{})
+		go hub.Run(t.Context())
+		go hub.ListenNotify(t.Context(), storage.NewInProcessBus())
+		conn, ended := openStream(t, hub)
+		defer func() { _ = conn.Close() }()
+
+		// The client reads nothing from here on.
+		begin := time.Now()
+		hub.Broadcast([]byte(`{"type":"session_update"}`))
+		select {
+		case <-ended:
+		case <-time.After(2 * streamWriteTimeout):
+			t.Fatalf("the handler still serves the client %s after the message", 2*streamWriteTimeout)
+		}
+		if waited := time.Since(begin); waited != streamWriteTimeout {
+			t.Errorf("the client was let go after %s, want %s", waited, streamWriteTimeout)
+		}
+		synctest.Wait()
+		if n := hub.ClientCount(); n != 0 {
+			t.Errorf("%d clients in the hub, want none", n)
+		}
+	})
+}
+
 func TestEffectivePolicyHandler_ReturnsFlavored(t *testing.T) {
 	s := &mockStore{}
 	handler := handlers.EffectivePolicyHandler(store.WrapStore(s))

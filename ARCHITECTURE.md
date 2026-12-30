@@ -10411,11 +10411,24 @@ again with its usual backoff. When the server begins to shut down the
 handler answers `503` at once (`Hub.BeginShutdown`), so a client that
 waits does not hold the stop.
 
-When the subscription is lost (on Postgres, the `LISTEN` connection
-dropped), the streams already open stay open and miss what is announced
-until the hub has subscribed again, three seconds later or more; they are
-not told, and the page shows such a change at the session's next event or
-when it is loaded again.
+What is announced while the hub is not subscribed reaches no stream, so no
+stream stays open across a lost subscription (on Postgres, the `LISTEN`
+connection dropped; the in-process bus of SQLite loses none). The hub
+closes every stream it holds with the WebSocket close code 1012 and the
+reason `live updates were interrupted; reconnect and load again`. A client
+that comes back waits in `Hub.Register` like any other until the hub is
+subscribed again, three seconds later or more, and the dashboard loads
+what it shows again once its stream has reopened (see Fleet view), which
+brings in what was announced in between, and what was announced after the
+connection died and before the hub noticed. A client that the hub is
+taking in at the moment of the loss goes back to waiting for the next
+subscription. At a stop the streams end without a close code.
+
+`ws.WritePump` gives each message 10 seconds to be written
+(`ws.writeTimeout`), so a client that stops reading holds neither memory
+nor a goroutine for long: at most 64 messages wait for it, the hub drops a
+client whose queue is full, and the write that cannot finish closes the
+connection at its deadline, which ends the handler too.
 
 Per notification the hub makes three indexed reads, none of which scans a
 session's events or an agent's run history: the session by primary key
@@ -11329,9 +11342,9 @@ JSON.
 `{"error":"request timeout"}`) so a slow store query cannot hold an HTTP
 goroutine forever. The WebSocket route `/v1/stream` is registered WITHOUT
 this wrapper — the WebSocket pump runs for the lifetime of a client
-connection and applies its own per-message write deadline. Its wait for
-the hub before the upgrade has a limit of its own, 10 seconds (see
-Real-time push). The HTTP server's `WriteTimeout` is intentionally not
+connection and sets a write deadline of 10 seconds for each message. Its
+wait for the hub before the upgrade has a limit of its own, also 10
+seconds (see Real-time push for both). The HTTP server's `WriteTimeout` is intentionally not
 set so the long-lived WebSocket stream is not killed by a global write
 deadline.
 

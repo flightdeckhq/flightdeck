@@ -2317,7 +2317,9 @@ answer is 503, which the dashboard retries with its backoff.
 **Why:** the bus delivers a change only to the subscriptions it has when it is
 published, and the binary serves HTTP while its services start. A client let in
 earlier saw the stream open, loaded what it shows, and missed what was stored
-before the hub listened, with nothing to tell it so.
+before the hub listened, with nothing to tell it so. The same holds for a
+subscription that is lost: the hub closes its streams with code 1012, so that
+each client reconnects, waits for the next subscription and loads again.
 **Rejected alternative:** a "load again" message when the hub subscribes (every
 client would have to know it); serving no HTTP until the services are up
 (events are accepted from the first moment on purpose); a test that posts again

@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"sync/atomic"
@@ -148,8 +149,8 @@ func TestListenNotify_BroadcastsBusNotifications(t *testing.T) {
 
 // listenOnce reports a subscription that closed before the context
 // ended as a gap, and ListenNotify then subscribes again after the
-// reconnect delay, so a dropped LISTEN connection on Postgres is
-// recovered without losing later notifications.
+// reconnect delay, so a client that comes back after a dropped LISTEN
+// connection on Postgres hears the later notifications.
 func TestListenNotify_ResubscribesAfterTheSubscriptionCloses(t *testing.T) {
 	fs := &fakeStore{sessions: map[string]*store.Session{}, agentStates: map[string]string{}}
 	h := NewHub(fs)
@@ -168,10 +169,14 @@ func TestListenNotify_ResubscribesAfterTheSubscriptionCloses(t *testing.T) {
 	waitSubscribed(t, bus, 2)
 
 	// The new subscription delivers.
+	client, err := h.Register(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := bus.Publish(ctx, store.NotifyChannel, store.NotifyDirectiveRegistered); err != nil {
 		t.Fatal(err)
 	}
-	if msg := receive(t, out); msg["type"] != msgTypeDirectivesChange {
+	if msg := receive(t, client.send); msg["type"] != msgTypeDirectivesChange {
 		t.Fatalf("after the resubscription the broadcast was %v", msg)
 	}
 }
@@ -201,7 +206,10 @@ func requireNextBroadcast(t *testing.T, ctx context.Context, bus storage.Bus, cl
 	}
 	synctest.Wait()
 	select {
-	case <-client.send:
+	case _, open := <-client.send:
+		if !open {
+			t.Fatal("the client Register returned was closed before the next notification")
+		}
 	default:
 		t.Fatal("a notification published after Register returned did not reach the client")
 	}
@@ -211,7 +219,9 @@ func requireNextBroadcast(t *testing.T, ctx context.Context, bus storage.Bus, cl
 // it is published, so a client is let in only while the hub is
 // subscribed: not before the first subscription, as when the server is
 // still starting, and not between a lost one and the next. What is
-// published once Register has returned reaches the client.
+// published once Register has returned reaches the client, or the client is
+// closed: a lost subscription closes every client the hub has, with a
+// close frame that says so.
 func TestRegister_LetsAClientInOnlyWhileTheHubIsSubscribed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := NewHub(&fakeStore{})
@@ -226,17 +236,86 @@ func TestRegister_LetsAClientInOnlyWhileTheHubIsSubscribed(t *testing.T) {
 			t.Fatalf("%d clients in a hub that is not subscribed yet", n)
 		}
 		go h.ListenNotify(ctx, bus)
-		requireNextBroadcast(t, ctx, bus, <-first)
+		lost := <-first
+		requireNextBroadcast(t, ctx, bus, lost)
 
-		// The payload ended the first subscription; the hub subscribes
-		// again after its delay, which passes only once this goroutine
+		// The payload ended the first subscription: the hub closes the
+		// client it has after sending it the payload, and subscribes again
+		// after its delay, which passes only once this goroutine
 		// waits for the second client.
+		select {
+		case _, open := <-lost.send:
+			if open || !bytes.Equal(lost.closeFrame, subscriptionLostFrame) {
+				t.Fatalf("the client the hub had: queue open %v, close frame %q", open, lost.closeFrame)
+			}
+		default:
+			t.Fatal("the client the hub had is still open after the subscription was lost")
+		}
 		second := registerAsync(t, ctx, h)
 		synctest.Wait()
-		if n := h.ClientCount(); n != 1 || len(second) != 0 {
-			t.Fatalf("%d clients while the hub's subscription is lost, want the first alone", n)
+		if n := h.ClientCount(); n != 0 || len(second) != 0 {
+			t.Fatalf("%d clients while the hub's subscription is lost, want none", n)
 		}
 		requireNextBroadcast(t, ctx, bus, <-second)
+	})
+}
+
+// A client can have passed the wait for the subscription when that
+// subscription is lost, and reach the hub's loop after the loop closed the
+// clients it had. It is not let in: it waits for the next subscription. The
+// loop starts only once both the client and the loss are waiting for it, so
+// it takes them in either order.
+func TestRegister_WaitsAgainWhenTheSubscriptionIsLostOnTheWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub(&fakeStore{})
+		bus := &recordingBus{InProcessBus: storage.NewInProcessBus(), gapFirst: true}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go h.ListenNotify(ctx, bus)
+		registered := registerAsync(t, ctx, h)
+		synctest.Wait()
+		// A payload the hub drops, which ends the first subscription.
+		if err := bus.Publish(ctx, store.NotifyChannel, "ignored"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+
+		go h.Run(ctx)
+		synctest.Wait()
+		if n := h.ClientCount(); n != 0 || len(registered) != 0 {
+			t.Fatalf("%d clients in the hub and %d let in while the subscription is lost, want none", n, len(registered))
+		}
+		requireNextBroadcast(t, ctx, bus, <-registered)
+	})
+}
+
+// Once the hub's loop has ended it has no clients left, and Unregister
+// returns: an upgrade refused while the server stops does not hold the
+// handler.
+func TestUnregister_ReturnsOnceTheLoopHasEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub(&fakeStore{})
+		h.setSubscribed(true)
+		ctx, cancel := context.WithCancel(t.Context())
+		go h.Run(ctx)
+		client, err := h.Register(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		synctest.Wait()
+		returned := make(chan struct{})
+		go func() {
+			h.Unregister(client)
+			close(returned)
+		}()
+		synctest.Wait()
+		select {
+		case <-returned:
+		default:
+			t.Error("Unregister still waits for a loop that has ended")
+			<-h.unregister // lets the goroutine end
+		}
 	})
 }
 

@@ -95,7 +95,6 @@ TAKES_THE_TEXT = {
     ("core/errors.py", "_extract_message_hint"): "read for a known phrase",
     ("core/errors.py", "_redacted_message"): "an llm_error, with capture on",
     ("core/session.py", "subagent_error"): "a child's session_end, with capture on",
-    ("core/session.py", "_execute_custom_directive"): "the directive's own directive_result",
     ("interceptor/base.py", "_pickling_error"): "raised to the SDK as the iterator raises it",
     ("interceptor/base.py", "_storable_text"): "an llm_error, with capture on, credentials out",
     ("interceptor/mcp.py", "_classify_mcp_error"): "an MCP event's error, with capture on",

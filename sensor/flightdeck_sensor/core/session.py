@@ -2274,8 +2274,10 @@ class Session:
             self.send(payload)
         except Exception as exc:
             log_fault(_log, f"run custom directive {name!r}", exc)
+            # The class alone, whatever the capture setting: the handler is
+            # the application's code, and the text can quote its content.
             payload = self._build_directive_result_event(
-                name, success=False, error=str(exc), child=child
+                name, success=False, error=type(exc).__name__, child=child
             )
             self.send(payload)
 

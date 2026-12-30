@@ -410,6 +410,10 @@ def directive(
        the handler are caught by the runtime and logged, but bad
        input data may produce surprising side effects before the
        crash.
+
+    What the handler returns is stored as the directive's result. Of an
+    exception it raises only the class name is, because its text can quote
+    your data: return what may be read about a failure.
     """
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:

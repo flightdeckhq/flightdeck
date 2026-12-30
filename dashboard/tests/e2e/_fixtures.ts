@@ -761,6 +761,14 @@ const PRIVATE_HOST = PRIVATE_FIXTURE_HOSTS.privateAgent;
  *  LLM call on it carries no marker text. */
 const PRIVATE_MODEL = "claude-sonnet-4-5";
 
+/** ``startPrivateAgent`` fields for a sensor run: one that takes
+ *  directives, so its drawer has the Stop Agent button. */
+export const PRIVATE_SENSOR_RUN = {
+  client_type: "flightdeck_sensor",
+  framework: null,
+  agent_type: "production",
+} as const;
+
 /** An agent of one spec run's own, made through ingestion: no other
  *  spec, no seed and no keep-alive posts to its runs, so what its lanes
  *  draw is only what the spec posts. */
@@ -843,6 +851,12 @@ async function privateSession(
   return { state: body.session.state, events: body.events };
 }
 
+/** The run drawer's panel of ``sessionId``: the previous run's may still
+ *  be sliding out beside it. */
+export function runDrawerOf(page: Page, sessionId: string): Locator {
+  return page.locator(`[data-testid="session-drawer"][data-session-id="${sessionId}"]`);
+}
+
 /**
  * An agent of this spec run's own, named ``e2e-test-<label>-<id>``, with
  * ``runs`` run ids, nothing posted yet. The spec keeps it before
@@ -884,19 +898,23 @@ export function createPrivateSubAgent(
  * Start every run of ``agent`` with a ``session_start`` dated
  * ``startedAgoMs`` before now, and wait until each is stored and active.
  * The date places the start's circle on the lanes; the worker dates the
- * run itself when it takes the event. End it with ``endPrivateAgent``.
+ * run itself when it takes the event. ``fields`` go over the event's own
+ * (another client's identity). End it with ``endPrivateAgent``.
  */
 export async function startPrivateAgent(
   page: Page,
   agent: PrivateAgent,
-  { startedAgoMs = 0 }: { startedAgoMs?: number } = {},
+  { startedAgoMs = 0, fields = {} }: { startedAgoMs?: number; fields?: Record<string, unknown> } = {},
 ): Promise<void> {
   const at = new Date(Date.now() - startedAgoMs);
   for (const [i, sessionId] of agent.sessionIds.entries()) {
     const parent = agent.parentSessionIds?.[i];
     await postPrivateEvent(
       page,
-      privateEvent(agent, sessionId, "session_start", at, parent ? { parent_session_id: parent } : {}),
+      privateEvent(agent, sessionId, "session_start", at, {
+        ...fields,
+        ...(parent ? { parent_session_id: parent } : {}),
+      }),
     );
   }
   for (const sessionId of agent.sessionIds) {
@@ -1023,6 +1041,27 @@ export async function postPrivateEmbeddings(
   return eventId!;
 }
 
+/** End the private run ``sessionId`` now, its ``session_end`` carrying
+ *  ``fields`` (an ``end_reason``), and wait until it is stored and the
+ *  run is closed. */
+export async function endPrivateRun(
+  page: Page,
+  agent: PrivateAgent,
+  sessionId: string,
+  fields: Record<string, unknown> = {},
+): Promise<void> {
+  await postPrivateEvent(page, privateEvent(agent, sessionId, "session_end", new Date(), fields));
+  await expect
+    .poll(
+      async () => {
+        const run = await privateSession(page, sessionId);
+        return run?.state === "closed" && run.events.some((e) => e.event_type === "session_end");
+      },
+      { timeout: PRIVATE_STORE_WAIT_MS, message: `run ${sessionId} did not end` },
+    )
+    .toBe(true);
+}
+
 /** End every run of a private agent, so none stays open after its spec:
  *  each run's end is posted even when another's is refused (a run a
  *  failed start never stored). */
@@ -1033,4 +1072,38 @@ export async function endPrivateAgent(page: Page, agent: PrivateAgent): Promise<
       data: privateEvent(agent, sessionId, "session_end", new Date()),
     });
   }
+}
+
+/** Register a custom directive named ``name`` (its fingerprint too), with
+ *  no parameters, for the private agent's flavor. Registering again
+ *  updates the same row. */
+export async function registerPrivateDirective(page: Page, agent: PrivateAgent, name: string): Promise<void> {
+  const resp = await page.request.post(`${API_URL}/v1/directives/register`, {
+    data: {
+      flavor: agent.flavor,
+      directives: [
+        {
+          fingerprint: name,
+          name,
+          description: "E2E fixture directive",
+          flavor: agent.flavor,
+          parameters: [],
+        },
+      ],
+    },
+  });
+  expect(resp.ok(), `register directive: ${resp.status()}`).toBe(true);
+}
+
+/** The fingerprint of the custom directive waiting for the run, or null;
+ *  asking takes it. */
+export async function takeDirective(page: Page, sessionId: string): Promise<string | null> {
+  const resp = await page.request.post(`${INGEST_URL}/v1/heartbeat`, {
+    data: { session_id: sessionId },
+  });
+  expect(resp.ok(), `heartbeat ${sessionId}: ${resp.status()}`).toBe(true);
+  const { directive } = (await resp.json()) as {
+    directive?: { payload?: { fingerprint?: string } | null } | null;
+  };
+  return directive?.payload?.fingerprint ?? null;
 }

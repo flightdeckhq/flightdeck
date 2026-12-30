@@ -147,8 +147,8 @@ func exprString(expr ast.Expr) string {
 	return fmt.Sprintf("%T", expr)
 }
 
-// workerStructs is workerStructShapes over the worker's consumer package.
-func workerStructs(t *testing.T) (map[string][]string, map[string]map[string]structRef) {
+// workerFiles is the worker's consumer package, parsed, without its tests.
+func workerFiles(t *testing.T) []*ast.File {
 	t.Helper()
 	dir := filepath.Join("..", "..", "..", "workers", "internal", "consumer")
 	entries, err := os.ReadDir(dir)
@@ -167,7 +167,13 @@ func workerStructs(t *testing.T) (map[string][]string, map[string]map[string]str
 		}
 		files = append(files, file)
 	}
-	names, nested, err := workerStructShapes(files)
+	return files
+}
+
+// workerStructs is workerStructShapes over the worker's consumer package.
+func workerStructs(t *testing.T) (map[string][]string, map[string]map[string]structRef) {
+	t.Helper()
+	names, nested, err := workerStructShapes(workerFiles(t))
 	if err != nil {
 		t.Fatalf("the worker's event structs: %v", err)
 	}

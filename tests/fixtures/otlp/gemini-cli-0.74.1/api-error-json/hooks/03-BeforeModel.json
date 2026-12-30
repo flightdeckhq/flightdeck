@@ -1,0 +1,21 @@
+{
+ "session_id": "bce4d4d2-2291-4c1f-bc9b-7ca790097cd4",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-32-bce4d4d2.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeModel",
+ "timestamp": "2026-12-25T13:32:33.963Z",
+ "llm_request": {
+  "model": "gemini-no-such-model",
+  "messages": [
+   {
+    "role": "user",
+    "content": "[Gemini CLI text: 597 characters]"
+   }
+  ],
+  "config": {
+   "temperature": 1,
+   "topP": 0.95,
+   "topK": 64
+  }
+ }
+}

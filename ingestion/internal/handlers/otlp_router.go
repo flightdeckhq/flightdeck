@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/genai"
@@ -23,31 +24,115 @@ import (
 const otlpMetricsReason = "metrics repeat span usage"
 
 // OTLPRouter maps each resource of an export request by the dialect its
-// instrumentation scope names: Claude Code (service.name claude-code, or
-// a scope under com.anthropic.claude_code) through the Claude Code
-// dialect, unchanged and matched first, since its own claude_code.tool
-// spans carry a GenAI operation name; a resource carrying one of the
-// recorded GenAI scopes through the GenAI dialect, which stages its
-// spans (and Google ADK's details log records) for the assembler; and
-// any other resource counted as rejected, its scope named.
-// ARCHITECTURE.md (OTLP ingest > Dialects) is the contract.
+// instrumentation scope names: Claude Code (a scope under
+// com.anthropic.claude_code) through the Claude Code dialect, unchanged
+// and matched first, since its own claude_code.tool spans carry a GenAI
+// operation name; a resource carrying one of the recorded GenAI scopes
+// through the GenAI dialect, which stages its spans (and Google ADK's
+// details log records) for the assembler; and any other resource counted
+// as rejected, its scope named.
+//
+// It is also where the server's own setting is applied: with content off
+// (WithContentOff) it removes the capture declaration from every resource
+// before a dialect reads it, so no dialect knows the setting.
+// ARCHITECTURE.md (OTLP ingest > Dialects and > Content) is the contract.
 type OTLPRouter struct {
 	claudeCode OTLPDialect
 	stager     GenAIStager
+	contentOff bool
+}
+
+// RouterOption configures an OTLPRouter.
+type RouterOption func(*OTLPRouter)
+
+// WithContentOff keeps no content from any OTLP source, whatever its
+// exporter declares.
+func WithContentOff() RouterOption {
+	return func(r *OTLPRouter) { r.contentOff = true }
 }
 
 // NewOTLPRouter returns the router over the Claude Code dialect and the
 // GenAI staging store.
-func NewOTLPRouter(claudeCode OTLPDialect, stager GenAIStager) *OTLPRouter {
-	return &OTLPRouter{claudeCode: claudeCode, stager: stager}
+func NewOTLPRouter(claudeCode OTLPDialect, stager GenAIStager, opts ...RouterOption) *OTLPRouter {
+	r := &OTLPRouter{claudeCode: claudeCode, stager: stager}
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
 }
 
-// isClaudeCodeResource reports a Claude Code resource: by service.name,
-// or by a scope under Claude Code's prefix.
-func isClaudeCodeResource(res *resourcepb.Resource, scopes []*commonpb.InstrumentationScope) bool {
-	if serviceName(res.GetAttributes()) == claudeCodeServiceName {
-		return true
+// otlpSource is an agent with a dialect of its own and how a resource is
+// recognised as its.
+type otlpSource struct {
+	name    string
+	matches func(*resourcepb.Resource, []*commonpb.InstrumentationScope) bool
+}
+
+// sourceClaudeCode names Claude Code in the source table.
+const sourceClaudeCode = "claude_code"
+
+// otlpSources are matched in order, before the GenAI frameworks' scopes.
+var otlpSources = []otlpSource{
+	{name: sourceClaudeCode, matches: isClaudeCodeResource},
+}
+
+// ownDialect is the name of the source with a dialect of its own that a
+// resource belongs to, "" when there is none.
+func ownDialect(res *resourcepb.Resource, scopes []*commonpb.InstrumentationScope) string {
+	for _, s := range otlpSources {
+		if s.matches(res, scopes) {
+			return s.name
+		}
 	}
+	return ""
+}
+
+// Sources names every source the router maps: the ones with a dialect of
+// their own, then the GenAI frameworks.
+func (r *OTLPRouter) Sources() []string {
+	var out []string
+	for _, s := range otlpSources {
+		out = append(out, s.name)
+	}
+	return append(out, genai.Labels()...)
+}
+
+// withhold applies the server's setting to one resource: with content off
+// it removes every occurrence of the capture declaration (a key sent twice
+// keeps its first value, so leaving one could turn capture on) and reports
+// whether the resource had declared capture. With content on it does
+// nothing.
+func (r *OTLPRouter) withhold(res *resourcepb.Resource) bool {
+	if !r.contentOff || res == nil {
+		return false
+	}
+	declared := newOTLPAttrs(res.GetAttributes()).declaresCapture()
+	res.Attributes = slices.DeleteFunc(res.GetAttributes(), func(kv *commonpb.KeyValue) bool {
+		return kv.GetKey() == otlpAttrCapturePrompts
+	})
+	return declared
+}
+
+// withContentWithheld adds to a mapping the n records whose content was
+// withheld, and the warning that tells the exporter.
+func withContentWithheld(m OTLPMapping, n int64, record string) OTLPMapping {
+	if n == 0 {
+		return m
+	}
+	if n != 1 {
+		record += "s"
+	}
+	m.ContentWithheld = n
+	m.Message = joinOTLPMessages(m.Message,
+		fmt.Sprintf("content not stored: content capture is off on this server (%d %s asked for it)", n, record))
+	return m
+}
+
+// isClaudeCodeResource reports a resource with a scope of Claude Code's.
+// Its service.name is not asked: Claude Desktop and Agent SDK apps send
+// their own. The dialect refuses the one product that is not Claude Code
+// (coworkServiceName), so its answer names the source.
+func isClaudeCodeResource(_ *resourcepb.Resource, scopes []*commonpb.InstrumentationScope) bool {
 	for _, sc := range scopes {
 		if strings.HasPrefix(sc.GetName(), claudeCodeScopePrefix) {
 			return true
@@ -69,12 +154,18 @@ func (r *OTLPRouter) MapLogs(ctx context.Context, req *collogs.ExportLogsService
 	rejected := newRejectionSet()
 	cc := &collogs.ExportLogsServiceRequest{}
 	g := newGenAIRequest(token, "log record")
+	var withheld int64
 	for _, rl := range req.GetResourceLogs() {
+		if r.withhold(rl.GetResource()) {
+			for _, sl := range rl.GetScopeLogs() {
+				withheld += int64(len(sl.GetLogRecords()))
+			}
+		}
 		scopes := make([]*commonpb.InstrumentationScope, 0, len(rl.GetScopeLogs()))
 		for _, sl := range rl.GetScopeLogs() {
 			scopes = append(scopes, sl.GetScope())
 		}
-		if isClaudeCodeResource(rl.GetResource(), scopes) {
+		if ownDialect(rl.GetResource(), scopes) == sourceClaudeCode {
 			cc.ResourceLogs = append(cc.ResourceLogs, rl)
 			continue
 		}
@@ -97,8 +188,9 @@ func (r *OTLPRouter) MapLogs(ctx context.Context, req *collogs.ExportLogsService
 			}
 		}
 	}
-	return r.merge(ctx, g, rejected, "log record", len(cc.GetResourceLogs()) > 0,
+	m := r.merge(ctx, g, rejected, "log record", len(cc.GetResourceLogs()) > 0,
 		func(ctx context.Context) OTLPMapping { return r.claudeCode.MapLogs(ctx, cc) })
+	return withContentWithheld(m, withheld, "log record")
 }
 
 func (r *OTLPRouter) stageLog(g *genaiRequest, rejected *rejectionSet, res genaiResource, scope *commonpb.InstrumentationScope, lr *logspb.LogRecord) {
@@ -133,12 +225,18 @@ func (r *OTLPRouter) MapTraces(ctx context.Context, req *coltrace.ExportTraceSer
 	rejected := newRejectionSet()
 	cc := &coltrace.ExportTraceServiceRequest{}
 	g := newGenAIRequest(token, "span")
+	var withheld int64
 	for _, rs := range req.GetResourceSpans() {
+		if r.withhold(rs.GetResource()) {
+			for _, ss := range rs.GetScopeSpans() {
+				withheld += int64(len(ss.GetSpans()))
+			}
+		}
 		scopes := make([]*commonpb.InstrumentationScope, 0, len(rs.GetScopeSpans()))
 		for _, ss := range rs.GetScopeSpans() {
 			scopes = append(scopes, ss.GetScope())
 		}
-		if isClaudeCodeResource(rs.GetResource(), scopes) {
+		if ownDialect(rs.GetResource(), scopes) == sourceClaudeCode {
 			cc.ResourceSpans = append(cc.ResourceSpans, rs)
 			continue
 		}
@@ -168,8 +266,9 @@ func (r *OTLPRouter) MapTraces(ctx context.Context, req *coltrace.ExportTraceSer
 			}
 		}
 	}
-	return r.merge(ctx, g, rejected, "span", len(cc.GetResourceSpans()) > 0,
+	m := r.merge(ctx, g, rejected, "span", len(cc.GetResourceSpans()) > 0,
 		func(ctx context.Context) OTLPMapping { return r.claudeCode.MapTraces(ctx, cc) })
+	return withContentWithheld(m, withheld, "span")
 }
 
 // MapMetrics counts every data point as rejected: Claude Code's through
@@ -183,7 +282,7 @@ func (r *OTLPRouter) MapMetrics(ctx context.Context, req *colmetrics.ExportMetri
 		for _, sm := range rm.GetScopeMetrics() {
 			scopes = append(scopes, sm.GetScope())
 		}
-		if isClaudeCodeResource(rm.GetResource(), scopes) {
+		if ownDialect(rm.GetResource(), scopes) == sourceClaudeCode {
 			cc.ResourceMetrics = append(cc.ResourceMetrics, rm)
 			continue
 		}

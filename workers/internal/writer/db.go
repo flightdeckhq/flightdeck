@@ -2,7 +2,6 @@ package writer
 
 import (
 	"fmt"
-	"net/url"
 	"strconv"
 	"time"
 
@@ -20,11 +19,11 @@ import (
 const LockTimeout = 8 * time.Second
 
 // DatabaseURL returns the URL the worker opens its database with: a
-// Postgres URL gains lock_timeout as a connection runtime parameter
-// (pgx passes a URL query key it does not know to the server as a
-// runtime parameter, so every connection of the pool carries it); a
-// SQLite URL is returned unchanged. A lock_timeout the operator put in
-// the URL is kept.
+// Postgres URL gains lock_timeout, which the storage module sets on
+// every connection it opens with the URL; a SQLite URL is returned
+// unchanged. A lock_timeout the operator put in the URL, as a parameter
+// or inside options, is kept, and so is the rest of the URL
+// (storage.WithPostgresSetting).
 func DatabaseURL(rawURL string) (string, error) {
 	backend, err := storage.BackendOf(rawURL)
 	if err != nil {
@@ -33,16 +32,9 @@ func DatabaseURL(rawURL string) (string, error) {
 	if backend != storage.Postgres {
 		return rawURL, nil
 	}
-	u, err := url.Parse(rawURL)
+	withTimeout, err := storage.WithPostgresSetting(rawURL, "lock_timeout", strconv.FormatInt(LockTimeout.Milliseconds(), 10))
 	if err != nil {
-		// The parse error quotes the URL, password included; it is
-		// left out.
-		return "", fmt.Errorf("postgres url: %w", storage.ErrInvalidURL)
+		return "", fmt.Errorf("postgres url: %w", err)
 	}
-	q := u.Query()
-	if q.Get("lock_timeout") == "" {
-		q.Set("lock_timeout", strconv.FormatInt(LockTimeout.Milliseconds(), 10))
-	}
-	u.RawQuery = q.Encode()
-	return u.String(), nil
+	return withTimeout, nil
 }

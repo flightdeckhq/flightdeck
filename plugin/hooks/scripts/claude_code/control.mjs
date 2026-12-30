@@ -1,13 +1,25 @@
 // Enforcement for Claude Code sessions (ARCHITECTURE.md, Plugin >
 // Enforcement). With the user's enforcement option on, a directive that
-// a response carries is recorded in the session's control state; the
+// a response carries is recorded for the session's control state; the
 // PreToolUse and UserPromptSubmit gates then deny tool calls and block
 // prompts of a stopped session and show the user budget notices, and the
 // next regular hook sends the events the directive owes.
 
-import { boundedToken } from "../core/config.mjs";
-import { postEvent, postHeartbeat } from "../core/poster.mjs";
-import { clearControlState, readControlState, updateControlState } from "../core/state.mjs";
+import { NAMESPACE_FLIGHTDECK } from "../agent_id.mjs";
+import { boundedToken, displayServerUrl } from "../core/config.mjs";
+import { eventsForDirective as eventsInWords, stopCause } from "../core/directives.mjs";
+import { log } from "../core/log.mjs";
+import { postHeartbeat, redactUserinfo, refusedForGood, sendEvent } from "../core/poster.mjs";
+import {
+  clearControlState,
+  keepDirective,
+  readControlState,
+  readOwedDirectives,
+  settleOwedDirective,
+  takeOwedDirectives,
+  updateControlState,
+} from "../core/state.mjs";
+import { uuid5 } from "../uuid5.mjs";
 
 /** argv flag of the hook entries that only gate. */
 export const GATE_FLAG = "--gate";
@@ -17,11 +29,6 @@ export const GATE_FLAG = "--gate";
 // session the poll rarely runs; in a quiet one, a stop reaches the next
 // tool call or prompt within this window.
 export const GATE_POLL_IDLE_MS = 5_000;
-
-// Directive ids remembered per session so a directive seen twice is
-// applied once; the server delivers each once, so this only guards a
-// replayed response.
-const MAX_APPLIED_IDS = 50;
 
 // A directive's reason and target model reach the user's terminal and the
 // event stream; anything longer than this, or with control characters
@@ -34,12 +41,26 @@ function directiveText(value) {
 }
 
 const STOP_ACTIONS = new Set(["shutdown", "shutdown_flavor"]);
-const BUDGET_EXCEEDED = "token_budget_exceeded";
+
+/**
+ * What the directive events say about Claude Code (core/directives.mjs).
+ * ``after_stop`` is absent: Claude Code's refusal is stopMessage, below.
+ */
+export const CLAUDE_CODE_WORDS = {
+  name: "Claude Code",
+  integration: "Claude Code plugin",
+  stop_effect: "Flightdeck's gate denies the session's further tool calls and prompts",
+  warn_outcome: "the user was told",
+  degrade: {
+    outcome: "advisory, since a hook cannot change Claude Code's model: the user was asked to switch",
+    result: "advisory: Claude Code's model cannot be changed from a hook",
+    advisory: true,
+  },
+};
 
 /** The text a stopped session's gates show. */
 export function stopMessage(reason) {
-  const why = reason === BUDGET_EXCEEDED ? "this session reached its token budget" : "an operator stopped this session";
-  return `Stopped by Flightdeck: ${why}.`;
+  return `Stopped by Flightdeck: ${stopCause(reason)}.`;
 }
 
 function noticeFor(directive) {
@@ -54,152 +75,99 @@ function noticeFor(directive) {
 }
 
 /**
- * Record ``directive``, delivered for ``sessionId``, in the session's
- * control state. A stop takes effect at once; the events it owes wait in
- * ``pending`` for a hook that can send them. Ignored with enforcement
+ * Record ``directive``, delivered for ``sessionId``: the server does not
+ * send it again, so this is the first thing done with it (state.mjs
+ * keepDirective). A stop takes effect at once; the events it owes wait in
+ * the control state's ``pending`` for a hook that can send them, with
+ * ``turnId``, the turn the directive arrived in. Ignored with enforcement
  * off.
  */
-export function recordDirective(enforcement, sessionId, directive) {
+export function recordDirective(enforcement, sessionId, directive, turnId) {
   if (!enforcement || !sessionId || typeof directive?.action !== "string") return;
-  const id = directiveText(directive.id) ?? "";
-  updateControlState(sessionId, (state) => {
-    const applied = Array.isArray(state.applied) ? state.applied : [];
-    if (id && applied.includes(id)) return state;
-    const next = { ...state, applied: id ? [...applied, id].slice(-MAX_APPLIED_IDS) : applied };
-    next.pending = [
-      ...(Array.isArray(state.pending) ? state.pending : []),
-      {
-        id,
-        action: directive.action,
-        reason: directiveText(directive.reason) ?? "",
-        degrade_to: directiveText(directive.degrade_to),
-      },
-    ];
-    if (STOP_ACTIONS.has(directive.action) && !state.stopped) {
-      next.stopped = { reason: next.pending.at(-1).reason, at: new Date().toISOString() };
-    }
-    if (directive.action === "warn" || directive.action === "degrade") {
-      next.notices = [...(Array.isArray(state.notices) ? state.notices : []), noticeFor(next.pending.at(-1))];
-    }
-    return next;
+  const { action } = directive;
+  const owed = {
+    id: directiveText(directive.id) ?? "",
+    action,
+    reason: directiveText(directive.reason) ?? "",
+    degrade_to: directiveText(directive.degrade_to),
+    turnId,
+  };
+  keepDirective(sessionId, {
+    owed,
+    stopped: STOP_ACTIONS.has(action) ? { reason: owed.reason, at: new Date().toISOString() } : undefined,
+    notice: action === "warn" || action === "degrade" ? noticeFor(owed) : undefined,
   });
 }
 
-function policyDecision(decision, reason) {
-  return { policy_id: "server", scope: "server", decision, reason };
-}
-
-function event(basePayload, fields) {
-  return {
-    ...basePayload,
-    tool_name: null,
-    tool_input: null,
-    is_subagent_call: false,
-    latency_ms: null,
-    has_content: false,
-    content: null,
-    timestamp: new Date().toISOString(),
-    ...fields,
-  };
-}
-
-/** The events a recorded directive owes, in the order the sensor sends them. */
+/** The events a recorded directive owes for a Claude Code session, in the order they are sent. */
 export function eventsForDirective(directive, basePayload) {
-  const ack = (result) =>
-    event(basePayload, {
-      event_type: "directive_result",
-      directive_name: directive.action,
-      directive_action: directive.action,
-      directive_status: "acknowledged",
-      result,
-    });
-  switch (directive.action) {
-    case "shutdown":
-    case "shutdown_flavor": {
-      const out = [ack({ message: "Claude Code session stopped", reason: directive.reason || "directive received" })];
-      if (directive.reason === BUDGET_EXCEEDED) {
-        out.push(
-          event(basePayload, {
-            event_type: "policy_block",
-            source: "server",
-            reason: directive.reason,
-            policy_decision: policyDecision(
-              "block",
-              "Token budget exceeded (server policy); Flightdeck's gate denies the session's further tool calls and prompts",
-            ),
-          }),
-        );
-      }
-      out.push(event(basePayload, { event_type: "session_end", close_reason: "directive_shutdown" }));
-      return out;
-    }
-    case "warn":
-      return [
-        event(basePayload, {
-          event_type: "policy_warn",
-          source: "server",
-          reason: directive.reason,
-          policy_decision: policyDecision("warn", "Token usage crossed the warn threshold (server policy); the user was told"),
-        }),
-      ];
-    case "degrade":
-      return [
-        event(basePayload, {
-          event_type: "policy_degrade",
-          source: "server",
-          from_model: basePayload.model ?? null,
-          to_model: directive.degrade_to,
-          policy_decision: policyDecision(
-            "degrade",
-            "Token usage crossed the degrade threshold (server policy); advisory, since a hook cannot change Claude Code's model: the user was asked to switch",
-          ),
-        }),
-        ack({ message: "advisory: Claude Code's model cannot be changed from a hook", advisory: true, to_model: directive.degrade_to }),
-      ];
-    case "custom":
-      return [
-        event(basePayload, {
-          event_type: "directive_result",
-          directive_name: "custom",
-          directive_action: "custom",
-          directive_status: "error",
-          error: "custom directives are not supported by the Claude Code plugin",
-        }),
-      ];
-    default:
-      return [];
-  }
+  return eventsInWords(directive, basePayload, CLAUDE_CODE_WORDS);
 }
 
 /**
- * Send, once, the events the session's recorded directives owe. A
- * directive whose event the server did not accept goes back to
- * ``pending``, remembering the events already sent, so a later hook sends
- * the rest in order and none twice.
+ * The id of the ``type`` event of the owed directive ``key``, the same in
+ * every send of it: a hook killed after the server accepted the event
+ * leaves it owed, a later one sends it again, and the workers store an
+ * event id once.
+ */
+function directiveEventId(key, type) {
+  return uuid5(NAMESPACE_FLIGHTDECK, `flightdeck://claude-code/directive_event/${key}/${type}`);
+}
+
+/** Say what becomes of the ``type`` event of a directive the server did not accept. */
+function logUnaccepted(server, type, reason, refused) {
+  const where = displayServerUrl(server);
+  log(
+    refused
+      ? `[flightdeck] ${where} refused a ${type} event (${reason}); it is not sent again.`
+      : `[flightdeck] cannot reach ${where}: ${redactUserinfo(reason)}. a directive's events are kept for a later hook.`,
+  );
+}
+
+/**
+ * Send the events the session's recorded directives owe. A directive stays
+ * owed, held by this process, until the server has answered its last
+ * event, with the events already done noted beside it. So a failed
+ * POST, or a hook killed at any point, leaves the rest for a later hook,
+ * in order. One the server refuses as invalid is done too: it would be
+ * refused again, and hold back the stop's end. A directive a live process
+ * holds is left to it. The events have the turn the directive arrived in,
+ * not that of the hook sending them. Returns whether a POST failed.
  */
 export async function sendPendingControlEvents({ cfg, sessionId, basePayload }) {
-  if (!cfg.enforcement) return;
-  if (!(readControlState(sessionId).pending?.length > 0)) return;
-  let taken = [];
-  updateControlState(sessionId, (state) => {
-    taken = Array.isArray(state.pending) ? state.pending : [];
-    return { ...state, pending: [] };
-  });
-  const unsent = [];
-  for (const directive of taken) {
+  if (!cfg.enforcement || readOwedDirectives(sessionId).length === 0) return { failed: false };
+  let failed = false;
+  for (const directive of takeOwedDirectives(sessionId)) {
+    const { key, at } = directive;
     const sent = new Set(Array.isArray(directive.sent) ? directive.sent : []);
-    for (const payload of eventsForDirective(directive, basePayload)) {
-      if (sent.has(payload.event_type)) continue;
-      if (!(await postEvent(cfg.server, cfg.token, sessionId, payload))) {
-        unsent.push({ ...directive, sent: [...sent] });
+    const owed = eventsForDirective(directive, { ...basePayload, turn_id: directive.turnId })
+      .map((payload, i) => ({
+        ...payload,
+        id: directiveEventId(key, payload.event_type),
+        // A millisecond apart: events of one time are listed in no set order.
+        timestamp: new Date(Date.parse(at) + i).toISOString(),
+      }))
+      .filter((payload) => !sent.has(payload.event_type));
+    while (owed.length > 0) {
+      const [payload] = owed;
+      const result = await sendEvent(cfg.server, cfg.token, sessionId, payload, () => {});
+      const refused = !result.clockSkew && refusedForGood(result, payload.timestamp);
+      if (!result.accepted) logUnaccepted(cfg.server, payload.event_type, result.reason, refused);
+      if (!result.accepted && !refused) {
+        // Refused for its time, the event can never be stored with it: the
+        // next take gives the directive a new one.
+        const fresh = result.clockSkew ? { key: undefined, at: undefined } : {};
+        settleOwedDirective(sessionId, key, { ...directive, sent: [...sent], pid: null, ...fresh });
+        failed = true;
         break;
       }
       sent.add(payload.event_type);
+      owed.shift();
+      if (owed.length > 0) settleOwedDirective(sessionId, key, { ...directive, sent: [...sent] });
     }
+    if (owed.length === 0) settleOwedDirective(sessionId, key, null);
   }
-  if (unsent.length > 0) {
-    updateControlState(sessionId, (state) => ({ ...state, pending: [...unsent, ...(state.pending ?? [])] }));
-  }
+  return { failed };
 }
 
 /**
@@ -243,17 +211,35 @@ export async function gateDecision({ cfg, hookName, sessionIds, stopOnly = false
   return notices.length > 0 ? { systemMessage: notices.join("\n") } : null;
 }
 
+// How long the SessionEnd worker, which no hook follows, waits for a live
+// hook that is sending a directive's events: that hook can be killed when
+// Claude Code exits, and the worker then sends the rest. A hook spends at
+// most TIMEOUT_MS (2 s, core/poster.mjs) on a POST; one second is margin.
+export const DIRECTIVE_EVENTS_WAIT_MS = 3_000;
+const DIRECTIVE_EVENTS_POLL_MS = 50;
+
 /**
- * At the session's end (the SessionEnd worker): send what its directives
- * still owe and drop its control state. Returns true when a directive
- * stopped the session, whose session_end (close_reason
- * directive_shutdown) the stop's own events carry, so the caller sends
- * no other.
+ * At the end of a session, or of a subagent's execution: send what its
+ * directives still owe, and drop its control state once nothing is owed.
+ * For up to ``waitMs`` it waits for a live hook that holds a directive, and
+ * sends what a directive that arrives meanwhile owes. Returns ``stopped``,
+ * true when a directive stopped the session: the stop's own events carry
+ * its session_end (close_reason directive_shutdown), so the caller sends no
+ * other; ``owed``, true when some of them are not accepted yet; and
+ * ``failed``, true when that is because a POST failed.
  */
-export async function finishControl({ cfg, sessionId, basePayload }) {
-  if (!cfg.enforcement) return false;
-  await sendPendingControlEvents({ cfg, sessionId, basePayload });
+export async function finishControl({ cfg, sessionId, basePayload, waitMs = 0 }) {
+  if (!cfg.enforcement) return { stopped: false, owed: false, failed: false };
+  const deadline = Date.now() + waitMs;
+  let failed = false;
+  for (;;) {
+    ({ failed } = await sendPendingControlEvents({ cfg, sessionId, basePayload }));
+    if (failed || readOwedDirectives(sessionId).length === 0 || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, DIRECTIVE_EVENTS_POLL_MS));
+  }
   const stopped = Boolean(readControlState(sessionId).stopped);
-  clearControlState(sessionId);
-  return stopped;
+  const owed = readOwedDirectives(sessionId).length > 0;
+  // Kept while something is owed: a late hook of the session sends it.
+  if (!owed) clearControlState(sessionId);
+  return { stopped, owed, failed };
 }

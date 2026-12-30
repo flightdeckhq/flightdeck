@@ -1,0 +1,945 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code.events",
+      "version": "2.1.358"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798197638268000000",
+       "observedTimeUnixNano": "1798197638268000000",
+       "body": {
+        "stringValue": "claude_code.api_request"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "c9e4058d-6099-4efb-9d38-70ab68912fad"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:38.268Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "input_tokens",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "output_tokens",
+         "value": {
+          "intValue": 240
+         }
+        },
+        {
+         "key": "cache_read_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cache_creation_tokens",
+         "value": {
+          "intValue": 18346
+         }
+        },
+        {
+         "key": "cache_creation_5m_tokens",
+         "value": {
+          "intValue": 18346
+         }
+        },
+        {
+         "key": "cache_creation_1h_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cost_usd",
+         "value": {
+          "doubleValue": 0.00241345
+         }
+        },
+        {
+         "key": "cost_usd_micros",
+         "value": {
+          "intValue": 2413
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 1696
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": 529
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMYY8ZKn7Z7nrUgE2Ri"
+         }
+        },
+        {
+         "key": "context_window_size",
+         "value": {
+          "intValue": 1000000
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "model_validation"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "medium"
+         }
+        },
+        {
+         "key": "cache_outcome",
+         "value": {
+          "stringValue": "cold"
+         }
+        },
+        {
+         "key": "cache_ttl",
+         "value": {
+          "stringValue": "5m"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "e38b51797621ef6fe836a81bb7f55bf4",
+       "spanId": "dd889538e844435b"
+      },
+      {
+       "timeUnixNano": "1798197638368000000",
+       "observedTimeUnixNano": "1798197638368000000",
+       "body": {
+        "stringValue": "claude_code.api_request"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "c9e4058d-6099-4efb-9d38-70ab68912fad"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:38.368Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "input_tokens",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "output_tokens",
+         "value": {
+          "intValue": 240
+         }
+        },
+        {
+         "key": "cache_read_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cache_creation_tokens",
+         "value": {
+          "intValue": 18346
+         }
+        },
+        {
+         "key": "cache_creation_5m_tokens",
+         "value": {
+          "intValue": 18346
+         }
+        },
+        {
+         "key": "cache_creation_1h_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cost_usd",
+         "value": {
+          "doubleValue": 0.00241345
+         }
+        },
+        {
+         "key": "cost_usd_micros",
+         "value": {
+          "intValue": 2413
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 1696
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": 529
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMYY8ZKn7Z7nrUgE2Ri"
+         }
+        },
+        {
+         "key": "context_window_size",
+         "value": {
+          "intValue": 1000000
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "quota_check"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "medium"
+         }
+        },
+        {
+         "key": "cache_outcome",
+         "value": {
+          "stringValue": "cold"
+         }
+        },
+        {
+         "key": "cache_ttl",
+         "value": {
+          "stringValue": "5m"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "e38b51797621ef6fe836a81bb7f55bf4",
+       "spanId": "dd889538e844435b"
+      },
+      {
+       "timeUnixNano": "1798197638468000000",
+       "observedTimeUnixNano": "1798197638468000000",
+       "body": {
+        "stringValue": "claude_code.api_request"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "c9e4058d-6099-4efb-9d38-70ab68912fad"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_request"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:38.468Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 3
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        },
+        {
+         "key": "input_tokens",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "output_tokens",
+         "value": {
+          "intValue": 240
+         }
+        },
+        {
+         "key": "cache_read_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cache_creation_tokens",
+         "value": {
+          "intValue": 18346
+         }
+        },
+        {
+         "key": "cache_creation_5m_tokens",
+         "value": {
+          "intValue": 18346
+         }
+        },
+        {
+         "key": "cache_creation_1h_tokens",
+         "value": {
+          "intValue": 0
+         }
+        },
+        {
+         "key": "cost_usd",
+         "value": {
+          "doubleValue": 0.00241345
+         }
+        },
+        {
+         "key": "cost_usd_micros",
+         "value": {
+          "intValue": 2413
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 1696
+         }
+        },
+        {
+         "key": "ttft_ms",
+         "value": {
+          "intValue": 529
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMYY8ZKn7Z7nrUgE2Ri"
+         }
+        },
+        {
+         "key": "context_window_size",
+         "value": {
+          "intValue": 1000000
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "verify_api_key"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "medium"
+         }
+        },
+        {
+         "key": "cache_outcome",
+         "value": {
+          "stringValue": "cold"
+         }
+        },
+        {
+         "key": "cache_ttl",
+         "value": {
+          "stringValue": "5m"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-haiku-5-5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "e38b51797621ef6fe836a81bb7f55bf4",
+       "spanId": "dd889538e844435b"
+      },
+      {
+       "timeUnixNano": "1798197638568000000",
+       "observedTimeUnixNano": "1798197638568000000",
+       "body": {
+        "stringValue": "claude_code.api_error"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "c9e4058d-6099-4efb-9d38-70ab68912fad"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_error"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:38.568Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 4
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "error",
+         "value": {
+          "stringValue": "model: claude-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 404
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 499
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMXS8coe5xq9owXz355"
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "model_validation"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "high"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-fd-does-not-exist"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "55165b28ee788d845120468098c118a3",
+       "spanId": "efce280bc12a9221"
+      },
+      {
+       "timeUnixNano": "1798197638668000000",
+       "observedTimeUnixNano": "1798197638668000000",
+       "body": {
+        "stringValue": "claude_code.api_error"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "c9e4058d-6099-4efb-9d38-70ab68912fad"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_error"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:38.668Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 5
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "error",
+         "value": {
+          "stringValue": "model: claude-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 404
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 499
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMXS8coe5xq9owXz355"
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "quota_check"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "high"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-fd-does-not-exist"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "55165b28ee788d845120468098c118a3",
+       "spanId": "efce280bc12a9221"
+      },
+      {
+       "timeUnixNano": "1798197638768000000",
+       "observedTimeUnixNano": "1798197638768000000",
+       "body": {
+        "stringValue": "claude_code.api_error"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "c9e4058d-6099-4efb-9d38-70ab68912fad"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": false
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_error"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:38.768Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 6
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "error",
+         "value": {
+          "stringValue": "model: claude-fd-does-not-exist"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 404
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 499
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": 1
+         }
+        },
+        {
+         "key": "request_id",
+         "value": {
+          "stringValue": "req_011CiNMXS8coe5xq9owXz355"
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "verify_api_key"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "high"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-fd-does-not-exist"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "55165b28ee788d845120468098c118a3",
+       "spanId": "efce280bc12a9221"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

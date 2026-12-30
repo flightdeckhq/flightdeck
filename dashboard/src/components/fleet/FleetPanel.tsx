@@ -40,6 +40,7 @@ import { FacetIcon } from "@/components/facets/FacetIcon";
 import { ClientTypePill } from "@/components/facets/ClientTypePill";
 import { TelemetrySourcePill } from "@/components/facets/TelemetrySourcePill";
 import { TruncatedText } from "@/components/ui/TruncatedText";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { useFleetStore } from "@/store/fleet";
 import { OctagonX, X, Zap } from "lucide-react";
 
@@ -126,9 +127,13 @@ export function FleetPanel({
   // button only when its flavor actually has directives registered.
   const customDirectives = useFleetStore((s) => s.customDirectives);
   const customDirectivesByFlavor = useMemo(() => {
-    const map: Record<string, CustomDirective[]> = {};
+    // A Map, because clients name the flavors: a plain object also has a
+    // member named `constructor`.
+    const map = new Map<string, CustomDirective[]>();
     for (const d of customDirectives) {
-      (map[d.flavor] ??= []).push(d);
+      const known = map.get(d.flavor);
+      if (known) known.push(d);
+      else map.set(d.flavor, [d]);
     }
     return map;
   }, [customDirectives]);
@@ -302,14 +307,19 @@ export function FleetPanel({
         }}
       >
         {flavors.map((f) => (
-          <FlavorItem
+          <ErrorBoundary
             key={f.flavor}
-            flavor={f}
-            isActive={activeFlavorFilter === f.flavor}
-            onFlavorClick={onFlavorClick}
-            directives={directivesForAgent(f, customDirectivesByFlavor)}
-            sidebarWidth={sidebarWidth}
-          />
+            resetKey={f.flavor}
+            fallback={(error) => <ErrorNotice kind="row" className="flex-wrap px-3 py-2" {...error} />}
+          >
+            <FlavorItem
+              flavor={f}
+              isActive={activeFlavorFilter === f.flavor}
+              onFlavorClick={onFlavorClick}
+              directives={directivesForAgent(f, customDirectivesByFlavor)}
+              sidebarWidth={sidebarWidth}
+            />
+          </ErrorBoundary>
         ))}
         {flavors.length > 6 && (
           <div
@@ -556,10 +566,9 @@ export function FleetPanel({
 }
 
 /**
- * Curated CONTEXT whitelist for the Fleet sidebar. The
- * server returns many context keys -- pid, frameworks, git_commit,
- * working_dir, supports_directives -- that are noise as fleet
- * filters (every session has a unique pid, etc.). The Investigate
+ * Curated CONTEXT whitelist for the Fleet sidebar. The server
+ * counts nine runtime-context keys; arch, git_branch, python_version
+ * and process_name are left out here. The Investigate
  * page exports a broader CONTEXT_FACET_KEYS covering its own
  * richer filter model; the sidebar's five keys are intentionally
  * narrower because it's a glanceable fleet-level view, not a
@@ -576,15 +585,12 @@ const FLEET_SIDEBAR_CONTEXT_KEYS = [
 
 /**
  * CONTEXT sidebar section. Renders every curated whitelist key that
- * the backend returned with at least one value. Noise keys the server
- * returns (pid, working_dir, frameworks, ...) are dropped by the
- * whitelist itself. Single-value curated keys still render -- they
- * are informational today and become clickable filters the moment a
- * second value lands in the fleet. The prior ``length >= 2`` gate
- * hid the whole section on a one-host / one-user fleet which broke
- * the "CONTEXT is where I learn what axes exist" glanceability the
- * sidebar is supposed to provide (Supervisor regression after the
- * curated-whitelist rollout).
+ * the backend returned with at least one value. Single-value curated
+ * keys still render -- they are informational today and become
+ * clickable filters the moment a second value lands in the fleet. A
+ * ``length >= 2`` gate would hide the whole section on a one-host /
+ * one-user fleet, where the sidebar still has to show at a glance
+ * which axes exist.
  */
 function ContextFacetSection({
   facets,
@@ -738,12 +744,12 @@ const SIDEBAR_NAME_MIN_PX = 64;
  */
 export function directivesForAgent(
   agent: FlavorSummary,
-  byFlavor: Record<string, CustomDirective[]>,
+  byFlavor: ReadonlyMap<string, CustomDirective[]>,
 ): CustomDirective[] {
   const seen = new Set<string>();
   const out: CustomDirective[] = [];
   for (const flavor of new Set(agent.sessions.map((s) => s.flavor))) {
-    for (const d of byFlavor[flavor] ?? []) {
+    for (const d of byFlavor.get(flavor) ?? []) {
       if (seen.has(d.id)) continue;
       seen.add(d.id);
       out.push(d);
@@ -804,7 +810,7 @@ function FlavorItem({
   // Both controls address the agent by its id. A row a live update
   // built for a session with no agent_id (keyed by its flavor string)
   // has none, so it offers neither.
-  const agentId = flavor.agent_id ?? null;
+  const agentId = flavor.agent_id || null;
   // The name dialogs and labels use; ``flavor`` carries the agent_id.
   const agentLabel = flavor.agent_name ?? flavor.flavor;
   // Custom directives are offered only when a live session of the

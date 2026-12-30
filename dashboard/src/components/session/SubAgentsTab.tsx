@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useKeyedFetch } from "@/hooks/useKeyedFetch";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { AgentEvent, Session, SessionDetail, SessionListItem, SubagentMessage } from "@/lib/types";
-import { fetchEventContent, fetchSession, fetchSessions } from "@/lib/api";
-import { truncateSessionId } from "@/lib/events";
+import { fetchBulkEvents, fetchEventContent, fetchSession, fetchSessions } from "@/lib/api";
+import { ClientType } from "@/lib/agent-identity";
+import { endedInterrupted, runStateLabel, truncateSessionId } from "@/lib/events";
 import { SubAgentLostDot } from "@/components/facets/SubAgentRolePill";
 import { EventRow } from "./EventRow";
 import type { DrawerTab } from "./SessionDrawer";
@@ -18,6 +19,10 @@ import type { DrawerTab } from "./SessionDrawer";
 // turn the parent's drawer into a vertical scroll fight". The
 // supervisor's spec gave 10–15 as the acceptable range.
 const MINI_TIMELINE_MAX_EVENTS = 12;
+
+// The events endpoint requires a lower time bound; a read of one run's
+// end has none to give, since the run's id already bounds it.
+const ANY_TIME = new Date(0).toISOString();
 
 // Investigate PARENT-column link styling (Investigate.tsx:2410-2437)
 // reused on every session-id navigation affordance in this tab so
@@ -232,7 +237,7 @@ function SpawnedFromSection({
             </span>
           }
           sessionIdLabel={truncateSessionId(parent.session_id)}
-          state={parent.state}
+          stateLabel={runStateLabel(parent.state, endedInterrupted(header.data?.events ?? []))}
         >
           {/* Inline-expanded body: summary metrics, mini-timeline,
               and existing IN/OUT messages from this child's own
@@ -372,7 +377,7 @@ function ExpandableSessionCard({
   chevronToggleTestId,
   identifier,
   sessionIdLabel,
-  state,
+  stateLabel,
   trailing,
   children,
 }: {
@@ -384,7 +389,7 @@ function ExpandableSessionCard({
   chevronToggleTestId: string;
   identifier: React.ReactNode;
   sessionIdLabel: string;
-  state: string;
+  stateLabel: string;
   trailing?: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -441,7 +446,7 @@ function ExpandableSessionCard({
             fontFamily: "var(--font-mono)",
           }}
         >
-          {state}
+          {stateLabel}
         </span>
         {trailing}
       </div>
@@ -656,6 +661,22 @@ function ChildRow({
   // view above uses for its own session AND the events list that
   // drives the inline mini-timeline + metrics summary.
   const [expanded, setExpanded] = useState(false);
+  // The run's newest end, which says whether it was cut off: the listing
+  // does not carry it. Only the Claude Code plugin sends an end reason,
+  // so no other run is asked about. A failed read leaves the plain state.
+  const mayBeInterrupted = child.state === "closed" && child.client_type === ClientType.ClaudeCode;
+  const lastEnd = useKeyedFetch(mayBeInterrupted ? child.session_id : null, (signal) =>
+    fetchBulkEvents(
+      {
+        from: ANY_TIME,
+        session_id: child.session_id,
+        event_type: "session_end",
+        order: "desc",
+        limit: 1,
+      },
+      signal,
+    ),
+  );
   // Set by the first expand and never cleared, so collapsing and
   // re-expanding reuses the fetched detail instead of re-fetching.
   const [detailRequested, setDetailRequested] = useState(false);
@@ -707,7 +728,7 @@ function ChildRow({
         </span>
       }
       sessionIdLabel={truncateSessionId(child.session_id)}
-      state={child.state}
+      stateLabel={runStateLabel(child.state, endedInterrupted(lastEnd.data?.events ?? []))}
       trailing={
         child.state === "lost" ? (
           <SubAgentLostDot

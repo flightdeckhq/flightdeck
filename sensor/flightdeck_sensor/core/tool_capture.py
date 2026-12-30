@@ -14,6 +14,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+# Stands for what is never stored: the text of a failed tool call or MCP
+# request on a run whose capture is off, which can quote what the tool was
+# given or what it returned, and the credentials a captured request gives the
+# tools its provider runs.
+REDACTED = "<redacted>"
+
 
 def build_tool_capture_content(
     *,

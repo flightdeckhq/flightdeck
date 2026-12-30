@@ -452,7 +452,8 @@ func TestOTLPErrorPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	bomb := gzipBytes(t, make([]byte, otlpTestDecompressedCap+1))
-	tooBig := make([]byte, otlpTestCompressedCap+1)
+	tooBig := make([]byte, otlpTestDecompressedCap+1)
+	tooBigGzip := append(gzipBytes(t, []byte("{}")), make([]byte, otlpTestCompressedCap)...)
 	// A valid stream with bytes cut from its middle: the header and
 	// size trailer are intact, the deflate data is not.
 	whole := gzipBytes(t, validLogs)
@@ -486,7 +487,8 @@ func TestOTLPErrorPaths(t *testing.T) {
 		{"gzip with a corrupt middle", "/v1/logs", "application/x-protobuf", "gzip", "", corruptGzip, nil, http.StatusBadRequest, 3},
 		{"gzip inflating past its trailer", "/v1/logs", "application/json", "gzip", "", lyingGzip, nil, http.StatusBadRequest, 3},
 		{"gzip trailer over 16 MiB", "/v1/logs", "application/json", "gzip", "", bigTrailerGzip, nil, http.StatusRequestEntityTooLarge, 8},
-		{"over 4 MiB as sent", "/v1/logs", "application/x-protobuf", "", "", tooBig, nil, http.StatusRequestEntityTooLarge, 8},
+		{"gzip over 4 MiB as sent", "/v1/logs", "application/x-protobuf", "gzip", "", tooBigGzip, nil, http.StatusRequestEntityTooLarge, 8},
+		{"over 16 MiB uncompressed", "/v1/logs", "application/x-protobuf", "", "", tooBig, nil, http.StatusRequestEntityTooLarge, 8},
 		{"over 16 MiB decompressed", "/v1/metrics", "application/json", "gzip", "", bomb, nil, http.StatusRequestEntityTooLarge, 8},
 		{"text/plain", "/v1/logs", "text/plain", "", "", []byte("{}"), nil, http.StatusUnsupportedMediaType, 3},
 		{"no content type", "/v1/logs", "", "", "", []byte("{}"), nil, http.StatusUnsupportedMediaType, 3},
@@ -556,7 +558,7 @@ func TestOTLPContentLengthOverCapRefusedUnread(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/logs", body)
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
-	req.ContentLength = otlpTestCompressedCap + 1
+	req.ContentLength = otlpTestDecompressedCap + 1
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusRequestEntityTooLarge {
@@ -578,9 +580,9 @@ func TestOTLPBodyAtCapsAccepted(t *testing.T) {
 		return b
 	}
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, otlpRequest("/v1/logs", "application/json", "", padded(otlpTestCompressedCap)))
+	mux.ServeHTTP(w, otlpRequest("/v1/logs", "application/json", "", padded(otlpTestDecompressedCap)))
 	if w.Code != http.StatusOK {
-		t.Errorf("4 MiB body: status %d", w.Code)
+		t.Errorf("16 MiB body: status %d", w.Code)
 	}
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, otlpRequest("/v1/logs", "application/json", "gzip", gzipBytes(t, padded(otlpTestDecompressedCap))))

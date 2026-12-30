@@ -1,6 +1,6 @@
 {
  "scenario": "bash-json-prompts",
- "about": "Bash calls (one fails) over http/json with prompts and responses logged",
+ "about": "Bash calls (one refused) over http/json with prompts and responses logged",
  "requests": [
   {
    "file": "001-metrics.json",

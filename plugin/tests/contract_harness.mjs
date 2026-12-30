@@ -4,8 +4,8 @@
 // file that imports it runs in its own process (node --test), so the
 // temp root below is per file.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CI_PROVIDER_ENV } from "../hooks/scripts/observe_cli.mjs";
+import { NO_SERVER } from "./clean_env.mjs";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "hooks", "scripts", "observe_cli.mjs");
 
@@ -81,14 +82,25 @@ export function assertIngestionContract(p) {
     `agent_type must be coding|production (got ${p.agent_type})`,
   );
   assert.ok(
-    ["claude_code", "flightdeck_sensor"].includes(p.client_type),
-    `client_type must be claude_code|flightdeck_sensor (got ${p.client_type})`,
+    ["claude_code", "flightdeck_sensor", "opencode"].includes(p.client_type),
+    `client_type must be claude_code|flightdeck_sensor|opencode (got ${p.client_type})`,
   );
   if (p.parent_session_id != null) {
     assert.equal(typeof p.parent_session_id, "string", "parent_session_id must be a string");
     if (p.parent_session_id !== "") {
       assert.match(p.parent_session_id, UUID_RE, "parent_session_id must be a canonical UUID");
     }
+  }
+  if (p.directive_session_ids != null) {
+    assert.ok(Array.isArray(p.directive_session_ids), "directive_session_ids must be a list");
+    assert.ok(p.directive_session_ids.length <= 16, "directive_session_ids exceeds 16 entries");
+    for (const id of p.directive_session_ids) {
+      assert.match(id, UUID_RE, "directive_session_ids must hold canonical UUIDs");
+    }
+  }
+  if (p.turn_id != null) {
+    assert.equal(typeof p.turn_id, "string", "turn_id must be a string");
+    assert.match(p.turn_id, /^[!-~]{1,128}$/, "turn_id must be 1 to 128 printable ASCII characters without spaces");
   }
   if (p.agent_role != null) {
     assert.equal(typeof p.agent_role, "string", "agent_role must be a string");
@@ -287,19 +299,19 @@ export function assertTokenCostContract(p) {
   }
 }
 
-export function runScript(stdinData, env, extraArgs = []) {
+export function runScript(stdinData, env, extraArgs = [], cwd = undefined) {
   return new Promise((resolve) => {
-    const started = Date.now();
+    const started = performance.now();
     const child = execFile(
       process.execPath,
       [SCRIPT, ...extraArgs],
-      { env, timeout: 20000 },
+      { env, cwd, timeout: 20000 },
       (error, stdout, stderr) => {
         resolve({
           code: error ? error.code ?? 1 : 0,
           stdout,
           stderr,
-          wallMs: Date.now() - started,
+          wallMs: performance.now() - started,
         });
       },
     );
@@ -326,6 +338,7 @@ export function hookEnv(recordEnv, overrides) {
   return {
     ...base,
     ...recordEnv,
+    FLIGHTDECK_SERVER: NO_SERVER,
     FLIGHTDECK_QUIET: "1",
     TMPDIR: privateTmp,
     TEMP: privateTmp,
@@ -385,7 +398,9 @@ export function startCaptureServer() {
  * matching POSTs (Infinity for all of them) with ``status`` and ``body``
  * (ingestion's JSON error by default); ``delay(predicate, ms)`` answers a
  * matching POST ``ms`` late, as a slow server would; ``hold(predicate)``
- * keeps matching POSTs unanswered until ``release()``. Every other POST is
+ * keeps matching POSTs unanswered until ``release()``;
+ * ``direct(predicate, directive)`` answers the next matching POST 200 with
+ * ``directive``, once, as ingestion hands one out. Every other POST is
  * answered 200. ``accepted()`` holds the bodies answered 200, in the order
  * they were answered; ``attempts()`` every body, in arrival order.
  */
@@ -396,10 +411,13 @@ export function startFaultyServer() {
   const delays = [];
   const holds = [];
   const held = [];
+  const directives = [];
   const accept = (parsed, res) => {
     accepted.push(parsed);
+    const due = directives.findIndex((d) => d.predicate(parsed));
+    const directive = due < 0 ? null : directives.splice(due, 1)[0].directive;
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end('{"status":"ok","attached":false}');
+    res.end(JSON.stringify({ status: "ok", attached: false, directive }));
   };
   const server = createServer((req, res) => {
     let body = "";
@@ -443,6 +461,7 @@ export function startFaultyServer() {
           faults.push({ predicate, status, times, body, contentType }),
         delay: (predicate, ms) => delays.push({ predicate, ms }),
         hold: (predicate) => holds.push(predicate),
+        direct: (predicate, directive) => directives.push({ predicate, directive }),
         heldCount: () => held.length,
         release: () => {
           holds.length = 0;
@@ -504,13 +523,78 @@ export function startGatedServer() {
 // value. The deadline is a safety bound against a hung worker, not a
 // wait -- the loop returns the moment the condition holds.
 export async function pollUntil(predicate, label, deadlineMs = 15000) {
-  const start = Date.now();
+  const start = performance.now();
   for (;;) {
     const value = predicate();
     if (value) return value;
-    if (Date.now() - start > deadlineMs) {
+    if (performance.now() - start > deadlineMs) {
       throw new Error(`pollUntil(${label}): condition not met within ${deadlineMs} ms`);
     }
     await new Promise((r) => setTimeout(r, 20));
   }
+}
+
+/** Where a hook started with signalledAt leaves its pid before it sends itself the signal. */
+const signalledFile = (env) => join(env.TMPDIR, "signalled.txt");
+/**
+ * The hook environment ``env`` in which the hook sends itself ``signal``
+ * at its ``nth`` call of node:fs's ``fn`` (a name, or a list of them) on a
+ * path that holds ``part`` (or that ``part``, a RegExp, matches), before
+ * the call or, with ``done``, after it.
+ */
+export function signalledAt(env, { fn, part, nth = 1, done = false, signal = "SIGKILL" }) {
+  // What an earlier hook of ``env`` left there is not this one's.
+  rmSync(signalledFile(env), { force: true });
+  const preload = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const real = { ...fs };
+    const file = ${JSON.stringify(signalledFile(env))};
+    const matches = (arg) => typeof arg === "string" && ${part instanceof RegExp ? `${part}.test(arg)` : `arg.includes(${JSON.stringify(part)})`};
+    let calls = 0;
+    const stopIfNth = () => {
+      if (++calls !== ${nth}) return;
+      real.writeFileSync(file + ".tmp", String(process.pid));
+      real.renameSync(file + ".tmp", file);
+      process.kill(process.pid, ${JSON.stringify(signal)});
+    };
+    for (const fn of ${JSON.stringify([fn].flat())}) {
+      fs[fn] = (...args) => {
+        const hit = args.some(matches);
+        if (hit && !${done}) stopIfNth();
+        const result = real[fn](...args);
+        if (hit && ${done}) stopIfNth();
+        return result;
+      };
+    }
+    syncBuiltinESMExports();`;
+  return { ...env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
+}
+
+// The calls of node:fs the plugin makes a file or a directory with.
+const MAKING = ["openSync", "writeFileSync", "appendFileSync", "linkSync", "renameSync", "mkdirSync"];
+
+/**
+ * The hook environment ``env`` in which the hook is killed as soon as it
+ * has made a file or directory whose path ``path`` matches, whichever call
+ * makes it, and before it does anything more.
+ */
+export const killedOnceMade = (env, path) => signalledAt(env, { fn: MAKING, part: path, done: true });
+
+/** The pid of the process of ``env`` that signalledAt stops, once it stands still. It goes on at the latest when the test ``t`` ends. */
+export async function stands(t, env) {
+  const file = signalledFile(env);
+  await pollUntil(() => existsSync(file), "the process at its point");
+  const pid = Number(readFileSync(file, "utf8"));
+  rmSync(file);
+  t.after(() => {
+    try {
+      process.kill(pid, "SIGCONT");
+    } catch {
+      /* it is done */
+    }
+  });
+  // It says so before it stops: a SIGCONT sent in between would be lost.
+  await pollUntil(() => execFileSync("ps", ["-o", "state=", "-p", String(pid)], { encoding: "utf8" }).startsWith("T"), "its stop");
+  return pid;
 }

@@ -55,13 +55,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import (
     SUBAGENT_STATE_CLOSED,
     SUBAGENT_STATE_ERROR,
     subagent_error,
 )
 from flightdeck_sensor.core.tool_capture import build_tool_capture_content
-from flightdeck_sensor.core.types import EventType, SubagentMessage, SubagentScope
+from flightdeck_sensor.core.types import ActiveScope, EventType, SubagentMessage, SubagentScope
 
 if TYPE_CHECKING:
     from contextvars import Token
@@ -184,6 +185,10 @@ class _Run:
     # step completes (a retried step). llama-index-workflows releases
     # before the run span drops on failure exit it instead.
     step_error: BaseException | None = None
+    # The run span exited or dropped, or the wrap was detached: a step that
+    # was entering then opens no child and is not kept, since nothing is
+    # left to end either.
+    ended: bool = False
 
 
 @dataclass
@@ -191,7 +196,7 @@ class _Step:
     """A step span of a followed run, entered in a child's scope."""
 
     run: _Run
-    token: Token[SubagentScope | None] | None
+    token: Token[ActiveScope | None] | None
     scope: SubagentScope | None
     tool_call: tuple[str, Any, str | None] | None = None
     started: float = field(default_factory=time.monotonic)
@@ -231,12 +236,18 @@ class _Tracker:
         scope = child.scope if child is not None else None
         token = run.session.enter_subagent_scope(scope) if scope is not None else None
         with self._lock:
-            self._steps[id_] = _Step(run=run, token=token, scope=scope, tool_call=tool_call)
+            followed = not run.ended
+            if followed:
+                self._steps[id_] = _Step(run=run, token=token, scope=scope, tool_call=tool_call)
+        if not followed and token is not None:
+            run.session.exit_subagent_scope(token)
 
     def exit(self, id_: str, result: Any) -> None:
         with self._lock:
             run = self._runs.pop(id_, None)
             step = self._steps.pop(id_, None)
+            if run is not None:
+                run.ended = True
         if run is not None:
             self._forget_steps(run)
             failed = run.step_error
@@ -259,6 +270,8 @@ class _Tracker:
         with self._lock:
             run = self._runs.pop(id_, None)
             step = self._steps.pop(id_, None)
+            if run is not None:
+                run.ended = True
         if run is not None:
             self._forget_steps(run)
             failed = err if err is not None else run.step_error
@@ -280,6 +293,8 @@ class _Tracker:
         with self._lock:
             runs = list(self._runs.values())
             self._runs.clear()
+            for run in runs:
+                run.ended = True
         for run in runs:
             self._forget_steps(run)
             self._end_child(run, state=SUBAGENT_STATE_CLOSED, error=None)
@@ -332,6 +347,8 @@ class _Tracker:
         agent's child on a hand-off."""
         session = run.session
         with self._lock:
+            if run.ended:
+                return
             previous = run.child
             if previous is not None and previous.agent_name == agent_name:
                 return
@@ -355,8 +372,8 @@ class _Tracker:
                     child_agent_name=previous.scope.child_agent_name,
                     agent_role=previous.scope.agent_role,
                 )
-            except Exception:  # noqa: BLE001 -- fail-open per Rule 28
-                _log.debug("emit_agent_handoff failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 -- fail-open per Rule 28
+                log_fault(_log, "report a LlamaIndex agent_handoff", exc)
             self._emit_end(session, previous, state=SUBAGENT_STATE_CLOSED, error=None)
         try:
             session.emit_subagent_session_start(
@@ -366,8 +383,8 @@ class _Tracker:
                 agent_role=scope.agent_role,
                 incoming_message=_subagent_message(incoming),
             )
-        except Exception:  # noqa: BLE001
-            _log.debug("emit_subagent_session_start failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001
+            log_fault(_log, "report the session_start of a LlamaIndex agent", exc)
 
     def _end_child(self, run: _Run, *, state: str, error: dict[str, Any] | None) -> None:
         with self._lock:
@@ -390,8 +407,8 @@ class _Tracker:
                 error=error,
                 outgoing_message=_subagent_message(child.last_output),
             )
-        except Exception:  # noqa: BLE001
-            _log.debug("emit_subagent_session_end failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001
+            log_fault(_log, "report the session_end of a LlamaIndex agent", exc)
 
     @staticmethod
     def _report_tool_run(step: _Step, result: Any) -> None:
@@ -416,15 +433,15 @@ class _Tracker:
                         _json_safe(_event_field(output, "content")) if output is not None else None
                     ),
                     server_name=None,
-                    session_id=session.config.session_id,
+                    session_id=session.current_session_id(),
                 )
                 if content is not None:
                     content["provider"] = _TOOL_CONTENT_PROVIDER
                     payload["has_content"] = True
                     payload["content"] = content
-            session.event_queue.enqueue(payload)
-        except Exception:  # noqa: BLE001
-            _log.debug("failed to enqueue the LlamaIndex tool_call", exc_info=True)
+            session.send(payload)
+        except Exception as exc:  # noqa: BLE001
+            log_fault(_log, "report a LlamaIndex tool_call", exc)
 
 
 _tracker = _Tracker()
@@ -456,8 +473,8 @@ def _new_span_handler() -> Any:
         ) -> None:
             try:
                 _tracker.enter(id_, bound_args, instance, parent_id)
-            except Exception:  # noqa: BLE001
-                _log.debug("LlamaIndex span_enter failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001
+                log_fault(_log, "follow the start of a LlamaIndex step", exc)
 
         def span_exit(
             self,
@@ -469,8 +486,8 @@ def _new_span_handler() -> Any:
         ) -> None:
             try:
                 _tracker.exit(id_, result)
-            except Exception:  # noqa: BLE001
-                _log.debug("LlamaIndex span_exit failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001
+                log_fault(_log, "follow the end of a LlamaIndex step", exc)
 
         def span_drop(
             self,
@@ -482,8 +499,8 @@ def _new_span_handler() -> Any:
         ) -> None:
             try:
                 _tracker.drop(id_, err)
-            except Exception:  # noqa: BLE001
-                _log.debug("LlamaIndex span_drop failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001
+                log_fault(_log, "follow a LlamaIndex step that failed", exc)
 
         def new_span(self, *args: Any, **kwargs: Any) -> None:
             return None
@@ -544,11 +561,11 @@ def unpatch_llama_index() -> None:
     try:
         dispatcher = _root_dispatcher()
         dispatcher.span_handlers = [h for h in dispatcher.span_handlers if h is not _handler]
-    except Exception:  # noqa: BLE001
-        _log.debug("detaching the LlamaIndex span handler failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001
+        log_fault(_log, "detach the LlamaIndex span handler", exc, level=logging.DEBUG)
     _handler = None
     try:
         _tracker.close()
-    except Exception:  # noqa: BLE001
-        _log.debug("ending the open LlamaIndex children failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001
+        log_fault(_log, "end the open LlamaIndex agents", exc)
     _tracker = _Tracker()

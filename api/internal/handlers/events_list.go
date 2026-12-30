@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -302,6 +303,10 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 		if q.Get("facets") == "true" {
 			facets, err := s.GetEventFacets(r.Context(), params)
 			if err != nil {
+				if requestCancelled(r, err) {
+					return
+				}
+				slog.Error("event facets error", "err", err)
 				writeError(w, http.StatusInternalServerError, "internal server error")
 				return
 			}
@@ -312,6 +317,10 @@ func EventsListHandler(s store.Querier) http.HandlerFunc {
 
 		result, err := s.GetEvents(r.Context(), params)
 		if err != nil {
+			if requestCancelled(r, err) {
+				return
+			}
+			slog.Error("list events error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}

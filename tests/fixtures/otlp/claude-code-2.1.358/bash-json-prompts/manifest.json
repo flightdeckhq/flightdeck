@@ -1,0 +1,130 @@
+{
+ "scenario": "bash-json-prompts",
+ "about": "Bash calls (one refused, one failing) over http/json with prompts and responses logged",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "content": true,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "This is a test of error handling. Run three commands with the Bash tool, one call at a time, waiting for each result before the next: 1. `echo recorded` 2. `ls fd-otlp-missing` (it fails; go on) 3. `ls /fd-otlp-missing` (it is refused; go on). Make all three calls, whatever they return, and no other. Then reply with one word.",
+   "--model",
+   "claude-haiku-5-5",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project",
+   "--allowedTools",
+   "Bash(ls:*)",
+   "Bash(echo:*)"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+  "OTEL_LOG_TOOL_DETAILS": "1",
+  "OTEL_LOG_USER_PROMPTS": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"
+ },
+ "runs": [
+  {
+   "exit_code": 0,
+   "session_id": "964eae85-8d99-4792-b0d6-59fe2f350f88",
+   "is_error": false,
+   "total_cost_usd": 0.001664425,
+   "modelUsage": {
+    "claude-haiku-5-5": {
+     "inputTokens": 8,
+     "outputTokens": 253,
+     "cacheReadInputTokens": 67750,
+     "cacheCreationInputTokens": 6877,
+     "webSearchRequests": 0,
+     "costUSD": 0.001664425,
+     "contextWindow": 1000000,
+     "maxOutputTokens": 128000,
+     "thinkingTokens": 0,
+     "cacheCreationEphemeral5mInputTokens": 6877,
+     "cacheCreationEphemeral1hInputTokens": 0,
+     "canonicalModel": "claude-haiku-5-5",
+     "provider": "firstParty",
+     "costBasis": "list"
+    }
+   }
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197851489506050"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197851492232070"
+  },
+  {
+   "file": "003-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197852488203319"
+  },
+  {
+   "file": "004-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197852509231480"
+  },
+  {
+   "file": "005-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197852510678534"
+  },
+  {
+   "file": "006-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197853488355373"
+  },
+  {
+   "file": "007-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197853783690424"
+  },
+  {
+   "file": "008-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197853784833645"
+  },
+  {
+   "file": "009-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197853785753367"
+  }
+ ]
+}

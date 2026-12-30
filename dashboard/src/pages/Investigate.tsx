@@ -17,6 +17,7 @@ import { ProviderLogo } from "@/components/ui/provider-logo";
 import { getProvider } from "@/lib/models";
 import { isClientType, isAgentType } from "@/lib/agent-identity";
 import { TruncatedText } from "@/components/ui/TruncatedText";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import {
   Table,
   TableBody,
@@ -721,265 +722,281 @@ export function Investigate() {
       </div>
 
       {/* Body: sidebar + table */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Facet sidebar */}
-        <div
-          className="relative shrink-0 overflow-y-auto"
-          style={{
-            width: sidebarWidth,
-            borderRight: "1px solid var(--border-subtle)",
-          }}
-          data-testid="investigate-sidebar"
-        >
-          {facetGroups.map(({ spec, values }, gi) => (
-            <div key={spec.key} data-testid={`events-facet-${spec.key}`}>
-              <div
-                className="font-semibold uppercase"
-                style={{
-                  fontSize: 10,
-                  fontWeight: 600,
-                  letterSpacing: "0.08em",
-                  color: "var(--text-muted)",
-                  padding:
-                    gi === 0 ? "12px 12px 6px 12px" : "16px 12px 6px 12px",
-                }}
-              >
-                {spec.label}
-              </div>
-              {values.slice(0, FACET_TOP_N).map((v) => {
-                const active = activeFacetValue(spec.key, v.value);
-                const agentLabel =
-                  spec.key === "agent_id"
-                    ? agentLabels.get(v.value)
-                    : undefined;
-                return (
-                  <button
-                    key={v.value}
-                    data-testid={`events-facet-pill-${spec.key}-${v.value}`}
-                    data-active={active ? "true" : undefined}
-                    aria-pressed={active}
-                    onClick={() => toggleFacet(spec.key, v.value)}
-                    className="flex w-full items-center cursor-pointer transition-colors duration-150"
-                    style={{
-                      fontSize: 13,
-                      padding: "4px 12px",
-                      borderRadius: 4,
-                      color: active ? "var(--primary)" : "var(--text)",
-                      background: active
-                        ? "color-mix(in srgb, var(--primary) 15%, transparent)"
-                        : undefined,
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!active)
-                        e.currentTarget.style.background =
-                          "var(--bg-elevated)";
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!active) e.currentTarget.style.background = "";
-                    }}
-                  >
-                    <span
-                      className="flex items-center min-w-0 flex-1"
-                      style={{ gap: 8 }}
-                    >
-                      {spec.key === "framework" ? (
-                        // FRAMEWORK facet — the value renders as a
-                        // FrameworkPill, the same chrome the event
-                        // row's MODEL cell carries.
-                        <FrameworkPill
-                          framework={v.value}
-                          testId={`events-facet-framework-pill-${v.value}`}
-                        />
-                      ) : spec.key === "event_type" ||
-                        spec.key === "policy_event_type" ? (
-                        // EVENT TYPE and POLICY facets — render the
-                        // colored EventTypePill so the sidebar chip
-                        // matches the table row's badge chroma at a
-                        // glance. The pill carries the label + color
-                        // mapping; no separate FacetIcon needed.
-                        <EventTypePill
-                          eventType={v.value}
-                          testId={`events-facet-event-type-pill-${spec.key}-${v.value}`}
-                        />
-                      ) : (
-                        <>
-                          {/* Per-dimension icon: provider logo for
-                              MODEL, chroma dot for POLICY, category
-                              glyph for ERROR_TYPE / MCP_SERVER /
-                              CLOSE_REASON / ESTIMATED_VIA; nothing
-                              for dimensions with no icon treatment. */}
-                          <FacetIcon
-                            groupKey={spec.key}
-                            value={v.value}
-                            testId={`events-facet-icon-${spec.key}-${v.value}`}
-                          />
-                          <TruncatedText
-                            text={agentLabel?.name ?? v.value}
-                          />
-                          {/* AGENT facet — the row's identity chrome:
-                              client_type pill + agent_type badge. */}
-                          {agentLabel?.clientType &&
-                            isClientType(agentLabel.clientType) && (
-                              <ClientTypePill
-                                clientType={agentLabel.clientType}
-                                size="compact"
-                                testId={`events-facet-client-type-${v.value}`}
-                              />
-                            )}
-                          {agentLabel?.agentType &&
-                            isAgentType(agentLabel.agentType) && (
-                              <AgentTypeBadge
-                                agentType={agentLabel.agentType}
-                                testId={`events-facet-agent-type-${v.value}`}
-                              />
-                            )}
-                        </>
-                      )}
-                    </span>
-                    <span
-                      className="shrink-0"
+      <ErrorBoundary
+        resetKey={searchParams.toString()}
+        fallback={(error) => <ErrorNotice kind="part" className="flex-1" {...error} />}
+      >
+        <div className="flex flex-1 overflow-hidden">
+          {/* Facet sidebar */}
+          <div
+            className="relative shrink-0 overflow-y-auto"
+            style={{
+              width: sidebarWidth,
+              borderRight: "1px solid var(--border-subtle)",
+            }}
+            data-testid="investigate-sidebar"
+          >
+            {facetGroups.map(({ spec, values }, gi) => (
+              <div key={spec.key} data-testid={`events-facet-${spec.key}`}>
+                <div
+                  className="font-semibold uppercase"
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 600,
+                    letterSpacing: "0.08em",
+                    color: "var(--text-muted)",
+                    padding:
+                      gi === 0 ? "12px 12px 6px 12px" : "16px 12px 6px 12px",
+                  }}
+                >
+                  {spec.label}
+                </div>
+                {values.slice(0, FACET_TOP_N).map((v) => {
+                  const active = activeFacetValue(spec.key, v.value);
+                  const agentLabel =
+                    spec.key === "agent_id"
+                      ? agentLabels.get(v.value)
+                      : undefined;
+                  return (
+                    <button
+                      key={v.value}
+                      data-testid={`events-facet-pill-${spec.key}-${v.value}`}
+                      data-active={active ? "true" : undefined}
+                      aria-pressed={active}
+                      onClick={() => toggleFacet(spec.key, v.value)}
+                      className="flex w-full items-center cursor-pointer transition-colors duration-150"
                       style={{
-                        fontSize: 11,
-                        fontWeight: 500,
-                        color: "var(--text-muted)",
-                        marginLeft: "auto",
-                        fontVariantNumeric: "tabular-nums",
+                        fontSize: 13,
+                        padding: "4px 12px",
+                        borderRadius: 4,
+                        color: active ? "var(--primary)" : "var(--text)",
+                        background: active
+                          ? "color-mix(in srgb, var(--primary) 15%, transparent)"
+                          : undefined,
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!active)
+                          e.currentTarget.style.background =
+                            "var(--bg-elevated)";
+                      }}
+                      onMouseLeave={(e) => {
+                        if (!active) e.currentTarget.style.background = "";
                       }}
                     >
-                      {v.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-          {facetGroups.length === 0 && !loading && (
+                      <span
+                        className="flex items-center min-w-0 flex-1"
+                        style={{ gap: 8 }}
+                      >
+                        {spec.key === "framework" ? (
+                          // FRAMEWORK facet — the value renders as a
+                          // FrameworkPill, the same chrome the event
+                          // row's MODEL cell carries.
+                          <FrameworkPill
+                            framework={v.value}
+                            testId={`events-facet-framework-pill-${v.value}`}
+                          />
+                        ) : spec.key === "event_type" ||
+                          spec.key === "policy_event_type" ? (
+                          // EVENT TYPE and POLICY facets — render the
+                          // colored EventTypePill so the sidebar chip
+                          // matches the table row's badge chroma at a
+                          // glance. The pill carries the label + color
+                          // mapping; no separate FacetIcon needed.
+                          <EventTypePill
+                            eventType={v.value}
+                            testId={`events-facet-event-type-pill-${spec.key}-${v.value}`}
+                          />
+                        ) : (
+                          <>
+                            {/* Per-dimension icon: provider logo for
+                                MODEL, chroma dot for POLICY, category
+                                glyph for ERROR_TYPE / MCP_SERVER /
+                                CLOSE_REASON / ESTIMATED_VIA; nothing
+                                for dimensions with no icon treatment. */}
+                            <FacetIcon
+                              groupKey={spec.key}
+                              value={v.value}
+                              testId={`events-facet-icon-${spec.key}-${v.value}`}
+                            />
+                            <TruncatedText
+                              text={agentLabel?.name ?? v.value}
+                            />
+                            {/* AGENT facet — the row's identity chrome:
+                                client_type pill + agent_type badge. */}
+                            {agentLabel?.clientType &&
+                              isClientType(agentLabel.clientType) && (
+                                <ClientTypePill
+                                  clientType={agentLabel.clientType}
+                                  size="compact"
+                                  testId={`events-facet-client-type-${v.value}`}
+                                />
+                              )}
+                            {agentLabel?.agentType &&
+                              isAgentType(agentLabel.agentType) && (
+                                <AgentTypeBadge
+                                  agentType={agentLabel.agentType}
+                                  testId={`events-facet-agent-type-${v.value}`}
+                                />
+                              )}
+                          </>
+                        )}
+                      </span>
+                      <span
+                        className="shrink-0"
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 500,
+                          color: "var(--text-muted)",
+                          marginLeft: "auto",
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {v.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+            {facetGroups.length === 0 && !loading && (
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "var(--text-muted)",
+                  padding: "16px 12px",
+                  textAlign: "center",
+                }}
+              >
+                No facets available
+              </div>
+            )}
             <div
+              data-testid="investigate-sidebar-resize-handle"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize Events sidebar"
               style={{
-                fontSize: 12,
-                color: "var(--text-muted)",
-                padding: "16px 12px",
-                textAlign: "center",
+                position: "absolute",
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: 6,
+                cursor: "col-resize",
+                zIndex: 10,
+                background: "transparent",
+                transition: "background 0.1s",
               }}
-            >
-              No facets available
-            </div>
-          )}
-          <div
-            data-testid="investigate-sidebar-resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize Events sidebar"
-            style={{
-              position: "absolute",
-              right: 0,
-              top: 0,
-              bottom: 0,
-              width: 6,
-              cursor: "col-resize",
-              zIndex: 10,
-              background: "transparent",
-              transition: "background 0.1s",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = "var(--accent)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = "transparent";
-            }}
-            onPointerDown={handleSidebarResizeStart}
-            onTouchStart={(e) => e.preventDefault()}
-          />
-        </div>
-
-        {/* Event table */}
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 overflow-auto">
-            <Table data-testid="events-table">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Time</TableHead>
-                  <TableHead>Agent</TableHead>
-                  <TableHead>Run</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Model</TableHead>
-                  <TableHead>Detail</TableHead>
-                  {/* Status — small outline pill (e.g. ABORTED,
-                      RATE_LIMIT). Empty label by design; the cell
-                      itself reads narrow on the right edge. */}
-                  <TableHead align="right" aria-label="Status" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {events.map((event) => (
-                  <EventRow
-                    key={event.id}
-                    event={event}
-                    onRowClick={setSelectedEvent}
-                    onRunClick={openRunDrawer}
-                  />
-                ))}
-                {!error && !loading && events.length === 0 && (
-                  <TableRow data-testid="events-table-empty">
-                    <TableCell
-                      colSpan={7}
-                      align="center"
-                      className="py-8 text-text-muted"
-                    >
-                      No events match the active filters.
-                    </TableCell>
-                  </TableRow>
-                )}
-                {loading && events.length === 0 && (
-                  <TableRow data-testid="events-table-loading">
-                    <TableCell
-                      colSpan={7}
-                      align="center"
-                      className="py-8 text-text-muted"
-                    >
-                      Loading events…
-                    </TableCell>
-                  </TableRow>
-                )}
-                {error && !loading && (
-                  <TableRow data-testid="events-table-error">
-                    <TableCell
-                      colSpan={7}
-                      align="center"
-                      className="py-8 text-danger"
-                    >
-                      Could not load events.
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = "var(--accent)";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = "transparent";
+              }}
+              onPointerDown={handleSidebarResizeStart}
+              onTouchStart={(e) => e.preventDefault()}
+            />
           </div>
-          <Pagination
-            total={total}
-            offset={(urlState.page - 1) * urlState.perPage}
-            limit={urlState.perPage}
-            entityLabel="events"
-            onPageChange={(newOffset) =>
-              setSearchParams(
-                buildEventsUrlParams({
-                  ...urlState,
-                  page: Math.floor(newOffset / urlState.perPage) + 1,
-                }),
-              )
-            }
-            onLimitChange={(newLimit) =>
-              setSearchParams(
-                buildEventsUrlParams({
-                  ...urlState,
-                  perPage: newLimit,
-                  page: 1,
-                }),
-              )
-            }
-          />
+
+          {/* Event table */}
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex-1 overflow-auto">
+              <Table data-testid="events-table">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Agent</TableHead>
+                    <TableHead>Run</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Model</TableHead>
+                    <TableHead>Detail</TableHead>
+                    {/* Status — small outline pill (e.g. ABORTED,
+                        RATE_LIMIT). Empty label by design; the cell
+                        itself reads narrow on the right edge. */}
+                    <TableHead align="right" aria-label="Status" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {events.map((event) => (
+                    <ErrorBoundary
+                      key={event.id}
+                      resetKey={event.id}
+                      fallback={(error) => (
+                        <TableRow>
+                          <TableCell colSpan={7}>
+                            <ErrorNotice kind="row" {...error} />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    >
+                      <EventRow
+                        event={event}
+                        onRowClick={setSelectedEvent}
+                        onRunClick={openRunDrawer}
+                      />
+                    </ErrorBoundary>
+                  ))}
+                  {!error && !loading && events.length === 0 && (
+                    <TableRow data-testid="events-table-empty">
+                      <TableCell
+                        colSpan={7}
+                        align="center"
+                        className="py-8 text-text-muted"
+                      >
+                        No events match the active filters.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {loading && events.length === 0 && (
+                    <TableRow data-testid="events-table-loading">
+                      <TableCell
+                        colSpan={7}
+                        align="center"
+                        className="py-8 text-text-muted"
+                      >
+                        Loading events…
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {error && !loading && (
+                    <TableRow data-testid="events-table-error">
+                      <TableCell
+                        colSpan={7}
+                        align="center"
+                        className="py-8 text-danger"
+                      >
+                        Could not load events.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            <Pagination
+              total={total}
+              offset={(urlState.page - 1) * urlState.perPage}
+              limit={urlState.perPage}
+              entityLabel="events"
+              onPageChange={(newOffset) =>
+                setSearchParams(
+                  buildEventsUrlParams({
+                    ...urlState,
+                    page: Math.floor(newOffset / urlState.perPage) + 1,
+                  }),
+                )
+              }
+              onLimitChange={(newLimit) =>
+                setSearchParams(
+                  buildEventsUrlParams({
+                    ...urlState,
+                    perPage: newLimit,
+                    page: 1,
+                  }),
+                )
+              }
+            />
+          </div>
         </div>
-      </div>
+      </ErrorBoundary>
 
       {/* Event detail drawer — row click. "View entire run →"
           closes it and opens the run drawer for the event's run. */}

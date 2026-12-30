@@ -145,8 +145,9 @@ def record_attributes(content_type: str, body: bytes) -> list[dict[str, str]]:
 
 
 # The Claude Code records the ingestion API maps to events (event.name);
-# a tool_decision only when it is a reject. Every other record is
-# counted as rejected.
+# a tool_decision only when it is a reject, a request or its error only
+# when it is not a start-up check's. Every other record is counted as
+# rejected.
 MAPPED_RECORDS = {
     "user_prompt",
     "api_request",
@@ -154,12 +155,16 @@ MAPPED_RECORDS = {
     "tool_result",
     "subagent_completed",
 }
+# query_source of the requests Claude Code makes by itself when it starts.
+STARTUP_CHECKS = {"model_validation", "quota_check", "verify_api_key"}
 
 
 def is_mapped(attrs: dict[str, str]) -> bool:
     name = attrs.get("event.name", "")
     if name == "tool_decision":
         return attrs.get("decision") == "reject"
+    if name in ("api_request", "api_error"):
+        return attrs.get("query_source") not in STARTUP_CHECKS
     return name in MAPPED_RECORDS
 
 

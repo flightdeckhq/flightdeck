@@ -1,0 +1,213 @@
+{
+ "scenario": "auto-mode-json",
+ "about": "auto mode judging tool calls of the session and of a sub-agent",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "content": true,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "First run `mkdir made-here` with the Bash tool. Then use the Agent tool to start a general-purpose sub-agent whose only job is to run `mkdir made-by-child` with the Bash tool. Then reply with one word.",
+   "--model",
+   "claude-haiku-5-5",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project",
+   "--permission-mode",
+   "auto"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+  "OTEL_LOG_TOOL_DETAILS": "1",
+  "OTEL_LOG_USER_PROMPTS": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"
+ },
+ "runs": [
+  {
+   "exit_code": 0,
+   "session_id": "0c627793-12ce-4386-92d0-9f5ca7b643c1",
+   "is_error": false,
+   "total_cost_usd": 0.004450225,
+   "modelUsage": {
+    "claude-haiku-5-5": {
+     "inputTokens": 14,
+     "outputTokens": 1680,
+     "cacheReadInputTokens": 98870,
+     "cacheCreationInputTokens": 20961,
+     "webSearchRequests": 0,
+     "costUSD": 0.004450225,
+     "contextWindow": 1000000,
+     "maxOutputTokens": 128000,
+     "thinkingTokens": 1029,
+     "cacheCreationEphemeral5mInputTokens": 20961,
+     "cacheCreationEphemeral1hInputTokens": 0,
+     "canonicalModel": "claude-haiku-5-5",
+     "provider": "firstParty",
+     "costBasis": "list"
+    }
+   }
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197678332932262"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197678334799528"
+  },
+  {
+   "file": "003-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197679333440307"
+  },
+  {
+   "file": "004-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197680045301508"
+  },
+  {
+   "file": "005-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197680047324164"
+  },
+  {
+   "file": "006-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197681332879839"
+  },
+  {
+   "file": "007-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197681704264049"
+  },
+  {
+   "file": "008-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197681705430108"
+  },
+  {
+   "file": "009-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197682333118149"
+  },
+  {
+   "file": "010-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197683268151601"
+  },
+  {
+   "file": "011-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197683269248522"
+  },
+  {
+   "file": "012-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197685332887033"
+  },
+  {
+   "file": "013-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197685473250933"
+  },
+  {
+   "file": "014-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197685474592975"
+  },
+  {
+   "file": "015-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197686333752959"
+  },
+  {
+   "file": "016-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197686805822671"
+  },
+  {
+   "file": "017-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197686807192783"
+  },
+  {
+   "file": "018-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197688333992049"
+  },
+  {
+   "file": "019-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197688778776713"
+  },
+  {
+   "file": "020-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197688781756474"
+  },
+  {
+   "file": "021-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197688782785845"
+  }
+ ]
+}

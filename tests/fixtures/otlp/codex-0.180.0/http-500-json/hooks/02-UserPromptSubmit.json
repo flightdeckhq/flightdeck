@@ -1,0 +1,10 @@
+{
+ "session_id": "01a2aca5-5345-7ce1-a166-278663ea682e",
+ "turn_id": "01a2aca5-535e-70e2-b0c2-e9ca06fc4ed8",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T12-00-45-01a2aca5-5345-7ce1-a166-278663ea682e.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "UserPromptSubmit",
+ "model": "stub-model",
+ "permission_mode": "bypassPermissions",
+ "prompt": "Reply with the single word ok"
+}

@@ -76,6 +76,32 @@ describe("LiveFeed", () => {
     expect(badge.style.minWidth).toBe("0px");
   });
 
+  it("cuts a detail line longer than its column in the text, never the provider logo", () => {
+    render(
+      <LiveFeed
+        events={[
+          makeFeedEvent({
+            id: "e-long",
+            model: "claude-sonnet-4-5-20250929",
+            tokens_input: 74000,
+            tokens_output: 107,
+            tokens_total: 74107,
+            latency_ms: 2300,
+            payload: { provider_metadata: { output_tokens_source: "split" } },
+          }),
+        ]}
+        onEventClick={() => {}}
+      />,
+    );
+    const text = screen.getByTestId("feed-detail");
+    const line = "claude-sonnet-4-5-20250929 · 74,107 tok · 2300ms · output estimated";
+    expect(text.textContent).toBe(line);
+    expect(text).toHaveClass("truncate");
+    // The whole line stays readable on hover.
+    expect(text.parentElement).toHaveAttribute("title", line);
+    expect(text.previousElementSibling).toHaveClass("shrink-0");
+  });
+
   it("new event appends (renders additional row)", () => {
     const { rerender } = render(
       <LiveFeed events={mockFeedEvents.slice(0, 2)} onEventClick={() => {}} />

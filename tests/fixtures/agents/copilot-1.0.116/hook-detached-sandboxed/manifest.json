@@ -1,0 +1,142 @@
+{
+ "scenario": "hook-detached-sandboxed",
+ "about": "the same with Copilot's command sandbox on: hooks run inside it, reach neither the home nor a server on this machine, and the process ends with the hook",
+ "agent": "copilot",
+ "version": "1.0.116",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "offline": true,
+ "content": true,
+ "commands": [
+  [
+   "copilot",
+   "--allow-all-tools",
+   "-p",
+   "Read note.txt with the bash tool, then reply with its second line only."
+  ]
+ ],
+ "config": [
+  "{\n \"version\": 1,\n \"hooks\": {\n  \"sessionStart\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"sessionStart\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   },\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/probe_hook.py\",\n     \"/home/user/project\",\n     \"/home/user\",\n     \"http://127.0.0.1:8080/v1/models\"\n    ]\n   }\n  ],\n  \"sessionEnd\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"sessionEnd\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"userPromptSubmitted\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"userPromptSubmitted\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"userPromptTransformed\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"userPromptTransformed\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"preToolUse\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"preToolUse\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"postToolUse\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"postToolUse\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"postToolUseFailure\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"postToolUseFailure\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"agentStop\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"agentStop\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"subagentStart\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"subagentStart\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"subagentStop\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"subagentStop\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"errorOccurred\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"errorOccurred\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"preCompact\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"preCompact\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"permissionRequest\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"permissionRequest\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"notification\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"notification\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ],\n  \"preMcpToolCall\": [\n   {\n    \"type\": \"command\",\n    \"timeoutSec\": 10,\n    \"exec\": \"/usr/bin/python3\",\n    \"args\": [\n     \"/home/user/project/record_hook.py\",\n     \"/home/user/project/hooks\",\n     \"--event\",\n     \"preMcpToolCall\",\n     \"--watch\",\n     \"/home/user/.copilot/session-state\"\n    ]\n   }\n  ]\n }\n}"
+ ],
+ "runs": [
+  {
+   "exit_code": 0,
+   "model_requests": 2
+  }
+ ],
+ "tokens": {
+  "4a1a2fd9-f712-4687-b318-1fed53a31974": {
+   "usage_records": {
+    "calls": 2,
+    "input": 200,
+    "output": 14,
+    "cache read": 80,
+    "cache write": 20,
+    "reasoning": 4
+   },
+   "shutdown": {
+    "calls": 2,
+    "input": 200,
+    "output": 14,
+    "cache read": 80,
+    "cache write": 20,
+    "reasoning": 4
+   }
+  }
+ },
+ "detached": {
+  "reach": {
+   "the session logs": true,
+   "a data folder in the home": false,
+   "a program in the home": false,
+   "a server on this machine": false
+  },
+  "outlived_its_hook": false,
+  "outlived_copilot": false
+ },
+ "requests": [],
+ "hooks": [
+  {
+   "file": "hooks/01-userPromptSubmitted.json",
+   "event": "userPromptSubmitted",
+   "started_unix_nano": "1798209653616116890",
+   "watched": {
+    "lines": {}
+   }
+  },
+  {
+   "file": "hooks/02-sessionStart.json",
+   "event": "sessionStart",
+   "started_unix_nano": "1798209653654960325",
+   "watched": {
+    "lines": {}
+   }
+  },
+  {
+   "file": "hooks/03-userPromptTransformed.json",
+   "event": "userPromptTransformed",
+   "started_unix_nano": "1798209653870746363",
+   "watched": {
+    "lines": {
+     "4a1a2fd9-f712-4687-b318-1fed53a31974/events.jsonl": 6
+    }
+   }
+  },
+  {
+   "file": "hooks/04-preToolUse.json",
+   "event": "preToolUse",
+   "started_unix_nano": "1798209654396270241",
+   "watched": {
+    "lines": {
+     "4a1a2fd9-f712-4687-b318-1fed53a31974/events.jsonl": 17
+    }
+   }
+  },
+  {
+   "file": "hooks/05-permissionRequest.json",
+   "event": "permissionRequest",
+   "started_unix_nano": "1798209654724112550",
+   "watched": {
+    "lines": {
+     "4a1a2fd9-f712-4687-b318-1fed53a31974/events.jsonl": 19
+    }
+   }
+  },
+  {
+   "file": "hooks/06-postToolUse.json",
+   "event": "postToolUse",
+   "started_unix_nano": "1798209656239283986",
+   "watched": {
+    "lines": {
+     "4a1a2fd9-f712-4687-b318-1fed53a31974/events.jsonl": 21
+    }
+   }
+  },
+  {
+   "file": "hooks/07-agentStop.json",
+   "event": "agentStop",
+   "started_unix_nano": "1798209656512795433",
+   "watched": {
+    "lines": {
+     "4a1a2fd9-f712-4687-b318-1fed53a31974/events.jsonl": 29
+    }
+   }
+  },
+  {
+   "file": "hooks/08-sessionEnd.json",
+   "event": "sessionEnd",
+   "started_unix_nano": "1798209656784504853",
+   "watched": {
+    "lines": {
+     "4a1a2fd9-f712-4687-b318-1fed53a31974/events.jsonl": 31
+    }
+   }
+  }
+ ],
+ "files": [
+  {
+   "file": "session-state/4a1a2fd9-f712-4687-b318-1fed53a31974/events.jsonl"
+  }
+ ]
+}

@@ -1,0 +1,102 @@
+{
+ "scenario": "cache-no-content-protobuf",
+ "about": "two sessions with the same long instruction: OpenAI caches the second call's prefix by itself; content off",
+ "framework": "google-adk",
+ "instrumentation": "built in (maybe_set_otel_providers, telemetry schema 2)",
+ "model": "openai gpt-4o-mini through LiteLLM",
+ "protocol": "http/protobuf",
+ "env": {
+  "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "false",
+  "ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS": "false"
+ },
+ "runner_args": [
+  "cache"
+ ],
+ "outcome": "completed",
+ "provider_calls": [
+  {
+   "path": "/v1/chat/completions",
+   "status": 200,
+   "usage": {
+    "prompt_tokens": 1934,
+    "completion_tokens": 2,
+    "total_tokens": 1936,
+    "prompt_tokens_details": {
+     "cached_tokens": 1024,
+     "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0,
+     "audio_tokens": 0,
+     "accepted_prediction_tokens": 0,
+     "rejected_prediction_tokens": 0
+    }
+   }
+  },
+  {
+   "path": "/v1/chat/completions",
+   "status": 200,
+   "usage": {
+    "prompt_tokens": 1934,
+    "completion_tokens": 2,
+    "total_tokens": 1936,
+    "prompt_tokens_details": {
+     "cached_tokens": 1792,
+     "audio_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 0,
+     "audio_tokens": 0,
+     "accepted_prediction_tokens": 0,
+     "rejected_prediction_tokens": 0
+    }
+   }
+  }
+ ],
+ "versions": {
+  "google-adk": "2.16.1",
+  "litellm": "1.113.2",
+  "openai": "3.67.0",
+  "google-genai": "3.9.0",
+  "opentelemetry-sdk": "1.45.2",
+  "opentelemetry-semantic-conventions": "0.66b2",
+  "opentelemetry-exporter-otlp-proto-http": "1.45.2"
+ },
+ "requests": [
+  {
+   "file": "001-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215353620980443"
+  },
+  {
+   "file": "002-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215354226779252"
+  },
+  {
+   "file": "003-logs.pb",
+   "path": "/v1/logs",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215354228986035"
+  },
+  {
+   "file": "004-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215354231311311"
+  },
+  {
+   "file": "005-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215354233707471"
+  }
+ ]
+}

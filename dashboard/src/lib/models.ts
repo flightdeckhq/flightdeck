@@ -1,3 +1,5 @@
+import { entryFor } from "./entry-for";
+
 export type Provider =
   | "anthropic"
   | "openai"
@@ -51,7 +53,7 @@ function providerOf(id: string): Provider {
   if (id.startsWith("ft:")) return providerOf(id.slice(3));
   const dot = id.indexOf(".");
   if (dot > 0) {
-    const vendor = BEDROCK_VENDORS[id.slice(0, dot)];
+    const vendor = entryFor(BEDROCK_VENDORS, id.slice(0, dot));
     if (vendor) return vendor;
   }
   if (id.startsWith("claude")) return "anthropic";

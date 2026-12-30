@@ -9,6 +9,8 @@ reports a request only when it is sent.
 - Made with no session active, the stream finds its session at its first
   read, which is the call: a blocking session refuses it with nothing
   sent, a session reports it, and with none it is litellm's own.
+- A copy of an unread stream that sends a request of its own when read is
+  a call of its own; one that shares the original's request is not.
 - A stream never read, once collected, raises the warnings it raises
   without the sensor.
 
@@ -18,6 +20,7 @@ Also here: the reader of the usage litellm keeps on its stream.
 from __future__ import annotations
 
 import asyncio
+import copy
 import gc
 import sys
 import types
@@ -232,6 +235,80 @@ def test_a_stream_made_with_no_session_finds_its_session_at_the_first_read(
         assert (len(server.bodies), _kinds(session)) == (1, ["pre_call", "post_call"])
     else:
         assert (len(server.bodies), _kinds(session)) == (1, [])
+
+
+@pytest.mark.parametrize("read_first", ["the original", "the copy", "the original, then copied"])
+@pytest.mark.parametrize("sessions", ["session", "none at the call", "none at the first read"])
+@_ROUTES
+@_CLIENTS
+@pytest.mark.usefixtures("patched")
+def test_a_copied_stream_reports_as_many_calls_as_it_sends_requests(
+    monkeypatch: pytest.MonkeyPatch, route: str, is_async: bool, sessions: str, read_first: str
+) -> None:
+    """A copy of an unread Gemini stream sends a request of its own; a copy
+    of a text stream shares the original's, and so does a copy made once
+    the original was read. A request sent with no session active is
+    nobody's, and a later read that sends nothing reports nothing."""
+    session = make_session()
+    monkeypatch.setattr(flightdeck_sensor, "_session", session if sessions == "session" else None)
+    stream, server = _make(route, is_async)
+    copied = copy.copy(stream) if "copied" not in read_first else None
+    if sessions == "none at the call":
+        monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    first, second = (copied, stream) if read_first == "the copy" else (stream, copied)
+    assert _read(first, is_async)
+    reported_from = len(server.bodies) if sessions == "none at the first read" else 0
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    if second is None:
+        second = copy.copy(stream)
+    _read(second, is_async)
+    requests = 2 if route == "gemini completion" and copied is not None else 1
+    assert len(server.bodies) == requests
+    assert _kinds(session) == ["pre_call", "post_call"] * (requests - reported_from)
+
+
+@_CLIENTS
+@pytest.mark.usefixtures("patched")
+def test_a_copy_of_an_unread_stream_is_policed_at_its_own_first_read(
+    monkeypatch: pytest.MonkeyPatch, is_async: bool
+) -> None:
+    session = make_session()
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    stream, server = _make("gemini completion", is_async)
+    copied = copy.copy(stream)
+    _read(stream, is_async)
+    _blocking(session)
+    with pytest.raises(BudgetExceededError):
+        _read(copied, is_async)
+    assert len(server.bodies) == 1
+    assert _kinds(session) == ["pre_call", "post_call", "pre_call", "policy_block"]
+
+
+@pytest.mark.parametrize(
+    ("status", "error_type"),
+    [(404, "not_found"), (429, "rate_limit"), (500, "api_error"), (503, "overloaded")],
+)
+@_CLIENTS
+@pytest.mark.usefixtures("patched")
+def test_a_first_read_the_provider_refuses_is_classified_as_the_providers_error(
+    monkeypatch: pytest.MonkeyPatch, is_async: bool, status: int, error_type: str
+) -> None:
+    """litellm raises what it can fall back from inside an error of its own
+    (``MidStreamFallbackError``)."""
+    session = make_session()
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    monkeypatch.setattr(
+        GeminiServer,
+        "__call__",
+        lambda _self, _request: httpx.Response(status, json={"error": {"message": "refused"}}),
+    )
+    stream, _server = _make("gemini completion", is_async)
+    with pytest.raises(Exception, match="refused") as raised:
+        _read(stream, is_async)
+    (event,) = events_of(session, "llm_error")
+    assert event["error"]["error_type"] == error_type
+    assert event["error"]["http_status"] == status
+    assert event["error"]["error_message"] == type(raised.value).__name__
 
 
 def _never_read(route: str, is_async: bool) -> tuple[list[str], int]:

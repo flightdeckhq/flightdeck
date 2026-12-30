@@ -1,0 +1,201 @@
+{
+ "scenario": "subagent-wake-json",
+ "about": "a sub-agent that stops with its background Bash task running and is woken when the task finishes",
+ "agent": "claude-code",
+ "version": "2.1.358",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "content": true,
+ "commands": [
+  [
+   "claude",
+   "-p",
+   "Use the Agent tool, with run_in_background set to true, to start a general-purpose sub-agent with exactly these instructions: 'Start the command `sleep 8 && echo bg-done` with the Bash tool, with run_in_background set to true. Do not wait for it and do not check on it: end your turn right away by replying only the word started. Later, when you are notified that the background command finished, reply with its output.' Then end your turn. When you are notified that the sub-agent has stopped, run `sleep 12` yourself with the Bash tool, in the foreground, and then reply with one word.",
+   "--model",
+   "claude-haiku-5-5",
+   "--output-format",
+   "json",
+   "--setting-sources",
+   "project",
+   "--allowedTools",
+   "Agent",
+   "Bash(sleep:*)",
+   "Bash(echo:*)"
+  ]
+ ],
+ "env": {
+  "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+  "OTEL_LOGS_EXPORTER": "otlp",
+  "OTEL_METRICS_EXPORTER": "otlp",
+  "OTEL_TRACES_EXPORTER": "otlp",
+  "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+  "OTEL_LOGS_EXPORT_INTERVAL": "1000",
+  "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+  "OTEL_TRACES_EXPORT_INTERVAL": "1000",
+  "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+  "OTEL_LOG_TOOL_DETAILS": "1",
+  "OTEL_LOG_USER_PROMPTS": "1",
+  "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"
+ },
+ "runs": [
+  {
+   "exit_code": 0,
+   "session_id": "0f2948fc-01b5-4ace-bff9-4753772cf2bd",
+   "is_error": false,
+   "total_cost_usd": 0.0031969549999999996,
+   "modelUsage": {
+    "claude-haiku-5-5": {
+     "inputTokens": 20,
+     "outputTokens": 957,
+     "cacheReadInputTokens": 109833,
+     "cacheCreationInputTokens": 12945,
+     "webSearchRequests": 0,
+     "costUSD": 0.0031969549999999996,
+     "contextWindow": 1000000,
+     "maxOutputTokens": 128000,
+     "thinkingTokens": 327,
+     "cacheCreationEphemeral5mInputTokens": 12945,
+     "cacheCreationEphemeral1hInputTokens": 0,
+     "canonicalModel": "claude-haiku-5-5",
+     "provider": "firstParty",
+     "costBasis": "list"
+    }
+   }
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197591728797606"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197591730718612"
+  },
+  {
+   "file": "003-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197592728410645"
+  },
+  {
+   "file": "004-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197594433125923"
+  },
+  {
+   "file": "005-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197594435374371"
+  },
+  {
+   "file": "006-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197594568589507"
+  },
+  {
+   "file": "007-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197595574075890"
+  },
+  {
+   "file": "008-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197595983029771"
+  },
+  {
+   "file": "009-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197595984241477"
+  },
+  {
+   "file": "010-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197596574137158"
+  },
+  {
+   "file": "011-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197597529499139"
+  },
+  {
+   "file": "012-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197597531348836"
+  },
+  {
+   "file": "013-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197604582818218"
+  },
+  {
+   "file": "014-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197604984630881"
+  },
+  {
+   "file": "015-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197604986417562"
+  },
+  {
+   "file": "016-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197605579400370"
+  },
+  {
+   "file": "017-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197609196516987"
+  },
+  {
+   "file": "018-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197609198065703"
+  },
+  {
+   "file": "019-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "received_unix_nano": "1798197609199331092"
+  }
+ ]
+}

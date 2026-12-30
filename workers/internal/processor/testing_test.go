@@ -7,6 +7,7 @@ import (
 
 	"github.com/flightdeckhq/flightdeck/storage"
 	"github.com/flightdeckhq/flightdeck/storage/storagetest"
+	"github.com/flightdeckhq/flightdeck/workers/internal/consumer"
 	"github.com/flightdeckhq/flightdeck/workers/internal/writer"
 )
 
@@ -31,6 +32,17 @@ func newTestProcessor(db *storage.DB) *Processor {
 // newTestSessionProcessor wires a session processor on db.
 func newTestSessionProcessor(db *storage.DB) *SessionProcessor {
 	return NewSessionProcessor(writer.New(db, storage.NewBus(db)), db)
+}
+
+// storeEnd takes a session_end through both halves of its handling, as
+// Process does, and reports whether it closed the row.
+func storeEnd(sp *SessionProcessor, e consumer.EventPayload) (closed bool, err error) {
+	ctx := context.Background()
+	if err := sp.HandleSessionEnd(ctx, e); err != nil {
+		return false, err
+	}
+	_, closed, err = sp.StoreSessionEnd(ctx, e, eventRow(e, eventTime(e), nil), false)
+	return closed, err
 }
 
 func randomID(t *testing.T) string {

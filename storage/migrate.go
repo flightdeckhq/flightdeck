@@ -275,7 +275,7 @@ func newMigrator(ctx context.Context, rawURL string) (*migrate.Migrate, error) {
 	)
 	switch backend {
 	case Postgres:
-		handle, err = sql.Open("pgx", rawURL)
+		handle, err = openPostgresHandle(rawURL)
 		if err != nil {
 			return nil, fmt.Errorf("storage: open postgres for migrate: %w", err)
 		}

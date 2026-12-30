@@ -125,8 +125,10 @@ from flightdeck_sensor.providers.openai import OpenAIProvider, helper_stream_acc
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
+    from types import EllipsisType
 
     from flightdeck_sensor.core.session import Session
+    from flightdeck_sensor.core.types import SubagentScope
 
 _log = logging.getLogger("flightdeck_sensor.interceptor.openai")
 
@@ -296,12 +298,27 @@ class _ParseOutcome:
     ``unreadable`` is the parse exception of a raw response whose answer
     could not be read at all; it raises through the intercept (which
     reports the ``llm_error`` alone) and the raw-response caller still
-    gets ``raw``."""
+    gets ``raw``. ``child`` is the one the call was counted on, which the
+    ``llm_error`` is built on too (``...``: nothing was counted), and
+    ``call_kwargs`` the arguments it was reported with: an iterator among
+    the caller's is used up by then."""
 
-    def __init__(self) -> None:
+    def __init__(self, kwargs: dict[str, Any]) -> None:
+        self.call_kwargs = kwargs
         self.exc: BaseException | None = None
         self.raw: Any | None = None
         self.unreadable: BaseException | None = None
+        self.child: SubagentScope | None | EllipsisType = ...
+
+    def counted_on(self, child: SubagentScope | None) -> None:
+        self.child = child
+
+    def note_arguments(
+        self, call_kwargs: dict[str, Any], _answer: Any, _settle: base.Settle
+    ) -> bool:
+        """A :data:`base.Defer` that takes no report over."""
+        self.call_kwargs = call_kwargs
+        return False
 
 
 def _call_parse(
@@ -342,7 +359,7 @@ def _call_parse(
     as it would without the sensor; otherwise the caller gets the parsed
     object, or the SDK's exception, as from the plain ``parse()``.
     """
-    outcome = _ParseOutcome()
+    outcome = _ParseOutcome(kwargs)
 
     def _answered(response: Any) -> Any:
         """What the intercept meters for a raw response: its parsed
@@ -383,7 +400,9 @@ def _call_parse(
         # the post_call sees finish_reason content_filter), the exception
         # is the same failure and is not reported a second time.
         if not _stop_reason_already_reported(provider, response):
-            base._emit_error(session, provider, outcome.exc, latency_ms, kwargs)
+            base._emit_error(
+                session, provider, outcome.exc, latency_ms, outcome.call_kwargs, child=outcome.child
+            )
         if return_raw:
             return outcome.raw
         raise outcome.exc
@@ -398,13 +417,22 @@ def _call_parse(
 
         async def _async_parse() -> Any:
             t0 = time.monotonic()
-            try:
-                response = await base.call_async(_wrapped_async, kwargs, session, provider)
-            except Exception as exc:
-                if outcome.unreadable is not None and exc is outcome.unreadable:
-                    return outcome.raw
-                raise
-            return _finish(response, t0)
+            # One scope for the call and the error reported after it.
+            with session.pinned_scope():
+                try:
+                    response = await base.call_async(
+                        _wrapped_async,
+                        kwargs,
+                        session,
+                        provider,
+                        counted_on=outcome.counted_on,
+                        defer=outcome.note_arguments,
+                    )
+                except Exception as exc:
+                    if outcome.unreadable is not None and exc is outcome.unreadable:
+                        return outcome.raw
+                    raise
+                return _finish(response, t0)
 
         return _async_parse()
 
@@ -415,13 +443,21 @@ def _call_parse(
             return _failed(exc)
 
     t0 = time.monotonic()
-    try:
-        response = base.call(_wrapped, kwargs, session, provider)
-    except Exception as exc:
-        if outcome.unreadable is not None and exc is outcome.unreadable:
-            return outcome.raw
-        raise
-    return _finish(response, t0)
+    with session.pinned_scope():
+        try:
+            response = base.call(
+                _wrapped,
+                kwargs,
+                session,
+                provider,
+                counted_on=outcome.counted_on,
+                defer=outcome.note_arguments,
+            )
+        except Exception as exc:
+            if outcome.unreadable is not None and exc is outcome.unreadable:
+                return outcome.raw
+            raise
+        return _finish(response, t0)
 
 
 def _parse_via_raw(

@@ -38,15 +38,19 @@ type SessionProcessor struct {
 	w  *writer.Writer
 	db *storage.DB
 
-	// lookupSession, settleEnd and readOwner are the database reads and
-	// writes HandleSessionEnd makes for every end. Nil means the real
-	// store; unit tests set stubs. Claiming an ownerless row
-	// (attributeSession, when readOwner reports one) goes through the
-	// writer, which the database-backed tests exercise.
+	// lookupSession, readOwner and insertEnd are the database reads and
+	// the write HandleSessionEnd and StoreSessionEnd make for every end.
+	// Nil means the real store; unit tests set stubs. Claiming an
+	// ownerless row (attributeSession, when readOwner reports one) goes
+	// through the writer, which the database-backed tests exercise.
 	lookupSession func(ctx context.Context, sessionID string) (sessionLookup, error)
-	settleEnd     func(ctx context.Context, sessionID string, closedSeq uint64, endedAt time.Time) (applied, closedNow bool, err error)
 	readOwner     func(ctx context.Context, sessionID string) (ownerless bool, err error)
+	insertEnd     insertEndFunc
 }
+
+// insertEndFunc is writer.InsertSessionEnd: it settles a session_end on
+// its session's row and stores its event in one transaction.
+type insertEndFunc func(ctx context.Context, row writer.EventRow, content json.RawMessage, closedSeq uint64, endedAt time.Time) (string, writer.EndOutcome, error)
 
 // ErrEventDropped is returned by HandleSessionEnd when it discards an
 // orphan session_end. Process turns it into a nil return, so the
@@ -63,13 +67,6 @@ func (sp *SessionProcessor) lookupState(ctx context.Context, sessionID string) (
 		return sp.lookupSession(ctx, sessionID)
 	}
 	return sp.sessionLookupState(ctx, sessionID)
-}
-
-func (sp *SessionProcessor) settleRow(ctx context.Context, sessionID string, closedSeq uint64, endedAt time.Time) (applied, closedNow bool, err error) {
-	if sp.settleEnd != nil {
-		return sp.settleEnd(ctx, sessionID, closedSeq, endedAt)
-	}
-	return sp.w.SettleSessionEnd(ctx, sessionID, closedSeq, endedAt)
 }
 
 // eventTime is the time the event's client dated it, or the zero time
@@ -109,7 +106,9 @@ func (sp *SessionProcessor) rowOwnerless(ctx context.Context, sessionID string) 
 //
 //   - closed -> warn + skip. The user explicitly ended the session;
 //     reviving would contradict an explicit exit. HandlePostCall still
-//     adds the tokens of a call published before the end.
+//     adds the tokens of a call published before the end, and for a
+//     client with two sources (writer.HasTwoSources) of one dated
+//     before it; the event's context fills such a client's row first.
 //   - stale/lost -> warn + revive to active + advance last_seen_at.
 //     Caller proceeds with normal processing.
 //   - not-found (sql.ErrNoRows) -> lazy-create a new row from
@@ -128,22 +127,25 @@ func (sp *SessionProcessor) rowOwnerless(ctx context.Context, sessionID string) 
 // sessions only). All other states / failure modes fall open so the
 // event's downstream UPDATE + InsertEvent have a chance to succeed.
 //
-// The one exception to skipping a closed row at once is a late call of
-// an assembled OpenTelemetry session (awaitsReattachment): the guard
-// then returns consumer.ErrRetryLater, so the event is redelivered after
-// the re-attaching session_start another worker replica holds has
-// landed. The same read supplies the row's closed_seq and context, so
-// the check costs no extra query.
+// Two late calls are not skipped at once on a closed row; the guard
+// returns consumer.ErrRetryLater for them, so the event is redelivered.
+// One is a call of an assembled OpenTelemetry session
+// (awaitsReattachment), which waits for the re-attaching session_start
+// another worker replica holds. The same read supplies the row's
+// closed_seq and context, so the check costs no extra query. The other
+// is a call of a client with two sources whose run has no stored end
+// (awaitsStoredEnd).
 //
 // HandleSessionEnd does its own lookup instead -- closing a stale/lost
-// session should transition directly via SettleSessionEnd, and we do
+// session should transition directly (StoreSessionEnd), and we do
 // not lazy-create on session_end (a teardown signal for a session we
 // never saw should not retroactively manifest a closed row).
 func (sp *SessionProcessor) handleSessionGuard(ctx context.Context, e consumer.EventPayload) (skip bool, err error) {
-	var state string
+	var state, clientType string
 	var unattributed, assembled bool
 	var closedSeq int64
-	err = sp.db.Reader().QueryRowContext(ctx, sp.guardReadSQL(), e.SessionID).Scan(&state, &unattributed, &closedSeq, &assembled)
+	err = sp.db.Reader().QueryRowContext(ctx, sp.guardReadSQL(), e.SessionID).
+		Scan(&state, &unattributed, &closedSeq, &assembled, &clientType)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Session never seen. Lazy-create from event fields.
 		occurredAt, tsErr := time.Parse(time.RFC3339, e.Timestamp)
@@ -179,7 +181,7 @@ func (sp *SessionProcessor) handleSessionGuard(ctx context.Context, e consumer.E
 			// wrote it as a parent stub, which no agent owns yet.
 			sp.attributeSession(ctx, e)
 		}
-		sp.upgradeContextIfPresent(ctx, e)
+		sp.upgradeContextIfPresent(ctx, e, e.ClientType)
 		return false, nil
 	}
 	if err != nil {
@@ -192,6 +194,9 @@ func (sp *SessionProcessor) handleSessionGuard(ctx context.Context, e consumer.E
 	}
 	if unattributed {
 		sp.attributeSession(ctx, e)
+		if clientType == "" {
+			clientType = e.ClientType
+		}
 	}
 	// Row exists. If the event payload carries sub-agent linkage
 	// and the row's parent_session_id / agent_role columns are still
@@ -211,7 +216,20 @@ func (sp *SessionProcessor) handleSessionGuard(ctx context.Context, e consumer.E
 	}
 	switch state {
 	case "closed":
+		if writer.HasTwoSources(clientType) {
+			// Before the skip and the wait: in a short run the first
+			// record with the client's version arrives after the end.
+			// Repeating it on a redelivery changes nothing.
+			sp.upgradeContextIfPresent(ctx, e, clientType)
+		}
 		if awaitsReattachment(e, closedSeq, assembled) {
+			return false, consumer.ErrRetryLater
+		}
+		wait, wErr := sp.awaitsStoredEnd(ctx, e, closedSeq, clientType)
+		if wErr != nil {
+			return false, wErr
+		}
+		if wait {
 			return false, consumer.ErrRetryLater
 		}
 		metrics.IncrDropped(metrics.ReasonClosedSessionSkip)
@@ -240,28 +258,29 @@ func (sp *SessionProcessor) handleSessionGuard(ctx context.Context, e consumer.E
 				"err", logcap.Err(rerr),
 			)
 		}
-		sp.upgradeContextIfPresent(ctx, e)
+		sp.upgradeContextIfPresent(ctx, e, clientType)
 		return false, nil
 	default:
-		sp.upgradeContextIfPresent(ctx, e)
+		sp.upgradeContextIfPresent(ctx, e, clientType)
 		return false, nil
 	}
 }
 
 // The guard's read, per backend: the row's state, whether no agent
-// owns it, its end sequence and whether its context carries the
-// otel_trace_id key (an assembled OpenTelemetry session). Postgres
+// owns it, its end sequence, whether its context carries the
+// otel_trace_id key (an assembled OpenTelemetry session) and its client
+// type (empty while unknown). Postgres
 // tests the key with its `?` operator; SQLite with json_type, which is
 // NULL for a missing key and a type name (including 'null') for a
 // present one.
 const (
 	guardReadPostgresSQL = `
 		SELECT state, agent_id IS NULL, COALESCE(closed_seq, 0),
-		       COALESCE(context ? 'otel_trace_id', false)
+		       COALESCE(context ? 'otel_trace_id', false), COALESCE(client_type, '')
 		FROM sessions WHERE session_id = $1`
 	guardReadSQLiteSQL = `
 		SELECT state, agent_id IS NULL, COALESCE(closed_seq, 0),
-		       json_type(context, '$.otel_trace_id') IS NOT NULL
+		       json_type(context, '$.otel_trace_id') IS NOT NULL, COALESCE(client_type, '')
 		FROM sessions WHERE session_id = $1`
 )
 
@@ -297,6 +316,29 @@ func awaitsReattachment(e consumer.EventPayload, closedSeq int64, assembled bool
 		return false
 	}
 	return closedSeq > 0 && e.StreamSeq > uint64(closedSeq)
+}
+
+// awaitsStoredEnd reports whether a call that found its session closed
+// should be redelivered because the row has no stored end the call of a
+// client with two sources could be compared with. The worker closes a
+// row and stores the end's event together, so the row was closed by the
+// reaper, or by an earlier release that stored the end in a second step
+// (a replica still running it may store it next). Only calls that would
+// add tokens wait, and not one its sequence already places before the
+// end.
+// On the last delivery the budget allows the call never waits.
+func (sp *SessionProcessor) awaitsStoredEnd(ctx context.Context, e consumer.EventPayload, closedSeq int64, clientType string) (bool, error) {
+	if e.FinalDelivery || !writer.HasTwoSources(clientType) || !tokenBearing(e) {
+		return false, nil
+	}
+	if e.StreamSeq > 0 && closedSeq > 0 && e.StreamSeq < uint64(closedSeq) {
+		return false, nil
+	}
+	timing, err := sp.w.CallTiming(ctx, e.SessionID, eventTime(e))
+	if err != nil {
+		return false, fmt.Errorf("late call on closed session: %w", err)
+	}
+	return timing == writer.EndNotStored, nil
 }
 
 // tokenBearing reports whether the event is a model call that adds
@@ -402,7 +444,12 @@ func (sp *SessionProcessor) claimOwnerlessRow(ctx context.Context, e consumer.Ev
 // safe on the session revival path where the context genuinely changed
 // since the previous run (default: keep-old / write-once; revisit if
 // users report stale working_dir after cross-run directory changes).
-func (sp *SessionProcessor) upgradeContextIfPresent(ctx context.Context, e consumer.EventPayload) {
+//
+// clientType is the row's. For a client with two sources the event's
+// context fills every key the row lacks instead, and changes none that
+// is there: its telemetry knows the client's version and terminal, its
+// hooks the directory.
+func (sp *SessionProcessor) upgradeContextIfPresent(ctx context.Context, e consumer.EventPayload, clientType string) {
 	if len(e.Context) == 0 {
 		return
 	}
@@ -415,13 +462,34 @@ func (sp *SessionProcessor) upgradeContextIfPresent(ctx context.Context, e consu
 		)
 		return
 	}
-	if uerr := sp.w.UpgradeSessionContext(ctx, e.SessionID, cbytes); uerr != nil {
+	var uerr error
+	if writer.HasTwoSources(clientType) {
+		uerr = sp.w.MergeSessionContext(ctx, e.SessionID, cbytes, writer.KeepStored)
+	} else {
+		uerr = sp.w.UpgradeSessionContext(ctx, e.SessionID, cbytes)
+	}
+	if uerr != nil {
 		slog.Warn("upgrade session context failed",
 			"session_id", e.SessionID,
 			"event_type", logcap.EventType(e.EventType),
 			"err", logcap.Err(uerr),
 		)
 	}
+}
+
+// telemetryWithHooks is the context.telemetry value of a session_start
+// that Flightdeck's hooks sent for an agent that also exports its own
+// telemetry.
+const telemetryWithHooks = "otlp+hooks"
+
+// startContextMerge says how the context of a session_start of a client
+// with two sources joins the one stored: the hooks' start wins key by
+// key, and a start that telemetry caused only fills what is missing.
+func startContextMerge(e consumer.EventPayload) writer.ContextMerge {
+	if e.Context["telemetry"] == telemetryWithHooks {
+		return writer.ReplaceStored
+	}
+	return writer.KeepStored
 }
 
 // sessionLookup is the result of sessionLookupState. "missing" distinguishes
@@ -476,7 +544,7 @@ func (sp *SessionProcessor) sessionLookupState(ctx context.Context, sessionID st
 // creates the row when it doesn't exist.
 // session_end does its own lookup (a closed session's session_end is a
 // no-op; a stale or lost session_end goes straight to closed via
-// SettleSessionEnd rather than flickering through active). The
+// StoreSessionEnd rather than flickering through active). The
 // lazy-create path deliberately excludes session_end -- a teardown
 // signal for a session we never saw should not retroactively manifest
 // a closed row.
@@ -485,7 +553,8 @@ func (sp *SessionProcessor) sessionLookupState(ctx context.Context, sessionID st
 // passed to UpsertSession, which writes it once into sessions.context
 // (JSONB) on insert. The ON CONFLICT branch deliberately does NOT
 // touch context so reconnects from the same session_id can't
-// overwrite the initial collection.
+// overwrite the initial collection. Only a client with two sources has
+// its start's context merged into the stored one (startContextMerge).
 func (sp *SessionProcessor) HandleSessionStart(ctx context.Context, e consumer.EventPayload) error {
 	identity := identityFromEvent(e)
 	if err := sp.w.UpsertAgent(ctx, identity); err != nil {
@@ -589,6 +658,13 @@ func (sp *SessionProcessor) HandleSessionStart(ctx context.Context, e consumer.E
 			)
 		}
 	}
+	if writer.HasTwoSources(e.ClientType) {
+		// After the session count, so that a failure here, which has the
+		// start redelivered, cannot leave the session uncounted.
+		if err := sp.w.MergeSessionContext(ctx, e.SessionID, contextJSON, startContextMerge(e)); err != nil {
+			return fmt.Errorf("session start: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -648,22 +724,24 @@ func (sp *SessionProcessor) bumpParentIfPresent(ctx context.Context, e consumer.
 // model field. The model column on sessions is not populated at
 // session_start (the sensor doesn't know it yet); it is updated here
 // from each post_call event so the API can return a non-null model
-// for sessions that have made LLM calls. The call's framework fills a
-// session whose session_start carried none (a framework the sensor
-// detected after init()). Failures in the model and framework update
-// are logged but do not abort processing -- the token update is
-// load-bearing.
+// for sessions that have made LLM calls. A background request of Claude
+// Code's only fills an empty one (namesSessionModel). The call's
+// framework fills a session whose session_start carried none (a
+// framework the sensor detected after init()). Failures in the model
+// and framework update are logged but do not abort processing -- the
+// token update is load-bearing.
 func (sp *SessionProcessor) HandlePostCall(ctx context.Context, e consumer.EventPayload) error {
 	skip, err := sp.handleSessionGuard(ctx, e)
 	if err != nil {
 		// consumer.ErrRetryLater: a late call of an assembled session
-		// waits for its re-attaching session_start.
+		// waits for its re-attaching session_start, or one of a client
+		// with two sources for its run's end to be stored.
 		return err
 	}
 	if skip {
 		return sp.addTokensBeforeEnd(ctx, e)
 	}
-	if err := sp.w.UpdateSessionFromCall(ctx, e.SessionID, e.Model, e.Framework); err != nil {
+	if err := sp.w.UpdateSessionFromCall(ctx, e.SessionID, e.Model, e.Framework, namesSessionModel(e)); err != nil {
 		slog.Warn("update session model and framework failed", "session_id", e.SessionID, "err", logcap.Err(err))
 	}
 	delta := 0
@@ -702,7 +780,9 @@ func (sp *SessionProcessor) HandlePostCall(ctx context.Context, e consumer.Event
 // the agent's token totals (its event row is stored either way); only
 // the order the two reached the worker differs (a redelivered call, or a
 // client that published them out of order). A call
-// published after the end is left out, as before.
+// published after the end is left out, unless its client exports its
+// telemetry after its own end and the call is dated before that end
+// (addTokensByDate).
 func (sp *SessionProcessor) addTokensBeforeEnd(ctx context.Context, e consumer.EventPayload) error {
 	if e.TokensTotal == nil || *e.TokensTotal <= 0 {
 		return nil
@@ -713,9 +793,15 @@ func (sp *SessionProcessor) addTokensBeforeEnd(ctx context.Context, e consumer.E
 		return fmt.Errorf("post call on closed session: %w", err)
 	}
 	if !added {
+		added, err = sp.addTokensByDate(ctx, e, delta)
+		if err != nil {
+			return err
+		}
+	}
+	if !added {
 		return nil
 	}
-	slog.Info("added tokens of a call published before its session ended",
+	slog.Info("added tokens of a call made before its session ended",
 		"session_id", e.SessionID,
 		"event_type", logcap.EventType(e.EventType),
 		"tokens", delta,
@@ -730,6 +816,41 @@ func (sp *SessionProcessor) addTokensBeforeEnd(ctx context.Context, e consumer.E
 		}
 	}
 	return nil
+}
+
+// addTokensByDate adds the tokens of a call its stream sequence does not
+// place before the session's end when the call is dated at or before
+// that end, for clients with two sources only. Call and end are both
+// dated on the user's machine, so no two clocks are compared. The guard
+// has the call redelivered while the end is not stored; on the last
+// delivery the tokens are left out.
+func (sp *SessionProcessor) addTokensByDate(ctx context.Context, e consumer.EventPayload, delta int) (added bool, err error) {
+	if !writer.HasTwoSources(e.ClientType) {
+		return false, nil
+	}
+	timing, err := sp.w.CallTiming(ctx, e.SessionID, eventTime(e))
+	if err != nil {
+		return false, fmt.Errorf("post call on closed session: %w", err)
+	}
+	switch timing {
+	case writer.BeforeEnd:
+		added, err = sp.w.AddTokensByDate(ctx, e.SessionID, delta)
+		if err != nil {
+			return false, fmt.Errorf("post call on closed session: %w", err)
+		}
+		return added, nil
+	case writer.EndNotStored:
+		if !e.FinalDelivery {
+			// A start stored since the guard looked.
+			return false, consumer.ErrRetryLater
+		}
+		slog.Warn("left out the tokens of a late call: its session's end is not stored",
+			"session_id", e.SessionID,
+			"event_type", logcap.EventType(e.EventType),
+			"tokens", delta,
+		)
+	}
+	return false, nil
 }
 
 // HandleMCPServerAttached UPSERTs an MCP server fingerprint into
@@ -809,23 +930,13 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-// HandleSessionEnd closes the session and reports whether it did.
-// Unlike the other handlers, session_end deliberately bypasses
-// handleSessionGuard: closing a stale or lost session should transition
-// it directly to closed, not flicker through active, and a teardown
-// signal for a session the server never saw must not lazy-create a
-// closed row.
-//
-// The end is applied in one guarded statement (SettleSessionEnd): an
-// open row whose current run began before the end was published is
-// closed with the end's sequence; a row that is already closed keeps
-// its close and takes a greater closed_seq, so a session_start queued
-// between a run's end and the next run's end cannot revive a session
-// whose later run has also ended, while an end at or below the stored
-// closed_seq is a duplicate that costs no write; an end published
-// before the row's current run began matches nothing and is recorded as
-// an event without closing anything (superseded_session_end). Unknown
-// sequences (zero) stand the ordering rule down.
+// HandleSessionEnd decides whether a session_end can be stored: a nil
+// error means its session has a row, which StoreSessionEnd then settles
+// the end on. Unlike the other handlers, session_end deliberately
+// bypasses handleSessionGuard: closing a stale or lost session should
+// transition it directly to closed, not flicker through active, and a
+// teardown signal for a session the server never saw must not
+// lazy-create a closed row.
 //
 // The row can be missing because the session_end reached the worker
 // before its session_start (a client published them out of order, or
@@ -836,89 +947,97 @@ func nilIfEmpty(s string) any {
 // ACK with no event row. Letting the insert run would fail the sessions
 // foreign key and spend the retry budget on an opaque "process error".
 //
-// Once the end has settled on an existing row, a row that no agent owns
-// yet (a parent stub whose own session_start never reached the worker,
-// such as a root start the client gave up on) is claimed for the agent
-// the end names and counted once (claimOwnerlessRow). Like the end
-// itself, the claim never creates a row.
-func (sp *SessionProcessor) HandleSessionEnd(ctx context.Context, e consumer.EventPayload) (closed bool, err error) {
-	closed, err = sp.applySessionEnd(ctx, e)
-	if err == nil {
-		// A nil error means the row exists: the end closed it, found
-		// it already closed, or found it opened by a later start. The
-		// claim reads the row after the settle, so it also sees a stub
-		// a child's session_start wrote while this end was settling.
-		sp.claimOwnerlessRow(ctx, e)
+// A row that no agent owns yet (a parent stub whose own session_start
+// never reached the worker, such as a root start the client gave up on)
+// is claimed for the agent the end names and counted once
+// (claimOwnerlessRow). Like the end itself, the claim never creates a
+// row. It runs before the end is stored: a copy of a stored end is
+// dropped before it reaches this handler, so a claim the worker did not
+// live to make after the store would never be made.
+func (sp *SessionProcessor) HandleSessionEnd(ctx context.Context, e consumer.EventPayload) error {
+	state, err := sp.lookupState(ctx, e.SessionID)
+	if err != nil {
+		return fmt.Errorf("session end: look up %s: %w", e.SessionID, err)
 	}
-	return closed, err
+	if state == sessionLookupMissing {
+		if !e.FinalDelivery {
+			return consumer.ErrRetryLater
+		}
+		// We deliberately do NOT lazy-create on session_end -- a
+		// teardown signal for a session we never saw should not
+		// retroactively manifest a closed row. Log + counter + ACK
+		// without an event row (ErrEventDropped).
+		metrics.IncrDropped(metrics.ReasonOrphanSessionEnd)
+		slog.Warn("dropped orphan session_end",
+			"session_id", e.SessionID,
+			"reason", string(metrics.ReasonOrphanSessionEnd),
+		)
+		return ErrEventDropped
+	}
+	sp.claimOwnerlessRow(ctx, e)
+	return nil
 }
 
-// applySessionEnd settles a session_end on its row (see HandleSessionEnd).
-func (sp *SessionProcessor) applySessionEnd(ctx context.Context, e consumer.EventPayload) (closed bool, err error) {
-	// At most two attempts: a statement that matched nothing because
-	// the row did not exist yet is repeated once the read finds the row
-	// (another goroutine lazily created, upserted or even closed it in
-	// between), so a second miss means the row really predates this end
-	// or is closed by an end at or past it.
-	for attempt := 0; ; attempt++ {
-		applied, closedNow, err := sp.settleRow(ctx, e.SessionID, e.StreamSeq, eventTime(e))
-		if err != nil {
-			return false, err
-		}
-		if applied {
-			if closedNow {
-				return true, nil
-			}
-			// Duplicate session_end on a closed row. Idempotent by
-			// design; log and skip (a later end has left its
-			// sequence behind).
-			metrics.IncrDropped(metrics.ReasonClosedSessionSkip)
-			slog.Warn("skipping event for closed session",
-				"session_id", e.SessionID,
-				"event_type", "session_end",
-			)
-			return false, nil
-		}
-		state, err := sp.lookupState(ctx, e.SessionID)
-		if err != nil {
-			return false, fmt.Errorf("session end: look up %s: %w", e.SessionID, err)
-		}
-		if state == sessionLookupMissing {
-			if !e.FinalDelivery {
-				return false, consumer.ErrRetryLater
-			}
-			// We deliberately do NOT lazy-create on session_end -- a
-			// teardown signal for a session we never saw should not
-			// retroactively manifest a closed row. Log + counter + ACK
-			// without an event row (ErrEventDropped).
-			metrics.IncrDropped(metrics.ReasonOrphanSessionEnd)
-			slog.Warn("dropped orphan session_end",
-				"session_id", e.SessionID,
-				"reason", string(metrics.ReasonOrphanSessionEnd),
-			)
-			return false, ErrEventDropped
-		}
-		if attempt == 0 {
-			continue
-		}
-		if state == sessionLookupClosed {
-			// Already closed by this end or a later one: a duplicate,
-			// idempotent by design, that cost no write. Log and skip.
-			metrics.IncrDropped(metrics.ReasonClosedSessionSkip)
-			slog.Warn("skipping event for closed session",
-				"session_id", e.SessionID,
-				"event_type", "session_end",
-			)
-			return false, nil
-		}
+// StoreSessionEnd settles a session_end on its session's row and stores
+// its event, row, in one transaction (writer.InsertSessionEnd): the run
+// is never read as closed without its end. closed reports whether this
+// end closed the row. A failure leaves the run as it was, for the
+// redelivery to end; when every delivery fails the run stays open and
+// ages to stale and lost until the reaper closes it.
+//
+// An open row whose current run began before the end was published is
+// closed with the end's sequence. A row that is already closed keeps its
+// close and takes a greater closed_seq, so a session_start queued
+// between a run's end and the next run's end cannot revive a session
+// whose later run has also ended, while an end at or below the stored
+// closed_seq is a duplicate that writes nothing to the row. An end
+// published before the row's current run began closes nothing
+// (superseded_session_end). Each is stored as an event. Unknown
+// sequences (zero) stand the ordering rule down.
+func (sp *SessionProcessor) StoreSessionEnd(ctx context.Context, e consumer.EventPayload, row writer.EventRow, hasContent bool) (eventID string, closed bool, err error) {
+	in := &endInserter{insert: sp.insertEnd, closedSeq: e.StreamSeq, endedAt: eventTime(e)}
+	if in.insert == nil {
+		in.insert = sp.w.InsertSessionEnd
+	}
+	eventID, err = storeEvent(ctx, in, e, row, hasContent)
+	if err != nil {
+		return "", false, err
+	}
+	switch in.outcome {
+	case writer.EndDuplicate:
+		metrics.IncrDropped(metrics.ReasonClosedSessionSkip)
+		slog.Warn("skipping event for closed session",
+			"session_id", e.SessionID,
+			"event_type", "session_end",
+		)
+	case writer.EndSuperseded:
 		metrics.IncrDropped(metrics.ReasonSupersededSessionEnd)
 		slog.Warn("session_end predates the session's current run; recorded without closing",
 			"session_id", e.SessionID,
 			"reason", string(metrics.ReasonSupersededSessionEnd),
 			"end_seq", e.StreamSeq,
 		)
-		return false, nil
 	}
+	return eventID, in.outcome == writer.EndClosed, nil
+}
+
+// endInserter is storeEvent's inserter for a session_end: each insert
+// also settles the end on its session's row, in the same transaction,
+// and outcome is what the insert that succeeded did there.
+type endInserter struct {
+	insert    insertEndFunc
+	closedSeq uint64
+	endedAt   time.Time
+	outcome   writer.EndOutcome
+}
+
+func (i *endInserter) InsertEvent(ctx context.Context, row writer.EventRow) (string, error) {
+	return i.InsertEventWithContent(ctx, row, nil)
+}
+
+func (i *endInserter) InsertEventWithContent(ctx context.Context, row writer.EventRow, content json.RawMessage) (eventID string, err error) {
+	eventID, i.outcome, err = i.insert(ctx, row, content, i.closedSeq, i.endedAt)
+	return eventID, err
 }
 
 // StartReconciler runs a background loop that ticks every `interval`

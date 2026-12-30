@@ -66,6 +66,14 @@ type Config struct {
 	// hour is a typo (see the constant). Load() panics on a value
 	// outside that range.
 	ReconcilerIntervalSecs int
+	// OTLPContent is whether content from OTLP sources may be stored:
+	// OTLPContentDeclared (the default) or OTLPContentOff. Ingestion
+	// reads the same variable; a deployment that runs the two apart gives
+	// both the same value.
+	//
+	// Env: FLIGHTDECK_OTLP_CONTENT. Load() panics on any other value: a
+	// typo in a privacy setting must not fall back to the permissive one.
+	OTLPContent string
 	// MetricsPort is the port of the workers' metrics listener, which
 	// serves the counter registry at /metrics. Zero turns the listener
 	// off.
@@ -74,6 +82,15 @@ type Config struct {
 	// panics on a value outside 0..maxPort.
 	MetricsPort int
 }
+
+// The values of FLIGHTDECK_OTLP_CONTENT.
+const (
+	// OTLPContentDeclared stores the content of a session whose source
+	// declared capture.
+	OTLPContentDeclared = "declared"
+	// OTLPContentOff stores no content of a session that came over OTLP.
+	OTLPContentOff = "off"
+)
 
 // Load reads configuration from environment variables.
 // Panics on missing required values -- fail fast on misconfiguration.
@@ -85,7 +102,12 @@ func Load() Config {
 		ShutdownTimeoutSecs:    envIntOrDefault("SHUTDOWN_TIMEOUT_SECS", 30),
 		OrphanTimeoutHours:     envIntOrDefault("FLIGHTDECK_ORPHAN_TIMEOUT_HOURS", 24),
 		ReconcilerIntervalSecs: envIntOrDefault("FLIGHTDECK_RECONCILER_INTERVAL_SECS", 60),
+		OTLPContent:            envOrDefault("FLIGHTDECK_OTLP_CONTENT", OTLPContentDeclared),
 		MetricsPort:            envIntOrDefault("FLIGHTDECK_METRICS_PORT", defaultMetricsPort),
+	}
+	if cfg.OTLPContent != OTLPContentDeclared && cfg.OTLPContent != OTLPContentOff {
+		panic(fmt.Sprintf("FLIGHTDECK_OTLP_CONTENT must be %q (content is kept when the exporter declares it) or %q (never), got %q",
+			OTLPContentDeclared, OTLPContentOff, cfg.OTLPContent))
 	}
 	if cfg.MetricsPort < 0 || cfg.MetricsPort > maxPort {
 		panic(fmt.Sprintf(

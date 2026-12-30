@@ -1,0 +1,250 @@
+{
+ "scenario": "stop-json",
+ "about": "three runs that a hook ends with continue: false, at BeforeAgent, at BeforeModel and at BeforeTool; each still exits 0 and reports its prompt and its SessionEnd hook",
+ "agent": "gemini-cli",
+ "version": "0.74.1",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "gemini",
+   "-m",
+   "gemini-3.5-flash-lite",
+   "-o",
+   "stream-json",
+   "-p",
+   "Read the file note.txt and reply with its second line only"
+  ],
+  [
+   "gemini",
+   "-m",
+   "gemini-3.5-flash-lite",
+   "-o",
+   "stream-json",
+   "-p",
+   "Read the file note.txt and reply with its second line only"
+  ],
+  [
+   "gemini",
+   "-m",
+   "gemini-3.5-flash-lite",
+   "-o",
+   "stream-json",
+   "-p",
+   "Read the file note.txt and reply with its second line only"
+  ]
+ ],
+ "config": [
+  "{\n \"general\": {\n  \"enableAutoUpdate\": false,\n  \"enableAutoUpdateNotification\": false\n },\n \"privacy\": {\n  \"usageStatisticsEnabled\": false\n },\n \"security\": {\n  \"auth\": {\n   \"selectedType\": \"gemini-api-key\"\n  }\n },\n \"telemetry\": {\n  \"enabled\": true,\n  \"target\": \"local\",\n  \"otlpProtocol\": \"http\",\n  \"otlpEndpoint\": \"http://127.0.0.1:4318\",\n  \"otlpHeaders\": {\n   \"Authorization\": \"Bearer tok_dev\",\n   \"x-flightdeck-attributes\": \"flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host\"\n  },\n  \"logPrompts\": true\n },\n \"hooks\": {\n  \"SessionStart\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"SessionEnd\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeAgent\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeModel\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeTool\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ]\n }\n}"
+ ],
+ "runs": [
+  {
+   "session": "4fcfaac8-7bc1-4f3a-8780-25ffbfa4ab31",
+   "status": "success",
+   "stats": {
+    "total_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cached": 0,
+    "input": 0,
+    "duration_ms": 40,
+    "tool_calls": 0,
+    "models": {}
+   },
+   "exit_code": 0,
+   "model_requests": 0,
+   "hooks_answer": [
+    {
+     "event": "BeforeAgent",
+     "contains": "",
+     "answer": {
+      "continue": false,
+      "stopReason": "Flightdeck: stopped for the recording"
+     }
+    }
+   ]
+  },
+  {
+   "session": "facadaa6-2899-4915-849f-f9e32f44f7e6",
+   "status": "success",
+   "stats": {
+    "total_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cached": 0,
+    "input": 0,
+    "duration_ms": 94,
+    "tool_calls": 0,
+    "models": {}
+   },
+   "exit_code": 0,
+   "model_requests": 0,
+   "hooks_answer": [
+    {
+     "event": "BeforeModel",
+     "contains": "",
+     "answer": {
+      "continue": false,
+      "stopReason": "Flightdeck: stopped for the recording"
+     }
+    }
+   ]
+  },
+  {
+   "session": "3eb2eccb-f0b4-43bb-9b11-66f77e0e8fe2",
+   "status": "success",
+   "stats": {
+    "total_tokens": 115,
+    "input_tokens": 100,
+    "output_tokens": 7,
+    "cached": 40,
+    "input": 60,
+    "duration_ms": 211,
+    "tool_calls": 1,
+    "models": {
+     "stub-model": {
+      "total_tokens": 115,
+      "input_tokens": 100,
+      "output_tokens": 7,
+      "cached": 40,
+      "input": 60
+     }
+    }
+   },
+   "exit_code": 0,
+   "model_requests": 1,
+   "hooks_answer": [
+    {
+     "event": "BeforeTool",
+     "contains": "",
+     "answer": {
+      "continue": false,
+      "stopReason": "Flightdeck: stopped for the recording"
+     }
+    }
+   ]
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205249540834556"
+  },
+  {
+   "file": "002-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205249541188936"
+  },
+  {
+   "file": "003-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205254282052640"
+  },
+  {
+   "file": "004-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205254282439870"
+  },
+  {
+   "file": "005-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205258842609097"
+  },
+  {
+   "file": "006-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205258842884670"
+  },
+  {
+   "file": "007-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205258843055036"
+  }
+ ],
+ "hooks": [
+  {
+   "file": "hooks/01-SessionStart.json",
+   "event": "SessionStart",
+   "started_unix_nano": "1798205249443635384"
+  },
+  {
+   "file": "hooks/02-BeforeAgent.json",
+   "event": "BeforeAgent",
+   "started_unix_nano": "1798205249483904298"
+  },
+  {
+   "file": "hooks/03-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798205249522587392"
+  },
+  {
+   "file": "hooks/04-SessionStart.json",
+   "event": "SessionStart",
+   "started_unix_nano": "1798205254124603344"
+  },
+  {
+   "file": "hooks/05-BeforeAgent.json",
+   "event": "BeforeAgent",
+   "started_unix_nano": "1798205254173745739"
+  },
+  {
+   "file": "hooks/06-BeforeModel.json",
+   "event": "BeforeModel",
+   "started_unix_nano": "1798205254222122442"
+  },
+  {
+   "file": "hooks/07-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798205254262535657"
+  },
+  {
+   "file": "hooks/08-SessionStart.json",
+   "event": "SessionStart",
+   "started_unix_nano": "1798205258567198913"
+  },
+  {
+   "file": "hooks/09-BeforeAgent.json",
+   "event": "BeforeAgent",
+   "started_unix_nano": "1798205258608834947"
+  },
+  {
+   "file": "hooks/10-BeforeModel.json",
+   "event": "BeforeModel",
+   "started_unix_nano": "1798205258654684131"
+  },
+  {
+   "file": "hooks/11-BeforeTool.json",
+   "event": "BeforeTool",
+   "started_unix_nano": "1798205258778519615"
+  },
+  {
+   "file": "hooks/12-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798205258820361287"
+  }
+ ]
+}

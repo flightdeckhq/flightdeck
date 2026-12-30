@@ -4,6 +4,7 @@ import { ClientType, isClientType } from "@/lib/agent-identity";
 import { ClientTypePill } from "@/components/facets/ClientTypePill";
 import { TelemetrySourcePill } from "@/components/facets/TelemetrySourcePill";
 import { StateChip } from "@/components/search/StateChip";
+import { PaletteRowBoundary } from "@/components/search/PaletteRowBoundary";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 
 interface RecentAgentsProps {
@@ -67,24 +68,25 @@ export function RecentAgents({ onSelect }: RecentAgentsProps) {
           ? agent.client_type
           : null;
         return (
-          <button
-            key={agent.agent_id}
-            type="button"
-            className="flex w-full items-center gap-3 px-3 py-2 text-left text-xs text-text-muted transition-colors hover:bg-surface-hover"
-            onClick={() => onSelect(agent)}
-          >
-            {typedClient === ClientType.ClaudeCode && <ClaudeCodeLogo size={12} />}
-            {typedClient && (
-              <ClientTypePill clientType={typedClient} size="compact" />
-            )}
-            <TelemetrySourcePill
-              telemetry={agent.telemetry}
-              clientType={agent.client_type}
-              testId="recent-agent-telemetry-source"
-            />
-            <StateChip state={agent.state} />
-            <span className="font-medium text-text">{agent.agent_name}</span>
-          </button>
+          <PaletteRowBoundary key={agent.agent_id} recordId={agent.agent_id}>
+            <button
+              type="button"
+              className="flex w-full items-center gap-3 px-3 py-2 text-left text-xs text-text-muted transition-colors hover:bg-surface-hover"
+              onClick={() => onSelect(agent)}
+            >
+              {typedClient === ClientType.ClaudeCode && <ClaudeCodeLogo size={12} />}
+              {typedClient && (
+                <ClientTypePill clientType={typedClient} size="compact" />
+              )}
+              <TelemetrySourcePill
+                telemetry={agent.telemetry}
+                clientType={agent.client_type}
+                testId="recent-agent-telemetry-source"
+              />
+              <StateChip state={agent.state} />
+              <span className="font-medium text-text">{agent.agent_name}</span>
+            </button>
+          </PaletteRowBoundary>
         );
       })}
     </div>

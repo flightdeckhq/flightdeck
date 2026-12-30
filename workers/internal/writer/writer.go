@@ -394,6 +394,26 @@ func (w *Writer) SessionCapturePosture(ctx context.Context, sessionID string) (k
 	return true, *posture, nil
 }
 
+// SessionTelemetry reads context.telemetry of the session's row: how the
+// session was reported ("otlp", "otlp+hooks"), empty when its context
+// does not say. known is false when the row does not exist or has no
+// capture posture, so its session_start, which brings the context, has
+// not been processed yet.
+func (w *Writer) SessionTelemetry(ctx context.Context, sessionID string) (telemetry string, known bool, err error) {
+	err = w.db.Reader().QueryRowContext(ctx,
+		`SELECT COALESCE(`+w.db.Dialect.JSONText("context", "telemetry")+`, ''), capture_prompts IS NOT NULL
+		FROM sessions WHERE session_id = $1`,
+		canonicalUUID(sessionID),
+	).Scan(&telemetry, &known)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read telemetry of %s: %w", sessionID, err)
+	}
+	return telemetry, known, nil
+}
+
 // UpgradeSessionContext fills in the sessions.context column on a row
 // whose context is either NULL (lazy-create) or the empty JSON
 // object “{}“. Once the column holds real data, the stored value is
@@ -421,7 +441,8 @@ func (w *Writer) SessionCapturePosture(ctx context.Context, sessionID string) (k
 // any non-closed state (active, idle, stale->active, lost->active,
 // or lazy-created). Closed rows are skipped one level up -- a user
 // explicitly ended the session and we do not rewrite their context
-// retroactively.
+// retroactively. The sessions of a client with two sources go through
+// MergeSessionContext instead.
 func (w *Writer) UpgradeSessionContext(ctx context.Context, sessionID string, contextJSON []byte) error {
 	if len(contextJSON) == 0 {
 		return nil
@@ -435,6 +456,9 @@ func (w *Writer) UpgradeSessionContext(ctx context.Context, sessionID string, co
 
 // AppendMCPServerToContext UPSERTs a single MCP server fingerprint
 // dict into “sessions.context.mcp_servers“.
+// The list is client-supplied: an element that is not an object (a
+// server given by name alone) stays and matches nothing, and a value
+// that is not an array is replaced by one.
 // Idempotent dedup by (name, server_url) tuple — re-emitted
 // “mcp_server_attached“ events from a framework reconnecting to
 // the same server become no-ops at the row level. Drives live
@@ -524,10 +548,22 @@ type EventRow struct {
 	Payload []byte
 }
 
-// InsertEvent inserts a new event record (metadata only) and returns the
-// event ID.
+// holdsContent is the row's events.holds_content: whether it is stored
+// with captured content anywhere, in event_content or inline in the
+// payload. A payload that cannot be read counts as holding some.
+func (row EventRow) holdsContent() bool {
+	if row.HasContent {
+		return true
+	}
+	_, held, err := RemoveInlineContent(row.EventType, row.Payload)
+	return held || err != nil
+}
+
+// InsertEvent inserts a new event record without an event_content row
+// and returns the event ID.
 func (w *Writer) InsertEvent(ctx context.Context, row EventRow) (string, error) {
-	return insertEvent(ctx, w.db, row)
+	eventID, _, err := insertEvent(ctx, w.db, row)
+	return eventID, err
 }
 
 // InsertEventWithContent inserts an event and its captured content in
@@ -541,6 +577,12 @@ func (w *Writer) InsertEvent(ctx context.Context, row EventRow) (string, error) 
 // transient failure of the content insert, is returned unwrapped with
 // nothing written, so the caller's redelivery can retry the whole
 // event.
+//
+// When the event is already stored under this id, its content row is
+// written only while the stored event has has_content. A copy that
+// arrives after the event's content was removed, or for an event stored
+// without any, would otherwise put content beside an event that says it
+// has none, where nothing serves it and nothing removes it.
 func (w *Writer) InsertEventWithContent(ctx context.Context, row EventRow, content json.RawMessage) (string, error) {
 	c, err := parseEventContent(content)
 	if err != nil {
@@ -552,24 +594,130 @@ func (w *Writer) InsertEventWithContent(ctx context.Context, row EventRow, conte
 	}
 	// A no-op once Commit has succeeded.
 	defer func() { _ = tx.Rollback() }()
-	eventID, err := insertEvent(ctx, tx, row)
+	eventID, contentStored, err := w.insertEventWithContent(ctx, tx, row, c)
 	if err != nil {
-		return "", err
-	}
-	if err := insertEventContent(ctx, tx, eventID, row.SessionID, c); err != nil {
-		if storage.IsDataError(err) {
-			return "", fmt.Errorf("%w: %w", ErrEventContent, err)
-		}
 		return "", err
 	}
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("commit event transaction: %w", err)
 	}
-	warnDroppedSystem(c, row.EventType, row.SessionID)
+	if contentStored {
+		warnDroppedSystem(c, row.EventType, row.SessionID)
+	}
 	return eventID, nil
 }
 
-func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
+// insertEventWithContent is InsertEventWithContent's writes on the
+// caller's transaction. contentStored is false when a copy of the event
+// was already stored without content, which leaves the copy as it is.
+func (w *Writer) insertEventWithContent(ctx context.Context, tx querier, row EventRow, c eventContent) (eventID string, contentStored bool, err error) {
+	eventID, inserted, err := insertEvent(ctx, tx, row)
+	if err != nil {
+		return "", false, err
+	}
+	if !inserted {
+		var hasContent bool
+		if err := tx.QueryRowContext(ctx, w.q.storedHasContent, eventID, row.OccurredAt).Scan(&hasContent); err != nil {
+			return "", false, fmt.Errorf("read the stored copy of event %s: %w", eventID, err)
+		}
+		if !hasContent {
+			return eventID, false, nil
+		}
+	}
+	if err := insertEventContent(ctx, tx, eventID, row.SessionID, c); err != nil {
+		if storage.IsDataError(err) {
+			return "", false, fmt.Errorf("%w: %w", ErrEventContent, err)
+		}
+		return "", false, err
+	}
+	return eventID, true, nil
+}
+
+// EndOutcome is what a session_end did to its session's row.
+type EndOutcome int
+
+const (
+	// EndClosed: the end closed the row.
+	EndClosed EndOutcome = iota
+	// EndDuplicate: the row was closed already, by this end or another.
+	EndDuplicate
+	// EndSuperseded: the row's current run began after the end was
+	// published, and stays open.
+	EndSuperseded
+)
+
+// InsertSessionEnd settles a session_end on its session's row
+// (settleSessionEnd) and stores its event in one transaction, so a
+// reader never finds a run closed without the end that closed it, and a
+// failure of either write leaves the run open for the redelivery to
+// close. The event is stored whatever the outcome.
+//
+// content is nil for an end without any; otherwise it is stored with the
+// event as InsertEventWithContent does, and content that can never be
+// stored returns an error wrapping ErrEventContent with nothing written.
+//
+// The row must exist: an end that finds none is an error, as its event
+// could not be stored either.
+func (w *Writer) InsertSessionEnd(
+	ctx context.Context, row EventRow, content json.RawMessage, closedSeq uint64, endedAt time.Time,
+) (eventID string, outcome EndOutcome, err error) {
+	var c eventContent
+	if content != nil {
+		if c, err = parseEventContent(content); err != nil {
+			return "", 0, fmt.Errorf("%w: %w", ErrEventContent, err)
+		}
+	}
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", 0, fmt.Errorf("begin session end transaction: %w", err)
+	}
+	// A no-op once Commit has succeeded.
+	defer func() { _ = tx.Rollback() }()
+
+	applied, closedNow, err := w.settleSessionEnd(ctx, tx, row.SessionID, closedSeq, endedAt)
+	if err != nil {
+		return "", 0, err
+	}
+	switch {
+	case closedNow:
+		outcome = EndClosed
+	case applied:
+		outcome = EndDuplicate
+	default:
+		var state string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT state FROM sessions WHERE session_id = $1`, canonicalUUID(row.SessionID),
+		).Scan(&state); err != nil {
+			return "", 0, fmt.Errorf("read the state of session %s: %w", row.SessionID, err)
+		}
+		outcome = EndSuperseded
+		if state == "closed" {
+			outcome = EndDuplicate
+		}
+	}
+
+	contentStored := false
+	if content != nil {
+		eventID, contentStored, err = w.insertEventWithContent(ctx, tx, row, c)
+	} else {
+		eventID, _, err = insertEvent(ctx, tx, row)
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", 0, fmt.Errorf("commit session end transaction: %w", err)
+	}
+	if contentStored {
+		warnDroppedSystem(c, row.EventType, row.SessionID)
+	}
+	return eventID, outcome, nil
+}
+
+// insertEvent inserts the row and returns its id. inserted is false when
+// an event with this id and time is already stored, which leaves the
+// stored one as it is.
+func insertEvent(ctx context.Context, q querier, row EventRow) (id string, inserted bool, err error) {
 	// Cache columns are NOT NULL DEFAULT 0; coalesce nil pointers to 0 rather
 	// than relying on a NULL insert, which the column definition rejects.
 	cacheRead := int64(0)
@@ -586,19 +734,26 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 	// (id, occurred_at) DO NOTHING gives idempotent retry semantics —
 	// a sensor flush retried after a transient ingestion failure lands
 	// cleanly even if the first attempt's commit raced.
-	id := canonicalUUID(row.SensorEventID)
+	id = canonicalUUID(row.SensorEventID)
 	if id == "" {
 		id = NewUUID()
 	}
+	cost, costSource := storedCost(row.CostReported), row.CostSource
+	if cost == nil && row.CostReported != nil {
+		// The columns are set together or not at all.
+		costSource = ""
+		slog.Warn("reported cost does not fit its column; storing the event without it",
+			"event_type", logcap.EventType(row.EventType), "session_id", logcap.ID(row.SessionID))
+	}
 	var eventID string
-	err := q.QueryRowContext(ctx, `
+	err = q.QueryRowContext(ctx, `
 		INSERT INTO events (
 			id, session_id, flavor, event_type, model,
 			tokens_input, tokens_output, tokens_total,
 			tokens_cache_read, tokens_cache_creation, tokens_reasoning,
 			model_requested, model_served, provider, billing_mode, platform,
 			cost_reported, cost_source,
-			latency_ms, tool_name, has_content, occurred_at, payload
+			latency_ms, tool_name, has_content, occurred_at, payload, holds_content
 		)
 		VALUES (
 			$1, $2, $3, $4, NULLIF($5, ''),
@@ -606,7 +761,7 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 			$9, $10, $11,
 			NULLIF($12, ''), NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''),
 			$17, NULLIF($18, ''),
-			$19, $20, $21, $22, $23
+			$19, $20, $21, $22, $23, $24
 		)
 		ON CONFLICT (id, occurred_at) DO NOTHING
 		RETURNING CAST(id AS TEXT)
@@ -615,8 +770,9 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 		row.TokensInput, row.TokensOutput, row.TokensTotal,
 		cacheRead, cacheCreation, row.TokensReasoning,
 		row.ModelRequested, row.ModelServed, row.Provider, row.BillingMode, row.Platform,
-		row.CostReported, row.CostSource,
+		cost, costSource,
 		row.LatencyMs, row.ToolName, row.HasContent, row.OccurredAt, jsonArg(row.Payload),
+		row.holdsContent(),
 	).Scan(&eventID)
 	if err != nil {
 		// ON CONFLICT DO NOTHING suppresses the insert and returns no
@@ -624,11 +780,11 @@ func insertEvent(ctx context.Context, q querier, row EventRow) (string, error) {
 		// back to the caller so downstream notify + content writes
 		// reference the canonical row that already exists.
 		if errors.Is(err, sql.ErrNoRows) {
-			return id, nil
+			return id, false, nil
 		}
-		return "", fmt.Errorf("insert event: %w", err)
+		return "", false, fmt.Errorf("insert event: %w", err)
 	}
-	return eventID, nil
+	return eventID, true, nil
 }
 
 // InsertEventContent inserts prompt capture content into event_content.
@@ -707,7 +863,8 @@ func insertEventContent(ctx context.Context, q querier, eventID, sessionID strin
 // HandlePostCall's path (a call, tool call, error or signal) on its
 // session. Idempotent and backward-compatible: an empty *model* keeps the
 // stored one (NULLIF maps "" to NULL, and COALESCE keeps the prior value),
-// so sessions with no post_call keep model = NULL.
+// so sessions with no post_call keep model = NULL. With *replaceModel*
+// false the model only fills a session that has none.
 //
 // *framework* fills sessions.framework only while it is NULL: the
 // session_start carried none because the sensor detected the framework
@@ -728,11 +885,11 @@ func insertEventContent(ctx context.Context, q querier, eventID, sessionID strin
 // carries its version as context.claude_code_version and no frameworks
 // entry. Nothing is written when the call brings neither a model nor a
 // framework to fill.
-func (w *Writer) UpdateSessionFromCall(ctx context.Context, sessionID, model, framework string) error {
+func (w *Writer) UpdateSessionFromCall(ctx context.Context, sessionID, model, framework string, replaceModel bool) error {
 	if model == "" && framework == "" {
 		return nil
 	}
-	_, err := w.db.ExecContext(ctx, w.q.updateSessionFromCall, canonicalUUID(sessionID), model, framework)
+	_, err := w.db.ExecContext(ctx, w.q.updateSessionFromCall, canonicalUUID(sessionID), model, framework, replaceModel)
 	if err != nil {
 		return fmt.Errorf("update model and framework for %s: %w", sessionID, err)
 	}
@@ -1186,7 +1343,8 @@ func (w *Writer) BumpAgentSessionCount(ctx context.Context, agentID string) erro
 	return nil
 }
 
-// SettleSessionEnd applies a session_end to its row: an open row whose
+// settleSessionEnd applies a session_end to its row, on the transaction
+// that stores the end's event (InsertSessionEnd): an open row whose
 // current run began before the end was published (start_seq below the
 // end's sequence, or either unknown) is closed and records the end's
 // sequence; a row that is already closed keeps its close but takes a
@@ -1208,18 +1366,18 @@ func (w *Writer) BumpAgentSessionCount(ctx context.Context, agentID string) erro
 // no match means the row is missing, already closed by this or a later
 // end, or opened by a later start, which the caller tells apart with a
 // read. Whether this call closed the row is the row's state before the
-// write, read under the row lock (Postgres) or inside the write
-// transaction (SQLite), so it holds whatever date the close wrote: an
+// write, read under the row lock (Postgres) or under the transaction's
+// write lock (SQLite), so it holds whatever date the close wrote: an
 // event-dated ended_at can equal the one already stored (a
 // re-attachment's end is dated at the original end), so comparing it
 // with the clock or with the end's own time would not tell a close from
 // a duplicate.
-func (w *Writer) SettleSessionEnd(ctx context.Context, sessionID string, closedSeq uint64, endedAt time.Time) (applied, closedNow bool, err error) {
+func (w *Writer) settleSessionEnd(ctx context.Context, tx querier, sessionID string, closedSeq uint64, endedAt time.Time) (applied, closedNow bool, err error) {
 	sessionID = canonicalUUID(sessionID)
 	if w.db.Backend == storage.SQLite {
-		return w.settleSessionEndSQLite(ctx, sessionID, seqParam(closedSeq), timeParam(endedAt))
+		return w.settleSessionEndSQLite(ctx, tx, sessionID, seqParam(closedSeq), timeParam(endedAt))
 	}
-	err = w.db.QueryRowContext(ctx, w.q.settleSessionEnd, sessionID, seqParam(closedSeq), timeParam(endedAt)).Scan(&closedNow)
+	err = tx.QueryRowContext(ctx, w.q.settleSessionEnd, sessionID, seqParam(closedSeq), timeParam(endedAt)).Scan(&closedNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
@@ -1409,6 +1567,7 @@ type queries struct {
 	bumpAgentSessionCount string
 	markStale             string
 	markLost              string
+	callTiming            string
 
 	// Per-backend statements (queries_postgres.go, queries_sqlite.go).
 	upsertSessionClaim    string
@@ -1417,13 +1576,16 @@ type queries struct {
 	appendMCPServer       string
 	updateSessionFromCall string
 	// bumpParent and settleSessionEnd are the Postgres single-statement
-	// forms; SQLite runs the transaction forms in queries_sqlite.go.
+	// forms; SQLite runs the two-statement forms in queries_sqlite.go.
 	bumpParent       string
 	settleSessionEnd string
 	// reapOrphans is the Postgres single-statement form.
 	reapOrphans string
 	// backfillSelect claims a batch of events to rewrite.
 	backfillSelect string
+	// storedHasContent reads has_content of the stored event with an id
+	// and time.
+	storedHasContent string
 }
 
 // nowMarker and cutoffMarker stand, in the shared statements, for the
@@ -1513,6 +1675,7 @@ func newQueries(db *storage.DB) queries {
 	q.bumpAgentSessionCount = render(bumpAgentSessionCountSQL)
 	q.markStale = render(markStaleSQL)
 	q.markLost = render(markLostSQL)
+	q.callTiming = fmt.Sprintf(callTimingSQL, d.JSONText("payload", "close_reason"))
 	q.upsertSessionClaim = render(q.upsertSessionClaim)
 	q.upsertSessionRefresh = render(q.upsertSessionRefresh)
 	q.bumpParent = render(q.bumpParent)

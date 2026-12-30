@@ -1,0 +1,86 @@
+{
+ "scenario": "gemini-protobuf",
+ "about": "the same run on a Gemini model that thinks (GoogleModel)",
+ "framework": "pydantic-ai",
+ "instrumentation": "built in (Agent.instrument_all, InstrumentationSettings version 5)",
+ "model": "google gemini-3.1-flash-lite",
+ "protocol": "http/protobuf",
+ "env": {},
+ "runner_args": [
+  "gemini"
+ ],
+ "outcome": "completed",
+ "provider_calls": [
+  {
+   "path": "/v1beta/models/gemini-3.1-flash-lite:generateContent",
+   "status": 200,
+   "usage": {
+    "promptTokenCount": 74,
+    "candidatesTokenCount": 16,
+    "totalTokenCount": 533,
+    "promptTokensDetails": [
+     {
+      "modality": "TEXT",
+      "tokenCount": 74
+     }
+    ],
+    "thoughtsTokenCount": 443,
+    "serviceTier": "standard"
+   }
+  },
+  {
+   "path": "/v1beta/models/gemini-3.1-flash-lite:generateContent",
+   "status": 200,
+   "usage": {
+    "promptTokenCount": 556,
+    "candidatesTokenCount": 13,
+    "totalTokenCount": 592,
+    "promptTokensDetails": [
+     {
+      "modality": "TEXT",
+      "tokenCount": 556
+     }
+    ],
+    "thoughtsTokenCount": 23,
+    "serviceTier": "standard"
+   }
+  }
+ ],
+ "versions": {
+  "pydantic-ai-slim": "2.81.0",
+  "strands-agents": "1.69.0",
+  "openai-agents": "0.27.0",
+  "opentelemetry-instrumentation-openai-agents-v2": "0.1.0",
+  "openai": "3.67.0",
+  "anthropic": "2.20.0",
+  "google-genai": "2.34.0",
+  "opentelemetry-sdk": "1.46.1",
+  "opentelemetry-semantic-conventions": "0.67b1",
+  "opentelemetry-util-genai": "1.3b0",
+  "opentelemetry-exporter-otlp-proto-http": "1.46.1",
+  "opentelemetry-exporter-otlp-json-http": "0.67b1"
+ },
+ "requests": [
+  {
+   "file": "001-traces.pb",
+   "path": "/v1/traces",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215046211510539"
+  },
+  {
+   "file": "002-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215046214191168"
+  },
+  {
+   "file": "003-metrics.pb",
+   "path": "/v1/metrics",
+   "content_type": "application/x-protobuf",
+   "sent_encoding": null,
+   "received_unix_nano": "1798215046217711277"
+  }
+ ]
+}

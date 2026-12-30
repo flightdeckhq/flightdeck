@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	"github.com/flightdeckhq/flightdeck/ingestion/internal/pgtext"
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	colmetrics "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
@@ -22,11 +22,18 @@ import (
 // fixed values of the sessions it reports. ARCHITECTURE.md (OTLP
 // ingest) is the contract this file implements.
 const (
-	// claudeCodeServiceName and claudeCodeScopePrefix identify Claude
-	// Code's records: its resource's service.name and the instrumentation
-	// scopes it logs under (com.anthropic.claude_code.events).
-	claudeCodeServiceName = "claude-code"
+	// claudeCodeScopePrefix identifies Claude Code's records: the
+	// instrumentation scopes it logs under
+	// (com.anthropic.claude_code.events).
 	claudeCodeScopePrefix = "com.anthropic.claude_code"
+	// The service.name Claude Code sends in a terminal and in Claude
+	// Desktop's Code tab. Any other is a name its user chose.
+	claudeCodeServiceName        = "claude-code"
+	claudeCodeDesktopServiceName = "claude-code-desktop"
+	// coworkServiceName is Anthropic's Cowork, which is no coding agent.
+	// This dialect refuses it by name; under a scope that is not Claude
+	// Code's it never gets here, and is any other resource to the router.
+	coworkServiceName = "cowork"
 	// claudeCodeRecordPrefix prefixes the body of each of its log
 	// records (claude_code.api_request); event.name carries the rest.
 	claudeCodeRecordPrefix = "claude_code."
@@ -40,11 +47,13 @@ const (
 	otlpUnknownIdentity      = "unknown"
 
 	// The resource attributes an operator sets with
-	// OTEL_RESOURCE_ATTRIBUTES to tell Flightdeck what the exporter
-	// itself cannot.
+	// OTEL_RESOURCE_ATTRIBUTES, or in the X-Flightdeck-Attributes header,
+	// to tell Flightdeck what the exporter itself cannot.
 	otlpAttrFlavor         = "flightdeck.flavor"
 	otlpAttrBillingMode    = "flightdeck.billing_mode"
 	otlpAttrCapturePrompts = "flightdeck.capture_prompts"
+	otlpAttrUser           = "flightdeck.user"
+	otlpAttrHostName       = "host.name"
 
 	// claudeCodeToolErrorClass is the error_class of a failed tool a
 	// Claude Code session reports over OTLP.
@@ -106,20 +115,35 @@ func (d *ClaudeCodeDialect) MapMetrics(ctx context.Context, req *colmetrics.Expo
 	return UnmappedDialect{}.MapMetrics(ctx, req)
 }
 
-// ccResource is what a Claude Code resource says about its records.
+// ccResource is what a Claude Code resource says about the records of one
+// of its scopes.
 type ccResource struct {
-	version  string // service.version
+	version  string // Claude Code's: the scope's, else service.version
 	host     string
+	user     string // flightdeck.user; "" leaves the record's own
 	os, arch string
 	flavor   string
 	billing  string
 	capture  bool
 }
 
+// chosenServiceName is a service.name the user set (OTEL_SERVICE_NAME),
+// or "" for one that names no app: Claude Code's own and the OpenTelemetry
+// SDK's default.
+func chosenServiceName(name string) string {
+	switch {
+	case name == claudeCodeServiceName, name == claudeCodeDesktopServiceName,
+		strings.HasPrefix(name, unknownOTLPSource):
+		return ""
+	}
+	return boundedName(name)
+}
+
 func newCCResource(attrs otlpAttrs) *ccResource {
 	r := &ccResource{
 		version: attrs.text("service.version"),
-		host:    attrs.text("host.name"),
+		host:    attrs.text(otlpAttrHostName),
+		user:    boundedName(strings.TrimSpace(attrs.text(otlpAttrUser))),
 		os:      attrs.text("os.type"),
 		arch:    attrs.text("host.arch"),
 		flavor:  attrs.text(otlpAttrFlavor),
@@ -129,14 +153,46 @@ func newCCResource(attrs otlpAttrs) *ccResource {
 		r.host = otlpUnknownIdentity
 	}
 	if r.flavor == "" {
+		r.flavor = chosenServiceName(strings.TrimSpace(attrs.text("service.name")))
+	}
+	if r.flavor == "" {
 		r.flavor = claudeCodeFlavor
 	}
 	if r.billing == "" {
 		r.billing = claudeCodeDefaultBilling
 	}
-	r.capture, _, _ = attrs.boolean(otlpAttrCapturePrompts)
+	r.capture = attrs.declaresCapture()
 	return r
 }
+
+// withScopeVersion is r for the records of a scope of that version, which
+// is Claude Code's own. The resource's service.version is not in every
+// session: Claude Desktop sends the Desktop app's.
+func (r *ccResource) withScopeVersion(version string) *ccResource {
+	if version == "" {
+		return r
+	}
+	scoped := *r
+	scoped.version = version
+	return &scoped
+}
+
+// ccStartupChecks are the query_source values of the requests Claude Code
+// may make of its own accord when it starts: they belong to no
+// conversation and are not model calls of the user's.
+var ccStartupChecks = map[string]bool{
+	"model_validation": true, "quota_check": true, "verify_api_key": true,
+}
+
+// The query_source values of a session's own conversation: sdk under
+// claude -p and the Agent SDK, repl_main_thread* in a terminal, agent:* in
+// a sub-agent. Every other request is one Claude Code makes in the
+// background.
+const (
+	ccSourceSDK           = "sdk"
+	ccSourceREPLPrefix    = "repl_main_thread"
+	ccSourceSubagentStart = "agent:"
+)
 
 // The Claude Code record types the dialect maps (event.name).
 const (
@@ -167,6 +223,30 @@ type ccRecord struct {
 	rootID              string // the run's root Flightdeck session id
 }
 
+// content is a content attribute of the record (its prompt, a tool's
+// input, error text), and nothing while its resource's capture is off.
+// Everything of a record that is content is read through it, except the
+// two reads that stay in memory: an API error's text, to choose its type
+// (llmError), and tool_parameters, for an MCP tool's names
+// (mcpToolNames).
+func (rec *ccRecord) content(key string) (string, bool) {
+	if !rec.res.capture {
+		return "", false
+	}
+	return rec.attrs.content(key)
+}
+
+// ofConversation reports whether the record's request belongs to the
+// conversation of its session, rather than to a background task of Claude
+// Code's.
+func (rec *ccRecord) ofConversation() bool {
+	source := rec.attrs.text("query_source")
+	if rec.agentID != "" {
+		return strings.HasPrefix(source, ccSourceSubagentStart)
+	}
+	return source == ccSourceSDK || strings.HasPrefix(source, ccSourceREPLPrefix)
+}
+
 // otlpSessionID is the Flightdeck id of a Claude Code session, or of
 // one of its sub-agents: never the Claude Code id itself, which the
 // Agent SDK interceptor reports its runs under.
@@ -187,7 +267,13 @@ func parseCCRecord(res *ccResource, lr *logspb.LogRecord, now time.Time) (*ccRec
 		name = strings.TrimPrefix(lr.GetBody().GetStringValue(), claudeCodeRecordPrefix)
 	}
 	switch name {
-	case ccUserPrompt, ccAPIRequest, ccAPIError, ccToolResult, ccSubagentCompleted:
+	case ccAPIRequest, ccAPIError:
+		// Refused before a session is worked out: any mapped record opens
+		// one. The reason names one of the three constants.
+		if source := attrs.text("query_source"); ccStartupChecks[source] {
+			return nil, fmt.Sprintf("%q of a start-up check (%q) is not mapped", claudeCodeRecordPrefix+name, source)
+		}
+	case ccUserPrompt, ccToolResult, ccSubagentCompleted:
 	case ccToolDecision:
 		if attrs.text("decision") != "reject" {
 			return nil, fmt.Sprintf("%q other than a reject is not mapped", claudeCodeRecordPrefix+ccToolDecision)
@@ -206,16 +292,19 @@ func parseCCRecord(res *ccResource, lr *logspb.LogRecord, now time.Time) (*ccRec
 	if name == ccSubagentCompleted && rec.agentID == "" {
 		return nil, fmt.Sprintf("%q without agent_id", claudeCodeRecordPrefix+name)
 	}
-	rec.role = attrs.text("agent.name")
+	rec.role = boundedRole(attrs.text("agent.name"))
 	if rec.role == "" {
 		if t, ok := strings.CutPrefix(attrs.text("query_source"), "agent:builtin:"); ok {
-			rec.role = t
+			rec.role = boundedRole(t)
 		}
 	}
 	if rec.agentID == "" {
 		rec.role = "" // a root session has no role
 	}
-	rec.user = attrs.text("user.email")
+	rec.user = res.user
+	if rec.user == "" {
+		rec.user = attrs.text("user.email")
+	}
 	if rec.user == "" {
 		rec.user = attrs.text("user.account_id")
 	}
@@ -263,7 +352,7 @@ func (d *ClaudeCodeDialect) MapLogs(ctx context.Context, req *collogs.ExportLogs
 	var records []*ccRecord
 	for _, rl := range req.GetResourceLogs() {
 		attrs := newOTLPAttrs(rl.GetResource().GetAttributes())
-		if name := serviceName(rl.GetResource().GetAttributes()); name != claudeCodeServiceName {
+		if name := serviceName(rl.GetResource().GetAttributes()); name == coworkServiceName {
 			var n int64
 			for _, sl := range rl.GetScopeLogs() {
 				n += int64(len(sl.GetLogRecords()))
@@ -279,8 +368,9 @@ func (d *ClaudeCodeDialect) MapLogs(ctx context.Context, req *collogs.ExportLogs
 					int64(len(sl.GetLogRecords())))
 				continue
 			}
+			scoped := res.withScopeVersion(sl.GetScope().GetVersion())
 			for _, lr := range sl.GetLogRecords() {
-				rec, reason := parseCCRecord(res, lr, now)
+				rec, reason := parseCCRecord(scoped, lr, now)
 				if reason != "" {
 					rejected.add(reason, 1)
 					continue
@@ -501,10 +591,7 @@ func (d *ClaudeCodeDialect) mapRecord(rec *ccRecord, s *ccSession) (map[string]a
 
 func (d *ClaudeCodeDialect) preCall(rec *ccRecord, s *ccSession) map[string]any {
 	p := d.basePayload(rec, s, "pre_call")
-	if !rec.res.capture {
-		return p
-	}
-	if prompt, ok := rec.attrs.content("prompt"); ok {
+	if prompt, ok := rec.content("prompt"); ok {
 		p["has_content"] = true
 		p["content"] = map[string]any{
 			"provider": claudeCodeProvider,
@@ -531,6 +618,47 @@ func tokenCount(attrs otlpAttrs, key string) int64 {
 	return n
 }
 
+// servedModel is the model a record's request ran on, under the name the
+// price table knows: model as sent when it names a Claude model, so a
+// first-party call keeps its dated id, else canonical_model (a Foundry
+// deployment or a Bedrock application profile names no model).
+func servedModel(a otlpAttrs) string {
+	model := a.text("model")
+	if strings.Contains(strings.ToLower(model), "claude") {
+		return model
+	}
+	if canonical := a.text("canonical_model"); canonical != "" {
+		return boundedName(canonical)
+	}
+	return model
+}
+
+// ccSpeed is a record's speed in the event's vocabulary, which calls
+// Claude Code's normal speed standard.
+func ccSpeed(s string) string {
+	if s == "normal" {
+		return "standard"
+	}
+	return boundedName(s)
+}
+
+// setStreamOutcome fills a streaming block's outcome from request_status,
+// which Claude Code sends only when a reply did not arrive whole.
+func setStreamOutcome(streaming map[string]any, requestStatus string) {
+	switch requestStatus {
+	case "":
+		streaming["final_outcome"] = "completed"
+	case "cancelled": // Claude Code stopped reading
+		streaming["final_outcome"] = "aborted"
+		streaming["abort_reason"] = "client_aborted"
+	case "failed": // the stream broke
+		streaming["final_outcome"] = "aborted"
+		streaming["abort_reason"] = "error_mid_stream"
+	default:
+		streaming["final_outcome"] = unrecognisedValue
+	}
+}
+
 func (d *ClaudeCodeDialect) postCall(rec *ccRecord, s *ccSession) map[string]any {
 	p := d.basePayload(rec, s, "post_call")
 	a := rec.attrs
@@ -553,14 +681,21 @@ func (d *ClaudeCodeDialect) postCall(rec *ccRecord, s *ccSession) map[string]any
 	if model := a.text("model"); model != "" {
 		p["model"] = model
 		p["model_requested"] = model
-		p["model_served"] = model
+		p["model_served"] = servedModel(a)
+	}
+	if speed := a.text("speed"); speed != "" {
+		p["speed"] = ccSpeed(speed)
+	}
+	if effort := a.text("effort"); effort != "" {
+		p["effort"] = boundedName(effort)
 	}
 	p["provider"] = claudeCodeProvider
 	p["billing_mode"] = rec.res.billing
 	if ms, present, ok := a.integer("duration_ms"); present && ok && ms >= 0 {
 		p["latency_ms"] = ms
 	}
-	streaming := map[string]any{"ttft_ms": nil, "final_outcome": "completed"}
+	streaming := map[string]any{"ttft_ms": nil}
+	setStreamOutcome(streaming, a.text("request_status"))
 	if ms, present, ok := a.integer("ttft_ms"); present && ok && ms >= 0 {
 		streaming["ttft_ms"] = ms
 	}
@@ -577,7 +712,7 @@ func (d *ClaudeCodeDialect) postCall(rec *ccRecord, s *ccSession) map[string]any
 		meta["request_id"] = id
 	}
 	if qs := a.text("query_source"); qs != "" {
-		meta["query_source"] = qs
+		meta["query_source"] = boundedName(qs) // it can hold a sub-agent's name
 	}
 	if len(meta) > 0 {
 		p["provider_metadata"] = meta
@@ -595,6 +730,15 @@ func (d *ClaudeCodeDialect) llmError(rec *ccRecord, s *ccSession) map[string]any
 	if n, present, ok := a.integer("attempt"); present && ok && n >= 1 {
 		p["retry_attempt"] = n
 	}
+	if qs := a.text("query_source"); qs != "" {
+		p["provider_metadata"] = map[string]any{"query_source": boundedName(qs)}
+	}
+	// Claude Code reports a request once, after its last attempt, so the
+	// error of a conversation's request ended a turn. That of a background
+	// request ended nothing, and the field is left out.
+	if rec.ofConversation() {
+		p["terminal"] = true
+	}
 	var status any
 	code, present, ok := a.integer("status_code")
 	if present && ok && code >= 100 && code <= 599 {
@@ -602,15 +746,15 @@ func (d *ClaudeCodeDialect) llmError(rec *ccRecord, s *ccSession) map[string]any
 	} else {
 		code = 0
 	}
-	// The error text is read to classify the error, and copied into the
-	// event only when capture is on.
-	text, hasText := a.content("error")
-	errorType := classifyClaudeCodeAPIError(code, text)
+	// The error text is read here only to choose the error's type; the
+	// event gets it through rec.content.
+	errorText, _ := a.content("error")
+	errorType := classifyClaudeCodeAPIError(code, errorText)
 	message := "Claude Code API error"
 	if code != 0 {
 		message += fmt.Sprintf(" (HTTP %d)", code)
 	}
-	if rec.res.capture && hasText {
+	if text, ok := rec.content("error"); ok {
 		message += ": " + clipOneLine(text, otlpAPIErrorMaxChars)
 	}
 	var requestID any
@@ -631,9 +775,10 @@ func (d *ClaudeCodeDialect) llmError(rec *ccRecord, s *ccSession) map[string]any
 }
 
 // mcpToolNames are the server and tool of an MCP tool record, which
-// Claude Code names only in tool_parameters, and only when
-// OTEL_LOG_TOOL_DETAILS=1. Nothing else of tool_parameters is read: for
-// other tools it holds their input (a Bash command line).
+// Claude Code names only in tool_parameters, and only with
+// OTEL_LOG_TOOL_NAMES=1 or OTEL_LOG_TOOL_DETAILS=1. Nothing else of
+// tool_parameters is read: for other tools it holds their input (a Bash
+// command line).
 func mcpToolNames(a otlpAttrs) (server, tool string, ok bool) {
 	if a.text("tool_name") != "mcp_tool" {
 		return "", "", false
@@ -649,7 +794,7 @@ func mcpToolNames(a otlpAttrs) (server, tool string, ok bool) {
 	if json.Unmarshal([]byte(raw), &params) != nil || params.Server == "" || params.Tool == "" {
 		return "", "", false
 	}
-	return params.Server, params.Tool, true
+	return boundedName(params.Server), boundedName(params.Tool), true
 }
 
 func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]any, string) {
@@ -664,7 +809,7 @@ func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]an
 		p["server_name"] = server
 		p["tool_name"] = mcpTool
 	} else if name := a.text("tool_name"); name != "" {
-		p["tool_name"] = name
+		p["tool_name"] = boundedName(name)
 	}
 	if id := a.text("tool_use_id"); id != "" {
 		p["tool_use_id"] = id
@@ -675,11 +820,10 @@ func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]an
 	}
 	if success, present, ok := a.boolean("success"); present && ok && !success {
 		message := otlpRedactedErrorMessage
-		if rec.res.capture {
+		if text, ok := rec.content("error"); ok {
+			message = clipChars(text, otlpToolErrorMaxChars)
+		} else if rec.res.capture {
 			message = otlpNoToolErrorDetail
-			if text, ok := a.content("error"); ok {
-				message = clipChars(text, otlpToolErrorMaxChars)
-			}
 		}
 		p["error"] = map[string]any{
 			"error_type":  "other",
@@ -687,27 +831,25 @@ func (d *ClaudeCodeDialect) toolCall(rec *ccRecord, s *ccSession) (map[string]an
 			"message":     message,
 		}
 	}
-	if rec.res.capture {
-		// A tool input that decodes to JSON null carries nothing, so the
-		// event claims no content rather than a content row whose input
-		// is empty.
-		if input, ok := a.content("tool_input"); ok && asJSONValue(input) != nil {
-			provider, model := claudeCodeProvider, ""
-			if isMCP {
-				provider, model = "mcp", server
-			}
-			p["has_content"] = true
-			p["content"] = map[string]any{
-				"system":      nil,
-				"messages":    []any{},
-				"tools":       nil,
-				"response":    map[string]any{},
-				"input":       nil,
-				"tool_input":  asJSONValue(input),
-				"tool_output": nil,
-				"provider":    provider,
-				"model":       model,
-			}
+	// A tool input that decodes to JSON null carries nothing, so the
+	// event claims no content rather than a content row whose input is
+	// empty.
+	if input, ok := rec.content("tool_input"); ok && asJSONValue(input) != nil {
+		provider, model := claudeCodeProvider, ""
+		if isMCP {
+			provider, model = "mcp", server
+		}
+		p["has_content"] = true
+		p["content"] = map[string]any{
+			"system":      nil,
+			"messages":    []any{},
+			"tools":       nil,
+			"response":    map[string]any{},
+			"input":       nil,
+			"tool_input":  asJSONValue(input),
+			"tool_output": nil,
+			"provider":    provider,
+			"model":       model,
 		}
 	}
 	return p, eventType
@@ -733,7 +875,7 @@ func (d *ClaudeCodeDialect) permissionDenied(rec *ccRecord, s *ccSession) map[st
 		data["tool_name"] = mcpTool
 		data["mcp_server"] = server
 	} else if name := a.text("tool_name"); name != "" {
-		data["tool_name"] = name
+		data["tool_name"] = boundedName(name)
 	}
 	if id := a.text("tool_use_id"); id != "" {
 		data["tool_use_id"] = id
@@ -853,7 +995,7 @@ func finishOTLPEvent(payload map[string]any, now time.Time) ([]byte, string) {
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		return nil, "it does not encode"
 	}
-	if msg := validateEventPayload(decoded, now); msg != "" {
+	if msg := validateEventPayload(body, decoded, now); msg != "" {
 		return nil, msg
 	}
 	return body, ""

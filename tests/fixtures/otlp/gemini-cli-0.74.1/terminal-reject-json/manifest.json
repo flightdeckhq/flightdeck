@@ -1,0 +1,123 @@
+{
+ "scenario": "terminal-reject-json",
+ "about": "a terminal session in which the user refuses a shell command, then goes on",
+ "agent": "gemini-cli",
+ "version": "0.74.1",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "gemini",
+   "-m",
+   "gemini-3.5-flash-lite"
+  ]
+ ],
+ "config": [
+  "{\n \"general\": {\n  \"enableAutoUpdate\": false,\n  \"enableAutoUpdateNotification\": false\n },\n \"privacy\": {\n  \"usageStatisticsEnabled\": false\n },\n \"security\": {\n  \"auth\": {\n   \"selectedType\": \"gemini-api-key\"\n  }\n },\n \"telemetry\": {\n  \"enabled\": true,\n  \"target\": \"local\",\n  \"otlpProtocol\": \"http\",\n  \"otlpEndpoint\": \"http://127.0.0.1:4318\",\n  \"otlpHeaders\": {\n   \"Authorization\": \"Bearer tok_dev\",\n   \"x-flightdeck-attributes\": \"flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host\"\n  },\n  \"logPrompts\": true\n },\n \"hooks\": {\n  \"SessionStart\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"SessionEnd\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeAgent\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeModel\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ],\n  \"BeforeTool\": [\n   {\n    \"hooks\": [\n     {\n      \"type\": \"command\",\n      \"name\": \"flightdeck\",\n      \"command\": \"/usr/bin/python3 '/home/user/flightdeck/tests/agents/record_hook.py' '/tmp/sandbox/hooks'\",\n      \"timeout\": 10000\n     }\n    ]\n   }\n  ]\n }\n}"
+ ],
+ "runs": [
+  {
+   "exit_code": 0,
+   "model_requests": 2
+  }
+ ],
+ "requests": [
+  {
+   "file": "001-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205493003345942"
+  },
+  {
+   "file": "002-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205494961187845"
+  },
+  {
+   "file": "003-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205497918996377"
+  },
+  {
+   "file": "004-logs.json",
+   "path": "/v1/logs",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205498978203019"
+  },
+  {
+   "file": "005-metrics.json",
+   "path": "/v1/metrics",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205498978593837"
+  },
+  {
+   "file": "006-traces.json",
+   "path": "/v1/traces",
+   "content_type": "application/json",
+   "sent_encoding": null,
+   "attributes_header": "flightdeck.capture_prompts=true,flightdeck.flavor=gemini-cli,flightdeck.user=user,host.name=host",
+   "received_unix_nano": "1798205498978912416"
+  }
+ ],
+ "hooks": [
+  {
+   "file": "hooks/01-SessionStart.json",
+   "event": "SessionStart",
+   "started_unix_nano": "1798205492364202274"
+  },
+  {
+   "file": "hooks/02-BeforeAgent.json",
+   "event": "BeforeAgent",
+   "started_unix_nano": "1798205493990892778"
+  },
+  {
+   "file": "hooks/03-BeforeModel.json",
+   "event": "BeforeModel",
+   "started_unix_nano": "1798205494037872188"
+  },
+  {
+   "file": "hooks/04-BeforeTool.json",
+   "event": "BeforeTool",
+   "started_unix_nano": "1798205494151777491"
+  },
+  {
+   "file": "hooks/05-BeforeAgent.json",
+   "event": "BeforeAgent",
+   "started_unix_nano": "1798205496952328180"
+  },
+  {
+   "file": "hooks/06-BeforeModel.json",
+   "event": "BeforeModel",
+   "started_unix_nano": "1798205496993697430"
+  },
+  {
+   "file": "hooks/07-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798205498907752950"
+  },
+  {
+   "file": "hooks/08-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798205498945423258"
+  },
+  {
+   "file": "hooks/09-SessionEnd.json",
+   "event": "SessionEnd",
+   "started_unix_nano": "1798205498993438372"
+  }
+ ]
+}

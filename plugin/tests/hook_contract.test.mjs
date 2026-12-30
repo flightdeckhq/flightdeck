@@ -20,6 +20,7 @@
 // session itself ran 2.1.306 (`claude --version`): the variable
 // cannot be trusted for the version and the plugin does not use it.
 
+import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -213,6 +214,7 @@ describe("recorded Claude Code 2.1.306 hooks replayed through the plugin", () =>
     assert.equal(start.context.session_source, "startup");
     assert.equal(start.context.entrypoint, "sdk-cli");
     assert.equal(start.context.attended, false);
+    // Recorded inside another session (see the fixture note above).
     assert.equal(start.context.child_session, true);
     // No transcript exists at SessionStart, and CLAUDE_CODE_EXECPATH is
     // not trusted (see the fixture note above), so no version is
@@ -282,16 +284,14 @@ describe("recorded Claude Code 2.1.306 hooks replayed through the plugin", () =>
         interrupted: false,
       });
       // The tool's error text ("cannot access ...") must not leave the
-      // machine; the sanitised tool_input is governed by its own knob.
+      // machine, nor its input with either knob off.
       assert.equal(
         JSON.stringify(failed).includes("cannot access"),
         false,
         "the tool's error text must not leave the machine with capture off",
       );
-      if (knob.FLIGHTDECK_CAPTURE_TOOL_INPUTS === "false") {
-        assert.equal(failed.tool_input, null);
-        assert.equal(failed.has_content, false);
-      }
+      assert.equal(failed.tool_input, null);
+      assert.equal(failed.has_content, false);
     }
   });
 
@@ -1070,6 +1070,7 @@ describe("hook-contract helpers", () => {
           CLAUDE_CODE_ENTRYPOINT: "sdk-cli",
           CLAUDE_CODE_SESSION_ATTENDED: "0",
           CLAUDE_CODE_CHILD_SESSION: "1",
+          CLAUDE_CODE_EXECPATH: "/home/user/.local/share/claude/versions/2.1.304",
           CLAUDE_CODE_REMOTE: "true",
           CLAUDE_CODE_REMOTE_SESSION_ID: "remote-123",
           GITHUB_ACTIONS: "true",
@@ -1089,6 +1090,41 @@ describe("hook-contract helpers", () => {
         ci_provider: "github",
       });
     });
+
+    // What every hook of Claude Code 2.1.339, 2.1.353 and 2.1.358 gets:
+    // the first two in every kind of session, the last only in one started
+    // by a Bash command of another session.
+    const HOOK = { CLAUDECODE: "1", CLAUDE_CODE_CHILD_SESSION: "1" };
+    const HEADLESS = { ...HOOK, CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" };
+    for (const [kind, env, child] of [
+      ["an interactive session", { ...HOOK, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" }, undefined],
+      ["a headless session", HEADLESS, undefined],
+      ["a session started inside another", { ...HEADLESS, CLAUDE_CODE_EXECPATH: "/opt/claude/bin/claude" }, true],
+    ]) {
+      it(`every event of ${kind} says ${child ? "that it is a" : "nothing of a"} child session`, async () => {
+        const capture = await startCaptureServer();
+        try {
+          const session = { session_id: randomUUID(), cwd: privateTmp };
+          for (const hook of [
+            { hook_event_name: "SessionStart", source: "startup" },
+            { hook_event_name: "Notification", notification_type: "idle_prompt" },
+          ]) {
+            const sent = await runScript(
+              JSON.stringify({ ...session, ...hook }),
+              hookEnv(env, { FLIGHTDECK_SERVER: `http://127.0.0.1:${capture.port}`, FLIGHTDECK_BILLING_MODE: "subscription" }),
+            );
+            assert.equal(sent.code, 0, sent.stderr);
+          }
+          assert.deepEqual(
+            capture.bodies().map((b) => [b.event_type, b.context.child_session]),
+            [["session_start", child], ["session_signal", child]],
+          );
+        } finally {
+          capture.server.closeAllConnections();
+          capture.server.close();
+        }
+      });
+    }
 
     it("an empty environment yields no signals", () => {
       assert.deepEqual(collectClaudeCodeSignals({}, {}), {});

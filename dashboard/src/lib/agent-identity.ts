@@ -14,6 +14,8 @@
  * (e.g. a query param or a response body) into the typed form.
  */
 
+import { entryFor } from "./entry-for";
+
 /** Every ``client_type`` value the API accepts: the client type
  *  registry, mirrored from ``contracts/client_types.json`` (a unit test
  *  pins this copy to it). Only the Claude Code plugin and the Python
@@ -131,11 +133,14 @@ export const CLIENT_TYPE_LABEL = Object.fromEntries(
  *                         analytics provider palette rather than any
  *                         SDK brand.
  *
- *   every other type    → the muted ``--text-secondary`` treatment.
- *                         These types have no emitter yet, so they
- *                         render only once a client sends them; each
- *                         gets its own brand colour (a ``themes.css``
- *                         token) with its integration.
+ *   every other type    → the muted ``--text-secondary`` treatment,
+ *                         because none of them has a brand colour (a
+ *                         ``themes.css`` token) yet. Clients send
+ *                         ``claude_agent_sdk``, ``opencode`` and
+ *                         ``otlp`` today; ``codex``, ``copilot``,
+ *                         ``gemini_cli`` and ``cursor`` have no
+ *                         emitter yet, so they render only once a
+ *                         client sends them.
  *
  * Adding a new client in the future means adding an entry here. Use
  * existing theme tokens rather than raw hex so dark/light theme
@@ -152,8 +157,8 @@ export interface ClientTypeColor {
   border: string;
 }
 
-/** The muted pill treatment for a client type that has no emitter (and
- *  so no brand colour) yet. */
+/** The muted pill treatment for a client type that has no brand colour
+ *  yet, whether or not a client sends it. */
 const RESERVED_CLIENT_COLOR: ClientTypeColor = {
   bg: "color-mix(in srgb, var(--text-secondary) 14%, transparent)",
   fg: "var(--text-secondary)",
@@ -289,7 +294,7 @@ export function otlpFrameworkName(framework: unknown): string | null {
   if (typeof framework !== "string") return null;
   const label = framework.split("/")[0]?.trim() ?? "";
   if (!label) return null;
-  return OTLP_FRAMEWORK_NAMES[label] ?? label;
+  return entryFor(OTLP_FRAMEWORK_NAMES, label) ?? label;
 }
 
 /** The version part of a ``context.frameworks`` entry

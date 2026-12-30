@@ -132,11 +132,17 @@ func TestBinary_ConnectCommand(t *testing.T) {
 		t.Fatalf("the stand-in saved the token %q", saved)
 	}
 
+	code, out = runConnect(t, env, "claude-code", "--enforce")
+	if saved, _ := os.ReadFile(filepath.Join(state, "enforcement")); code != 0 || string(saved) != "true" || !strings.Contains(out, "Turned on stops and token budgets.") {
+		t.Fatalf("--enforce: exit %d, saved %q:\n%s", code, saved, out)
+	}
+
 	for _, c := range []struct {
 		args []string
 		code int
 	}{
-		{[]string{"claude-code", "--remove"}, 2}, // no terminal: --remove needs --yes
+		{[]string{"claude-code", "--no-capture"}, 2}, // the plugin has no option for it
+		{[]string{"claude-code", "--remove"}, 2},     // no terminal: --remove needs --yes
 		{[]string{"claude-code", "--remove", "--yes"}, 0},
 		{[]string{"no-such-agent"}, 2},
 		{[]string{"claude-code", "--server", "https://other.example.com"}, 2},
@@ -329,6 +335,9 @@ type agentStub struct {
 
 func (a *agentStub) ID() string   { return "stub-agent" }
 func (a *agentStub) Name() string { return "Stub Agent" }
+func (a *agentStub) Traits() connect.Traits {
+	return connect.Traits{StatusRunsCLI: true}
+}
 func (a *agentStub) Detect(ctx context.Context) (connect.Detection, error) {
 	if a.block {
 		<-ctx.Done()

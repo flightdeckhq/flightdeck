@@ -12,6 +12,8 @@ the worker and read back from ``GET /v1/sessions/:id``:
   that is not an object is refused with 400 and stored nowhere;
 * a key that differs from a field name only in case is refused with 400
   and stored nowhere, since the worker would read it as that field.
+* any other field of the event holding a JSON type the worker cannot
+  decode is refused with 400 too, on an event and on a heartbeat.
 
 Wire-seeded, mock-free. Parallel-safe: a fresh session id and a unique
 flavor per test.
@@ -114,10 +116,10 @@ def _of_type(events: list[dict[str, Any]], event_type: str) -> dict[str, Any]:
 
 
 def _post_expecting_status(
-    payload: dict[str, Any], *, raw: bytes | None = None
+    payload: dict[str, Any], *, raw: bytes | None = None, endpoint: str = "events"
 ) -> tuple[int, str]:
     req = urllib.request.Request(
-        f"{INGESTION_URL}/v1/events",
+        f"{INGESTION_URL}/v1/{endpoint}",
         data=raw if raw is not None else json.dumps(payload).encode(),
         headers=auth_headers(json_body=True),
         method="POST",
@@ -352,3 +354,43 @@ def test_case_variant_field_names_are_refused_and_stored_nowhere() -> None:
         events
     )
     assert detail["session"]["tokens_used"] == 1290, detail["session"]
+
+
+def test_fields_of_the_wrong_type_are_refused_and_stored_nowhere() -> None:
+    """The worker drops an event it cannot decode, so ingestion tells the
+    client instead of answering 200. An MCP server list given as names, as
+    the released Claude Agent SDK interceptor sends it, is accepted."""
+    sid = str(uuid.uuid4())
+    flavor = f"test-field-type-{uuid.uuid4().hex[:6]}"
+    _start_session(sid, flavor)
+    valid = _streamed_post_call(sid, flavor)
+    for field, value in (
+        ("originating_event_id", 5),
+        ("latency_ms", 5.0),
+        ("context", ["docs"]),
+        ("item_names", [1]),
+    ):
+        status, body = _post_expecting_status({**valid, field: value})
+        assert status == 400, f"{field}: expected 400, got {status} ({body})"
+        assert f"{field} must be" in body, body
+    status, body = _post_expecting_status(
+        {"session_id": sid, "flavor": 5}, endpoint="heartbeat"
+    )
+    assert status == 400, f"heartbeat: expected 400, got {status} ({body})"
+    assert "flavor must be a string" in body, body
+
+    # As above: once a valid event posted after the refusals is stored,
+    # any refused one that had reached the bus is stored too.
+    marker = str(uuid.uuid4())
+    post_event({**valid, "id": marker, "context": {"mcp_servers": ["docs", "tickets"]}})
+    wait_until(
+        lambda: any(
+            e.get("id") == marker for e in get_session_detail(sid).get("events", [])
+        ),
+        timeout=10,
+        msg=f"session {sid} did not store the valid post_call",
+    )
+    events = get_session_detail(sid).get("events", [])
+    assert sorted(e["event_type"] for e in events) == ["post_call", "session_start"], (
+        events
+    )

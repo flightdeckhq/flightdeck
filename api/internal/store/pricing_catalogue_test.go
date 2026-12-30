@@ -193,6 +193,91 @@ func TestEmbeddedCatalogue_CoversCurrentModels(t *testing.T) {
 	}
 }
 
+// The models a refresh is checked for: their direct rows carry the
+// providers' list prices (USD per million tokens). A price here changes
+// only when the provider changes it.
+var pinnedModels = map[string]struct{ input, output float64 }{
+	"claude-opus-5-6":   {4, 20},
+	"claude-sonnet-5-6": {2, 10},
+	"claude-fable-5-2":  {8, 40},
+	"gpt-6.2-sol":       {2, 10},
+	"gpt-6.3-astra":     {8, 40},
+}
+
+func TestEmbeddedCatalogue_PinsCurrentModelPrices(t *testing.T) {
+	rows, err := catalogueRows()
+	if err != nil {
+		t.Fatalf("embedded catalogue: %v", err)
+	}
+	got := rowsByKey(t, rows)
+	for model, want := range pinnedModels {
+		row, ok := got[rowKey{model, platformDirect}]
+		if !ok {
+			t.Errorf("embedded catalogue lacks %s", model)
+			continue
+		}
+		if !approx(row.Input, want.input) || !approx(row.Output, want.output) {
+			t.Errorf("%s = %v in / %v out, want %v / %v", model, row.Input, row.Output, want.input, want.output)
+		}
+	}
+}
+
+// A model litellm stopped listing keeps its rates, with a deprecation
+// date, so calls stored on it stay priced.
+func TestEmbeddedCatalogue_KeepsRetiredModels(t *testing.T) {
+	rows, err := catalogueRows()
+	if err != nil {
+		t.Fatalf("embedded catalogue: %v", err)
+	}
+	got := rowsByKey(t, rows)
+	for k, want := range map[rowKey]struct{ input, output float64 }{
+		{"gpt-4", platformAzure}:                {30, 60},
+		{"claude-3-opus", platformVertex}:       {15, 75},
+		{"mistral-large-2407", platformFoundry}: {2, 6},
+	} {
+		row, ok := got[k]
+		if !ok || !approx(row.Input, want.input) || !approx(row.Output, want.output) || row.DeprecatedOn == nil {
+			t.Errorf("%v = %+v (found %v), want %v with a deprecation date", k, row, ok, want)
+		}
+	}
+}
+
+// Fast mode was withdrawn for claude-opus-4-8, not repriced: the calls
+// stored from before were billed at twice the standard rate.
+func TestEmbeddedCatalogue_KeepsAWithdrawnFastMultiplier(t *testing.T) {
+	rows, err := catalogueRows()
+	if err != nil {
+		t.Fatalf("embedded catalogue: %v", err)
+	}
+	row, ok := rowsByKey(t, rows)[rowKey{"claude-opus-4-8", platformDirect}]
+	if !ok || row.FastMultiplier == nil || !approx(*row.FastMultiplier, 2) {
+		t.Errorf("claude-opus-4-8 = %+v (found %v), want a fast multiplier of 2", row, ok)
+	}
+}
+
+func TestParseCatalogue_ACurrentKeyBeatsARetiredOne(t *testing.T) {
+	rows, err := parseCatalogue([]byte(`{"models": {
+	 "azure/gpt-x": {"litellm_provider": "azure", "mode": "chat", "retired": true,
+	  "deprecation_date": "2026-01-01", "input_cost_per_token": 1e-06, "output_cost_per_token": 1e-06},
+	 "azure/eu/gpt-x": {"litellm_provider": "azure", "mode": "chat",
+	  "input_cost_per_token": 5e-06, "output_cost_per_token": 5e-06},
+	 "azure/gpt-y": {"litellm_provider": "azure", "mode": "chat", "retired": true,
+	  "deprecation_date": "2026-01-01", "input_cost_per_token": 2e-06, "output_cost_per_token": 2e-06},
+	 "azure/eu/gpt-y": {"litellm_provider": "azure", "mode": "chat", "retired": true,
+	  "deprecation_date": "2026-01-01", "input_cost_per_token": 3e-06, "output_cost_per_token": 3e-06}
+	}}`))
+	if err != nil {
+		t.Fatalf("parseCatalogue: %v", err)
+	}
+	got := rowsByKey(t, rows)
+	if row := got[rowKey{"gpt-x", platformAzure}]; !approx(row.Input, 5) || row.DeprecatedOn != nil {
+		t.Errorf("gpt-x should take the current regional key: %+v", row)
+	}
+	if row := got[rowKey{"gpt-y", platformAzure}]; !approx(row.Input, 2) || row.DeprecatedOn == nil {
+		t.Errorf("gpt-y should take the retired standard key: %+v", row)
+	}
+}
+
 func TestKeyRank(t *testing.T) {
 	cases := map[string]int{
 		"gpt-4o":       rankStandard,

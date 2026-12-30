@@ -7,25 +7,45 @@ shape the sensor would emit at call_tool time), polls the events
 query API until the row lands, then asserts the payload
 round-trips correctly.
 
-This test deliberately bypasses the sensor's wrapper to isolate
+Most tests deliberately bypass the sensor's wrapper to isolate
 pipeline correctness from sensor-side wrapper bugs. Sensor-side
 behaviour (cache populate, evaluate, soft-launch downgrade,
 call_tool hook) is unit-tested in
-sensor/tests/unit/test_mcp_policy_enforcement.py.
+sensor/tests/unit/test_mcp_policy_enforcement.py. The last section
+drives the real sensor, for the servers whose events the validator
+would refuse if they had no name or no address.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import datetime
+import json
+import sys
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Coroutine, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import requests
 
+import flightdeck_sensor
+
 from ..shared.fixtures import INTEGRATION_TEST_SENSOR_VERSION
-from .conftest import API_URL, INGESTION_URL, TOKEN, auth_headers, delete_flavor_data
+from .conftest import (
+    API_URL,
+    INGESTION_URL,
+    TOKEN,
+    auth_headers,
+    delete_flavor_data,
+    get_session_event_count,
+    wait_until,
+)
+from .test_sensor_e2e import _force_reset_sensor
 
 
 def _now_iso() -> str:
@@ -237,6 +257,44 @@ def test_policy_mcp_block_lands_with_payload(pipeline_flavors: set[str]) -> None
     payload = event.get("payload") or {}
     assert payload.get("block_on_uncertainty") is True
     assert payload.get("decision_path") == "flavor_entry"
+
+
+def test_block_by_the_sensor_failsafe_lands(pipeline_flavors: set[str]) -> None:
+    """``init(mcp_block_on_uncertainty=True)`` blocks when no policy could
+    be fetched, so no policy row is behind the block. The fields are the
+    ones the sensor builds, sent to the real validator: it refuses a
+    policy event with an empty ``policy_id``, which would lose the block."""
+    from flightdeck_sensor.core.mcp_policy import MCPPolicyCache
+    from flightdeck_sensor.interceptor.mcp import _build_policy_event_extras
+
+    sid = str(uuid.uuid4())
+    flavor = f"test-mcp-pipeline-{uuid.uuid4().hex[:6]}"
+    server_url = "https://maps.example.com/sse"
+    decision = MCPPolicyCache(mcp_block_on_uncertainty=True).evaluate(
+        server_url, "maps"
+    )
+    assert decision.decision == "block"
+    block = _baseline_session_start(sid, flavor)
+    block["event_type"] = "policy_mcp_block"
+    block.update(
+        _build_policy_event_extras(
+            decision=decision,
+            server_url=server_url,
+            server_name="maps",
+            transport="http",
+            tool_name="search",
+        )
+    )
+
+    assert _post_event(pipeline_flavors, _baseline_session_start(sid, flavor)) == 200
+    assert _post_event(pipeline_flavors, block) == 200
+
+    event = _wait_for_event(sid, "policy_mcp_block", timeout=10.0)
+    assert event is not None, "policy_mcp_block did not land within 10s"
+    stored = (event.get("payload") or {}).get("policy_decision") or {}
+    assert stored.get("policy_id") == "local"
+    assert stored.get("scope") == "local_failsafe"
+    assert stored.get("decision_path") == "mode_default"
 
 
 def test_mcp_server_name_changed_lands_with_payload(pipeline_flavors: set[str]) -> None:
@@ -468,6 +526,18 @@ def _wait_for_context_mcp_server(
     return None
 
 
+def _wait_until_stored(session_id: str, count: int) -> None:
+    """Wait until the worker has stored ``count`` events of the session.
+    It adds the server to the session's context before it stores the
+    event, so the context alone leaves an event on its way, which would
+    create the session anew after the cleanup deleted it."""
+    wait_until(
+        lambda: get_session_event_count(session_id) >= count,
+        timeout=10.0,
+        msg=f"{count} events of session {session_id} stored",
+    )
+
+
 def test_mcp_server_attached_populates_session_context(
     pipeline_flavors: set[str],
 ) -> None:
@@ -508,6 +578,7 @@ def test_mcp_server_attached_populates_session_context(
     assert server["capabilities"] == {"tools": {"listChanged": True}}
     # protocol_version round-trips as the wire-typed value (str here).
     assert server["protocol_version"] == "2025-11-25"
+    _wait_until_stored(sid, 2)
 
 
 def test_mcp_server_attached_idempotent_replay(pipeline_flavors: set[str]) -> None:
@@ -525,7 +596,7 @@ def test_mcp_server_attached_idempotent_replay(pipeline_flavors: set[str]) -> No
     # Replay the exact same payload — should be a no-op at the SQL
     # layer.
     assert _post_event(pipeline_flavors, _attached_event(sid, flavor)) == 200
-    time.sleep(1.0)  # Let the worker drain.
+    _wait_until_stored(sid, 3)
 
     r = requests.get(
         f"{API_URL}/v1/sessions/{sid}",
@@ -592,6 +663,7 @@ def test_mcp_server_attached_distinct_tuples_both_land(
     servers = (session_obj.get("context") or {}).get("mcp_servers") or []
     names = sorted(s.get("name") for s in servers)
     assert names == ["maps", "search"]
+    _wait_until_stored(sid, 3)
 
 
 # ----- SQL aggregation includes MCP-policy event types -----
@@ -710,3 +782,179 @@ def test_filter_accepts_mcp_policy_event_types_in_vocab() -> None:
         assert r.status_code == 200, (
             f"{event_type}: expected 200, got {r.status_code} ({r.text[:200]})"
         )
+
+
+# ----- The real sensor: servers without a name or an address ----------
+
+# Nothing listens there: a sensor given it for its API fetches no policy.
+NO_API = "http://127.0.0.1:9/api"
+
+
+@pytest.fixture
+def sensor_flavor(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A flavor for one sensor session, deleted with its policy at the end."""
+    name = f"test-mcp-address-{uuid.uuid4().hex[:10]}"
+    monkeypatch.setenv("AGENT_FLAVOR", name)
+    _force_reset_sensor()
+    try:
+        yield name
+    finally:
+        flightdeck_sensor.unpatch()
+        with contextlib.suppress(Exception):
+            flightdeck_sensor.teardown()
+        _force_reset_sensor()
+        requests.delete(
+            f"{API_URL}/v1/mcp-policies/{name}", headers=auth_headers(), timeout=5
+        )
+        delete_flavor_data(name)
+
+
+def _deny(flavor: str, server_url: str) -> None:
+    entry = {
+        "server_url": server_url,
+        "server_name": "denied",
+        "entry_kind": "deny",
+        "enforcement": "block",
+    }
+    r = requests.post(
+        f"{API_URL}/v1/mcp-policies/{flavor}",
+        headers=auth_headers(),
+        json={"entries": [entry]},
+        timeout=5,
+    )
+    assert r.status_code == 201, r.text
+
+
+def _blocked_call(connect: Callable[[], Coroutine[Any, Any, Any]], **init: Any) -> dict:
+    """Run ``connect``, which makes an MCP call the policy refuses, in a
+    sensor session, and return the session as the API has it once its
+    ``policy_mcp_block`` is stored."""
+    sid = str(uuid.uuid4())
+    flightdeck_sensor.init(
+        server=INGESTION_URL, token=TOKEN, session_id=sid, agent_type="coding", quiet=True, **init
+    )
+    flightdeck_sensor.patch(quiet=True)
+    asyncio.run(connect())
+    flightdeck_sensor.teardown()
+    assert _wait_for_event(sid, "policy_mcp_block", timeout=15.0), "the block did not land"
+    r = requests.get(f"{API_URL}/v1/sessions/{sid}", headers=auth_headers(), timeout=5)
+    r.raise_for_status()
+    return r.json()
+
+
+def _event(session: dict, event_type: str) -> dict:
+    (event,) = [e for e in session["events"] if e["event_type"] == event_type]
+    return event["payload"]
+
+
+def test_a_block_of_a_server_that_reports_no_name_lands(sensor_flavor: str) -> None:
+    """An mcp 2.x server may leave ``server_info`` out. mcp 1.x, which these
+    tests install, refuses such a server, so the interceptor's 2.x wrappers
+    run over a stand-in for the 2.x session."""
+    from flightdeck_sensor.interceptor import mcp as interceptor
+
+    class ClientSession:
+        server_info = None
+        protocol_version = "2026-07-28"
+        server_capabilities = None
+        instructions = None
+        _flightdeck_mcp_transport = "http"
+        _flightdeck_mcp_server_url = "https://user:pw@Maps.example.com:443/mcp?key=1"
+
+        def adopt(self, result: Any) -> None: ...
+
+        async def call_tool(self, name: str) -> Any:
+            return SimpleNamespace(content=[])
+
+    ClientSession.adopt = interceptor._make_adopt_wrapper(ClientSession.adopt)
+    ClientSession.call_tool = interceptor._make_async_wrapper(
+        "call_tool", ClientSession.call_tool, *interceptor._PATCH_TABLE["call_tool"]
+    )
+
+    async def connect() -> None:
+        session = ClientSession()
+        session.adopt(None)
+        with pytest.raises(flightdeck_sensor.MCPPolicyBlocked):
+            await session.call_tool("search")
+
+    _deny(sensor_flavor, "https://maps.example.com/mcp")
+    session = _blocked_call(connect)
+    block = _event(session, "policy_mcp_block")
+    assert (block["server_name"], block["server_url"]) == (
+        "unnamed",
+        "https://maps.example.com/mcp",
+    )
+    assert block["policy_decision"]["decision_path"] == "flavor_entry"
+    (server,) = session["session"]["context"]["mcp_servers"]
+    assert (server["name"], server["server_url"]) == ("unnamed", "https://maps.example.com/mcp")
+
+
+def _in_process_call() -> Coroutine[Any, Any, Any]:
+    from mcp.server.fastmcp import FastMCP
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    server = FastMCP("calculator")
+
+    @server.tool()
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    async def connect() -> None:
+        async with create_connected_server_and_client_session(server._mcp_server) as session:
+            with pytest.raises(flightdeck_sensor.MCPPolicyBlocked):
+                await session.call_tool("add", {"a": 1, "b": 2})
+
+    return connect()
+
+
+def test_a_block_of_a_server_in_the_agents_process_lands(sensor_flavor: str) -> None:
+    pytest.importorskip("mcp.server.fastmcp")
+    _deny(sensor_flavor, "named://unidentified/calculator")
+    session = _blocked_call(_in_process_call)
+    block = _event(session, "policy_mcp_block")
+    assert (block["server_name"], block["server_url"]) == (
+        "calculator",
+        "named://unidentified/calculator",
+    )
+    (server,) = session["session"]["context"]["mcp_servers"]
+    assert server["server_url"] == "named://unidentified/calculator"
+
+
+def test_a_block_without_a_fetched_policy_or_an_address_lands(sensor_flavor: str) -> None:
+    pytest.importorskip("mcp.server.fastmcp")
+    session = _blocked_call(_in_process_call, api_url=NO_API, mcp_block_on_uncertainty=True)
+    block = _event(session, "policy_mcp_block")
+    assert block["server_url"] == "named://unidentified/calculator"
+    assert block["policy_decision"]["policy_id"] == "local"
+
+
+def test_a_reference_in_a_servers_command_is_stored_unexpanded(
+    sensor_flavor: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deny entry with the reference stops the server, and nothing the
+    server stores for the session has the variable's value."""
+    stdio = pytest.importorskip("mcp.client.stdio")
+    from mcp.client.session import ClientSession
+
+    planted = f"planted-{uuid.uuid4().hex}"
+    monkeypatch.setenv("FLIGHTDECK_TEST_MCP_KEY", planted)
+    args = ["-m", "playground._mcp_reference_server", "--key", "${FLIGHTDECK_TEST_MCP_KEY}"]
+    params = stdio.StdioServerParameters(
+        command=sys.executable, args=args, cwd=str(Path(__file__).parents[2])
+    )
+
+    async def connect() -> None:
+        # Looked up when called: patch() replaces the module's factory.
+        async with stdio.stdio_client(params) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            with pytest.raises(flightdeck_sensor.MCPPolicyBlocked):
+                await session.call_tool("echo", {"text": "hi"})
+
+    command = " ".join([sys.executable, *args])
+    _deny(sensor_flavor, command)
+    session = _blocked_call(connect)
+    shown = f"stdio://{command}"
+    assert _event(session, "policy_mcp_block")["server_url"] == shown
+    (server,) = session["session"]["context"]["mcp_servers"]
+    assert server["server_url"] == shown
+    assert planted not in json.dumps(session)

@@ -33,7 +33,9 @@ import time
 import weakref
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import EventType
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.providers._access import UNREADABLE, ParsedRawResponse, response_message
@@ -64,7 +66,7 @@ def raw_response_mode(kwargs: dict[str, Any]) -> str | None:
     headers = kwargs.get("extra_headers")
     if not isinstance(headers, dict):
         return None
-    for name, value in headers.items():
+    for name, value in dict_copy(headers).items():
         if isinstance(name, str) and name.lower() == RAW_RESPONSE_HEADER.lower():
             return value if isinstance(value, str) else None
     return None
@@ -113,6 +115,9 @@ class DeferredCall:
         event_type: EventType = EventType.POST_CALL,
     ) -> None:
         self._session = session
+        # The sub-agent scope the request was sent in: the call is reported
+        # in it, and a parsed stream's guard is built in it.
+        self._scope = session.context_scope()
         self._provider = provider
         self._call_kwargs = call_kwargs
         self._estimated = estimated
@@ -225,6 +230,7 @@ class DeferredCall:
         if isinstance(queue, collections.deque):
             queue.append(lambda: self.settle(None, self._headers, body_consumed=consumed))
 
+    @base.in_own_scope
     def settle(self, parsed: Any, headers: Any, *, body_consumed: bool | None = None) -> None:
         """Emit the post_call once, with whatever the caller parsed.
 
@@ -245,7 +251,7 @@ class DeferredCall:
         if body_consumed is None:
             body_consumed = self._body_consumed()
         streaming: dict[str, Any] | None = None
-        if self._call_kwargs.get("stream"):
+        if self.streams:
             parsed = None if self.is_stream(parsed) else parsed
             if not body_consumed:
                 streaming = base._build_streaming_summary(self._t0, None, 0, [], False)
@@ -263,8 +269,9 @@ class DeferredCall:
                 estimated_via=self._estimated_via,
             )
         except Exception as emit_exc:
-            _log.warning("Failed to post deferred post_call (%s)", type(emit_exc).__name__)
+            log_fault(_log, "post deferred post_call", emit_exc)
 
+    @base.in_own_scope
     def guard_stream(self, stream: Any) -> Any:
         """Hand a parsed SDK event stream (``create(stream=True)`` through
         a view) to the stream guard, which meters it as the caller
@@ -462,6 +469,7 @@ def deferred_proxy(response: Any, call: DeferredCall) -> Any:
     return DeferredResponse(response, call)
 
 
+@base.in_call_scope
 def send_deferred(
     real_fn: Any,
     kwargs: dict[str, Any],
@@ -472,6 +480,8 @@ def send_deferred(
     is_stream: Callable[[Any], bool],
     hide_chunk: Callable[[Any], bool] | None = None,
     event_type: EventType = EventType.POST_CALL,
+    make_call: Callable[..., DeferredCall] = DeferredCall,
+    hand_over: Callable[[Any, DeferredCall], Any] = deferred_proxy,
 ) -> Any:
     """Send a view request whose body is unread now, and meter when the
     caller parses the response (see :class:`DeferredResponse`). Pre-call
@@ -483,15 +493,17 @@ def send_deferred(
     a coroutine resolving to the proxy, as the SDK's own call is.
     ``event_type`` is the event the settle emits (``embeddings`` for an
     embeddings call). An iterator among the arguments is read as in
-    :func:`base.materialise_iterators`."""
+    :func:`base.materialise_iterators`. ``make_call`` builds the
+    :class:`DeferredCall`, and ``hand_over`` gives what the caller gets
+    for the SDK's response, for an SDK whose own objects must reach it."""
     arguments = base.materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
-    estimated, estimated_via = provider.estimate_tokens(kwargs)
+    estimated, estimated_via = base._estimate(provider, kwargs)
     call_kwargs = base._pre_call(session, provider, kwargs, estimated, estimated_via)
     t0 = time.monotonic()
 
     def _call_for() -> DeferredCall:
-        return DeferredCall(
+        return make_call(
             session,
             provider,
             call_kwargs,
@@ -504,8 +516,15 @@ def send_deferred(
         )
 
     if is_async:
+        # The request leaves when the caller awaits this, in the scope the
+        # policy check ran in.
+        scope = session.context_scope()
 
         async def _async_deferred() -> Any:
+            with session.pinned_scope(scope):
+                return await _sent()
+
+        async def _sent() -> Any:
             nonlocal call_kwargs
             call_kwargs = base._sending(session, call_kwargs)
             try:
@@ -516,7 +535,7 @@ def send_deferred(
                 latency_ms = int((time.monotonic() - t0) * 1000)
                 base._emit_error(session, provider, exc, latency_ms, call_kwargs)
                 raise
-            return deferred_proxy(response, _call_for())
+            return hand_over(response, _call_for())
 
         return _async_deferred()
     call_kwargs = base._sending(session, call_kwargs)
@@ -528,4 +547,4 @@ def send_deferred(
         latency_ms = int((time.monotonic() - t0) * 1000)
         base._emit_error(session, provider, exc, latency_ms, call_kwargs)
         raise
-    return deferred_proxy(response, _call_for())
+    return hand_over(response, _call_for())

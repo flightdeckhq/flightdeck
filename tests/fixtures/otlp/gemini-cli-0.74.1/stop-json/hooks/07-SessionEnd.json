@@ -1,0 +1,8 @@
+{
+ "session_id": "facadaa6-2899-4915-849f-f9e32f44f7e6",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-27-facadaa6.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "SessionEnd",
+ "timestamp": "2026-12-25T13:27:34.231Z",
+ "reason": "exit"
+}

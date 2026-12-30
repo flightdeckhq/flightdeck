@@ -1,0 +1,18 @@
+{
+ "sessionId": "a5a44e22-d7e4-45e2-bb49-977297020367",
+ "timestamp": 1798209625408,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_3_0",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "cat note.txt",
+  "description": "Read"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "alpha line\nbravo line\ncharlie line\n[tool output: 39 characters]"
+ },
+ "agentId": "a5a44e22-d7e4-45e2-bb49-977297020367",
+ "agentType": "explore",
+ "parentAgentId": "42fd40b9-32be-44ca-955f-012c2203c33f"
+}

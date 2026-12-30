@@ -374,11 +374,14 @@ def test_a_failed_post_never_raises(caplog: pytest.LogCaptureFixture) -> None:
     session, client = _session(capture_prompts=False)
     client.post_event.side_effect = RuntimeError("transport broke")
 
-    with caplog.at_level(logging.WARNING, logger="flightdeck_sensor.core.session"):
+    with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor.core.session"):
         session.emit_agent_handoff(from_agent="a", to_agent="b")
         session.emit_agent_handoff(from_agent="a", to_agent="b", **_child_identity())
 
-    assert caplog.text.count("agent_handoff was not reported") == 2
+    # The same line twice: a warning, then a debug line.
+    assert [r.levelname for r in caplog.records] == ["WARNING", "DEBUG"]
+    assert caplog.text.count("Failed to report agent_handoff (RuntimeError at ") == 2
+    assert "transport broke" not in caplog.text
 
 
 def test_signal_name_and_bound_match_the_receiver() -> None:

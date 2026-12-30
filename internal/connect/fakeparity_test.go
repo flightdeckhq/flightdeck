@@ -106,7 +106,7 @@ func runStandIn(t *testing.T, f *fakeClaude, step standInStep) standInRun {
 	for _, v := range standInVariables {
 		t.Setenv(v, step.env[v])
 	}
-	stdout, stderr, err := Exec(context.Background(), claudeLocalTimeout, step.stdin, f.exe, step.args...)
+	stdout, stderr, err := Exec(context.Background(), Call{Timeout: claudeLocalTimeout, Stdin: step.stdin}, f.exe, step.args...)
 	status := 0
 	if err != nil {
 		var exit *exec.ExitError
@@ -190,6 +190,11 @@ func standInSequence() []standInStep {
 		{args: configure, stdin: values(`{"server":""}`)},
 		{args: configureRead},
 		{args: configure, stdin: values(`{"server":"https://a.example.com","server":"https://b.example.com"}`)},
+		{args: configureRead},
+		// The option for stops, alone and beside a server.
+		{args: configure, stdin: values(`{"enforcement":"true"}`)},
+		{args: configureRead},
+		{args: configure, stdin: values(`{"enforcement":"false","server":"http://localhost:4100"}`)},
 		{args: configureRead},
 		// No stdin at all.
 		{args: configure},

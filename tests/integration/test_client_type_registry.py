@@ -113,6 +113,13 @@ def test_every_registry_client_type_is_ingested_and_stored(
         session = wait_for_session_in_fleet(session_id, timeout=10.0)
         assert session is not None, f"{client_type}: session never stored"
         assert session.get("client_type") == client_type
+        # The worker stores the row before the start's event; one still on
+        # its way would create the session anew after the cleanup.
+        wait_until(
+            lambda: get_session_event_count(session_id) >= 1,
+            timeout=10,
+            msg=f"{client_type}: session_start stored",
+        )
     finally:
         delete_flavor_data(flavor)
 

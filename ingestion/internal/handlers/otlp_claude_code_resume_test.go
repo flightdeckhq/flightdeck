@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flightdeckhq/flightdeck/ingestion/internal/identity"
+	"github.com/flightdeckhq/flightdeck/ingestion/identity"
 	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/slim/otlp/logs/v1"
 	"google.golang.org/protobuf/proto"
@@ -376,8 +376,8 @@ func TestClaudeCodeResumeBeforeTheEndIsProcessed(t *testing.T) {
 	}
 }
 
-// The worker closes a row before it stores the end's event. Read in that
-// moment, a sub-agent's latest stored end is the previous run's (or
+// On a row an earlier release closed without storing the end's event, a
+// sub-agent's latest stored end is the previous run's (or
 // none) while the current run's start is stored after it, and the store
 // answers the row's ended_at instead (the worker's clock, later than the
 // end): a late record of the current run starts nothing, and a record

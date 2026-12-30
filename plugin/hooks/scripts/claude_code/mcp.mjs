@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { boundedIdentity, boundedToken, MAX_MCP_IDENTITY_BYTES } from "../core/config.mjs";
+import { shownForm } from "../mcp_identity.mjs";
 import { buildToolErrorBlock, captureErrorText, hookDurationMs, toolCallEventId } from "./tools.mjs";
 
 // ---------------------------------------------------------------------
@@ -144,8 +145,24 @@ export function resolveMcpToolIdentity(hookEvent, toolName) {
 // reading the dashboard see name + transport + command/URL — the
 // fingerprint shape the asymmetric-coverage README documents.
 
-export function loadMcpServerFingerprints(cwd) {
-  const fingerprints = [];
+/**
+ * The MCP servers declared for `cwd`, as their definitions state them.
+ * `address` is a server's URL or command line and `kind` which of the two
+ * (both null for a definition with neither). Its references are not
+ * expanded, but it can hold a password or a token typed into a URL: what
+ * may be sent, printed or stored is its shown form
+ * (`shownForm(address, kind, name, definitionEnv(kind))`).
+ *
+ * @param {string} cwd
+ * @returns {Array<{
+ *   name: string,
+ *   transport: string|null,
+ *   address: string|null,
+ *   kind: "url"|"command"|null
+ * }>}
+ */
+export function loadMcpServers(cwd) {
+  const servers = [];
   const seen = new Set();
 
   // Project-scoped .mcp.json sits at the repository root. Walk up
@@ -157,12 +174,12 @@ export function loadMcpServerFingerprints(cwd) {
     try {
       const raw = readFileSync(candidate, "utf8");
       const parsed = JSON.parse(raw);
-      const servers = parsed && typeof parsed === "object" ? parsed.mcpServers : null;
-      if (servers && typeof servers === "object") {
-        for (const [name, spec] of Object.entries(servers)) {
+      const declared = parsed && typeof parsed === "object" ? parsed.mcpServers : null;
+      if (declared && typeof declared === "object") {
+        for (const [name, spec] of Object.entries(declared)) {
           if (seen.has(name)) continue;
           seen.add(name);
-          fingerprints.push(buildFingerprintFromSpec(name, spec));
+          servers.push(readServer(name, spec));
         }
       }
       break;
@@ -191,7 +208,7 @@ export function loadMcpServerFingerprints(cwd) {
         for (const [name, spec] of Object.entries(parsed.mcpServers)) {
           if (seen.has(name)) continue;
           seen.add(name);
-          fingerprints.push(buildFingerprintFromSpec(name, spec));
+          servers.push(readServer(name, spec));
         }
       }
       // Per-project servers — find the entry matching cwd.
@@ -200,7 +217,7 @@ export function loadMcpServerFingerprints(cwd) {
         for (const [name, spec] of Object.entries(projects[cwd].mcpServers)) {
           if (seen.has(name)) continue;
           seen.add(name);
-          fingerprints.push(buildFingerprintFromSpec(name, spec));
+          servers.push(readServer(name, spec));
         }
       }
     }
@@ -208,49 +225,75 @@ export function loadMcpServerFingerprints(cwd) {
     /* silent */
   }
 
-  return fingerprints;
+  return servers;
 }
 
-function buildFingerprintFromSpec(name, spec) {
+function readServer(name, spec) {
   // The mcpServers entry shape varies by transport:
   //   stdio: {"command": "npx", "args": [...], "env": {...}}
   //   http:  {"url": "https://...", "headers": {...}}
   //   sse:   {"type": "sse", "url": "..."}
-  // We surface the human-readable fingerprint fields the dashboard's
-  // MCPServersPanel renders. Capabilities are absent (the plugin
-  // can't observe a handshake) — emitted as an empty object so the
-  // wire shape matches what the sensor produces.
-  let transport = null;
-  let endpoint = null;
-  if (spec && typeof spec === "object") {
-    if (spec.url) {
-      endpoint = String(spec.url);
-      transport =
-        typeof spec.type === "string"
-          ? String(spec.type)
-          : spec.url.startsWith("https://") || spec.url.startsWith("http://")
-            ? "http"
-            : "sse";
-    } else if (spec.command) {
-      transport = "stdio";
-      const args = Array.isArray(spec.args) ? spec.args.join(" ") : "";
-      endpoint = args ? `${spec.command} ${args}` : String(spec.command);
-    }
+  if (spec?.url) {
+    const address = String(spec.url);
+    const transport =
+      typeof spec.type === "string" ? spec.type : /^https?:\/\//.test(address) ? "http" : "sse";
+    return { name, transport, address, kind: "url" };
   }
-  return {
-    name: String(name),
+  if (spec?.command) {
+    const args = Array.isArray(spec.args) ? spec.args.join(" ") : "";
+    const address = args ? `${spec.command} ${args}` : String(spec.command);
+    return { name, transport: "stdio", address, kind: "command" };
+  }
+  return { name, transport: null, address: null, kind: null };
+}
+
+/**
+ * The declared servers as a session's ``context.mcp_servers`` lists them:
+ * the fingerprint fields the dashboard's MCPServersPanel renders.
+ * Capabilities are absent (the plugin can't observe a handshake) —
+ * emitted as an empty object so the wire shape matches what the sensor
+ * produces. ``endpoint`` is where the plugin puts the server's address,
+ * in its shown form.
+ */
+export function loadMcpServerFingerprints(cwd) {
+  return loadMcpServers(cwd).map(({ name, transport, address, kind }) => ({
+    name,
     transport,
     protocol_version: "",
     version: null,
     capabilities: {},
     instructions: null,
-    // ``endpoint`` is plugin-only metadata — the Python sensor cannot
-    // observe it because the SDK hides transport details below the
-    // ClientSession surface. Documented in the dashboard contract as
-    // "may be null on Python-sensor sessions, populated on plugin-
-    // sourced sessions."
-    endpoint,
-  };
+    endpoint: address === null ? null : shownForm(address, kind, name, definitionEnv(kind)),
+  }));
+}
+
+// Claude Code expands the references in a server's definition itself, and
+// what it sees is not what a hook sees. It sets CLAUDE_PROJECT_DIR for its
+// hooks and its servers, not for itself, so a project's or a user's
+// definition finds it unset.
+const UNSET_IN_DEFINITIONS = "CLAUDE_PROJECT_DIR";
+// The credential variables its documentation names as empty in a server's
+// URL, whatever they hold and whatever default the reference has. The
+// Claude Agent SDK interceptor has the same list
+// (sensor/flightdeck_sensor/interceptor/claude_agent_sdk.py).
+const EMPTY_IN_URLS = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "HTTPS_PROXY",
+  "NPM_TOKEN",
+];
+
+/**
+ * What the references in a definition of `kind` stand for when Claude Code
+ * expands them. For deciding only: it holds the values of the user's
+ * variables.
+ */
+export function definitionEnv(kind) {
+  const env = { ...process.env };
+  delete env[UNSET_IN_DEFINITIONS];
+  if (kind === "url") for (const name of EMPTY_IN_URLS) env[name] = "";
+  return env;
 }
 
 // ---------------------------------------------------------------------
@@ -308,9 +351,9 @@ export function buildMcpToolCallPayload({
   let transport = resolvedTransport ?? null;
   if (resolvedTransport === undefined) {
     try {
-      const fingerprints = loadMcpServerFingerprints(process.cwd());
+      const servers = loadMcpServers(process.cwd());
       if (mcpIdentity.server_name) {
-        const match = fingerprints.find(
+        const match = servers.find(
           (s) => s.name === mcpIdentity.server_name || s.name === mcpIdentity.server_key,
         );
         if (match) transport = match.transport;

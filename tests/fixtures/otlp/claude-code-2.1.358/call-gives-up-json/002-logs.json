@@ -1,0 +1,390 @@
+{
+ "resourceLogs": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "host.arch",
+      "value": {
+       "stringValue": "amd64"
+      }
+     },
+     {
+      "key": "os.type",
+      "value": {
+       "stringValue": "linux"
+      }
+     },
+     {
+      "key": "os.version",
+      "value": {
+       "stringValue": "6.6.0"
+      }
+     },
+     {
+      "key": "wsl.version",
+      "value": {
+       "stringValue": "2"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "claude-code"
+      }
+     },
+     {
+      "key": "service.version",
+      "value": {
+       "stringValue": "2.1.358"
+      }
+     }
+    ],
+    "droppedAttributesCount": 0
+   },
+   "scopeLogs": [
+    {
+     "scope": {
+      "name": "com.anthropic.claude_code.events",
+      "version": "2.1.358"
+     },
+     "logRecords": [
+      {
+       "timeUnixNano": "1798197647633000000",
+       "observedTimeUnixNano": "1798197647633000000",
+       "body": {
+        "stringValue": "claude_code.user_prompt"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "5438746c-d471-456d-b0f1-2823642d2c1c"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "user_prompt"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:47.633Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 8
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "77da5105-deb8-4205-b20a-9d2668719600"
+         }
+        },
+        {
+         "key": "prompt_length",
+         "value": {
+          "stringValue": "90"
+         }
+        },
+        {
+         "key": "prompt",
+         "value": {
+          "stringValue": "The code word is quibblefrost. Without using any tool, write three sentences about rivers."
+         }
+        },
+        {
+         "key": "prompt_text",
+         "value": {
+          "stringValue": "The code word is quibblefrost. Without using any tool, write three sentences about rivers."
+         }
+        },
+        {
+         "key": "message.uuid",
+         "value": {
+          "stringValue": "8e0487d8-fdf3-4460-82b7-adf2d655a5b5"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "70072f4a964ed9c58121a4ebe50ddfd0",
+       "spanId": "ff4012d62dfc842d"
+      },
+      {
+       "timeUnixNano": "1798197648193000000",
+       "observedTimeUnixNano": "1798197648193000000",
+       "body": {
+        "stringValue": "claude_code.api_error"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "5438746c-d471-456d-b0f1-2823642d2c1c"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_error"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:48.193Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 9
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "77da5105-deb8-4205-b20a-9d2668719600"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-sonnet-4-6[1m]"
+         }
+        },
+        {
+         "key": "error",
+         "value": {
+          "stringValue": "Overloaded"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 529
+         }
+        },
+        {
+         "key": "duration_ms",
+         "value": {
+          "intValue": 4
+         }
+        },
+        {
+         "key": "attempt",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "sdk"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "high"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-sonnet-4-6"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "70072f4a964ed9c58121a4ebe50ddfd0",
+       "spanId": "ff4012d62dfc842d"
+      },
+      {
+       "timeUnixNano": "1798197648193000000",
+       "observedTimeUnixNano": "1798197648193000000",
+       "body": {
+        "stringValue": "claude_code.api_retries_exhausted"
+       },
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "0000000000000000000000000000000000000000000000000000000000000000"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "5438746c-d471-456d-b0f1-2823642d2c1c"
+         }
+        },
+        {
+         "key": "anthropic.provider",
+         "value": {
+          "stringValue": "firstParty"
+         }
+        },
+        {
+         "key": "anthropic.custom_base_url",
+         "value": {
+          "boolValue": true
+         }
+        },
+        {
+         "key": "terminal.type",
+         "value": {
+          "stringValue": "dumb"
+         }
+        },
+        {
+         "key": "event.name",
+         "value": {
+          "stringValue": "api_retries_exhausted"
+         }
+        },
+        {
+         "key": "event.timestamp",
+         "value": {
+          "stringValue": "2026-12-25T11:20:48.193Z"
+         }
+        },
+        {
+         "key": "event.sequence",
+         "value": {
+          "intValue": 10
+         }
+        },
+        {
+         "key": "prompt.id",
+         "value": {
+          "stringValue": "77da5105-deb8-4205-b20a-9d2668719600"
+         }
+        },
+        {
+         "key": "model",
+         "value": {
+          "stringValue": "claude-sonnet-4-6[1m]"
+         }
+        },
+        {
+         "key": "error",
+         "value": {
+          "stringValue": "Overloaded"
+         }
+        },
+        {
+         "key": "status_code",
+         "value": {
+          "intValue": 529
+         }
+        },
+        {
+         "key": "total_attempts",
+         "value": {
+          "intValue": 2
+         }
+        },
+        {
+         "key": "total_retry_duration_ms",
+         "value": {
+          "intValue": 542
+         }
+        },
+        {
+         "key": "speed",
+         "value": {
+          "stringValue": "normal"
+         }
+        },
+        {
+         "key": "query_source",
+         "value": {
+          "stringValue": "sdk"
+         }
+        },
+        {
+         "key": "effort",
+         "value": {
+          "stringValue": "high"
+         }
+        },
+        {
+         "key": "canonical_model",
+         "value": {
+          "stringValue": "claude-sonnet-4-6"
+         }
+        }
+       ],
+       "droppedAttributesCount": 0,
+       "flags": 1,
+       "traceId": "70072f4a964ed9c58121a4ebe50ddfd0",
+       "spanId": "ff4012d62dfc842d"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "sessionId": "65a95b8c-e2a4-4d72-b6ff-1b8d0bc1e8c7",
+ "timestamp": 1798209973024,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "toolName": "task",
+ "toolArgs": {
+  "description": "Run outer",
+  "prompt": "outer task",
+  "agent_type": "general-purpose",
+  "name": "outer",
+  "mode": "sync"
+ },
+ "traceparent": "00-a87a85d08b246d19d63c74eb67a079a7-c38c393bb33ba7fb-01"
+}

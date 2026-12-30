@@ -1,0 +1,14 @@
+{
+ "sessionId": "bc52777d-ffb7-4b9d-95cc-1928d76ad57b",
+ "timestamp": 1798211099906,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_2",
+ "toolName": "work-echo",
+ "toolArgs": {
+  "text": "work"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "work"
+ }
+}

@@ -262,6 +262,48 @@ func TestRestoreCommand_ThroughALinkedDataDir(t *testing.T) {
 	if !strings.Contains(c.stdout.String(), "The database it replaced is "+realDB+".replaced-20261119T093000Z") {
 		t.Errorf("the output does not name the replaced database:\n%s", c.output())
 	}
+	// service install drops every flag it is not given again.
+	if !strings.Contains(c.stdout.String(), "flightdeck service install with those flags") {
+		t.Errorf("the output does not say to repeat the service's flags:\n%s", c.output())
+	}
+}
+
+// A token revoked after the backup was made is back with the rest of the
+// database, and the output says to revoke it again.
+func TestRestoreCommand_SaysARevokedTokenWorksAgain(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	path := filepath.Join(data, datadir.DatabaseFile)
+	db := newDatabase(t, path, 1)
+	if _, err := db.ExecContext(ctx, `INSERT INTO access_tokens (name, token_hash, salt, prefix) VALUES ('laptop', 'h', 's', 'ftd_test')`); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	if _, err := Backup(ctx, path, backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM access_tokens WHERE name = 'laptop'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var c cmdRun
+	if code := c.main("restore", backup, "--data-dir", data); code != ExitOK {
+		t.Fatalf("restore exited %d:\n%s", code, c.output())
+	}
+	db, err := storage.Open(ctx, storage.SQLiteURL(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var tokens int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_tokens WHERE name = 'laptop'`).Scan(&tokens); err != nil || tokens != 1 {
+		t.Fatalf("the restored database has %d of the revoked token (%v), want 1", tokens, err)
+	}
+	if !strings.Contains(c.stdout.String(), "one revoked since then works again, so revoke it again.") {
+		t.Errorf("the output does not say that a revoked token works again:\n%s", c.output())
+	}
 }
 
 // An interrupted restore found by the next restore is undone first, and

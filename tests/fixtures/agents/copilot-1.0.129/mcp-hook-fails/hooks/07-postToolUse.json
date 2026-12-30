@@ -1,0 +1,14 @@
+{
+ "sessionId": "cf7b4318-2760-4c23-9b5a-0121e83a1e20",
+ "timestamp": 1798209402248,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "toolName": "reference-echo",
+ "toolArgs": {
+  "text": "hello"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "hello"
+ }
+}

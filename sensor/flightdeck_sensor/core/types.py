@@ -6,7 +6,7 @@ import enum
 import ipaddress
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
@@ -140,9 +140,10 @@ class EventType(enum.Enum):
     # sessions.context.mcp_servers so operators investigating
     # in-flight sessions see attached servers within ~2-3 s.
     MCP_SERVER_ATTACHED = "mcp_server_attached"
-    # A change in a session that is not a call. The sensor emits one
-    # signal, agent_handoff (Session.emit_agent_handoff), in the shape
-    # the OTLP GenAI receiver gives it.
+    # A change in a session that is not a call. The sensor emits
+    # agent_handoff (Session.emit_agent_handoff), in the shape the OTLP
+    # GenAI receiver gives it, and guardrail_tripwire; its Claude Agent
+    # SDK interceptor turn_ended, context_compacted and permission_denied.
     SESSION_SIGNAL = "session_signal"
 
 
@@ -206,7 +207,9 @@ class PolicyDecisionSummary:
     - ``policy_id`` / ``scope`` — which policy row produced this
       decision. Scope is one of ``"org"`` / ``"flavor:<name>"`` /
       ``"session:<id>"`` / ``"global"`` / ``"local_failsafe"`` (the
-      last only for sensor-side fail-open under MCP-cache miss).
+      last for the sensor's own ``init(limit=...)`` threshold and
+      ``init(mcp_block_on_uncertainty=True)`` block, whose
+      ``policy_id`` is ``"local"``).
     - ``decision`` — the action taken: ``"warn"`` / ``"degrade"`` /
       ``"block"`` / ``"allow"`` / ``"deny"``. Distinct from the
       event_type (which encodes warn-vs-block at the type level)
@@ -413,6 +416,9 @@ class Directive:
     reason: str
     grace_period_ms: int = _DEFAULT_GRACE_PERIOD_MS
     payload: dict[str, Any] = field(default_factory=dict)
+    # The session the directive is addressed to; None from a server that
+    # does not say, which means the session of the event that fetched it.
+    session_id: str | None = None
 
 
 @dataclass
@@ -497,19 +503,26 @@ class SubagentMessage:
     captured_at: str
 
 
+# What a policy event names as its policy and scope when the policy is one
+# only the server knows.
+POLICY_FROM_SERVER = "server"
+
+
 @dataclass
 class SubagentScope:
     """A child session whose work the sensor is running right now.
 
-    A framework wrap builds one per child session it opens and enters it
-    around the child's work with :meth:`Session.enter_subagent_scope`.
-    The child's model, tool and MCP calls are still reported on the
-    session named by ``owner_session_id``; the scope only keeps, in
-    ``reported_tool_ids``, the call ids of the tool calls a model
-    response made during the child's work already reported as
-    ``tool_call`` events, so a wrap that also sees the tool run can tell
-    whether it is reported. The set changes under the owning session's
-    lock.
+    A framework wrap builds one per child session it opens
+    (:meth:`Session.new_subagent_scope`) and enters it around the child's
+    work with :meth:`Session.enter_subagent_scope`. With
+    ``carries_calls`` the child's model, tool and MCP calls are reported
+    on the child, and the fields below ``carries_calls`` are the child's
+    own running state; without it they are reported on the session named
+    by ``owner_session_id``. ``reported_tool_ids`` holds the call ids of
+    the tool calls a model response made during the child's work already
+    reported as ``tool_call`` events, so a wrap that also sees the tool
+    run can tell whether it is reported. Everything that changes here
+    changes under the owning session's lock.
     """
 
     owner_session_id: str
@@ -518,6 +531,75 @@ class SubagentScope:
     child_agent_name: str
     agent_role: str
     reported_tool_ids: set[str] = field(default_factory=set)
+    # The child this one runs in; None: the sensor's session.
+    parent: SubagentScope | None = None
+    # Whether the child's calls are reported on it, fixed when it opens.
+    carries_calls: bool = False
+    # The tokens of the child's own calls.
+    tokens_used: int = 0
+    model: str | None = None
+    # The model its latest call asked for, before a degrade swapped it.
+    model_requested: str | None = None
+    # The id of the child's latest post_call.
+    call_event_id: str | None = None
+    ended: bool = False
+    # The reason of a shutdown addressed to the child; None: not stopped.
+    stop_reason: str | None = None
+    # The model a degrade addressed to the child swaps its calls to, and
+    # the policy the directive named.
+    degrade_to: str | None = None
+    degrade_policy_id: str = POLICY_FROM_SERVER
+    degrade_policy_scope: str = POLICY_FROM_SERVER
+
+    @property
+    def parent_session_id(self) -> str:
+        """The id of the session this child runs in."""
+        parent = self.parent
+        return self.owner_session_id if parent is None else parent.child_session_id
+
+    def identity(self) -> dict[str, str]:
+        """The child's identity, as the keyword arguments every
+        ``Session.emit_subagent_*``, ``emit_agent_handoff`` and
+        ``emit_guardrail_tripwire`` takes."""
+        return {
+            "child_session_id": self.child_session_id,
+            "child_agent_id": self.child_agent_id,
+            "child_agent_name": self.child_agent_name,
+            "agent_role": self.agent_role,
+            "parent_session_id": self.parent_session_id,
+        }
+
+
+@dataclass
+class SubagentScopeCell:
+    """The scope of whichever agent of a run is working now, for a
+    framework that announces the agent from a task of its own, where a
+    context variable set there would be lost. The wrap enters the cell
+    before the run starts, so every task of the run inherits it, and then
+    changes ``current``. ``outer`` is the scope the run itself was started
+    in, in force while no agent is current."""
+
+    outer: SubagentScope | None = None
+    current: SubagentScope | None = None
+
+    def resolve(self) -> SubagentScope | None:
+        return self.current or self.outer
+
+
+# What a context can be running in: a child's scope, or a cell that stands
+# for whichever child is working.
+ActiveScope = SubagentScope | SubagentScopeCell
+
+
+class UsageTotals(NamedTuple):
+    """The running token totals after one call was counted: that of the
+    session the call is reported on, that of the whole process (what the
+    run's budget is checked against), and the child the call was counted
+    on (None: the sensor's own session)."""
+
+    session: int
+    process: int
+    child: SubagentScope | None
 
 
 @dataclass(frozen=True)
@@ -546,13 +628,11 @@ class MCPServerFingerprint:
     version: str | None
     capabilities: dict[str, Any] = field(default_factory=dict)
     instructions: str | None = None
-    # Server URL captured at ``ClientSession.initialize()`` time. The
-    # MCP Protection Policy identity model treats URL as the
-    # primary security key — the fingerprint without URL can't be
-    # resolved against a policy. Empty string when the transport
-    # didn't expose a URL marker (rare; preserved verbatim, not
-    # coerced to None, so the dashboard can render "no URL captured"
-    # with intent rather than as a missing field).
+    # The server's address in the form that may leave the process
+    # (``shown_form`` in ``interceptor/mcp_identity.py``): this record is
+    # sent. The dashboard resolves it against the MCP Protection Policy.
+    # Empty where only the server's name is known: a Claude Agent SDK
+    # run's session_start.
     server_url: str = ""
 
     def to_dict(self) -> dict[str, Any]:

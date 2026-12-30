@@ -24,6 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { AgentTableRow } from "./AgentTableRow";
 
 interface AgentTableProps {
@@ -233,13 +234,24 @@ export function AgentTable({
         </TooltipProvider>
         <TableBody>
           {slice.map((a) => (
-            <AgentTableRow
+            <ErrorBoundary
               key={a.agent_id}
-              agent={a}
-              isFamilyDescendant={descendantSet.has(a.agent_id)}
-              onOpenDrawer={onOpenDrawer}
-              onOpenSwimlaneModal={onOpenSwimlaneModal}
-            />
+              resetKey={a.agent_id}
+              fallback={(error) => (
+                <TableRow>
+                  <TableCell colSpan={COLUMNS.length + 1}>
+                    <ErrorNotice kind="row" {...error} />
+                  </TableCell>
+                </TableRow>
+              )}
+            >
+              <AgentTableRow
+                agent={a}
+                isFamilyDescendant={descendantSet.has(a.agent_id)}
+                onOpenDrawer={onOpenDrawer}
+                onOpenSwimlaneModal={onOpenSwimlaneModal}
+              />
+            </ErrorBoundary>
           ))}
           {slice.length === 0 && (
             <TableRow data-testid="agent-table-empty">

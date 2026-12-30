@@ -33,6 +33,7 @@ from flightdeck_sensor.core.session import (
     Session,
 )
 from flightdeck_sensor.core.types import SensorConfig
+from flightdeck_sensor.interceptor import _double_count
 from flightdeck_sensor.interceptor import openai_agents as wrap
 from flightdeck_sensor.transport.client import ControlPlaneClient
 
@@ -926,7 +927,7 @@ def otel_processor(sdk: Any) -> Iterator[Any]:
 def test_an_otel_processor_with_an_unknown_endpoint_warns_once(
     otel_processor: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for key in wrap._OTLP_ENDPOINT_ENV:
+    for key in _double_count.OTLP_ENDPOINT_ENV:
         monkeypatch.delenv(key, raising=False)
     session, _ = _session()
     with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor.interceptor.openai_agents"):
@@ -958,6 +959,22 @@ def test_an_otel_processor_aimed_elsewhere_only_debugs(
         wrap._check_double_count(session, None)
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert "not this sensor's server" in caplog.text
+
+
+@pytest.mark.parametrize("host", ["localhost:4000", "collector.example:4318"])
+def test_the_log_has_no_credential_of_the_exporters_endpoint(
+    otel_processor: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    host: str,
+) -> None:
+    endpoint = f"http://otel:PLANTED@{host}/v1/traces?key=PLANTED"
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint)
+    session, _ = _session()
+    with caplog.at_level(logging.DEBUG):
+        wrap._check_double_count(session, None)
+    assert f"http://{host}/v1/traces" in caplog.text
+    assert "PLANTED" not in caplog.text
 
 
 def test_tracing_off_or_no_otel_processor_never_warns(
@@ -1230,7 +1247,8 @@ def test_a_failed_close_off_the_loop_is_retrieved(
         asyncio.run(go())
         gc.collect()
     assert "never retrieved" not in caplog.text
-    assert "closing a run's child sessions failed" in caplog.text
+    assert "Failed to close an OpenAI Agents run's child sessions (RuntimeError" in caplog.text
+    assert "close failed" not in caplog.text
 
 
 def test_wait_child_posts_reports_what_is_still_running() -> None:
@@ -1267,7 +1285,7 @@ def test_tracing_on_with_no_processors_never_warns(
 def test_the_warning_names_the_instrumentation_distribution(
     otel_processor: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    for key in wrap._OTLP_ENDPOINT_ENV:
+    for key in _double_count.OTLP_ENDPOINT_ENV:
         monkeypatch.delenv(key, raising=False)
     session, _ = _session()
     with caplog.at_level(logging.WARNING):

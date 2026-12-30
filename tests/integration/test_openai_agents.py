@@ -33,6 +33,7 @@ from .conftest import (
     delete_flavor_data,
     exec_sql,
     query_rows,
+    sessions_ended,
     wait_until,
 )
 from .test_sensor_e2e import _force_reset_sensor
@@ -188,8 +189,8 @@ def _agent(name: str, **kwargs: Any) -> Any:
 
 def _sessions(flavor: str) -> list[dict[str, Any]]:
     return query_rows(
-        "SELECT session_id::text, parent_session_id::text, agent_role, state, context,"
-        " ended_at IS NOT NULL AS ended FROM sessions WHERE flavor = :'flavor'"
+        "SELECT session_id::text, parent_session_id::text, agent_role, state, context"
+        " FROM sessions WHERE flavor = :'flavor'"
         " ORDER BY started_at",
         flavor=flavor,
     )
@@ -233,11 +234,11 @@ def _init(root: str) -> None:
 
 
 def _ended(flavor: str, count: int) -> list[dict[str, Any]]:
-    def done() -> bool:
-        rows = _sessions(flavor)
-        return len(rows) >= count and all(r["ended"] for r in rows)
-
-    wait_until(done, timeout=STORED_TIMEOUT_SECS, msg=f"{flavor}: {count} sessions ended")
+    wait_until(
+        lambda: sessions_ended(flavor, count),
+        timeout=STORED_TIMEOUT_SECS,
+        msg=f"{flavor}: {count} sessions ended",
+    )
     return _sessions(flavor)
 
 

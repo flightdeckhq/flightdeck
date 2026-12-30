@@ -1,0 +1,15 @@
+{
+ "session_id": "01a2aca3-f651-7ff1-a39c-7ebb7168b0b8",
+ "turn_id": "01a2aca3-f6c6-7ff1-a7dc-a4f2482bd054",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T11-59-16-01a2aca3-f651-7ff1-a39c-7ebb7168b0b8.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "PostToolUse",
+ "model": "gpt-5.6-luna",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "cat three.txt"
+ },
+ "tool_response": "first line\nsecond line\nthird line\n",
+ "tool_use_id": "exec-6fb84b88-fd2d-4d32-ad73-a810a5ef3644"
+}

@@ -1,0 +1,11 @@
+{
+ "session_id": "7d7432f2-af93-4029-b454-89ce4adece56",
+ "transcript_path": "/home/user/.gemini/tmp/work/chats/session-2026-12-25T13-31-7d7432f2.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "BeforeTool",
+ "timestamp": "2026-12-25T13:31:34.121Z",
+ "tool_name": "run_shell_command",
+ "tool_input": {
+  "command": "touch made-by-the-model"
+ }
+}

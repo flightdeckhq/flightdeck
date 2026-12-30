@@ -12,10 +12,12 @@ func TestFromEnv_MapsEveryField(t *testing.T) {
 	c := fromEnv(config.Config{
 		PostgresURL: "postgres://x", NatsURL: "nats://y", WorkerPoolSize: 3, ShutdownTimeoutSecs: 20,
 		OrphanTimeoutHours: 2, ReconcilerIntervalSecs: 5, MetricsPort: 9102,
+		OTLPContent: config.OTLPContentOff,
 	})
 	want := Config{
 		PostgresURL: "postgres://x", NatsURL: "nats://y", WorkerPoolSize: 3, ReconcilerInterval: 5 * time.Second,
 		OrphanTimeout: 2 * time.Hour, MetricsPort: 9102, ShutdownTimeout: 20 * time.Second,
+		OTLPContentOff: true,
 	}
 	if c != want {
 		t.Fatalf("got %+v\nwant %+v", c, want)
@@ -24,7 +26,7 @@ func TestFromEnv_MapsEveryField(t *testing.T) {
 
 func TestLoadEnv_CarriesTheEnvironmentDefaults(t *testing.T) {
 	for _, k := range []string{"FLIGHTDECK_NATS_URL", "FLIGHTDECK_WORKER_POOL_SIZE", "FLIGHTDECK_RECONCILER_INTERVAL_SECS",
-		"FLIGHTDECK_ORPHAN_TIMEOUT_HOURS", "FLIGHTDECK_METRICS_PORT", "SHUTDOWN_TIMEOUT_SECS"} {
+		"FLIGHTDECK_ORPHAN_TIMEOUT_HOURS", "FLIGHTDECK_METRICS_PORT", "FLIGHTDECK_OTLP_CONTENT", "SHUTDOWN_TIMEOUT_SECS"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("FLIGHTDECK_POSTGRES_URL", "postgres://x")

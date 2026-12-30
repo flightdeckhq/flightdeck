@@ -25,7 +25,7 @@ test.describe("T98 — Agent drawer header fixed four-row layout", () => {
   }) => {
     await page.goto("/agents");
     await expect(
-      page.locator('[data-testid^="agent-row-"]').first(),
+      page.locator('[data-testid^="agent-row-"][data-agent-id]').first(),
     ).toBeVisible({ timeout: 10_000 });
 
     // Helper closure — opens the drawer for the row matching
@@ -39,7 +39,7 @@ test.describe("T98 — Agent drawer header fixed four-row layout", () => {
       // busy dev DB holds enough live agents.
       await page.locator('[data-testid="agents-search-input"]').fill(agentName);
       const row = page
-        .locator('[data-testid^="agent-row-"]')
+        .locator('[data-testid^="agent-row-"][data-agent-id]')
         .filter({ hasText: agentName })
         .first();
       await row.scrollIntoViewIfNeeded();

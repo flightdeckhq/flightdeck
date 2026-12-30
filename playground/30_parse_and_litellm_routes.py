@@ -121,6 +121,21 @@ class CallLog:
         self.labels.append(label)
         self.event_ids.append(event_id)
 
+    def record_unreported(self, label: str) -> None:
+        """A call whose post_call the sensor emits only as the next call
+        begins: it has no id yet, and ``pair`` gives it the one post_call
+        no other call claims. At most one call per run."""
+        self.labels.append(label)
+        self.event_ids.append(None)
+
+    def pair(self, post_calls: list[dict]) -> list[dict | None]:
+        """Each call's post_call, in call order; None for a call whose
+        post_call is not among ``post_calls``."""
+        by_id = {e.get("id"): e for e in post_calls}
+        unclaimed = [e for e in post_calls if e.get("id") not in self.event_ids]
+        spare = unclaimed[0] if len(unclaimed) == 1 else None
+        return [spare if i is None else by_id.get(i) for i in self.event_ids]
+
 
 def event_content(event_id: str) -> tuple[int, dict]:
     req = urllib.request.Request(
@@ -256,8 +271,14 @@ def main() -> None:
 
     # 9. A streamed Responses call the caller leaves before its terminal
     # event: the post_call is aborted and the stored response is the
-    # ``response.created`` snapshot, still a Responses object.
+    # ``response.created`` snapshot, still a Responses object. The sensor
+    # reports it when the stream closes. A litellm whose stream has no
+    # ``close()`` (1.83 has none) leaves only letting go of the stream,
+    # which the sensor reports as the next call begins.
+    can_close = False
+
     def _responses_left_early() -> list[str]:
+        nonlocal can_close
         stream = litellm.responses(
             model=OPENAI_MODEL,
             instructions=EARLY_EXIT_INSTRUCTIONS,
@@ -265,6 +286,7 @@ def main() -> None:
             max_output_tokens=RESPONSES_MAX_OUTPUT_TOKENS,
             stream=True,
         )
+        can_close = hasattr(stream, "close")
         read: list[str] = []
         try:
             for event in stream:
@@ -274,7 +296,8 @@ def main() -> None:
                 if len(read) >= EARLY_EXIT_EVENTS:
                     break
         finally:
-            stream.close()
+            if can_close:
+                stream.close()
         return read
 
     early_kinds = timed(
@@ -284,7 +307,10 @@ def main() -> None:
     )
     if "response.completed" in early_kinds:
         raise AssertionError(f"the early-exit stream reached its end: {early_kinds!r}")
-    calls.record("responses openai left early")
+    if can_close:
+        calls.record("responses openai left early")
+    else:
+        calls.record_unreported("responses openai left early")
     timed(
         "litellm.responses (Anthropic, bridged)",
         lambda: litellm.responses(
@@ -325,8 +351,7 @@ def main() -> None:
     if not count_ok:
         raise AssertionError(f"expected {len(labels)} post_calls, got {len(post_calls)}")
 
-    by_id = {e.get("id"): e for e in post_calls}
-    paired = [by_id.get(event_id) for event_id in calls.event_ids]
+    paired = calls.pair(post_calls)
     missing = [label for label, e in zip(labels, paired, strict=True) if e is None]
     print_result(
         "each call's post_call found by its id",

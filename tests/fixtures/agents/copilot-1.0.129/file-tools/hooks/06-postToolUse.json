@@ -1,0 +1,15 @@
+{
+ "sessionId": "de614606-c690-4864-a5c2-ddda4a919cac",
+ "timestamp": 1798209364747,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "toolName": "create",
+ "toolArgs": {
+  "path": "/home/user/project/made.txt",
+  "file_text": "planted-file-body"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "[tool output: 59 characters]"
+ }
+}

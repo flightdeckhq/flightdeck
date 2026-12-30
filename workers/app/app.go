@@ -40,6 +40,9 @@ type Config struct {
 	// reconciler; see config.Config for their bounds.
 	ReconcilerInterval time.Duration
 	OrphanTimeout      time.Duration
+	// OTLPContentOff stores no content of a session that came over OTLP;
+	// see config.Config.OTLPContent.
+	OTLPContentOff bool
 	// MetricsPort is the metrics listener's port; zero turns it off.
 	MetricsPort int
 	// ShutdownTimeout bounds the graceful shutdown: the wait for the
@@ -55,6 +58,7 @@ func fromEnv(c config.Config) Config {
 		WorkerPoolSize:     c.WorkerPoolSize,
 		ReconcilerInterval: time.Duration(c.ReconcilerIntervalSecs) * time.Second,
 		OrphanTimeout:      time.Duration(c.OrphanTimeoutHours) * time.Hour,
+		OTLPContentOff:     c.OTLPContent == config.OTLPContentOff,
 		MetricsPort:        c.MetricsPort,
 		ShutdownTimeout:    time.Duration(c.ShutdownTimeoutSecs) * time.Second,
 	}
@@ -186,7 +190,16 @@ func Run(ctx context.Context, cfg Config, deps Deps) error {
 		}()
 	}
 
-	proc := processor.NewProcessor(db, bus)
+	// Ingestion logs the same line, so the logs of a deployment that runs
+	// the two apart show whether they agree.
+	otlpContent := config.OTLPContentDeclared
+	var procOpts []processor.Option
+	if cfg.OTLPContentOff {
+		otlpContent = config.OTLPContentOff
+		procOpts = append(procOpts, processor.WithOTLPContentOff())
+	}
+	slog.Info("otlp content capture", "setting", otlpContent)
+	proc := processor.NewProcessor(db, bus, procOpts...)
 	// Background reconciler for stale/lost/orphaned sessions.
 	spawn(func() { proc.StartReconciler(runCtx, cfg.ReconcilerInterval, cfg.OrphanTimeout) })
 	// Rewrite events stored before the write path canonicalised model

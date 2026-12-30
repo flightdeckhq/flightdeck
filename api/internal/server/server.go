@@ -27,15 +27,15 @@ import (
 const publicPathPrefix = "/api"
 
 // ReadTimeout bounds a request's read (headers and body); the flightdeck
-// binary applies it per request on its /api routes other than the
-// WebSocket. The query API's request bodies are small JSON documents
-// (policies, directives, tokens), so 15 seconds is a stall, not a slow
-// upload.
+// binary applies it on its /api routes other than the WebSocket, to each
+// request that has a body. The query API's request bodies are small JSON
+// documents (policies, directives, tokens), so 15 seconds is a stall,
+// not a slow upload.
 const (
 	ReadTimeout = 15 * time.Second
 	// WriteTimeout intentionally omitted -- WebSocket connections are
 	// long-lived and a global write timeout kills them after N seconds.
-	// The WebSocket write pump controls its own per-message deadline.
+	// The WebSocket write pump sets a deadline for each message.
 	// REST routes are protected by withRESTTimeout per-handler.
 	serverIdleTimeout = 120 * time.Second
 	restTimeout       = 30 * time.Second
@@ -124,8 +124,10 @@ func newServer(addr string, s store.Querier, hub *ws.Hub, validator *auth.Valida
 	// Per-agent activity summary.
 	mux.Handle("GET /v1/agents/{agent_id}/summary",
 		gate(handlers.AgentSummaryHandler(s)))
+	mux.Handle("GET /v1/agents/summaries", gate(handlers.AgentSummariesHandler(s)))
 	mux.Handle("GET /v1/sessions", gate(handlers.SessionsListHandler(s)))
 	mux.Handle("GET /v1/sessions/", gate(handlers.SessionsHandler(s)))
+	mux.Handle("GET /v1/sessions/{id}/turns", gate(handlers.SessionTurnsHandler(s)))
 	mux.Handle("GET /v1/events/", gate(handlers.ContentHandler(s)))
 	mux.Handle("GET /v1/policy", gate(handlers.EffectivePolicyHandler(s)))
 	mux.Handle("GET /v1/policies", gate(handlers.PoliciesListHandler(s)))
@@ -211,8 +213,8 @@ func newServer(addr string, s store.Querier, hub *ws.Hub, validator *auth.Valida
 
 	// /v1/stream is intentionally NOT wrapped in withRESTTimeout --
 	// WebSocket connections are long-lived and the timeout would kill
-	// them after restTimeout. The WebSocket write pump owns its own
-	// per-message deadline. Auth is handled inside the handler
+	// them after restTimeout. The WebSocket write pump sets a write
+	// deadline for each message. Auth is handled inside the handler
 	// because the upgrade handshake needs to accept the token via
 	// either the Authorization header or a ?token= query parameter,
 	// and the generic auth.Middleware only checks the header path.

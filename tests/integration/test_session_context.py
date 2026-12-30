@@ -18,8 +18,12 @@ and verify that both endpoints return it intact. Requires
 from __future__ import annotations
 
 import json
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
+from typing import Any
 
 from .conftest import (
     API_URL,
@@ -224,4 +228,105 @@ def test_non_session_start_event_populates_context_on_lazy_created_session() -> 
     ctx = get_session_detail(sid).get("session", {}).get("context") or {}
     assert ctx.get("os") == "Windows", (
         f"expected os='Windows' on lazy-created row after upgrade, got {ctx.get('os')!r}"
+    )
+
+
+# What a client could send as ``context.mcp_servers`` (ingestion does not
+# check the context's values) and the server names each lists.
+CLIENT_MCP_SERVERS: dict[str, tuple[Any, list[str]]] = {
+    "names, as the Claude Agent SDK interceptor sends": (
+        ["alpha", "beta"],
+        ["alpha", "beta"],
+    ),
+    "objects": ([{"name": "alpha", "transport": "stdio"}], ["alpha"]),
+    "numbers, booleans and null": ([5, 1.5, True, None], []),
+    "nested arrays": ([["alpha"], [{"name": "alpha"}], "gamma"], ["gamma"]),
+    "names that are not strings": (
+        [{"name": 5}, {"name": None}, {"name": ["n"]}],
+        ["5", '["n"]'],
+    ),
+    "an object": ({"name": "alpha"}, []),
+    "a string": ("alpha", []),
+    "a number": (7, []),
+    "null": (None, []),
+}
+
+
+def _get_status(path: str, **params: str) -> tuple[int, Any]:
+    """GET an API path; the status and, for a 200, the decoded body."""
+    url = f"{API_URL}{path}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers=auth_headers())
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+
+
+def test_lists_and_facets_answer_for_any_mcp_servers_shape() -> None:
+    """Sessions with every shape of ``context.mcp_servers`` a client could
+    send fail no list or facet endpoint; a string element is the server's
+    name; and a server attached later joins whatever was stored."""
+    flavor = f"test-ctx-mcp-{uuid.uuid4().hex[:6]}"
+    sids = {label: str(uuid.uuid4()) for label in CLIENT_MCP_SERVERS}
+    for label, sid in sids.items():
+        context = {**DEFAULT_TEST_CONTEXT, "mcp_servers": CLIENT_MCP_SERVERS[label][0]}
+        post_event(make_event(sid, flavor, "session_start", context=context))
+    for sid in sids.values():
+        wait_for_session_in_fleet(sid, timeout=10.0)
+
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+    for path, params in (
+        ("/v1/sessions", {}),
+        ("/v1/sessions", {"flavor": flavor, "mcp_server": "alpha"}),
+        ("/v1/sessions", {"flavor": flavor, "framework": "langchain"}),
+        ("/v1/sessions", {"flavor": flavor, "q": "langchain"}),
+        ("/v1/fleet", {}),
+        ("/v1/agents", {}),
+        ("/v1/events", {"flavor": flavor, "from": since}),
+        ("/v1/events", {"flavor": flavor, "from": since, "facets": "true"}),
+        ("/v1/search", {"q": flavor}),
+        ("/v1/analytics", {"metric": "sessions", "group_by": "framework"}),
+    ):
+        status, _ = _get_status(path, **params)
+        assert status == 200, f"GET {path} {params} answered {status}"
+
+    def names() -> dict[str, list[str]]:
+        status, body = _get_status("/v1/sessions", flavor=flavor, limit="100")
+        assert status == 200, f"the session list answered {status}"
+        listed = {s["session_id"]: s["mcp_server_names"] for s in body["sessions"]}
+        return {label: listed.get(sid, []) for label, sid in sids.items()}
+
+    want = {
+        label: sorted(servers) for label, (_, servers) in CLIENT_MCP_SERVERS.items()
+    }
+    assert names() == want
+
+    _, filtered = _get_status("/v1/sessions", flavor=flavor, mcp_server="beta")
+    assert [s["session_id"] for s in filtered["sessions"]] == [
+        sids["names, as the Claude Agent SDK interceptor sends"]
+    ]
+
+    for sid in sids.values():
+        post_event(
+            make_event(
+                sid,
+                flavor,
+                "mcp_server_attached",
+                fingerprint="0123456789abcdef",
+                server_url_canonical="https://late.example.com/mcp",
+                server_name="late",
+                transport="http",
+                protocol_version="2025-11-25",
+                version="1.0.0",
+                capabilities={},
+                instructions="",
+                attached_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            )
+        )
+    attached = {label: sorted([*servers, "late"]) for label, servers in want.items()}
+    wait_until(
+        lambda: names() == attached,
+        timeout=10,
+        msg="a server attached later did not join every stored mcp_servers shape",
     )

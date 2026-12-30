@@ -42,6 +42,7 @@ from .test_one_shot_iterables import (
     _client,
     _events,
     _finish,
+    _sdks_unpatched,  # noqa: F401 (unpatches the SDKs after each test, autouse)
     _sensored,
     provider,  # noqa: F401 (the fixture)
 )

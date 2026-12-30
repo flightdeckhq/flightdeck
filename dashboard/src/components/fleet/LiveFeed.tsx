@@ -6,6 +6,7 @@ import { getProvider } from "@/lib/models";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 import { TruncatedText } from "@/components/ui/TruncatedText";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { useRunLit, type RunLink } from "@/lib/run-link";
 import {
   FEED_MAX_EVENTS,
@@ -323,13 +324,23 @@ export function LiveFeed({ events, onEventClick, activeFilter, onFilterChange, i
               {emptyText ?? "Waiting for events..."}
             </div>
           )}
-          {displayEvents.map((fe) =>
-            runLink ? (
-              <LinkedFeedRow key={`${fe.arrivedAt}-${fe.event.id}`} fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} runLink={runLink} />
-            ) : (
-              <FeedRow key={`${fe.arrivedAt}-${fe.event.id}`} fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} />
-            ),
-          )}
+          {displayEvents.map((fe) => (
+            <ErrorBoundary
+              key={`${fe.arrivedAt}-${fe.event.id}`}
+              resetKey={fe.event.id}
+              fallback={(error) => (
+                <div className="flex h-[30px] items-center border-b border-border-subtle px-3">
+                  <ErrorNotice kind="row" {...error} />
+                </div>
+              )}
+            >
+              {runLink ? (
+                <LinkedFeedRow fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} runLink={runLink} />
+              ) : (
+                <FeedRow fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} />
+              )}
+            </ErrorBoundary>
+          ))}
         </div>
       </div>
     </div>
@@ -413,16 +424,18 @@ function FeedRow({
       </span>
       <span
         // Mixed content (provider logo + detail text). Native
-        // ``title`` surfaces the text value on hover; the primitive
-        // is not used here because the logo is a non-text child.
-        className="shrink-0 truncate text-xs pl-2 flex items-center gap-1"
+        // ``title`` surfaces the text value on hover, over the logo
+        // too, so the text does without the primitive. A line longer
+        // than the column gives way in its text, with an ellipsis: the
+        // logo keeps its size.
+        className="shrink-0 text-xs pl-2 flex items-center gap-1"
         style={{ width: colWidths.detail, color: "var(--text)" }}
         title={detail}
       >
         {(event.event_type === "post_call" || event.event_type === "pre_call") && event.model && (
-          <ProviderLogo provider={getProvider(event.model)} size={12} />
+          <ProviderLogo provider={getProvider(event.model)} size={12} className="shrink-0" />
         )}
-        {detail}
+        <span className="truncate" data-testid="feed-detail">{detail}</span>
       </span>
       <span className="shrink-0 text-right font-mono text-[11px]" style={{ width: colWidths.time, color: "var(--text-muted)" }} data-testid="feed-timestamp">
         {new Date(fe.arrivedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}

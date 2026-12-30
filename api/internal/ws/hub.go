@@ -22,14 +22,42 @@ import (
 // to hammer a database that is restarting.
 const notifyReconnectDelay = 3 * time.Second
 
+// errShuttingDown is Register's reason for not letting a client in once
+// the server has begun to shut down.
+var errShuttingDown = errors.New("the server is shutting down")
+
 // errSubscriptionClosed is the listener's reason for resubscribing when
 // the bus closed its channel before the context ended.
 var errSubscriptionClosed = errors.New("fleet subscription closed")
 
-// broadcastChannelBuffer bounds each client's outbound queue. A slow
-// WebSocket client that backs up beyond this many fleet updates is dropped
-// rather than allowed to balloon hub memory unboundedly.
+// writeTimeout is how long WritePump gives one message to be written. A
+// write returns once the connection has taken the few kilobytes of a
+// message, so it only waits for a client that has read nothing for as
+// long as it takes to fill the connection's buffers. Ten seconds lets a
+// slow link catch up; past them the client is let go, since its write
+// would otherwise hold the pump and the handler for as long as it keeps
+// the connection.
+const writeTimeout = 10 * time.Second
+
+// subscriptionLostFrame closes the streams that are open when the hub's
+// subscription is lost: 1012 (service restart) is the close code that
+// tells a client it may reconnect.
+var subscriptionLostFrame = websocket.FormatCloseMessage(websocket.CloseServiceRestart,
+	"live updates were interrupted; reconnect and load again")
+
+// broadcastChannelBuffer is how many messages may wait for the hub's loop
+// before the listener that brings them waits too. The loop only hands each
+// one to the clients' queues, so a few wait at most; 256 is a burst as large
+// as the one a subscription of the bus holds.
 const broadcastChannelBuffer = 256
+
+// clientQueueSize bounds each client's outbound queue. WritePump empties it
+// as fast as the client reads, so it fills only for a client that has
+// stopped reading or cannot keep up. Such a client is dropped at the next
+// message, and catches up by reconnecting. A message is a few kilobytes, so
+// 64 take a burst of changes and keep a stalled client to a few hundred
+// kilobytes of the hub's memory.
+const clientQueueSize = 64
 
 // Fleet update message types broadcast to dashboard WebSocket clients.
 // These appear in the “type“ field of fleetUpdate / directivesChanged
@@ -41,10 +69,13 @@ const (
 	msgTypeDirectivesChange = "directives_changed"
 )
 
-// Client is a single WebSocket connection managed by the Hub.
+// Client is a single WebSocket connection's place in the Hub: the queue
+// of messages WritePump sends on the connection.
 type Client struct {
-	conn *websocket.Conn
 	send chan []byte
+	// closeFrame is the close frame WritePump sends once send is closed;
+	// nil sends none. The hub's loop sets it before it closes send.
+	closeFrame []byte
 }
 
 // Hub manages WebSocket client connections and broadcasts messages.
@@ -52,9 +83,21 @@ type Hub struct {
 	clients    map[*Client]struct{}
 	register   chan *Client
 	unregister chan *Client
-	broadcast  chan []byte
-	mu         sync.RWMutex
-	store      store.Querier
+	// broadcast carries the messages for every client in the order the
+	// subscription brought them, then nil when that subscription is lost.
+	broadcast chan []byte
+	mu        sync.RWMutex
+	store     store.Querier
+	// subscribed is closed while the hub is subscribed to the fleet
+	// channel, and open before the first subscription and between a lost
+	// one and the next. Register waits for it. Guarded by mu.
+	subscribed chan struct{}
+	// ended is closed when Run returns.
+	ended chan struct{}
+	// shutdown is closed when the server begins to shut down, which ends
+	// every wait in Register.
+	shutdown     chan struct{}
+	shutdownOnce sync.Once
 }
 
 // NewHub creates a Hub with access to the store for enriching NOTIFY payloads.
@@ -65,7 +108,17 @@ func NewHub(s store.Querier) *Hub {
 		unregister: make(chan *Client),
 		broadcast:  make(chan []byte, broadcastChannelBuffer),
 		store:      s,
+		subscribed: make(chan struct{}),
+		ended:      make(chan struct{}),
+		shutdown:   make(chan struct{}),
 	}
+}
+
+// BeginShutdown ends every wait in Register, now and from here on, so a
+// client the hub has not let in yet does not hold up the HTTP server's
+// drain. The clients it has stay until Run ends.
+func (h *Hub) BeginShutdown() {
+	h.shutdownOnce.Do(func() { close(h.shutdown) })
 }
 
 // closeAndRemove closes the client's send channel and removes it
@@ -82,7 +135,8 @@ func (h *Hub) closeAndRemove(c *Client) {
 	delete(h.clients, c)
 }
 
-// Run starts the hub event loop. Blocks until ctx is cancelled.
+// Run starts the hub event loop. Blocks until ctx is cancelled. It is
+// called once in a hub's life.
 //
 // Run is a single goroutine; every map mutation and channel close
 // happens on this goroutine, serialized by the select. The h.mu
@@ -91,6 +145,7 @@ func (h *Hub) closeAndRemove(c *Client) {
 // "double-close channel" class of bug structurally impossible
 // here.
 func (h *Hub) Run(ctx context.Context) {
+	defer close(h.ended)
 	for {
 		select {
 		case <-ctx.Done():
@@ -113,7 +168,15 @@ func (h *Hub) Run(ctx context.Context) {
 
 		case msg := <-h.broadcast:
 			h.mu.Lock()
+			if msg == nil {
+				slog.Info("closing the live streams: the fleet subscription was lost", "streams", len(h.clients))
+			}
 			for client := range h.clients {
+				if msg == nil {
+					client.closeFrame = subscriptionLostFrame
+					h.closeAndRemove(client)
+					continue
+				}
 				select {
 				case client.send <- msg:
 				default:
@@ -126,19 +189,71 @@ func (h *Hub) Run(ctx context.Context) {
 	}
 }
 
-// Register adds a WebSocket connection to the hub.
-func (h *Hub) Register(conn *websocket.Conn) *Client {
-	client := &Client{
-		conn: conn,
-		send: make(chan []byte, 64),
+// Register adds a client to the hub once the hub is subscribed to the
+// fleet channel: every notification the subscription delivers after it
+// returns is broadcast to the client. The bus keeps nothing for a
+// subscription that starts later, so a client let in before the hub
+// listens would miss what is published in between and never learn of it.
+// For the same reason a lost subscription closes the clients the hub has,
+// and a client that comes back waits here for the next one. Returns an
+// error, with no client registered, when ctx ends or the server begins to
+// shut down first.
+func (h *Hub) Register(ctx context.Context) (*Client, error) {
+	for {
+		subscribed := h.subscription()
+		select {
+		case <-subscribed:
+		case <-h.shutdown:
+			return nil, errShuttingDown
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		client := &Client{send: make(chan []byte, clientQueueSize)}
+		select {
+		case h.register <- client:
+		case <-h.shutdown:
+			return nil, errShuttingDown
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		// While the subscription is the one waited for, its loss is still
+		// to come, and Run closes this client with the others. Once it is
+		// lost, Run may have closed them before it took this client, which
+		// would then stay open and miss the gap: it waits again instead.
+		if h.subscription() == subscribed {
+			return client, nil
+		}
+		h.Unregister(client)
 	}
-	h.register <- client
-	return client
 }
 
-// Unregister removes a client from the hub.
+// subscription returns the channel that is closed while the hub is
+// subscribed to the fleet channel. Each subscription has one of its own.
+func (h *Hub) subscription() <-chan struct{} {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.subscribed
+}
+
+// setSubscribed records whether the hub is subscribed to the fleet
+// channel. The one listener calls it with true and false in turn.
+func (h *Hub) setSubscribed(on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if on {
+		close(h.subscribed)
+		return
+	}
+	h.subscribed = make(chan struct{})
+}
+
+// Unregister removes a client from the hub. A hub whose loop has ended
+// has closed and removed every client, so there is nothing left to do.
 func (h *Hub) Unregister(client *Client) {
-	h.unregister <- client
+	select {
+	case h.unregister <- client:
+	case <-h.ended:
+	}
 }
 
 // ClientCount returns the number of connected clients (test helper).
@@ -148,22 +263,36 @@ func (h *Hub) ClientCount() int {
 	return len(h.clients)
 }
 
-// Broadcast sends a message to all connected clients.
+// Broadcast sends a message to all connected clients. A nil message closes
+// them all, with subscriptionLostFrame. A hub whose loop has ended has no
+// clients to send it to.
 func (h *Hub) Broadcast(msg []byte) {
-	h.broadcast <- msg
+	select {
+	case h.broadcast <- msg:
+	case <-h.ended:
+	}
 }
 
-// WritePump sends messages from the client's send channel to the WebSocket.
-// Runs in its own goroutine per client.
-func WritePump(client *Client) {
+// WritePump sends messages from the client's send channel to the WebSocket,
+// each within writeTimeout, and the client's close frame, when it has one,
+// once the hub has closed the channel. It closes the connection when it
+// returns, which ends the handler's read. Runs in its own goroutine per
+// client.
+func WritePump(client *Client, conn *websocket.Conn) {
 	defer func() {
-		_ = client.conn.Close()
+		_ = conn.Close()
 	}()
 
 	for msg := range client.send {
-		if err := client.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+		if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 			slog.Debug("write pump error", "err", err)
 			return
+		}
+	}
+	if client.closeFrame != nil {
+		if err := conn.WriteControl(websocket.CloseMessage, client.closeFrame, time.Now().Add(writeTimeout)); err != nil {
+			slog.Debug("write pump close error", "err", err)
 		}
 	}
 }
@@ -203,21 +332,29 @@ type fleetUpdate struct {
 }
 
 // listenOnce subscribes to the fleet channel and broadcasts every
-// notification until the subscription closes or ctx is cancelled.
+// notification until the subscription closes or ctx is cancelled. A
+// subscription that closes on its own was lost: what is published until
+// the next one reaches no client, so every client is closed.
 func (h *Hub) listenOnce(ctx context.Context, bus storage.Bus) error {
 	ch, err := bus.Subscribe(ctx, store.NotifyChannel)
 	if err != nil {
 		return fmt.Errorf("subscribe: %w", err)
 	}
+	h.setSubscribed(true)
 	slog.Info("listening for fleet notifications", "channel", store.NotifyChannel)
 	for payload := range ch {
 		if msg := h.fleetMessage(ctx, payload); msg != nil {
 			h.Broadcast(msg)
 		}
 	}
+	// Before the clients are closed, so that Register holds a client that
+	// comes back at once, and sees the loss of any client Run takes after
+	// it closed the others.
+	h.setSubscribed(false)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	h.Broadcast(nil)
 	return errSubscriptionClosed
 }
 

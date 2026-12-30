@@ -96,6 +96,9 @@ def _litellm_release() -> tuple[int, ...]:
     return tuple(int(part) for part in importlib.metadata.version("litellm").split(".")[:2])
 
 
+# Its Routers register callbacks with litellm.
+pytestmark = pytest.mark.usefixtures("litellm_callbacks_restored")
+
 # litellm 1.104's sync Router.completion sends a lazily-sent stream's
 # request itself (fetch_sync_stream), so a request it refuses fails inside
 # the Router's fallback handling; 1.83's sync Router meets that failure

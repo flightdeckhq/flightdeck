@@ -11,7 +11,9 @@ import logging
 from datetime import UTC
 from typing import Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.errors import REQUEST_ID_MAX_LEN
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import (
     UNREADABLE,
@@ -170,7 +172,7 @@ def _is_helper_request(request_kwargs: dict[str, Any]) -> bool:
     headers = request_kwargs.get("extra_headers")
     if not isinstance(headers, dict):
         return False
-    return any(isinstance(k, str) and k.lower() == _HELPER_METHOD_HEADER for k in headers)
+    return any(isinstance(k, str) and k.lower() == _HELPER_METHOD_HEADER for k in list(headers))
 
 
 class _ChatStreamAccumulator:
@@ -225,8 +227,12 @@ class _ResponsesStreamAccumulator:
             try:
                 self._state.handle_event(event)
             except Exception as exc:
-                # Class name only: the exception text can echo the event.
-                _log.debug("responses partial snapshot dropped (%s)", type(exc).__name__)
+                log_fault(
+                    _log,
+                    "follow a Responses stream; its last event still carries the response",
+                    exc,
+                    level=logging.DEBUG,
+                )
                 self._state = None
 
     def message(self) -> Any | None:
@@ -386,7 +392,7 @@ def _hosted_tool_input(item: Any, item_type: str) -> dict[str, Any]:
                 dumped = dump(exclude_none=True)
     if not isinstance(dumped, dict):
         return {}
-    return {key: item_value for key, item_value in dumped.items() if key in fields}
+    return {key: item_value for key, item_value in dict_copy(dumped).items() if key in fields}
 
 
 def _responses_input_as_messages(request_kwargs: dict[str, Any]) -> list[Any]:
@@ -426,7 +432,7 @@ def _without_binary_payloads(value: Any) -> tuple[Any, int]:
     if isinstance(value, dict):
         out: dict[Any, Any] = {}
         removed = 0
-        for key, item in value.items():
+        for key, item in dict_copy(value).items():
             if key in _BINARY_INPUT_KEYS and isinstance(item, str):
                 out[key] = ""
                 removed += 1
@@ -774,8 +780,12 @@ class OpenAIProvider:
                     return None
                 return _ChatStreamAccumulator()
             return _ResponsesStreamAccumulator(partial=self._capture_prompts)
-        except Exception:
-            _log.debug("stream accumulator unavailable", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log,
+                "assemble a stream; the call is reported without its response and tool calls",
+                exc,
+            )
             return None
 
     def text_from_stream_chunk(self, chunk: Any) -> str | None:
@@ -908,8 +918,8 @@ class OpenAIProvider:
                 event_id="",  # Filled by caller
                 captured_at=now_iso,
             )
-        except Exception:
-            _log.debug("extract_content failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None
 
     def get_model(self, request_kwargs: dict[str, Any]) -> str:
@@ -1008,8 +1018,8 @@ class OpenAIProvider:
                     )
                 )
             return invocations
-        except Exception:
-            _log.debug("extract_tool_invocations failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a response's tool calls; none is reported", exc)
             return []
 
     def _responses_tool_invocations(self, output: Any) -> list[ToolInvocation]:
@@ -1055,6 +1065,7 @@ class OpenAIProvider:
                     )
                 )
             except Exception as exc:
-                # Class name only: the exception text can echo the item.
-                _log.debug("responses output item skipped (%s)", type(exc).__name__)
+                log_fault(
+                    _log, "read an item of a response; a tool call in it is not reported", exc
+                )
         return invocations

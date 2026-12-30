@@ -216,6 +216,126 @@ def test_audit_log_records_each_mutation() -> None:
         _delete_flavor(flavor)
 
 
+# ----- server addresses ---------------------------------------------
+
+
+def _entry(server_url: str, server_name: str) -> dict[str, str]:
+    return {"server_url": server_url, "server_name": server_name, "entry_kind": "deny"}
+
+
+def _resolve(flavor: str, server_url: str) -> dict[str, str]:
+    r = requests.get(
+        f"{API_URL}/v1/mcp-policies/resolve",
+        params={"flavor": flavor, "server_url": server_url, "server_name": "srv"},
+        headers=_read_headers(),
+        timeout=5,
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_entry_addresses_are_stored_read_back_and_resolved() -> None:
+    """A reference stays as typed, an encoded path keeps its encoding, and
+    each entry resolves for another spelling of its address."""
+    flavor = _unique_flavor()
+    cases = [
+        # (typed, stored, another spelling)
+        (
+            "https://${MCP_HOST:-mcp.example.com}/mcp?key=1",
+            "https://${MCP_HOST:-mcp.example.com}/mcp",
+            "https://${MCP_HOST}/mcp",
+        ),
+        # The spelling is the entry's own shown form.
+        (
+            "${API_BASE_URL:-https://api.example.com}/mcp?key=1",
+            "${API_BASE_URL:-https://api.example.com}/mcp",
+            "${API_BASE_URL}/mcp",
+        ),
+        (
+            "https://h.example.com/a/%%32e%%32e/mcp",
+            "https://h.example.com/a/%252e%252e/mcp",
+            "https://h.example.com/a/%%32e%%32e/mcp",
+        ),
+        (
+            "https://Enc.example.com:443/a%20b/%6dcp",
+            "https://enc.example.com/a%20b/mcp",
+            "https://enc.example.com/x/../a b/mcp",
+        ),
+        (
+            "npx  srv --home $HOME",
+            "stdio://npx srv --home $HOME",
+            "npx srv --home $HOME",
+        ),
+        (
+            "named://Claude.AI/My Docs",
+            "named://claude.ai/My Docs",
+            "named://claude.ai/My Docs",
+        ),
+    ]
+    try:
+        r = requests.post(
+            f"{API_URL}/v1/mcp-policies/{flavor}",
+            headers=_admin_headers(),
+            json={
+                "entries": [
+                    _entry(typed, f"s{i}") for i, (typed, _, _) in enumerate(cases)
+                ]
+            },
+            timeout=5,
+        )
+        assert r.status_code == 201, r.text
+        r = requests.get(
+            f"{API_URL}/v1/mcp-policies/{flavor}", headers=_read_headers(), timeout=5
+        )
+        stored = {e["server_name"]: e["server_url"] for e in r.json()["entries"]}
+        assert stored == {f"s{i}": want for i, (_, want, _) in enumerate(cases)}
+        for _, _, spelling in cases:
+            result = _resolve(flavor, spelling)
+            assert (result["decision_path"], result["decision"]) == (
+                "flavor_entry",
+                "block",
+            ), spelling
+    finally:
+        _delete_flavor(flavor)
+
+
+def test_an_unreadable_url_is_refused_in_an_entry_and_denied_on_resolve() -> None:
+    """Node reads this URL as evil.example, httpx as allowed.example: no
+    entry can be saved for it, and a deny entry for any URL applies to it."""
+    flavor = _unique_flavor()
+    unreadable = "https://evil.example\\@allowed.example/mcp"
+    try:
+        entries = [
+            _entry("https://denied.example/mcp", "denied"),
+            _entry(unreadable, "odd"),
+        ]
+        r = requests.post(
+            f"{API_URL}/v1/mcp-policies/{flavor}",
+            headers=_admin_headers(),
+            json={"entries": entries},
+            timeout=5,
+        )
+        assert r.status_code == 400, r.text
+        assert r.json()["error"].startswith(
+            "entry[1]: server_url cannot be read for certain"
+        )
+
+        r = requests.post(
+            f"{API_URL}/v1/mcp-policies/{flavor}",
+            headers=_admin_headers(),
+            json={"entries": entries[:1]},
+            timeout=5,
+        )
+        assert r.status_code == 201, r.text
+        result = _resolve(flavor, unreadable)
+        assert (result["decision_path"], result["decision"]) == (
+            "flavor_entry",
+            "block",
+        )
+    finally:
+        _delete_flavor(flavor)
+
+
 # ----- resolve precedence -------------------------------------------
 
 

@@ -26,9 +26,13 @@
     developer safety net, and enforcement belongs to the server's policy.
 
 32. **The sensor is a library wrapper, not an OS agent.** Never add background
-    threads, polling loops, or daemon threads to the sensor beyond the existing
-    event queue drain thread. If a feature requires background activity
-    independent of LLM calls, it does not belong in the sensor.
+    threads, polling loops, or daemon threads to the sensor without the
+    maintainer's approval. The ones that exist, all in `transport/client.py`:
+    the event queue drain thread (`flightdeck-event-queue`), the directive queue
+    thread (`flightdeck-directive-queue`), and the short-lived waiter a flush
+    starts to bound its wait (`flightdeck-event-queue-flush`). If a feature
+    requires background activity independent of LLM calls, it does not belong in
+    the sensor.
 
 ---
 
@@ -47,8 +51,8 @@
         targets. Each demo asserts payload shape inline using
         ``print_result`` + ``raise AssertionError``; ``run_all.py``
         exits 0 only when every script returned 0 (PASS) or 2
-        (SKIP). Results documented in the phase's audit doc before
-        PR merge.
+        (SKIP). Results documented in the pull request description
+        before merge.
      2. **Integration tests** per framework × behaviour combo,
         mock-free (or lightly mocked at the network boundary),
         running in CI via the existing Integration job. Seed a

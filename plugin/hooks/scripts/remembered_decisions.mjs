@@ -1,8 +1,10 @@
 // Plugin-side remembered decisions cache.
 //
-// Per-token JSON file at
-// ~/.claude/flightdeck/remembered_mcp_decisions-<tokenPrefix>.json
-// captures user "yes" approvals for unknown-allowlist MCP servers.
+// Per-token JSON file, remembered_mcp_decisions-<tokenPrefix>.json,
+// captures user "yes" approvals for unknown-allowlist MCP servers. Every
+// function takes the folder the file is in: an approval given in one
+// agent does not count in another, so each agent's integration has a
+// folder of its own. The default is Claude Code's, ~/.claude/flightdeck.
 // PreToolUse reads this file fresh on every invocation so concurrent
 // Claude Code sessions on the same machine see each other's
 // approvals in real time without restart. PostToolUse writes the
@@ -19,7 +21,6 @@
 
 import { createHash } from "node:crypto";
 import {
-  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -34,7 +35,10 @@ import { join } from "node:path";
 // (16 hex chars of SHA-256).
 const TOKEN_PREFIX_HEX_CHARS = 16;
 
-const FLIGHTDECK_HOME_DIRNAME = "flightdeck";
+/** The folder Claude Code's approvals are in. */
+function claudeCodeFolder() {
+  return join(homedir(), ".claude", "flightdeck");
+}
 
 /**
  * Compute the on-disk path for a token's remembered-decisions
@@ -43,31 +47,15 @@ const FLIGHTDECK_HOME_DIRNAME = "flightdeck";
  * (per-token isolation).
  *
  * @param {string} token
- * @returns {string} absolute path
+ * @param {string} [folder]
+ * @returns {string} the file's path in ``folder``
  */
-export function rememberedFilePath(token) {
+export function rememberedFilePath(token, folder = claudeCodeFolder()) {
   const prefix = createHash("sha256")
     .update(String(token), "utf8")
     .digest("hex")
     .slice(0, TOKEN_PREFIX_HEX_CHARS);
-  return join(
-    homedir(),
-    ".claude",
-    FLIGHTDECK_HOME_DIRNAME,
-    `remembered_mcp_decisions-${prefix}.json`,
-  );
-}
-
-function ensureParentDir(path) {
-  const parent = path.slice(0, path.lastIndexOf("/"));
-  if (parent && !existsSync(parent)) {
-    try {
-      mkdirSync(parent, { recursive: true });
-    } catch {
-      // Directory creation failure handled at the caller (write
-      // path catches and logs at most; read path returns empty).
-    }
-  }
+  return join(folder, `remembered_mcp_decisions-${prefix}.json`);
 }
 
 /**
@@ -78,10 +66,11 @@ function ensureParentDir(path) {
  * crash.
  *
  * @param {string} token
+ * @param {string} [folder]
  * @returns {{version: number, decisions: Array<object>}}
  */
-export function readRememberedDecisions(token) {
-  const path = rememberedFilePath(token);
+export function readRememberedDecisions(token, folder = claudeCodeFolder()) {
+  const path = rememberedFilePath(token, folder);
   try {
     const raw = readFileSync(path, "utf8");
     const parsed = JSON.parse(raw);
@@ -115,37 +104,54 @@ export function readRememberedDecisions(token) {
  *   serverUrlCanonical: string,
  *   serverName: string,
  *   decidedAt: string
- * }} decision
+ * }} decision - `fingerprint` is the key {@link lookupRemembered} finds
+ *   it by; `serverUrlCanonical` is for a reader of the file and must be
+ *   the server's shown form
+ * @param {string} [folder] created when it does not exist
  */
-export function writeRememberedDecision(token, decision) {
-  const path = rememberedFilePath(token);
-  ensureParentDir(path);
-  const current = readRememberedDecisions(token);
-  if (
-    current.decisions.some(
-      (d) => d?.fingerprint === decision.fingerprint,
-    )
-  ) {
+export function writeRememberedDecision(token, decision, folder = claudeCodeFolder()) {
+  const { decisions } = readRememberedDecisions(token, folder);
+  if (decisions.some((d) => d?.fingerprint === decision.fingerprint)) {
     // Already remembered. PostToolUse calls this on every
     // successful unknown-allowlist call until the cache is
     // populated; the idempotent guard makes that safe.
     return;
   }
-  const next = {
-    version: 1,
-    decisions: [
-      ...current.decisions,
-      {
-        fingerprint: decision.fingerprint,
-        server_url_canonical: decision.serverUrlCanonical,
-        server_name: decision.serverName,
-        decided_at: decision.decidedAt,
-      },
-    ],
+  writeDecisions(token, [...decisions, toRecord(decision)], folder);
+}
+
+/**
+ * Put a decision in the place of the record with `fingerprint`, and of
+ * any other record with the decision's own fingerprint.
+ *
+ * @param {string} token
+ * @param {string} fingerprint
+ * @param {object} decision - see {@link writeRememberedDecision}
+ * @param {string} [folder]
+ */
+export function replaceRememberedDecision(token, fingerprint, decision, folder = claudeCodeFolder()) {
+  const { decisions } = readRememberedDecisions(token, folder);
+  const others = decisions.filter(
+    (d) => d?.fingerprint !== fingerprint && d?.fingerprint !== decision.fingerprint,
+  );
+  writeDecisions(token, [...others, toRecord(decision)], folder);
+}
+
+function toRecord(decision) {
+  return {
+    fingerprint: decision.fingerprint,
+    server_url_canonical: decision.serverUrlCanonical,
+    server_name: decision.serverName,
+    decided_at: decision.decidedAt,
   };
+}
+
+function writeDecisions(token, decisions, folder) {
+  const path = rememberedFilePath(token, folder);
   const tmp = `${path}.tmp.${process.pid}`;
   try {
-    writeFileSync(tmp, JSON.stringify(next, null, 2));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(tmp, JSON.stringify({ version: 1, decisions }, null, 2));
     renameSync(tmp, path);
   } catch {
     // Best-effort write. Failure here means the user re-approves
@@ -164,10 +170,11 @@ export function writeRememberedDecision(token, decision) {
  *
  * @param {string} token
  * @param {string} fingerprint
+ * @param {string} [folder]
  * @returns {object|null}
  */
-export function lookupRemembered(token, fingerprint) {
-  const { decisions } = readRememberedDecisions(token);
+export function lookupRemembered(token, fingerprint, folder = claudeCodeFolder()) {
+  const { decisions } = readRememberedDecisions(token, folder);
   for (const d of decisions) {
     if (d?.fingerprint === fingerprint) {
       return d;

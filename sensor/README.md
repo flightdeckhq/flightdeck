@@ -103,6 +103,7 @@ The sensor reports over HTTP on background daemon threads. Control plane downtim
 - A `with_raw_response.create(stream=True)` response (Anthropic or OpenAI) that is never parsed has no close hook to settle on: it is reported on the pre-call estimate (as an aborted stream with no chunks when its body was never read), at the next LLM call the sensor intercepts after the response is collected, or when the session ends. The streaming view (`with_streaming_response`) settles when its `with` block exits, whether or not its stream was parsed or read.
 - Anthropic Message Batches (`messages.batches.*`) and `count_tokens` are not patched: batch spend runs outside the kill switch and the token budget.
 - With `capture_prompts=True`, prompts sent through the Bedrock, Vertex, Foundry, AWS and Mantle clients — platforms often chosen for data residency — reach the Flightdeck control plane like any other captured prompt. Keep capture off for those sessions, or keep the control plane inside the same residency boundary.
+- With `capture_prompts=True`, a request and its response are stored as the provider received and sent them, with one exception: the credentials a request gives to the tools its provider runs. These are an MCP server's token and header values (OpenAI's `mcp` tool, Gemini's `mcp_server` tool and `mcpServers`, the `url` server litellm passes to Anthropic), the `domain_secrets` of an OpenAI container, and the keys and tokens of Gemini's Exa and Parallel search, Google Maps and external retrieval tools. Each becomes `<redacted>`, and the URL such a tool connects to loses its user-info, query and fragment. The provider still gets them as you wrote them. They are also taken out of an error that quotes the request; where the sensor cannot look into the arguments, for example when `mcp_servers` is a generator, the event names the error's class and leaves out its text. Not covered: a key in a URL's path, one written into a prompt, one given to a function of yours, and one among the plain `env` values of a Gemini interaction's environment, which an answer can repeat.
 - llama-index-llms-anthropic before 0.13.1 fails on current anthropic SDKs with or without the sensor: through 0.12.3 it always sends `temperature`, which `Messages.create` rejects from anthropic 1.x on, and 0.13.0 fails inside its own response parsing on anthropic 2.x. From 0.13.1 it leaves `temperature` out for the models that take none (the Claude 5 generation, Opus 4.7 and 4.8) and still sends it for older ones (`claude-haiku-4-5`, `claude-sonnet-4-6`), whose calls the SDK rejects. The playgrounds skip the releases before 0.13.1 there.
 - On mcp 2.x, `mcp.Client` answers `list_tools`, `list_resources`, `list_resource_templates`, `list_prompts` and `read_resource` from its response cache when it can; a cached answer makes no MCP request, so no `mcp_*` event is emitted for it (pass `cache=None` to the `Client` to observe every request). Tool calls are not cached and are always observed and policed.
 - Per-thread Session isolation is not yet supported. Multi-agent frameworks (CrewAI, LangGraph, etc.) work fine under a single `init()` and shared `AGENT_FLAVOR`.
@@ -112,14 +113,14 @@ The sensor reports over HTTP on background daemon threads. Control plane downtim
 ## Local development venv
 
 Flightdeck pins **Python 3.12** for local development. The sensor
-supports `3.11 ≤ x < 3.15` (pyproject `requires-python`); `sensor/.venv`
+supports `3.11 ≤ x < 3.16` (pyproject `requires-python`); `sensor/.venv`
 is the canonical interpreter for every Make target that runs Python.
 
 Recreate from a fresh clone or after a `rm -rf sensor/.venv`:
 
 ```bash
 python3.12 -m venv sensor/.venv
-./sensor/.venv/bin/python -m pip install -e ".[dev,anthropic,openai]"
+./sensor/.venv/bin/python -m pip install -e "./sensor[dev,anthropic,openai]"
 ```
 
 `make -C sensor install` does the same once the venv exists. To get
@@ -131,18 +132,24 @@ cd sensor && uv sync --locked --python 3.12 --extra dev --extra anthropic --extr
 
 CI installs from `sensor/uv.lock` into the `actions/setup-python`
 interpreter and overrides via env (`PYTHON=python make -C sensor
-test`). The lock covers Python 3.11 to 3.14 and every CI lane: the
+test`). The lock covers Python 3.11 to 3.15 and every CI lane: the
 framework lane (`dev` extra), the newest-SDK lane (`sdk-majors`
 dependency group), the oldest-openai lane (`openai-floor` dependency
 group, openai 1.26.0, which runs `tests/unit/test_openai_constructed_resources.py`)
 and the SDK-floors lane (`sdk-floors` dependency group: anthropic
 0.86.0, openai 2.8.0, litellm 1.83.0 and mcp 1.30.0 on Python 3.11,
-which runs the unit suite). pydantic 2.10 is the declared core floor;
+which runs the unit suite; on 3.15 it cannot be installed, because
+litellm 1.83.0 needs `fastuuid`, which has no release for 3.15). CrewAI
+does not support Python 3.14 or 3.15 yet, so the framework lane goes
+without it there. pydantic 2.10 is the declared core floor;
 the mcp extra lifts it to 2.11 (mcp 1.30 requires it), and the
 SDK-floors lane resolves a newer pydantic, so 2.10 itself is not tested
 in CI.
 `uv lock` resolves only releases at least 14 days
 old, anthropic a day old (`[tool.uv]` in `pyproject.toml`).
+
+The test suite ignores the `FLIGHTDECK_*` variables in your shell, so a
+test run never reports to the Flightdeck you use.
 
 ## Optional `session_id` hint
 
@@ -159,38 +166,89 @@ precedence.
 The value MUST parse as a canonical UUID (any version) -- the
 sessions table column is UUID-typed. If you pass a non-UUID the
 sensor logs a warning and falls back to auto-generating one.
-Orchestrators that use string identifiers (Temporal workflow_id,
-Airflow dag_run_id) should hash the identifier into a deterministic
-UUID with `uuid.uuid5`.
+Orchestrators that use string identifiers (a Temporal Workflow ID, an
+Airflow DAG id and run id) should hash the identifier into a
+deterministic UUID with `uuid.uuid5`.
 
-### Temporal workflow example
+### Temporal example
+
+Call `init()` in the activity, where the model calls are made. It cannot
+go in the workflow: Temporal's sandbox refuses it there
+(`RestrictedWorkflowAccessError`), and workflow code is replayed.
 
 ```python
 import uuid
-import flightdeck_sensor as fd
-from temporalio import workflow
 
-# Pick any fixed namespace UUID for your deployment. The same
-# workflow_id + namespace always produces the same session UUID,
-# so re-runs of the same workflow all map to the same sessions row.
+import openai
+from temporalio import activity
+
+import flightdeck_sensor as fd
+
+# Any fixed UUID of your own, the same on every worker: the same
+# Workflow ID then always gives the same session id.
 FLIGHTDECK_NS = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
-@workflow.defn
-class MyWorkflow:
-    @workflow.run
-    async def run(self, input):
-        ctx = workflow.info()
-        fd.init(
-            server="http://flightdeck.internal/ingest",
-            token="ftd_...",
-            session_id=str(uuid.uuid5(FLIGHTDECK_NS, ctx.workflow_id)),
+@activity.defn
+def summarize(text: str) -> str:
+    info = activity.info()
+    run = f"{info.namespace}/{info.workflow_id}"
+    fd.init(
+        server="https://flightdeck.internal/ingest",
+        token="ftd_...",
+        session_id=str(uuid.uuid5(FLIGHTDECK_NS, run)),
+    )
+    try:
+        fd.patch()
+        reply = openai.OpenAI().chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": f"Summarize: {text}"}],
         )
-        # If this workflow_id has run before, the backend attaches
-        # this execution to the existing session automatically; the
-        # sensor logs INFO on the first response that confirms it.
-        ...
+        return reply.choices[0].message.content or ""
+    finally:
+        fd.teardown()  # ends the session and unpatches
 ```
+
+The workflow's activities, and an activity that is tried again on another
+worker, all land in one session: each `init()` after the first attaches
+to it. That holds while they run one after another. The sensor keeps one
+session per process, so run one activity at a time in each worker
+process:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+from temporalio.worker import Worker
+
+worker = Worker(
+    client,
+    task_queue="summaries",
+    workflows=[SummaryWorkflow],
+    activities=[summarize],
+    activity_executor=ThreadPoolExecutor(1),
+    max_concurrent_activities=1,
+)
+```
+
+When a workflow starts activities in parallel and more than one worker
+process takes them, they run at the same time, and the first to finish
+would end the session of the others. Give each activity its own session
+instead, by hashing its id as well (it stays the same when the activity
+is tried again):
+
+```python
+run = f"{info.namespace}/{info.workflow_id}/{info.activity_id}"
+```
+
+A Stop from the dashboard raises `DirectiveError` in the activity, and a
+spent token budget raises `BudgetExceededError` or `DirectiveError`. List
+both names in the `non_retryable_error_types` of the activity's
+`RetryPolicy`, or Temporal tries the activity again and the run goes on.
+
+"Durable execution" in ARCHITECTURE.md has the identifier to use in
+Prefect and Airflow and for an activity that no workflow started (its
+`workflow_id` is `None`), an attempt that overlaps its retry, and what a
+retry does to the token counts and to a spent budget.
 
 The sensor logs a single WARNING at `init()` time whenever a custom
 `session_id` is in play so the behaviour is visible in operational
@@ -236,10 +294,10 @@ while the sensor is patched.
 
 ## Framework support
 
-`flightdeck_sensor.patch()` installs seven interceptors process-wide:
-three LLM-call interceptors (class-level or module-level), one MCP
-interceptor, two sub-agent interceptors and one Claude Agent SDK
-interceptor. Every LLM call that flows through a patched entry point
+`flightdeck_sensor.patch()` installs the interceptors in the table below
+process-wide: for LLM calls (class-level or module-level), for MCP, for
+the sub-agents of the frameworks it wraps and for the Claude Agent SDK.
+Every LLM call that flows through a patched entry point
 emits a `pre_call` / `post_call` event pair without any
 framework-specific wiring; the other interceptors emit their own event
 types, described in the table.
@@ -250,8 +308,8 @@ imported, before the `import` statement returns, so the order of
 `import openai` and `flightdeck_sensor.patch()` does not matter, and an
 SDK the application never imports is never loaded. `import
 flightdeck_sensor`, `init()` and `patch()` therefore load none of
-anthropic, openai, litellm, mcp, crewai, langgraph, claude-agent-sdk, openai-agents or google-adk,
-and litellm downloads its price list from GitHub (which it does when it
+anthropic, openai, litellm, google-genai, mcp, crewai, langgraph,
+llama-index, claude-agent-sdk, openai-agents or google-adk, and litellm downloads its price list from GitHub (which it does when it
 is imported) only if your application imports it. `unpatch()` (and
 `teardown()`) stops patching SDKs as they are imported.
 
@@ -259,15 +317,15 @@ is imported) only if your application imports it. `unpatch()` (and
 | --- | --- | --- |
 | Anthropic SDK — every client class (`Anthropic`, `AnthropicBedrock`, `AnthropicVertex`, `AnthropicFoundry`, `AnthropicAWS`, `AnthropicBedrockMantle`, `AnthropicGoogleCloud` and their async forms), direct or via a framework that constructs one internally (LangChain, LlamaIndex, CrewAI native) | `patch_anthropic_classes` | `messages.create` (including `stream=True`), `.stream`, `.parse`, async + sync, beta resources, the raw view (`with_raw_response`) and the streaming view (`with_streaming_response`, metered at `parse()`); streamed calls are metered from the in-stream usage events, and a raw stream (`create(stream=True)`) is assembled with the SDK's own accumulator, so it stores its response under `capture_prompts` and emits its `tool_call` events like a non-streamed call; every `post_call` carries `provider_metadata.platform` (`anthropic`, `bedrock`, `bedrock-mantle`, `aws`, `vertex`, `google-cloud`, `foundry`, or a gateway's host) |
 | OpenAI SDK (direct or via a framework that constructs `OpenAI()` internally — LangChain, LlamaIndex, CrewAI native) | `patch_openai_classes` | `OpenAI.chat.completions.create` / `.parse` / `.stream` (and `OpenAI.beta.chat.completions.parse` / `.stream`), `.responses.create` / `.parse` / `.stream`, `.embeddings.create`, async + sync, and the raw and streaming views of each (`with_raw_response` / `with_streaming_response`, on the resource or the client; a streamed view call is metered when its response is parsed, and one whose stream is never read is reported as an aborted stream with no chunks); streamed calls are metered from the chat usage chunk and `response.completed` and assembled with the SDK's own stream state, so they store their response under `capture_prompts` and emit their `tool_call` events; a Responses call stores its `instructions` and `input`, and an `mcp_call` names its server as `server_name` |
-| Gemini through the google-genai SDK (`google-genai>=1.64`; the Gemini API and Vertex AI, direct or via a framework that builds a `genai.Client`: Google ADK's default model, LangChain's `ChatGoogleGenerativeAI`, CrewAI's Gemini provider) | `patch_google_genai` | The request methods behind `client.models` / `client.aio.models` `generate_content`, `generate_content_stream` and `embed_content` (`Models._generate_content`, `_generate_content_stream`, `_embed_content` and their `AsyncModels` twins), which chats use too — one `post_call` (`embeddings`) per request Google bills, so each automatic-function-calling round is its own call, with `provider=google`, the `gemini-api` or `vertex` platform, thinking tokens as reasoning inside the output, and the content (with capture on) as the request and response bodies the provider received and returned. Not `count_tokens`, image or video generation, `interactions`, `agents` or the Live API |
+| Gemini through the google-genai SDK (`google-genai>=1.64`; the Gemini API and Vertex AI, direct or via a framework that builds a `genai.Client`: Google ADK's default model, LangChain's `ChatGoogleGenerativeAI`, CrewAI's Gemini provider) | `patch_google_genai` | The request methods behind `client.models` / `client.aio.models` `generate_content`, `generate_content_stream` and `embed_content` (`Models._generate_content`, `_generate_content_stream`, `_embed_content` and their `AsyncModels` twins), which chats use too — one `post_call` (`embeddings`) per request Google bills, so each automatic-function-calling round is its own call, with `provider=google`, the `gemini-api` or `vertex` platform, thinking tokens as reasoning inside the output, and the content (with capture on) as the request and response bodies the provider received and returned. The Interactions API too, on google-genai 2.9 and later (`client.interactions.create`, sync, async and streamed, applied by `patch()` as `patch_google_interactions`): each request Google bills is one `post_call`, and a `background=True` run is reported when your code reads its finished result, or on the estimate when the session ends first. Not `count_tokens`, image or video generation, `client.agents` (it manages agent definitions; a run goes through `interactions.create`) or the Live API |
 | litellm (router that aggregates many providers behind one function surface) | `patch_litellm_functions` | `litellm.completion`, `litellm.acompletion`, `litellm.text_completion`, `litellm.atext_completion`, `litellm.responses`, `litellm.aresponses` (each with `stream=True`), `litellm.embedding`, `litellm.aembedding` |
 | MCP (official Python `mcp` SDK, reached transitively by `langchain-mcp-adapters`, `llama-index-tools-mcp` and `mcpadapt`) | `patch_mcp_classes` | `mcp.client.session.ClientSession.initialize` on mcp 1.x / `.adopt` on mcp 2.x (server fingerprint capture, every 2.x handshake path), `.list_tools`, `.call_tool`, `.list_resources`, `.read_resource`, `.list_prompts`, `.get_prompt` (one `mcp_*` event type each), plus the stdio / SSE / streamable-HTTP / websocket transport client factories and mcp 2.x's `Client._build_session` for transport attribution. `call_tool` also enforces the MCP Protection Policy. Supported SDK range: `mcp>=1.30,<3`. |
 | CrewAI (sub-agent sessions) | `patch_crewai_classes` | `crewai.Agent.execute_task` / `.aexecute_task` — each Crew member's turn lands as a child session (`session_start` / `session_end`) with `parent_session_id`, `agent_role` taken from `Agent.role`, and incoming / outgoing message capture gated on `capture_prompts` |
 | LangGraph and Deep Agents (sub-agent sessions) | `patch_langgraph_classes` (`patch_langgraph_runs` patches the graph runs alone; `patch()` applies it on the import of `langgraph.pregel`, so a functional-API application is covered) | `langgraph.graph.StateGraph.add_node` — each node of a graph you build, a function or a Runnable (`RunnableLambda`, `RunnableCallable`, an LCEL pipe, your own `ToolNode`), lands as a child session per run with `agent_role` taken from the node name; every such node is treated as agent-bearing unless narrowed with `init(langgraph_agent_node_pattern=...)`. The nodes `create_agent` and `create_react_agent` register (model, tools, middleware and model hooks) and generator nodes are not wrapped. `langgraph.pregel.Pregel.stream` / `astream` — a graph run started inside another graph run or a child (a compiled graph used as a node, a graph or an agent invoked from a node or a tool, each Deep Agents `task` sub-agent) lands as one child session, `agent_role` the run's name (`create_agent(name=...)`, the Deep Agents sub-agent's name), else the node it runs in (unless that node is one of `create_agent`'s own steps), else `subgraph`; a top-level run opens none. Each child nests under the child it runs in. An interrupt closes the child normally; async runs post their child's start and end off the event loop |
 | LlamaIndex agent workflows (sub-agent sessions, `llama-index-core>=0.14`) | `patch_llama_index` | A span handler on LlamaIndex's root instrumentation dispatcher (no LlamaIndex method is replaced): each agent of a `FunctionAgent`, `ReActAgent`, `CodeActAgent` or `AgentWorkflow` run lands as a child session with `agent_role` the agent's name (the agent's model, tool and MCP calls stay on the sensor's session, as for CrewAI and LangGraph); an `AgentWorkflow` hand-off ends one child, records an `agent_handoff` signal on it and opens the next; a tool call the model wrote as text (ReAct, CodeAct) is reported once as a `tool_call`, its arguments and output under `capture_prompts` |
-| Claude Agent SDK (`claude-agent-sdk>=0.2.168,<0.3`) | `patch_claude_agent_sdk` | `query()` (however it was imported) and `ClaudeSDKClient` — each run lands as its own `claude_agent_sdk` session keyed by the Claude Code session id, with a `post_call` per assistant message (tokens, cache split, billing mode) and a `tool_call` per tool use, read from the SDK's message stream; a Claude Code plugin loaded into the run stays silent. `PreToolUse` and `UserPromptSubmit` callbacks added after the caller's hooks apply the run's directives (a stop denies the next tool call and blocks prompts; budget warnings reach the run) and the MCP Protection Policy. Install with `pip install flightdeck-sensor[claude-agent-sdk]`. |
-| OpenAI Agents SDK (`openai-agents>=0.6`, sub-agent sessions) | `patch_openai_agents` | `AgentRunner.run` / `.run_streamed` (so `Runner.run`, `run_sync` and `run_streamed`) and the `run` of the four guardrail classes — each agent that runs lands as a child session with `agent_role` taken from `Agent.name`, an agent used as a tool nests under the agent that called it, a hand-off posts `agent_handoff` on the agent handing off, a guardrail that fires posts `guardrail_tripwire` (names only), and the run's conversation id lands in the child's context as `gen_ai_conversation_id`. Model, tool and MCP calls stay on the sensor's session (the OpenAI and MCP interceptors meter them); a shutdown also stops the run when the next agent starts or hands off. Patched only when `agents` comes from the `openai-agents` distribution. Install with `pip install flightdeck-sensor[openai-agents]`. |
-| Google ADK (`google-adk>=2.13`, sub-agent sessions) | `patch_google_adk` | `google.adk.runners.Runner.__init__`, which puts the sensor's plugin first in every runner built afterwards (your plugins are kept; an `AgentTool`'s runner gets it with `include_plugins=False` too), and `Runner.run_async` / `run_live` (so `Runner.run`) — each sub-agent run lands as a child session with `agent_role` the agent's name: an agent reached by `transfer_to_agent`, each sub-agent of a `SequentialAgent`, `ParallelAgent` or `LoopAgent` (one child per iteration; the workflow agents open none), and an `AgentTool`'s agent, nested under its caller. The root agent is the sensor's session. A transfer posts `agent_handoff` on the agent handing off. Model, tool and MCP calls stay on the sensor's session (ADK's default `Gemini` model through the google-genai interceptor, `LiteLlm` through the litellm one, `AnthropicLlm` / `Claude` through the Anthropic one); a shutdown also stops a run before it starts. Call `patch()` before building runners and before the first `LiteLlm` call: a runner built earlier is not observed, and `LiteLlm` keeps the `litellm` function it found on its first call. |
+| Claude Agent SDK (`claude-agent-sdk>=0.2.168,<0.3`) | `patch_claude_agent_sdk` | `query()` (however it was imported) and `ClaudeSDKClient` — each run lands as its own `claude_agent_sdk` session keyed by the Claude Code session id (a client that connects again and resumes its session is reported in the same session, which it re-opens), with a `post_call` per assistant message (tokens, cache split, billing mode; output settled against the turn's result, and one more per model, `query_source=unlisted`, for the calls the stream leaves out) and a `tool_call` per tool use (`mcp_tool_call` for an MCP tool) with its result under `capture_prompts`, its failure and its time, read from the SDK's message stream and its `PostToolUse` / `PostToolUseFailure` callbacks; a call Claude Code refused is a `permission_denied` signal, not an error. Each call the stream shows has its `latency_ms`; each turn's result is a `turn_ended` signal (outcome, duration, and the cost Claude Code states on a metered run, which never enters the estimated cost), after an `llm_error` when a failed model call ended the turn; a compaction is a `context_compacted` signal. The sensor raises the SDK's `max_buffer_size` to 256 MiB when you leave it unset, because those callbacks repeat a tool's output on one line; when you set it, or pass a custom transport, it adds neither callback and tool times are absent. A Claude Code plugin loaded into the run stays silent. `PreToolUse` and `UserPromptSubmit` callbacks added after the caller's hooks apply the run's directives (a stop denies the next tool call and blocks prompts; budget warnings reach the run) and the MCP Protection Policy. Install with `pip install 'flightdeck-sensor[claude-agent-sdk]'`. |
+| OpenAI Agents SDK (`openai-agents>=0.6`, sub-agent sessions) | `patch_openai_agents` | `AgentRunner.run` / `.run_streamed` (so `Runner.run`, `run_sync` and `run_streamed`) and the `run` of the four guardrail classes — each agent that runs lands as a child session with `agent_role` taken from `Agent.name`, an agent used as a tool nests under the agent that called it, a hand-off posts `agent_handoff` on the agent handing off, a guardrail that fires posts `guardrail_tripwire` (names only), and the run's conversation id lands in the child's context as `gen_ai_conversation_id`. Model, tool and MCP calls stay on the sensor's session (the OpenAI and MCP interceptors meter them); a shutdown also stops the run when the next agent starts or hands off. Patched only when `agents` comes from the `openai-agents` distribution. Install with `pip install 'flightdeck-sensor[openai-agents]'`. |
+| Google ADK (`google-adk>=2.13`, sub-agent sessions) | `patch_google_adk` | `google.adk.runners.Runner.__init__`, which puts the sensor's plugin first in every runner built afterwards (your plugins are kept; an `AgentTool`'s runner gets it with `include_plugins=False` too), and `Runner.run_async` / `run_live` (so `Runner.run`) — each sub-agent run lands as a child session with `agent_role` the agent's name: an agent reached by `transfer_to_agent`, each sub-agent of a `SequentialAgent`, `ParallelAgent` or `LoopAgent` (one child per iteration; the workflow agents open none), and an `AgentTool`'s agent, nested under its caller. The root agent is the sensor's session. A transfer posts `agent_handoff` on the agent handing off. Model, tool and MCP calls stay on the sensor's session (ADK's default `Gemini` model through the google-genai interceptors, in its interactions mode too, `LiteLlm` through the litellm one, `AnthropicLlm` / `Claude` through the Anthropic one); a shutdown also stops a run before it starts. Call `patch()` before building runners and before the first `LiteLlm` call: a runner built earlier is not observed, and `LiteLlm` keeps the `litellm` function it found on its first call. |
 
 ### Coverage beyond these interceptors
 
@@ -320,7 +378,7 @@ import flightdeck_sensor
 import litellm
 
 flightdeck_sensor.init(
-    server="http://flightdeck.internal/ingest",
+    server="https://flightdeck.internal/ingest",
     token="ftd_...",
 )
 flightdeck_sensor.patch()
@@ -335,7 +393,7 @@ response = litellm.completion(
 )
 ```
 
-Install the optional dependency: `pip install flightdeck-sensor[litellm]`
+Install the optional dependency: `pip install 'flightdeck-sensor[litellm]'`
 (the extra requires `litellm>=1.83.0`; 1.82.7 and 1.82.8 were compromised
 builds).
 

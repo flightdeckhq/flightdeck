@@ -24,7 +24,7 @@ except ImportError:
 import flightdeck_sensor
 from flightdeck_sensor import DirectiveError, Provider
 
-from _helpers import print_result
+from _helpers import API_TOKEN, print_result
 
 DEAD = "http://127.0.0.1:9999"
 MODEL, HI = "claude-haiku-4-5-20251001", [{"role": "user", "content": "hi"}]
@@ -44,11 +44,13 @@ def main():
     os.environ["AGENT_TYPE"] = "coding"
 
     # 1) continue: init + LLM call succeed against a dead control plane.
+    # Either variable would win over the dead address passed to init().
     os.environ.pop("FLIGHTDECK_SERVER", None)
+    os.environ.pop("FLIGHTDECK_API_URL", None)
     os.environ["FLIGHTDECK_UNAVAILABLE_POLICY"] = "continue"
     flightdeck_sensor.init(
         server=DEAD,
-        token="tok_dev",
+        token=API_TOKEN,
         session_id=str(uuid.uuid4()),
         capture_prompts=True,
         quiet=True,
@@ -63,7 +65,7 @@ def main():
     try:
         flightdeck_sensor.init(
             server=DEAD,
-            token="tok_dev",
+            token=API_TOKEN,
             session_id=str(uuid.uuid4()),
             capture_prompts=True,
             quiet=True,

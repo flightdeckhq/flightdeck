@@ -6,21 +6,31 @@ import { hostname as osHostname } from "node:os";
 
 import { deriveAgentId } from "../agent_id.mjs";
 import { boundedToken, MAX_SIGNAL_BYTES } from "../core/config.mjs";
-import { describeStartFailure, postEvent, setDirectiveSink, TIMEOUT_MS } from "../core/poster.mjs";
+import { describeStartFailure, postEvent, setDirectiveSink, TIMEOUT_MS, turnIdOf } from "../core/poster.mjs";
 import {
   cacheSessionModel,
   claimStartFailureNotice,
   clearGitCache,
+  isSubagentEnded,
   markerKeyFor,
   pruneStateDir,
-  readSessionMintTime,
+  readSessionMint,
   recordModelSwitch,
   swapSessionCwd,
 } from "../core/state.mjs";
 import { clearSessionPolicyCache } from "../mcp_policy.mjs";
+import { withCompactionCalls } from "./compaction_calls.mjs";
 import { safeCollectContext } from "./context.mjs";
-import { GATE_FLAG, finishControl, gateDecision, recordDirective, sendPendingControlEvents } from "./control.mjs";
+import {
+  DIRECTIVE_EVENTS_WAIT_MS,
+  GATE_FLAG,
+  finishControl,
+  gateDecision,
+  recordDirective,
+  sendPendingControlEvents,
+} from "./control.mjs";
 import { CLAUDE_CODE_EVENTS } from "./events.mjs";
+import { INTERRUPT_SETTLE_MS, finalTurns, oweInterruptedToolCalls, waitForInterruptedTurn } from "./interrupt.mjs";
 import { buildMcpToolCallPayload, resolveMcpToolIdentity } from "./mcp.mjs";
 import {
   dispatchMcpPolicyPostToolUse,
@@ -45,11 +55,14 @@ import { SESSION_END_WORKER_DEADLINE_MS, spawnDetachedSessionEnd } from "./sessi
 import { SIGNAL_HOOKS, buildSignalEvent } from "./signals.mjs";
 import { buildStopFailureEvent, failedTurnFor } from "./stop_failure.mjs";
 import {
+  HANDBACK_TOOL,
   _subagentChildSessionId,
   _subagentCorrelator,
   _subagentInteriorContext,
   emitSubagentEvent,
   finishSubagentsAtSessionEnd,
+  lateToolEventTime,
+  oweInterruptedSubagentEnds,
   ownSubagentTurns,
   sendOwedSubagentEnds,
   subagentStaysEnded,
@@ -108,15 +121,18 @@ const SDK_OBSERVED_ENV = "FLIGHTDECK_SDK_OBSERVED";
  */
 export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorker, entryScript, argv = process.argv }) {
   const hookName = hookEvent.hook_event_name || hookEvent.event || "";
+  const hookStartedAt = new Date().toISOString();
   // A run the sensor's Claude Agent SDK interceptor reports (it sets
   // FLIGHTDECK_SDK_OBSERVED in the CLI's environment): the interceptor
   // reports the run and its hook callbacks apply the run's directives
   // and the MCP policy, so the plugin does nothing for it.
   if (process.env[SDK_OBSERVED_ENV] === "1") return;
+  // The prompt this hook runs in: the turn of its events.
+  const turnId = turnIdOf(hookEvent.prompt_id);
   // With enforcement on, a directive any response carries lands in the
   // session's control state; with it off the poster leaves response
   // bodies unread.
-  setDirectiveSink(cfg.enforcement ? (sid, directive) => recordDirective(true, sid, directive) : null);
+  setDirectiveSink(cfg.enforcement ? (sid, directive) => recordDirective(true, sid, directive, turnId) : null);
 
   // The enforcement gates (PreToolUse for non-MCP tools, the second
   // UserPromptSubmit): only a decision, no event.
@@ -202,16 +218,16 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   }
 
   let sessionId = outerSessionId;
-  // When the outer session was minted, null when it recorded no time.
+  // The outer session's mint, null when it recorded none.
   // Every transcript flush of this hook, the root's and a subagent's,
   // sends only the turns that ran after it: a turn is reported only under
   // the session that was current when it ran (ARCHITECTURE.md, Plugin >
   // Subagent hooks).
-  const notBefore = readSessionMintTime(outerSessionId);
+  const notBefore = readSessionMint(outerSessionId);
   // A process that keeps reporting under this session after a resume
   // minted a later one (the SessionEnd worker, a hook that started before
   // the resume) sends none of the later session's turns: each transcript
-  // read is bounded by that session's mint time (readTurnsBounded).
+  // read is bounded by that session's mint (readTurnsBounded).
   const laterMint = () => laterSessionMint(hookEvent, outerSessionId);
   // ``transcriptPath`` defaults to the parent's transcript path
   // from hookEvent. When the hook fires inside subagent context,
@@ -310,6 +326,10 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     hostname: identityHostname,
     host: osHostname(),
     framework: "claude-code",
+    // Every event starts from it; the poster takes it off the ones that
+    // belong to no turn. What is sent later than it happened, or read from
+    // a transcript, sets its own over it (ARCHITECTURE.md, Plugin > Turns).
+    turn_id: turnId,
     // ``hookEvent.model`` may carry Claude Code's synthetic-turn
     // sentinel for orchestration hooks; gate via ``isRealModel`` so
     // it never leaks into the basePayload that downstream branches
@@ -357,21 +377,21 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // Read transcript lazily -- some hooks don't need it and the file
   // may not exist yet (first-hook SessionStart before the JSONL is
   // flushed).
-  let cachedTurns = null;
-  const getTurns = () => {
-    if (cachedTurns !== null) return cachedTurns;
-    cachedTurns = readTurns(transcriptPath);
+  const readOwnTurns = () => {
+    const turns = readTurns(transcriptPath);
+    if (!interiorCtx) return turns;
     // Inside a fork subagent the transcript starts with a copy of the
     // parent's history; those turns are the parent's to report.
-    if (interiorCtx) {
-      cachedTurns = ownSubagentTurns(cachedTurns, {
-        role: interiorCtx.agentRole,
-        subagentTranscript: transcriptPath,
-        parentTranscript: hookEvent.transcript_path,
-      });
-    }
-    return cachedTurns;
+    return ownSubagentTurns(turns, {
+      role: interiorCtx.agentRole,
+      subagentTranscript: transcriptPath,
+      parentTranscript: hookEvent.transcript_path,
+    });
   };
+  // What a flush sends: those turns and the calls that compacted them.
+  const withOwnCompactions = (turns) => withCompactionCalls(turns, transcriptPath);
+  let cachedTurns = null;
+  const getTurns = () => (cachedTurns ??= readOwnTurns());
   const getLatestTurn = () => {
     const turns = getTurns();
     return turns.length > 0 ? turns.at(-1) : null;
@@ -479,7 +499,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // by now.
   if (hookName === "SessionEnd") {
     const deadline = Date.now() + SESSION_END_WORKER_DEADLINE_MS;
-    const { turns, notAfter } = readTurnsBounded(getTurns, laterMint);
+    const { turns, notAfter } = readTurnsBounded(() => withOwnCompactions(getTurns()), laterMint);
     const flushed = await flushPostCallTurns({
       cfg,
       sessionId,
@@ -502,8 +522,11 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     }
     // A session a directive stopped already ends with its own
     // session_end (close_reason directive_shutdown).
-    if (!(await finishControl({ cfg, sessionId, basePayload }))) {
+    const control = await finishControl({ cfg, sessionId, basePayload, waitMs: DIRECTIVE_EVENTS_WAIT_MS });
+    if (!control.stopped) {
       reachable = await postEvent(cfg.server, cfg.token, sessionId, sessionEndPayload(basePayload, hookEvent));
+    } else if (control.failed) {
+      reachable = false;
     }
     // The subagents' last chance to be reported under their own child
     // sessions, after the root's session_end so that a slow pass cannot
@@ -527,7 +550,10 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // reopen the child.
   const ended =
     sessionHasEnded(hookEvent, outerSessionId) ||
-    (interiorCtx !== null && (await subagentStaysEnded(sessionId)));
+    (interiorCtx !== null &&
+      // A hand-back's own hook runs as its execution ends, and SubagentStop
+      // waits for it: it does not look out for a resume.
+      (hookEvent.tool_name === HANDBACK_TOOL ? isSubagentEnded(sessionId) : await subagentStaysEnded(sessionId)));
   if (!ended) {
     await ensureSessionStarted(cfg.server, cfg.token, sessionId, basePayload, {
       model: isRealModel(hookEvent.model) ? hookEvent.model : null,
@@ -544,8 +570,8 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // then, unless a POST failed, the tool events its session owes (after
   // the turns that decided on them) and the ends the session's subagents
   // still owe.
-  const flushTurns = async () => {
-    const { turns, notAfter } = readTurnsBounded(getTurns, laterMint);
+  const flushTurns = async (read = getTurns) => {
+    const { turns, notAfter } = readTurnsBounded(() => withOwnCompactions(read()), laterMint);
     const flushed = await flushPostCallTurns({
       cfg,
       sessionId,
@@ -598,6 +624,9 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // for subsequent UserPromptSubmit hooks on older Claude Code versions
   // that do not carry model on SessionStart.
   if (hookName === "Stop") {
+    // Subagents the model stopped with TaskStop, or an interrupt stopped
+    // whose own hook did not see it.
+    if (!interiorCtx) await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript: transcriptPath });
     await flushTurns();
     // The per-session MCP policy cache deliberately survives Stop:
     // Stop fires after every assistant turn, and PreToolUse reads the
@@ -624,6 +653,28 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
         capturePrompts: cfg.capturePrompts,
       }),
     );
+    return;
+  }
+
+  // Interrupt: someone stopped the turn, and Claude Code fires this
+  // instead of Stop. The turns, the tool calls the interrupt stopped and
+  // the ends of the subagents it cut off go first, then the signal, which
+  // is sent whatever became of them and carries the time this hook
+  // started, not the time of its own POST.
+  if (hookName === "Interrupt") {
+    const signal = {
+      ...buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts: cfg.capturePrompts }),
+      timestamp: hookStartedAt,
+    };
+    try {
+      await waitForInterruptedTurn(readOwnTurns, transcriptPath);
+      oweInterruptedToolCalls({ cfg, sessionId, basePayload, hookEvent, transcriptPath });
+      await oweInterruptedSubagentEnds({ outerSessionId, parentTranscript: hookEvent.transcript_path, waitMs: INTERRUPT_SETTLE_MS });
+      await flushTurns(() => finalTurns(readOwnTurns()));
+    } catch (err) {
+      process.stderr.write(`flightdeck: flush on ${hookName} failed: ${err?.message || err}\n`);
+    }
+    await postEvent(cfg.server, cfg.token, sessionId, signal);
     return;
   }
 
@@ -667,12 +718,29 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     return;
   }
 
-  // PreCompact, PostCompact, PostModelSwitch, Notification,
+  // PostCompact: the compaction's own model call goes first, then the
+  // signal, whatever became of the call, with the time this hook started.
+  if (hookName === "PostCompact") {
+    const signal = {
+      ...buildSignalEvent({ hookName, hookEvent, basePayload, capturePrompts: cfg.capturePrompts }),
+      timestamp: hookStartedAt,
+    };
+    try {
+      await flushTurns();
+    } catch (err) {
+      process.stderr.write(`flightdeck: flush on ${hookName} failed: ${err?.message || err}\n`);
+    }
+    await postEvent(cfg.server, cfg.token, sessionId, signal);
+    return;
+  }
+
+  // PreCompact, PostModelSwitch, Notification,
   // PermissionRequest, PermissionDenied, UserPromptExpansion,
-  // TaskCreated, TaskCompleted, TeammateIdle, CwdChanged, ConfigChange,
-  // Elicitation, ElicitationResult: a change in the session, reported
-  // as a session_signal. A model switch also
-  // becomes the model later pre_call events are labelled with.
+  // PreSkillShellCommand, TaskCreated, TaskCompleted, TeammateIdle,
+  // CwdChanged, DirectoryAdded, ConfigChange, Elicitation,
+  // ElicitationResult: a change in the session, reported as a
+  // session_signal. A model switch also becomes the model later pre_call
+  // events are labelled with.
   if (SIGNAL_HOOKS.includes(hookName)) {
     const payload = buildSignalEvent({
       hookName,
@@ -752,6 +820,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // MCP_TOOL_CALL payload empty. The MCP path captures the raw
   // arguments verbatim under the existing ``captureToolInputs`` knob.
   const mcpIdentity = resolveMcpToolIdentity(hookEvent, toolName);
+  const toolEventTime = interiorCtx ? lateToolEventTime(sessionId, hookStartedAt) : undefined;
   if (mcpIdentity) {
     if (!mcpIdentity.parsed) {
       process.stderr.write(
@@ -768,6 +837,7 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
       hookEvent,
       hookName,
       mcpIdentity,
+      timestamp: toolEventTime,
     });
     await sendToolEvent({
       cfg,
@@ -782,7 +852,16 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   // guard keeps a future unmapped hook from POSTing event_type=undefined.
   if (!eventType) return;
 
-  const payload = buildToolCallPayload({ cfg, hookName, hookEvent, eventType, toolName, basePayload, sessionId });
+  const payload = buildToolCallPayload({
+    cfg,
+    hookName,
+    hookEvent,
+    eventType,
+    toolName,
+    basePayload,
+    sessionId,
+    timestamp: toolEventTime,
+  });
   await sendToolEvent({
     cfg,
     sessionId,

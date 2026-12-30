@@ -1,7 +1,9 @@
 // Claude Code's JSONL transcript: the per-call turns (model, usage,
 // content, timing) the hooks themselves do not carry.
 
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { basename } from "node:path";
 
 // ---------------------------------------------------------------------
 // Transcript reader. Pulls the final LLM turn out of Claude Code's
@@ -17,6 +19,75 @@ import { readFileSync } from "node:fs";
 // downstream provider detection. The constant is exported so the
 // test suite can verify the skip without re-spelling the literal.
 export const SYNTHETIC_MODEL = "<synthetic>";
+
+// The text Claude Code writes as a user record when the user interrupts a
+// turn; it is not a prompt anyone gave.
+export const INTERRUPT_MARKER_RE = /^\[Request interrupted/;
+
+/** Whether the content of a user record is that marker. */
+export function isInterruptMarker(content) {
+  const text = Array.isArray(content) ? content[0]?.text : content;
+  return typeof text === "string" && INTERRUPT_MARKER_RE.test(text);
+}
+
+// How Claude Code marks the result it wrote for a tool call it stopped
+// while the tool ran. One it stopped before that, still waiting for
+// permission or for another call, has another mark or none.
+const STOPPED_DURING_RUN = "stopped_during_run";
+
+// How much of a file's end markFile takes. A transcript's last kilobyte
+// holds record ids and times, so no two files share it, and reading it for
+// every subagent of a long conversation still takes no time.
+const MARK_BYTES = 1024;
+
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+
+/**
+ * The mark by which a file that is only appended to is known later
+ * (readJsonl ``holds``): its ``size`` and a digest of its last bytes
+ * (``tail``), never the bytes. Throws when the file cannot be read.
+ */
+export function markFile(path) {
+  const fd = openSync(path, "r");
+  try {
+    const { size } = fstatSync(fd);
+    const last = Buffer.alloc(Math.min(size, MARK_BYTES));
+    readSync(fd, last, 0, last.length, size - last.length);
+    return { size, tail: digest(last) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether two marks (markFile) are of the same file with nothing written to it in between. */
+export function sameMark(a, b) {
+  return a?.size === b?.size && a?.tail === b?.tail;
+}
+
+/**
+ * The lines of the JSONL file at ``path`` that are not empty, each with the
+ * byte it starts at (``offset``). ``file`` says what they were read from:
+ * its ``name``, and whether it still ``holds(mark)``, all that was in it
+ * when it was marked. Throws when the file cannot be read.
+ */
+export function readJsonl(path) {
+  const bytes = readFileSync(path);
+  const lines = [];
+  let offset = 0;
+  for (const line of bytes.toString("utf8").split("\n")) {
+    if (line.length > 0) lines.push({ line, offset });
+    offset += Buffer.byteLength(line, "utf8") + 1;
+  }
+  const known = new Map();
+  const holds = (mark) => {
+    if (!known.has(mark)) {
+      const { size, tail } = mark;
+      known.set(mark, bytes.length >= size && digest(bytes.subarray(Math.max(0, size - MARK_BYTES), size)) === tail);
+    }
+    return known.get(mark);
+  };
+  return { lines, file: { name: basename(path), holds } };
+}
 
 /**
  * Returns ``true`` when ``model`` is a usable LLM identifier — i.e.,
@@ -44,17 +115,28 @@ export function isRealModel(model) {
  * entry in the returned array per LLM call, not per user prompt. That
  * matches the Python sensor's one-post_call-per-LLM-call semantics.
  *
+ * ``interrupted`` is true for a turn the interrupt marker follows, with no
+ * prompt between the two: Claude Code never writes such a turn again.
+ * ``userTurn.promptId`` is the id of the prompt a turn answers: that of the
+ * user record before it, or, when that record names none, the last one a
+ * user record named; null while none has.
+ * ``file`` and ``offset`` say where a turn is: the transcript (readJsonl) and
+ * the byte its first record starts at. ``copied`` is true for a turn another
+ * conversation made, which a fork's transcript starts with: Claude Code
+ * names that conversation on each of its records. It is null when the
+ * transcript has no such turn, since an older Claude Code marks none.
+ *
  * Returns [] when the transcript is missing or has no assistant records.
  */
 export function readTurns(transcriptPath) {
   if (!transcriptPath) return [];
-  let raw;
+  let read;
   try {
-    raw = readFileSync(transcriptPath, "utf8");
+    read = readJsonl(transcriptPath);
   } catch {
     return [];
   }
-  const lines = raw.split("\n").filter((l) => l.length > 0);
+  const { lines, file } = read;
   // "Last user-role record we saw" -- both real prompts and tool_result
   // injections. We track it per-record rather than per-prompt because
   // every new assistant turn (including follow-up turns after a
@@ -62,10 +144,13 @@ export function readTurns(transcriptPath) {
   // preceding user-role record, which is the tool_result reply when
   // the assistant is continuing a tool-use loop.
   let lastUser = null;
+  let promptId = null;
+  // The turn the last prompt led to, null until it has one.
+  let current = null;
   let lastClaudeVersion = null;
   const groups = new Map();
   const groupOrder = [];
-  for (const line of lines) {
+  for (const { line, offset } of lines) {
     let rec;
     try {
       rec = JSON.parse(line);
@@ -77,6 +162,7 @@ export function readTurns(transcriptPath) {
       lastClaudeVersion = rec.version;
     }
     if (rec.type === "user") {
+      if (typeof rec.promptId === "string" && rec.promptId) promptId = rec.promptId;
       const content = rec.message?.content;
       // Normalise to a string for downstream content capture -- either
       // the raw prompt or a short description of the tool_result reply.
@@ -87,10 +173,15 @@ export function readTurns(transcriptPath) {
             ? content
             : null;
       if (userContent !== null) {
+        if (isInterruptMarker(userContent)) {
+          if (current) current.interrupted = true;
+        } else if (rec.isMeta !== true && !(Array.isArray(userContent) && userContent.some((b) => b?.type === "tool_result"))) {
+          current = null;
+        }
         lastUser = {
           content: userContent,
           timestamp: rec.timestamp,
-          promptId: rec.promptId,
+          promptId,
         };
       }
     } else if (rec.type === "assistant") {
@@ -108,6 +199,8 @@ export function readTurns(transcriptPath) {
       if (!group) {
         group = {
           messageId,
+          offset,
+          copied: typeof rec.requestSessionId === "string" && rec.requestSessionId !== rec.sessionId,
           model: isRealModel(recModel) ? recModel : null,
           // Every record so far is Claude Code's synthetic stand-in
           // (an API error or an interruption), not a model call.
@@ -124,6 +217,7 @@ export function readTurns(transcriptPath) {
       } else if (!isRealModel(group.model) && isRealModel(recModel)) {
         group.model = recModel;
       }
+      current = group;
       if (recModel !== SYNTHETIC_MODEL) group.synthetic = false;
       if (rec.isApiErrorMessage === true) {
         group.apiError = true;
@@ -142,6 +236,11 @@ export function readTurns(transcriptPath) {
       // call at, on each of the call's records.
       if (typeof rec.requestId === "string" && rec.requestId) group.requestId = rec.requestId;
       if (typeof rec.effort === "string" && rec.effort) group.effort = rec.effort;
+      // The model Claude Code asked for, a context-window tag ("[1m]")
+      // included; ``message.model`` is the one that answered.
+      if (typeof rec.requestedModel === "string" && isRealModel(rec.requestedModel)) {
+        group.requestedModel = rec.requestedModel;
+      }
       const blocks = rec.message?.content;
       if (Array.isArray(blocks)) {
         for (const b of blocks) group.contentBlocks.push(b);
@@ -149,17 +248,23 @@ export function readTurns(transcriptPath) {
     }
   }
   const out = [];
+  const marksCopies = [...groups.values()].some((group) => group.copied);
   for (const id of groupOrder) {
     const group = groups.get(id);
     out.push({
       messageId: group.messageId,
+      file,
+      offset: group.offset,
+      copied: marksCopies ? group.copied : null,
       model: group.model,
+      requestedModel: group.requestedModel || null,
       firstTimestamp: group.firstTimestamp,
       lastTimestamp: group.lastTimestamp,
       stopReason: group.stopReason || null,
       requestId: group.requestId || null,
       effort: group.effort || null,
       synthetic: group.synthetic,
+      interrupted: group.interrupted === true,
       apiError: group.apiError,
       apiErrorKind: group.apiErrorKind ?? null,
       apiErrorStatus: group.apiErrorStatus ?? null,
@@ -176,8 +281,9 @@ export function readTurns(transcriptPath) {
  * The tool uses a transcript records, keyed by tool_use_id: the tool's
  * name and input from the assistant's ``tool_use`` block, and its result
  * from the ``tool_result`` block of the user record that answered it
- * (the content Claude Code gave the model, whether it was an error, and
- * the record's time), null while the transcript holds no result.
+ * (the content Claude Code gave the model, whether it was an error,
+ * whether Claude Code stopped the tool while it ran, and the record's
+ * prompt id and time), null while the transcript holds no result.
  * Returns an empty map when the transcript is missing.
  */
 export function readToolUses(transcriptPath) {
@@ -216,6 +322,8 @@ export function readToolUses(transcriptPath) {
           result: {
             content: block.content ?? null,
             isError: block.is_error === true,
+            stoppedDuringRun: rec.toolCallEnded === STOPPED_DURING_RUN,
+            promptId: typeof rec.promptId === "string" ? rec.promptId : null,
             timestamp: typeof rec.timestamp === "string" ? rec.timestamp : null,
           },
         });

@@ -36,6 +36,7 @@ except ImportError:
 import flightdeck_sensor
 
 from _helpers import (
+    API_TOKEN,
     API_URL,
     fetch_events_for_session,
     init_sensor,
@@ -46,7 +47,7 @@ from _helpers import (
 
 
 def _admin_headers(content_type: str | None = None) -> dict[str, str]:
-    headers = {"Authorization": "Bearer tok_dev"}
+    headers = {"Authorization": f"Bearer {API_TOKEN}"}
     if content_type:
         headers["Content-Type"] = content_type
     return headers

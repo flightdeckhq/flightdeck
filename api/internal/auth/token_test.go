@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,6 +184,32 @@ func TestMiddleware_SurfacesTokDevReasonIn401(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "only valid in development mode") {
 		t.Errorf("expected dev-mode reject in body, got %s", w.Body.String())
+	}
+}
+
+// A token lookup that fails is answered 500 and logs the cause.
+func TestMiddleware_LogsAFailedLookup(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	h := Middleware(NewValidator(nil), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("next must not be called when the lookup fails")
+	}))
+	const raw = "ftd_a3f8b00b1234567890abcdef01234567"
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("Authorization", "Bearer "+raw)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", w.Code)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "token lookup error") {
+		t.Errorf("the failed lookup is not in the log: %q", logs.String())
+	}
+	if strings.Contains(logs.String(), raw) {
+		t.Errorf("the log holds the token: %q", logs.String())
 	}
 }
 

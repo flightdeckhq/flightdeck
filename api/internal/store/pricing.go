@@ -3,16 +3,17 @@
 // The SQL that turns events into estimated cost (ARCHITECTURE.md, Cost
 // estimation). Every LLM event (post_call, embeddings, and an llm_error
 // that carries a failed stream's billed tokens) is priced from its
-// model_pricing row, found per event by queries.priceJoin, with the
-// formula in costRowSQL; only metered calls are counted, and a cost the
-// gateway or client reported is used in place of the estimate. The
-// expressions are built from constants and from the operator's
-// pricing.yaml settings (numbers and quoted literals), never from
-// request input, so there is no injection surface.
+// model_pricing row, found once per model and platform by
+// queries.priceJoin, with the formula in costRowSQL; only metered calls
+// are counted, and a cost the gateway or client reported is used in
+// place of the estimate. The expressions are built from constants and
+// from the operator's pricing.yaml settings (numbers and quoted
+// literals), never from request input, so there is no injection surface.
 package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
@@ -59,10 +60,32 @@ const platformFamilySQL = `CASE
 	WHEN e.platform IN ('vertex', 'azure', 'foundry') THEN e.platform
 	ELSE 'direct' END`
 
+// platformFamilies are the values platformFamilySQL yields.
+var platformFamilies = []string{"direct", "bedrock", "vertex", "azure", "foundry"}
+
 // undatedModelSQL strips a trailing snapshot date (-20250929 or
-// -2025-11-13) from e.model, the fallback when the dated id has no
-// price of its own. regexp_replace spells the same on both engines.
-const undatedModelSQL = `regexp_replace(e.model, '-([0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})$', '')`
+// -2025-11-13) from the model id in col, the fallback when the dated id
+// has no price of its own. regexp_replace spells the same on both
+// engines.
+func undatedModelSQL(col string) string {
+	return `regexp_replace(` + col + `, '-([0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})$', '')`
+}
+
+// withCTEs puts the common table expressions that are not empty in front
+// of query. RECURSIVE is needed by queries.priceCTE and allowed for the
+// rest.
+func withCTEs(query string, ctes ...string) string {
+	var used []string
+	for _, cte := range ctes {
+		if cte != "" {
+			used = append(used, cte)
+		}
+	}
+	if len(used) == 0 {
+		return query
+	}
+	return "WITH RECURSIVE " + strings.Join(used, ",\n") + "\n" + query
+}
 
 // sqlString quotes s as a SQL string literal.
 func sqlString(s string) string {
@@ -177,10 +200,10 @@ func costRowSQL(d storage.Dialect, settings PricingSettings) string {
 }
 
 // costAggregateSQL is the estimated-cost aggregate over events aliased
-// e joined to their prices with queries.priceJoin. It sums the events
-// costEventFilter selects only, so it is correct in a query over every
-// event type (the per-agent summary) as well as in one already limited
-// to them.
+// e joined to their prices with queries.priceJoin (and priceCTE). It
+// sums the events costEventFilter selects only, so it is correct in a
+// query over every event type (the per-agent summary) as well as in one
+// already limited to them.
 func (s *Store) costAggregateSQL() string {
 	return "COALESCE(SUM(CASE WHEN " + costEventFilter + " THEN " +
 		costRowSQL(s.d, CurrentPricingSettings()) + " END), 0)"
@@ -191,43 +214,88 @@ func (s *Store) costAggregateSQL() string {
 // has a pricing gap the first ones already reveal.
 const maxUnpricedModels = 50
 
-// unpricedModelsSQL lists the canonical ids of metered calls in a window
-// ($1, $2) that have neither a price nor a reported cost, for the
-// models_unpriced response field. The window's distinct model and
-// platform pairs are collected first and only those few are checked
-// against model_pricing, so the probe costs one pass over the events
-// rather than a price lookup per event. extraJoin and extraWhere narrow
-// the events (to an agent's sessions); they are fixed fragments, never
-// request input.
-func unpricedModelsSQL(extraJoin, extraWhere string) string {
-	return `
-		SELECT DISTINCT k.model FROM (
-			SELECT DISTINCT e.model, ` + platformFamilySQL + ` AS family
-			FROM events e ` + extraJoin + `
-			WHERE ` + costEventFilter + `
-			  AND e.occurred_at >= $1 AND e.occurred_at < $2
-			  AND e.model IS NOT NULL
-			  AND e.cost_reported IS NULL
-			  AND ` + effectiveBillingSQL + ` = 'metered' ` + extraWhere + `
-		) k
-		WHERE NOT EXISTS (
-			SELECT 1 FROM model_pricing p
-			WHERE p.model_id IN (k.model, ` + strings.ReplaceAll(undatedModelSQL, "e.model", "k.model") + `)
-			  AND p.platform IN (k.family, 'direct')
-		)
-		ORDER BY k.model
-		LIMIT ` + fmt.Sprint(maxUnpricedModels)
+// unpricedSQL is a boolean expression over an event aliased e joined to
+// its price: a metered call that names a model and has neither a price
+// nor a reported cost.
+func (s *Store) unpricedSQL() string {
+	return "(e.model IS NOT NULL AND e.cost_reported IS NULL AND " + s.q.noPriceRow() +
+		" AND " + effectiveBillingSQL + " = 'metered')"
 }
 
-// billingModesSQL lists the billing modes the LLM calls in a window
-// ($1, $2) used, for the billing_modes response field.
-func billingModesSQL(extraJoin, extraWhere string) string {
-	return `
-		SELECT DISTINCT ` + effectiveBillingSQL + ` AS mode
-		FROM events e ` + extraJoin + `
-		WHERE ` + costEventFilter + `
-		  AND e.occurred_at >= $1 AND e.occurred_at < $2 ` + extraWhere + `
-		ORDER BY mode`
+// costSeriesSQL is the series query of estimated_cost. dim, sub ("" for
+// one dimension) and bucket are the projections, from and where the
+// joins (the price join included) and conditions over events aliased e.
+//
+// Each event's cost is worked out before the rows are grouped: SQLite
+// groups by sorting, and would carry every column the formula reads, the
+// payload included, through the sort.
+//
+// The rows are (kind, dimension, sub_dimension, bucket, value). Kind 0
+// is the series. With coverage, kind 1 says what the same rows' cost
+// leaves out: a model (NULL for none), a billing mode in sub_dimension,
+// no bucket, and 1 for an unpriced call. That holds for the whole window
+// only when where has no chart filter; costCoverage asks for it alone.
+func (s *Store) costSeriesSQL(dim, sub, bucket, from, where string, coverage bool) string {
+	subColumn, subKey, subValue := "", "", "''"
+	if sub != "" {
+		subColumn, subKey, subValue = sub+" AS sub_dimension, ", "sub_dimension, ", "sub_dimension"
+	}
+	covColumns, covRows := "", ""
+	if coverage {
+		covColumns = `,
+			e.model AS cov_model, ` + effectiveBillingSQL + ` AS cov_mode, ` + s.unpricedSQL() + ` AS cov_unpriced`
+		covRows = `
+			UNION ALL
+			SELECT 1, cov_model, cov_mode, NULL, CASE WHEN cov_unpriced THEN 1 ELSE 0 END
+			FROM (SELECT DISTINCT cov_model, cov_mode, cov_unpriced FROM cost_rows) c`
+	}
+	return withCTEs(`
+		SELECT kind, dimension, sub_dimension, bucket, value FROM (
+			SELECT 0 AS kind, dimension, `+subValue+` AS sub_dimension, bucket, COALESCE(SUM(cost), 0) AS value
+			FROM cost_rows GROUP BY dimension, `+subKey+`bucket`+covRows+`
+		) answer
+		ORDER BY kind, dimension, bucket, sub_dimension`,
+		s.q.priceCTE(),
+		`cost_rows AS MATERIALIZED (
+		SELECT `+dim+` AS dimension, `+subColumn+bucket+` AS bucket,
+			`+costRowSQL(s.d, CurrentPricingSettings())+` AS cost`+covColumns+`
+		FROM `+from+`
+		WHERE `+where+`
+	)`)
+}
+
+// costSeries runs costSeriesSQL and folds the series rows like
+// foldSeries. The coverage is empty unless the query was built with it.
+func (s *Store) costSeries(
+	ctx context.Context, query string, args []any, hasSecondary bool, layout string,
+) ([]AnalyticsSeries, float64, CostCoverage, error) {
+	rows, err := s.reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, 0, CostCoverage{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	fold := newSeriesFold(hasSecondary, layout)
+	var coverage coverageFold
+	for rows.Next() {
+		var kind int
+		var dim sql.NullString
+		var sub string
+		var bucket storage.Time
+		var value float64
+		if err := rows.Scan(&kind, &dim, &sub, &bucket, &value); err != nil {
+			return nil, 0, CostCoverage{}, err
+		}
+		if kind == 1 {
+			coverage.add(dim, sub, value != 0)
+			continue
+		}
+		fold.add(seriesRow{dim: dim.String, subDim: sub, bucket: bucket.Time.UTC(), value: value})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, CostCoverage{}, err
+	}
+	series, total := fold.result()
+	return series, total, coverage.result(), nil
 }
 
 // ProviderCaseSQL maps a model id to its vendor. It mirrors the
@@ -257,47 +325,77 @@ type CostCoverage struct {
 	BillingModes   []string
 }
 
-// costCoverage runs the models_unpriced and billing_modes probes over a
-// window, narrowed by the fixed extraJoin / extraWhere fragments (whose
-// placeholders, if any, start at $3) with extraArgs.
-func (s *Store) costCoverage(
-	ctx context.Context, start, end time.Time, extraJoin, extraWhere string, extraArgs ...any,
-) (CostCoverage, error) {
-	args := append([]any{start, end}, extraArgs...)
-	var out CostCoverage
-	for _, probe := range []struct {
-		sql  string
-		dest *[]string
-	}{
-		{unpricedModelsSQL(extraJoin, extraWhere), &out.ModelsUnpriced},
-		{billingModesSQL(extraJoin, extraWhere), &out.BillingModes},
-	} {
-		values, err := s.queryStrings(ctx, probe.sql, args...)
-		if err != nil {
-			return out, fmt.Errorf("cost coverage: %w", err)
-		}
-		*probe.dest = values
-	}
-	return out, nil
+// coverageFold collects a CostCoverage from the distinct (model, billing
+// mode, unpriced) rows of a window, in the database's order of models.
+type coverageFold struct {
+	unpriced []string
+	modes    map[string]bool
 }
 
-// queryStrings runs a one-column query on the reader and returns the
-// column's values; nil when there is no row.
-func (s *Store) queryStrings(ctx context.Context, query string, args ...any) ([]string, error) {
-	rows, err := s.reader().QueryContext(ctx, query, args...)
+func (f *coverageFold) add(model sql.NullString, mode string, unpriced bool) {
+	if f.modes == nil {
+		f.modes = map[string]bool{}
+	}
+	f.modes[mode] = true
+	// One model can be unpriced on one platform and priced on another,
+	// but its unpriced rows are one distinct row: an unpriced call is
+	// metered, so the mode does not split them.
+	if unpriced && model.Valid && len(f.unpriced) < maxUnpricedModels {
+		f.unpriced = append(f.unpriced, model.String)
+	}
+}
+
+func (f *coverageFold) result() CostCoverage {
+	out := CostCoverage{ModelsUnpriced: f.unpriced}
+	if len(f.modes) > 0 {
+		out.BillingModes = sortedKeys(f.modes)
+	}
+	return out
+}
+
+// costCoverage reads what the cost of a window's LLM calls leaves out,
+// for each value of the text expression scope (a constant asks for the
+// window as a whole), narrowed by the fixed extraJoin / extraWhere
+// fragments (whose placeholders, if any, start at $3) with extraArgs. A
+// scope without LLM calls has no entry. A cost chart without a filter
+// needs no such read (costSeriesSQL).
+func (s *Store) costCoverage(
+	ctx context.Context, start, end time.Time, scope, extraJoin, extraWhere string, extraArgs ...any,
+) (map[string]CostCoverage, error) {
+	query := withCTEs(`
+		SELECT DISTINCT `+scope+` AS scope, e.model, `+effectiveBillingSQL+` AS mode,
+			CASE WHEN `+s.unpricedSQL()+` THEN 1 ELSE 0 END AS unpriced
+		FROM events e `+extraJoin+`
+		`+s.q.priceJoin()+`
+		WHERE `+costEventFilter+`
+		  AND e.occurred_at >= $1 AND e.occurred_at < $2 `+extraWhere+`
+		ORDER BY scope, e.model`, s.q.priceCTE())
+	rows, err := s.reader().QueryContext(ctx, query, append([]any{start, end}, extraArgs...)...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cost coverage: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var values []string
+	folds := map[string]*coverageFold{}
 	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
+		var key, mode string
+		var model sql.NullString
+		var unpriced int
+		if err := rows.Scan(&key, &model, &mode, &unpriced); err != nil {
+			return nil, fmt.Errorf("cost coverage: %w", err)
 		}
-		values = append(values, v)
+		if folds[key] == nil {
+			folds[key] = &coverageFold{}
+		}
+		folds[key].add(model, mode, unpriced == 1)
 	}
-	return values, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("cost coverage: %w", err)
+	}
+	out := make(map[string]CostCoverage, len(folds))
+	for key, fold := range folds {
+		out[key] = fold.result()
+	}
+	return out, nil
 }
 
 // PricedModel is a model a token policy may degrade to.

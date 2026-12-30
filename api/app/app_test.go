@@ -140,16 +140,19 @@ func TestDatabaseURL_ChangesPostgresURLsOnly(t *testing.T) {
 	}
 }
 
-// A Postgres URL gets jit=off for the API's connections, and an
-// existing jit setting is kept.
-func TestWithJITOff(t *testing.T) {
+// A Postgres URL gets jit=off for the API's connections, the rest of it
+// is kept byte for byte (options=-c%20... must not become -c+...), and a
+// jit setting the operator chose is kept.
+func TestDatabaseURL_KeepsTheOperatorsURL(t *testing.T) {
 	for in, want := range map[string]string{
-		"postgres://u:p@h:5432/db?sslmode=disable": "postgres://u:p@h:5432/db?jit=off&sslmode=disable",
-		"postgres://u:p@h:5432/db":                 "postgres://u:p@h:5432/db?jit=off",
-		"postgres://u:p@h:5432/db?jit=on":          "postgres://u:p@h:5432/db?jit=on",
+		"postgres://u:p@h:5432/db?sslmode=disable":              "postgres://u:p@h:5432/db?sslmode=disable&jit=off",
+		"postgres://u:p@h:5432/db?options=-c%20work_mem%3D64MB": "postgres://u:p@h:5432/db?options=-c%20work_mem%3D64MB&jit=off",
+		"postgres://u:p@h:5432/db?jit=on":                       "postgres://u:p@h:5432/db?jit=on",
+		"postgres://u:p@h:5432/db?options=-c%20jit%3Don":        "postgres://u:p@h:5432/db?options=-c%20jit%3Don",
+		"postgres://u:s3cret pass@h/db%zz":                      "postgres://u:s3cret pass@h/db%zz",
 	} {
-		if got := withJITOff(in); got != want {
-			t.Errorf("withJITOff(%q) = %q, want %q", in, got, want)
+		if got := DatabaseURL(in); got != want {
+			t.Errorf("DatabaseURL(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

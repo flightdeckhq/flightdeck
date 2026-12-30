@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SessionListItem } from "@/lib/types";
 import { AgentStatusBadge } from "@/components/timeline/AgentStatusBadge";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import {
   formatDuration,
   formatTokens,
@@ -149,7 +150,19 @@ export function AgentDrawerRunsTab({
           </thead>
           <tbody>
             {runs.map((run) => (
-              <RunRow key={run.session_id} run={run} onClick={onRunClick} />
+              <ErrorBoundary
+                key={run.session_id}
+                resetKey={run.session_id}
+                fallback={(error) => (
+                  <tr className="border-b border-border-subtle">
+                    <td colSpan={COLUMNS.length} className="px-2.5 py-1.5">
+                      <ErrorNotice kind="row" {...error} />
+                    </td>
+                  </tr>
+                )}
+              >
+                <RunRow run={run} onClick={onRunClick} />
+              </ErrorBoundary>
             ))}
             {!error && !loading && runs.length === 0 && (
               <tr data-testid="agent-drawer-runs-empty">
@@ -251,7 +264,9 @@ function RunRow({
   onClick: (sessionId: string) => void;
 }) {
   const errorCount = run.error_types?.length ?? 0;
-  const closeReason = run.close_reasons?.[0];
+  // Only a closed run has an end to give a reason for: close_reasons keeps
+  // the reason of an end the run was resumed after.
+  const closeReason = run.state === "closed" ? run.close_reasons?.[0] : undefined;
   const attached = (run.attachment_count ?? 0) > 0;
   return (
     <tr

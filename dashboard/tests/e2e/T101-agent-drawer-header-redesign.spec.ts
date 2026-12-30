@@ -27,7 +27,7 @@ test.describe("T101 — Agent drawer header redesign", () => {
   }) => {
     await page.goto("/agents");
     const row = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-crewai-parent" })
       .first();
     await row.scrollIntoViewIfNeeded();
@@ -69,7 +69,7 @@ test.describe("T101 — Agent drawer header redesign", () => {
     // scroll-into-view + a stable click target.
     await page.goto("/agents");
     const row = page
-      .locator('[data-testid^="agent-row-"]')
+      .locator('[data-testid^="agent-row-"][data-agent-id]')
       .filter({ hasText: "e2e-test-crewai-researcher" })
       .first();
     await row.scrollIntoViewIfNeeded();
@@ -106,7 +106,7 @@ test.describe("T101 — Agent drawer header redesign", () => {
 
   test("action buttons are bordered, not bare text", async ({ page }) => {
     await page.goto("/agents");
-    const row = page.locator('[data-testid^="agent-row-"]').first();
+    const row = page.locator('[data-testid^="agent-row-"][data-agent-id]').first();
     await row.scrollIntoViewIfNeeded();
     await openAgentDrawerFromRow(row);
 

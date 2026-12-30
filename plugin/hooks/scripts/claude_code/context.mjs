@@ -43,8 +43,12 @@ export function detectCiProvider(env = process.env) {
  *     SDK's own values for programmatic use.
  *   * ``CLAUDE_CODE_SESSION_ATTENDED`` -- ``1`` when a human is at the
  *     terminal, ``0`` for unattended runs.
- *   * ``CLAUDE_CODE_CHILD_SESSION`` -- ``1`` when Claude Code was
- *     launched from inside another Claude Code session.
+ *   * ``CLAUDE_CODE_EXECPATH`` -- there when a shell command of another
+ *     Claude Code session started this one. Claude Code gives it to the
+ *     commands a session runs and not to its own hooks, so a hook has it
+ *     only when the session itself inherited it.
+ *     ``CLAUDE_CODE_CHILD_SESSION`` says nothing here: every process
+ *     Claude Code starts has it, a hook of any session included.
  *   * ``CLAUDE_CODE_REMOTE`` -- ``true`` when Claude Code runs as a
  *     cloud session (unset in the local CLI); the cloud session's id
  *     arrives as ``CLAUDE_CODE_REMOTE_SESSION_ID``.
@@ -79,7 +83,7 @@ export function collectClaudeCodeSignals(env = process.env, extras = {}) {
   if (entrypoint) signals.entrypoint = entrypoint;
   const attended = parseBool(env.CLAUDE_CODE_SESSION_ATTENDED, null);
   if (attended !== null) signals.attended = attended;
-  if (parseBool(env.CLAUDE_CODE_CHILD_SESSION, false)) signals.child_session = true;
+  if ((env.CLAUDE_CODE_EXECPATH ?? "").trim() !== "") signals.child_session = true;
   if (parseBool(env.CLAUDE_CODE_REMOTE, false)) {
     signals.remote = true;
     const remoteSessionId = boundedToken(env.CLAUDE_CODE_REMOTE_SESSION_ID, MAX_SIGNAL_BYTES);

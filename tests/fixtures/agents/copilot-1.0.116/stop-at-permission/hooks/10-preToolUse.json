@@ -1,0 +1,10 @@
+{
+ "sessionId": "922ce5b3-b4f8-4a44-a291-c5e28987b37d",
+ "timestamp": 1798209640786,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_2_0",
+ "toolName": "reference-echo",
+ "toolArgs": {
+  "text": "hello"
+ }
+}

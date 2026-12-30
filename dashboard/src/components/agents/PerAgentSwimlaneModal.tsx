@@ -171,7 +171,8 @@ export function PerAgentSwimlaneModal({
   //
   //   1. On mount + scope change: per-session ``fetchSession``
   //      for each scoped session_id. Skips sessions whose whole
-  //      history ``eventsCache`` holds (``fullHistoryLoaded``);
+  //      history ``eventsCache`` holds (``fullHistoryLoaded``),
+  //      unless the live stream reconnected since;
   //      populates the cache on fetch resolve
   //      so the swimlane's ``useSessionEvents`` reads find it
   //      pre-warmed. Seeds the feed from the union of cached
@@ -225,8 +226,14 @@ export function PerAgentSwimlaneModal({
   const [feedAgentId, setFeedAgentId] = useState<string | undefined>(undefined);
   const arrivalCounter = useRef(0);
   const agentId = agent?.agent_id;
+  // The live stream drops the events sent while it is down, so a run read
+  // before it last reconnected may miss some: ``readAt`` holds the
+  // ``resyncSeq`` this modal read each run at.
+  const resyncSeq = useFleetStore((s) => s.resyncSeq);
+  const readAt = useRef(new Map<string, number>());
 
-  // Initial seed (and re-seed on scope change). Per-session
+  // Initial seed (and re-seed on scope change, and after the live
+  // stream reconnected). Per-session
   // detail fetches resolve in parallel; events from already-
   // cached sessions read from ``eventsCache`` synchronously.
   // ``cancelled`` guard prevents a stale fetch from overwriting
@@ -247,7 +254,8 @@ export function PerAgentSwimlaneModal({
     // lane and in the feed alike.
     const loadRun = async (sid: string) => {
       const cached = eventsCache.get(sid);
-      if (cached && cached.length > 0 && fullHistoryLoaded.has(sid)) return;
+      const upToDate = (readAt.current.get(sid) ?? 0) === resyncSeq;
+      if (cached && cached.length > 0 && fullHistoryLoaded.has(sid) && upToDate) return;
       try {
         const detail = await fetchSession(sid, undefined, controller.signal);
         if (controller.signal.aborted) return;
@@ -255,6 +263,7 @@ export function PerAgentSwimlaneModal({
         // replace: a live tick may have reached the cache while the
         // fetch was in flight.
         fullHistoryLoaded.add(sid);
+        readAt.current.set(sid, resyncSeq);
         mergeSessionEvents(sid, detail.events ?? []);
       } catch {
         // Aborted, or failed: the cache keeps what it has.
@@ -297,7 +306,7 @@ export function PerAgentSwimlaneModal({
     return () => {
       controller.abort();
     };
-  }, [agentId, scopedSessionIdsKey]);
+  }, [agentId, scopedSessionIdsKey, resyncSeq]);
 
   // Live-tick accumulator. Dedup by ``event.id`` so a re-render
   // that re-fires the effect with the same lastEvent doesn't

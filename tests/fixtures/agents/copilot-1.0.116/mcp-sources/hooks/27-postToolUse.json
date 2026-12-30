@@ -1,0 +1,14 @@
+{
+ "sessionId": "5b31826c-f659-4158-97ed-a84e715ab712",
+ "timestamp": 1798211105457,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_5",
+ "toolName": "taken-echo",
+ "toolArgs": {
+  "text": "taken"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "taken"
+ }
+}

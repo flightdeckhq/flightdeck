@@ -139,3 +139,31 @@ async def test_client_given_a_transport_keeps_the_stream_markers(patched: Sessio
     finally:
         await send.aclose()
         await receive.aclose()
+
+
+async def test_a_server_that_does_not_identify_itself_is_unnamed(patched: Session) -> None:
+    """The ``server/discover`` result may carry no server info. The server
+    is recorded all the same, by the address its transport recorded."""
+    import anyio
+    from mcp.client.session import ClientSession
+    from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
+    from mcp_types import DiscoverResult, ServerCapabilities
+    from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
+    send, receive = anyio.create_memory_object_stream[Any](1)
+    receive._flightdeck_transport = "http"  # type: ignore[attr-defined]
+    receive._flightdeck_server_url = "https://u:p@Docs.example/mcp?k=1"  # type: ignore[attr-defined]
+    try:
+        session = ClientSession(dispatcher=JSONRPCDispatcher(receive, send))
+        versions = list(MODERN_PROTOCOL_VERSIONS)
+        session.adopt(
+            DiscoverResult(supported_versions=versions, capabilities=ServerCapabilities())
+        )
+        assert session.server_info is None
+    finally:
+        await send.aclose()
+        await receive.aclose()
+    (attached,) = _events(patched)
+    assert attached["event_type"] == "mcp_server_attached"
+    assert attached["server_name"] == "unnamed"
+    assert attached["server_url_canonical"] == "https://docs.example/mcp"

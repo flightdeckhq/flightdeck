@@ -38,6 +38,7 @@ func TestAPIServerRecordsRequestLatencyByRoute(t *testing.T) {
 	}
 	do(http.MethodGet, "/api/v1/agents/agent-one/summary")
 	do(http.MethodGet, "/v1/agents/agent-two/summary")
+	do(http.MethodGet, "/v1/agents/summaries")
 	do(http.MethodGet, "/api/v1/stream")
 	do(http.MethodGet, "/api/health")
 	do(http.MethodGet, "/api/v1/no-such-route")
@@ -48,6 +49,7 @@ func TestAPIServerRecordsRequestLatencyByRoute(t *testing.T) {
 		want                 uint64
 	}{
 		{"/v1/agents/{agent_id}/summary", http.MethodGet, "4xx", 2},
+		{"/v1/agents/summaries", http.MethodGet, "4xx", 1},
 		{"/v1/stream", http.MethodGet, "4xx", 1},
 		{"/health", http.MethodGet, "2xx", 1},
 		{metrics.UnmatchedRoute, http.MethodGet, "4xx", 1},

@@ -47,6 +47,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import SUBAGENT_STATE_ERROR, subagent_error
 from flightdeck_sensor.core.types import SubagentMessage
 
@@ -221,8 +222,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
                 agent_role=role,
                 incoming_message=incoming,
             )
-        except Exception:  # noqa: BLE001 — fail-open per Rule 28
-            _log.debug("emit_subagent_session_start failed", exc_info=True)
+        except Exception as fault:  # noqa: BLE001 — fail-open per Rule 28
+            log_fault(_log, "report the session_start of a CrewAI agent", fault)
 
         try:
             result = original_sync(self, task, context=context, tools=tools)
@@ -236,8 +237,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
                     state=SUBAGENT_STATE_ERROR,
                     error=subagent_error(exc),
                 )
-            except Exception:  # noqa: BLE001
-                _log.debug("emit_subagent_session_end (error) failed", exc_info=True)
+            except Exception as fault:  # noqa: BLE001
+                log_fault(_log, "report the session_end of a CrewAI agent that failed", fault)
             raise
 
         try:
@@ -249,8 +250,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
                 agent_role=role,
                 outgoing_message=outgoing,
             )
-        except Exception:  # noqa: BLE001
-            _log.debug("emit_subagent_session_end failed", exc_info=True)
+        except Exception as fault:  # noqa: BLE001
+            log_fault(_log, "report the session_end of a CrewAI agent", fault)
         return result
 
     async def _async_wrapper(
@@ -276,8 +277,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
                 agent_role=role,
                 incoming_message=incoming,
             )
-        except Exception:  # noqa: BLE001
-            _log.debug("emit_subagent_session_start (async) failed", exc_info=True)
+        except Exception as fault:  # noqa: BLE001
+            log_fault(_log, "report the session_start of a CrewAI agent", fault)
 
         try:
             result = await original_async(self, task, context=context, tools=tools)
@@ -291,8 +292,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
                     state=SUBAGENT_STATE_ERROR,
                     error=subagent_error(exc),
                 )
-            except Exception:  # noqa: BLE001
-                _log.debug("emit_subagent_session_end (async, error) failed", exc_info=True)
+            except Exception as fault:  # noqa: BLE001
+                log_fault(_log, "report the session_end of a CrewAI agent that failed", fault)
             raise
 
         try:
@@ -304,8 +305,8 @@ def patch_crewai_classes(*, quiet: bool = False) -> None:
                 agent_role=role,
                 outgoing_message=outgoing,
             )
-        except Exception:  # noqa: BLE001
-            _log.debug("emit_subagent_session_end (async) failed", exc_info=True)
+        except Exception as fault:  # noqa: BLE001
+            log_fault(_log, "report the session_end of a CrewAI agent", fault)
         return result
 
     # functools.wraps keeps the method's name, docstring and signature

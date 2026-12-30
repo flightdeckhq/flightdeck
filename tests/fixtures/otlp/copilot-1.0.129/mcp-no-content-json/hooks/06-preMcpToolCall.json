@@ -1,0 +1,15 @@
+{
+ "sessionId": "4045fb25-814f-4fe5-9c81-66cdfd0e7c04",
+ "timestamp": 1798209967790,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_1_0",
+ "serverName": "reference",
+ "toolName": "echo",
+ "arguments": {
+  "text": "hello"
+ },
+ "_meta": {
+  "com.github.copilot/toolCallId": "call_1_0"
+ },
+ "traceparent": "00-7f7abd60ea86465c50852905673fa031-b1b9b0f1366dacda-01"
+}

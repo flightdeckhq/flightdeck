@@ -10,7 +10,7 @@ import {
   readAuthStatus,
   usageDetailFields,
 } from "../billing.mjs";
-import { sendEvent } from "../core/poster.mjs";
+import { INGESTION_MAX_PAST_MS, refusedForGood, sendEvent } from "../core/poster.mjs";
 import {
   cacheSessionModel,
   isTurnEmitted,
@@ -26,6 +26,8 @@ import {
 } from "../core/state.mjs";
 import { uuid5 } from "../uuid5.mjs";
 import { computeLatencyMs, isRealModel, readLatestTurn, tokensFromUsage } from "./transcript.mjs";
+
+export { INGESTION_MAX_PAST_MS, refusedForGood };
 
 // ---------------------------------------------------------------------
 // Session endpoint -- the billing mode, platform and Vertex AI scope
@@ -89,24 +91,27 @@ function endpointOf(record) {
 /**
  * The token, model and cost fields of one transcript turn's post_call
  * (ARCHITECTURE.md, POST /v1/events): the vendor, the session's billing
- * mode and platform, the model id (Claude Code exposes no separate
- * served id, so requested and served are the same), the API request id
- * and reasoning effort, and what the turn's usage and stop reason
- * report.
+ * mode and platform, the model asked for (``model`` on a Claude Code
+ * version that does not record it) and the one that answered
+ * (``model``), the API request id and reasoning effort, and what the
+ * turn's usage and stop reason report. A call Claude Code made for itself
+ * (compaction_calls.mjs) also names its ``query_source``.
  */
 export function turnTokenCostFields(turn, model, endpoint) {
   const providerMetadata = { platform: endpoint.platform };
   if (fitsDetailString(turn.requestId)) providerMetadata.request_id = turn.requestId;
+  if (turn.querySource) providerMetadata.query_source = turn.querySource;
   const fields = {
     provider: "anthropic",
     billing_mode: endpoint.billingMode,
     provider_metadata: providerMetadata,
     ...usageDetailFields(turn.usage || {}),
   };
-  if (fitsDetailString(model)) {
-    fields.model_requested = model;
-    fields.model_served = model;
-  }
+  const requested = turn.requestedModel || model;
+  if (fitsDetailString(requested)) fields.model_requested = requested;
+  // The record of a call Claude Code made for itself does not say which
+  // model answered.
+  if (!turn.querySource && fitsDetailString(model)) fields.model_served = model;
   if (endpoint.inferenceScope) fields.inference_scope = endpoint.inferenceScope;
   if (fitsDetailString(turn.stopReason)) fields.stop_reason = turn.stopReason;
   if (fitsDetailString(turn.effort)) fields.effort = turn.effort;
@@ -152,14 +157,23 @@ export function resolvePreCallModel(sessionId, hookEvent, transcriptPath) {
 // sensor's AnthropicProvider.extract_content shape: provider, model,
 // messages (user turn), tools (assistant tool_use blocks), response
 // (assistant text + thinking blocks). system is null -- Claude Code's
-// system prompt is not in the transcript.
+// system prompt is not in the transcript. With tool-input capture off a
+// block that calls a tool keeps its type, id and name, not its input.
 // ---------------------------------------------------------------------
 
-function buildContent(turn) {
+// The blocks that call a tool, with its arguments in ``input``: one of
+// Claude Code's own or MCP tools, and one the provider ran.
+const TOOL_CALL_BLOCKS = new Set(["tool_use", "server_tool_use", "mcp_tool_use"]);
+
+function buildContent(turn, captureToolInputs) {
   const toolUses = [];
   const responseBlocks = [];
-  for (const block of turn.contentBlocks) {
-    if (!block || !block.type) continue;
+  for (const recorded of turn.contentBlocks) {
+    if (!recorded || !recorded.type) continue;
+    const block =
+      !captureToolInputs && TOOL_CALL_BLOCKS.has(recorded.type)
+        ? { type: recorded.type, id: recorded.id, name: recorded.name }
+        : recorded;
     if (block.type === "tool_use") {
       toolUses.push(block);
     } else {
@@ -183,9 +197,10 @@ function buildContent(turn) {
 // ---------------------------------------------------------------------
 // Emit one post_call per un-emitted transcript turn.
 //
-// Called from Stop, StopFailure, PostToolUse, PostToolUseFailure,
-// SubagentStop and the SessionEnd worker. markEmittedTurn dedup (per
-// assistant message.id) keeps emission idempotent across them.
+// Called from Stop, StopFailure, Interrupt, PostToolUse,
+// PostToolUseFailure, PostCompact, SubagentStop and the SessionEnd worker.
+// markEmittedTurn dedup (per assistant message.id) keeps emission
+// idempotent across them.
 // PostToolUse flushes mid-turn so the dashboard shows LLM activity in
 // real time instead of waiting for the turn to end at Stop.
 //
@@ -195,73 +210,80 @@ function buildContent(turn) {
 //   * a turn ingestion refuses as invalid is never retried, so it cannot
 //     hold back the turns after it (refusedForGood);
 //   * a turn is sent only under the session that was current when it
-//     ran: with ``notBefore`` (the mint time of the session the flush
-//     reports under) an earlier turn is not sent, and with ``notAfter``
-//     (the mint time of a later session that has taken the conversation
-//     over) neither is a turn at or after it.
+//     ran: with ``notBefore`` (the mint of the session the flush reports
+//     under) an earlier turn is not sent, and with ``notAfter`` (the mint
+//     of a later session that has taken the conversation over) neither is
+//     a turn that ran after it.
 // ---------------------------------------------------------------------
 
 /**
- * True when ``turn`` ran before ``notBefore`` (epoch milliseconds). A
- * turn whose time the transcript does not give is taken as current.
+ * Whether ``turn`` ran "before" or "after" a session was minted
+ * (``mint``, state.mjs readSessionMint); null when nothing tells. What the
+ * transcript held at the mint ran before it, and what was added since ran
+ * after it, but for the copied turns a fork's transcript starts with when
+ * it was written after the mint. The clock takes no part, since it can be
+ * set back between the mint and a turn. A turn's time is compared only
+ * where nothing else tells: in such a fork's transcript when Claude Code
+ * marks no copied turn; for a mint an earlier release recorded, which
+ * marked no file; and in a file that was removed and begun again since,
+ * which no longer holds what was marked, whatever its size is now.
  */
-export function ranBefore(turn, notBefore) {
-  if (notBefore == null) return false;
+function sideOfMint(turn, mint) {
+  if (mint.files) {
+    const mark = mint.files[turn.file.name];
+    if (mark === undefined) {
+      if (mint.copyInto !== turn.file.name) return "after";
+      if (turn.copied !== null) return turn.copied ? "before" : "after";
+    } else if (turn.file.holds(mark)) {
+      return turn.offset < mark.size ? "before" : "after";
+    }
+  }
   const at = Date.parse(turn.lastTimestamp);
-  return Number.isFinite(at) && at < notBefore;
+  if (!Number.isFinite(at)) return null;
+  return at < mint.at ? "before" : "after";
 }
 
-/** True when ``turn`` ran at or after ``notAfter``; an unknown time is taken as before it. */
-export function ranAtOrAfter(turn, notAfter) {
-  if (notAfter == null) return false;
-  const at = Date.parse(turn.lastTimestamp);
-  return Number.isFinite(at) && at >= notAfter;
+/** Whether ``turn`` ran before the mint ``notBefore``; one that cannot be told is taken as current. */
+function ranBefore(turn, notBefore) {
+  return notBefore !== null && sideOfMint(turn, notBefore) === "before";
+}
+
+/** Whether ``turn`` ran after the mint ``notAfter``; one that cannot be told is taken as before it. */
+function ranAfter(turn, notAfter) {
+  return notAfter !== null && sideOfMint(turn, notAfter) === "after";
 }
 
 /**
  * Read a transcript's turns (``read()``) between two looks at the
  * conversation's marker (``laterMint()``, see laterSessionMint), and
- * return them with ``notAfter``, the earliest mint of a later session
- * either look found. A session's marker is written before any of its
- * turns, so a later session minted while the transcript was read is seen
- * by the second look before any of its turns can be in what was read.
+ * return them with ``notAfter``, the mint of the later session the looks
+ * found, the first look's when they found two. A session's marker is
+ * written before any of its turns, so a later session minted while the
+ * transcript was read is seen by the second look before any of its turns
+ * can be in what was read.
  */
 export function readTurnsBounded(read, laterMint = null) {
   const before = laterMint ? laterMint() : null;
   const turns = read();
   const after = laterMint ? laterMint() : null;
-  const found = [before, after].filter((t) => t != null);
-  return { turns, notAfter: found.length > 0 ? Math.min(...found) : null };
-}
-
-// How far in the past ingestion accepts an event's timestamp (its
-// maxClockSkewPast). Ingestion answers an event outside its clock-skew
-// window with one error, too old or too far in the future alike: an event
-// younger than this was refused because the clocks disagree, and is
-// accepted once they agree, so it is retried; an older one never will be.
-export const INGESTION_MAX_PAST_MS = 48 * 60 * 60 * 1000;
-
-/**
- * Whether the server refused an event (``sent``, from sendEvent) dated
- * ``timestamp`` for good: ingestion refused it as invalid, and not for a
- * clock-skew window the event is still inside of on this clock.
- */
-export function refusedForGood(sent, timestamp, now = Date.now()) {
-  if (sent.accepted || sent.retryable) return false;
-  if (!sent.clockSkew) return true;
-  const at = Date.parse(timestamp);
-  return Number.isFinite(at) && now - at > INGESTION_MAX_PAST_MS;
+  return { turns, notAfter: before ?? after };
 }
 
 /**
  * The event id of the ``post_call`` for one model call, derived from the
- * provider's message id. Every copy of the same call carries the same id
+ * provider's message id, or for a compaction's call from the uuid of the
+ * record of its outcome. Every copy of the same call carries the same id
  * (a hook that re-reads the transcript after a reboot cleared the sent
  * markers sends it again), and the worker stores an event id once, so a
  * call is counted once.
  */
 export function postCallEventId(messageId) {
   return uuid5(NAMESPACE_FLIGHTDECK, `flightdeck://claude-code/post_call/${messageId}`);
+}
+
+/** The turn of ``turns`` (readTurns) whose call asked for the tool use ``toolUseId``. */
+export function callOfToolUse(turns, toolUseId) {
+  return turns.find((turn) => turn.contentBlocks.some((block) => block?.type === "tool_use" && block.id === toolUseId));
 }
 
 // A hook starts no new transcript-turn POST after this long and leaves
@@ -281,11 +303,11 @@ export function defaultFlushDeadline(now = Date.now()) {
  * ``{complete, failed}``: ``complete`` when every turn in scope was sent,
  * refused or left to a live claimant; ``failed`` when a POST failed and
  * the flush stopped there (the deadline stops it without ``failed``).
- * ``notBefore`` is the mint time of the session the flush reports under,
- * null when it recorded none, and ``notAfter`` the mint time of a later
- * session that has taken the conversation over (readTurnsBounded), null
- * when there is none; ``reclaimOrphaned`` takes over the claims of hooks
- * that died before confirming their turn.
+ * ``notBefore`` is the mint of the session the flush reports under
+ * (state.mjs readSessionMint), null when it recorded none, and ``notAfter``
+ * that of a later session that has taken the conversation over
+ * (readTurnsBounded), null when there is none; ``reclaimOrphaned`` takes
+ * over the claims of hooks that died before confirming their turn.
  */
 export async function flushPostCallTurns({
   cfg,
@@ -326,7 +348,7 @@ export async function flushPostCallTurns({
         .slice(seen - 1)
         .filter(
           (t) =>
-            !t.synthetic && !ranBefore(t, notBefore) && !ranAtOrAfter(t, notAfter) && !isTurnEmitted(t.messageId),
+            !t.synthetic && !ranBefore(t, notBefore) && !ranAfter(t, notAfter) && !isTurnEmitted(t.messageId),
         ).length;
       process.stderr.write(
         `flightdeck: transcript flush deadline reached; ${unflushed} transcript turn(s) left unflushed.\n`,
@@ -343,7 +365,7 @@ export async function flushPostCallTurns({
     }
     // A turn of the later session that has taken the conversation over:
     // that session's own hooks send it.
-    if (ranAtOrAfter(turn, notAfter)) continue;
+    if (ranAfter(turn, notAfter)) continue;
     if (!markEmittedTurn(turn.messageId)) {
       // Claimed by another hook. Only SubagentStop and the SessionEnd
       // worker take over a claim, and only one whose process is gone.
@@ -351,8 +373,9 @@ export async function flushPostCallTurns({
     }
     const tokens = tokensFromUsage(turn.usage);
     const latencyMs = computeLatencyMs(turn.userTurn, turn.lastTimestamp);
-    const hasContent = capturePrompts;
-    const content = hasContent ? buildContent(turn) : null;
+    // Claude Code records no response for a call it made for itself.
+    const hasContent = capturePrompts && !turn.querySource;
+    const content = hasContent ? buildContent(turn, cfg.captureToolInputs) : null;
     // Both sources are already synthetic-filtered (``readTurns``
     // skips synthetic records when assigning a group's model;
     // ``basePayload.model`` is gated by ``isRealModel`` at
@@ -360,10 +383,13 @@ export async function flushPostCallTurns({
     // upstream change does not silently bypass the filter — the
     // upstream gates are the contract.
     const resolvedModel = turn.model || basePayload.model;
-    cacheSessionModel(sessionId, resolvedModel);
+    if (!turn.querySource) cacheSessionModel(sessionId, resolvedModel);
     const sent = await sendEvent(cfg.server, cfg.token, sessionId, {
       ...basePayload,
       id: postCallEventId(turn.messageId),
+      // The prompt the call answered, not the hook's: a flush can send
+      // the calls of an earlier prompt.
+      turn_id: turn.userTurn?.promptId,
       event_type: "post_call",
       model: resolvedModel,
       tool_name: null,

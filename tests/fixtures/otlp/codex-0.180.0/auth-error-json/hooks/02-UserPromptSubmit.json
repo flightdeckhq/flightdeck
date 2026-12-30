@@ -1,0 +1,10 @@
+{
+ "session_id": "01a2aca4-d2d4-73e1-87e6-e24e7ddbac53",
+ "turn_id": "01a2aca4-d4cb-73b0-8773-19d4a66aa1f8",
+ "transcript_path": "/home/user/.codex/sessions/2026/12/25/rollout-2026-12-25T12-00-13-01a2aca4-d2d4-73e1-87e6-e24e7ddbac53.jsonl",
+ "cwd": "/home/user/project",
+ "hook_event_name": "UserPromptSubmit",
+ "model": "gpt-5.6-luna",
+ "permission_mode": "bypassPermissions",
+ "prompt": "Reply with the single word ok"
+}

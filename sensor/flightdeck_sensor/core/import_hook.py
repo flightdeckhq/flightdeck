@@ -30,6 +30,8 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from importlib.machinery import ModuleSpec
@@ -169,11 +171,11 @@ def _wait_for_import(name: str) -> None:
             lock_unlock(name)
         else:
             importlib.import_module(name)
-    except Exception:
+    except Exception as exc:
         # The import system's deadlock error (the importer is waiting on
         # this thread), or the other thread's import failed: either way
         # the module is not there to patch.
-        _log.debug("waiting for the import of %s failed", name, exc_info=True)
+        log_fault(_log, f"wait for the import of {name}", exc, level=logging.DEBUG)
 
 
 def _find_below(
@@ -211,12 +213,8 @@ def _notify(name: str) -> None:
     _executed.add(name)
     try:
         callback(name)
-    except Exception:
-        _log.warning(
-            "flightdeck_sensor: patching %s as it was imported failed; its calls are not metered",
-            name,
-            exc_info=True,
-        )
+    except Exception as exc:
+        log_fault(_log, f"patch {name} as it was imported; its calls are not metered", exc)
     finally:
         _executed.discard(name)
 

@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/internal/channel"
 	"github.com/flightdeckhq/flightdeck/internal/cli"
 	"github.com/flightdeckhq/flightdeck/internal/datadir"
+	"github.com/flightdeckhq/flightdeck/storage"
 )
 
 // Main runs `flightdeck service` with args (the words after "service")
@@ -53,12 +55,12 @@ install writes a service of this system's own manager, for your user, with no su
   macOS   a launchd agent, ~/Library/LaunchAgents/`+launchdLabel+`.plist; its log is
           flightdeck.log in the data dir
 It runs this flightdeck with the server flags given to install (flightdeck service install --help
-lists them): --port, --public, --listen, --data-dir, --allowed-hosts, --metrics, each read as
-flightdeck reads it, a flag or else its FLIGHTDECK_ variable in this shell. A Postgres URL goes in a
-file only you can read, given with --database-url-file, never on a command line. Run install again
-to change the flags or to run a new binary: it rewrites the service and restarts it. remove leaves
-the data dir as it is. On a Homebrew install, brew services start flightdeck runs the formula's own
-service; install --no-brew writes this one instead.
+lists them): --port, --public, --listen, --data-dir, --allowed-hosts, --metrics, --otlp-content, each
+read as flightdeck reads it, a flag or else its FLIGHTDECK_ variable in this shell. A Postgres URL
+goes in a file only you can read, given with --database-url-file, never on a command line. Run
+install again to change the flags or to run a new binary: it rewrites the service and restarts it.
+remove leaves the data dir as it is. On a Homebrew install, brew services start flightdeck runs the
+formula's own service; install --no-brew writes this one instead.
 
 Exit status: 0 done (status: it runs and answers); 1 a step failed (status: installed, and not
 running or not answering); 2 a usage error; 3 not installed; 4 this system or this install cannot
@@ -152,8 +154,9 @@ func install(ctx context.Context, rt IO, args []string) int {
 	}
 	if brew && !noBrew {
 		return fail(rt, "install", ExitUnsupported, "this flightdeck was installed with Homebrew, whose own service runs it: "+
-			"brew services start flightdeck. That service takes no flags; for a port, a data dir or a Postgres of your own, "+
-			"run flightdeck service install --no-brew with them instead. Nothing was written")
+			"brew services start flightdeck. That service takes no flags and no variables; for a port, a data dir or a Postgres "+
+			"of your own, or to store no content from OpenTelemetry sources (--otlp-content off), "+
+			"run flightdeck service install --no-brew with the flags instead. Nothing was written")
 	}
 	if m.homebrewLoaded(ctx) {
 		return fail(rt, "install", ExitUnsupported, "Homebrew's flightdeck service is loaded (brew services list), and one flightdeck runs "+
@@ -181,7 +184,8 @@ func configFor(rt IO, opts cli.Options) (c Config, brew bool, status int, ok boo
 	if err != nil {
 		return Config{}, false, fail(rt, "install", ExitUsage, "data dir %q: %v", opts.DataDir, err), false
 	}
-	c = Config{Listen: opts.Listen, DataDir: dataDir, AllowedHosts: opts.AllowedHosts, Metrics: opts.Metrics}
+	c = Config{Listen: opts.Listen, DataDir: dataDir, AllowedHosts: opts.AllowedHosts, Metrics: opts.Metrics,
+		OTLPContentOff: opts.OTLPContent == cli.OTLPContentOff}
 	if opts.DatabaseURLFile != "" {
 		if c.DatabaseURLFile, err = filepath.Abs(opts.DatabaseURLFile); err != nil {
 			return Config{}, false, fail(rt, "install", ExitUsage, "--database-url-file %q: %v", opts.DatabaseURLFile, err), false
@@ -205,113 +209,15 @@ func configFor(rt IO, opts cli.Options) (c Config, brew bool, status int, ok boo
 	return c, brew, 0, true
 }
 
-// homebrewCellar is the part of a Homebrew install's path that names the
-// formula's versions: <prefix>/Cellar/flightdeck/<version>/bin/flightdeck.
-const homebrewCellar = "/Cellar/flightdeck/"
-
-// ephemeralCache names the cache exe runs from when it is one that can
-// be cleaned at any time, "" otherwise: uv's (uvx and uv run unpack
-// wheels into <cache>/archive-v<n> and build environments in
-// <cache>/environments-v<n>, wherever UV_CACHE_DIR puts the cache), that
-// of pipx run (<PIPX_HOME>/.cache), and go run's builds (a go-build
-// directory, under GOTMPDIR when it is set).
-func ephemeralCache(rt IO, exe string) string {
-	for _, part := range strings.Split(filepath.ToSlash(exe), "/") {
-		switch {
-		case uvBucket(part):
-			return "uv's cache (uvx)"
-		case strings.HasPrefix(part, "go-build"):
-			return "a go run build"
-		}
-	}
-	uvCaches := []string{filepath.Join(rt.Home, ".cache", "uv"), filepath.Join(rt.Home, "Library", "Caches", "uv")}
-	for _, v := range []string{"UV_CACHE_DIR", "XDG_CACHE_HOME"} {
-		if dir := rt.Getenv(v); dir != "" {
-			if v == "XDG_CACHE_HOME" {
-				dir = filepath.Join(dir, "uv")
-			}
-			uvCaches = append(uvCaches, dir)
-		}
-	}
-	for _, dir := range uvCaches {
-		if within(exe, resolved(dir)) {
-			return "uv's cache (uvx)"
-		}
-	}
-	pipxCaches := []string{filepath.Join(rt.Home, ".local", "pipx", ".cache"), filepath.Join(rt.Home, ".local", "share", "pipx", ".cache"),
-		filepath.Join(rt.Home, ".local", "state", "pipx", ".cache"), filepath.Join(rt.Home, "Library", "Application Support", "pipx", ".cache")}
-	if home := rt.Getenv("PIPX_HOME"); home != "" {
-		pipxCaches = append(pipxCaches, filepath.Join(home, ".cache"))
-	}
-	for _, dir := range pipxCaches {
-		if within(exe, resolved(dir)) {
-			return "the cache of pipx run"
-		}
-	}
-	return ""
-}
-
-// uvBucket reports whether a path component is one of uv's cache buckets
-// that hold what uvx runs: archive-v<n> (unpacked wheels) and
-// environments-v<n> (the environments built from them).
-func uvBucket(part string) bool {
-	for _, bucket := range []string{"archive-v", "environments-v"} {
-		if v, ok := strings.CutPrefix(part, bucket); ok && v != "" && strings.Trim(v, "0123456789") == "" {
-			return true
-		}
-	}
-	return false
-}
-
-// binaryPath is the absolute path the service runs: the running binary,
-// symbolic links resolved, or on a Homebrew install the path Homebrew
-// keeps across upgrades (<prefix>/opt/flightdeck/bin/flightdeck). A
-// binary that may be gone at the next login (a temporary directory, a
-// cache) is refused with the reason.
+// binaryPath is the absolute path the service runs, the one that lasts
+// across upgrades (channel.Find). A binary that may be gone at the next
+// login (a temporary directory, a cache) is refused with the reason.
 func binaryPath(rt IO) (path string, brew bool, refusal string, err error) {
-	exe, err := rt.Executable()
+	b, err := channel.Find(channel.Env{Getenv: rt.Getenv, Home: rt.Home, TempDir: rt.TempDir, Executable: rt.Executable})
 	if err != nil {
 		return "", false, "", err
 	}
-	if exe, err = filepath.Abs(exe); err != nil {
-		return "", false, "", err
-	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = real
-	}
-	if i := strings.Index(exe, homebrewCellar); i >= 0 {
-		opt := filepath.Join(exe[:i], "opt", "flightdeck", "bin", "flightdeck")
-		if _, err := os.Stat(opt); err == nil {
-			return opt, true, "", nil
-		}
-		return exe, true, "", nil
-	}
-	if cache := ephemeralCache(rt, exe); cache != "" {
-		return "", false, fmt.Sprintf("this flightdeck runs from %s (%s), which may be cleaned before the next login; "+
-			"install it first (the install command, brew or pip install flightdeck-cli), then run flightdeck service install "+
-			"with that flightdeck. Nothing was written", cache, exe), nil
-	}
-	if tmp := resolved(rt.TempDir); tmp != "" && within(exe, tmp) {
-		return "", false, fmt.Sprintf("this flightdeck runs from the temporary directory %s, which may be emptied before the next login; "+
-			"put it somewhere it stays, then run flightdeck service install with it. Nothing was written", filepath.Dir(exe)), nil
-	}
-	return exe, false, "", nil
-}
-
-func resolved(dir string) string {
-	if dir == "" {
-		return ""
-	}
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		return real
-	}
-	return filepath.Clean(dir)
-}
-
-// within reports whether path is dir or under it.
-func within(path, dir string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return b.Path, b.Homebrew, b.Refusal("the next login", "flightdeck service install"), nil
 }
 
 // installWith checks what is there, writes the file, loads it and waits
@@ -329,10 +235,13 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 	if err != nil {
 		return fail(rt, "install", ExitFailed, "%v", err)
 	}
-	var running Config
-	if existed && st.running {
+	var before, running Config
+	if existed {
 		if argv, err := m.argv(previous); err == nil {
-			running, _ = configOf(argv)
+			before, _ = configOf(argv)
+		}
+		if st.running {
+			running = before
 		}
 	}
 	if pid, held, err := datadir.Holder(lockPath(c)); err != nil {
@@ -352,8 +261,17 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 		}
 	}
 	content := m.render(c)
+	// Every flag not given again is dropped; this one kept content out, so
+	// dropping it is said.
+	contentOnAgain := func() {
+		if before.OTLPContentOff && !c.OTLPContentOff {
+			_, _ = fmt.Fprintln(rt.Stderr, "flightdeck service install: the service ran with --otlp-content off and this command does not: "+
+				"content that OpenTelemetry exporters declare is stored again. To keep it out, run install again with --otlp-content off")
+		}
+	}
 	if dryRun {
 		describe(rt, m, c, content, existed)
+		contentOnAgain()
 		return ExitOK
 	}
 	if _, ok := m.(*launchd); ok {
@@ -367,10 +285,11 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 	if err := writeFile(m.path(), content); err != nil {
 		return fail(rt, "install", ExitFailed, "%v", err)
 	}
+	allowance := announceWait(rt, c)
 	err = m.load(ctx)
 	var pid int
 	if err == nil {
-		pid, err = waitReady(ctx, rt, m, c)
+		pid, err = waitReady(ctx, rt, m, c, allowance)
 	}
 	if err != nil {
 		// An interrupt (Ctrl+C, SIGTERM) cancels ctx, and the manager's
@@ -398,6 +317,7 @@ func installWith(ctx context.Context, rt IO, m manager, c Config, dryRun bool) i
 	hint("flightdeck service status", "whether it runs and answers")
 	hint(m.logHint(c), "its log")
 	hint("flightdeck service remove", "stops and removes it; the data in "+c.DataDir+" stays")
+	contentOnAgain()
 	for _, note := range m.notes(ctx) {
 		_, _ = fmt.Fprintln(rt.Stdout, note)
 	}
@@ -500,12 +420,74 @@ func loopback(listen string) bool {
 	return err == nil && ip != nil && ip.IsLoopback()
 }
 
-// waitReady waits until the service answers from the process the manager
-// started: its health routes answer, and the data dir's lock file names
-// the manager's PID, so another flightdeck on the port does not pass for
-// it. A service the manager reports exited fails at once.
-func waitReady(ctx context.Context, rt IO, m manager, c Config) (int, error) {
-	deadline := time.Now().Add(rt.ReadyTimeout)
+// readyAllowance is how long the service running c may take to answer,
+// at least base, and the size of its SQLite database, 0 when it has none
+// yet or runs on a database this command cannot size. A start that
+// migrates the database copies it first, which takes as long as the file
+// is large.
+func readyAllowance(base time.Duration, c Config) (allowance time.Duration, databaseBytes int64) {
+	database := filepath.Join(c.DataDir, datadir.DatabaseFile)
+	if c.DatabaseURLFile != "" {
+		var ok bool
+		if database, ok = sqliteFileOf(c.DatabaseURLFile); !ok {
+			return max(base, databaseURLReadyTimeout), 0
+		}
+	}
+	for _, path := range []string{database, database + "-wal"} {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			databaseBytes += info.Size()
+		}
+	}
+	return base + time.Duration(databaseBytes/databaseBytesPerSecond)*time.Second, databaseBytes
+}
+
+// sqliteFileOf returns the SQLite file that the URL in a database URL
+// file names. ok is false for a Postgres URL, a file that cannot be read
+// now, and a relative path, which the service resolves from a directory
+// that is not this shell's.
+func sqliteFileOf(urlFile string) (path string, ok bool) {
+	url, err := cli.ReadDatabaseURLFile(urlFile)
+	if err != nil {
+		return "", false
+	}
+	if backend, err := storage.BackendOf(url); err != nil || backend != storage.SQLite {
+		return "", false
+	}
+	path = storage.SQLitePath(url)
+	return path, filepath.IsAbs(path)
+}
+
+// announceWait returns the wait's allowance for the service running c,
+// and says so first when it is longer than usual, so that a start that
+// copies a large database is not taken for one that hangs.
+func announceWait(rt IO, c Config) time.Duration {
+	allowance, size := readyAllowance(rt.ReadyTimeout, c)
+	if allowance > rt.ReadyTimeout {
+		what := "migrates the database"
+		if size > 0 {
+			what = "copies and migrates the database (" + decimalSize(size) + ")"
+		}
+		_, _ = fmt.Fprintf(rt.Stdout, "Waiting up to %.0f s for it to answer: the first start after an upgrade %s.\n", allowance.Seconds(), what)
+	}
+	return allowance
+}
+
+// decimalSize spells a file size of at least a megabyte.
+func decimalSize(n int64) string {
+	const mb, gb = 1_000_000, 1_000_000_000
+	if n < gb {
+		return fmt.Sprintf("%d MB", n/mb)
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/gb)
+}
+
+// waitReady waits up to allowance until the service answers from the
+// process the manager started: its health routes answer, and the data
+// dir's lock file names the manager's PID, so another flightdeck on the
+// port does not pass for it. A service the manager reports exited fails
+// at once.
+func waitReady(ctx context.Context, rt IO, m manager, c Config, allowance time.Duration) (int, error) {
+	deadline := time.Now().Add(allowance)
 	// Why the latest look found it not up: every pass sets it.
 	var last error
 	for {
@@ -527,7 +509,7 @@ func waitReady(ctx context.Context, rt IO, m manager, c Config) (int, error) {
 			last = fmt.Errorf("it is not running (%s)", st.detail)
 		}
 		if !time.Now().Before(deadline) {
-			return 0, fmt.Errorf("no answer within %s: %v", rt.ReadyTimeout, last)
+			return 0, fmt.Errorf("no answer within %s: %v", allowance, last)
 		}
 		select {
 		case <-ctx.Done():
@@ -676,10 +658,11 @@ func restart(ctx context.Context, rt IO, args []string) int {
 		return fail(rt, "restart", ExitFailed, "%v; flightdeck service install rewrites it", err)
 	}
 	since := time.Now()
+	allowance := announceWait(rt, c)
 	if err := m.restart(ctx); err != nil {
 		return fail(rt, "restart", ExitFailed, "%v", err)
 	}
-	pid, err := waitReady(ctx, rt, m, c)
+	pid, err := waitReady(ctx, rt, m, c, allowance)
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()

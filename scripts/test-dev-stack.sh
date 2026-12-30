@@ -20,6 +20,11 @@
 #   - every way `reset` refuses, and the ways it goes ahead;
 #   - `down` beside another client of the database, and on a database
 #     it cannot ask;
+#   - `dump` with a container line of a megabyte, with a docker that
+#     never answers, and with no stack;
+#   - `check`, the test harnesses' question whether the default address
+#     is this checkout's: whose binary, and on which address (that the
+#     address is sent nothing: tests/integration/test_default_stack.py);
 #   - the Makefile's refusal to run the split test stack under a
 #     project whose volumes are a real database's.
 #
@@ -45,6 +50,7 @@ FOREIGN="$TMP/elsewhere/docker"
 READY_SECS=6
 STOP_SECS=5
 DRAIN_SECS=2
+DUMP_SECS=1
 # The bound on one run of the script. The slowest case waits READY_SECS
 # and STOP_SECS once each; a run that reaches this bound hung.
 RUN_BOUND_SECS=60
@@ -187,7 +193,9 @@ SH
 # calls.log. Flag files stand for what the tests vary: `monitor` is
 # what the NATS monitor answers (absent: it does not answer),
 # `pg_sessions` and `pg_events` the row counts (absent: the database
-# has no such tables), `pg_down` a database that cannot be asked.
+# has no such tables), `pg_down` a database that cannot be asked,
+# `compose_logs` what `compose logs` prints, `docker_hangs` a daemon that
+# never answers.
 cat >"$TMP/bin/docker" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -195,6 +203,7 @@ F="$FAKE_STATE"
 echo "docker $*" >>"$F/calls.log"
 field() { sed -n "s/^$2=//p" "$F/containers/$1"; }
 set_state() { sed -i "s/^state=.*/state=$2/" "$F/containers/$1"; }
+[ ! -f "$F/docker_hangs" ] || exec sleep 3600
 cmd="$1"
 shift
 case "$cmd" in
@@ -267,6 +276,7 @@ case "$cmd" in
     sub="$1"
     shift
     case "$sub" in
+      logs) cat "$F/compose_logs" 2>/dev/null || true ;;
       up)
         if [ -f "$F/compose_up_fail" ]; then
           echo "compose: fake failure to start postgres" >&2
@@ -309,7 +319,7 @@ stack() {
     FLIGHTDECK_DEV_PROJECT="$PROJECT" FLIGHTDECK_DEV_PORT="$PORT" \
     FLIGHTDECK_DEV_DIR="$DEV" FLIGHTDECK_DEV_DATA_DIR="$DATA" FLIGHTDECK_DEV_WEBUI=0 \
     FLIGHTDECK_DEV_READY_TIMEOUT_SECS="$READY_SECS" FLIGHTDECK_DEV_STOP_TIMEOUT_SECS="$STOP_SECS" \
-    FLIGHTDECK_DEV_DRAIN_TIMEOUT_SECS="$DRAIN_SECS" \
+    FLIGHTDECK_DEV_DRAIN_TIMEOUT_SECS="$DRAIN_SECS" FLIGHTDECK_DEV_DUMP_TIMEOUT_SECS="$DUMP_SECS" \
     ${ENVV[@]+"${ENVV[@]}"} bash "$SCRIPT" "$@" </dev/null 2>&1)"
   STATUS=$?
   set -e
@@ -324,7 +334,8 @@ fresh() {
   kill_pidfile "$F/stranger.pid"
   pkill -KILL -f "$F/server.py" 2>/dev/null || true
   rm -rf "$DEV" "$DATA" "$F/containers" "$F/calls.log" "$F/monitor" "$F/pg_sessions" "$F/pg_events" \
-    "$F/pg_down" "$F/go_fail" "$F/compose_up_fail" "$F/binary_mode" "$F/volume_removed" "$F/pg_others"
+    "$F/pg_down" "$F/go_fail" "$F/compose_up_fail" "$F/binary_mode" "$F/volume_removed" "$F/pg_others" \
+    "$F/compose_logs" "$F/docker_hangs"
   mkdir -p "$F/containers"
   : >"$F/calls.log"
 }
@@ -917,6 +928,105 @@ wait "$holder" 2>/dev/null || true
 rm -f "$F/locked"
 stack reset sqlite
 expect_status 0
+passed
+
+# ---- dump ------------------------------------------------------------
+
+fresh "dump cuts a container's log line of a megabyte, as it cuts the binary's"
+stack up postgres
+expect_status 0
+long="$(head -c 1048576 /dev/zero | tr '\0' p)"
+printf 'binary line %s\n' "$long" >>"$DEV/flightdeck.log"
+printf 'container line %s\nthe line after\n' "$long" >"$F/compose_logs"
+stack dump
+expect_status 0
+expect_out "binary line ppp"
+expect_out "container line ppp"
+expect_out "the line after"
+longest="$(printf '%s\n' "$OUT" | wc -L)"
+[ "$longest" -le 2000 ] || fail "dump printed a line of $longest characters"
+passed
+
+# Without the bound the run ends only at RUN_BOUND_SECS, and fails.
+fresh "dump ends when docker never answers"
+touch "$F/docker_hangs"
+stack dump
+expect_status 0
+expect_out "no flightdeck log at $DEV/flightdeck.log"
+expect_out "failed or cut short: docker compose -p $PROJECT"
+rm -f "$F/docker_hangs"
+passed
+
+fresh "dump with no stack says so and succeeds"
+stack dump
+expect_status 0
+expect_out "no flightdeck log at $DEV/flightdeck.log"
+expect_no_call '^docker compose .* logs .*(-f|--follow)'
+passed
+
+# ---- check: whose stack is on the default address ------------------
+
+# made_up_state <address> <data dir>: a state file as a start writes it.
+made_up_state() {
+  mkdir -p "$DEV"
+  printf 'FLIGHTDECK_DEV_MODE=sqlite\nFLIGHTDECK_DEV_DATA_DIR=%s\nFLIGHTDECK_TEST_BASE_URL=%s\n' "$2" "$1" >"$DEV/stack.env"
+}
+
+fresh "check accepts this checkout's stack and prints its settings"
+stack up sqlite
+expect_status 0
+stack check
+expect_status 0
+expect_out "FLIGHTDECK_TEST_BASE_URL=http://localhost:$PORT"
+expect_out "FLIGHTDECK_TEST_SQLITE_DB=$DATA/flightdeck.db"
+passed
+
+fresh "check refuses the default address when this checkout's stack is on another"
+stack up sqlite
+ENVV=(FLIGHTDECK_DEV_PORT=$((PORT + 1)))
+stack check
+expect_status 1
+expect_out "http://localhost:$((PORT + 1)), was not started from this checkout"
+expect_out "own stack is on http://localhost:$PORT"
+expect_out "eval \"\$(scripts/dev-stack.sh env)\""
+passed
+
+fresh "check refuses another checkout's stack and names it"
+stack up sqlite
+other="$TMP/other-dev"
+mkdir -p "$other"
+mv "$DEV/flightdeck.pid" "$other/flightdeck.pid"
+rm -f "$DEV/stack.env"
+stack check
+expect_status 1
+expect_out "What listens there is"
+expect_out "$DEV/flightdeck (pid $(cat "$other/flightdeck.pid"))"
+expect_out "FLIGHTDECK_DEV_PROJECT, FLIGHTDECK_DEV_PORT and FLIGHTDECK_DEV_PG_PORT"
+expect_out "FLIGHTDECK_TEST_BASE_URL"
+# The pid file of before a reboot, its number now another checkout's
+# binary on the same address: the data dir tells them apart.
+made_up_state "http://localhost:$PORT" "$TMP/before-the-reboot"
+cp "$other/flightdeck.pid" "$DEV/flightdeck.pid"
+stack check
+expect_status 1
+expect_out "was not started from this checkout"
+# The same files with the data dir that binary runs on.
+made_up_state "http://localhost:$PORT" "$DATA"
+stack check
+expect_status 0
+passed
+
+fresh "check refuses on a state file whose stack no longer runs, and with none"
+stack check
+expect_status 1
+expect_out "No flightdeck was found listening there"
+made_up_state "http://localhost:$PORT" "$DATA"
+stack check
+expect_status 1
+printf '%s\n' "$$" >"$DEV/flightdeck.pid"
+stack check
+expect_status 1
+rm -f "$DEV/flightdeck.pid"
 passed
 
 printf '%s cases passed\n' "$PASSED"

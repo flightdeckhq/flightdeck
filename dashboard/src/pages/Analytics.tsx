@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { SummaryCards } from "@/components/analytics/SummaryCards";
 import { TokenUsageOverTime } from "@/components/analytics/TokenUsageOverTime";
 import { ProviderBarChart } from "@/components/analytics/ProviderBarChart";
@@ -144,130 +145,135 @@ export function Analytics() {
           </label>
         </div>
 
-        {/* Row 1 -- summary cards */}
-        <SummaryCards
-          range={range ?? ""}
-          from={from}
-          to={to}
-          filterProvider={filterProvider}
-          onSelectProvider={setFilterProvider}
-        />
+        <ErrorBoundary
+          resetKey={[range, from, to, filterProvider].join("|")}
+          fallback={(error) => <ErrorNotice kind="part" {...error} />}
+        >
+          {/* Row 1 -- summary cards */}
+          <SummaryCards
+            range={range ?? ""}
+            from={from}
+            to={to}
+            filterProvider={filterProvider}
+            onSelectProvider={setFilterProvider}
+          />
 
-        {/* Row 2 -- tokens over time */}
-        <TokenUsageOverTime
-          range={range}
-          from={from}
-          to={to}
-          filterProvider={filterProvider}
-        />
+          {/* Row 2 -- tokens over time */}
+          <TokenUsageOverTime
+            range={range}
+            from={from}
+            to={to}
+            filterProvider={filterProvider}
+          />
 
-        {/* Row 3 -- provider + model breakdown */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <ProviderBarChart
-            range={range}
-            from={from}
-            to={to}
-            filterProvider={filterProvider}
-          />
-          <ModelBarChart
-            range={range}
-            from={from}
-            to={to}
-            filterProvider={filterProvider}
-          />
-        </div>
+          {/* Row 3 -- provider + model breakdown */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <ProviderBarChart
+              range={range}
+              from={from}
+              to={to}
+              filterProvider={filterProvider}
+            />
+            <ModelBarChart
+              range={range}
+              from={from}
+              to={to}
+              filterProvider={filterProvider}
+            />
+          </div>
 
-        {/* Row 4 -- estimated cost */}
-        <CostChart
-          range={range}
-          from={from}
-          to={to}
-          filterProvider={filterProvider}
-        />
+          {/* Row 4 -- estimated cost */}
+          <CostChart
+            range={range}
+            from={from}
+            to={to}
+            filterProvider={filterProvider}
+          />
 
-        {/* Row 5 -- latency. The latency card keeps its dimension
-            selector (the only chart on the page where regrouping is
-            meaningful); the title updates to match the live dimension
-            via renderTitle. */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <DimensionChart
-            title="Avg Latency by Model"
-            renderTitle={(dimLabel) => `Avg Latency by ${dimLabel}`}
-            metric="latency_avg"
-            defaultGroupBy="model"
-            chartType="area"
-            range={range}
-            from={from}
-            to={to}
-            filterProvider={filterProvider}
-          />
-          <LatencyDistribution
-            range={range}
-            from={from}
-            to={to}
-            filterProvider={filterProvider}
-          />
-        </div>
+          {/* Row 5 -- latency. The latency card keeps its dimension
+              selector (the only chart on the page where regrouping is
+              meaningful); the title updates to match the live dimension
+              via renderTitle. */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <DimensionChart
+              title="Avg Latency by Model"
+              renderTitle={(dimLabel) => `Avg Latency by ${dimLabel}`}
+              metric="latency_avg"
+              defaultGroupBy="model"
+              chartType="area"
+              range={range}
+              from={from}
+              to={to}
+              filterProvider={filterProvider}
+            />
+            <LatencyDistribution
+              range={range}
+              from={from}
+              to={to}
+              filterProvider={filterProvider}
+            />
+          </div>
 
-        {/* Row 6 -- framework + sessions + agent type. These three
-            cards encode the dimension in their title ("Framework
-            Distribution", "Sessions by Model", "Agent Type
-            Distribution") so the dimension picker is hidden --
-            swapping it would make the title lie. */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <DimensionChart
-            title="Framework Distribution"
-            metric="sessions"
-            defaultGroupBy="framework"
-            chartType="donut"
-            className="min-h-[280px]"
-            range={range}
-            from={from}
-            to={to}
-            filterProvider={filterProvider}
-            showDimensionPicker={false}
-          />
-          <DimensionChart
-            title="Runs by Model"
-            metric="sessions"
-            defaultGroupBy="model"
-            chartType="bar"
-            className="min-h-[280px]"
-            range={range}
-            from={from}
-            to={to}
-            filterProvider={filterProvider}
-            showDimensionPicker={false}
-          />
-          <DimensionChart
-            title="Agent Type Distribution"
-            metric="sessions"
-            defaultGroupBy="agent_type"
-            chartType="donut"
-            className="min-h-[280px]"
-            range={range}
-            from={from}
-            to={to}
-            filterProvider={filterProvider}
-            showDimensionPicker={false}
-          />
-        </div>
+          {/* Row 6 -- framework + sessions + agent type. These three
+              cards encode the dimension in their title ("Framework
+              Distribution", "Sessions by Model", "Agent Type
+              Distribution") so the dimension picker is hidden --
+              swapping it would make the title lie. */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <DimensionChart
+              title="Framework Distribution"
+              metric="sessions"
+              defaultGroupBy="framework"
+              chartType="donut"
+              className="min-h-[280px]"
+              range={range}
+              from={from}
+              to={to}
+              filterProvider={filterProvider}
+              showDimensionPicker={false}
+            />
+            <DimensionChart
+              title="Runs by Model"
+              metric="sessions"
+              defaultGroupBy="model"
+              chartType="bar"
+              className="min-h-[280px]"
+              range={range}
+              from={from}
+              to={to}
+              filterProvider={filterProvider}
+              showDimensionPicker={false}
+            />
+            <DimensionChart
+              title="Agent Type Distribution"
+              metric="sessions"
+              defaultGroupBy="agent_type"
+              chartType="donut"
+              className="min-h-[280px]"
+              range={range}
+              from={from}
+              to={to}
+              filterProvider={filterProvider}
+              showDimensionPicker={false}
+            />
+          </div>
 
-        {/* Row 7 — sub-agent breakdown. Renders only when the
-            time window contains sub-agent sessions; the chart's own
-            empty-state copy handles the no-activity case so the row
-            never collapses awkwardly. The TOPOLOGY checkboxes above
-            thread through into the chart's filter params; default
-            (both unchecked) renders children-only so the (root)
-            bucket doesn't wash out the per-parent bars. */}
-        <ParentChildBreakdownChart
-          range={range}
-          from={from}
-          to={to}
-          filterProvider={filterProvider}
-          filterIsSubAgent={topologyIsSubAgent}
-          filterHasSubAgents={topologyHasSubAgents}
-        />
+          {/* Row 7 — sub-agent breakdown. Renders only when the
+              time window contains sub-agent sessions; the chart's own
+              empty-state copy handles the no-activity case so the row
+              never collapses awkwardly. The TOPOLOGY checkboxes above
+              thread through into the chart's filter params; default
+              (both unchecked) renders children-only so the (root)
+              bucket doesn't wash out the per-parent bars. */}
+          <ParentChildBreakdownChart
+            range={range}
+            from={from}
+            to={to}
+            filterProvider={filterProvider}
+            filterIsSubAgent={topologyIsSubAgent}
+            filterHasSubAgents={topologyHasSubAgents}
+          />
+        </ErrorBoundary>
       </div>
     </div>
   );

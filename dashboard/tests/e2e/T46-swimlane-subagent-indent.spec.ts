@@ -13,7 +13,7 @@
  * the wait-point.
  */
 import { test, expect } from "@playwright/test";
-import { waitForFleetReady } from "./_fixtures";
+import { bringSwimlaneRowIntoView, waitForFleetReady } from "./_fixtures";
 
 test.describe("T46 — Sub-agent indent + connector", () => {
 	test("at least one row carries data-topology=child", async ({ page }) => {
@@ -73,18 +73,23 @@ test.describe("T46 — Sub-agent indent + connector", () => {
 	test("sub-agent connector SVG path mounts when a parent/child pair is visible", async ({
 		page,
 	}) => {
+		// A connector is drawn only while both rows are mounted and
+		// both circles are in the window: a tall viewport, the 1h
+		// range and the child scrolled into view (its parent is the
+		// row above it) put the seeded CrewAI pair there.
+		await page.setViewportSize({ width: 1280, height: 1800 });
 		await page.goto("/");
 		await waitForFleetReady(page);
+		await page.getByRole("button", { name: "1h", exact: true }).click();
+		await bringSwimlaneRowIntoView(page, "e2e-test-crewai-researcher");
 		// SubAgentConnector renders <path data-testid="sub-agent-connector-...">
-		// elements in an SVG overlay over the timeline. At least one
-		// connector path must exist when any parent + child are both
-		// rendered.
+		// elements in an SVG overlay over the timeline. The overlay's
+		// own testid starts with the same prefix and it mounts with no
+		// path in it; ``data-hover`` is on the paths only. Counted, not
+		// checked for visibility: a path at rest has opacity 0.1.
 		const connectors = page.locator(
-			'[data-testid^="sub-agent-connector-"]',
+			'[data-testid^="sub-agent-connector-"][data-hover]',
 		);
-		// Allow a brief settle window — the connector geometry uses
-		// document.querySelector to resolve circle anchors, which
-		// runs in a useLayoutEffect after the swimlane rows mount.
-		await expect(connectors.first()).toBeVisible({ timeout: 8000 });
+		await expect(connectors).not.toHaveCount(0, { timeout: 15_000 });
 	});
 });

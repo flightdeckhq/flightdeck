@@ -64,14 +64,13 @@ import dataclasses
 import functools
 import importlib.metadata
 import logging
-import os
 import threading
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 from flightdeck_sensor.core.exceptions import DirectiveError
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import (
     SUBAGENT_ERROR_MESSAGE_KEY,
     SUBAGENT_ERROR_TYPE_KEY,
@@ -82,6 +81,7 @@ from flightdeck_sensor.core.session import (
     subagent_error,
 )
 from flightdeck_sensor.core.types import SubagentMessage
+from flightdeck_sensor.interceptor import _double_count
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -108,12 +108,6 @@ CONVERSATION_ID_KEY = "gen_ai_conversation_id"
 # distribution that installs it.
 _OTEL_PROCESSOR_MODULE = "opentelemetry.instrumentation.openai_agents"
 _OTEL_DISTRIBUTION = "opentelemetry-instrumentation-openai-agents-v2"
-# The issue that tracks a run reported both ways.
-_DOUBLE_COUNT_ISSUE = "https://github.com/flightdeckhq/flightdeck/issues/279"
-# The OpenTelemetry exporter's endpoint settings, the per-signal one first.
-_OTLP_ENDPOINT_ENV = ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT")
-# The port a URL without one names, by scheme.
-_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 # The guardrail classes this module patches, the module each lives in,
 # and the ``kind`` a guardrail_tripwire signal names for it.
@@ -346,8 +340,8 @@ def _start_child(
         session.emit_subagent_session_start(
             incoming_message=incoming, context_extra=context_extra, **child.identity()
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("child session_start failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_start of an OpenAI Agents agent", exc)
 
 
 def _end_child(session: Session, child: _Child, error: dict[str, str] | None) -> None:
@@ -358,8 +352,8 @@ def _end_child(session: Session, child: _Child, error: dict[str, str] | None) ->
             outgoing_message=_message(child.output) if child.has_output else None,
             **child.identity(),
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("child session_end failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_end of an OpenAI Agents agent", exc)
 
 
 def _conversation_id(kwargs: dict[str, Any], inherited: str | None) -> str | None:
@@ -559,8 +553,8 @@ def _wrap_guardrail_run(kind: GuardrailKind, original: Callable[..., Any]) -> Ca
             await _report_guardrail(kind, self, args, kwargs, result)
         except DirectiveError:
             raise
-        except Exception:  # noqa: BLE001 - fail open
-            _log.debug("guardrail_tripwire was not reported", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fail open
+            log_fault(_log, "report guardrail_tripwire", exc)
         return result
 
     return run
@@ -600,8 +594,10 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
 async def _close_quietly(scope: _RunScope, error: BaseException | None) -> None:
     try:
         await scope.aclose_all(error)
-    except BaseException:  # noqa: BLE001 - a cancelled close must not mask the run's outcome
-        _log.debug("closing the run's child sessions failed", exc_info=True)
+    except BaseException as exc:  # noqa: BLE001 - a cancelled close must not mask the run's outcome
+        # A cancellation costs nothing: the posts go on in their thread.
+        level = logging.WARNING if isinstance(exc, Exception) else logging.DEBUG
+        log_fault(_log, "close an OpenAI Agents run's child sessions", exc, level=level)
 
 
 def _wrap_run_streamed(original: Callable[..., Any]) -> Callable[..., Any]:
@@ -657,8 +653,8 @@ def _stream_done(scope: _RunScope, task: asyncio.Future[Any]) -> None:
         else:
             error = task.exception()
         _close_off_loop(scope, error, task.get_loop())
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("closing a streamed run's child sessions failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "close a streamed OpenAI Agents run's child sessions", exc)
 
 
 def _running_loop() -> asyncio.AbstractEventLoop | None:
@@ -669,10 +665,11 @@ def _running_loop() -> asyncio.AbstractEventLoop | None:
 
 
 def _retrieve_outcome(future: asyncio.Future[Any]) -> None:
-    """Mark an executor job's outcome as retrieved, logging a failure at
-    debug level (the sensor fails open)."""
-    if not future.cancelled() and future.exception() is not None:
-        _log.debug("closing a run's child sessions failed", exc_info=future.exception())
+    """Mark an executor job's outcome as retrieved, logging a failure (the
+    sensor fails open)."""
+    error = None if future.cancelled() else future.exception()
+    if error is not None:
+        log_fault(_log, "close an OpenAI Agents run's child sessions", error)
 
 
 def _close_off_loop(
@@ -720,16 +717,6 @@ def _tracing_disabled(provider: Any, run_config: Any) -> bool:
     return bool(disabled) or bool(getattr(provider, "_disabled", False))
 
 
-def _endpoint_host(url: str) -> tuple[str, int | None] | None:
-    try:
-        parts = urlsplit(url if "://" in url else f"http://{url}")
-        host = (parts.hostname or "").lower()
-        port = parts.port or _DEFAULT_PORTS.get(parts.scheme)
-    except ValueError:
-        return None
-    return (host, port) if host else None
-
-
 def _check_double_count(session: Session, run_config: Any) -> None:
     """Once per process, when a run's traces also go to the OpenTelemetry
     instrumentation's processor: warn that its exporter may report the
@@ -750,30 +737,30 @@ def _check_double_count(session: Session, run_config: Any) -> None:
             if _double_count_checked:
                 return
             _double_count_checked = True
-        endpoint = next((os.environ[k] for k in _OTLP_ENDPOINT_ENV if os.environ.get(k)), None)
-        if endpoint is not None:
-            exporter, sensor = _endpoint_host(endpoint), _endpoint_host(session.config.server)
-            if exporter is not None and sensor is not None and exporter != sensor:
-                _log.debug(
-                    "OpenAI Agents traces also go to an OpenTelemetry exporter at %s, "
-                    "not this sensor's server",
-                    endpoint,
-                )
-                return
-        where = (
-            f"to {endpoint}" if endpoint is not None else "to an endpoint the sensor cannot read"
-        )
+        endpoint = _double_count.endpoint_from_env()
+        if _double_count.is_another_server(endpoint, session.config.server):
+            _log.debug(
+                "OpenAI Agents traces also go to an OpenTelemetry exporter at %s, "
+                "not this sensor's server",
+                _double_count.shown_endpoint(endpoint),
+            )
+            return
         _log.warning(
             "flightdeck_sensor: this process also exports OpenAI Agents traces through "
-            "%s %s. If that exporter sends them "
+            "%s to %s. If that exporter sends them "
             "to this Flightdeck, each run may be counted twice: once by the sensor and once "
             "as an OTLP session. Report each run one way (see %s).",
             _OTEL_DISTRIBUTION,
-            where,
-            _DOUBLE_COUNT_ISSUE,
+            _double_count.shown_endpoint(endpoint),
+            _double_count.DOUBLE_COUNT_ISSUE,
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("double-count check failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(
+            _log,
+            "check whether OpenAI Agents traces are exported here too",
+            exc,
+            level=logging.DEBUG,
+        )
 
 
 # ----------------------------------------------------------------------

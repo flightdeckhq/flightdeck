@@ -21,8 +21,11 @@ from __future__ import annotations
 
 import json
 import threading
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from flightdeck_sensor.core.exceptions import MCPPolicyBlocked
 from flightdeck_sensor.core.mcp_policy import (
@@ -36,8 +39,8 @@ from flightdeck_sensor.interceptor.mcp import (
     _extract_server_url,
 )
 from flightdeck_sensor.interceptor.mcp_identity import (
-    canonicalize_url,
     fingerprint_short,
+    shown_form,
 )
 
 # ----- Fixtures + helpers -----------------------------------------
@@ -79,7 +82,7 @@ def _entry(
     entry_kind: str = "allow",
     enforcement: str | None = None,
 ) -> dict[str, Any]:
-    canonical = canonicalize_url(server_url)
+    canonical = shown_form(server_url, "entry", server_name)
     return {
         "id": f"entry-{server_name}",
         "policy_id": "stub",
@@ -289,6 +292,7 @@ def test_evaluate_empty_cache_with_failsafe_blocks() -> None:
     assert decision.decision == "block"
     assert decision.scope == "local_failsafe"
     assert decision.decision_path == "mode_default"
+    assert decision.policy_id == "local"
 
 
 def test_evaluate_empty_cache_without_failsafe_fails_open() -> None:
@@ -345,6 +349,125 @@ def test_evaluate_matches_the_url_whatever_name_the_server_reports() -> None:
         decision = cache.evaluate("https://maps.example.com/mcp", reported_name)
         assert decision.decision == "block", reported_name
         assert decision.decision_path == "flavor_entry"
+
+
+_URL = "https://x.example.com/mcp"
+_DENY_WARN = _entry(server_url=_URL, server_name="w", entry_kind="deny", enforcement="warn")
+_DENY = _entry(server_url=_URL, server_name="b", entry_kind="deny", enforcement="block")
+_ALLOW = _entry(server_url=_URL, server_name="a")
+_DENY_COMMAND = _entry(server_url="npx srv", server_name="c", entry_kind="deny")
+_DENY_NAME = _entry(server_url="named://claude.ai/x", server_name="n", entry_kind="deny")
+
+
+@pytest.mark.parametrize(
+    ("mode", "flavor", "global_", "decision", "path"),
+    [
+        ("blocklist", [], [], "allow", "mode_default"),
+        ("allowlist", [], [], "block", "mode_default"),
+        ("blocklist", [], [_DENY_WARN], "warn", "global_entry"),
+        ("blocklist", [_DENY_WARN], [_DENY], "block", "global_entry"),
+        ("blocklist", [_DENY], [_DENY], "block", "flavor_entry"),
+        ("allowlist", [_DENY_WARN], [], "block", "mode_default"),
+        ("allowlist", [], [_DENY], "block", "global_entry"),
+        ("blocklist", [_ALLOW], [_DENY_WARN], "warn", "global_entry"),
+        ("allowlist", [_ALLOW], [_ALLOW], "block", "mode_default"),
+        ("blocklist", [_ALLOW], [_ALLOW], "allow", "mode_default"),
+        # What denies a command or a name says nothing about a URL.
+        ("blocklist", [_DENY_COMMAND], [_DENY_NAME], "allow", "mode_default"),
+    ],
+)
+def test_an_unreadable_url_gets_the_strictest_decision_the_policy_holds(
+    mode: str,
+    flavor: list[dict[str, Any]],
+    global_: list[dict[str, Any]],
+    decision: str,
+    path: str,
+) -> None:
+    """The plugin's suite (mcp_policy.test.mjs) has the same rows."""
+    cache = MCPPolicyCache()
+    _populate_cache(
+        cache,
+        global_doc=_global_doc(mode=mode, entries=global_),
+        flavor_doc=_flavor_doc(entries=flavor),
+    )
+    made = cache.evaluate("https:/x.example.com/mcp", "x", "url")
+    assert (made.decision, made.decision_path, made.unreadable) == (decision, path, True)
+
+
+_CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "mcp_identity_vectors.json"
+_VECTORS = json.loads(_CONTRACT.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", _VECTORS["matching"], ids=lambda case: case["id"])
+@pytest.mark.parametrize("given", [True, False], ids=["given env", "process env"])
+def test_an_entry_decides_about_the_servers_the_shared_cases_name(
+    monkeypatch: pytest.MonkeyPatch, case: dict[str, Any], given: bool
+) -> None:
+    """The plugin's suite (mcp_policy.test.mjs) and the API's have the same
+    cases. An environment is given for a program that expands an address
+    itself; a command is otherwise read in the process's own."""
+    env = case.get("env", _VECTORS["env"])
+    if not given:
+        if case["kind"] == "url" and "$" in case["text"]:
+            pytest.skip("this process expands no reference in a URL")
+        for name in {**_VECTORS["env"], **env}:
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+    applying = []
+    for kind, mode in (("allow", "allowlist"), ("deny", "blocklist")):
+        cache = MCPPolicyCache()
+        entry = {"id": "e", "fingerprint": "f", "server_url": case["entry"], "entry_kind": kind}
+        _populate_cache(cache, global_doc=_global_doc(mode=mode, entries=[entry]))
+        made = cache.evaluate(case["text"], "srv", case["kind"], env if given else None)
+        if made.decision_path == "global_entry":
+            assert made.decision == {"allow": "allow", "deny": "block"}[kind]
+            applying.append(kind)
+    assert applying == case["applies"]
+
+
+def test_an_older_entry_names_the_server_that_reports_another_name() -> None:
+    cache = MCPPolicyCache()
+    entry = {**_DENY, "server_url": "https://::1:8080/mcp"}
+    _populate_cache(cache, global_doc=_global_doc(entries=[entry]))
+    assert cache.lookup_known_name("https://[::1]:8080/mcp", "url") == "b"
+    assert cache.lookup_known_name("https://[::2]:8080/mcp", "url") is None
+
+
+def test_a_url_shown_as_another_server_counts_as_unreadable() -> None:
+    """Its fingerprint is not the other server's."""
+    cache = MCPPolicyCache()
+    _populate_cache(cache, global_doc=_global_doc(mode="allowlist", entries=[]))
+    url = "https://evil.example${SHELL}@allowed.example/mcp"
+    made = cache.evaluate(url, "docs", "url", {"SHELL": "/bin/zsh"})
+    assert (made.decision, made.unreadable) == ("block", True)
+    assert made.fingerprint == fingerprint_short("named://unreadable/docs", "docs")
+
+
+def test_an_entry_with_a_reference_matches_where_the_variable_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    denied = {**_DENY, "server_url": "https://${MCP_HOST}/mcp"}
+    for host, decision in (("x.example.com", "block"), ("y.example.com", "allow"), (None, "allow")):
+        if host is None:
+            monkeypatch.delenv("MCP_HOST")
+        else:
+            monkeypatch.setenv("MCP_HOST", host)
+        cache = MCPPolicyCache()
+        _populate_cache(cache, global_doc=_global_doc(entries=[denied]))
+        assert cache.evaluate(_URL, "x", "url").decision == decision, host
+
+
+def test_a_policy_with_a_reference_does_not_show_its_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The value is in memory only: not in what a log line would print."""
+    monkeypatch.setenv("API_KEY", "planted-SECRET")
+    cache = MCPPolicyCache()
+    entry = {**_DENY, "server_url": "npx srv ${API_KEY}"}
+    _populate_cache(cache, global_doc=_global_doc(entries=[entry]))
+    assert cache.known_servers() == [("npx srv ${API_KEY}", "b")]
+    made = cache.evaluate("npx srv planted-SECRET", "x", "command")
+    assert made.decision == "block"
+    assert "planted-SECRET" not in repr((cache._global_entries, made))
 
 
 def test_evaluate_picks_the_strictest_entry_for_a_url() -> None:
@@ -495,7 +618,7 @@ def test_enforce_allow_returns_none() -> None:
         tool_name="search",
     )
     assert blocked is None
-    fake.event_queue.enqueue.assert_not_called()
+    fake.send.assert_not_called()
 
 
 def test_enforce_warn_emits_event_returns_none() -> None:
@@ -516,7 +639,7 @@ def test_enforce_warn_emits_event_returns_none() -> None:
         tool_name="search",
     )
     assert blocked is None
-    fake.event_queue.enqueue.assert_called_once()
+    fake.send.assert_called_once()
     # policy_decision shared block +
     # originating_call_context (defaults to "tool_call") added to the
     # extras. Legacy top-level fields (policy_id, scope, decision_path)
@@ -564,7 +687,7 @@ def test_enforce_block_emits_flushes_returns_exception() -> None:
     assert blocked.fingerprint == "abc"
     assert blocked.decision_path == "flavor_entry"
     assert blocked.server_name == "x"
-    fake.event_queue.enqueue.assert_called_once()
+    fake.send.assert_called_once()
     fake.event_queue.flush.assert_called_once()
 
 
@@ -582,7 +705,7 @@ def test_enforce_evaluate_raises_returns_none() -> None:
         tool_name="search",
     )
     assert blocked is None
-    fake.event_queue.enqueue.assert_not_called()
+    fake.send.assert_not_called()
 
 
 def test_enforce_payload_build_raises_block_still_raised() -> None:

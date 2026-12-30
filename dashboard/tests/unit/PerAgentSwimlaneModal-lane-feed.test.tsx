@@ -178,7 +178,7 @@ afterEach(() => {
   fullHistoryLoaded.clear();
   serverEvents.clear();
   vi.mocked(fetchSession).mockClear();
-  useFleetStore.setState({ flavors: [] });
+  useFleetStore.setState({ flavors: [], resyncSeq: 0 });
   vi.useRealTimers();
 });
 
@@ -350,6 +350,18 @@ describe("PerAgentSwimlaneModal lanes and Live feed", () => {
     await openModal();
     expect(feedRows()).toHaveLength(5);
     expect(fetchSession).not.toHaveBeenCalled();
+  });
+
+  it("reads its runs again after the live stream reconnected, so a call it missed shows", async () => {
+    for (const id of [P1, P2, C1]) fullHistoryLoaded.add(id);
+    await openModal();
+    expect(fetchSession).not.toHaveBeenCalled();
+    // Stored and broadcast while the page's stream was down.
+    serverEvents.set(P2, [...eventsCache.get(P2)!, toolCall("p2-missed", P2, 5_000)]);
+    await act(async () => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    await waitFor(() => expect(feedRow("p2-missed")).toBeDefined());
+    expect(feedRows()).toHaveLength(6);
+    expect(vi.mocked(fetchSession).mock.calls.map(([id]) => id).sort()).toEqual([C1, P1, P2].sort());
   });
 
   it("keeps the filter while its run has nothing in the window, says so, and focuses the feed on clearing", async () => {

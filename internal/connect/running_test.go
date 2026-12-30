@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -614,6 +615,10 @@ type stubConnector struct {
 
 func (s *stubConnector) ID() string   { return "stub-agent" }
 func (s *stubConnector) Name() string { return "Stub Agent" }
+
+// Traits are Claude Code's: its status takes its command, so the check
+// detects it first.
+func (s *stubConnector) Traits() Traits { return Traits{StatusRunsCLI: true} }
 func (s *stubConnector) Detect(ctx context.Context) (Detection, error) {
 	if s.block {
 		<-ctx.Done()
@@ -708,6 +713,50 @@ func TestCheckReporting_EndsWhenCancelled(t *testing.T) {
 		t.Fatal("the check did not end when cancelled")
 	}
 	wg.Wait()
+}
+
+// A connector that reads files is asked for its status alone: nothing is
+// started for it. It has a line more than Claude Code when something is
+// due, and none when its agent is gone.
+func TestCheckReporting_AConnectorThatReadsFilesStartsNothing(t *testing.T) {
+	const here = "127.0.0.1:4100"
+	on := func(edit func(*Status)) Status {
+		st := Status{Installed: true, Enabled: true, Integration: "hooks", Server: "http://localhost:4100"}
+		edit(&st)
+		return st
+	}
+	for _, tc := range []struct {
+		name  string
+		st    Status
+		lines []string
+	}{
+		{"connected here", on(func(*Status) {}), nil},
+		{"not connected", Status{}, nil},
+		{"connected elsewhere on this machine", on(func(st *Status) { st.Server = "" }), []string{
+			"Test Agent reports to http://localhost:4000, not to this server at http://localhost:4100: its sessions are not recorded here. " +
+				"To report here, run: flightdeck connect test-agent --port 4100"}},
+		{"an update is due", on(func(st *Status) { st.Update = "hooks of 0.11.0; this flightdeck brings 0.12.0" }), []string{
+			"Flightdeck's integration for Test Agent is out of date (hooks of 0.11.0; this flightdeck brings 0.12.0). To update it, run: flightdeck connect test-agent"}},
+		{"an update is due, and connected elsewhere on this machine", on(func(st *Status) {
+			st.Update, st.Server = "hooks of 0.11.0; this flightdeck brings 0.12.0", ""
+		}), []string{
+			"Flightdeck's integration for Test Agent is out of date (hooks of 0.11.0; this flightdeck brings 0.12.0). To update it, run: flightdeck connect test-agent",
+			"Test Agent reports to http://localhost:4000, not to this server at http://localhost:4100: its sessions are not recorded here. " +
+				"To report here, run: flightdeck connect test-agent --port 4100"}},
+		{"what connect saved is gone", on(func(st *Status) {
+			st.Enabled, st.TurnOn = false, "its saved server is gone; run flightdeck connect test-agent"
+		}), []string{"Test Agent does not report to Flightdeck: its saved server is gone; run flightdeck connect test-agent"}},
+		{"gone, with everything left behind", on(func(st *Status) { st.Gone, st.Server, st.Update = true, "", "an update" }), nil},
+		{"gone, and off", on(func(st *Status) { st.Gone, st.Enabled, st.TurnOn = true, false, "its saved server is gone" }), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &testAgent{id: "test-agent", name: "Test Agent", st: tc.st, onDetect: func() { t.Error("the check detected the agent, which starts its command") }}
+			lines, errs := CheckReporting(context.Background(), Registry{c}, here)
+			if len(errs) != 0 || !slices.Equal(lines, tc.lines) {
+				t.Fatalf("lines %q, errors %v; want %q", lines, errs, tc.lines)
+			}
+		})
+	}
 }
 
 // The real connector against the stand-in: the check runs the read-only
@@ -823,14 +872,28 @@ func TestExecIn_TheCommandGetsThatEnvironmentAlone(t *testing.T) {
 		t.Skip("no env command on PATH")
 	}
 	t.Setenv("FLIGHTDECK_JWT_SECRET", "must-not-pass")
-	stdout, _, err := ExecIn([]string{"ONLY=this"})(context.Background(), claudeLocalTimeout, nil, envCmd)
+	stdout, _, err := ExecIn([]string{"ONLY=this"})(context.Background(), Call{Timeout: claudeLocalTimeout}, envCmd)
 	if err != nil || strings.TrimSpace(string(stdout)) != "ONLY=this" {
 		t.Fatalf("env printed %q (%v); want ONLY=this alone", stdout, err)
 	}
 	// nil is this process's environment, as Exec runs a command.
-	stdout, _, err = ExecIn(nil)(context.Background(), claudeLocalTimeout, nil, envCmd)
+	stdout, _, err = ExecIn(nil)(context.Background(), Call{Timeout: claudeLocalTimeout}, envCmd)
 	if err != nil || !strings.Contains(string(stdout), "FLIGHTDECK_JWT_SECRET=must-not-pass") {
 		t.Fatalf("env printed %q (%v); want this process's environment", stdout, err)
+	}
+	// A call's own variables are added to either, and replace one of the
+	// same name.
+	call := Call{Timeout: claudeLocalTimeout, Vars: []string{"FLIGHTDECK_JWT_SECRET=replaced", "PROBE=1"}}
+	stdout, _, err = ExecIn(nil)(context.Background(), call, envCmd)
+	if err != nil || !strings.Contains(string(stdout), "PROBE=1") || !strings.Contains(string(stdout), "PATH=") ||
+		!strings.Contains(string(stdout), "FLIGHTDECK_JWT_SECRET=replaced") || strings.Contains(string(stdout), "must-not-pass") {
+		t.Fatalf("env printed %q (%v); want this process's environment with the call's variables", stdout, err)
+	}
+	base := make([]string, 1, 4)
+	base[0] = "ONLY=this"
+	stdout, _, err = ExecIn(base)(context.Background(), Call{Timeout: claudeLocalTimeout, Vars: []string{"PROBE=1"}}, envCmd)
+	if err != nil || strings.TrimSpace(string(stdout)) != "ONLY=this\nPROBE=1" || base[:2][1] != "" {
+		t.Fatalf("env printed %q (%v); want both, and the runner's environment left as it was", stdout, err)
 	}
 }
 

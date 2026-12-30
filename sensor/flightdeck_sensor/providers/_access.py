@@ -197,6 +197,16 @@ def stored_response(message: Any, is_stream: Callable[[Any], bool]) -> Any:
 _FLOAT32_BYTES = 4
 
 
+def token_count(value: Any) -> int:
+    """``value``, a count of tokens that came from outside the sensor (an API's
+    answer, a library's), when it is one: a whole number of 0 or more. A
+    gateway can answer without it, or with text, which the SDKs hand on as it
+    came, and the policy check adds and compares it."""
+    if type(value) is not int or value < 0:
+        raise TypeError("not a number of tokens")
+    return value
+
+
 def vector_dimension(embedding: Any) -> int | None:
     """The number of values in one returned embedding: the length of a
     list of floats, or for the base64 string a call with

@@ -1,0 +1,16 @@
+{
+ "sessionId": "7c9bcbc9-7765-4409-a485-91c4cc02b9f7",
+ "timestamp": 1798209898886,
+ "cwd": "/home/user/project",
+ "toolCallId": "toolu_018r7QQMW1xLUTEfm5wVkn9S",
+ "toolName": "bash",
+ "toolArgs": {
+  "command": "[dropped by the recorder]",
+  "description": "[dropped by the recorder]"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "alpha line\nbravo line\ncharlie line\n<shellId: 0 completed with exit code 0>"
+ },
+ "traceparent": "00-5c110370ce1f7e7abc8d4ab11ec365fb-13d7ca228b69b928-01"
+}

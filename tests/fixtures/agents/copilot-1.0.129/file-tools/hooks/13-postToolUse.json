@@ -1,0 +1,14 @@
+{
+ "sessionId": "de614606-c690-4864-a5c2-ddda4a919cac",
+ "timestamp": 1798209365090,
+ "cwd": "/home/user/project",
+ "toolCallId": "call_3_0",
+ "toolName": "view",
+ "toolArgs": {
+  "path": "/home/user/project/note.txt"
+ },
+ "toolResult": {
+  "resultType": "success",
+  "textResultForLlm": "alpha line\nbravo line\ncharlie line\n"
+ }
+}

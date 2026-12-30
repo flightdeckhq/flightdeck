@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { truncateSessionId } from "@/lib/events";
+import { jsonText } from "@/lib/json-text";
 import { getProvider } from "@/lib/models";
 import { ClientType, isClientType } from "@/lib/agent-identity";
 import { Highlight } from "@/components/search/Highlight";
@@ -9,6 +10,7 @@ import { ClientTypePill } from "@/components/facets/ClientTypePill";
 import { TelemetrySourcePill } from "@/components/facets/TelemetrySourcePill";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { PaletteRowBoundary } from "@/components/search/PaletteRowBoundary";
 import type {
   SearchResults as SearchResultsType,
   SearchResultAgent,
@@ -25,6 +27,11 @@ interface SearchResultsProps {
   /** The current query string. Passed down so each row can bold
    *  the matched substring in its display text. */
   query: string;
+}
+
+function resultId(item: ResultItem): string {
+  if ("event_id" in item) return item.event_id;
+  return "session_id" in item ? item.session_id : item.agent_id;
 }
 
 function formatTime(iso: string): string {
@@ -124,26 +131,31 @@ export function SearchResultsList({
                 ? "bg-surface-hover border-l-2 border-primary text-text"
                 : "border-l-2 border-transparent text-text-muted hover:bg-surface-hover";
               return (
-                <button
+                <PaletteRowBoundary
                   key={`${group.key}-${i}`}
-                  ref={isFocused ? focusedRef : undefined}
-                  type="button"
-                  role="option"
-                  aria-selected={isFocused}
-                  data-testid={isFocused ? "search-result-focused" : undefined}
-                  className={`flex w-full items-center gap-3 px-3 py-2 text-left text-xs transition-colors ${focusClass}`}
-                  onClick={() => onSelect(group.type, item)}
+                  recordId={resultId(item)}
+                  className={focusClass}
                 >
-                  {group.type === "agent" && (
-                    <AgentRow item={item as SearchResultAgent} query={query} />
-                  )}
-                  {group.type === "session" && (
-                    <SessionRow item={item as SearchResultSession} query={query} />
-                  )}
-                  {group.type === "event" && (
-                    <EventRow item={item as SearchResultEvent} query={query} />
-                  )}
-                </button>
+                  <button
+                    ref={isFocused ? focusedRef : undefined}
+                    type="button"
+                    role="option"
+                    aria-selected={isFocused}
+                    data-testid={isFocused ? "search-result-focused" : undefined}
+                    className={`flex w-full items-center gap-3 px-3 py-2 text-left text-xs transition-colors ${focusClass}`}
+                    onClick={() => onSelect(group.type, item)}
+                  >
+                    {group.type === "agent" && (
+                      <AgentRow item={item as SearchResultAgent} query={query} />
+                    )}
+                    {group.type === "session" && (
+                      <SessionRow item={item as SearchResultSession} query={query} />
+                    )}
+                    {group.type === "event" && (
+                      <EventRow item={item as SearchResultEvent} query={query} />
+                    )}
+                  </button>
+                </PaletteRowBoundary>
               );
             })}
           </div>
@@ -202,7 +214,7 @@ function SessionRow({
         clientType={item.client_type}
         framework={
           Array.isArray(item.context?.frameworks)
-            ? String(item.context.frameworks[0] ?? "")
+            ? jsonText(item.context.frameworks[0] ?? "")
             : null
         }
         testId="search-session-telemetry-source"

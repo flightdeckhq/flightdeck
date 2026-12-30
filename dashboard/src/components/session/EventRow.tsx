@@ -15,6 +15,7 @@ import {
   REDACTED_ERROR_MESSAGE,
   toolFailure,
 } from "@/lib/events";
+import { jsonText } from "@/lib/json-text";
 import { getProvider } from "@/lib/models";
 import { SyntaxJson } from "@/components/ui/syntax-json";
 import type { AgentEvent } from "@/lib/types";
@@ -124,17 +125,19 @@ export function EventRow({
           <EventTypePill eventType={event.event_type} />
         )}
         <EventErrorIndicator event={event} />
+        {/* A line longer than the row gives way itself, with an ellipsis:
+            the logo and the streaming pill beside it keep their size. */}
         <span
-          className="flex-1 truncate text-[13px] flex items-center gap-1"
+          className="flex-1 min-w-0 text-[13px] flex items-center gap-1"
           style={{ color: "var(--text)" }}
           title={detail}
         >
           {(event.event_type === "post_call" ||
             event.event_type === "pre_call") &&
             event.model && (
-              <ProviderLogo provider={getProvider(event.model)} size={12} />
+              <ProviderLogo provider={getProvider(event.model)} size={12} className="shrink-0" />
             )}
-          {detail}
+          <span className="truncate" data-testid="event-row-detail">{detail}</span>
           <StreamingPill event={event} />
         </span>
         <span
@@ -183,10 +186,12 @@ export function EventErrorIndicator({ event }: { event: AgentEvent }) {
     typeof err === "string"
       ? err
       : typeof err === "object"
-        ? (errMessage !== REDACTED_ERROR_MESSAGE && errMessage) ||
-          (err as { error_class?: string }).error_class ||
-          (err as { error_type?: string }).error_type ||
-          fallback
+        ? jsonText(
+            (errMessage !== REDACTED_ERROR_MESSAGE && errMessage) ||
+              (err as { error_class?: string }).error_class ||
+              (err as { error_type?: string }).error_type ||
+              fallback,
+          )
         : fallback;
   const testId = mcp
     ? `mcp-error-indicator-${event.id}`

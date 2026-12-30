@@ -1,6 +1,7 @@
 import { useState, memo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import type { EventType } from "@/lib/types";
+import { entryFor } from "@/lib/entry-for";
 import { truncateSessionId } from "@/lib/events";
 import { cn } from "@/lib/utils";
 import { LANE_GEOMETRY } from "@/lib/swimlane-lanes";
@@ -156,7 +157,7 @@ function EventNodeComponent({
   size = 24, isVisible = true, directiveName, directiveStatus,
   isAttachment = false, lane, centrePct, iconSize: iconSizeProp, linked = false,
 }: EventNodeProps) {
-  const config = eventTypeConfig[eventType] ?? defaultConfig;
+  const config = entryFor(eventTypeConfig, eventType) ?? defaultConfig;
   const override = eventType === "directive_result"
     ? directiveResultOverride(directiveStatus)
     : null;

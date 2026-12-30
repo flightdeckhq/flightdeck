@@ -1,0 +1,92 @@
+{
+ "scenario": "mcp-direct",
+ "about": "an MCP tool of a server configured as `demo.srv`, beside one that is turned off",
+ "agent": "opencode",
+ "version": "1.19.6",
+ "system": "Linux x86_64",
+ "source": "recorded",
+ "provider": "stub model",
+ "content": true,
+ "commands": [
+  [
+   "opencode",
+   "run",
+   "--format",
+   "json",
+   "--model",
+   "stub/tiny",
+   "go"
+  ]
+ ],
+ "config": {
+  "autoupdate": false,
+  "share": "disabled",
+  "permission": {
+   "*": "allow",
+   "read": "allow"
+  },
+  "mcp": {
+   "demo.srv": {
+    "type": "local",
+    "command": [
+     "/usr/bin/python3",
+     "-m",
+     "playground._mcp_reference_server"
+    ],
+    "environment": {
+     "PYTHONPATH": "/home/user/flightdeck",
+     "PLANTED": "planted-environment-value"
+    }
+   },
+   "remote.srv": {
+    "type": "remote",
+    "url": "https://mcp.example.com/mcp?key=planted-query-value",
+    "headers": {
+     "X-Planted": "planted-header-value"
+    },
+    "enabled": false
+   }
+  },
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "Stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:8080/v1",
+     "apiKey": "not-a-key"
+    },
+    "models": {
+     "tiny": {
+      "name": "tiny",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     },
+     "small": {
+      "name": "small",
+      "tool_call": true,
+      "limit": {
+       "context": 100000,
+       "output": 1000
+      }
+     }
+    }
+   }
+  }
+ },
+ "acts": [],
+ "runs": [
+  {
+   "folder": "work",
+   "exit_code": 0,
+   "errors": []
+  }
+ ],
+ "files": [
+  {
+   "file": "records.jsonl"
+  }
+ ]
+}

@@ -1549,16 +1549,22 @@ class _Particular(pydantic.BaseModel):
 
 
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("model", [OPENAI_MODEL, "gpt-4.1-nano"], ids=["asked for", "degraded to"])
 @pytest.mark.parametrize("fails", [None, "_to_read", "_materialised"])
 def test_an_answer_the_callers_type_refuses(
     fails: str | None,
+    model: str,
     is_async: bool,
     providers: Providers,
     start: Callable[[bool], Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``parse()`` reports that error once the call has returned."""
+    """``parse()`` reports that error once the call has returned, by the
+    arguments the call was made with: the model it names is the one that was
+    sent, also when the policy swapped it."""
     session = start(True)
+    if model != OPENAI_MODEL:
+        session.policy.set_degrade_model(model)
     providers.says = "{}"
     request = {**_request(iter([copy.deepcopy(OPENAI_TOOL)])), "text_format": _Particular}  # type: ignore[arg-type]
 
@@ -1575,6 +1581,8 @@ def test_an_answer_the_callers_type_refuses(
     _assert_no_secret(_wire(session))
     assert ended == ("" if fails else f"not for {REDACTED}")
     assert _error_text(session) == ("_Refused" if fails else f"_Refused: not for {REDACTED}")
+    (error,) = [e for e in _events(session) if e["event_type"] == "llm_error"]
+    assert error["model"] == providers.sent[0]["model"] == model
 
 
 # ----- what is left alone ------------------------------------------------------

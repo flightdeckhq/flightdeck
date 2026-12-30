@@ -4881,7 +4881,8 @@ the copy, its outgoing message comes from those turns, and the parent's
 `post_call` events carry the copied turns' tokens.
 
 **Resumes.** `SubagentStop` leaves an ended marker for the child,
-`subagent-ended-<child id>.txt`. A `SubagentStart` that finds it is a
+`subagent-ended-<child id>.txt`. A `SubagentStart` that finds it, or the
+end of a `SubagentStop` killed before it left one (see Delivery), is a
 resume or a wake: it removes the marker and sends a new `session_start`
 for the same child id, which ingestion re-attaches to the closed row
 (see Session attachment flow). The child is active again, the calls of
@@ -4953,7 +4954,10 @@ place in the timeline.
 Until it is accepted the end is owed:
 `SubagentStop` records it in `subagent-ends-<outer session id>.json`
 before its first POST, with the time it ran (the end's timestamp) and
-the process working on it. When a POST fails, the next hook of the
+the process working on it. It does so before it leaves the ended marker, and
+notes the marker beside the end afterwards. Killed between the two, it
+leaves an end that is known to have no marker yet, and the hook that takes
+that end over leaves the marker and sends it. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
 `Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
 the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
@@ -5030,7 +5034,8 @@ that dies before the marker leaves a subagent that is not ended, which the
 next of these hooks finds and ends; one that dies after it leaves an owed
 end, which the next flush takes over. A flush that takes an end without its
 marker drops it, because an end is without one when its subagent was
-resumed. The `SessionEnd` worker, which no hook follows, can therefore pass
+resumed (one that is known to have none yet is a `SubagentStop`'s, and is
+sent). The `SessionEnd` worker, which no hook follows, can therefore pass
 over a subagent whose end is held and then see that end dropped, by its own
 flush or another hook's. So it looks for interrupted subagents once more as
 the last step of its pass.

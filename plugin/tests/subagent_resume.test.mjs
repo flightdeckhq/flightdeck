@@ -21,7 +21,8 @@
 //     that never existed sends nothing;
 //   * a subagent that was interrupted, which gets no SubagentStop, is ended
 //     by the parent's Interrupt, Stop or SessionEnd: once, when two of them
-//     find it at the same moment and when one is killed at any step.
+//     find it at the same moment and when one is killed at any step;
+//   * a subagent whose SubagentStop was killed is ended by a later hook.
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -58,6 +59,7 @@ import { markerKeyFor } from "../hooks/scripts/core/state.mjs";
 import {
   assertIngestionContract,
   hookEnv,
+  killedOnceMade,
   pollUntil,
   privateTmp,
   runScript,
@@ -1586,6 +1588,75 @@ describe("a subagent that was interrupted", () => {
     ]);
     assert.equal("end_reason" in bodies().at(-1), false);
   });
+});
+
+// SubagentStop records two things before it does any work: the end it owes
+// and the ended marker. Claude Code can kill it between the two.
+describe("a SubagentStop killed as it records that the subagent ended", () => {
+  let capture;
+  before(async () => {
+    capture = await startFaultyServer();
+  });
+  after(() => {
+    capture.server.closeAllConnections();
+    capture.server.close();
+  });
+
+  /** A subagent that made one call and stopped, with the hook that says so killed at ``point`` (a hook environment of the one given). */
+  async function killedStop(point) {
+    const conv = conversation();
+    const box = machine(capture.port);
+    await run(rootHook(conv, "SessionStart", { source: "startup" }), box.env);
+    const [sid] = rootStarts(ofConversation(capture.accepted(), conv)).map((b) => b.session_id);
+    const child = _subagentChildSessionId(sid, conv.agent);
+    append(conv.sub, [userRecord("count the files")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    const id = msgId();
+    append(conv.sub, [assistantRecord(id)]);
+    const stop = agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${id}` });
+    const killed = await runScript(JSON.stringify(stop), point(box.env));
+    assert.notEqual(killed.code, 0, "the hook was killed");
+    const bodies = () => ofSession(ofConversation(capture.accepted(), conv), child);
+    const events = () => bodies().map((b) => (b.event_type === "post_call" ? b.id : b.event_type));
+    assert.deepEqual(events(), ["session_start"]);
+    return { conv, box, child, call: postCallEventId(id), bodies, events };
+  }
+  const atTheFirst = (env) => killedOnceMade(env, /subagent-(ended|ends)-[\w-]+\.(txt|json)$/);
+  const atTheSecond = (env) => signalledAt(env, { fn: "writeFileSync", part: "subagent-ended-", done: true });
+
+  for (const [moment, point] of [
+    ["the first of the two", atTheFirst],
+    ["both", atTheSecond],
+  ]) {
+    for (const [next, extra] of [
+      ["Stop", {}],
+      ["SessionEnd", { reason: "other" }],
+    ]) {
+      it(`once it has ${moment}: the next ${next} sends the end, once`, async () => {
+        const { conv, box, child, call, bodies, events } = await killedStop(point);
+        await run(rootHook(conv, next, extra), box.env);
+        await run(rootHook(conv, "Stop"), box.env);
+        assert.deepEqual(events(), ["session_start", call, "session_end"]);
+        const end = bodies().at(-1);
+        assertIngestionContract(end);
+        assert.equal(end.id, subagentEndEventId(child, end.timestamp));
+        // The marker keeps a late hook of the execution from starting it again.
+        assert.ok(existsSync(join(box.stateDir, `subagent-ended-${child}.txt`)), "marked as ended");
+      });
+    }
+
+    it(`once it has ${moment}: a resume follows the end`, async () => {
+      const { conv, box, call, events } = await killedStop(point);
+      const again = msgId();
+      append(conv.sub, [resumeRecord("count again")]);
+      await run(agentHook(conv, "SubagentStart"), box.env);
+      assert.deepEqual(events(), ["session_start", call, "session_end", "session_start"]);
+      append(conv.sub, [assistantRecord(again)]);
+      const stop = { agent_transcript_path: conv.sub, last_assistant_message: `turn ${again}` };
+      await run(agentHook(conv, "SubagentStop", stop), box.env);
+      assert.deepEqual(events().slice(4), [postCallEventId(again), "session_end"]);
+    });
+  }
 });
 
 describe("a SubagentStop with an empty agent_type", () => {

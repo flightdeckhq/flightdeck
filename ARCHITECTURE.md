@@ -15419,8 +15419,9 @@ A request can name an MCP server that the provider connects to by itself,
 and hand the provider the credentials for it. They open something outside
 the conversation, and the content is read by everyone who may read
 prompts. So the sensor replaces each of them before the content is put on
-an event. This is the one place where stored content differs from what the
-provider received.
+an event. Apart from the cuts that fit an event into its size limit, this
+is the one way in which stored content differs from what the provider
+received.
 
 | Entry | Found in | Credentials | Address | Name |
 |---|---|---|---|---|

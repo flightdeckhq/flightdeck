@@ -290,7 +290,11 @@ class StreamAccumulator(Protocol):
 class PromptContent:
     """Raw content extracted from a single LLM call.
 
-    Provider terminology is preserved exactly -- no normalization.
+    Provider terminology is preserved exactly -- no normalization. The
+    credentials of an MCP server the request names are still in it: they
+    are taken out where the content is put on an event
+    (``interceptor/mcp_credentials.py``), so it must not leave the process
+    another way.
     Anthropic uses 'system' as a separate field; OpenAI chat embeds it in
     messages. ``system`` holds what the provider received: text, or the
     list of content blocks an Anthropic ``system`` was given as (the form

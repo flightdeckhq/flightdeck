@@ -10161,7 +10161,9 @@ stop will reach the session: one addressed to it, or one addressed to its
 flavor with no session. It is the rule ingestion delivers by for a
 session's own event, so a stop pending for another session of the flavor
 (a flavor stop stores the flavor on each session's row, as a budget stop
-does) does not mark this one.
+does) does not mark this one. The live updates read it for every event,
+so it searches `directives_session_pending_idx` too, for the session's
+rows and the flavor's apart.
 
 ### `custom_directives`
 

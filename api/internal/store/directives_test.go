@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/flightdeckhq/flightdeck/storage/storagetest"
 )
 
 // directives_test.go runs GetDirectiveTargetsForAgent and
@@ -442,4 +445,43 @@ func TestGetSession_APendingStopMarksOnlyTheSessionsItWillReach(t *testing.T) {
 		}
 		expect("a custom directive", false, false)
 	})
+}
+
+// On SQLite the check for a pending stop, which the live updates make
+// for every event, searches the index on session_id with and without
+// statistics on the table: it reads no directive pending for another
+// session, one of the same flavor included.
+func TestPendingStop_PlanOnSQLite(t *testing.T) {
+	db := storagetest.OpenSQLite(t)
+	for _, statistics := range []bool{false, true} {
+		if statistics {
+			for range 50 {
+				if _, err := db.Exec(`INSERT INTO directives (session_id, flavor, action) VALUES ($1, 'plan', 'shutdown')`, randomUUID(t)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := db.Exec(`ANALYZE directives`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rows, err := db.Query("EXPLAIN QUERY PLAN "+pendingStopSQL, randomUUID(t), "plan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var a, b, c int
+			var detail string
+			if err := rows.Scan(&a, &b, &c, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		_ = rows.Close()
+		text := strings.Join(plan, "\n")
+		if strings.Count(text, "SEARCH directives USING INDEX directives_session_pending_idx (session_id=?)") != 2 ||
+			strings.Contains(text, "SCAN directives") || strings.Contains(text, "directives_flavor_pending_idx") {
+			t.Errorf("statistics %v, plan:\n%s", statistics, text)
+		}
+	}
 }

@@ -16,7 +16,10 @@ values, and the caller's own objects still hold them.
 from __future__ import annotations
 
 import asyncio
+import collections
+import contextlib
 import copy
+import dataclasses
 import importlib
 import importlib.util
 import inspect
@@ -24,12 +27,14 @@ import json
 import logging
 import pickle
 import re
+import types
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, NamedTuple, get_args, get_type_hints
 from urllib.parse import quote
 
 import httpx
 import openai
+import pydantic
 import pytest
 
 import flightdeck_sensor
@@ -1115,6 +1120,343 @@ def test_the_forms_an_error_can_quote_a_value_in(
     assert said.split()[0] in text, "the provider's own words stay"
 
 
+ITEMS: list[dict[str, Any]] = [
+    {"type": "additional_tools", "role": "developer", "tools": [OPENAI_TOOL]},
+    {"type": "tool_search_output", "call_id": "c", "status": "completed", "tools": [OPENAI_TOOL]},
+    {
+        "type": "system_input",
+        "added_tools": [INTERACTIONS_TOOL],
+        "removed_tools": [INTERACTIONS_TOOL],
+    },
+]
+STORED_ITEMS: list[dict[str, Any]] = [
+    {**ITEMS[0], "tools": [OPENAI_STORED]},
+    {**ITEMS[1], "tools": [OPENAI_STORED]},
+    {**ITEMS[2], "added_tools": [INTERACTIONS_STORED], "removed_tools": [INTERACTIONS_STORED]},
+]
+
+
+# ----- the shapes a caller can give them in -----------------------------------
+#
+# Either the credentials in it are found, or the event goes without the text
+# that could quote them. ``FOUND``: the text is stored without them. ``NO_TEXT``:
+# the exception's class name alone.
+
+FOUND, NO_TEXT = "found", "no text"
+
+
+@dataclasses.dataclass
+class _Server:
+    """A type of the caller's own, whose repr shows what it holds."""
+
+    type: str
+    url: str
+    name: str
+    authorization_token: str
+
+
+SERVER = {"type": "url", "url": SHOWN_URL, "name": "docs", "authorization_token": TOKEN}
+# shape of ``mcp_servers`` -> how it is made, and what is stored
+SERVER_SHAPES: dict[str, tuple[Callable[[], Any], str]] = {
+    "list": (lambda: [SERVER], FOUND),
+    "tuple": (lambda: (SERVER,), FOUND),
+    "deque": (lambda: collections.deque([SERVER]), FOUND),
+    "values of a dict": (lambda: {"a": SERVER}.values(), FOUND),
+    "generator": (lambda: (server for server in [SERVER]), NO_TEXT),
+    "map": (lambda: map(dict, [SERVER]), NO_TEXT),
+    "iterator of a list": (lambda: iter([SERVER]), NO_TEXT),
+    "entry that is a mapping and no dict": (lambda: [types.MappingProxyType(SERVER)], FOUND),
+    "entry of a type of the caller's": (lambda: [_Server(**SERVER)], NO_TEXT),
+}
+
+
+def _ask_claude(providers: Providers, servers: Any, *, stream: bool = False) -> None:
+    import anthropic
+
+    http = httpx.Client(transport=httpx.MockTransport(providers))
+    client = anthropic.Anthropic(api_key="k", max_retries=0, http_client=http)
+    client.beta.messages.create(**_claude_request(servers), stream=stream)
+
+
+def _ask_claude_streaming(providers: Providers, servers: Any) -> None:
+    _ask_claude(providers, servers, stream=True)
+
+
+def _ask_claude_stream_helper(providers: Providers, servers: Any) -> None:
+    import anthropic
+
+    http = httpx.Client(transport=httpx.MockTransport(providers))
+    client = anthropic.Anthropic(api_key="k", max_retries=0, http_client=http)
+    with client.beta.messages.stream(**_claude_request(servers)) as stream:
+        stream.until_done()
+
+
+def _ask_claude_async(providers: Providers, servers: Any) -> None:
+    import anthropic
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(providers))
+    client = anthropic.AsyncAnthropic(api_key="k", max_retries=0, http_client=http)
+    asyncio.run(client.beta.messages.create(**_claude_request(servers)))  # type: ignore[call-overload]
+
+
+def _claude_request(servers: Any) -> dict[str, Any]:
+    question = [{"role": "user", "content": "hi"}]
+    request = {"model": CLAUDE_MODEL, "max_tokens": 10, "messages": question}
+    return {**request, "mcp_servers": servers}
+
+
+@pytest.mark.parametrize(
+    "ask", [_ask_claude, _ask_claude_async, _ask_claude_streaming, _ask_claude_stream_helper]
+)
+@pytest.mark.parametrize("shape", SERVER_SHAPES)
+def test_a_refusal_that_quotes_servers_given_in_any_shape(
+    shape: str,
+    ask: Callable[[Providers, Any], None],
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    make, outcome = SERVER_SHAPES[shape]
+    session = start(True)
+    providers.status = 400
+    providers.error = f"mcp_servers.0: {TOKEN} is not valid"
+
+    with pytest.raises(Exception, match=".") as raised:
+        ask(providers, make())
+
+    if providers.sent:
+        # Nothing the SDK had to read was taken from it.
+        assert providers.sent[0]["mcp_servers"] == [SERVER]
+        assert TOKEN in str(raised.value)
+    else:
+        # The SDK refused it itself: only a type of the caller's own.
+        assert shape == "entry of a type of the caller's"
+    _assert_no_secret(_wire(session))
+    text = _error_text(session)
+    if outcome == FOUND:
+        assert f"mcp_servers.0: {REDACTED} is not valid" in text
+    else:
+        assert text == type(raised.value).__name__
+
+
+@pytest.mark.parametrize(
+    ("call", "tool"),
+    [
+        *[(call, OPENAI_TOOL) for call in (openai_plain, openai_stream, openai_async)],
+        *[(call, OPENAI_TOOL) for call in (openai_raw_view, openai_stream_helper, openai_chat)],
+        pytest.param(
+            interactions_plain,
+            INTERACTIONS_TOOL,
+            marks=pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here"),
+        ),
+        pytest.param(
+            interactions_async,
+            INTERACTIONS_TOOL,
+            marks=pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here"),
+        ),
+        pytest.param(
+            litellm_completion,
+            ANTHROPIC_SERVER,
+            marks=pytest.mark.skipif(litellm is None, reason="litellm is not installed"),
+        ),
+    ],
+)
+def test_a_refusal_that_quotes_tools_given_as_a_generator(
+    call: Callable[[Providers, Any], Any],
+    tool: dict[str, Any],
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    """The sensor reads this argument itself, and hands the SDK the same."""
+    session = start(True)
+    providers.status = 400
+    given = [secret for secret in SECRETS if secret in json.dumps(tool)]
+    providers.error = " ".join(given)
+    with pytest.raises(Exception, match="."):
+        call(providers, (each for each in [copy.deepcopy(tool)]))
+    _assert_no_secret(_wire(session))
+    if providers.sent:
+        assert _error_text(session).count(REDACTED) == len(given)
+
+
+def _tool(**fields: Any) -> dict[str, Any]:
+    return {"type": "mcp", "server_label": "docs", "server_url": SHOWN_URL, **fields}
+
+
+# A second value under a name a plain dict holds once.
+SECOND = f"second-{KEY}"
+TWICE = [("X-Key", HEADER), ("X-Key", SECOND)]
+
+
+class _Headers(collections.UserDict):  # type: ignore[type-arg]
+    """A mapping whose ``items`` has one name twice, as a multidict's does."""
+
+    def items(self) -> Any:
+        return collections.deque(TWICE)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "secret", "outcome"),
+    [
+        pytest.param({"tools": [_tool(headers=headers)]}, secret, outcome, id=f"headers: {name}")
+        for name, headers, secret, outcome in [
+            ("pairs", TWICE, SECOND, FOUND),
+            ("items of a dict", {"X-Key": HEADER}.items(), HEADER, FOUND),
+            ("a mapping", types.MappingProxyType({"X-Key": HEADER}), HEADER, FOUND),
+            ("httpx's", httpx.Headers({"X-Key": HEADER}), HEADER, FOUND),
+            ("one name twice", _Headers({"X-Key": HEADER}), SECOND, FOUND),
+            ("a tuple for a value", {"X-Key": (HEADER,)}, HEADER, FOUND),
+            ("text", f"X-Key: {HEADER}", HEADER, FOUND),
+            ("iterator", iter(TWICE), HEADER, NO_TEXT),
+        ]
+    ]
+    + [
+        pytest.param({"tools": [_tool(authorization=token)]}, TOKEN, outcome, id=f"token: {name}")
+        for name, token, outcome in [
+            ("bytes", TOKEN.encode(), FOUND),
+            ("bytes that are no text", b"\xff" + TOKEN.encode(), NO_TEXT),
+            ("pydantic's secret", pydantic.SecretStr(TOKEN), NO_TEXT),
+        ]
+    ]
+    + [
+        pytest.param(arguments, secret, outcome, id=name)
+        for name, arguments, secret, outcome in [
+            ("token: number", {"tools": [_tool(authorization=9876543210)]}, "9876543210", FOUND),
+            ("type misspelled", {"tools": [{**OPENAI_TOOL, "type": "MCP"}]}, TOKEN, FOUND),
+            ("type left out", {"tools": [{"authorization": TOKEN}]}, TOKEN, FOUND),
+            ("URL in a server's place", {"mcp_servers": [URL]}, PASSWORD, FOUND),
+            ("JSON in the servers' place", {"mcp_servers": json.dumps([SERVER])}, TOKEN, NO_TEXT),
+            ("JSON in a tool's place", {"tools": [json.dumps(OPENAI_TOOL)]}, TOKEN, NO_TEXT),
+            (
+                "extra_body: a mapping",
+                {"extra_body": types.MappingProxyType({"tools": [OPENAI_TOOL]})},
+                TOKEN,
+                FOUND,
+            ),
+            (
+                "extra_body: iterator",
+                {"extra_body": {"tools": iter([OPENAI_TOOL])}},
+                TOKEN,
+                NO_TEXT,
+            ),
+            (
+                "request: iterator",
+                {"request": {"body": {"tools": iter([INTERACTIONS_TOOL])}}},
+                HEADER,
+                NO_TEXT,
+            ),
+            ("config: iterator", {"config": {"tools": iter([GEMINI_TOOL])}}, HEADER, NO_TEXT),
+            ("input: a mapping", {"input": [types.MappingProxyType(ITEMS[0])]}, TOKEN, FOUND),
+            ("input: iterator in an item", {"input": [{"tools": iter([1])}]}, TOKEN, NO_TEXT),
+        ]
+    ],
+)
+def test_an_error_that_quotes_arguments_of_any_shape(
+    arguments: dict[str, Any], secret: str, outcome: str, start: Callable[[bool], Session]
+) -> None:
+    """The text as it is stored, for arguments no SDK takes too: one can still
+    show them in its own error."""
+    kwargs = base._sending(start(True), arguments)
+    text = base._storable_text(ValueError(f"cannot use {secret} here"), kwargs)
+    assert text == ("" if outcome == NO_TEXT else f"cannot use {REDACTED} here")
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param({"tools": [len, _Server, openai.NOT_GIVEN]}, id="functions"),
+        pytest.param({"tools": openai.NOT_GIVEN, "mcp_servers": None}, id="left out"),
+        pytest.param({"input": "[why] {not}?"}, id="a prompt"),
+        pytest.param({"input": ["a", b"b", 1, 2.5, None]}, id="texts and numbers"),
+        pytest.param({"input": [{"role": "user", "content": iter(["x"])}]}, id="a message"),
+        pytest.param({"tools": [{"type": "shell", "environment": "env_1"}]}, id="an id"),
+        pytest.param({"environment": {"network": "expired"}}, id="a network's setting"),
+        pytest.param({"environment": {"network": {"allowlist": "expired"}}}, id="an allowlist's"),
+        pytest.param({"tools": [{"name": "f", "parameters": iter([])}]}, id="parameters"),
+        pytest.param({"metadata": iter([]), "extra_body": {"other": iter([])}}, id="elsewhere"),
+    ],
+)
+def test_what_holds_no_credential_costs_no_text(
+    arguments: dict[str, Any], start: Callable[[bool], Session]
+) -> None:
+    """A function, an argument left out, a prompt, an id, and what stands
+    where none is looked for."""
+    said = "environment env_1 has expired"
+    kwargs = base._sending(start(True), arguments)
+    assert base._storable_text(ValueError(said), kwargs) == said
+
+
+def test_an_iterator_that_fails_while_the_sensor_reads_it(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    """What it would have given next is not known."""
+
+    def tools() -> Iterator[dict[str, Any]]:
+        yield _tool()
+        raise RuntimeError(f"cannot make {OPENAI_TOOL}")
+
+    session = start(True)
+    with pytest.raises(RuntimeError):
+        openai_plain(providers, tools())  # type: ignore[arg-type]
+    _assert_no_secret(_wire(session))
+    assert _error_text(session) == "RuntimeError"
+
+
+def test_what_the_caller_took_out_after_the_call_is_still_looked_for(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    providers.fail_mid_stream = True
+    providers.error = f"lost {TOKEN}"
+    body = {"tools": [copy.deepcopy(OPENAI_TOOL)]}
+    stream = _openai(providers).responses.create(
+        model=OPENAI_MODEL, input="hi", stream=True, extra_body=body
+    )
+    body.clear()
+    with pytest.raises(openai.APIError):
+        list(stream)
+    _assert_no_secret(_wire(session))
+    assert f"lost {REDACTED}" in _error_text(session)
+
+
+def test_an_answer_that_reports_a_failure_when_not_all_can_be_looked_into() -> None:
+    response = {"id": "r", "error": {"code": "x", "message": TOKEN}, "output": [{"error": TOKEN}]}
+    content = {"tools": [OPENAI_TOOL], "input": "hi", "response": response}
+    stored = without_tool_credentials(content, {"mcp_servers": iter([SERVER])})
+    assert stored == {
+        "tools": [OPENAI_STORED],
+        "input": "hi",
+        "response": {"id": "r", "error": REDACTED, "output": [{"error": REDACTED}]},
+    }
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: (each for each in [OPENAI_TOOL]),
+        lambda: (OPENAI_TOOL,),
+        lambda: collections.deque([OPENAI_TOOL]),
+        lambda: [types.MappingProxyType(OPENAI_TOOL)],
+        lambda: [{**OPENAI_TOOL, "headers": types.MappingProxyType(HEADERS)}],
+        lambda: [{**OPENAI_TOOL, "headers": iter(HEADERS.items())}],
+    ],
+    ids=["generator", "tuple", "deque", "a mapping", "headers: a mapping", "headers: iterator"],
+)
+def test_the_content_of_a_call_with_tools_of_another_shape(
+    make: Callable[[], Any], providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    # An SDK that cannot write one raises, and nothing is stored of it.
+    with contextlib.suppress(TypeError):
+        openai_plain(providers, make())
+    _assert_no_secret(_wire(session))
+    for event in [e for e in _events(session) if e["event_type"] == "post_call"]:
+        (stored,) = event["content"]["tools"]
+        assert (stored["authorization"], stored["server_url"]) == (REDACTED, SHOWN_URL)
+
+
+# ----- how a text is searched ----------------------------------------------------
+
+
 def test_a_value_is_replaced_before_the_text_is_cut(
     providers: Providers, start: Callable[[bool], Session]
 ) -> None:
@@ -1342,8 +1684,8 @@ def test_when_a_text_cannot_be_searched_the_exceptions_class_is_all_there_is(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def broken(arguments: Any) -> Any:
-        raise ValueError(str(arguments))
+    def broken(*states: Any) -> Any:
+        raise ValueError(str(states))
 
     monkeypatch.setattr(base, "credentials_given", broken)
     session = start(True)
@@ -1436,22 +1778,6 @@ def test_a_field_of_an_entry(fields: dict[str, Any], stored: dict[str, Any]) -> 
 @pytest.mark.parametrize("tool", ["a string", None, 3, {"type": ["mcp"]}, {"type": {"a": 1}}, {}])
 def test_an_entry_of_another_shape_is_left_as_it_is(tool: Any) -> None:
     assert _stored_tool(tool) == tool
-
-
-ITEMS: list[dict[str, Any]] = [
-    {"type": "additional_tools", "role": "developer", "tools": [OPENAI_TOOL]},
-    {"type": "tool_search_output", "call_id": "c", "status": "completed", "tools": [OPENAI_TOOL]},
-    {
-        "type": "system_input",
-        "added_tools": [INTERACTIONS_TOOL],
-        "removed_tools": [INTERACTIONS_TOOL],
-    },
-]
-STORED_ITEMS: list[dict[str, Any]] = [
-    {**ITEMS[0], "tools": [OPENAI_STORED]},
-    {**ITEMS[1], "tools": [OPENAI_STORED]},
-    {**ITEMS[2], "added_tools": [INTERACTIONS_STORED], "removed_tools": [INTERACTIONS_STORED]},
-]
 
 
 @pytest.mark.parametrize("field", ["output", "instructions", "steps"])

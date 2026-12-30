@@ -59,6 +59,7 @@ from flightdeck_sensor.core.types import (
     TokenUsage,
 )
 from flightdeck_sensor.interceptor.tool_credentials import (
+    QUOTABLE_ARGUMENTS,
     credentials_given,
     without_tool_credentials,
 )
@@ -1195,7 +1196,21 @@ def _sending(session: Session, call_kwargs: dict[str, Any]) -> dict[str, Any]:
         for name, value in call_kwargs.items()
         if name in _READ_ARGUMENT_NAMES
     }
+    sending.quotable = {
+        name: _snapshot(value)
+        for name, value in call_kwargs.items()
+        if name in QUOTABLE_ARGUMENTS and name not in _READ_ARGUMENT_NAMES
+    }
     return sending
+
+
+def _states_of(call_kwargs: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+    """A call's arguments as they are now and as they were when the call was
+    handed to the SDK, for what an error can quote of them: the caller can
+    change its own meanwhile. As the caller gave them, not as content capture
+    stores them (:func:`as_received`), which has another form for some."""
+    copies = (getattr(call_kwargs, name, None) for name in ("captured", "quotable"))
+    return (call_kwargs, *(copy for copy in copies if copy))
 
 
 def _entry_copy(
@@ -1323,6 +1338,9 @@ class _ReadArguments(dict):  # type: ignore[type-arg]
     a degrade keeps the type. ``captured`` is set by :func:`_sending`."""
 
     captured: dict[str, Any] | None = None
+    # A copy of the arguments that are not stored but that an error can quote a
+    # credential from, set with it.
+    quotable: dict[str, Any] | None = None
 
 
 # No argument handed to the SDK as the caller gave it (see Arguments.given).
@@ -4301,9 +4319,8 @@ def _post_call(
     content_dict: dict[str, Any] | None = None
     has_content = False
     if session.config.capture_prompts and call_kwargs is not None:
-        arguments = _captured(call_kwargs)
         pc = provider.extract_content(
-            arguments,
+            _captured(call_kwargs),
             content_response if content_response is not None else response,
             event_type=event_type,
         )
@@ -4330,7 +4347,7 @@ def _post_call(
                 "embedding_output": pc.embedding_output,
             }
             try:
-                content_dict = without_tool_credentials(content_dict, arguments)
+                content_dict = without_tool_credentials(content_dict, *_states_of(call_kwargs))
                 has_content = True
             except Exception as exc:
                 # The content may still hold them, so it is not sent.
@@ -4532,7 +4549,7 @@ def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
         return ""
     credentials = None
     try:
-        credentials = credentials_given(_captured(call_kwargs))
+        credentials = credentials_given(*_states_of(call_kwargs))
         text = credentials.taken_out_of(text)
     except Exception as fault:
         log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)

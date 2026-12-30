@@ -22,8 +22,11 @@ function's parameters can have any name.
 
 from __future__ import annotations
 
+import inspect
 import json
+import numbers
 import re
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias
 from urllib.parse import quote, unquote
 
@@ -117,7 +120,9 @@ _TOOL: Fields = {
 # An item of a conversation: OpenAI's ``additional_tools`` and
 # ``tool_search_output`` and Gemini's ``system_input`` list tools.
 _ITEM: Fields = {"tools": _TOOL, "added_tools": _TOOL, "removed_tools": _TOOL}
-_ENVIRONMENT: Fields = {"network": {"allowlist": {"transform": _header_values}}}
+_ALLOWLIST: Fields = {"transform": _header_values}
+_NETWORK: Fields = {"allowlist": _ALLOWLIST}
+_ENVIRONMENT: Fields = {"network": _NETWORK}
 _RESPONSE: Fields = {
     # The request's tools, repeated.
     "tools": _TOOL,
@@ -149,28 +154,42 @@ _ARGUMENTS: Fields = {
     "config": {"tools": _TOOL, "http_options": {"extra_body": _REQUEST}},
 }
 
+QUOTABLE_ARGUMENTS = frozenset(_ARGUMENTS)
+# An entry of ``tools`` as an error can quote it: one whose ``type`` is wrong or
+# missing is refused, and can name an MCP server all the same.
+_ANY_TOOL: Fields = {**_TOOL, **_MCP_SERVER}
+# Where a text can stand that holds no credential: a prompt, the id of a
+# container or an environment, and ``disabled`` for a network.
+_CAN_BE_TEXT = (_ITEM, _CONTAINER, _ENVIRONMENT, _NETWORK, _ALLOWLIST)
+# The class names of the SDKs' sentinels for an argument left out.
+_LEFT_OUT_TYPES = frozenset({"NotGiven", "Omit", "Unset"})
+
 _NAMES = ("server_label", "name")
 _CAPITAL_RE = re.compile("[A-Z]")
 
 
-def without_tool_credentials(
-    content: dict[str, Any], arguments: dict[str, Any] | None = None
-) -> dict[str, Any]:
+def without_tool_credentials(content: dict[str, Any], *arguments: dict[str, Any]) -> dict[str, Any]:
     """A call's ``content`` with the credentials its request gives hosted
     tools replaced by ``<redacted>``, and the URLs they connect to in the
     form that may be stored, also where the text of an error quotes them.
     Everything else is as it was, in the same order. ``arguments`` are the
-    call's own, which can give more than the content holds."""
+    call's own, in each state they were in, which can give more than the
+    content holds."""
     stored = dict(content)
     for part, fields in (("tools", _TOOL), ("input", _ITEM), ("response", _RESPONSE)):
         stored[part] = _replaced(content[part], fields)
     failed = [holder for holder in _that_can_fail(stored) if any(map(holder.get, _ERRORS))]
     if failed:
-        given = credentials_given({**content, **(arguments or {})})
+        try:
+            given = credentials_given(content, *arguments)
+        except Exception:
+            given = None
         for holder in failed:
             for key in _ERRORS:
                 if key in holder:
-                    holder[key] = given.taken_out_of_all(holder[key])
+                    text = holder[key]
+                    # What it could quote is not known: it is not stored.
+                    holder[key] = _hidden(text) if given is None else given.taken_out_of_all(text)
     return stored
 
 
@@ -290,53 +309,108 @@ def _end_at_the_beginning_of(part: str, value: str) -> int:
     return next((n for n in lengths if part.startswith(value[-n:])), 0)
 
 
-def credentials_given(arguments: dict[str, Any]) -> Credentials:
-    """The credentials a call's ``arguments`` give hosted tools."""
-    given = {
-        name: _plain(value)
-        for name, value in dict_copy(arguments).items()
-        if isinstance(name, str) and name in _ARGUMENTS
-    }
+class NotLookedIntoError(ValueError):
+    """An argument that can hold a credential has a shape that is not looked
+    into. Its class name is all that is logged of it."""
+
+
+def credentials_given(*states: dict[str, Any]) -> Credentials:
+    """The credentials a call's arguments give hosted tools, in any of the
+    ``states`` the arguments were in.
+
+    Whatever shape the caller gave, either what is in it is found or this
+    raises, and a text that could quote it is not stored. So nothing on the
+    way to a credential is passed over because it is not known: see
+    :func:`_look_into`."""
     stored: dict[str, str] = {}
-    _note_replaced(given, _replaced(given, _ARGUMENTS), stored)
+    for arguments in states:
+        given = {name: arguments[name] for name in QUOTABLE_ARGUMENTS if name in arguments}
+        _collect(given, _ARGUMENTS, "", stored)
     return Credentials(stored)
 
 
-def _plain(value: Any) -> Any:
-    """``value`` with the SDKs' models in it as dicts. An iterator is not
-    read: it is the SDK's to read."""
+def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> None:
+    """Add to ``stored`` what ``fields`` name in ``value``, which :func:`_replaced`
+    replaces, and what an error can show of it."""
+    inside = _look_into(value)
+    if isinstance(inside, dict):
+        name = next((n for n in map(inside.get, _NAMES) if isinstance(n, str)), name)
+        if fields is _TOOL:
+            fields = _ANY_TOOL
+        for key, item in inside.items():
+            field = fields.get(_snake_case(key)) if isinstance(key, str) else None
+            if isinstance(field, dict):
+                _collect(item, field, name, stored)
+            elif field is not None:
+                kept = field(item, name)
+                for text in _texts_in(item):
+                    _note(text, kept if text is item else REDACTED, stored)
+    elif isinstance(inside, list):
+        for item in inside:
+            _collect(item, fields, name, stored)
+    elif isinstance(inside, str) and not any(fields is each for each in _CAN_BE_TEXT):
+        # A text where a tool or its settings belong: a URL alone is one.
+        if inside.lstrip()[:1] in ("{", "["):
+            raise NotLookedIntoError("JSON given as text")
+        _note(inside, REDACTED, stored)
+
+
+def _look_into(value: Any) -> dict[Any, Any] | list[Any] | str | None:
+    """What ``value`` holds: a dict for a mapping or an SDK's model, a list for
+    any other collection, a text for a text, bytes or a number, None for what
+    holds nothing to look for. Raises for everything else: an iterator, which
+    is the SDK's to read, one that failed while the sensor read it, and an
+    object of a type that is not known, which could show what it holds."""
+    if value is None or isinstance(value, bool) or type(value).__name__ in _LEFT_OUT_TYPES:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode()
+    if isinstance(value, numbers.Number):
+        return str(value)
     if isinstance(value, dict):
-        return {key: _plain(item) for key, item in dict_copy(value).items()}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    dump = None if isinstance(value, type) else getattr(value, "model_dump", None)
-    return _plain(dump(exclude_none=True)) if callable(dump) else value
+        return dict_copy(value)
+    if isinstance(value, Mapping):
+        return _dict_of(value)
+    if isinstance(value, Collection):
+        if getattr(value, "error", None) is not None:
+            raise NotLookedIntoError("an iterator that failed")
+        return list(value)
+    if isinstance(value, type) or inspect.isroutine(value):
+        # A function given as a tool: its name, and no value of the caller's.
+        return None
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        return dict_copy(dump(exclude_none=True))
+    raise NotLookedIntoError(type(value).__name__)
 
 
-def _note_replaced(given: Any, kept: Any, stored: dict[str, str]) -> None:
-    """Add to ``stored`` each text of ``given`` that ``kept``, the same with
-    its credentials replaced, does not hold."""
-    if given is kept:
-        return
-    if isinstance(given, dict) and isinstance(kept, dict):
-        for key, item in kept.items():
-            _note_replaced(given[key], item, stored)
-    elif isinstance(given, list) and isinstance(kept, list):
-        for item, other in zip(given, kept, strict=True):
-            _note_replaced(item, other, stored)
-    elif isinstance(kept, str) and given != kept:
-        for text in _texts_in(given):
-            for quoted, in_its_place in _as_quoted(text, kept):
-                if len(quoted) >= _SHORTEST_QUOTED:
-                    stored.setdefault(quoted, in_its_place)
+def _dict_of(value: Mapping[Any, Any]) -> dict[Any, Any]:
+    """A mapping that is not a dict as one. It can have a name more than once,
+    as headers do: all its values are under that name then."""
+    found: dict[Any, list[Any]] = {}
+    for key, item in value.items():
+        found.setdefault(key, []).append(item)
+    return {key: items[0] if len(items) == 1 else items for key, items in found.items()}
 
 
 def _texts_in(value: Any) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, (dict, list)):
-        for item in value.values() if isinstance(value, dict) else value:
+    """Every text in the value of a credential's field."""
+    inside = _look_into(value)
+    if isinstance(inside, str):
+        yield value if isinstance(value, str) else inside
+    elif inside is not None:
+        for item in inside.values() if isinstance(inside, dict) else inside:
             yield from _texts_in(item)
+
+
+def _note(text: str, kept: Any, stored: dict[str, str]) -> None:
+    if text == kept:
+        return
+    for quoted, in_its_place in _as_quoted(text, kept):
+        if len(quoted) >= _SHORTEST_QUOTED:
+            stored.setdefault(quoted, in_its_place)
 
 
 def _as_quoted(text: str, kept: str) -> Iterator[tuple[str, str]]:

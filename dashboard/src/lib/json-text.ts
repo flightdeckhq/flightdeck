@@ -54,10 +54,23 @@ export function indentedJson(value: unknown): string | undefined {
   return compactJson(value);
 }
 
+function holdsObject(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  return !Array.isArray(value) || value.some(holdsObject);
+}
+
+/** Whether String() and React take a JSON value as it is: text, a number,
+ *  true, false, null, or a list of these. Either can throw for an object,
+ *  for a list that holds one, and for a list nested too deeply. */
+export function isPlainValue(value: unknown): boolean {
+  return value === null || typeof value !== "object" || (canIndent(value) && !holdsObject(value));
+}
+
 /** A client's value where a word or a sentence is expected (a role, a
- *  tool's name): text as it is, an object or a list as its JSON. */
+ *  tool's name): what String() gives for a plain value, any other as its
+ *  JSON. */
 export function valueText(value: unknown): string {
-  return value !== null && typeof value === "object" ? compactJson(value) : String(value);
+  return isPlainValue(value) ? String(value) : compactJson(value);
 }
 
 /**

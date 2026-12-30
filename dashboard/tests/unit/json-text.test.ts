@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canIndent, compactJson, indentedJson, jsonText, numberOf, valueText } from "@/lib/json-text";
+import { canIndent, compactJson, indentedJson, isPlainValue, jsonText, numberOf, valueText } from "@/lib/json-text";
 
 const NO_TEXT: unknown = JSON.parse('{"toString":"x","valueOf":"y"}');
 
@@ -63,11 +63,19 @@ describe("indentedJson", () => {
 });
 
 describe("valueText", () => {
-  it("is text as it is, and an object or a list as its JSON", () => {
-    expect(["a", 1.5, true, null].map(valueText)).toEqual(["a", "1.5", "true", "null"]);
-    expect(valueText({ a: 1 })).toBe('{"a":1}');
-    expect(valueText(["a", 1])).toBe('["a",1]');
-    expect(valueText(NO_TEXT)).toBe('{"toString":"x","valueOf":"y"}');
+  it("is what String() gives for a plain value", () => {
+    for (const value of ["a", 1.5, true, null, [], ["a", 1], [["a"], null]]) {
+      expect(isPlainValue(value)).toBe(true);
+      expect(valueText(value)).toBe(String(value));
+    }
+  });
+
+  it("is the JSON of an object, of a list that holds one and of a list nested too deeply", () => {
+    for (const value of [{ a: 1 }, ["a", [{ a: 1 }]], NO_TEXT, [NO_TEXT]]) {
+      expect(isPlainValue(value)).toBe(false);
+      expect(valueText(value)).toBe(JSON.stringify(value));
+    }
+    expect(isPlainValue(deep)).toBe(false);
     expect(valueText(deep)).toBe("(nested too deeply to show)");
   });
 });

@@ -9,6 +9,8 @@ import { PROMPT_RECORDS, type PromptRecord } from "./fixtures/prompt-records";
 // is, in the place the ordinary value would have been, and every box still
 // opens on its JSON view. The records are the well-formed ones that
 // PromptViewer-well-formed-pinned.test.tsx pins, each with one value put in.
+// One group is about values that never made it throw: they keep what they
+// read.
 
 let stored: unknown = null;
 
@@ -145,6 +147,70 @@ describe("PromptViewer: a value of an unexpected type is shown as its JSON", () 
   ])("an OpenTelemetry call's system instructions that are %s", async (_, value, text) => {
     await open(otel, put(otel.content, ["system_prompt"], value));
     expect(screen.getByTestId("prompt-box-system").children[1]).toHaveTextContent(text);
+  });
+});
+
+describe("PromptViewer: a value it drew without throwing reads as it did", () => {
+  const tool = (over: Record<string, unknown>) => put(anthropic.content, ["tools"], [{ name: "t", ...over }]);
+  const toolBox = () => screen.getByTestId("prompt-box-tool-0");
+  const label = (testId: string) => screen.getByTestId(testId).children[0]!.children[0]!;
+
+  it.each([
+    ["an empty list", []],
+    ["an empty text", ""],
+    ["an empty object", {}],
+    ["null", null],
+  ])("a tool whose properties are %s has no input", async (_, properties) => {
+    await open(anthropic, tool({ input_schema: { properties } }));
+    expect(toolBox().children[1]).toHaveTextContent(/^\(no input\)$/);
+  });
+
+  it.each([
+    ["false", false],
+    ["an empty text", ""],
+  ])("a tool whose description is %s has no input", async (_, description) => {
+    await open(anthropic, tool({ description }));
+    expect(toolBox().children[1]).toHaveTextContent(/^\(no input\)$/);
+  });
+
+  it("a list of texts as a role, a tool's name, its description and a parameter's type", async () => {
+    await open(anthropic, put(anthropic.content, ["messages", 0, "role"], ["a", "b"]));
+    expect(label("prompt-box-message-0")).toHaveTextContent(/^a,b$/);
+    cleanup();
+    await open(anthropic, tool({ name: ["a", "b"], description: ["c", "d"], input_schema: { properties: { p: { type: ["e", ["f"]] } } } }));
+    expect(label("prompt-box-tool-0")).toHaveTextContent(/^ab$/);
+    expect(screen.getByRole("group", { name: "View for tool a,b" })).toBeInTheDocument();
+    expect(toolBox().children[1]).toHaveTextContent(/^cdParametersp·ef$/);
+  });
+
+  it("a list of numbers as a token count", async () => {
+    await open(anthropic, put(anthropic.content, ["response", "usage", "input_tokens"], [1234]));
+    expect(screen.getByTestId("prompt-box-response")).toHaveTextContent("Tokens in: 1,234 · Tokens out: 5");
+  });
+
+  it.each<[string, PromptRecord, Step[], string, string]>([
+    ["an Anthropic call's system", anthropic, ["system_prompt"], "prompt-box-system", '{ "a": 1 }'],
+    ["a Responses call's instructions", responses, ["system_prompt"], "prompt-box-instructions", '{ "a": 1 }'],
+    ["a Responses call's input", responses, ["input"], "prompt-box-input", '{ "a": 1 }'],
+    ["a Responses call's output", responses, ["response", "output"], "prompt-box-response", '"output": { "a": 1 }'],
+    ["an OpenAI call's choices", chat, ["response", "choices"], "prompt-box-response", '"choices": { "a": 1 }'],
+    ["a Gemini call's system instruction", PROMPT_RECORDS.gemini, ["system_prompt"], "prompt-box-system", '{ "a": 1 }'],
+    ["a Gemini call's contents", PROMPT_RECORDS.gemini, ["input"], "prompt-box-contents", '{ "a": 1 }'],
+    ["an OpenTelemetry call's response", otel, ["response"], "prompt-box-response-0", '{ "a": 1 }'],
+  ])("%s that is no list, as its JSON", async (_, record, path, testId, text) => {
+    await open(record, put(record.content, path, { a: 1 }));
+    expect(screen.getByTestId(testId)).toHaveTextContent(text);
+  });
+
+  it.each([
+    ["messages", { a: 1 }],
+    ["tools", { a: 1 }],
+  ])("an OpenTelemetry call that holds nothing but %s that are no list, as its stored fields", async (field, value) => {
+    const { event_id, session_id, provider, model, captured_at } = otel.content;
+    await open(otel, { event_id, session_id, provider, model, captured_at, [field]: value });
+    const generic = screen.getByTestId("prompt-viewer-otel-genai-generic");
+    expect(within(generic).getByTestId("prompt-box-stored")).toHaveTextContent(`${field}{ "a": 1 }`);
+    expect(screen.queryByTestId(`prompt-box-${field}`)).toBeNull();
   });
 });
 

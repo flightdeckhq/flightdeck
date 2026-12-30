@@ -17,7 +17,7 @@ import {
   type JsonPath,
 } from "@/lib/cut-json";
 import { entryFor } from "@/lib/entry-for";
-import { canIndent, compactJson, indentedJson, valueText } from "@/lib/json-text";
+import { canIndent, compactJson, indentedJson, isPlainValue, valueText } from "@/lib/json-text";
 import type { EventContent, OutputDimensions } from "@/lib/types";
 import { EmbeddingsInput } from "./EmbeddingsContentViewer";
 
@@ -101,6 +101,19 @@ function Section({
       {open && <div className="mt-2 mb-3">{children}</div>}
     </div>
   );
+}
+
+/** A client's value drawn where a word or a sentence is expected: a plain
+ *  value as React draws it, any other, which React would throw for, as its
+ *  JSON. */
+function drawnValue(value: unknown): React.ReactNode {
+  return isPlainValue(value) ? (value as React.ReactNode) : compactJson(value);
+}
+
+/** The content's provider or model as stored: the server keeps both as
+ *  text, and an object in either place would make the header throw. */
+function storedText(value: string | null, fallback: string): string {
+  return isPlainValue(value) ? (value ?? fallback) : compactJson(value);
 }
 
 /* ---- Role badge ---- */
@@ -686,7 +699,7 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
   }
 
   const messages = Array.isArray(content.messages) ? content.messages : [];
-  const provider = valueText(content.provider ?? "unknown");
+  const provider = storedText(content.provider, "unknown");
   const model = valueText(content.model ?? "");
   // A tool call's content row (the sensor's tool_call, mcp_tool_call
   // and mcp_prompt_get, Claude Code's tool_call over OpenTelemetry)
@@ -760,30 +773,31 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
               // A Responses tool is flat ({type, name, description,
               // parameters}); a hosted one (web_search_preview, ...)
               // carries only its type, which names it.
-              const name = valueText(
-                tool.name ?? fn.name ?? (responses && typeof tool.type === "string" ? tool.type : `tool_${i}`),
-              );
+              const name =
+                tool.name ?? fn.name ?? (responses && typeof tool.type === "string" ? tool.type : `tool_${i}`);
               // Plugin-captured tool_use calls carry { type, name, input }.
               // Prefer rendering the call (actual input values) when input
               // is present; otherwise fall back to the declaration path
               // (description + input_schema) used by LLM-request tool defs.
               const input = isPlainObject(tool.input) ? tool.input : null;
-              const desc = input == null ? valueText(tool.description ?? fn.description ?? "") : null;
+              const desc = input == null ? drawnValue(tool.description ?? fn.description) : null;
               const schema = input == null
                 ? (tool.input_schema ?? fn.parameters ?? (responses ? tool.parameters : null))
                 : null;
               const properties = isPlainObject(schema) ? (schema.properties ?? null) : null;
               const props = isPlainObject(properties) ? properties : null;
               // Properties that are no object name no parameter: shown as sent.
-              const otherProperties = properties !== null && props === null ? valueText(properties) : null;
+              const otherProperties = props === null && hasStoredValue(properties)
+                ? (typeof properties === "string" ? properties : compactJson(properties))
+                : null;
 
               return (
                 <ViewBox
                   key={`${eventId}-tool-${i}`}
                   raw={entry}
-                  name={`tool ${name}`}
+                  name={`tool ${valueText(name)}`}
                   testId={`prompt-box-tool-${i}`}
-                  label={<span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>{name}</span>}
+                  label={<span className="font-mono text-[13px] font-semibold" style={{ color: "var(--event-tool-text)" }}>{drawnValue(name)}</span>}
                 >
                 <div className="rounded-md p-2.5" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}>
                   {input != null && Object.keys(input).length > 0 && (
@@ -860,9 +874,7 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
  *  names none. */
 function parameterType(definition: unknown): React.ReactNode {
   if (definition === null) return "null";
-  const type = isPlainObject(definition) ? definition.type : null;
-  if (Array.isArray(type) && type.every((name) => typeof name === "string")) return type;
-  return valueText(type ?? "any");
+  return drawnValue((isPlainObject(definition) ? definition.type : null) ?? "any");
 }
 
 /** The tab's header: the provider's logo (by the model when it names
@@ -924,7 +936,7 @@ function EmbeddingsContent({
   eventId: string;
   outputDimensions?: OutputDimensions | null;
 }) {
-  const provider = valueText(content.provider ?? "unknown");
+  const provider = storedText(content.provider, "unknown");
   const model = valueText(content.model ?? "");
   const section = embeddingsInputSection(provider);
   const dimensions = isPlainObject(outputDimensions) ? outputDimensions : null;
@@ -2433,7 +2445,7 @@ function GeminiResponse({ response, callNames }: { response: unknown; callNames:
 }
 
 function GeminiContent({ content, eventId }: { content: EventContent; eventId: string }) {
-  const model = valueText(content.model ?? "");
+  const model = storedText(content.model, "");
   const turns = Array.isArray(content.input) ? content.input : null;
   // Function calls by id, for a response that names its call by id only.
   const callNames = useMemo(() => geminiCallNames(content.input), [content.input]);
@@ -2605,8 +2617,9 @@ function RenderedResponse({
   );
 }
 
+/** A token count with its thousands set apart, or what stands in its place. */
 function tokensText(count: unknown): string {
-  return typeof count === "number" ? count.toLocaleString() : valueText(count);
+  return isPlainValue(count) ? (count as number).toLocaleString() : compactJson(count);
 }
 
 /** The response's token counts, under its body: nothing when it reports

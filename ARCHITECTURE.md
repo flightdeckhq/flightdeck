@@ -16401,26 +16401,27 @@ preserved in the audit log.
 
 ### Fetch and cache lifecycle
 
-**Sensor (Python).** The control-plane client fetches the active
-policy at `init` synchronously, alongside the existing token policy
-preflight. Result is cached on the `Session` object for the session's
-lifetime: nothing fetches it again while the session runs (a
-`policy_update` directive carries token-budget thresholds only), so a
-change applies to the sessions that start after it. A fetch that fails (the
-control plane cannot be reached, answers with an error, or with something
-that is no policy) never takes away a policy that is loaded: each scope,
-global and flavor, keeps the one it has until a fetch succeeds, and only a
-404 says that a scope has none. Fail-open: if the control plane is
-unreachable AND
-`FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with no
-MCP enforcement, unless it was started with
-`init(mcp_block_on_uncertainty=True)`. A flavor's `block_on_uncertainty`
-cannot apply there, because it is part of the policy that was not
-fetched. With the init argument every MCP server is blocked until a
-policy is fetched, and each block is a `policy_mcp_block` event with
-`policy_id="local"`, `scope="local_failsafe"` and
-`decision_path="mode_default"`, which lands when ingestion can be
-reached (the API can be down on its own in the split deployment).
+**Sensor (Python).** The control-plane client fetches the active policy
+at `init` synchronously, alongside the existing token policy preflight.
+Result is cached on the `Session` object for the session's lifetime:
+nothing fetches it again while the session runs (a `policy_update`
+directive carries token-budget thresholds only), so a change applies to
+the sessions that start after it. A fetch that fails (the control plane
+cannot be reached, answers with an error, or with something that is no
+policy) never takes away a policy that is loaded: each scope, global
+and flavor, keeps the one it has until a fetch succeeds. A 404 says
+that a flavor has no policy of its own; for the global policy, which
+always exists, it is a failed fetch too. Fail-open: if the control
+plane is unreachable AND `FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the
+agent proceeds with no MCP enforcement, unless it was started with
+`init(mcp_block_on_uncertainty=True)`. A flavor's
+`block_on_uncertainty` cannot apply there, because it is part of the
+policy that was not fetched. With the init argument every MCP server is
+blocked until a policy is fetched, and each block is a
+`policy_mcp_block` event with `policy_id="local"`,
+`scope="local_failsafe"` and `decision_path="mode_default"`, which
+lands when ingestion can be reached (the API can be down on its own in
+the split deployment).
 
 **Plugin (Claude Code).** The `SessionStart` hook fetches the policy
 applicable to the active flavor. Cached on disk at

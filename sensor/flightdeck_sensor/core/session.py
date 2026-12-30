@@ -531,7 +531,7 @@ class Session:
         )
         # MCP Protection Policy cache. Populated at
         # session preflight from GET /v1/mcp-policies/global +
-        # /:flavor; refreshed on policy_update directive arrival.
+        # /:flavor, and kept for the session's lifetime.
         # Empty until populate runs; fail-open per Rule 28 unless
         # the agent opted into the local failsafe via
         # init(mcp_block_on_uncertainty=True).

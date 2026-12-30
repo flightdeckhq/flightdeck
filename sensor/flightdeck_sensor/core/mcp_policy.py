@@ -243,8 +243,10 @@ class MCPPolicyCache:
                     raise ValueError("the answer is no policy")
                 return self._parse_policy(parsed, scope_kind)
         except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                # Flavor not configured — legitimate empty result.
+            if exc.code == 404 and scope_kind == "flavor":
+                # Flavor not configured — legitimate empty result. The
+                # global policy always exists: a 404 for it comes from a
+                # wrong address or a proxy, and says nothing about it.
                 return None, {}
             log_fault(_log, failed, exc)
             return None

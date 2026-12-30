@@ -54,4 +54,4 @@ Per-call enforcement:
 - **warn** decisions emit `policy_mcp_warn` and proceed.
 - **block** decisions emit `policy_mcp_block`, flush the event queue, and raise `flightdeck.MCPPolicyBlocked`. Frameworks surface this as a tool-call failure to the agent's reasoning loop.
 
-A `policy_update` directive received in a response envelope refreshes the sensor cache; the new policy applies at the next `session_start`. In-flight sessions keep the policy that was active at their start.
+The sensor fetches the policy once, at `init()`, and keeps it for the whole session. A change applies to the sessions that start after it: restart an agent to have it apply now.

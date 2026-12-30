@@ -564,6 +564,9 @@ FAILED_FETCHES: dict[str, Any] = {
     "an object that is no policy": _Body(b"{}"),
     "entries that are none": _Body(b'{"id": "p", "scope": "global", "entries": ["x"]}'),
 }
+# A flavor can have no policy; the global one always exists, so a 404 for it
+# comes from a wrong address or from a proxy.
+NOT_FOUND = _http_error(404)
 
 
 def _fetch(cache: MCPPolicyCache, global_answer: Any, flavor_answer: Any) -> None:
@@ -595,8 +598,17 @@ def _loaded() -> MCPPolicyCache:
     return cache
 
 
-@pytest.mark.parametrize("which", ["both", "global", "flavor"])
-@pytest.mark.parametrize("failed", FAILED_FETCHES.values(), ids=FAILED_FETCHES)
+@pytest.mark.parametrize(
+    ("failed", "which"),
+    [
+        *(
+            pytest.param(failed, which, id=f"{name}-{which}")
+            for name, failed in FAILED_FETCHES.items()
+            for which in ("both", "global", "flavor")
+        ),
+        pytest.param(NOT_FOUND, "global", id="a 404-global"),
+    ],
+)
 def test_a_fetch_that_fails_leaves_the_loaded_policy_in_force(
     failed: Any, which: str, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -626,11 +638,14 @@ def test_a_fetch_that_fails_leaves_the_loaded_policy_in_force(
 
 
 @pytest.mark.parametrize("failsafe", [False, True])
-@pytest.mark.parametrize("failed", FAILED_FETCHES.values(), ids=FAILED_FETCHES)
+@pytest.mark.parametrize(
+    "failed", [*FAILED_FETCHES.values(), NOT_FOUND], ids=[*FAILED_FETCHES, "a 404"]
+)
 def test_a_first_fetch_that_fails_leaves_none_in_force(
     failed: Any, failsafe: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Then ``mcp_block_on_uncertainty`` decides, which is off by default."""
+    """Then ``mcp_block_on_uncertainty`` decides, which is off by default. A
+    404 is no failure for the flavor, so it is not said of it."""
     cache = MCPPolicyCache(mcp_block_on_uncertainty=failsafe)
     _fetch(cache, failed, failed)
     assert not cache.is_populated()
@@ -638,7 +653,7 @@ def test_a_first_fetch_that_fails_leaves_none_in_force(
     said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert [line.partition(" (")[0] for line in said] == [
         f"Failed to fetch the {scope} MCP policy; MCP calls are not checked against it"
-        for scope in ("global", "production")
+        for scope in (["global"] if failed is NOT_FOUND else ["global", "production"])
     ]
 
 

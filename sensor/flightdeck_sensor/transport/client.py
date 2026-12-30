@@ -21,7 +21,7 @@ from urllib.error import HTTPError, URLError
 from pydantic import BaseModel, ValidationError
 
 from flightdeck_sensor.core.exceptions import DirectiveError
-from flightdeck_sensor.core.faults import log_fault, log_warning
+from flightdeck_sensor.core.faults import lines_held, log_fault, log_warning
 
 # Imported with this module, not on first use: a signal's shutdown parses
 # responses on the drain thread, where nothing may load a module (see the
@@ -449,7 +449,8 @@ SESSION_END_MIN_POST_SECS = 0.5
 # is skipped), and session_end still gets its one short attempt after it,
 # 10.5 s in all. Well inside Kubernetes' default 30 s termination grace
 # period. A request timeout bounds each socket operation, not name
-# resolution, so a slow DNS lookup for the control plane is not covered.
+# resolution, so a slow DNS lookup for the control plane is not covered (the
+# exit then is bounded by SIGNAL_EXIT_LIMIT_SECS).
 SHUTDOWN_LIMIT_SECS = max(SHUTDOWN_TIMEOUT_SECS, _TIMEOUT_SECS + SESSION_END_MIN_POST_SECS)
 
 # Room on top of SHUTDOWN_LIMIT_SECS for a waiter to see the shutdown
@@ -459,6 +460,19 @@ SHUTDOWN_LIMIT_SECS = max(SHUTDOWN_TIMEOUT_SECS, _TIMEOUT_SECS + SESSION_END_MIN
 # DrainShutdown.keep_delivering): the exit is held no longer than end()
 # waits for the shutdown.
 _SHUTDOWN_FINISH_SLACK_SECS = 0.5
+
+# How long the directive thread waits for a directive before it looks whether
+# a signal is overdue (see DrainShutdown.deliver_overdue).
+_DIRECTIVE_WAIT_SECS = 1.0
+
+# The longest a signal whose default action the handler deferred takes to end
+# the process, from its arrival, when the drain thread is stuck: the time the
+# shutdown is given, and one look of the directive thread's. The drain thread
+# can be waiting for a log handler's lock that the interrupted code holds, or
+# for a name lookup, neither of which it can give up. Well inside Kubernetes'
+# default 30 s termination grace period, and later than any shutdown that
+# still sends session_end.
+SIGNAL_EXIT_LIMIT_SECS = SHUTDOWN_LIMIT_SECS + _SHUTDOWN_FINISH_SLACK_SECS + _DIRECTIVE_WAIT_SECS
 
 # How long that shutdown waits for a lock the code a signal interrupted may
 # hold (the session's, the stream guards', the policy's, the event queue's)
@@ -694,6 +708,24 @@ class DrainShutdown:
                     level=logging.DEBUG,
                 )
                 return
+
+    def deliver_overdue(self) -> None:
+        """Deliver the signal asked for when the shutdown has not finished in
+        the time it is given, while the handler that asked stays installed.
+        Called by the directive thread now and then, for a drain thread that is
+        stuck and so will not finish it (see SIGNAL_EXIT_LIMIT_SECS). The
+        handler passes a second signal on at once, so the process ends."""
+        asked = self._redeliver
+        if asked is None or self._finished.is_set():
+            return
+        given = SIGNAL_EXIT_LIMIT_SECS - _DIRECTIVE_WAIT_SECS
+        if time.monotonic() - self.requested_at < given:
+            return
+        signum, handler = asked
+        if signal.getsignal(signum) is handler:
+            # Nothing is logged here: a line would wait for the same lock.
+            with contextlib.suppress(Exception):
+                _redeliver(signum)
 
 
 class EventQueue:
@@ -1146,26 +1178,28 @@ class EventQueue:
         (``SHUTDOWN_TIMEOUT_SECS`` from its request): post the events
         queued before it, run its final step with the deadline, stop the
         directive thread, then mark it finished (which also delivers a
-        signal its caller asked to have delivered again). What went wrong,
-        and the caller's report, are logged only after that, since logging
-        takes locks the code a signal interrupted may hold; then that
-        signal goes on being delivered until it takes effect
+        signal its caller asked to have delivered again). What this thread
+        logs meanwhile, what went wrong, and the caller's report, are
+        written only after that, since logging takes locks the code a signal
+        interrupted may hold (see :func:`lines_held`); then that signal goes
+        on being delivered until it takes effect
         (:meth:`DrainShutdown.keep_delivering`)."""
         self._queued_deadline = shutdown.requested_at + _FLUSH_TIMEOUT_SECS
         self._shutdown_deadline = shutdown.requested_at + SHUTDOWN_TIMEOUT_SECS
         failure: Exception | None = None
-        try:
-            self.post_queued()
-            shutdown.final_step(self._shutdown_deadline)
-        except Exception as exc:
-            failure = exc
-        finally:
-            if self._directive_queue is not None:
-                # No join: a custom handler still running must not hold
-                # the shutdown up, and the thread is a daemon.
-                with contextlib.suppress(queue.Full):
-                    self._directive_queue.put_nowait(_SENTINEL)
-            shutdown.finish()
+        with lines_held():
+            try:
+                self.post_queued()
+                shutdown.final_step(self._shutdown_deadline)
+            except Exception as exc:
+                failure = exc
+            finally:
+                if self._directive_queue is not None:
+                    # No join: a custom handler still running must not hold
+                    # the shutdown up, and the thread is a daemon.
+                    with contextlib.suppress(queue.Full):
+                        self._directive_queue.put_nowait(_SENTINEL)
+                shutdown.finish()
         if failure is not None:
             log_fault(_log, "shut down on the drain thread", failure)
         if self._dropped or self._failed_posts:
@@ -1202,6 +1236,9 @@ class EventQueue:
         threads, so the usual concern about catching
         ``KeyboardInterrupt`` does not apply here. Exceptions are
         logged and the loop continues.
+
+        Before each wait it sees to a signal the drain thread should have
+        delivered and has not (:meth:`DrainShutdown.deliver_overdue`).
         """
         # Assertions are stripped under ``python -O`` so a
         # bug that lets the loop start without a queue or handler
@@ -1212,8 +1249,11 @@ class EventQueue:
                 "_directive_loop started without a queue/handler — constructor invariant violated",
             )
         while True:
+            shutdown = self._shutdown
+            if shutdown is not None:
+                shutdown.deliver_overdue()
             try:
-                item = self._directive_queue.get(timeout=1.0)
+                item = self._directive_queue.get(timeout=_DIRECTIVE_WAIT_SECS)
             except queue.Empty:
                 continue
             try:

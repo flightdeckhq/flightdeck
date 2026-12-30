@@ -10417,10 +10417,11 @@ connection dropped; the in-process bus of SQLite loses none). The hub
 closes every stream it holds with the WebSocket close code 1012 and the
 reason `live updates were interrupted; reconnect and load again`. A client
 that comes back waits in `Hub.Register` like any other until the hub is
-subscribed again, three seconds later or more, and the dashboard loads
-what it shows again once its stream has reopened (see Fleet view), which
-brings in what was announced in between, and what was announced after the
-connection died and before the hub noticed. A client that the hub is
+subscribed again, three seconds later or more, and once its stream has
+reopened the dashboard loads again every view that the stream keeps
+current (see Fleet view), which brings in what was announced in between,
+and what was announced after the connection died and before the hub
+noticed. A client that the hub is
 taking in at the moment of the loss goes back to waiting for the next
 subscription. At a stop the streams end without a close code.
 
@@ -11792,10 +11793,13 @@ in `errors`, and raises
 `latency_p95_ms` to a `post_call`'s latency above it, then ticks a
 per-agent counter so only that row's memoised cells invalidate.
 Events broadcast while the stream was down are patched into nothing, so
-when `resyncSeq` moves after a reconnect the hook fetches every cached
-summary again; each cell keeps its value until its fetch lands. When no
-mounted view shows a summary the cache is dropped instead, and the next
-view fetches.
+when `resyncSeq` moves after a reconnect the summaries that a mounted view
+shows are fetched again, each once; a cell keeps its value until its fetch
+lands. The others are dropped from the cache, and the next view that shows
+one fetches it: a visit to `/agents` leaves up to a roster page of
+summaries behind, which another page must not fetch again just when the
+server is back. The per-agent modal, mounted closed on every page with the
+agent drawer, shows none.
 
 The agent drawer's open/closed state is URL-backed via the
 `?agent_drawer=<agent_id>` query param: a `/agents` row click
@@ -12397,10 +12401,14 @@ Broadcasts sent while the stream is down are lost. After the stream
 reconnects, `useFleet` waits `RESYNC_DELAY_MS` (two seconds, twice the
 first reconnect step, so an API that opens and drops the socket while
 it restarts costs one refetch) and then `resync`s: it refetches the
-fleet as the first load does and bumps `resyncSeq`, which tells every
-view on a page with the stream that holds a fetch of its own to refetch
-it: the Fleet page's window of events, an open run drawer, the per-agent
-summaries and the per-agent swimlane modal. The server closes the stream
+fleet as the first load does and then bumps `resyncSeq`, which tells the
+other views that the stream keeps current to refetch their own data: the
+Fleet page's window of events, an open run drawer, the per-agent summaries
+on screen and an open per-agent swimlane modal. The fleet is asked for
+first, so the roster does not wait behind the summaries, one request each.
+The agent drawer's Events and Runs tabs and its header panels do not follow
+the stream, so neither a broadcast nor a reconnect changes them. The server
+closes the stream
 itself when it may have missed changes (see Real-time push), so this is
 also how a page catches up then.
 

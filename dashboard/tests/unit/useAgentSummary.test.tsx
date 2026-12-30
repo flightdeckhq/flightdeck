@@ -49,6 +49,7 @@ vi.mock("@/lib/api", async (orig) => {
 });
 
 import {
+  useAgentSummaries,
   useAgentSummary,
   __resetAgentSummaryCacheForTests,
 } from "@/hooks/useAgentSummary";
@@ -229,13 +230,12 @@ describe("useAgentSummary", () => {
 
   it("drops the answer of a fetch the reconnect overtook", async () => {
     const answers: Array<(tokens: number) => void> = [];
-    const base = (await loaded("agent-11")).current.summary!;
+    const base = await fetchAgentSummaryMock("agent-11");
     const held = (agentId: string) =>
       new Promise<AgentSummaryResponse>((resolve) =>
         answers.push((tokens) => resolve({ ...base, agent_id: agentId, totals: { ...base.totals, tokens } })),
       );
     fetchAgentSummaryMock.mockImplementationOnce(held).mockImplementationOnce(held);
-    __resetAgentSummaryCacheForTests();
     const { result } = renderHook(() => useAgentSummary("agent-12", { period: "7d", bucket: "day" }));
     act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
     expect(answers).toHaveLength(2);
@@ -244,17 +244,31 @@ describe("useAgentSummary", () => {
     expect(result.current.summary!.totals.tokens).toBe(900);
   });
 
-  it("forgets the summaries nobody shows when the live stream reconnected", async () => {
+  it("fetches only the summaries on screen again, each once, and forgets the others", async () => {
     const opts = { period: "7d" as const, bucket: "day" as const };
-    const first = renderHook(() => useAgentSummary("agent-13", opts));
-    await waitFor(() => expect(first.result.current.summary).not.toBeNull());
-    first.unmount();
+    // The closed per-agent modal, which the application mounts on every page.
+    renderHook(() => useAgentSummary("", opts));
+    // An Agents page visited earlier.
+    const visited = ["agent-20", "agent-21", "agent-22"];
+    const earlier = renderHook(() => useAgentSummaries(visited, opts));
+    await waitFor(() => expect(earlier.result.current.size).toBe(3));
+    earlier.unmount();
+
+    // Nothing on screen: nothing is asked for.
     fetchAgentSummaryMock.mockClear();
     act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
     expect(fetchAgentSummaryMock).not.toHaveBeenCalled();
-    const { result } = renderHook(() => useAgentSummary("agent-13", opts));
-    await waitFor(() => expect(result.current.summary).not.toBeNull());
-    expect(fetchAgentSummaryMock).toHaveBeenCalledTimes(1);
+
+    // The table and one of its rows show an agent together. The table drops
+    // agent-22, which it no longer lists.
+    const table = renderHook(({ ids }) => useAgentSummaries(ids, opts), { initialProps: { ids: visited } });
+    renderHook(() => useAgentSummary("agent-20", opts));
+    await waitFor(() => expect(table.result.current.size).toBe(3));
+    expect(fetchAgentSummaryMock).toHaveBeenCalledTimes(3);
+    table.rerender({ ids: visited.slice(0, 2) });
+    fetchAgentSummaryMock.mockClear();
+    await act(async () => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock.mock.calls.map(([agentId]) => agentId).sort()).toEqual(["agent-20", "agent-21"]);
   });
 
   it("patches errors on llm_error events", async () => {

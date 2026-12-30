@@ -227,6 +227,20 @@ describe("useFleet live stream", () => {
     expect(useFleetStore.getState().resyncSeq).toBe(1);
   });
 
+  it("asks for the roster before it tells the other views to refetch", async () => {
+    renderHook(() => useFleet());
+    await flush();
+    fetchFleetMock.mockClear();
+    const rosterRequests: number[] = [];
+    const unsubscribe = useFleetStore.subscribe((state, prev) => {
+      if (state.resyncSeq !== prev.resyncSeq) rosterRequests.push(fetchFleetMock.mock.calls.length);
+    });
+    act(() => useFleetStore.getState().resync());
+    unsubscribe();
+    expect(rosterRequests).toEqual([1]);
+    await flush();
+  });
+
   it("does not refetch on the first open", async () => {
     renderHook(() => useFleet());
     await flush();

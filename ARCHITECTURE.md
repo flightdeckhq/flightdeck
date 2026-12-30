@@ -4227,7 +4227,7 @@ string, a fragment and the scheme's default port are dropped, since
 the plugin appends its own paths; the scheme and the host are
 lower-cased. The plugin posts events to `<base>/ingest/v1/events` and
 reads MCP policies from `<base>/api` (`FLIGHTDECK_API_URL` overrides the
-latter). The sensor and the playground resolve every value to the same
+latter; credentials in it are dropped too). The sensor and the playground resolve every value to the same
 two endpoints by the same rule (see Sensor, Public API).
 `contracts/server_urls.json` holds the cases all three must agree on;
 `plugin/tests/server_url.test.mjs` runs them through the plugin, and
@@ -16418,12 +16418,14 @@ A fetch that fails never takes away the policy the session has. Each scope,
 global and flavor, keeps the one that was fetched last until a fetch
 succeeds, and the hook logs which one could not be fetched and why. A fetch
 fails when nothing answers in 1.5 seconds, on every HTTP error but one, and
-when the answer is no policy (a proxy's page, a document without an id or,
-for the global policy, without a mode). The one exception is a 404 with the
-API's own JSON error for a flavor: it says that the flavor has no policy, or
-none any more. A 404 without that error comes from a proxy or a wrong
-address, and since the global policy always exists, any 404 for it is a
-failure.
+when the answer is not the scope's policy (a proxy's page, a document without
+an id, of another scope or, for the global policy, without a mode). The one
+exception is a 404 for a flavor when the global policy was fetched in the
+same go: it says that the flavor has no policy, or none any more. A wrong
+address or a proxy answers a 404 to both requests, so without the global
+policy the flavor's 404 says nothing and its policy stays, on which the line
+about the global one speaks for both. The global policy always exists, so a
+404 for it is a failure.
 
 A kept policy is what was last known, and it goes stale: while the control
 plane cannot be reached, a deny entry an operator adds does not reach the

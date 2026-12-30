@@ -2,7 +2,7 @@
 // SessionStart fetches and caches the policy, PreToolUse answers with a
 // permission decision, PostToolUse records a de-facto approval.
 
-import { MAX_SIGNAL_BYTES, boundedToken } from "../core/config.mjs";
+import { MAX_SIGNAL_BYTES, boundedToken, redactServerUrl } from "../core/config.mjs";
 import { postEvent } from "../core/poster.mjs";
 import {
   UNREADABLE_URL_FIX,
@@ -72,11 +72,12 @@ export async function dispatchMcpPolicySessionStart({
   // http://localhost:4000), whichever form was configured; the API
   // endpoints live under ``/api``. process.env.FLIGHTDECK_API_URL
   // overrides for prod deployments where the API is on a separate
-  // hostname.
-  const apiUrl = process.env.FLIGHTDECK_API_URL || `${cfg.server}/api`;
+  // hostname. Credentials in it are dropped, as they are from the server's
+  // address: fetch refuses an address with them, in an error that quotes it.
+  const apiUrl = redactServerUrl(process.env.FLIGHTDECK_API_URL || `${cfg.server}/api`);
   // Claude Code runs SessionStart again in a running session (after a
   // compaction, on a resume): what cannot be fetched then stays as it is.
-  const policies = await fetchPolicies(apiUrl, cfg.token, flavor, readSessionPolicyCache(sessionId));
+  const policies = await fetchPolicies(apiUrl, cfg.token, flavor, () => readSessionPolicyCache(sessionId));
   writeSessionPolicyCache(sessionId, policies);
 
   // Emit policy_mcp_warn / policy_mcp_block for non-allow

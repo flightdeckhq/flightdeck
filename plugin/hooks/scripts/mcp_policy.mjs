@@ -59,35 +59,45 @@ function sessionPolicyCachePath(sessionId) {
 
 /**
  * The global and flavor policies that apply from now on, fetched from the
- * control plane in parallel. ``known`` holds the ones the session already
- * has (readSessionPolicyCache). Each scope is on its own: a fetch that fails
- * keeps the known policy, however old it is, since without one nothing is
- * refused, and the next SessionStart fetches again. Null for a scope that
- * has no policy, or whose fetch failed with none known: the plugin fails
- * open then (it doesn't carry the sensor's mcp_block_on_uncertainty kwarg).
+ * control plane in parallel. Each scope is on its own: a fetch that fails
+ * keeps the policy the session has, however old it is, since without one
+ * nothing is refused, and the next SessionStart fetches again. Null for a
+ * scope that has no policy, or whose fetch failed with none to keep: the
+ * plugin fails open then (it doesn't carry the sensor's
+ * mcp_block_on_uncertainty kwarg).
  *
  * @param {string} apiUrl - control-plane base URL (e.g. http://localhost:4000/api)
  * @param {string} token - bearer token
  * @param {string|null} flavor - flavor name; when null, only global is fetched
- * @param {{global: object|null, flavor: object|null}|null} known
+ * @param {() => {global: object|null, flavor: object|null}|null} readKnown -
+ *   reads the policies the session has. Called once a fetch has failed, not
+ *   before: another SessionStart may have fetched them meanwhile.
  * @returns {Promise<{global: object|null, flavor: object|null}>}
  */
-export async function fetchPolicies(apiUrl, token, flavor, known = null) {
-  const inForce = async (scope, segment) => {
-    const { policy, failure } = await fetchOne(apiUrl, token, scope, segment);
-    if (failure === undefined) return policy;
+export async function fetchPolicies(apiUrl, token, flavor, readKnown = () => null) {
+  const [global, own] = await Promise.all([
+    fetchOne(apiUrl, token, "global", "global"),
+    flavor ? fetchOne(apiUrl, token, "flavor", encodeURIComponent(flavor)) : { policy: null },
+  ]);
+  const failed = ({ policy }) => policy === undefined;
+  const known = failed(global) || failed(own) ? readKnown() : null;
+  const inForce = (scope, answer) => {
+    if (!failed(answer)) return answer.policy;
     const kept = known?.[scope] ?? null;
     log(
-      `[flightdeck] WARN: cannot fetch the ${scope} MCP policy from ${displayServerUrl(apiUrl)}: ${redactUserinfo(failure)}. `
+      `[flightdeck] WARN: cannot fetch the ${scope} MCP policy from ${displayServerUrl(apiUrl)}: ${redactUserinfo(answer.failure)}. `
         + (kept ? "the one fetched before stays in force." : "no MCP call is checked against it."),
     );
     return kept;
   };
-  const [global, flavorDoc] = await Promise.all([
-    inForce("global", "global"),
-    flavor ? inForce("flavor", encodeURIComponent(flavor)) : null,
-  ]);
-  return { global, flavor: flavorDoc };
+  // A wrong address or a proxy answers a 404 to both, so the flavor's says
+  // that it has no policy only beside a global one. The line about that one
+  // speaks for both.
+  const inDoubt = failed(global) && own.policy === null;
+  return {
+    global: inForce("global", global),
+    flavor: inDoubt ? (known?.flavor ?? null) : inForce("flavor", own),
+  };
 }
 
 // What a failure is called when the answer cannot be used. Never the
@@ -95,9 +105,10 @@ export async function fetchPolicies(apiUrl, token, flavor, known = null) {
 const NO_POLICY = "the answer is no policy";
 
 /**
- * One scope's ``{policy}`` as the control plane answered it, null when it
- * says that there is none, or ``{failure}``, a short text, when it did not
- * answer that: it cannot be reached, or sent an error or something else.
+ * One scope's ``{policy}`` as the control plane answered it, null for a
+ * flavor's 404, or ``{failure}``, a short text, when it did not: it cannot
+ * be reached, or sent an error or something else. The global policy always
+ * exists, so a 404 for it is an error.
  */
 async function fetchOne(apiUrl, token, scope, scopeSegment) {
   const controller = new AbortController();
@@ -109,7 +120,7 @@ async function fetchOne(apiUrl, token, scope, scopeSegment) {
       signal: controller.signal,
     });
     if (!resp.ok) {
-      if (scope === "flavor" && resp.status === 404 && (await isApiError(resp))) return { policy: null };
+      if (scope === "flavor" && resp.status === 404) return { policy: null };
       return { failure: `HTTP ${resp.status}` };
     }
     const policy = await resp.json();
@@ -121,22 +132,12 @@ async function fetchOne(apiUrl, token, scope, scopeSegment) {
   }
 }
 
-/**
- * Whether an error answer is the API's own (``{"error": "..."}``). Its 404
- * says that a flavor has no policy; a proxy's, or that of a wrong address,
- * says nothing about it. The global policy always exists, so no 404 says
- * that there is none.
- */
-async function isApiError(resp) {
-  const body = await resp.json().catch(() => null);
-  return typeof body?.error === "string";
-}
-
-/** Whether ``doc`` is a policy as the API sends one: with an id, and the global one with its mode. */
+/** Whether ``doc`` is the scope's policy as the API sends it: with an id and its scope, and the global one with its mode. */
 function isPolicy(doc, scope) {
   return (
     typeof doc?.id === "string"
     && doc.id !== ""
+    && doc.scope === scope
     && (scope !== "global" || typeof doc.mode === "string")
     && (doc.entries == null || Array.isArray(doc.entries))
   );

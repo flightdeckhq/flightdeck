@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSy
 import { createServer } from "node:http";
 import { join } from "node:path";
 
-import { hookEnv, isIngestPost, privateTmp, runScript, signalledAt } from "./contract_harness.mjs";
+import { hookEnv, isIngestPost, pollUntil, privateTmp, runScript, signalledAt } from "./contract_harness.mjs";
 
 const TOKEN = "ftd_planted-token-7c1d";
 const FLAVOR = "claude-code";
@@ -28,20 +28,22 @@ const SERVERS = { globally: "https://globally.example/mcp", flavored: "https://f
 let server;
 /** An address that refuses connections: a port that was free a moment ago. */
 let refused;
-/** What the API answers a session, by its token: ``{global, flavor}``, each a policy, ``{status, body}`` or "never". */
+/** What the API answers a session, by its token: ``{global, flavor}``, each a policy, ``{status, body}``, "never", or a promise of one of the first two. */
 const answers = new Map();
 
 before(async () => {
   server = createServer((req, res) => {
     req.resume();
-    req.on("end", () => {
+    req.on("end", async () => {
       const send = (status, body, type = "application/json") => {
         res.writeHead(status, { "Content-Type": type });
         res.end(body);
       };
       if (isIngestPost(req)) return send(200, '{"status":"ok","attached":false}');
       const scope = { "/api/v1/mcp-policies/global": "global", [`/api/v1/mcp-policies/${FLAVOR}`]: "flavor" }[req.url];
-      const answer = answers.get(req.headers.authorization)?.[scope];
+      const policies = answers.get(req.headers.authorization);
+      if (policies) policies.asked = (policies.asked ?? 0) + 1;
+      const answer = await policies?.[scope];
       if (answer === "never") return undefined;
       if (answer === undefined) return send(404, "404 page not found\n", "text/plain");
       return "status" in answer ? send(answer.status, answer.body) : send(200, JSON.stringify(answer));
@@ -88,8 +90,12 @@ function session() {
     env,
     state: join(root, "data", "state"),
     hook,
-    /** Set what the API answers from here on. */
-    answer: (global, flavor) => answers.set(`Bearer ${token}`, { global, flavor }),
+    /** Set what the API answers from here on; ``asked`` counts the requests it answers so. */
+    answer: (global, flavor) => {
+      const policies = { global, flavor };
+      answers.set(`Bearer ${token}`, policies);
+      return policies;
+    },
     /** SessionStart; returns the lines it logged about the policy. */
     start: async (source, over) => {
       const { code, stdout, stderr } = await hook("SessionStart", { source }, over);
@@ -127,12 +133,21 @@ const FAILURES = [
   ["it answers 500", both({ status: 500, body: '{"error":"internal server error"}' }), /HTTP 500/],
   ["it answers 503 with a page", both({ status: 503, body: "<html>planted-page</html>" }), /HTTP 503/],
   ["it answers 401", both({ status: 401, body: '{"error":"invalid token"}' }), /HTTP 401/],
-  ["a proxy or a wrong address answers 404", both({ status: 404, body: "404 page not found\n" }), /HTTP 404/],
   ["it answers a page", both({ status: 200, body: "<html>planted-page</html>" }), /no policy/],
   ["it answers half a policy", both({ status: 200, body: '{"id":"planted-page","mo' }), /no policy/],
   ["it answers nothing", both({ status: 200, body: "" }), /no policy/],
   ["it answers null", both({ status: 200, body: "null" }), /no policy/],
   ["it answers an object that is no policy", both({ status: 200, body: '{"status":"planted-page"}' }), /no policy/],
+  ["it answers each with a policy of the other scope", [flavorPolicy(deny(SERVERS.unnamed)), globalPolicy("blocklist", deny(SERVERS.unnamed))], /no policy/],
+];
+
+/** A 404 that is not the API's: a wrong address or a proxy answers it to both requests. */
+const FOREIGN_404 = [
+  ["a plain one", "404 page not found\n"],
+  ["an empty one", ""],
+  ["one of Spring", '{"timestamp":"2026-12-30T10:00:00.000+00:00","status":404,"error":"Not Found","path":"/api"}'],
+  ["one of Rails", '{"status":404,"error":"Not Found"}'],
+  ["one that reads like the API's", '{"error":"flavor policy not found"}'],
 ];
 
 describe("a session whose policy cannot be fetched again keeps the one it has", { concurrency: 4 }, () => {
@@ -176,14 +191,25 @@ describe("a session whose policy cannot be fetched again keeps the one it has", 
     assert.deepEqual(await s.gate(), { globally: "deny", flavored: "ask", unnamed: "deny" });
   });
 
-  it("only a flavor can have none: the API's 404 takes its policy away, and never the global one", async () => {
+  for (const [kind, body] of FOREIGN_404) {
+    it(`a 404 for both, ${kind}: neither policy is gone`, async () => {
+      const s = session();
+      s.answer(...policiesOf("allowlist"));
+      await s.start("startup");
+      s.answer(...both({ status: 404, body }));
+      const lines = await s.start("compact");
+      assert.deepEqual(await s.gate(), REFUSED.allowlist);
+      assert.equal(lines.length, 1, "what the flavor's 404 means is not known, and the line of the global one says why");
+      assert.match(lines[0], /global MCP policy.*HTTP 404.*fetched before stays in force/);
+    });
+  }
+
+  it("only a flavor can have none: its 404 takes its policy away when the global one was fetched beside it", async () => {
     const s = session();
     s.answer(...policiesOf("allowlist"));
     await s.start("startup");
-    s.answer(API_ERROR("not found"), API_ERROR("flavor policy not found"));
-    const lines = await s.start("compact");
-    assert.equal(lines.length, 1);
-    assert.match(lines[0], /global MCP policy.*HTTP 404/);
+    s.answer(policiesOf("allowlist")[0], API_ERROR("flavor policy not found"));
+    assert.deepEqual(await s.start("compact"), []);
     assert.deepEqual(await s.gate(), { globally: "deny", flavored: "ask", unnamed: "ask" });
   });
 
@@ -197,13 +223,51 @@ describe("a session whose policy cannot be fetched again keeps the one it has", 
     assert.deepEqual(await s.gate(), REFUSED.blocklist);
   });
 
-  it("credentials in the address of the API are not logged", async () => {
+  // The same conversation resumed in two terminals, say.
+  it("also what another SessionStart fetched while this one was waiting for an answer that failed", async () => {
+    const s = session();
+    let fail;
+    const failing = new Promise((resolve) => (fail = resolve));
+    const waiting = s.answer(...both(failing));
+    const first = s.start("resume");
+    await pollUntil(() => waiting.asked === 2, "both requests of the first");
+    s.answer(...policiesOf("allowlist"));
+    assert.deepEqual(await s.start("resume"), []);
+    fail({ status: 500, body: '{"error":"internal server error"}' });
+    for (const line of await first) assert.match(line, /fetched before stays in force/);
+    assert.deepEqual(await s.gate(), REFUSED.allowlist);
+  });
+
+  for (const [kind, credentials] of [
+    ["a password", "someone:planted-secret"],
+    ["a space in it", "someone:planted secret"],
+    ["a tab in it", "some\tone:planted\tsecret"],
+    ["an @ in it", "someone:planted@secret"],
+  ]) {
+    it(`credentials in the API's own address, ${kind}: they are dropped, and never logged`, async () => {
+      const s = session();
+      s.answer(...policiesOf("blocklist"));
+      await s.start("startup");
+      const at = (address) => ({ FLIGHTDECK_API_URL: `${address.replace("//", `//${credentials}@`)}/api` });
+      const lines = await s.start("compact", at(refused.FLIGHTDECK_SERVER));
+      assert.equal(lines.length, 2);
+      for (const line of lines) {
+        assert.match(line, /from http:\/\/127\.0\.0\.1:\d+\/api: ECONNREFUSED/);
+        assert.doesNotMatch(line, /planted|secret|some/);
+      }
+      assert.deepEqual(await s.gate(), REFUSED.blocklist);
+      s.answer(globalPolicy("blocklist", deny(SERVERS.unnamed)), API_ERROR("flavor policy not found"));
+      assert.deepEqual(await s.start("compact", at(s.env.FLIGHTDECK_SERVER)), []);
+      assert.deepEqual(await s.gate(), { globally: null, flavored: null, unnamed: "deny" });
+    });
+  }
+
+  it("a token where the API's address belongs is not logged", async () => {
     const s = session();
     s.answer(...policiesOf("blocklist"));
     await s.start("startup");
-    const lines = await s.start("compact", { FLIGHTDECK_API_URL: "http://someone:planted-secret@127.0.0.1:1/api" });
-    assert.equal(lines.length, 2);
-    for (const line of lines) assert.doesNotMatch(line, /planted-secret|someone/);
+    // start() looks for the token in all the hook writes.
+    assert.equal((await s.start("compact", { FLIGHTDECK_API_URL: s.env.FLIGHTDECK_TOKEN })).length, 2);
     assert.deepEqual(await s.gate(), REFUSED.blocklist);
   });
 });

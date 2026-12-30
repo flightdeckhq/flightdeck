@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
+import { Agents } from "@/pages/Agents";
 import { Analytics } from "@/pages/Analytics";
 import { Fleet } from "@/pages/Fleet";
 import { Investigate } from "@/pages/Investigate";
@@ -8,7 +9,8 @@ import { logRenderError } from "@/components/ui/error-boundary";
 import type { AgentEvent, EventFacets } from "@/lib/types";
 
 // The pages that own a time-range picker: a fault below the picker leaves
-// the picker, and choosing another range draws the part again.
+// the picker, and choosing another range draws the part again. And the
+// per-agent swimlane modal, on the two pages that open it.
 
 const h = vi.hoisted(() => {
   const broken = new Set<string>();
@@ -19,6 +21,8 @@ const h = vi.hoisted(() => {
       if (broken.has(name)) throw new Error("a part that cannot be drawn");
       return name;
     },
+    /** The agent Fleet's per-agent modal is open on. */
+    modalAgent: null as { agent_id: string } | null,
     events: [] as unknown[],
     facets: {} as Record<string, unknown[]>,
   };
@@ -31,8 +35,15 @@ vi.mock("@/components/fleet/FleetPanel", () => ({ FleetPanel: h.part("the sideba
 vi.mock("@/components/timeline/Timeline", () => ({ Timeline: h.part("the swimlane") }));
 vi.mock("@/components/fleet/LiveFeed", () => ({ LiveFeed: h.part("the feed") }));
 vi.mock("@/components/agents/PerAgentSwimlaneModal", () => ({
-  PerAgentSwimlaneModal: () => null,
-  usePerAgentModalTarget: () => ({ agent: null, open: () => {}, close: () => {} }),
+  PerAgentSwimlaneModal: ({ agent }: { agent: unknown }) => (agent ? h.part("the modal")() : null),
+  usePerAgentModalTarget: () => ({ agent: h.modalAgent, open: () => {}, close: () => {} }),
+}));
+vi.mock("@/hooks/useFleet", () => ({ useFleet: () => {} }));
+vi.mock("@/components/agents/AgentFacetSidebar", () => ({ AgentFacetSidebar: () => "the facets" }));
+vi.mock("@/components/agents/AgentTable", () => ({
+  AgentTable: ({ onOpenSwimlaneModal }: { onOpenSwimlaneModal: (agent: unknown) => void }) => (
+    <button onClick={() => onOpenSwimlaneModal({ agent_id: "one" })}>open the modal</button>
+  ),
 }));
 vi.mock("@/components/analytics/SummaryCards", () => ({ SummaryCards: h.part("the charts") }));
 vi.mock("@/components/analytics/TokenUsageOverTime", () => ({ TokenUsageOverTime: () => null }));
@@ -71,6 +82,7 @@ const FACETS: (keyof EventFacets)[] = [
 
 beforeEach(() => {
   h.broken.clear();
+  h.modalAgent = null;
   h.events = [];
   h.facets = Object.fromEntries(FACETS.map((key) => [key, []]));
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -95,6 +107,27 @@ describe("Fleet", () => {
     fireEvent.click(screen.getByRole("button", { name: "15m" }));
     expect(screen.getByText(name)).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});
+
+describe("the per-agent swimlane modal", () => {
+  it("costs its own content on Fleet: the page stays", () => {
+    h.broken.add("the modal");
+    h.modalAgent = { agent_id: "one" };
+    mount(<Fleet />);
+    expect(screen.getByRole("dialog")).toHaveTextContent(NOTICE);
+    for (const part of ["the sidebar", "the swimlane", "the feed"]) expect(screen.getByText(part)).toBeInTheDocument();
+  });
+
+  it("costs its own content on the Agents page, and closes", () => {
+    h.broken.add("the modal");
+    mount(<Agents />);
+    fireEvent.click(screen.getByText("open the modal"));
+    expect(screen.getByRole("dialog")).toHaveTextContent(NOTICE);
+    expect(screen.getByTestId("agents-search-input")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "open the modal" })).toBeInTheDocument();
   });
 });
 

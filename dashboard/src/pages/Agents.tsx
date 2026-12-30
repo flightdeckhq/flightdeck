@@ -5,7 +5,7 @@ import { useFleet } from "@/hooks/useFleet";
 import type { AgentSummary } from "@/lib/types";
 import { AgentTable } from "@/components/agents/AgentTable";
 import { AgentFacetSidebar } from "@/components/agents/AgentFacetSidebar";
-import { PerAgentSwimlaneModal } from "@/components/agents/PerAgentSwimlaneModal";
+import { ContainedSwimlaneModal } from "@/components/agents/ContainedSwimlaneModal";
 import { useAgentSummaries } from "@/hooks/useAgentSummary";
 import {
   type AgentFilterState,
@@ -139,7 +139,7 @@ export function Agents() {
           />
         </div>
       </div>
-      <PerAgentSwimlaneModal
+      <ContainedSwimlaneModal
         agent={modalAgent}
         onClose={() => setModalAgent(null)}
       />

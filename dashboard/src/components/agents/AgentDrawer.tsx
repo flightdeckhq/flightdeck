@@ -26,7 +26,7 @@ import { RUNS_CHIP_BORDER, RUNS_CHIP_TINT, segmentsFor } from "@/components/time
 import { TIMELINE_SCALE_INSET_PX } from "@/components/timeline/Timeline";
 import { AgentDrawerEventsTab } from "./AgentDrawerEventsTab";
 import { AgentDrawerRunsTab } from "./AgentDrawerRunsTab";
-import { PerAgentSwimlaneModal } from "./PerAgentSwimlaneModal";
+import { ContainedSwimlaneModal } from "./ContainedSwimlaneModal";
 import type { AgentEvent, Session } from "@/lib/types";
 
 // Mirrors SessionDrawer's slide width. The agent drawer sits at
@@ -533,7 +533,7 @@ function AgentPanel({
           "Open in swimlane" button, scoped to this agent. The modal
           is a Radix Dialog that portals to <body>, so it stacks
           above the agent drawer without z-index coordination. */}
-      <PerAgentSwimlaneModal
+      <ContainedSwimlaneModal
         agent={swimlaneOpen ? agent : null}
         onClose={() => setSwimlaneOpen(false)}
       />

@@ -60,6 +60,12 @@ vi.mock("@/components/agents/AgentDrawerEventsTab", () => ({
     return <p>events of {agentId}</p>;
   },
 }));
+vi.mock("@/components/agents/PerAgentSwimlaneModal", () => ({
+  PerAgentSwimlaneModal: ({ agent }: { agent: unknown }) => {
+    if (agent && h.broken.has("the modal")) throw new Error("a modal that cannot be drawn");
+    return null;
+  },
+}));
 vi.mock("@/components/agents/AgentDrawerRunsTab", () => ({ AgentDrawerRunsTab: () => <p>its runs</p> }));
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/api")>()),
@@ -289,6 +295,19 @@ describe("the agent drawer", () => {
     expect(screen.getByTestId("agent-drawer-panels")).toHaveTextContent(PART);
     expect(screen.getByTestId("agent-drawer-name")).toHaveTextContent("name of three");
     expect(screen.getByText("events of three")).toBeInTheDocument();
+  });
+
+  it("a swimlane modal that cannot be drawn leaves the drawer that opened it", async () => {
+    useFleetStore.setState({ agents: [agent("four")], flavors: [] });
+    h.broken.add("the modal");
+    mount(drawer("four"));
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("agent-drawer-open-swimlane"));
+    expect(screen.getByRole("dialog")).toHaveTextContent(PART);
+    expect(screen.getByTestId("agent-drawer-name")).toHaveTextContent("name of four");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("events of four")).toBeInTheDocument();
   });
 
   it("a fault in the drawer's own frame leaves a panel that closes, and the next agent is drawn", async () => {

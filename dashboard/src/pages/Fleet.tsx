@@ -8,10 +8,8 @@ import { EventDetailDrawer } from "@/components/fleet/EventDetailDrawer";
 import { Timeline } from "@/components/timeline/Timeline";
 import { SessionDrawer } from "@/components/session/SessionDrawer";
 import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
-import {
-  PerAgentSwimlaneModal,
-  usePerAgentModalTarget,
-} from "@/components/agents/PerAgentSwimlaneModal";
+import { ContainedSwimlaneModal } from "@/components/agents/ContainedSwimlaneModal";
+import { usePerAgentModalTarget } from "@/components/agents/PerAgentSwimlaneModal";
 import type {
   AgentEvent,
   AgentSummary,
@@ -927,7 +925,7 @@ export function Fleet() {
         }}
       />
 
-      <PerAgentSwimlaneModal agent={runsModal.agent} onClose={runsModal.close} />
+      <ContainedSwimlaneModal agent={runsModal.agent} onClose={runsModal.close} />
     </div>
   );
 }

@@ -71,6 +71,10 @@ import {
 const now = () => new Date().toISOString();
 /** The time ``seconds`` from now. */
 const at = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
+// How far ahead a new call is dated where its time is compared with the
+// session's start: the machine's clock can be set back by a second or two
+// between the two.
+const SOON = 5;
 
 function userRecord(content, at = now()) {
   return { type: "user", timestamp: at, message: { role: "user", content } };
@@ -461,7 +465,7 @@ describe("the mint that bounds a session's flushes", () => {
 
     it("leaves it out by its time when a Claude Code marks no copy", async () => {
       const [old, fresh] = [msgId(), msgId()];
-      const sent = await sentByFork(() => [assistantRecord(old, at(-60)), userRecord("go on", at(1)), assistantRecord(fresh, at(1))]);
+      const sent = await sentByFork(() => [assistantRecord(old, at(-60)), userRecord("go on", at(SOON)), assistantRecord(fresh, at(SOON))]);
       assert.deepEqual(sent, [postCallEventId(fresh)]);
     });
   });
@@ -469,10 +473,6 @@ describe("the mint that bounds a session's flushes", () => {
   // Someone cleared Claude Code's project folder, or the transcript went on
   // in another one: what the session measured at its start is not there.
   describe("a resumed conversation whose transcript was removed and begun again", () => {
-    // New calls are dated ahead: their time counts here, and the machine's
-    // clock can be set back by a second or two.
-    const SOON = 5;
-
     /** A resumed conversation: ``begin(path, records)`` begins one of its files again, ``calls()`` are the calls sent. */
     async function resumed(role) {
       const conv = conversation(role);
@@ -569,7 +569,7 @@ describe("the mint that bounds a session's flushes", () => {
     await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
     const [sid] = rootStarts(ofConversation(capture.accepted(), conv)).map((b) => b.session_id);
     writeFileSync(join(box.stateDir, `minted-${sid}.txt`), now());
-    append(conv.parent, [assistantRecord(old, at(-60)), assistantRecord(fresh, at(1))]);
+    append(conv.parent, [assistantRecord(old, at(-60)), assistantRecord(fresh, at(SOON))]);
     await run(rootHook(conv, "Stop"), box.env);
     assert.deepEqual(
       ofConversation(capture.accepted(), conv).filter((b) => b.event_type === "post_call").map((b) => b.id),

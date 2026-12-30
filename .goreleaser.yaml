@@ -116,8 +116,10 @@ release:
   # install scripts' `latest` never resolves to it.
   prerelease: auto
   draft: false
-  # A re-run of the workflow on the same tag (a retry after a failed
-  # downstream job) replaces the assets rather than failing on them.
+  # On a tag that already has a release, a run replaces the release's
+  # notes with its own. It does not replace the assets:
+  # replace_existing_artifacts is not set, so GitHub refuses each one
+  # that is already there (422) and the run fails.
   mode: replace
   name_template: "{{ .Tag }}"
 

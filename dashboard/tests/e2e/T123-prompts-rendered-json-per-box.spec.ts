@@ -1,4 +1,12 @@
 import { test, expect } from "@playwright/test";
+import {
+  createPrivateAgent,
+  endPrivateAgent,
+  postPrivatePostCall,
+  runDrawerOf,
+  startPrivateAgent,
+  type PrivateAgent,
+} from "./_fixtures";
 import { API_URL } from "./_stack";
 
 // T123 — every box in the Prompts panel has its own Rendered / JSON
@@ -9,13 +17,38 @@ import { API_URL } from "./_stack";
 // content is a JSON string, a tool declaration and a response. Rendered
 // shows the blocks and pretty-prints the JSON; JSON shows the stored
 // value. The drawer is deep-linked by event id, read from the API.
+// A second call, posted on an agent of this spec run's own, holds a JSON
+// document of half a megabyte as text: both of its views draw it whole.
 // Theme-agnostic per Rule 40c.3: assertions read test ids and text.
 
 // uuid5 of flightdeck-e2e/e2e-test-sensor-agent-prod/mcp-active (see
 // seed.py).
 const MCP_ACTIVE_SESSION_ID = "f53c6626-fcdb-5452-9cf6-8472ef15dfca";
 
+/** The characters of the long prompt: a search of its JSON view that reads
+ *  the text once per quotation mark takes longer than a test may. */
+const LONG_TEXT_CHARS = 500_000;
+
+/** Records as JSON text of LONG_TEXT_CHARS or a little more, the last one
+ *  named T123-LAST. */
+function longJsonText(): string {
+  const rows: string[] = [];
+  for (let chars = 0; chars < LONG_TEXT_CHARS; ) {
+    const row = JSON.stringify({ id: rows.length, name: `row ${rows.length}`, active: true, tags: ["a", "b"], note: null });
+    rows.push(row);
+    chars += row.length + 1;
+  }
+  return `[${rows.join(",")},{"name":"T123-LAST"}]`;
+}
+
 test.describe("T123 — Prompts panel Rendered / JSON per box", () => {
+  let agent: PrivateAgent | undefined;
+
+  test.afterEach(async ({ page }) => {
+    if (agent) await endPrivateAgent(page, agent);
+    agent = undefined;
+  });
+
   test("each box toggles on its own and Rendered pretty-prints JSON", async ({ page }) => {
     const resp = await page.request.get(
       `${API_URL}/v1/sessions/${MCP_ACTIVE_SESSION_ID}`,
@@ -89,5 +122,32 @@ test.describe("T123 — Prompts panel Rendered / JSON per box", () => {
 
     await drawer.getByTestId("prompt-box-message-1-rendered").click();
     await expect(drawer.getByTestId("prompt-box-message-1")).toHaveAttribute("data-view", "rendered");
+  });
+
+  test("a long text that holds JSON is drawn whole in both views, and the page goes on", async ({ page }) => {
+    agent = createPrivateAgent("t123-long-text", 1);
+    await startPrivateAgent(page, agent);
+    const run = agent.sessionIds[0]!;
+    const call = await postPrivatePostCall(page, agent, run, {
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      system: null,
+      messages: [{ role: "user", content: longJsonText() }],
+      tools: null,
+      response: { content: [{ type: "text", text: "Read." }] },
+      captured_at: new Date().toISOString(),
+    });
+
+    await page.goto(`/events?run=${run}`);
+    const drawer = runDrawerOf(page, run);
+    await drawer.getByTestId("drawer-tab-prompts").click();
+    await drawer.getByTestId(`prompts-row-${call}`).click();
+    const box = drawer.getByTestId("prompt-box-message-0");
+    await expect(box.getByTestId("pretty-json")).toContainText('"name": "T123-LAST"');
+
+    await box.getByTestId("prompt-box-message-0-json").click();
+    await expect(box.getByTestId("prompt-box-message-0-json-view")).toContainText('\\"name\\":\\"T123-LAST\\"');
+    await drawer.getByTestId("prompt-box-response-json").click();
+    await expect(drawer.getByTestId("prompt-box-response-json-view")).toContainText('"text": "Read."');
   });
 });

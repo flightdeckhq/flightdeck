@@ -15540,8 +15540,10 @@ Whatever shape the caller gave a credential in, either it is found or the
 text of the error that could quote it is not stored. Looked into are lists, tuples and
 every other collection, dicts and every other mapping, the SDKs' models, and
 as the value itself text, bytes and numbers. They are looked into as they are
-when the call fails, and lists, tuples and dicts also as they were when it was
-made, since the caller can change its own meanwhile. A call that is reported
+when the call fails, and lists, tuples and plain dicts also as they were when
+it was made, since the caller can change its own meanwhile (what it takes out
+of another collection, an `OrderedDict` or a `deque`, while a stream is open is
+not found). A call that is reported
 later than it is made keeps what was found when it was made: a background run
 of the Interactions API, a litellm stream whose request leaves at its first
 read, and an Anthropic stream manager made with no session active. Not looked

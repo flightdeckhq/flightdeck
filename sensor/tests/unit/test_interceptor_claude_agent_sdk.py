@@ -26,6 +26,7 @@ from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import SensorConfig
 from flightdeck_sensor.interceptor import claude_agent_sdk as sdk_mod
 from flightdeck_sensor.transport.client import ControlPlaneClient
+from tests.unit.test_fault_log_lines import without_place
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -409,7 +410,8 @@ def test_a_reporting_failure_is_logged_without_its_text(
     with caplog.at_level("DEBUG", logger="flightdeck_sensor"):
         assert len(_run_query(sdk)) == 6
     logged = [r for r in caplog.records if r.name == sdk_mod._log.name]
-    assert [r.getMessage() for r in logged if r.levelname == "WARNING"] == [line]
+    said = [r.getMessage() for r in logged if r.levelname == "WARNING"]
+    assert [without_place(message) for message in said] == [line]
     assert all(r.exc_info is None for r in logged)
     assert secret not in caplog.text
 

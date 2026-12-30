@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import EventType
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.providers._access import UNREADABLE, ParsedRawResponse, response_message
@@ -268,7 +269,7 @@ class DeferredCall:
                 estimated_via=self._estimated_via,
             )
         except Exception as emit_exc:
-            _log.warning("Failed to post deferred post_call (%s)", type(emit_exc).__name__)
+            log_fault(_log, "post deferred post_call", emit_exc)
 
     @base.in_own_scope
     def guard_stream(self, stream: Any) -> Any:

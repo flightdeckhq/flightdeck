@@ -28,6 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from flightdeck_sensor.core.containers import dict_copy
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers.google import (
@@ -439,8 +440,7 @@ class InteractionsProvider(GoogleProvider):
                 "heuristic",
             )
         except Exception as exc:
-            # Class name only: the exception text can echo the request.
-            _log.debug("interaction estimate failed (%s)", type(exc).__name__)
+            log_fault(_log, "estimate a call's tokens", exc)
             return 0, "none"
 
     # -- response ------------------------------------------------------
@@ -572,7 +572,7 @@ class InteractionsProvider(GoogleProvider):
             calls = (_call_of(step) for step in _field(response, "steps") or ())
             return [call for call in calls if call is not None]
         except Exception as exc:
-            _log.debug("extract_tool_invocations failed (%s)", type(exc).__name__)
+            log_fault(_log, "read a response's tool calls; none is reported", exc)
             return []
 
     # -- content -------------------------------------------------------
@@ -625,5 +625,5 @@ class InteractionsProvider(GoogleProvider):
                 input=sent.get("input"),
             )
         except Exception as exc:
-            _log.debug("extract_content failed (%s)", type(exc).__name__)
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None

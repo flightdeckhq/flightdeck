@@ -18,12 +18,14 @@ import signal
 import socket
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 import weakref
 from contextvars import ContextVar
 from datetime import UTC, date, datetime
 from enum import StrEnum
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import ValidationError
@@ -31,6 +33,7 @@ from pydantic import ValidationError
 from flightdeck_sensor.core import context as _runtime_context
 from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.exceptions import DirectiveError
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.policy import PolicyCache, PolicyResult
 from flightdeck_sensor.core.types import (
     POLICY_FROM_SERVER,
@@ -726,8 +729,8 @@ class Session:
             self._settle_open_streams()
             try:
                 self.event_queue.flush()
-            except Exception:
-                _log.debug("Flushing settled streams at session end failed", exc_info=True)
+            except Exception as exc:
+                log_fault(_log, "send the events of settled streams before the session's end", exc)
             self._post_event(EventType.SESSION_END)
         finally:
             self._ended.set()
@@ -762,8 +765,8 @@ class Session:
             return True
         try:
             _, not_done = concurrent.futures.wait(pending, timeout=timeout)
-        except Exception:
-            _log.debug("waiting for child-session posts failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "wait for the posts of child sessions", exc, level=logging.DEBUG)
             return False
         return not not_done
 
@@ -807,8 +810,8 @@ class Session:
         try:
             _interceptor_base.drain_deferred_settles(self)
             _interceptor_base.settle_open_guards(self, lock_wait=lock_wait)
-        except Exception:
-            _log.debug("Settling open streams at session end failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "settle the streams left open at the session's end", exc)
 
     def _end_on_drain_thread(self, deadline: float) -> None:
         """The end of the session for a SIGTERM / SIGINT handler, run by
@@ -1055,8 +1058,13 @@ class Session:
                     return
                 self._framework = label
                 self._context = {**self._context, "frameworks": found}
-        except Exception:
-            _log.debug("late framework detection failed", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log,
+                "look for a framework imported since the session started",
+                exc,
+                level=logging.DEBUG,
+            )
 
     def record_mcp_server(self, fingerprint: MCPServerFingerprint) -> bool:
         """Append an MCP server fingerprint captured at initialize time.
@@ -1182,8 +1190,13 @@ class Session:
         it started it) is ignored: that context's scope ends with it."""
         try:
             _ACTIVE_SUBAGENT_SCOPE.reset(token)
-        except ValueError:
-            _log.debug("sub-agent scope exited in another context", exc_info=True)
+        except ValueError as exc:
+            log_fault(
+                _log,
+                "leave a sub-agent's scope entered in another context",
+                exc,
+                level=logging.DEBUG,
+            )
 
     @staticmethod
     def context_scope() -> SubagentScope | None:
@@ -1445,10 +1458,10 @@ class Session:
             # A body that still cannot be encoded (a cycle, a raising
             # model_dump, a non-finite float) is dropped; the session
             # events still go out.
-            _log.warning(
-                "sub-agent %s_message body is not JSON-encodable (%s); dropped",
-                direction,
-                type(exc).__name__,
+            log_fault(
+                _log,
+                f"store a sub-agent's {direction}_message, not JSON-encodable; it is dropped",
+                exc,
             )
             return None, None
         body: Any = json.loads(encoded)
@@ -1814,8 +1827,8 @@ class Session:
                 self._apply_directive(directive)
         except DirectiveError:
             raise
-        except Exception:
-            _log.warning("%s was not reported", signal, exc_info=True)
+        except Exception as exc:
+            log_fault(_log, f"report {signal}", exc)
 
     def _build_subagent_payload(
         self,
@@ -2006,8 +2019,8 @@ class Session:
         """Fetch effective policy from control plane on session start.
 
         Populates PolicyCache before the first LLM call. On any failure
-        (network error, 404, parse error), logs at debug level and proceeds
-        with empty cache. Fail open.
+        (network error, parse error), logs a warning and proceeds with an
+        empty cache. Fail open. A 404 is no failure: no policy applies.
         """
         try:
             url = (
@@ -2026,8 +2039,12 @@ class Session:
 
                 try:
                     parsed = PolicyResponseSchema.model_validate(data)
-                except ValidationError:
-                    _log.warning("preflight policy validation failed, using empty cache")
+                except ValidationError as exc:
+                    log_fault(
+                        _log,
+                        "read the token policy the control plane sent; none is in force yet",
+                        exc,
+                    )
                     return
 
                 policy_fields: dict[str, Any] = {}
@@ -2055,8 +2072,10 @@ class Session:
                     policy_fields["matched_policy_scope"] = matched_scope
                 if policy_fields:
                     self.policy.update(policy_fields)
-        except Exception:
-            _log.debug("preflight policy fetch failed, proceeding with empty cache", exc_info=True)
+        except Exception as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == HTTPStatus.NOT_FOUND:
+                return
+            log_fault(_log, "fetch the token policy; none is in force yet", exc)
 
     def _preflight_mcp_policy(self) -> None:
         """Populate the MCP Protection Policy cache from the control
@@ -2071,11 +2090,8 @@ class Session:
                 token=self.config.token,
                 flavor=self.config.agent_flavor,
             )
-        except Exception:
-            _log.debug(
-                "preflight mcp policy fetch failed, proceeding with empty cache",
-                exc_info=True,
-            )
+        except Exception as exc:
+            log_fault(_log, "fetch the MCP policy; none is in force yet", exc)
 
     # ------------------------------------------------------------------
     # Custom directives
@@ -2117,8 +2133,8 @@ class Session:
                 ]
                 if to_register:
                     self.client.register_directives(self.config.agent_flavor, to_register)
-        except Exception:
-            _log.debug("directive sync failed, proceeding without sync", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "register the custom directives with the control plane", exc)
 
     def _build_directive_context(self, child: SubagentScope | None = None) -> DirectiveContext:
         """Build an execution context for a custom directive handler: of
@@ -2202,7 +2218,7 @@ class Session:
             fingerprint = parsed_payload.fingerprint
             params = parsed_payload.parameters
         except (ValidationError, Exception) as exc:
-            _log.warning("[flightdeck] custom directive payload validation failed: %s", exc)
+            log_fault(_log, "read a custom directive; it is not run", exc)
             return
 
         reg = _directive_registry.get(name)
@@ -2242,7 +2258,7 @@ class Session:
             )
             self.send(payload)
         except Exception as exc:
-            _log.warning("[flightdeck] custom directive '%s' raised: %s", name, exc)
+            log_fault(_log, f"run custom directive {name!r}", exc)
             payload = self._build_directive_result_event(
                 name, success=False, error=str(exc), child=child
             )
@@ -2679,10 +2695,7 @@ class Session:
             try:
                 self.event_queue.flush()
             except Exception as exc:
-                _log.warning(
-                    "[flightdeck] shutdown: failed to flush acknowledgement event: %s",
-                    exc,
-                )
+                log_fault(_log, "send the acknowledgement of a shutdown before it", exc)
             with self._lock:
                 self._shutdown_requested = True
                 self._shutdown_reason = directive.reason
@@ -2710,10 +2723,7 @@ class Session:
             try:
                 self.event_queue.flush()
             except Exception as exc:
-                _log.warning(
-                    "[flightdeck] shutdown_flavor: failed to flush acknowledgement event: %s",
-                    exc,
-                )
+                log_fault(_log, "send the acknowledgement of a fleet shutdown before it", exc)
             with self._lock:
                 self._shutdown_requested = True
                 self._shutdown_reason = directive.reason

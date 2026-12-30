@@ -50,6 +50,7 @@ from flightdeck_sensor.core.exceptions import (
     DirectiveError,
     MCPPolicyBlocked,
 )
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import (
     CallDetails,
     EventType,
@@ -609,8 +610,10 @@ class SDKMethod:
             if instance._is_async and _is_coroutine_function(sdk_method):
                 return CoroutineFunctionLike(bound, sdk_method)
             return _function_like(bound, sdk_method)
-        except Exception:
-            _log.debug("SDK method %s not shaped", self._name, exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log, f"give the SDK method {self._name} its own shape", exc, level=logging.DEBUG
+            )
             return bound
 
 
@@ -629,8 +632,8 @@ def drain_deferred_settles(session: Session) -> None:
             return
         try:
             settle()
-        except Exception:
-            _log.debug("Deferred stream settle failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "settle a stream the caller dropped", exc)
 
 
 def settle_open_guards(session: Session, lock_wait: float | None = None) -> None:
@@ -662,14 +665,14 @@ def settle_open_guards(session: Session, lock_wait: float | None = None) -> None
     for call_ in pending:
         try:
             call_._settle_now()
-        except Exception:
-            _log.debug("Settling a pending call at session end failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "report a pending call at the session's end", exc)
     for guard in guards:
         try:
             if guard._session is session and guard._entered and not guard._finalized:
                 guard._settle_now()
-        except Exception:
-            _log.debug("Settling an open stream at session end failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "settle an open stream at the session's end", exc)
 
 
 # ------------------------------------------------------------------
@@ -1220,8 +1223,13 @@ def _entry_copy(
             copied[name] = _snapshot(
                 handed[1] if handed is not None and value is handed[0] else value, dump=dump
             )
-    except Exception:
-        _log.debug("Could not copy a stream's arguments on entry")
+    except Exception as exc:
+        log_fault(
+            _log,
+            "copy a stream's arguments on entry; the copy taken at the call stands",
+            exc,
+            level=logging.DEBUG,
+        )
         return None
     return copied
 
@@ -1284,8 +1292,10 @@ def _keep_the_copy_sent(
         sent = _sent_body(stream)
         if sent is not None and _holds_as_sent(call_kwargs, at_call, changed, sent):
             return
-    except Exception:
-        _log.debug("Could not tell which copy of a stream's arguments was sent")
+    except Exception as exc:
+        log_fault(
+            _log, "tell which copy of a stream's arguments was sent", exc, level=logging.DEBUG
+        )
     call_kwargs.captured = at_entry
 
 
@@ -1389,13 +1399,15 @@ def materialise_iterators(
             for name in names
             if not _holds_read_iterator(read[name])
         }
-    except RecursionError:
+    except RecursionError as exc:
         # The caller's own stack is too deep for the walk: the SDK gets
-        # the arguments as they are. The log line needs stack too.
-        with contextlib.suppress(RecursionError):
-            _log.debug(
-                "A call's arguments could not be walked for iterators; passed on as they are"
-            )
+        # the arguments as they are.
+        log_fault(
+            _log,
+            "walk a call's arguments for iterators; they are passed on as they are",
+            exc,
+            level=logging.DEBUG,
+        )
         return Arguments(kwargs, real_fn, True)
 
     generators = receiver in _GENERATOR_RECEIVERS
@@ -1578,14 +1590,6 @@ def settle_later(
     return settle
 
 
-def log_fault(log: logging.Logger, what: str, exc: Exception) -> None:
-    """The one line a fault of the sensor's own leaves when it costs a
-    call's report, or a part of it: what the sensor failed to do, and the
-    exception's class name. Never its text or its traceback, which can
-    quote the caller's content."""
-    log.warning("Failed to %s (%s)", what, type(exc).__name__)
-
-
 def _report(
     session: Session,
     provider: Provider,
@@ -1616,8 +1620,8 @@ def _report(
             )
             if defer(call_kwargs, response, settle):
                 return
-        except Exception:
-            _log.debug("Deferring a call's report failed; reporting it now", exc_info=True)
+        except Exception as fault:
+            log_fault(_log, "defer a call's report; reporting it now", fault, level=logging.DEBUG)
     try:
         child = _post_call(
             session,
@@ -1930,11 +1934,11 @@ def _call_billing_mode(session: Session, provider: Provider) -> str:
 # instead.
 _MAX_DETAIL_BYTES = 256
 
-# Stream hooks that fold the response's own content (the SDK
-# accumulators build exception messages from raw tool-call arguments), so
-# a failure is logged by class name only, never with its message or
-# traceback, whatever the capture setting.
-_CONTENT_HOOKS = frozenset({"stream_accumulator", "cost_of_stream"})
+# Stream hooks nothing stands in for: without the first the call is
+# reported without its response and tool calls, without the second without
+# its cost. A failure of any other leaves the report whole, on what the
+# other hooks and the estimate give.
+_HOOKS_WITHOUT_FALLBACK = frozenset({"stream_accumulator", "cost_of_stream"})
 
 # The cut applied to a tool_call's ``server_name``, in characters: the
 # same bound the Claude Code plugin applies to ``tool_name`` and
@@ -2016,8 +2020,13 @@ def _model_swappable(provider: Provider, kwargs: dict[str, Any]) -> bool:
         return True
     try:
         return hook(kwargs) is not False
-    except Exception:
-        _log.debug("model_swappable hook raised", exc_info=True)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "ask the provider whether the call's model can be swapped",
+            exc,
+            level=logging.DEBUG,
+        )
         return True
 
 
@@ -2307,17 +2316,17 @@ class _GuardCore(HandedToCaller):
         """A provider stream hook raised. The guard carries on without it
         (metering falls back to what the other hooks and the estimate
         give) and says so once per hook and stream rather than per chunk."""
-        if hook not in self._hooks_failed:
-            self._hooks_failed.add(hook)
-            if hook in _CONTENT_HOOKS:
-                # Class name only: the exception text can echo content.
-                _log.debug(
-                    "Provider %s hook raised (%s); stream metering degraded",
-                    hook,
-                    type(sys.exc_info()[1]).__name__,
-                )
-                return
-            _log.debug("Provider %s hook raised; stream metering degraded", hook, exc_info=True)
+        exc = sys.exc_info()[1]
+        if exc is None or hook in self._hooks_failed:
+            return
+        self._hooks_failed.add(hook)
+        missing = hook in _HOOKS_WITHOUT_FALLBACK
+        log_fault(
+            _log,
+            f"read a stream through the provider's {hook} hook",
+            exc,
+            level=logging.WARNING if missing else logging.DEBUG,
+        )
 
     def use_accumulator(self, accumulator: StreamAccumulator | None) -> None:
         """Replace the accumulator the provider gave the guard; an OpenAI
@@ -2487,11 +2496,7 @@ class _GuardCore(HandedToCaller):
                 },
             )
         except Exception as emit_exc:
-            # No exc_info: the provider exception is the active context and
-            # may echo prompt text; the failure class is enough.
-            _log.warning(
-                "Failed to emit llm_error for pre-stream exception (%s)", type(emit_exc).__name__
-            )
+            log_fault(_log, "emit llm_error for pre-stream exception", emit_exc)
 
     def _record_chunk(self, chunk: Any, *, visible: bool = True) -> None:
         """Meter one chunk. A hidden chunk (one the guard absorbs instead of
@@ -2624,10 +2629,7 @@ class _GuardCore(HandedToCaller):
                 child=child,
             )
         except Exception as emit_exc:
-            _log.warning(
-                "Failed to emit llm_error for a stream's error event (%s)",
-                type(emit_exc).__name__,
-            )
+            log_fault(_log, "emit llm_error for a stream's error event", emit_exc)
 
     @in_own_scope
     def _emit_stream_error(self, exc_val: BaseException) -> None:
@@ -2658,11 +2660,7 @@ class _GuardCore(HandedToCaller):
                 child=child,
             )
         except Exception as emit_exc:
-            # No exc_info: the provider exception is the active context and
-            # may echo prompt text; the failure class is enough.
-            _log.warning(
-                "Failed to emit llm_error for stream exception (%s)", type(emit_exc).__name__
-            )
+            log_fault(_log, "emit llm_error for stream exception", emit_exc)
 
     def _partial_block(
         self, abort_reason: str
@@ -2747,9 +2745,7 @@ class _GuardCore(HandedToCaller):
                 content_response=content_response,
             )
         except Exception as emit_exc:
-            # No exc_info: the provider exception is the active context and
-            # may echo prompt text; the failure class is enough.
-            _log.warning("Failed to post stream reconciliation event (%s)", type(emit_exc).__name__)
+            log_fault(_log, "post stream reconciliation event", emit_exc)
 
 
 class _GuardCopy:
@@ -2916,9 +2912,7 @@ class GuardedStream(_GuardCore):
             elif self._stream is not None and hasattr(self._stream, "close"):
                 self._stream.close()
         except Exception as exc:
-            # No exc_info: a provider error may be the active context and
-            # echo prompt text.
-            _log.debug("Exception closing underlying stream (%s)", type(exc).__name__)
+            log_fault(_log, "close the SDK's stream", exc, level=logging.DEBUG)
 
     def _finalize(self) -> None:
         if self._finalized or not self._entered:
@@ -3514,9 +3508,9 @@ def _twin_async_sender(sdk_method: Callable[..., Any]) -> Callable[..., Any]:
 def _settle_closed(reader: StreamReader) -> None:
     try:
         reader.settle_closed()
-    except Exception:
+    except Exception as exc:
         # Fail open: the SDK stream is closed all the same.
-        _log.debug("could not settle a closed stream", exc_info=True)
+        log_fault(_log, "settle a stream its caller closed", exc)
 
 
 def _twin_closer(sdk_method: Callable[..., Any]) -> Callable[..., Any]:
@@ -3631,8 +3625,8 @@ def sdk_stream_twin(
         return None
     try:
         return _make_twin(twin_type, reader, stream)
-    except Exception:
-        _log.debug("could not hand over %s as itself", type(stream).__name__, exc_info=True)
+    except Exception as exc:
+        log_fault(_log, f"hand over {type(stream).__name__} as itself", exc, level=logging.DEBUG)
         return None
 
 
@@ -3797,7 +3791,7 @@ class GuardedAsyncStream(_GuardCore):
                 if inspect.isawaitable(result):
                     await result
         except Exception as exc:
-            _log.debug("Exception closing underlying async stream (%s)", type(exc).__name__)
+            log_fault(_log, "close the SDK's async stream", exc, level=logging.DEBUG)
 
     async def _finalize(self) -> None:
         if self._finalized or not self._entered:
@@ -4119,10 +4113,7 @@ def _pre_call(
         try:
             session.event_queue.flush()
         except Exception as exc:
-            _log.warning(
-                "[flightdeck] policy_block: failed to flush event queue: %s",
-                exc,
-            )
+            log_fault(_log, "send a policy_block event before the call is refused", exc)
         raise BudgetExceededError(
             session_id=session.config.session_id,
             tokens_used=session.tokens_used,
@@ -4395,8 +4386,8 @@ def _post_call(
                 ),
             )
             payload["policy_decision_post"] = post_decision.as_payload_dict()
-    except Exception:
-        _log.debug("policy_decision_post evaluation failed", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "check the policy after a call", exc, level=logging.DEBUG)
 
     # output_dimensions on embeddings: small + observable summary so
     # the dashboard renders the shape chip without fetching
@@ -4437,8 +4428,8 @@ def _post_call(
     # and must not destabilise the hot path.
     try:
         invocations = provider.extract_tool_invocations(response)
-    except Exception:
-        _log.debug("extract_tool_invocations raised; skipping tool events", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "read a response's tool calls; none is reported", exc)
         invocations = []
     for inv in invocations:
         try:
@@ -4487,8 +4478,8 @@ def _post_call(
             # A framework wrap that runs the tool itself checks this, so
             # the call is not reported a second time.
             session.note_reported_tool_call(inv.tool_id)
-        except Exception:
-            _log.debug("failed to enqueue tool_call event", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "report a tool call", exc)
     return totals.child
 
 
@@ -4550,9 +4541,7 @@ def _emit_error(
             child=child,
         )
     except Exception as emit_exc:
-        # No exc_info: the provider exception is the active context and
-        # may echo prompt text; the failure class is enough.
-        _log.warning("Failed to emit llm_error event (%s)", type(emit_exc).__name__)
+        log_fault(_log, "emit llm_error event", emit_exc)
 
 
 def _enqueue_error_event(
@@ -4698,8 +4687,7 @@ def _add_token_cost_fields(
                 value = _clip_utf8(value, _MAX_DETAIL_BYTES)
             payload[key] = value
     except Exception as exc:
-        # Class name only: the exception text can echo content.
-        _log.debug("token and cost fields failed (%s)", type(exc).__name__)
+        log_fault(_log, "read a call's token and cost fields", exc)
 
 
 def _clip_utf8(value: str, max_bytes: int) -> str:
@@ -4743,8 +4731,8 @@ def _emit_stop_reason_error(
         code = None
         try:
             code = _failure_code(provider, "failure_of", response)
-        except Exception:
-            _log.debug("failure_of hook raised", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "tell whether a response says that the call failed", exc)
         if code is not None:
             classification = classify_failure_code(code, provider=name, request_id=request_id)
         else:
@@ -4758,4 +4746,4 @@ def _emit_stop_reason_error(
             session, provider, classification.to_payload(), model, latency_ms, child=child
         )
     except Exception as emit_exc:
-        _log.warning("Failed to emit llm_error for stop reason (%s)", type(emit_exc).__name__)
+        log_fault(_log, "emit llm_error for stop reason", emit_exc)

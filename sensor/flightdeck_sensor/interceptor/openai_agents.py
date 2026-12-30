@@ -70,6 +70,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from flightdeck_sensor.core.exceptions import DirectiveError
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import (
     SUBAGENT_ERROR_MESSAGE_KEY,
     SUBAGENT_ERROR_TYPE_KEY,
@@ -339,8 +340,8 @@ def _start_child(
         session.emit_subagent_session_start(
             incoming_message=incoming, context_extra=context_extra, **child.identity()
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("child session_start failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_start of an OpenAI Agents agent", exc)
 
 
 def _end_child(session: Session, child: _Child, error: dict[str, str] | None) -> None:
@@ -351,8 +352,8 @@ def _end_child(session: Session, child: _Child, error: dict[str, str] | None) ->
             outgoing_message=_message(child.output) if child.has_output else None,
             **child.identity(),
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("child session_end failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_end of an OpenAI Agents agent", exc)
 
 
 def _conversation_id(kwargs: dict[str, Any], inherited: str | None) -> str | None:
@@ -552,8 +553,8 @@ def _wrap_guardrail_run(kind: GuardrailKind, original: Callable[..., Any]) -> Ca
             await _report_guardrail(kind, self, args, kwargs, result)
         except DirectiveError:
             raise
-        except Exception:  # noqa: BLE001 - fail open
-            _log.debug("guardrail_tripwire was not reported", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fail open
+            log_fault(_log, "report guardrail_tripwire", exc)
         return result
 
     return run
@@ -593,8 +594,10 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
 async def _close_quietly(scope: _RunScope, error: BaseException | None) -> None:
     try:
         await scope.aclose_all(error)
-    except BaseException:  # noqa: BLE001 - a cancelled close must not mask the run's outcome
-        _log.debug("closing the run's child sessions failed", exc_info=True)
+    except BaseException as exc:  # noqa: BLE001 - a cancelled close must not mask the run's outcome
+        # A cancellation costs nothing: the posts go on in their thread.
+        level = logging.WARNING if isinstance(exc, Exception) else logging.DEBUG
+        log_fault(_log, "close an OpenAI Agents run's child sessions", exc, level=level)
 
 
 def _wrap_run_streamed(original: Callable[..., Any]) -> Callable[..., Any]:
@@ -650,8 +653,8 @@ def _stream_done(scope: _RunScope, task: asyncio.Future[Any]) -> None:
         else:
             error = task.exception()
         _close_off_loop(scope, error, task.get_loop())
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("closing a streamed run's child sessions failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "close a streamed OpenAI Agents run's child sessions", exc)
 
 
 def _running_loop() -> asyncio.AbstractEventLoop | None:
@@ -662,10 +665,11 @@ def _running_loop() -> asyncio.AbstractEventLoop | None:
 
 
 def _retrieve_outcome(future: asyncio.Future[Any]) -> None:
-    """Mark an executor job's outcome as retrieved, logging a failure at
-    debug level (the sensor fails open)."""
-    if not future.cancelled() and future.exception() is not None:
-        _log.debug("closing a run's child sessions failed", exc_info=future.exception())
+    """Mark an executor job's outcome as retrieved, logging a failure (the
+    sensor fails open)."""
+    error = None if future.cancelled() else future.exception()
+    if error is not None:
+        log_fault(_log, "close an OpenAI Agents run's child sessions", error)
 
 
 def _close_off_loop(
@@ -750,8 +754,13 @@ def _check_double_count(session: Session, run_config: Any) -> None:
             _double_count.shown_endpoint(endpoint),
             _double_count.DOUBLE_COUNT_ISSUE,
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("double-count check failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(
+            _log,
+            "check whether OpenAI Agents traces are exported here too",
+            exc,
+            level=logging.DEBUG,
+        )
 
 
 # ----------------------------------------------------------------------

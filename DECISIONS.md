@@ -2324,3 +2324,19 @@ each client reconnects, waits for the next subscription and loads again.
 client would have to know it); serving no HTTP until the services are up
 (events are accepted from the first moment on purpose); a test that posts again
 until a frame comes (it would hide a gap the dashboard has too).
+
+## D349 -- The sensor logs a fault's class and place, never its text or a traceback
+
+**Date:** 2026-12-30
+**Decision:** a line the Python sensor logs about an exception it caught holds
+what it failed to do, the exception's class name and the innermost frame inside
+the package (file and line), at every level and whatever `capture_prompts` says.
+One helper writes them all, and a test reads the source for any other.
+**Why:** the exception of a parser, a serializer or a provider SDK quotes what it
+was given, and a traceback shows the last line of that text, so both carry a
+prompt into the application's log with capture off. The file and line are enough
+to find the fault in the sensor's own code.
+**Rejected alternative:** a traceback at DEBUG level (an application that turns
+debug logging on has not asked for prompts in its log); the text when capture is
+on (capture says what goes to Flightdeck, not to a log file); a list of exception
+classes thought safe (it is wrong the day an SDK adds a message).

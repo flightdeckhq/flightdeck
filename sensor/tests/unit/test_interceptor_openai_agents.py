@@ -1247,7 +1247,8 @@ def test_a_failed_close_off_the_loop_is_retrieved(
         asyncio.run(go())
         gc.collect()
     assert "never retrieved" not in caplog.text
-    assert "closing a run's child sessions failed" in caplog.text
+    assert "Failed to close an OpenAI Agents run's child sessions (RuntimeError" in caplog.text
+    assert "close failed" not in caplog.text
 
 
 def test_wait_child_posts_reports_what_is_still_running() -> None:

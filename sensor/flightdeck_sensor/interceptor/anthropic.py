@@ -101,6 +101,7 @@ import logging
 import types
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.interceptor import base, raw_views
 from flightdeck_sensor.interceptor.platform import (
     PLATFORM_ANTHROPIC,
@@ -186,11 +187,11 @@ except ImportError as _layout_error:
     _OrigAsyncBetaMessages = None
     _ANTHROPIC_AVAILABLE = False
     if _anthropic_module is not None:
-        _log.warning(
-            "anthropic %s lacks the Messages resource layout the sensor patches "
-            "(needs anthropic>=%s): Anthropic calls are not metered (%s)",
-            getattr(_anthropic_module, "__version__", "?"),
-            _MIN_SDK_VERSION,
+        log_fault(
+            _log,
+            f"find the Messages resource layout the sensor patches in anthropic "
+            f"{getattr(_anthropic_module, '__version__', '?')} (needs "
+            f"anthropic>={_MIN_SDK_VERSION}); Anthropic calls are not metered",
             _layout_error,
         )
 
@@ -214,12 +215,11 @@ if _ANTHROPIC_AVAILABLE:
             (_vertex_beta_messages.AsyncMessages, True),
         )
     except (ImportError, AttributeError) as _beta_layout_error:
-        _log.warning(
-            "anthropic %s has no Bedrock / Vertex beta resources where the sensor "
-            "expects them (needs anthropic>=%s): beta.messages calls on those "
-            "clients are not metered (%s)",
-            getattr(_anthropic_module, "__version__", "?"),
-            _MIN_SDK_VERSION,
+        log_fault(
+            _log,
+            f"find the Bedrock and Vertex beta resources the sensor patches in anthropic "
+            f"{getattr(_anthropic_module, '__version__', '?')} (needs "
+            f"anthropic>={_MIN_SDK_VERSION}); beta.messages calls on those clients are not metered",
             _beta_layout_error,
         )
 

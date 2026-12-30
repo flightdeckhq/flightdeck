@@ -31,8 +31,8 @@ Claude Code plugin the CLI loads does nothing for the run, and never
 replaces the caller's hooks or ``can_use_tool``.
 
 Failure-mode posture is fail-open (sensor rule 28): an error while
-reporting or in a callback is logged at debug level, never reaches the
-caller's iteration, and allows the tool call.
+reporting or in a callback is logged, never reaches the caller's
+iteration, and allows the tool call.
 """
 
 from __future__ import annotations
@@ -53,10 +53,10 @@ from urllib.parse import urlsplit
 from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.context import framework_label
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import _sensor_version
 from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.core.types import MCPServerFingerprint
-from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
 from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
 from flightdeck_sensor.interceptor.mcp_identity import shown_form
@@ -611,7 +611,7 @@ class SdkRun:
         try:
             self._on_message(message)
         except Exception as exc:
-            base.log_fault(_log, "report a Claude Agent SDK message", exc)
+            log_fault(_log, "report a Claude Agent SDK message", exc)
 
     def _on_message(self, message: Any) -> None:
         kind = type(message).__name__
@@ -669,7 +669,7 @@ class SdkRun:
                 payload["error"] = self._run_error(result)
             self._post(payload)
         except Exception as exc:
-            base.log_fault(_log, "report the end of a Claude Agent SDK run", exc)
+            log_fault(_log, "report the end of a Claude Agent SDK run", exc)
 
     def _run_error(self, result: Any) -> dict[str, Any]:
         """``session_end.error`` of a failed run. Its ``message`` ships only
@@ -845,7 +845,7 @@ class SdkRun:
         try:
             output = self._ledger.record(call, main_loop=chain is None)
         except Exception as exc:
-            base.log_fault(_log, "count a Claude Agent SDK call; its output is an estimate", exc)
+            log_fault(_log, "count a Claude Agent SDK call; its output is an estimate", exc)
             output = usage.Output(call.counts.output, usage.ESTIMATED)
         self._send_call(chain, pending, call, output)
 
@@ -866,7 +866,7 @@ class SdkRun:
         try:
             output, unlisted = self._ledger.close_turn(result, call)
         except Exception as exc:
-            base.log_fault(
+            log_fault(
                 _log, "settle a Claude Agent SDK turn's tokens; its last output is an estimate", exc
             )
         self._streaming.clear()
@@ -1181,8 +1181,13 @@ class SdkRun:
             resolved = self._resolve_mcp_server(
                 tool_name, {"cwd": tool.cwd or self._cwd, "mcp_server": tool.mcp_server}
             )
-        except Exception:
-            _log.debug("claude_agent_sdk: no definition read for %s", tool_name, exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log,
+                f"read the definition of the MCP server of {tool_name}",
+                exc,
+                level=logging.DEBUG,
+            )
             return None
         if resolved is None or _flatten(resolved[0]) != _flatten(server):
             return None
@@ -1314,8 +1319,8 @@ class SdkRun:
                     self._notices.append(_degrade_notice(degrade_to))
             for payload in self._directive_events(action, reason, degrade_to):
                 self._post(payload)
-        except Exception:
-            _log.debug("claude_agent_sdk: applying a directive failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "apply a directive to a Claude Agent SDK run", exc)
 
     def _control_event(self, event_type: str, **fields: Any) -> dict[str, Any]:
         payload = self._payload(event_type)
@@ -1428,8 +1433,10 @@ class SdkRun:
             directive = await anyio.to_thread.run_sync(
                 self._session.client.post_heartbeat, self.session_id
             )
-        except Exception:
-            _log.debug("claude_agent_sdk: directive poll failed", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log, "poll for a directive of a Claude Agent SDK run", exc, level=logging.DEBUG
+            )
             return
         if directive is not None:
             self.apply_directive(directive)
@@ -1444,12 +1451,16 @@ class SdkRun:
             tool = self._hook_tool(data, tool_use_id)
             if tool is not None:
                 tool.started = started
-        except Exception:
-            _log.debug("claude_agent_sdk: noting a tool call failed", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log, "note the start of a Claude Agent SDK tool call", exc, level=logging.DEBUG
+            )
         try:
             await self._poll_if_idle()
-        except Exception:
-            _log.debug("claude_agent_sdk: directive poll failed", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log, "poll for a directive of a Claude Agent SDK run", exc, level=logging.DEBUG
+            )
         try:
             stopped = self._stopped
             if stopped is not None:
@@ -1477,8 +1488,10 @@ class SdkRun:
                 specific["permissionDecision"] = "deny"
                 specific["permissionDecisionReason"] = denial
             return output
-        except Exception:
-            _log.debug("claude_agent_sdk: PreToolUse callback failed; allowing", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log, "check a Claude Agent SDK tool call against the policy; it is allowed", exc
+            )
             return {}
 
     async def post_tool_use(
@@ -1514,8 +1527,8 @@ class SdkRun:
                     tool.error_text = text
             # The result may have been read first.
             self._settle(tool_use_id)
-        except Exception:
-            _log.debug("claude_agent_sdk: a tool callback failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "note the end of a Claude Agent SDK tool call", exc)
 
     async def user_prompt_submit(
         self, input_data: Any, tool_use_id: Any, context: Any
@@ -1527,8 +1540,10 @@ class SdkRun:
             if stopped is not None:
                 return {"decision": "block", "reason": _stop_message(stopped)}
             return self._take_notices("UserPromptSubmit")
-        except Exception:
-            _log.debug("claude_agent_sdk: UserPromptSubmit callback failed", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log, "check whether a Claude Agent SDK run was stopped; its prompt is allowed", exc
+            )
             return {}
 
     def _resolve_mcp_server(
@@ -1752,8 +1767,8 @@ def _observe(options: Any, transport: Any) -> tuple[SdkRun | None, Any]:
             run,
             observe_results=transport is None and observed.max_buffer_size is None,
         )
-    except Exception:
-        _log.debug("claude_agent_sdk: run not observed", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "observe a Claude Agent SDK run; the whole run goes unreported", exc)
         return None, options
     if transport is not None:
         # A custom transport is built before the options reach it, so

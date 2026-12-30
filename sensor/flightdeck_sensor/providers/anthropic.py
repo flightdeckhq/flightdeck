@@ -11,6 +11,7 @@ import logging
 from datetime import UTC
 from typing import Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers._access import given as _given
@@ -188,8 +189,13 @@ class AnthropicProvider:
                 tools=request_kwargs.get("tools", []),
             ).input_tokens
             return count, "tiktoken"
-        except Exception:
-            _log.debug("SDK count_tokens failed, using char heuristic", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log,
+                "count a call's tokens with the SDK; estimating them from its characters",
+                exc,
+                level=logging.DEBUG,
+            )
 
         try:
             messages = request_kwargs.get("messages", [])
@@ -197,8 +203,8 @@ class AnthropicProvider:
             tools = request_kwargs.get("tools", [])
             text = str(messages) + str(system) + str(tools)
             return len(text) // _CHARS_PER_TOKEN_ESTIMATE, "heuristic"
-        except Exception:
-            _log.debug("char estimation failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "estimate a call's tokens", exc)
             return 0, "none"
 
     def extract_response_metadata(self, response: Any) -> dict[str, Any] | None:
@@ -243,8 +249,8 @@ class AnthropicProvider:
                         out[dst] = val
                 else:
                     out[dst] = val
-        except Exception:
-            _log.debug("extract_response_metadata failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a response's headers", exc, level=logging.DEBUG)
         return out or None
 
     def extract_output_dimensions(self, response: Any) -> dict[str, int] | None:
@@ -511,8 +517,8 @@ class AnthropicProvider:
                 event_id="",  # Filled by caller
                 captured_at=datetime.now(UTC).isoformat(),
             )
-        except Exception:
-            _log.debug("extract_content failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None
 
     def get_model(self, request_kwargs: dict[str, Any]) -> str:
@@ -564,8 +570,8 @@ class AnthropicProvider:
                     )
                 )
             return invocations
-        except Exception:
-            _log.debug("extract_tool_invocations failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a response's tool calls; none is reported", exc)
             return []
 
 

@@ -290,6 +290,7 @@ flightdeck/
 │   │   │   ├── errors.py       # Provider exception or non-success stop reason → structured llm_error taxonomy + payload wrapper
 │   │   │   ├── exceptions.py   # BudgetExceededError, DirectiveError, ConfigurationError
 │   │   │   ├── containers.py   # One-step copy of a dict other code may be writing into
+│   │   │   ├── faults.py       # The log line of a fault the sensor caught: class name and place, never its text
 │   │   │   ├── tool_capture.py # event_content envelope for a captured tool call (MCP, LLM-side, Agent SDK)
 │   │   │   └── import_hook.py  # sys.meta_path finder: runs patch() for an SDK as the application imports it
 │   │   ├── transport/
@@ -347,6 +348,7 @@ flightdeck/
 │           ├── test_deferred_stream_unread.py
 │           ├── test_egress_url_validation.py
 │           ├── test_errors.py
+│           ├── test_fault_log_lines.py
 │           ├── test_framework_attribution.py
 │           ├── test_identity_vectors.py
 │           ├── test_import_hook.py
@@ -746,16 +748,32 @@ The sensor fails open on a fault of its own. When it fails while it
 builds or sends the report of a call (the `post_call`, `embeddings` or
 `llm_error` event), on every path a call can take (plain or streamed,
 sync or async, through a raw or a streaming view, a Gemini background
-run, a Claude Agent SDK run), it loses that report, logs one WARNING
-with the exception's class name alone (its text can quote the caller's
-content), and never changes the caller's result or raises into the
-caller's call. What reaches the caller, on purpose, is the provider
+run, a Claude Agent SDK run), it loses that report, logs one WARNING,
+and never changes the caller's result or raises into the caller's call. What reaches the caller, on purpose, is the provider
 call's own exception, the exceptions the sensor raises to stop a call
 (`BudgetExceededError`, `DirectiveError`, `MCPPolicyBlocked`), and
 anything that is not an `Exception` (`KeyboardInterrupt`, `SystemExit`,
 a cancellation). Work before the request is not covered: a fault while
 the sensor walks the arguments, copies them for content or builds the
 `pre_call` is raised, with nothing sent.
+
+What the sensor logs about a fault it caught says what it failed to do,
+the exception's class name, and where in the sensor's own code it was
+raised, the innermost frame inside the package: `Failed to post
+post_call (RuntimeError at interceptor/base.py:1045)`. The line never
+holds the exception's text or a traceback, at any level and whatever the
+capture setting, because either can quote the caller's content.
+`core/faults.py` writes every such line, and a unit test reads the
+package's source and fails when any other logging call is given an
+exception. Three lines of the transport are that test's only exceptions,
+because they quote the connection's own error or an HTTP status: a
+control plane that cannot be reached, an attempt that is tried again, and
+an event that was refused. The level says what the fault cost. It is a WARNING when
+something is missing in Flightdeck or was not enforced: an event, a run,
+a child session, a call's content, tool calls, tokens or cost, a policy
+that could not be fetched (a 404 is not one: it means there is none), a
+directive that was not applied. It is a DEBUG line when the sensor goes
+on another way, such as a rougher estimate.
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in
@@ -3724,7 +3742,7 @@ policy can un-stick the forced state if the server retracts the degrade.
 source="server")` regardless of token thresholds. Required because the
 worker's policy evaluator may issue a DEGRADE directive based on its own
 cumulative count without populating the sensor's local `degrade_at_pct`
-cache (preflight policy fetch can fail silently).
+cache (the preflight policy fetch can fail).
 
 A DEGRADE addressed to a child is kept on the child's scope and swaps the
 model of that child's calls and of the children running inside it only.

@@ -74,7 +74,7 @@ _STATUS_TO_TYPE: dict[int, ErrorType] = {
 def _cost_basis(result: Any) -> str | None:
     """How Claude Code priced the run's models, when it says."""
     usage = getattr(result, "model_usage", None)
-    entries = usage.values() if isinstance(usage, dict) else ()
+    entries = list(usage.values()) if isinstance(usage, dict) else []
     bases = {e.get("costBasis") for e in entries if isinstance(e, dict)}
     if len(bases) > 1:
         return _MIXED

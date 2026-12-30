@@ -35,6 +35,7 @@ import {
 import { bucketFor, groupChildrenUnderParents } from "@/lib/fleet-ordering";
 import { deriveRelationship, scrollToAgentRow } from "@/lib/relationship";
 import { eventsCache } from "@/hooks/useSessionEvents";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 
 /**
  * Space between the label strip (where the AgentStatusBadge sits) and
@@ -770,8 +771,38 @@ export function Timeline({
         // Drawn as run lanes, and never virtualized: the lane sizing
         // counts the lanes in the DOM, and the modal holds few rows.
         rendered.push(
-          <RunLanes
-            key={f.flavor}
+          <SwimlaneRowBoundary key={f.flavor} flavor={f.flavor}>
+            <RunLanes
+              flavor={f.flavor}
+              agentName={f.agent_name}
+              clientType={f.client_type ?? undefined}
+              telemetry={f.telemetry ?? undefined}
+              agentType={f.agent_type}
+              sessions={f.sessions}
+              scale={scale}
+              onSessionClick={onNodeClick}
+              timelineWidth={timelineWidth}
+              leftPanelWidth={leftPanelWidth}
+              activeFilter={activeFilter}
+              sessionVersions={sessionVersions}
+              matchingSessionIds={matchingSessionIds}
+              topology={topologyByFlavor.get(f.flavor) ?? "root"}
+              onScrollToAgent={scrollToAgentRow}
+              laneHeight={runLaneHeight}
+              laneViewport={laneViewport}
+              nowX={nowX}
+              runLink={runLink}
+              runFilter={runFilter}
+              onRunFilter={onRunFilter}
+            />
+          </SwimlaneRowBoundary>,
+        );
+        if (!isChild) prevBucket = b;
+        continue;
+      }
+      rendered.push(
+        <SwimlaneRowBoundary key={f.flavor} flavor={f.flavor}>
+          <VirtualizedSwimLane
             flavor={f.flavor}
             agentName={f.agent_name}
             clientType={f.client_type ?? undefined}
@@ -786,44 +817,16 @@ export function Timeline({
             sessionVersions={sessionVersions}
             matchingSessionIds={matchingSessionIds}
             topology={topologyByFlavor.get(f.flavor) ?? "root"}
+            onExpandRuns={onExpandRuns}
+            // Clicking the relationship pill jumps to another agent's
+            // swimlane row by its agent_id (see
+            // lib/relationship.ts::scrollToAgentRow for the shared
+            // rationale on the intentional querySelector bypass of React
+            // refs). One stable function, so a Timeline render does not
+            // re-render every row for a new handler.
             onScrollToAgent={scrollToAgentRow}
-            laneHeight={runLaneHeight}
-            laneViewport={laneViewport}
-            nowX={nowX}
-            runLink={runLink}
-            runFilter={runFilter}
-            onRunFilter={onRunFilter}
-          />,
-        );
-        if (!isChild) prevBucket = b;
-        continue;
-      }
-      rendered.push(
-        <VirtualizedSwimLane
-          key={f.flavor}
-          flavor={f.flavor}
-          agentName={f.agent_name}
-          clientType={f.client_type ?? undefined}
-          telemetry={f.telemetry ?? undefined}
-          agentType={f.agent_type}
-          sessions={f.sessions}
-          scale={scale}
-          onSessionClick={onNodeClick}
-          timelineWidth={timelineWidth}
-          leftPanelWidth={leftPanelWidth}
-          activeFilter={activeFilter}
-          sessionVersions={sessionVersions}
-          matchingSessionIds={matchingSessionIds}
-          topology={topologyByFlavor.get(f.flavor) ?? "root"}
-          onExpandRuns={onExpandRuns}
-          // Clicking the relationship pill jumps to another agent's
-          // swimlane row by its agent_id (see
-          // lib/relationship.ts::scrollToAgentRow for the shared
-          // rationale on the intentional querySelector bypass of React
-          // refs). One stable function, so a Timeline render does not
-          // re-render every row for a new handler.
-          onScrollToAgent={scrollToAgentRow}
-        />,
+          />
+        </SwimlaneRowBoundary>,
       );
       // Only update prevBucket on root rows. Children inherit their
       // parent's cluster scope; advancing prevBucket on a child
@@ -1153,5 +1156,24 @@ export function Timeline({
         {swimlaneRows}
       </div>
     </div>
+  );
+}
+
+/** One agent's row, or its group of run lanes: a run that cannot be drawn
+ *  costs its agent's row. The notice keeps to the visible left edge as the
+ *  label strip does, and the row's agent id, which a click on a
+ *  relationship pill scrolls to. */
+function SwimlaneRowBoundary({ flavor, children }: { flavor: string; children: React.ReactNode }) {
+  return (
+    <ErrorBoundary
+      resetKey={flavor}
+      fallback={(error) => (
+        <div data-agent-id={flavor} className="flex h-12 items-center border-b border-border-subtle bg-surface">
+          <ErrorNotice kind="row" className="sticky left-0 px-3" {...error} />
+        </div>
+      )}
+    >
+      {children}
+    </ErrorBoundary>
   );
 }

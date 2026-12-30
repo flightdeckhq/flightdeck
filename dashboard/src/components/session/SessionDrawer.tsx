@@ -44,7 +44,6 @@ import {
   attachmentStartIds,
   endedInterrupted,
   getBadge,
-  getSummaryRows,
   runStateLabel,
   truncateSessionId,
 } from "@/lib/events";
@@ -57,6 +56,8 @@ import {
   getOrchestrationLabel,
 } from "@/components/ui/OrchestrationIcon";
 import { SyntaxJson } from "@/components/ui/syntax-json";
+import { DrawerErrorBoundary, ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
+import { EventSummaryRows } from "@/components/fleet/EventDetailDrawer";
 import { eventsCache, fullHistoryLoaded, mergeSessionEvents } from "@/hooks/useSessionEvents";
 import type { AgentEvent, Session as SessionType } from "@/lib/types";
 
@@ -326,7 +327,15 @@ interface SessionDrawerProps {
   onBack?: () => void;
 }
 
-export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDirectEvent, version = 0, initialTab, onSwitchSession, backLabel, onBack }: SessionDrawerProps) {
+export function SessionDrawer(props: SessionDrawerProps) {
+  return (
+    <DrawerErrorBoundary resetKey={props.sessionId} onClose={props.onClose} className="z-40">
+      <RunPanel {...props} />
+    </DrawerErrorBoundary>
+  );
+}
+
+function RunPanel({ sessionId, onClose, directEventDetail, onClearDirectEvent, version = 0, initialTab, onSwitchSession, backLabel, onBack }: SessionDrawerProps) {
   // Page-size pill state. Resets to DEFAULT_EVENTS_LIMIT on every
   // drawer open (no localStorage per Supervisor directive for v0.3.0)
   // so a user tuning down to 50 on one session doesn't silently carry
@@ -907,140 +916,87 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
               graceful even on zero events. */}
           {!activeDetailEvent && data && (
             <>
-              {/* Claude Code session badge — only renders for sessions
-                  produced by the Claude Code plugin. Sits above the
-                  metadata bar so a platform engineer opening the drawer
-                  immediately sees "this is a developer Claude Code
-                  session" rather than having to infer it from the
-                  flavor text. Version is pulled from
-                  context.frameworks["claude-code/<ver>"]; absent
-                  versions collapse to just "Claude Code". */}
-              {isClaudeCodeSession(data.session) && (
-                <div
-                  data-testid="claude-code-badge"
-                  className="flex items-center gap-2 px-4 py-2"
-                  style={{
-                    borderBottom: "1px solid var(--border-subtle)",
-                    background: "var(--accent-glow)",
-                  }}
-                >
-                  {/* The visible "Claude Code" label sits right next
-                      to the icon, so we suppress the icon's own
-                      tooltip/aria-label to avoid screen readers
-                      announcing the tool name twice. */}
-                  <ClaudeCodeLogo size={20} title="" />
-                  <span
-                    className="text-[13px] font-semibold"
-                    style={{ color: "var(--text)" }}
-                  >
-                    {/* S-LBL-2 centralisation: the visible label
-                        comes from the shared CLIENT_TYPE_LABEL map
-                        so the drawer badge can never diverge from
-                        the Fleet pill / Investigate AGENT facet
-                        pill / AgentTable client column. */}
-                    {CLIENT_TYPE_LABEL[ClientType.ClaudeCode]}
-                  </span>
-                  {/* Matches the CODING AGENT pill the Investigate
-                      table (pages/Investigate.tsx) and Fleet sidebar
-                      (components/fleet/FleetPanel.tsx) render next to
-                      the flavor name. Same component, same gating via
-                      isClaudeCodeSession, so the three surfaces stay
-                      aligned. */}
-                  <CodingAgentBadge />
-                  {(() => {
-                    const v = getClaudeCodeVersion(data.session);
-                    return v ? (
-                      <span
-                        className="font-mono text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        v{v}
-                      </span>
-                    ) : null;
-                  })()}
-                  {/* How the session reports: "via OpenTelemetry"
-                      (an exporter, observe only) or "via plugin".
-                      Spelled out here, where there is room; the
-                      compact rows carry the OTel pill instead. */}
-                  <span
-                    data-testid="session-source-label"
-                    data-telemetry={
-                      isOtlpSession(data.session) ? TELEMETRY_OTLP : "plugin"
-                    }
-                    className="text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                    title={
-                      isOtlpSession(data.session)
-                        ? OTLP_SOURCE_DESCRIPTION
-                        : "Reported by the Flightdeck Claude Code plugin"
-                    }
-                  >
-                    {isOtlpSession(data.session)
-                      ? `via ${OTLP_SOURCE_LABEL}`
-                      : "via plugin"}
-                    {isOtlpSession(data.session) && (
-                      <span className="sr-only">
-                        {`: ${OBSERVE_ONLY_NOTE}`}
-                      </span>
-                    )}
-                  </span>
-                  <DrawerRelationshipPill
-                    parentSessionId={data.session.parent_session_id ?? null}
-                    parentAgentLabel={parentAgentLabel}
-                    childCount={childCount}
-                    onOpenParent={() => {
-                      const pid = data.session.parent_session_id;
-                      if (!pid) return;
-                      if (onSwitchSession) onSwitchSession(pid);
-                    }}
-                    onOpenSubAgents={() => setActiveTab("sub-agents")}
-                  />
-                </div>
-              )}
-              {/* Non-Claude-Code sessions don't have the chunky
-                  branding bar but still need the headline relationship
-                  pill. Render a slim badge row under the same border-
-                  bottom + accent-glow treatment so the visual rhythm
-                  matches the Claude Code variant. The row collapses
-                  entirely when the session is lone (no parent, no
-                  children) so direct-SDK root sessions don't gain
-                  empty chrome. */}
-              {/* An agent framework's run reported over OpenTelemetry
-                  (Pydantic AI, Strands, OpenAI Agents, Google ADK):
-                  the framework and its version, how it reports, the
-                  trace the run came in, and whether the session holds
-                  the trace's calls that no named agent made. Same row
-                  treatment as the Claude Code badge above, without
-                  its exporter tooltip. */}
-              {!isClaudeCodeSession(data.session) && isOtlpSession(data.session) && (
-                <OtelSessionBadge
-                  session={data.session}
-                  relationship={
-                    <DrawerRelationshipPill
-                      parentSessionId={data.session.parent_session_id ?? null}
-                      parentAgentLabel={parentAgentLabel}
-                      childCount={childCount}
-                      onOpenParent={() => {
-                        const pid = data.session.parent_session_id;
-                        if (!pid) return;
-                        if (onSwitchSession) onSwitchSession(pid);
-                      }}
-                      onOpenSubAgents={() => setActiveTab("sub-agents")}
-                    />
-                  }
-                />
-              )}
-              {!isClaudeCodeSession(data.session) &&
-                !isOtlpSession(data.session) &&
-                (data.session.parent_session_id || childCount > 0) && (
+              <ErrorBoundary
+                resetKey={sessionId}
+                fallback={(error) => <ErrorNotice kind="part" className="shrink-0 border-b border-border-subtle" {...error} />}
+              >
+                {/* Claude Code session badge — only renders for sessions
+                    produced by the Claude Code plugin. Sits above the
+                    metadata bar so a platform engineer opening the drawer
+                    immediately sees "this is a developer Claude Code
+                    session" rather than having to infer it from the
+                    flavor text. Version is pulled from
+                    context.frameworks["claude-code/<ver>"]; absent
+                    versions collapse to just "Claude Code". */}
+                {isClaudeCodeSession(data.session) && (
                   <div
-                    data-testid="session-headline-relationship"
+                    data-testid="claude-code-badge"
                     className="flex items-center gap-2 px-4 py-2"
                     style={{
                       borderBottom: "1px solid var(--border-subtle)",
                       background: "var(--accent-glow)",
                     }}
                   >
+                    {/* The visible "Claude Code" label sits right next
+                        to the icon, so we suppress the icon's own
+                        tooltip/aria-label to avoid screen readers
+                        announcing the tool name twice. */}
+                    <ClaudeCodeLogo size={20} title="" />
+                    <span
+                      className="text-[13px] font-semibold"
+                      style={{ color: "var(--text)" }}
+                    >
+                      {/* S-LBL-2 centralisation: the visible label
+                          comes from the shared CLIENT_TYPE_LABEL map
+                          so the drawer badge can never diverge from
+                          the Fleet pill / Investigate AGENT facet
+                          pill / AgentTable client column. */}
+                      {CLIENT_TYPE_LABEL[ClientType.ClaudeCode]}
+                    </span>
+                    {/* Matches the CODING AGENT pill the Investigate
+                        table (pages/Investigate.tsx) and Fleet sidebar
+                        (components/fleet/FleetPanel.tsx) render next to
+                        the flavor name. Same component, same gating via
+                        isClaudeCodeSession, so the three surfaces stay
+                        aligned. */}
+                    <CodingAgentBadge />
+                    {(() => {
+                      const v = getClaudeCodeVersion(data.session);
+                      return v ? (
+                        <span
+                          className="font-mono text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          v{v}
+                        </span>
+                      ) : null;
+                    })()}
+                    {/* How the session reports: "via OpenTelemetry"
+                        (an exporter, observe only) or "via plugin".
+                        Spelled out here, where there is room; the
+                        compact rows carry the OTel pill instead. */}
+                    <span
+                      data-testid="session-source-label"
+                      data-telemetry={
+                        isOtlpSession(data.session) ? TELEMETRY_OTLP : "plugin"
+                      }
+                      className="text-[11px]"
+                      style={{ color: "var(--text-muted)" }}
+                      title={
+                        isOtlpSession(data.session)
+                          ? OTLP_SOURCE_DESCRIPTION
+                          : "Reported by the Flightdeck Claude Code plugin"
+                      }
+                    >
+                      {isOtlpSession(data.session)
+                        ? `via ${OTLP_SOURCE_LABEL}`
+                        : "via plugin"}
+                      {isOtlpSession(data.session) && (
+                        <span className="sr-only">
+                          {`: ${OBSERVE_ONLY_NOTE}`}
+                        </span>
+                      )}
+                    </span>
                     <DrawerRelationshipPill
                       parentSessionId={data.session.parent_session_id ?? null}
                       parentAgentLabel={parentAgentLabel}
@@ -1054,37 +1010,96 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                     />
                   </div>
                 )}
-              {/* Metadata bar — labelled grid. Auto-fits items into a
-                  flowing two-row layout (identity on top, metrics
-                  below) so the bar doesn't wrap unreadably on the
-                  520px drawer. Each cell renders a small uppercase
-                  label above a mono value; OS / orchestration icons
-                  sit inline with the Platform field, the provider
-                  logo sits inline with the Model field. */}
-              <MetadataBar session={data.session} outdated={outdated} />
+                {/* Non-Claude-Code sessions don't have the chunky
+                    branding bar but still need the headline relationship
+                    pill. Render a slim badge row under the same border-
+                    bottom + accent-glow treatment so the visual rhythm
+                    matches the Claude Code variant. The row collapses
+                    entirely when the session is lone (no parent, no
+                    children) so direct-SDK root sessions don't gain
+                    empty chrome. */}
+                {/* An agent framework's run reported over OpenTelemetry
+                    (Pydantic AI, Strands, OpenAI Agents, Google ADK):
+                    the framework and its version, how it reports, the
+                    trace the run came in, and whether the session holds
+                    the trace's calls that no named agent made. Same row
+                    treatment as the Claude Code badge above, without
+                    its exporter tooltip. */}
+                {!isClaudeCodeSession(data.session) && isOtlpSession(data.session) && (
+                  <OtelSessionBadge
+                    session={data.session}
+                    relationship={
+                      <DrawerRelationshipPill
+                        parentSessionId={data.session.parent_session_id ?? null}
+                        parentAgentLabel={parentAgentLabel}
+                        childCount={childCount}
+                        onOpenParent={() => {
+                          const pid = data.session.parent_session_id;
+                          if (!pid) return;
+                          if (onSwitchSession) onSwitchSession(pid);
+                        }}
+                        onOpenSubAgents={() => setActiveTab("sub-agents")}
+                      />
+                    }
+                  />
+                )}
+                {!isClaudeCodeSession(data.session) &&
+                  !isOtlpSession(data.session) &&
+                  (data.session.parent_session_id || childCount > 0) && (
+                    <div
+                      data-testid="session-headline-relationship"
+                      className="flex items-center gap-2 px-4 py-2"
+                      style={{
+                        borderBottom: "1px solid var(--border-subtle)",
+                        background: "var(--accent-glow)",
+                      }}
+                    >
+                      <DrawerRelationshipPill
+                        parentSessionId={data.session.parent_session_id ?? null}
+                        parentAgentLabel={parentAgentLabel}
+                        childCount={childCount}
+                        onOpenParent={() => {
+                          const pid = data.session.parent_session_id;
+                          if (!pid) return;
+                          if (onSwitchSession) onSwitchSession(pid);
+                        }}
+                        onOpenSubAgents={() => setActiveTab("sub-agents")}
+                      />
+                    </div>
+                  )}
+                {/* Metadata bar — labelled grid. Auto-fits items into a
+                    flowing two-row layout (identity on top, metrics
+                    below) so the bar doesn't wrap unreadably on the
+                    520px drawer. Each cell renders a small uppercase
+                    label above a mono value; OS / orchestration icons
+                    sit inline with the Platform field, the provider
+                    logo sits inline with the Model field. */}
+                <MetadataBar session={data.session} outdated={outdated} />
 
 
-              {/* Runtime context panel — only renders when the session
-                  has a non-empty `context` object (set once at sensor
-                  init from the pluggable collector chain). Collapsed by
-                  default to keep the drawer chrome compact. */}
-              <RuntimePanel
-                context={data.session.context}
-                expanded={runtimeExpanded}
-                onToggle={() => setRuntimeExpanded((v) => !v)}
-              />
+                {/* Runtime context panel — only renders when the session
+                    has a non-empty `context` object (set once at sensor
+                    init from the pluggable collector chain). Collapsed by
+                    default to keep the drawer chrome compact. */}
+                <RuntimePanel
+                  context={data.session.context}
+                  expanded={runtimeExpanded}
+                  onToggle={() => setRuntimeExpanded((v) => !v)}
+                />
 
-              {/* MCP servers panel. Hidden when the session
-                  connected to no MCP server (the array is missing or
-                  empty). At-rest the row shows ``name · transport`` per
-                  server; expanded reveals the full fingerprint
-                  (version, protocol, capabilities, instructions). */}
-              <MCPServersPanel
-                context={data.session.context}
-                flavor={data.session.flavor ?? null}
-                expanded={mcpServersExpanded}
-                onToggle={() => setMcpServersExpanded((v) => !v)}
-              />
+                {/* MCP servers panel. Hidden when the session
+                    connected to no MCP server (the array is missing or
+                    empty). At-rest the row shows ``name · transport`` per
+                    server; expanded reveals the full fingerprint
+                    (version, protocol, capabilities, instructions). */}
+                <MCPServersPanel
+                  context={data.session.context}
+                  flavor={data.session.flavor ?? null}
+                  expanded={mcpServersExpanded}
+                  onToggle={() => setMcpServersExpanded((v) => !v)}
+                />
+
+              </ErrorBoundary>
 
               {/* Tab bar -- "Directives" tab only renders when the
                   session's flavor has at least one registered
@@ -1151,108 +1166,113 @@ export function SessionDrawer({ sessionId, onClose, directEventDetail, onClearDi
                   scrollPositions.current.set(contentView, e.currentTarget.scrollTop);
                 }}
               >
-                {activeTab === "timeline" && (
-                  <EventFeed
-                    events={displayEvents}
-                    attachments={data?.attachments ?? []}
-                    fullHistory={sessionId !== null && fullHistoryLoaded.has(sessionId)}
-                    expandedEventId={expandedEventId}
-                    onToggleExpand={(id) => setExpandedEventId(expandedEventId === id ? null : id)}
-                    onViewPrompts={handleViewPrompts}
-                    onOpenDetail={(event) => {
-                      focusOpenedDetail.current = true;
-                      setInternalDetailEvent(event);
-                    }}
-                    eventsLimit={eventsLimit}
-                    onLimitChange={handleLimitChange}
-                    hasMoreOlder={hasMoreOlder}
-                    loadingOlder={loadingOlder}
-                    onLoadOlder={handleLoadOlder}
-                  />
-                )}
-                {activeTab === "prompts" && (
-                  <PromptsTab
-                    session={data?.session ?? null}
-                    events={displayEvents}
-                    selectedEventId={selectedEventId}
-                    focusedEventId={focusedPromptEventId}
-                    onSelectEvent={(id) => {
-                      if (id !== null) {
-                        // A call opened from the list opens at its top;
-                        // Back returns to its row, where it is now.
-                        scrollPositions.current.delete(tabContentView("prompts", id));
-                        const el = tabContentRef.current;
-                        const row = el ? promptsRowIn(el, id) : null;
-                        openedPromptRow.current = { id, offsetTop: el && row ? offsetIn(el, row) : null };
-                        focusOpenedCall.current = true;
-                      }
-                      setSelectedEventId(id);
-                      // Clear the focused-row treatment only when
-                      // the user selects a different event from the
-                      // list. When id === null (Back to event
-                      // list), preserve focus so the origin row is
-                      // still highlighted -- that's what makes the
-                      // Timeline → detail → Back round trip land
-                      // the user back on their originating row.
-                      if (id !== null && id !== focusedPromptEventId) {
-                        setFocusedPromptEventId(null);
-                      }
-                    }}
-                  />
-                )}
-                {activeTab === "sub-agents" && (
-                  <SubAgentsTab
-                    session={data.session}
-                    events={drawerEvents}
-                    onOpenSession={(id, tab) => {
-                      // When the SubAgentsTab signals a target tab
-                      // (e.g. "View N more in Timeline tab" footer
-                      // click), switch tabs locally before the
-                      // session rebind. The local activeTab state
-                      // persists across the rebind because the host
-                      // page's onSwitchSession passes initialTab=
-                      // undefined, and the initial-tab request only
-                      // re-applies when initialTab is truthy. Net
-                      // result: drawer rebinds to the new session
-                      // AND lands on the requested tab without
-                      // every host page needing to thread a tab
-                      // hint of its own.
-                      if (tab) setActiveTab(tab);
-                      if (onSwitchSession) {
-                        onSwitchSession(id, tab);
-                      } else {
-                        // Legacy fallback: close the drawer and let
-                        // the URL state pick up. Pages that wire
-                        // ``onSwitchSession`` skip this branch and
-                        // get an in-place rebind without flicker.
-                        // Synchronous URL update — onClose() returns
-                        // synchronously so React has already committed
-                        // the close-drawer render by the time the
-                        // location assignment fires. The previous
-                        // setTimeout(0) wrapper was a banned pattern
-                        // (typescript guidelines: "no setTimeout(0)
-                        // to wait for the next tick") and added no
-                        // value vs the synchronous form.
-                        onClose();
-                        window.location.search = `session=${encodeURIComponent(id)}`;
-                      }
-                    }}
-                  />
-                )}
-                {activeTab === "directives" && (
-                  <div
-                    className="p-3"
-                    data-testid="directives-tab-content"
-                  >
-                    {flavorDirectives.map((d) => (
-                      <DirectiveCard
-                        key={d.id}
-                        directive={d}
-                        sessionId={data.session.session_id}
-                      />
-                    ))}
-                  </div>
-                )}
+                <ErrorBoundary
+                  resetKey={contentView}
+                  fallback={(error) => <ErrorNotice kind="part" {...error} />}
+                >
+                  {activeTab === "timeline" && (
+                    <EventFeed
+                      events={displayEvents}
+                      attachments={data?.attachments ?? []}
+                      fullHistory={sessionId !== null && fullHistoryLoaded.has(sessionId)}
+                      expandedEventId={expandedEventId}
+                      onToggleExpand={(id) => setExpandedEventId(expandedEventId === id ? null : id)}
+                      onViewPrompts={handleViewPrompts}
+                      onOpenDetail={(event) => {
+                        focusOpenedDetail.current = true;
+                        setInternalDetailEvent(event);
+                      }}
+                      eventsLimit={eventsLimit}
+                      onLimitChange={handleLimitChange}
+                      hasMoreOlder={hasMoreOlder}
+                      loadingOlder={loadingOlder}
+                      onLoadOlder={handleLoadOlder}
+                    />
+                  )}
+                  {activeTab === "prompts" && (
+                    <PromptsTab
+                      session={data?.session ?? null}
+                      events={displayEvents}
+                      selectedEventId={selectedEventId}
+                      focusedEventId={focusedPromptEventId}
+                      onSelectEvent={(id) => {
+                        if (id !== null) {
+                          // A call opened from the list opens at its top;
+                          // Back returns to its row, where it is now.
+                          scrollPositions.current.delete(tabContentView("prompts", id));
+                          const el = tabContentRef.current;
+                          const row = el ? promptsRowIn(el, id) : null;
+                          openedPromptRow.current = { id, offsetTop: el && row ? offsetIn(el, row) : null };
+                          focusOpenedCall.current = true;
+                        }
+                        setSelectedEventId(id);
+                        // Clear the focused-row treatment only when
+                        // the user selects a different event from the
+                        // list. When id === null (Back to event
+                        // list), preserve focus so the origin row is
+                        // still highlighted -- that's what makes the
+                        // Timeline → detail → Back round trip land
+                        // the user back on their originating row.
+                        if (id !== null && id !== focusedPromptEventId) {
+                          setFocusedPromptEventId(null);
+                        }
+                      }}
+                    />
+                  )}
+                  {activeTab === "sub-agents" && (
+                    <SubAgentsTab
+                      session={data.session}
+                      events={drawerEvents}
+                      onOpenSession={(id, tab) => {
+                        // When the SubAgentsTab signals a target tab
+                        // (e.g. "View N more in Timeline tab" footer
+                        // click), switch tabs locally before the
+                        // session rebind. The local activeTab state
+                        // persists across the rebind because the host
+                        // page's onSwitchSession passes initialTab=
+                        // undefined, and the initial-tab request only
+                        // re-applies when initialTab is truthy. Net
+                        // result: drawer rebinds to the new session
+                        // AND lands on the requested tab without
+                        // every host page needing to thread a tab
+                        // hint of its own.
+                        if (tab) setActiveTab(tab);
+                        if (onSwitchSession) {
+                          onSwitchSession(id, tab);
+                        } else {
+                          // Legacy fallback: close the drawer and let
+                          // the URL state pick up. Pages that wire
+                          // ``onSwitchSession`` skip this branch and
+                          // get an in-place rebind without flicker.
+                          // Synchronous URL update — onClose() returns
+                          // synchronously so React has already committed
+                          // the close-drawer render by the time the
+                          // location assignment fires. The previous
+                          // setTimeout(0) wrapper was a banned pattern
+                          // (typescript guidelines: "no setTimeout(0)
+                          // to wait for the next tick") and added no
+                          // value vs the synchronous form.
+                          onClose();
+                          window.location.search = `session=${encodeURIComponent(id)}`;
+                        }
+                      }}
+                    />
+                  )}
+                  {activeTab === "directives" && (
+                    <div
+                      className="p-3"
+                      data-testid="directives-tab-content"
+                    >
+                      {flavorDirectives.map((d) => (
+                        <DirectiveCard
+                          key={d.id}
+                          directive={d}
+                          sessionId={data.session.session_id}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </ErrorBoundary>
               </div>
             </>
           )}
@@ -2139,17 +2159,31 @@ function EventFeed({
         // expand-into-ExpandedEvent on click — all match this tab
         // byte-for-byte). Don't inline-duplicate this row again;
         // shape changes belong in EventRow.tsx.
-        events.map((event) => (
-          <EventRow
-            key={event.id}
-            event={event}
-            isAttachment={attachIds.has(event.id)}
-            isExpanded={expandedEventId === event.id}
-            onToggleExpand={onToggleExpand}
-            onViewPrompts={onViewPrompts}
-            onOpenDetail={onOpenDetail}
-          />
-        ))
+        events.map((event) => {
+          const isExpanded = expandedEventId === event.id;
+          return (
+            // Whether the row is open is part of what it shows: one that
+            // failed open is drawn again once another row opens.
+            <ErrorBoundary
+              key={event.id}
+              resetKey={`${event.id}|${isExpanded}`}
+              fallback={(error) => (
+                <div className="border-b border-border-subtle px-3 py-2">
+                  <ErrorNotice kind="row" {...error} />
+                </div>
+              )}
+            >
+              <EventRow
+                event={event}
+                isAttachment={attachIds.has(event.id)}
+                isExpanded={isExpanded}
+                onToggleExpand={onToggleExpand}
+                onViewPrompts={onViewPrompts}
+                onOpenDetail={onOpenDetail}
+              />
+            </ErrorBoundary>
+          );
+        })
       )}
       {events.length > 0 && hasMoreOlder && (
         <button
@@ -2261,7 +2295,6 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
   }
   const event = swapped ?? initialEvent;
   const badge = getBadge(event.event_type);
-  const summaryRows = getSummaryRows(event);
   const payload = {
     id: event.id, event_type: event.event_type, model: event.model,
     tokens_input: event.tokens_input, tokens_output: event.tokens_output,
@@ -2308,40 +2341,40 @@ function EventDetailView({ event: initialEvent, session, onBack }: { event: Agen
         ))}
       </div>
       <div className="flex-1 overflow-y-auto">
-        {activeTab === "details" && (
-          <div className="p-3 space-y-3" style={{ background: "var(--bg)" }}>
-            <div className="grid gap-x-3 gap-y-1" style={{ gridTemplateColumns: "140px 1fr" }}>
-              {summaryRows.map(([key, val]) => (
-                <div key={key} className="contents">
-                  <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>{key}</span>
-                  <span className="font-mono text-xs" style={{ color: "var(--text)" }}>{val}</span>
-                </div>
-              ))}
+        <ErrorBoundary
+          resetKey={`${event.id}|${activeTab}`}
+          fallback={(error) => <ErrorNotice kind="part" {...error} />}
+        >
+          {activeTab === "details" && (
+            <div className="p-3 space-y-3" style={{ background: "var(--bg)" }}>
+              <div className="grid gap-x-3 gap-y-1" style={{ gridTemplateColumns: "140px 1fr" }}>
+                <EventSummaryRows event={event} />
+              </div>
+              <EnrichmentSummary event={event} onJumpToOriginator={handleJumpToOriginator} />
+              <div style={{ borderTop: "1px solid var(--border-subtle)" }} />
+              <SyntaxJson data={payload} />
             </div>
-            <EnrichmentSummary event={event} onJumpToOriginator={handleJumpToOriginator} />
-            <div style={{ borderTop: "1px solid var(--border-subtle)" }} />
-            <SyntaxJson data={payload} />
-          </div>
-        )}
-        {activeTab === "prompts" && (
-          event.event_type === "session_signal"
-            ? <SignalPromptsPanel event={event} session={session} />
-            : event.has_content
-              ? (
-                <PromptViewer
-                  eventId={event.id}
-                  clientType={event.client_type ?? session?.client_type}
-                  eventType={event.event_type}
-                  outputDimensions={event.payload?.output_dimensions}
-                />
-              )
-              : <NoEventContent event={event} session={session} />
-        )}
-        {activeTab === "neighbors" && (
-          <div className="p-3" style={{ background: "var(--bg)" }}>
-            <SurroundingEventsList event={event} onSelect={setSwapped} />
-          </div>
-        )}
+          )}
+          {activeTab === "prompts" && (
+            event.event_type === "session_signal"
+              ? <SignalPromptsPanel event={event} session={session} />
+              : event.has_content
+                ? (
+                  <PromptViewer
+                    eventId={event.id}
+                    clientType={event.client_type ?? session?.client_type}
+                    eventType={event.event_type}
+                    outputDimensions={event.payload?.output_dimensions}
+                  />
+                )
+                : <NoEventContent event={event} session={session} />
+          )}
+          {activeTab === "neighbors" && (
+            <div className="p-3" style={{ background: "var(--bg)" }}>
+              <SurroundingEventsList event={event} onSelect={setSwapped} />
+            </div>
+          )}
+        </ErrorBoundary>
       </div>
     </div>
   );
@@ -2419,12 +2452,18 @@ export function PromptsTab({
             ← Back to event list
           </Button>
         </div>
-        <PromptViewer
-          eventId={selectedEventId}
-          clientType={session?.client_type}
-          eventType={selectedEvent?.event_type}
-          outputDimensions={selectedEvent?.payload?.output_dimensions}
-        />
+        {/* Under the Back button, so the list stays in reach. */}
+        <ErrorBoundary
+          resetKey={selectedEventId}
+          fallback={(error) => <ErrorNotice kind="part" {...error} />}
+        >
+          <PromptViewer
+            eventId={selectedEventId}
+            clientType={session?.client_type}
+            eventType={selectedEvent?.event_type}
+            outputDimensions={selectedEvent?.payload?.output_dimensions}
+          />
+        </ErrorBoundary>
       </div>
     );
   }

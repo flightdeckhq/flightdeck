@@ -37,6 +37,7 @@ import logging
 from datetime import UTC
 from typing import Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers.protocol import (
@@ -127,7 +128,7 @@ def _as_json(value: Any, depth: int = 0) -> Any:
     if isinstance(value, bytes):
         return base64.urlsafe_b64encode(value).decode("ascii")
     if isinstance(value, dict):
-        return {key: _as_json(item, depth + 1) for key, item in value.items()}
+        return {key: _as_json(item, depth + 1) for key, item in dict_copy(value).items()}
     if isinstance(value, (list, tuple)):
         return [_as_json(item, depth + 1) for item in value]
     dump = getattr(value, "model_dump", None)
@@ -148,7 +149,7 @@ def _without_inline_data(value: Any, depth: int = 0) -> tuple[Any, int]:
     if isinstance(value, dict):
         out: dict[Any, Any] = {}
         removed = 0
-        for key, item in value.items():
+        for key, item in dict_copy(value).items():
             if key in _INLINE_DATA_KEYS:
                 blob = _as_json(item)
                 if isinstance(blob, dict) and blob.get(_INLINE_DATA_FIELD):
@@ -353,6 +354,8 @@ def _header(headers: Any, name: str) -> Any:
     """A response header by its lower-case name. The SDK keeps the headers
     as a plain dict, lower-cased by the sync client and as sent by the
     async one (``X-Gemini-Service-Tier``)."""
+    if isinstance(headers, dict):
+        headers = dict_copy(headers)
     items = getattr(headers, "items", None)
     if not callable(items):
         return None

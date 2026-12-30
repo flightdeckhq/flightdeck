@@ -12,6 +12,7 @@ import { fetchBulkEvents } from "@/lib/api";
 import { getBadge, getSummaryRows, truncateSessionId } from "@/lib/events";
 import { getProvider } from "@/lib/models";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { DrawerErrorBoundary, ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import type { AgentEvent } from "@/lib/types";
 
 type Tab = "details" | "prompts" | "neighbors";
@@ -28,7 +29,29 @@ interface EventDetailDrawerProps {
   onViewRun?: (sessionId: string) => void;
 }
 
-export function EventDetailDrawer({ event, onClose, onSwapEvent, onViewRun }: EventDetailDrawerProps) {
+export function EventDetailDrawer(props: EventDetailDrawerProps) {
+  return (
+    <DrawerErrorBoundary resetKey={props.event?.id ?? null} onClose={props.onClose} className="z-60">
+      <EventDetailPanel {...props} />
+    </DrawerErrorBoundary>
+  );
+}
+
+/** An event's summary grid, one label and value per row. */
+export function EventSummaryRows({ event }: { event: AgentEvent }) {
+  return getSummaryRows(event).map(([key, val]) => (
+    <div key={key} className="contents">
+      <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+        {key}
+      </span>
+      <span className="font-mono text-xs" style={{ color: "var(--text)" }}>
+        {val}
+      </span>
+    </div>
+  ));
+}
+
+function EventDetailPanel({ event, onClose, onSwapEvent, onViewRun }: EventDetailDrawerProps) {
   const [activeTab, setActiveTab] = useState<Tab>("details");
   // Local override: when the drawer's host doesn't provide
   // onSwapEvent, the originating-jump and surrounding-events
@@ -71,7 +94,6 @@ export function EventDetailDrawer({ event, onClose, onSwapEvent, onViewRun }: Ev
   // The drawer renders against `displayed` from here on so a swap
   // updates every section without remounting the whole drawer.
   const badge = getBadge(displayed.event_type);
-  const summaryRows = getSummaryRows(displayed);
 
   const payload = {
     id: displayed.id,
@@ -194,82 +216,78 @@ export function EventDetailDrawer({ event, onClose, onSwapEvent, onViewRun }: Ev
 
         {/* Tab content */}
         <div className="flex-1 overflow-y-auto">
-          {activeTab === "details" && (
-            <div className="p-3 space-y-3" style={{ background: "var(--bg)" }}>
-              {/* Summary grid */}
-              <div
-                className="grid gap-x-3 gap-y-1"
-                style={{ gridTemplateColumns: "140px 1fr" }}
-                data-testid="detail-summary"
-              >
-                {summaryRows.map(([key, val]) => (
-                  <div key={key} className="contents">
-                    <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      {key}
-                    </span>
-                    <span className="font-mono text-xs" style={{ color: "var(--text)" }}>
-                      {val}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {onViewRun && (
-                <button
-                  type="button"
-                  data-testid="event-detail-view-run"
-                  onClick={() => onViewRun(displayed.session_id)}
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 11,
-                    color: "var(--accent)",
-                    background: "transparent",
-                    border: "none",
-                    padding: 0,
-                    cursor: "pointer",
-                  }}
+          <ErrorBoundary
+            resetKey={`${displayed.id}|${activeTab}`}
+            fallback={(error) => <ErrorNotice kind="part" {...error} />}
+          >
+            {activeTab === "details" && (
+              <div className="p-3 space-y-3" style={{ background: "var(--bg)" }}>
+                {/* Summary grid */}
+                <div
+                  className="grid gap-x-3 gap-y-1"
+                  style={{ gridTemplateColumns: "140px 1fr" }}
+                  data-testid="detail-summary"
                 >
-                  View entire run →
-                </button>
-              )}
+                  <EventSummaryRows event={displayed} />
+                </div>
 
-              <EnrichmentSummary
-                event={displayed}
-                onJumpToOriginator={handleJumpToOriginator}
-              />
+                {onViewRun && (
+                  <button
+                    type="button"
+                    data-testid="event-detail-view-run"
+                    onClick={() => onViewRun(displayed.session_id)}
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 11,
+                      color: "var(--accent)",
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                    }}
+                  >
+                    View entire run →
+                  </button>
+                )}
 
-              {isMCPEvent(displayed.event_type) && (
-                <MCPEventDetails event={displayed} />
-              )}
-
-              <div style={{ borderTop: "1px solid var(--border-subtle)" }} />
-
-              <SyntaxJson data={payload} />
-            </div>
-          )}
-
-          {activeTab === "prompts" && (
-            <>
-              {displayed.event_type === "session_signal" ? (
-                <SignalPromptsPanelForEvent event={displayed} />
-              ) : displayed.has_content ? (
-                <PromptViewer
-                  eventId={displayed.id}
-                  clientType={displayed.client_type}
-                  eventType={displayed.event_type}
-                  outputDimensions={displayed.payload?.output_dimensions}
+                <EnrichmentSummary
+                  event={displayed}
+                  onJumpToOriginator={handleJumpToOriginator}
                 />
-              ) : (
-                <NoEventContentForEvent event={displayed} />
-              )}
-            </>
-          )}
 
-          {activeTab === "neighbors" && (
-            <div className="p-3" style={{ background: "var(--bg)" }}>
-              <SurroundingEventsList event={displayed} onSelect={swapTo} />
-            </div>
-          )}
+                {isMCPEvent(displayed.event_type) && (
+                  <MCPEventDetails event={displayed} />
+                )}
+
+                <div style={{ borderTop: "1px solid var(--border-subtle)" }} />
+
+                <SyntaxJson data={payload} />
+              </div>
+            )}
+
+            {activeTab === "prompts" && (
+              <>
+                {displayed.event_type === "session_signal" ? (
+                  <SignalPromptsPanelForEvent event={displayed} />
+                ) : displayed.has_content ? (
+                  <PromptViewer
+                    eventId={displayed.id}
+                    clientType={displayed.client_type}
+                    eventType={displayed.event_type}
+                    outputDimensions={displayed.payload?.output_dimensions}
+                  />
+                ) : (
+                  <NoEventContentForEvent event={displayed} />
+                )}
+              </>
+            )}
+
+            {activeTab === "neighbors" && (
+              <div className="p-3" style={{ background: "var(--bg)" }}>
+                <SurroundingEventsList event={displayed} onSelect={swapTo} />
+              </div>
+            )}
+          </ErrorBoundary>
         </div>
       </motion.div>
     </AnimatePresence>

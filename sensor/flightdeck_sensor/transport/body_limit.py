@@ -25,6 +25,7 @@ import math
 import threading
 from typing import Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.providers._access import UnreadableResponse
 
 _log = logging.getLogger("flightdeck_sensor.transport.body_limit")
@@ -76,14 +77,17 @@ def _cap_strings(value: Any, cap_bytes: int) -> Any:
     if isinstance(value, list):
         return [_cap_strings(item, cap_bytes) for item in value]
     if isinstance(value, dict):
-        return {key: _cap_strings(item, cap_bytes) for key, item in value.items()}
+        return {key: _cap_strings(item, cap_bytes) for key, item in dict_copy(value).items()}
     return value
 
 
 def _longest_string_bytes(value: Any) -> int:
     if isinstance(value, str):
         return len(value.encode("utf-8", "surrogatepass"))
-    items = value if isinstance(value, list) else value.values() if isinstance(value, dict) else ()
+    if isinstance(value, dict):
+        items = list(value.values())
+    else:
+        items = value if isinstance(value, list) else []
     return max((_longest_string_bytes(item) for item in items), default=0)
 
 

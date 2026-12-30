@@ -51,10 +51,12 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from flightdeck_sensor.core.agent_id import derive_agent_id
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.context import framework_label
 from flightdeck_sensor.core.session import _sensor_version
 from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.core.types import MCPServerFingerprint
+from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
 from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
 from flightdeck_sensor.interceptor.mcp_identity import shown_form
@@ -428,7 +430,7 @@ def _resumes(options: Any) -> bool:
     return bool(
         getattr(options, "resume", None)
         or getattr(options, "continue_conversation", False)
-        or any(str(flag).partition("=")[0] in _RESUME_FLAGS for flag in extra)
+        or any(str(flag).partition("=")[0] in _RESUME_FLAGS for flag in list(extra))
     )
 
 
@@ -442,7 +444,7 @@ def run_env(options: Any) -> dict[str, str]:
     env = dict(os.environ)
     extra = getattr(options, "env", None)
     if isinstance(extra, dict):
-        env.update({str(k): str(v) for k, v in extra.items()})
+        env.update({str(k): str(v) for k, v in dict_copy(extra).items()})
     return env
 
 
@@ -500,7 +502,9 @@ class SdkRun:
         # The options' MCP servers by name; a file path (not a dict)
         # leaves this empty, and the CLI's config files are read instead.
         self._mcp_servers: dict[str, Any] = (
-            {str(k): v for k, v in mcp_servers.items()} if isinstance(mcp_servers, dict) else {}
+            {str(k): v for k, v in dict_copy(mcp_servers).items()}
+            if isinstance(mcp_servers, dict)
+            else {}
         )
         # Claude Code's config files, read once per working directory:
         # ~/.claude.json can be large, and a hook callback runs on the
@@ -606,8 +610,8 @@ class SdkRun:
         self._last_message = message
         try:
             self._on_message(message)
-        except Exception:
-            _log.debug("claude_agent_sdk: reporting a message failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(_log, "report a Claude Agent SDK message", exc)
 
     def _on_message(self, message: Any) -> None:
         kind = type(message).__name__
@@ -664,8 +668,8 @@ class SdkRun:
                 payload["state"] = "error"
                 payload["error"] = self._run_error(result)
             self._post(payload)
-        except Exception:
-            _log.debug("claude_agent_sdk: ending a run failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(_log, "report the end of a Claude Agent SDK run", exc)
 
     def _run_error(self, result: Any) -> dict[str, Any]:
         """``session_end.error`` of a failed run. Its ``message`` ships only
@@ -840,8 +844,8 @@ class SdkRun:
         pending, call = taken
         try:
             output = self._ledger.record(call, main_loop=chain is None)
-        except Exception:
-            _log.debug("claude_agent_sdk: counting a call failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(_log, "count a Claude Agent SDK call; its output is an estimate", exc)
             output = usage.Output(call.counts.output, usage.ESTIMATED)
         self._send_call(chain, pending, call, output)
 
@@ -861,8 +865,10 @@ class SdkRun:
         unlisted: list[usage.Unlisted] = []
         try:
             output, unlisted = self._ledger.close_turn(result, call)
-        except Exception:
-            _log.debug("claude_agent_sdk: settling a turn's tokens failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(
+                _log, "settle a Claude Agent SDK turn's tokens; its last output is an estimate", exc
+            )
         self._streaming.clear()
         self._final_usage.clear()
         if taken is not None:
@@ -1699,7 +1705,8 @@ def _with_hooks(options: Any, run: SdkRun, *, observe_results: bool) -> Any:
     the higher line cap they need; the caller's dict and lists are
     copied, never changed."""
     hooks: dict[str, list[Any]] = {
-        event: list(matchers) for event, matchers in (getattr(options, "hooks", None) or {}).items()
+        event: list(matchers)
+        for event, matchers in dict_copy(getattr(options, "hooks", None) or {}).items()
     }
     hooks.setdefault("PreToolUse", []).append(
         _sdk.HookMatcher(matcher=None, hooks=[run.pre_tool_use])

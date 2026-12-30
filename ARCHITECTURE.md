@@ -15533,8 +15533,25 @@ of these also as JSON, Python and a URL escape them. A shorter value stays, sinc
 out of ordinary words. A piece of a value is found where an ellipsis marks the
 cut, as in the errors google-genai's own validation raises, which quote the
 arguments shortened; one cut in another way is not.
-Should this fail, the event has the exception's class name alone. The
-exception the caller gets is the provider's.
+
+Whatever shape the caller gave a credential in, either it is found or the
+text that could quote it is not stored. Looked into are lists, tuples and
+every other collection, dicts and every other mapping, the SDKs' models, and
+as the value itself text, bytes and numbers. They are looked into as they are
+when the call fails, and lists, tuples and dicts also as they were when it was
+made, since the caller can change its own meanwhile. Not looked into are:
+
+- an iterator the sensor does not read for itself, such as one given as
+  `mcp_servers` or inside an `extra_body`: it is the SDK's to read, and reaches
+  it untouched;
+- an iterator that failed while the sensor read it;
+- an object of any other type;
+- JSON given as text where a tool belongs.
+
+With one of these where a credential can stand, or should the search fail,
+the event has the exception's class name alone, and `<redacted>` stands for
+the error of an answer that reports a failure. The exception the caller gets
+is the provider's.
 
 A unit test reads the tool types of the installed SDKs and fails when one
 has a field that is named like a secret, or that the SDK marks as

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterAll, describe, it, expect, vi, beforeEach } from "vitest";
 import { render, waitFor, fireEvent, cleanup } from "@testing-library/react";
 import { PromptViewer } from "@/components/session/PromptViewer";
 import { EmbeddingsContentViewer } from "@/components/session/EmbeddingsContentViewer";
@@ -361,17 +361,24 @@ async function promptsPaints(c: Case, i: number): Promise<TextPaint[]> {
 }
 
 describe("the Prompts tab's text reads at 4.6:1 or better in both themes", () => {
-  it("every text node of every provider path, in the Rendered and the JSON views", async () => {
-    const failures: Failure[] = [];
-    let checked = 0;
-    for (const [i, c] of CASES.entries()) {
+  describe("every text node of a provider path, in the Rendered and the JSON views", () => {
+    /** The text nodes read for each case, by its place in CASES. */
+    const read = new Map<number, number>();
+
+    it.each(CASES.map((c, i) => [c.name, c, i] as const))("%s", async (_, c, i) => {
       const paints = await promptsPaints(c, i);
-      checked += paints.length;
-      failures.push(...failuresOf(c.name, paints));
-    }
-    // A pass that read little would prove nothing.
-    expect(checked).toBeGreaterThan(1500);
-    expect(failures, JSON.stringify(failures.slice(0, 20), null, 1)).toEqual([]);
+      read.set(i, paints.length);
+      const failures = failuresOf(c.name, paints);
+      expect(failures, JSON.stringify(failures.slice(0, 20), null, 1)).toEqual([]);
+      expect(paints.length).toBeGreaterThan(0);
+    });
+
+    // A pass that read little would prove nothing. Only for a run of them
+    // all: one picked by its name reads its own part.
+    afterAll(() => {
+      if (read.size < CASES.length) return;
+      expect(Array.from(read.values()).reduce((sum, count) => sum + count, 0)).toBeGreaterThan(1500);
+    });
   });
 
   it("an embeddings event's view with its input opened: lists, whole texts, whole token ids", async () => {

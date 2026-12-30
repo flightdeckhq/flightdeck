@@ -16407,10 +16407,10 @@ policy is fetched, and each block is a `policy_mcp_block` event with
 `decision_path="mode_default"`, which lands when ingestion can be
 reached (the API can be down on its own in the split deployment).
 
-**Plugin (Claude Code).** Every `SessionStart` hook fetches the global
-policy and that of the active flavor and caches them on disk for its
-Flightdeck session (`mcp-policy-<session_id>.json` in the state
-directory). Claude Code runs the hook again in a running session, after a
+**Plugin (Claude Code).** In a project that declares MCP servers, every
+`SessionStart` hook fetches the global policy and that of the active flavor
+and caches them on disk for its Flightdeck session
+(`mcp-policy-<session_id>.json` in the state directory). Claude Code runs the hook again in a running session, after a
 compaction and on a resume, so a policy change reaches the session then; no
 other hook fetches. Two sessions never share a cache.
 

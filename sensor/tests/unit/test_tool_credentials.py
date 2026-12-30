@@ -1403,6 +1403,24 @@ def test_an_iterator_that_fails_while_the_sensor_reads_it(
     assert _error_text(session) == "RuntimeError"
 
 
+@pytest.mark.parametrize("nested", [False, True], ids=["alone", "in a list"])
+def test_an_input_that_gives_numbers_and_then_fails(
+    nested: bool, providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    """Token ids are not looked at one by one, but that it failed counts."""
+
+    def ids() -> Iterator[int]:
+        yield from (1, 2, 3)
+        raise RuntimeError(f"cannot make {OPENAI_TOOL}")
+
+    session = start(True)
+    given: Any = [ids()] if nested else ids()
+    with pytest.raises(RuntimeError):
+        _openai(providers).embeddings.create(model="text-embedding-3-small", input=given)
+    _assert_no_secret(_wire(session))
+    assert _error_text(session) == "RuntimeError"
+
+
 def test_what_the_caller_took_out_after_the_call_is_still_looked_for(
     providers: Providers, start: Callable[[bool], Session]
 ) -> None:

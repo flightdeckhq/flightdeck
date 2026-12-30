@@ -405,10 +405,11 @@ def can_be_quoted(argument: str) -> bool:
 def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> None:
     """Add to ``stored`` what ``fields`` name in ``value``, which :func:`_replaced`
     replaces, and what an error can show of it."""
-    if fields is _ITEM and isinstance(value, (list, tuple)) and set(map(type, value)) == {int}:
-        # Token ids, of which there can be hundreds of thousands.
-        return
     inside = _look_into(value)
+    if fields is _ITEM and isinstance(inside, list) and set(map(type, inside)) == {int}:
+        # Token ids, of which there can be hundreds of thousands. Not before
+        # the look: an iterator can fail after it gave some.
+        return
     if isinstance(inside, dict):
         name = _name_in(inside, name)
         if fields is _TOOL:

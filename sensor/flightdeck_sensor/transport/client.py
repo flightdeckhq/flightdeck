@@ -338,11 +338,10 @@ class ControlPlaneClient:
         is logged by its class name alone."""
         why = connection_error(exc)
         halt = self._unavailable_policy == "halt"
-        log_warning(
-            _log,
-            f"Control plane unreachable (policy={'halt' if halt else 'continue'}); "
-            f"the event is lost and calls go on unreported: {why}",
-        )
+        # Under ``halt`` an init() stops here, and no call goes on.
+        lost = "the event is lost" if halt else "the event is lost and calls go on unreported"
+        policy = "halt" if halt else "continue"
+        log_warning(_log, f"Control plane unreachable (policy={policy}); {lost}: {why}")
         if halt:
             raise DirectiveError(action="halt", reason=f"Control plane unreachable: {why}")
         return None

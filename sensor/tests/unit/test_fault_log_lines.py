@@ -592,7 +592,7 @@ def test_under_halt_the_log_says_that_the_server_is_out_of_reach(
             client.post_event({"event_type": "post_call"})
     said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     why = "<urlopen error [Errno 111] Connection refused>"
-    assert said[1:] == [f"Control plane unreachable (policy=halt); {LOST}: {why}"]
+    assert said[1:] == [f"Control plane unreachable (policy=halt); the event is lost: {why}"]
 
 
 @pytest.mark.parametrize("answer", ["none", "a 401"])

@@ -604,7 +604,9 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
   // (SendMessage) or a wake (a background task it started finished):
   // the same child runs again, and its new session_start re-attaches the
   // closed row, so the resumed execution's calls count toward it.
-  const resumed = isSubagentEnded(childSessionId);
+  // So is one whose SubagentStop was killed before it left the marker.
+  const resumed =
+    isSubagentEnded(childSessionId) || readOwedSubagentEnds(outerSessionId)[childSessionId]?.ended === false;
   if (resumed) await settleOwedEndBeforeResume({ cfg, outerSessionId, childBase, bounds });
 
   const payload = {
@@ -739,6 +741,18 @@ function isStopOfNoSubagent(hookEvent, childSessionId, subagentTranscript) {
   );
 }
 
+/**
+ * Leave the ended marker of the execution whose owed end is ``entry``, held
+ * by this process, and note beside the end that it is there: from then on an
+ * end without its marker is one whose subagent was resumed. Returns the entry
+ * as noted.
+ */
+function leaveEndedMarker(outerSessionId, childSessionId, entry) {
+  const marked = { ...entry, ended: markSubagentEnded(childSessionId, entry.at) };
+  oweSubagentEnd(outerSessionId, childSessionId, marked);
+  return marked;
+}
+
 async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, correlator, bounds }) {
   const childSessionId = childBase.session_id;
   // Prefer the explicit ``agent_transcript_path`` on the SubagentStop
@@ -748,20 +762,23 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
     (typeof hookEvent.agent_transcript_path === "string" && hookEvent.agent_transcript_path) ||
     _subagentTranscriptPath(hookEvent.transcript_path, correlator);
   if (isStopOfNoSubagent(hookEvent, childSessionId, subagentTranscript)) return { failed: false };
-  const at = new Date().toISOString();
-  // The execution has ended: no later hook of it starts the child again,
-  // and a later SubagentStart re-attaches it. The end is owed until the
-  // server accepts it, so a failed POST or a hook killed mid-way leaves
-  // it to the next hook that flushes a transcript.
-  const entry = {
+  // The execution has ended. The end is owed until the server accepts it,
+  // so a failed POST or a hook killed mid-way leaves it to the next hook
+  // that flushes a transcript. The marker keeps later hooks of the
+  // execution from starting the child again, and tells a later
+  // SubagentStart to re-attach it. It comes second: killed in between, a
+  // hook leaves an end that says it has no marker yet (``ended``), while
+  // nothing would send the end behind a marker alone.
+  const unmarked = {
     agent: correlator,
     role,
     transcript: subagentTranscript || null,
     parentTranscript: typeof hookEvent.transcript_path === "string" ? hookEvent.transcript_path : null,
-    at,
-    ended: markSubagentEnded(childSessionId, at),
+    at: new Date().toISOString(),
+    ended: false,
   };
-  oweSubagentEnd(outerSessionId, childSessionId, entry);
+  oweSubagentEnd(outerSessionId, childSessionId, unmarked);
+  const entry = leaveEndedMarker(outerSessionId, childSessionId, unmarked);
   const finalTurn = await waitForFinalTurn(entry.transcript, hookEvent.last_assistant_message);
   // A subagent resumed or woken right as it stopped has its next prompt
   // in the transcript already, and the resume's SubagentStart may have
@@ -1017,6 +1034,8 @@ export function subagentResumedAfterFinalTurn({ subagentTranscript, parentTransc
 export async function finishSubagentExecution({ cfg, childBase, entry, bounds = {}, hookEvent = null }) {
   const { notBefore = null, laterMint = null, deadline = defaultFlushDeadline() } = bounds;
   const childSessionId = childBase.session_id;
+  // Its SubagentStop was killed before it left the marker, or could not.
+  if (entry.ended === false) entry = leaveEndedMarker(childBase.parent_session_id, childSessionId, entry);
   if (entry.transcript) {
     try {
       const { turns, notAfter } = readTurnsBounded(

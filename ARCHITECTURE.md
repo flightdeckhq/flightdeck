@@ -4054,7 +4054,8 @@ Code without it, a test harness), the directory is
 `$TMPDIR/flightdeck-plugin`. It is created 0700. Once a day the first
 `SessionStart` deletes every file in it that no hook has used for seven
 days. Every hook refreshes its own session's files (marker, start and
-git markers, cached model and endpoint, MCP policy cache), so a session
+git markers, cached model and endpoint, MCP policy cache, enforcement
+state), so a session
 loses them only when it has run no hook for seven days; resuming it
 then starts a new Flightdeck session and fetches its MCP policy again.
 The per-turn markers are empty files, one per model call. The git
@@ -4371,7 +4372,8 @@ Async hooks of a session can overlap with each other and with its
 `SessionEnd`, so three pieces of state guard them:
 
 - A turn's marker is claimed before its POST and names the claiming
-  process; it is emptied once the server accepts the turn. When the POST
+  process as soon as it is there (see Session identity); it is emptied
+  once the server accepts the turn, so an empty one reads as sent. When the POST
   fails, the claim is released and the flush stops there, so the next
   hook sends that turn and the ones after it; during an outage each hook
   pays one failed POST. A turn ingestion refuses as invalid (a 400 with
@@ -4386,8 +4388,8 @@ Async hooks of a session can overlap with each other and with its
   before `SessionEnd` runs, and their claims stay behind: a subagent's
   `SubagentStop` and the SessionEnd worker, the last processes to read a
   transcript, take over every claim that was never confirmed and whose
-  process is gone, and send the turn. A takeover rewrites the claim
-  under a lock, so two processes never take over one turn, and a claim
+  process is gone, and send the turn. A takeover replaces the claim with
+  its own under a lock, so two processes never take over one turn, and a claim
   held by a live process is left to it, so two live processes never send
   one turn (the worker would count two concurrent copies). Interactive
   runs do not cancel async hooks; they finish after `SessionEnd`. The
@@ -4449,6 +4451,17 @@ resuming that conversation (Claude Code keeps its session id on
 `--resume`, not on `--fork-session`) within seven days continues the
 same Flightdeck session; in the `$TMPDIR` fallback a reboot clears the
 marker.
+
+A hook can be killed between any two of its steps, and the first hooks of
+an invocation can run at once, so the marker is never there without its id.
+A hook writes the id to a file of its own and makes the marker as a hard
+link to it, which the file system lets one process do. A killed hook thus
+leaves no marker or a whole one, and hooks that make it at the same moment
+all report under the id of the one that did. A turn's claim is made the same
+way. Where the file system has no hard links (FAT, some network and shared
+folders), the file is renamed into place under a lock directory instead. So
+is the id over an empty marker, which names no session: a killed hook of an
+earlier plugin release could leave one.
 
 A session that `SessionStart` mints also records when, and what of its
 conversation was on disk: for its transcript, its subagents' transcripts and
@@ -4870,7 +4883,8 @@ the copy, its outgoing message comes from those turns, and the parent's
 `post_call` events carry the copied turns' tokens.
 
 **Resumes.** `SubagentStop` leaves an ended marker for the child,
-`subagent-ended-<child id>.txt`. A `SubagentStart` that finds it is a
+`subagent-ended-<child id>.txt`. A `SubagentStart` that finds it, or the
+end of a `SubagentStop` killed before it left one (see Delivery), is a
 resume or a wake: it removes the marker and sends a new `session_start`
 for the same child id, which ingestion re-attaches to the closed row
 (see Session attachment flow). The child is active again, the calls of
@@ -4942,7 +4956,10 @@ place in the timeline.
 Until it is accepted the end is owed:
 `SubagentStop` records it in `subagent-ends-<outer session id>.json`
 before its first POST, with the time it ran (the end's timestamp) and
-the process working on it. When a POST fails, the next hook of the
+the process working on it. It does so before it leaves the ended marker, and
+notes the marker beside the end afterwards. Killed between the two, it
+leaves an end that is known to have no marker yet, and the hook that takes
+that end over leaves the marker, notes it too, and sends the end. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
 `Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
 the remaining turns and the end, and the `SessionEnd` worker does so last; as with a
@@ -5019,7 +5036,8 @@ that dies before the marker leaves a subagent that is not ended, which the
 next of these hooks finds and ends; one that dies after it leaves an owed
 end, which the next flush takes over. A flush that takes an end without its
 marker drops it, because an end is without one when its subagent was
-resumed. The `SessionEnd` worker, which no hook follows, can therefore pass
+resumed (one that is known to have none yet is a `SubagentStop`'s, and is
+sent). The `SessionEnd` worker, which no hook follows, can therefore pass
 over a subagent whose end is held and then see that end dropped, by its own
 flush or another hook's. So it looks for interrupted subagents once more as
 the last step of its pass.
@@ -6056,6 +6074,19 @@ The events are built by the shared `core/directives.mjs` from Claude
 Code's words, which `claude_code/control.mjs` holds (see Shared modules). The
 policy event has the turn the directive arrived in, also when the next
 prompt's hook sends it (see Turns).
+
+The server hands a directive out once: it is marked delivered as the answer
+is built, and nothing tells the server whether the client kept it. So a hook
+writes a directive down before it does anything else with the answer, as one
+line appended to `directives-<sid>.jsonl`, for which it needs no lock. A
+line that was cut short is skipped, and the next one starts afresh. Every
+read of the control state applies the lines it does not have yet, and the
+next update takes them in, so neither a kill after the append nor another
+hook's update at the same moment loses a stop. The file is deleted with the
+control state. A hook killed between the server's lookup and its own append
+does lose the directive, and so does one that has given up on the answer
+after its two seconds. An operator's stop then has to be sent again; a token
+budget's stop is issued again after the session's next model call.
 
 They are owed from the moment the directive is recorded, in one write with
 the stop or the notice, until the server has answered the last of them. A

@@ -2177,12 +2177,9 @@ class Session:
 
         Field names match the worker's ``consumer.EventPayload`` schema
         (``directive_status`` / ``result`` / ``error``) so that
-        ``BuildEventExtra`` can persist them into ``events.payload``.
-        Previously this method emitted ``directive_success`` /
-        ``directive_result`` / ``directive_error``, none of which the
-        worker decoded -- causing the success flag, the handler return
-        value, and any handler error message to be silently dropped at
-        the ingestion boundary.
+        ``BuildEventExtra`` can persist them into ``events.payload``; a
+        field of another name is dropped there without a word. ``error``
+        is a fixed phrase or an exception's class name, never its text.
         """
         payload = self._build_payload(
             EventType.DIRECTIVE_RESULT,

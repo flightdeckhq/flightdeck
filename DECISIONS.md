@@ -2380,10 +2380,10 @@ classes thought safe (it is wrong the day an SDK adds a message).
 ## D351 -- The directive_result of a handler that raised names the exception's class, never its text
 
 **Date:** 2026-12-30
-**Decision:** `error` on a `directive_result` is a fixed phrase (`handler not
-found`, `fingerprint mismatch`, `timeout`) or, when a custom directive's handler
-raised, the exception's class name. The text is not sent, with capture on either.
-A handler that has something to say about a failure returns it as its `result`.
+**Decision:** `error` on a `directive_result` is a fixed phrase (such as `handler
+not found` or `timeout`) or, when a custom directive's handler raised, the
+exception's class name. The text is not sent, with capture on either. A handler
+that has something to say about a failure returns it as its `result`.
 **Why:** the handler is the application's code, and its exception can quote a
 prompt, a tool's input or a customer's record. The event is stored inline in
 `events.payload` whatever the capture setting, where content does not belong, and

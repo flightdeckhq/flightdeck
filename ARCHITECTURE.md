@@ -15094,14 +15094,15 @@ Sensor's acknowledgement / execution response. Fields:
   `custom`, etc.).
 - `result`: handler return value (custom directives) or action-specific
   dict (`from_model` / `to_model` for degrade, `reason` for shutdown).
-- `error`: plain string when `directive_status="error"`: `handler not
-  found`, `fingerprint mismatch`, `timeout`, or, when the handler raised,
-  the exception's class name. Never the exception's text, whatever the
-  capture setting: the handler is the application's code, and its
-  exception can quote anything it was working on. A handler that has
-  something to say about a failure returns it: `result` is stored with
-  the event as it is (the dashboard's event row shows `error`, not
-  `result`). (Distinct from the structured `LLM_ERROR` payload.)
+- `error`: plain string when `directive_status="error"`: a fixed phrase
+  (such as `handler not found` or `timeout`), or, when a custom
+  directive's handler raised, the exception's class name. Never the
+  exception's text, whatever the capture setting: the handler is the
+  application's code, and its exception can quote anything it was
+  working on. A handler that has something to say about a failure
+  returns it: `result` is stored with the event as it is (the
+  dashboard's event row shows `error`, not `result`). (Distinct from
+  the structured `LLM_ERROR` payload.)
 - `duration_ms`: handler execution time.
 
 ### `session_signal`

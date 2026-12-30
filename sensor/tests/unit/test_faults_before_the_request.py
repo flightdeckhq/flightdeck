@@ -248,6 +248,32 @@ def test_arguments_without_an_iterator_are_the_callers_own_objects(
     """An object that cannot even be asked for its class, as a proxy to
     nothing (a web framework's request outside a request) cannot."""
 
+def test_one_iterator_given_in_two_places_reaches_the_sdk_as_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whichever place is read first gets its items, wherever the sensor
+    failed: after it had read one place, or both."""
+
+    def given() -> dict[str, Any]:
+        shared = _generator([{"role": "user", "content": "a"}, {"role": "user", "content": "b"}])
+        return {"model": OPENAI_MODEL, "messages": shared, "tools": [shared]}
+
+    unsensored = _listed(given())
+    assert unsensored["messages"]
+    assert unsensored["tools"] == [[]]
+    for turn in range(1, MANY):
+        with monkeypatch.context() as broken:
+            reader = _FailsAt(broken, turn)
+            arguments = base.materialise_iterators(given(), lambda **sent: _listed(sent))
+        assert arguments.send(**arguments.kwargs) == unsensored, turn
+        if not reader.fired:
+            break
+    # Failing once both were read, as they are handed over.
+    arguments = base.materialise_iterators(given(), lambda **sent: _listed(sent))
+    monkeypatch.setattr(base, "_as_sent", _failing)
+    assert arguments.send(**arguments.kwargs) == unsensored
+
+
     class Unbound:
         @property
         def __class__(self) -> Any:

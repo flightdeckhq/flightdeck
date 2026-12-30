@@ -1030,7 +1030,9 @@ def _materialised(
         read_items.builtin = type(value).__module__ == _BUILTINS_MODULE
         read_items.iterator = value
         if begun is not None:
-            begun[id(value)] = read_items
+            # The first reading of an iterator given in two places is the one
+            # that took its items.
+            begun.setdefault(id(value), read_items)
         # Only what the iterator itself raises is the caller's exception; a
         # fault in reading an item it gave is the sensor's.
         try:
@@ -1089,20 +1091,27 @@ def _rebuilt(value: Any, convert: Callable[[Any, int], Any], depth: int) -> Any:
     return value
 
 
-def _given_back(value: Any, begun: dict[int, _ReadIterator], depth: int = 0) -> Any:
-    """``value``, of the caller's arguments, as the SDK is given it when the
-    sensor failed to read them: the caller's own object, with each iterator
-    the sensor had begun to read (``begun``) replaced by one that yields
-    the items it took and then the rest, inside new containers along the
-    path to it."""
+def _given_back(arguments: dict[str, Any], begun: dict[int, _ReadIterator]) -> dict[str, Any]:
+    """Some of the caller's arguments as the SDK is given them when the
+    sensor failed to read them: the caller's own objects, with each iterator
+    the sensor had begun to read (``begun``) replaced by one that yields the
+    items it took and then the rest, inside new containers along the path to
+    it. An iterator given in two places is one iterator in both, as the
+    caller's is: whichever is read first gets the items."""
     if not begun:
-        return value
-    read = begun.get(id(value))
-    if read is not None and read.iterator is value:
-        return _taken_then_rest(read, [_given_back(item, begun) for item in read.taken])
-    if depth >= _MAX_ARGUMENT_DEPTH:
-        return value
-    return _rebuilt(value, lambda item, deeper: _given_back(item, begun, deeper), depth)
+        return arguments
+    again: dict[int, Iterator[Any]] = {}
+
+    def back(value: Any, depth: int) -> Any:
+        read = begun.get(id(value))
+        if read is not None and read.iterator is value:
+            if id(value) not in again:
+                taken = [back(item, 0) for item in read.taken]
+                again[id(value)] = _taken_then_rest(read, taken)
+            return again[id(value)]
+        return value if depth >= _MAX_ARGUMENT_DEPTH else _rebuilt(value, back, depth)
+
+    return {name: back(value, 1) for name, value in arguments.items()}
 
 
 def _taken_then_rest(read: _ReadIterator, taken: list[Any]) -> Iterator[Any]:
@@ -1478,9 +1487,7 @@ def materialise_iterators(
             "reported without its estimate and content",
             exc,
         )
-        given_back = _ReadArguments(
-            {name: _given_back(value, begun, 1) for name, value in kwargs.items()}
-        )
+        given_back = _ReadArguments(_given_back(kwargs, begun))
         given_back.unread = given_back.without_content = True
         return Arguments(given_back, real_fn, True)
 
@@ -1500,12 +1507,12 @@ def materialise_iterators(
         except Exception as exc:
             log_fault(_log, "hand over a call's arguments; they are passed on as they were", exc)
             # What the policy check changed (the model) stays changed.
-            handed_over = {
-                name: _given_back(kwargs[name], begun, 1)
-                if name in read and value is read[name] and name in kwargs
-                else value
+            callers = {
+                name: kwargs[name]
                 for name, value in call_kwargs.items()
+                if name in read and value is read[name]
             }
+            handed_over = {**call_kwargs, **_given_back(callers, begun)}
         return real_fn(**handed_over)
 
     return Arguments(read, send, not failure, given)
@@ -3240,6 +3247,12 @@ class StreamHelperCall:
         if self._is_async:
             _discard(self.made)
         return sent, _returning(self._send(**_sending(session, sent)))
+        # A second request from the same arguments. An iterator the sensor
+        # read into a list is sent whole again. When the sensor failed to
+        # read the arguments, one of theirs was handed to the SDK as it is,
+        # and an SDK that read it at the call (anthropic 0.86; 2.x reads it
+        # on entry) finds it used up here: the API then refuses empty
+        # messages, and takes empty tools.
 
 
 def _request_coroutines(manager: Any) -> list[Any]:

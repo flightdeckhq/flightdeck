@@ -23,9 +23,16 @@ import contextlib
 import itertools
 import logging
 import os
+import threading
 import time
+from typing import TYPE_CHECKING
 from urllib.error import HTTPError
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+# The package's name, which all its loggers' names begin with.
+_PACKAGE = __name__.partition(".")[0]
 # The package's own directory, as its modules' code names their files.
 _PACKAGE_DIR = os.path.dirname(os.path.dirname(__file__)) + os.sep
 
@@ -158,6 +165,48 @@ def log_fault(
         if place is not None:
             fault = f"{fault} at {place}"
         _write(log, level, f"Failed to {what} ({fault})")
+
+
+class _Held(logging.Filter):
+    """Keeps the lines one thread logs from being written."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._thread = threading.get_ident()
+        self.records: list[logging.LogRecord] = []
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if threading.get_ident() != self._thread:
+            return True
+        self.records.append(record)
+        return False
+
+
+@contextlib.contextmanager
+def lines_held() -> Iterator[None]:
+    """Hold back what this thread logs through the package's loggers, and write
+    it when the block is over.
+
+    A log handler has a lock, and holds it for as long as it takes to write a
+    line: for good on a pipe nobody reads. The code a signal interrupted can be
+    in there, so the thread that ends the session for that signal must not come
+    to that lock before session_end is out. Nothing here takes a lock itself."""
+    held = _Held()
+    loggers = {
+        name: logger
+        for name, logger in list(logging.Logger.manager.loggerDict.items())
+        if isinstance(logger, logging.Logger) and name.partition(".")[0] == _PACKAGE
+    }
+    for logger in loggers.values():
+        logger.addFilter(held)
+    try:
+        yield
+    finally:
+        for logger in loggers.values():
+            logger.removeFilter(held)
+        for record in held.records:
+            with contextlib.suppress(Exception):
+                loggers[record.name].handle(record)
 
 
 def log_warning(log: logging.Logger, line: str) -> None:

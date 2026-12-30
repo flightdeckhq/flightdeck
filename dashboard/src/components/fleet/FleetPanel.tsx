@@ -310,7 +310,7 @@ export function FleetPanel({
           <ErrorBoundary
             key={f.flavor}
             resetKey={f.flavor}
-            fallback={(error) => <ErrorNotice kind="row" className="px-3 py-2" {...error} />}
+            fallback={(error) => <ErrorNotice kind="row" className="flex-wrap px-3 py-2" {...error} />}
           >
             <FlavorItem
               flavor={f}

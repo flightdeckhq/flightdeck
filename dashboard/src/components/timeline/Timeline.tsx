@@ -1168,7 +1168,7 @@ function SwimlaneRowBoundary({ flavor, children }: { flavor: string; children: R
     <ErrorBoundary
       resetKey={flavor}
       fallback={(error) => (
-        <div data-agent-id={flavor} className="flex h-12 items-center border-b border-border-subtle">
+        <div data-agent-id={flavor} className="flex h-12 items-center border-b border-border-subtle bg-surface">
           <ErrorNotice kind="row" className="sticky left-0 px-3" {...error} />
         </div>
       )}

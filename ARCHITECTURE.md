@@ -4116,11 +4116,11 @@ So the shutdown ends within about 10.5 seconds of the signal
 between SIGTERM and SIGKILL. A request timeout bounds each socket
 operation (the connect, each read), not name resolution, so a slow DNS
 lookup for the control plane can take longer; the exit is bounded all the
-same (step 2). Nothing is logged until `session_end` is out: the
-interrupted code can be inside a log handler, and holds its lock for as
-long as the handler takes, on a full pipe for example. A POST that fails
-during the shutdown is counted, and whatever else the drain thread logs
-through the sensor's loggers is held back (`lines_held` in
+same (step 2). The drain thread writes nothing to the log until
+`session_end` is out: the interrupted code can be inside a log handler, and
+holds its lock for as long as the handler takes, on a full pipe for example.
+A POST that fails during the shutdown is counted, and whatever else the
+thread logs through the sensor's loggers is held back (`lines_held` in
 `core/faults.py`). The held lines, the counts and the session's own log
 line are written once the shutdown is over, after the first delivery of a
 deferred signal and before the next.

@@ -341,12 +341,18 @@ Published artifacts are built from the tag; do not move the tag.
    Docker Hub error, the image scan; for **release-notes** see case 4):
    if the failure was transient, use **Re-run failed jobs** on the
    Actions page. The PyPI steps skip a version that already exists, and
-   the Docker push is idempotent. Do not use **Re-run all jobs**:
-   goreleaser does not replace the assets of a release, GitHub refuses
-   each one that is already there (422), and the job fails. The same
-   stops a re-run of a goreleaser job that failed after its uploads (at
-   the formula, for example): delete the release and keep the tag
-   (`gh release delete vX.Y.Z`, without `--cleanup-tag`), then re-run it.
+   the Docker push is idempotent. Do not use **Re-run all jobs** while
+   the release exists: it runs goreleaser again, which does not replace
+   the assets of a release, so GitHub refuses each one that is already
+   there (422) and the job fails. The same stops a re-run of a goreleaser
+   job that failed after its uploads (at the formula, for example, with a
+   lapsed tap token): fix the cause, delete the release and keep the tag
+   (`gh release delete vX.Y.Z`, without `--cleanup-tag`), then use
+   **Re-run failed jobs** within a day of the first run: the job takes
+   the dashboard bundle from it, and that is kept for one day. Later, use
+   **Re-run all jobs**, which is safe once the release is deleted. This
+   path has not been used on a real release, and GitHub does not document
+   whether a re-run reads a renewed token.
    If the failure needs a code change, release a patch version. A failed
    image scan lands here: the fix is a newer base image digest in the
    `Dockerfile` or a Go dependency bump. The install gate starts only

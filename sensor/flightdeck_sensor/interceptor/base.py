@@ -1578,6 +1578,14 @@ def settle_later(
     return settle
 
 
+def log_fault(log: logging.Logger, what: str, exc: Exception) -> None:
+    """The one line a fault of the sensor's own leaves when it costs a
+    call's report, or a part of it: what the sensor failed to do, and the
+    exception's class name. Never its text or its traceback, which can
+    quote the caller's content."""
+    log.warning("Failed to %s (%s)", what, type(exc).__name__)
+
+
 def _report(
     session: Session,
     provider: Provider,
@@ -1626,8 +1634,7 @@ def _report(
     except (BudgetExceededError, DirectiveError, MCPPolicyBlocked):
         raise
     except Exception as exc:
-        # No exc_info: the fault can echo prompt text; its class is enough.
-        _log.warning("Failed to post %s (%s)", event_type.value, type(exc).__name__)
+        log_fault(_log, f"post {event_type.value}", exc)
 
 
 # ------------------------------------------------------------------

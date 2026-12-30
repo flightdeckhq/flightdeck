@@ -56,6 +56,7 @@ from flightdeck_sensor.core.context import framework_label
 from flightdeck_sensor.core.session import _sensor_version
 from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.core.types import MCPServerFingerprint
+from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.interceptor import claude_agent_sdk_turn as turn
 from flightdeck_sensor.interceptor import claude_agent_sdk_usage as usage
 from flightdeck_sensor.interceptor.mcp_identity import shown_form
@@ -609,8 +610,8 @@ class SdkRun:
         self._last_message = message
         try:
             self._on_message(message)
-        except Exception:
-            _log.debug("claude_agent_sdk: reporting a message failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(_log, "report a Claude Agent SDK message", exc)
 
     def _on_message(self, message: Any) -> None:
         kind = type(message).__name__
@@ -667,8 +668,8 @@ class SdkRun:
                 payload["state"] = "error"
                 payload["error"] = self._run_error(result)
             self._post(payload)
-        except Exception:
-            _log.debug("claude_agent_sdk: ending a run failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(_log, "report the end of a Claude Agent SDK run", exc)
 
     def _run_error(self, result: Any) -> dict[str, Any]:
         """``session_end.error`` of a failed run. Its ``message`` ships only
@@ -843,8 +844,8 @@ class SdkRun:
         pending, call = taken
         try:
             output = self._ledger.record(call, main_loop=chain is None)
-        except Exception:
-            _log.debug("claude_agent_sdk: counting a call failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(_log, "count a Claude Agent SDK call; its output is an estimate", exc)
             output = usage.Output(call.counts.output, usage.ESTIMATED)
         self._send_call(chain, pending, call, output)
 
@@ -864,8 +865,10 @@ class SdkRun:
         unlisted: list[usage.Unlisted] = []
         try:
             output, unlisted = self._ledger.close_turn(result, call)
-        except Exception:
-            _log.debug("claude_agent_sdk: settling a turn's tokens failed", exc_info=True)
+        except Exception as exc:
+            base.log_fault(
+                _log, "settle a Claude Agent SDK turn's tokens; its last output is an estimate", exc
+            )
         self._streaming.clear()
         self._final_usage.clear()
         if taken is not None:

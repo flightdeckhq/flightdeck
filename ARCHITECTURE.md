@@ -744,13 +744,16 @@ The sensor fails open on a fault of its own. When it fails while it
 builds or sends the report of a call (the `post_call`, `embeddings` or
 `llm_error` event), on every path a call can take (plain or streamed,
 sync or async, through a raw or a streaming view, a Gemini background
-run), it loses that report, logs one WARNING with the exception's class
-name alone (its text can quote the caller's content), and never changes
-the caller's result or raises into the caller's call. What reaches the
-caller, on purpose, is the provider call's own exception, the exceptions
-the sensor raises to stop a call (`BudgetExceededError`,
-`DirectiveError`, `MCPPolicyBlocked`), and anything that is not an
-`Exception` (`KeyboardInterrupt`, `SystemExit`, a cancellation).
+run, a Claude Agent SDK run), it loses that report, logs one WARNING
+with the exception's class name alone (its text can quote the caller's
+content), and never changes the caller's result or raises into the
+caller's call. What reaches the caller, on purpose, is the provider
+call's own exception, the exceptions the sensor raises to stop a call
+(`BudgetExceededError`, `DirectiveError`, `MCPPolicyBlocked`), and
+anything that is not an `Exception` (`KeyboardInterrupt`, `SystemExit`,
+a cancellation). Work before the request is not covered: a fault while
+the sensor walks the arguments, copies them for content or builds the
+`pre_call` is raised, with nothing sent.
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in
@@ -1121,15 +1124,16 @@ six-property JSON schemas). Content capture reads, of a call's
 arguments, only those it stores.
 
 A call's arguments and a provider's response are not the sensor's own:
-the application's other threads, and the SDK's, can write into them while
-the sensor reads them (litellm's logging thread adds `hidden_params` to
-the caller's `metadata` after `completion` has returned). A loop over a
-dict or a set raises `RuntimeError` when that happens. So the sensor
-copies the entries of a dict or set it does not own in one step, walks
-the copy, and stores it as it was at that moment (`core/containers.py`).
-The step is one call into the interpreter that runs no Python code: with
-the GIL no other thread runs before it returns, and on a free-threaded
-build it holds the container's own lock, which every write takes.
+the application's other threads, and the SDK's, can write into them
+while the sensor reads them (litellm's logging thread adds
+`hidden_params` to the caller's `metadata` after `completion` has
+returned). A loop over a dict or a set raises `RuntimeError` when that
+happens. So the sensor copies the entries of a dict or set it does not
+own in one step, walks the copy, and stores it as it was at that moment
+(`core/containers.py`). The step is one call into the interpreter that
+runs no Python code for the text keys a request has: with the GIL no
+other thread runs before it returns, and on a free-threaded build it
+holds the container's own lock, which every write takes.
 
 The stored content is the JSON the provider received, never an object's
 string form: a pydantic model in an argument the sensor reads (the

@@ -361,6 +361,59 @@ def test_a_reporting_failure_never_reaches_the_caller(
     assert len(_run_query(sdk)) == 6
 
 
+# What of the run's report is made to fail -> the one line the fault leaves.
+# The run of _messages() makes two calls; the first is reported, or counted,
+# as the second's message arrives, the second at the turn's result.
+_REPORT_FAULTS: dict[str, tuple[Any, str, str]] = {
+    "a call's report": (
+        sdk_mod.SdkRun,
+        "_send_call",
+        "Failed to report a Claude Agent SDK message (RuntimeError)",
+    ),
+    "the run's end": (
+        sdk_mod.SdkRun,
+        "_flush_all",
+        "Failed to report the end of a Claude Agent SDK run (RuntimeError)",
+    ),
+    "a call's count": (
+        sdk_mod.usage.UsageLedger,
+        "record",
+        "Failed to count a Claude Agent SDK call; its output is an estimate (RuntimeError)",
+    ),
+    "a turn's tokens": (
+        sdk_mod.usage.UsageLedger,
+        "close_turn",
+        "Failed to settle a Claude Agent SDK turn's tokens; its last output is an estimate "
+        "(RuntimeError)",
+    ),
+}
+
+
+@pytest.mark.parametrize("fault", _REPORT_FAULTS)
+def test_a_reporting_failure_is_logged_without_its_text(
+    patched: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, fault: str
+) -> None:
+    """The text of a fault can quote the caller's content, which is never
+    logged: one WARNING names the exception's class, at every log level."""
+    owner, attr, line = _REPORT_FAULTS[fault]
+    sdk, seen = patched
+    session, _ = _session()
+    secret = "SECRET-CONTENT-8d2e"
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(secret)
+
+    monkeypatch.setattr(owner, attr, broken)
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    seen["messages"] = _messages(sdk)
+    with caplog.at_level("DEBUG", logger="flightdeck_sensor"):
+        assert len(_run_query(sdk)) == 6
+    logged = [r for r in caplog.records if r.name == sdk_mod._log.name]
+    assert [r.getMessage() for r in logged if r.levelname == "WARNING"] == [line]
+    assert all(r.exc_info is None for r in logged)
+    assert secret not in caplog.text
+
+
 def test_a_client_session_spans_turns_and_ends_at_disconnect(
     patched: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

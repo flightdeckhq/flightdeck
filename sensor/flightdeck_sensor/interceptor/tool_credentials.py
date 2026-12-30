@@ -244,26 +244,27 @@ def _replaced(value: Any, fields: Fields, name: str = "") -> Any:
     if isinstance(value, (list, tuple)):
         return [
             _replaced(item, fields, name)
-            if isinstance(item, (dict, list, tuple)) and not _is_token_ids(item)
+            if isinstance(item, (dict, list, tuple))
+            and not (fields is _ITEM and _begins_with_a_number(item))
             else item
             for item in value
         ]
     return value
 
 
-def _is_token_ids(value: Any) -> bool:
-    """Whether a list in a list begins with a number: an input of an embeddings
-    call as token ids. There can be hundreds of thousands, and to look at each
+def _begins_with_a_number(value: Any) -> bool:
+    """Of a list in a call's ``input``: that it is one input of an embeddings
+    call, as token ids. There can be hundreds of thousands, and to look at each
     would hold the caller's thread for tens of milliseconds."""
-    return not isinstance(value, dict) and bool(value) and type(value[0]) is int
+    return isinstance(value, (list, tuple)) and bool(value) and type(value[0]) is int
 
 
 def _with_fields_replaced(value: dict[Any, Any], fields: Fields, name: str) -> dict[Any, Any]:
     copy = dict_copy(value)
-    named = {_bare(key): item for key, item in copy.items()}
-    name = _name_in(named, name)
-    if fields is _TOOL and _bare(named.get("type")) in _MCP_SERVER_TYPES:
-        fields = _MCP_SERVER
+    name = _name_in(copy, name)
+    if fields is _TOOL and any(_bare(kind) in _MCP_SERVER_TYPES for kind in _all(copy, "type")):
+        # Another key can say that it is another tool, so its fields stay.
+        fields = _ANY_TOOL
     for key, item in copy.items():
         field = fields.get(_bare(key))
         if field is not None:
@@ -274,10 +275,16 @@ def _with_fields_replaced(value: dict[Any, Any], fields: Fields, name: str) -> d
     return copy
 
 
-def _name_in(named: dict[str, Any], name: str) -> str:
-    """What an MCP server is called, by the fields of its entry under their
-    bare names, else ``name``."""
-    return next((n for n in map(named.get, _NAMES) if isinstance(n, str)), name)
+def _all(entry: dict[Any, Any], bare_name: str) -> list[Any]:
+    """Every value ``entry`` has under a name that reads as ``bare_name``. There
+    can be more than one (``type`` and ``_type``), and none stands for the rest."""
+    return [item for key, item in entry.items() if _bare(key) == bare_name]
+
+
+def _name_in(entry: dict[Any, Any], name: str) -> str:
+    """What the entry of an MCP server calls it, else ``name``."""
+    names = (each for bare_name in _NAMES for each in _all(entry, bare_name))
+    return next((each for each in names if isinstance(each, str)), name)
 
 
 # ----- the credentials in a text ----------------------------------------------
@@ -398,9 +405,12 @@ def can_be_quoted(argument: str) -> bool:
 def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> None:
     """Add to ``stored`` what ``fields`` name in ``value``, which :func:`_replaced`
     replaces, and what an error can show of it."""
+    if fields is _ITEM and isinstance(value, (list, tuple)) and set(map(type, value)) == {int}:
+        # Token ids, of which there can be hundreds of thousands.
+        return
     inside = _look_into(value)
     if isinstance(inside, dict):
-        name = _name_in({_bare(key): item for key, item in inside.items()}, name)
+        name = _name_in(inside, name)
         if fields is _TOOL:
             fields = _ANY_TOOL
         for key, item in inside.items():

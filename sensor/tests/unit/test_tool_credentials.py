@@ -1513,6 +1513,99 @@ def test_a_credential_under_its_name_in_other_capitals_is_not_in_an_error(
     assert f"Unknown field, with {REDACTED}" in _error_text(session)
 
 
+def _beside(entry: dict[str, Any], second: dict[str, Any], *, first: bool) -> dict[str, Any]:
+    return {**second, **entry} if first else {**entry, **second}
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["before it", "after it"])
+@pytest.mark.parametrize("second", ["_type", "Type", "type_", "TYPE"])
+@pytest.mark.parametrize("value", [None, "", "function", 1])
+@pytest.mark.parametrize("call", [openai_plain, litellm_completion])
+def test_a_second_key_that_reads_as_type_hides_no_server(
+    call: Callable[[Providers, list[Any]], Any],
+    value: Any,
+    second: str,
+    first: bool,
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    if call is litellm_completion and litellm is None:
+        pytest.skip("litellm is not installed")
+    session = start(True)
+    server, kept = (OPENAI_TOOL, OPENAI_STORED)
+    if call is litellm_completion:
+        server, kept = (ANTHROPIC_SERVER, ANTHROPIC_STORED)
+    call(providers, [_beside(server, {second: value}, first=first)])
+    _assert_no_secret(_wire(session))
+    (stored,) = _post_call(session)["content"]["tools"]
+    assert stored == {**kept, second: value}
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["before it", "after it"])
+def test_a_second_key_that_says_server_hides_nothing_of_another_tool(
+    first: bool, providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    tool = _beside(_code_interpreter(DOMAIN_SECRET), {"_type": "mcp"}, first=first)
+    openai_plain(providers, [tool])
+    _assert_no_secret(_wire(session))
+    (stored,) = _post_call(session)["content"]["tools"]
+    assert stored == {**_code_interpreter(REDACTED), "_type": "mcp"}
+
+
+# Two fields whose names read the same: each holds a value of its own.
+TWO_OF_A_NAME: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
+    "authorization": (
+        _tool(authorization=TOKEN, Authorization=ACCESS_TOKEN),
+        _tool(authorization=REDACTED, Authorization=REDACTED),
+    ),
+    "headers": (
+        _tool(headers={"X-Key": HEADER}, Headers={"X-Key": ID_TOKEN}),
+        _tool(headers={"X-Key": REDACTED}, Headers={"X-Key": REDACTED}),
+    ),
+    "header names": (
+        _tool(headers={"X-Key": HEADER, "x-key": ID_TOKEN}),
+        _tool(headers={"X-Key": REDACTED, "x-key": REDACTED}),
+    ),
+    "api_key": (
+        {"exa_ai_search": {"api_key": API_KEY, "api-key": KEY_STRING, "apiKey": TOKEN}},
+        {"exa_ai_search": {"api_key": REDACTED, "api-key": REDACTED, "apiKey": REDACTED}},
+    ),
+    "a field on the way": (
+        {
+            "google_maps": {"auth_config": {"api_key": API_KEY}},
+            "googleMaps": {"authConfig": {"apiKey": KEY_STRING}},
+        },
+        {
+            "google_maps": {"auth_config": {"api_key": REDACTED}},
+            "googleMaps": {"authConfig": {"apiKey": REDACTED}},
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("name", TWO_OF_A_NAME)
+def test_two_fields_whose_names_read_the_same(name: str) -> None:
+    tool, kept = TWO_OF_A_NAME[name]
+    assert _stored_tool(tool) == kept
+    given = [secret for secret in SECRETS if secret in json.dumps(tool)]
+    assert len(given) >= 2
+    text = credentials_given({"tools": [tool]}).taken_out_of(" ".join(given))
+    assert text == " ".join([REDACTED] * len(given))
+
+
+def test_two_labels_of_a_server_and_only_one_a_text() -> None:
+    server = {"type": "mcp", "server_url": "no url", "server_label": "docs", "Server-Label": None}
+    assert _stored_tool(server)["server_url"] == "named://unreadable/docs"
+    assert _stored_tool(dict(reversed(server.items())))["server_url"] == "named://unreadable/docs"
+
+
+@pytest.mark.parametrize("tools", [[[1, OPENAI_TOOL]], [1, [2, [OPENAI_TOOL]]]])
+def test_a_tool_behind_a_number(tools: list[Any]) -> None:
+    content = {"tools": tools, "input": None, "response": {}}
+    _assert_no_secret(json.dumps(without_tool_credentials(content)))
+
+
 @pytest.mark.parametrize("call", [openai_plain, litellm_completion])
 def test_tools_in_a_list_within_the_list(
     call: Callable[[Providers, list[Any]], Any],
@@ -1716,6 +1809,27 @@ def test_the_token_ids_of_an_embeddings_call_are_not_looked_at_one_by_one() -> N
     ids = [[1, 2, 3], (4, 5)]
     stored = without_tool_credentials({"tools": None, "input": ids, "response": {}})["input"]
     assert [each is given for each, given in zip(stored, ids, strict=True)] == [True, True]
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [list(range(3000)), [list(range(1000))] * 3, (tuple(range(3000)),)],
+    ids=["one", "3", "()"],
+)
+def test_nor_when_it_is_refused(ids: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Counted, not timed."""
+    looked_into: list[int] = []
+    look_into = tool_credentials._look_into
+    monkeypatch.setattr(
+        tool_credentials, "_look_into", lambda value: looked_into.append(1) or look_into(value)
+    )
+    assert not credentials_given({"input": ids, "model": "m"})
+    assert len(looked_into) < 10
+
+
+def test_a_tool_among_numbers_of_an_input_is_found() -> None:
+    credentials = credentials_given({"input": [[1, 2, {"tools": [OPENAI_TOOL]}]]})
+    assert credentials.taken_out_of(TOKEN) == REDACTED
 
 
 def test_an_answer_that_reports_a_failure_when_not_all_can_be_looked_into() -> None:

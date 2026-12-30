@@ -4414,12 +4414,12 @@ resuming that conversation (Claude Code keeps its session id on
 same Flightdeck session; in the `$TMPDIR` fallback a reboot clears the
 marker.
 
-A session that `SessionStart` mints also records when, and how much of its
-conversation was on disk: the size of its transcript, of its subagents'
-transcripts and of Claude Code's record of its own calls (see Per-turn
-flush). This mint is written to `minted-${sessionId}.txt` before the marker
-itself, so any hook that reads the marker finds it. It is keyed on the Flightdeck
-session id rather than on the marker, so the SessionEnd worker and a
+A session that `SessionStart` mints also records when, and what of its
+conversation was on disk: for its transcript, its subagents' transcripts and
+Claude Code's record of its own calls (see Per-turn flush), the size and a
+digest of the last kilobyte, never the text. This mint is written to
+`minted-${sessionId}.txt` before the marker itself, so any hook that reads
+the marker finds it. It is keyed on the Flightdeck session id rather than on the marker, so the SessionEnd worker and a
 hook that runs after `SessionEnd`, which no longer have the marker,
 still find it, and it is not deleted at `SessionEnd`; the seven-day
 prune removes it. Every transcript flush of the session sends only the
@@ -4445,10 +4445,8 @@ tell: in a fork's transcript written after the mint that marks no copy (a
 Claude Code without that field); for a mint an earlier plugin release
 recorded, which holds the time alone; and in a file that was removed and
 begun again after the mint, as when someone clears Claude Code's project
-folder during a session. Such a file is known by its lines. Claude Code
-appends whole ones, so in the file that was measured a line starts, or the
-file ends, at the size recorded. A shorter file has no such place, and a
-longer one that was begun again has a line there only by a rare chance.
+folder during a session. Such a file no longer has the digest's bytes at
+the size recorded, however long it has grown.
 
 ### `session_start` with context
 

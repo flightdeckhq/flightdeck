@@ -507,6 +507,23 @@ describe("the mint that bounds a session's flushes", () => {
       assert.deepEqual(calls(), [first, second, crossing, last].map(postCallEventId));
     });
 
+    it("sends them too when its records are as long as the old ones, so that it passes through the same sizes", async () => {
+      const { conv, box, history, begin, calls } = await resumed();
+      begin(conv.parent, history.map((id) => assistantRecord(id, at(-60))));
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      const { size } = statSync(conv.parent);
+      const before = calls().length;
+      const fresh = [msgId(), msgId(), msgId(), msgId()];
+      rmSync(conv.parent);
+      for (const [i, id] of fresh.entries()) {
+        append(conv.parent, [assistantRecord(id, at(SOON))]);
+        if (i === history.length - 1) assert.equal(statSync(conv.parent).size, size, "as long as it was");
+        await run(rootHook(conv, "Stop"), box.env);
+      }
+      assert.deepEqual(calls().slice(before), fresh.map(postCallEventId));
+    });
+
     it("sends a subagent's new calls, by its own hooks or with the session's end", async () => {
       const { conv, box, history, begin, calls } = await resumed("Explore");
       const [first, second] = [msgId(), msgId()];
@@ -516,6 +533,16 @@ describe("the mint that bounds a session's flushes", () => {
       append(conv.sub, [assistantRecord(second, at(SOON))]);
       await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
       assert.deepEqual(calls(), [first, second].map(postCallEventId));
+    });
+
+    it("sends a subagent's new calls with the session's end from a file as long as the old one", async () => {
+      const { conv, box, begin, calls } = await resumed("Explore");
+      const { size } = statSync(conv.sub);
+      const fresh = [msgId(), msgId(), msgId()].map((id) => `${id}s`);
+      begin(conv.sub, fresh.map((id) => assistantRecord(id, at(SOON))));
+      assert.equal(statSync(conv.sub).size, size);
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      assert.deepEqual(calls(), fresh.map(postCallEventId));
     });
 
     it("sends the call of a compaction", async () => {

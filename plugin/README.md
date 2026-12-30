@@ -357,7 +357,7 @@ SessionEnd and the 1.5 s budget. Claude Code gives SessionEnd hooks 1.5 seconds 
 No background threads inside a hook. No polling. The plugin persists two things across hook invocations: the approvals you gave for MCP servers, in `~/.claude/flightdeck/remembered_mcp_decisions-<hash of the token>.json`, and a small set of markers in its state directory. That is `$CLAUDE_PLUGIN_DATA/state`, the persistent data directory Claude Code gives each plugin (`~/.claude/plugins/data/<plugin id>/`), which survives reboots and plugin updates; on a Claude Code that does not set `CLAUDE_PLUGIN_DATA` it is `$TMPDIR/flightdeck-plugin/`. It holds:
 
 - `session-<hash>.txt`: the session id for the current Claude Code invocation (a random UUID), keyed on the native Claude Code session id.
-- `minted-<sid>.txt`: when `SessionStart` minted the session, and how many bytes the conversation's transcripts held then; the session sends only the transcript turns after those. Kept past `SessionEnd`, for the SessionEnd worker and late hooks.
+- `minted-<sid>.txt`: when `SessionStart` minted the session, and for each of the conversation's transcripts how many bytes it held then, with a digest of the last ones (no text); the session sends only the transcript turns after those. Kept past `SessionEnd`, for the SessionEnd worker and late hooks.
 - `mcp-policy-<sid>.json`: the MCP policy fetched at `SessionStart` and read by every `PreToolUse`; deleted at `SessionEnd`.
 - `started-<sid>.txt`: marks that the server accepted the session's `session_start`, so later hooks do not send another.
 - `starting-<sid>.txt`: held by the one hook sending a session's `session_start` while concurrent hooks (parallel tool calls, a sub-agent's first hooks) skip it.

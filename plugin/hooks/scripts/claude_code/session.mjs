@@ -4,7 +4,7 @@
 // SessionEnd, and the session_start backstop.
 
 import { randomUUID } from "node:crypto";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { PLUGIN_VERSION } from "../core/config.mjs";
@@ -30,6 +30,7 @@ import {
 } from "../core/state.mjs";
 import { safeCollectContext } from "./context.mjs";
 import { subagentTranscriptsDir } from "./subagent.mjs";
+import { markFile } from "./transcript.mjs";
 
 // ---------------------------------------------------------------------
 // Session id: uuid4 random, cached once per Claude Code invocation
@@ -131,36 +132,36 @@ function hookEventName(hookEvent) {
 const NEW_CONVERSATION_SOURCES = new Set(["startup", "clear"]);
 
 /**
- * How much of a conversation is on disk as its SessionStart runs:
- * ``sizes``, the bytes of its transcript, its subagents' transcripts and
+ * What of a conversation is on disk as its SessionStart runs: ``files``, the
+ * mark (markFile) of its transcript, of its subagents' transcripts and of
  * the record of the calls Claude Code made for itself, by file name. Claude
- * Code only appends to these files, so what lies within those bytes ran
- * before the session and what follows them ran in it. Claude Code writes
+ * Code only appends to these files, so what lies within the size marked ran
+ * before the session and what follows it ran in it. Claude Code writes
  * the history of a print-mode fork only with the fork's first prompt:
  * ``copyInto`` names the transcript it is still to be written to.
  */
 function conversationOnDisk({ transcript_path: transcript, source }) {
-  const sizes = {};
+  const files = {};
   const dir = subagentTranscriptsDir(transcript);
   if (!dir) return {};
-  const measure = (path) => {
+  const mark = (path) => {
     try {
-      sizes[basename(path)] = statSync(path).size;
+      files[basename(path)] = markFile(path);
     } catch {
       /* not there yet */
     }
   };
-  measure(transcript);
+  mark(transcript);
   try {
     for (const name of readdirSync(dir, { recursive: true })) {
-      if (/\.jsonl(\.record)?$/.test(name)) measure(join(dir, name));
+      if (/\.jsonl(\.record)?$/.test(name)) mark(join(dir, name));
     }
   } catch {
     /* no subagents */
   }
   const main = basename(transcript);
-  const copyDue = !(main in sizes) && !NEW_CONVERSATION_SOURCES.has(source);
-  return { sizes, ...(copyDue && { copyInto: main }) };
+  const copyDue = !(main in files) && !NEW_CONVERSATION_SOURCES.has(source);
+  return { files, ...(copyDue && { copyInto: main }) };
 }
 
 /**

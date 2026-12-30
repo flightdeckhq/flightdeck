@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -405,7 +405,7 @@ describe("session mint", () => {
   it("is recorded, before the marker, only when the hook minting the session asks", () => {
     process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
     const before = Date.now();
-    const found = { sizes: { "a.jsonl": 12 } };
+    const found = { files: { "a.jsonl": { size: 12, tail: "0f" } } };
     const minted = readOrCreateSessionMarker(markerKeyFor(randomUUID()), { lookAtMint: () => found });
     const { at, ...rest } = readSessionMint(minted);
     // The clock can be set back in between.
@@ -437,7 +437,7 @@ describe("session mint", () => {
     assert.ok(readSessionMint(resumed) !== null, "a resume mints its own");
   });
 
-  it("records the size of each file of the conversation, or that a fork's history is still to come", () => {
+  it("records the mark of each file of the conversation, or that a fork's history is still to come", () => {
     const dir = mkdtempSync(join(root, "conv-"));
     const start = (native, source) => {
       process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
@@ -448,16 +448,22 @@ describe("session mint", () => {
       return found;
     };
     const native = randomUUID();
-    assert.deepEqual(start(native, "startup"), { sizes: {} });
-    assert.deepEqual(start(native, "clear"), { sizes: {} });
-    assert.deepEqual(start(native, "fork"), { sizes: {}, copyInto: `${native}.jsonl` });
+    assert.deepEqual(start(native, "startup"), { files: {} });
+    assert.deepEqual(start(native, "clear"), { files: {} });
+    assert.deepEqual(start(native, "fork"), { files: {}, copyInto: `${native}.jsonl` });
     mkdirSync(join(dir, native, "subagents", "model-calls"), { recursive: true });
     writeFileSync(join(dir, `${native}.jsonl`), "12345");
     writeFileSync(join(dir, native, "subagents", "agent-a1.jsonl"), "123");
     writeFileSync(join(dir, native, "subagents", "agent-a1.meta.json"), "{}");
     writeFileSync(join(dir, native, "subagents", "model-calls", "calls.jsonl.record"), "1");
-    const sizes = { [`${native}.jsonl`]: 5, "agent-a1.jsonl": 3, "calls.jsonl.record": 1 };
-    for (const source of ["resume", "fork", undefined]) assert.deepEqual(start(native, source), { sizes });
+    const files = Object.fromEntries(
+      [
+        [`${native}.jsonl`, "12345"],
+        ["agent-a1.jsonl", "123"],
+        ["calls.jsonl.record", "1"],
+      ].map(([name, text]) => [name, { size: text.length, tail: createHash("sha256").update(text).digest("hex").slice(0, 16) }]),
+    );
+    for (const source of ["resume", "fork", undefined]) assert.deepEqual(start(native, source), { files });
   });
 
   it("holds only the time when an earlier release recorded it", () => {

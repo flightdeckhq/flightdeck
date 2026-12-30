@@ -1,7 +1,8 @@
 // Claude Code's JSONL transcript: the per-call turns (model, usage,
 // content, timing) the hooks themselves do not carry.
 
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
 
 // ---------------------------------------------------------------------
@@ -34,24 +35,58 @@ export function isInterruptMarker(content) {
 // permission or for another call, has another mark or none.
 const STOPPED_DURING_RUN = "stopped_during_run";
 
+// How much of a file's end markFile takes. A transcript's last kilobyte
+// holds record ids and times, so no two files share it, and reading it for
+// every subagent of a long conversation still takes no time.
+const MARK_BYTES = 1024;
+
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+
+/**
+ * The mark by which a file that is only appended to is known later
+ * (readJsonl ``holds``): its ``size`` and a digest of its last bytes
+ * (``tail``), never the bytes. Throws when the file cannot be read.
+ */
+export function markFile(path) {
+  const fd = openSync(path, "r");
+  try {
+    const { size } = fstatSync(fd);
+    const last = Buffer.alloc(Math.min(size, MARK_BYTES));
+    readSync(fd, last, 0, last.length, size - last.length);
+    return { size, tail: digest(last) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether two marks (markFile) are of the same file with nothing written to it in between. */
+export function sameMark(a, b) {
+  return a?.size === b?.size && a?.tail === b?.tail;
+}
+
 /**
  * The lines of the JSONL file at ``path`` that are not empty, each with the
  * byte it starts at (``offset``). ``file`` says what they were read from:
- * its ``name``, and in ``bounds`` the bytes at which a line starts or the
- * file ends. Throws when the file cannot be read.
+ * its ``name``, and whether it still ``holds(mark)``, all that was in it
+ * when it was marked. Throws when the file cannot be read.
  */
 export function readJsonl(path) {
-  const text = readFileSync(path, "utf8");
+  const bytes = readFileSync(path);
   const lines = [];
-  const bounds = new Set();
   let offset = 0;
-  for (const line of text.split("\n")) {
-    bounds.add(offset);
+  for (const line of bytes.toString("utf8").split("\n")) {
     if (line.length > 0) lines.push({ line, offset });
     offset += Buffer.byteLength(line, "utf8") + 1;
   }
-  bounds.add(offset - 1);
-  return { lines, file: { name: basename(path), bounds } };
+  const known = new Map();
+  const holds = (mark) => {
+    if (!known.has(mark)) {
+      const { size, tail } = mark;
+      known.set(mark, bytes.length >= size && digest(bytes.subarray(Math.max(0, size - MARK_BYTES), size)) === tail);
+    }
+    return known.get(mark);
+  };
+  return { lines, file: { name: basename(path), holds } };
 }
 
 /**

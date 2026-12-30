@@ -39,7 +39,7 @@ import { withCompactionCalls } from "./compaction_calls.mjs";
 import { finishControl } from "./control.mjs";
 import { defaultFlushDeadline, flushPostCallTurns, readTurnsBounded, refusedForGood } from "./post_call.mjs";
 import { sendOwedToolCalls } from "./tool_events.mjs";
-import { INTERRUPT_MARKER_RE, isInterruptMarker, readTurns } from "./transcript.mjs";
+import { INTERRUPT_MARKER_RE, isInterruptMarker, markFile, readTurns, sameMark } from "./transcript.mjs";
 
 // ---------------------------------------------------------------------
 // SubagentStart / SubagentStop emission.
@@ -1293,10 +1293,11 @@ export async function finishSubagentsAtSessionEnd({
     if (!match) continue;
     const transcript = join(dir, name);
     try {
-      // Not written since the session began: none of its turns ran in it. A
-      // file that is shorter now was begun again since.
-      const { size, mtimeMs } = statSync(transcript);
-      if (notBefore.sizes ? size === notBefore.sizes[name] : mtimeMs < notBefore.at) continue;
+      // Not written since the session began: none of its turns ran in it.
+      const untouched = notBefore.files
+        ? sameMark(markFile(transcript), notBefore.files[name])
+        : statSync(transcript).mtimeMs < notBefore.at;
+      if (untouched) continue;
     } catch {
       continue;
     }

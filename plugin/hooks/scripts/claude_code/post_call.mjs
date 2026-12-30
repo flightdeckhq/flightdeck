@@ -224,21 +224,18 @@ function buildContent(turn, captureToolInputs) {
  * it was written after the mint. The clock takes no part, since it can be
  * set back between the mint and a turn. A turn's time is compared only
  * where nothing else tells: in such a fork's transcript when Claude Code
- * marks no copied turn; for a mint an earlier release recorded, without
- * the sizes; and in a file that was removed and begun again since it was
- * measured. That file is told by its lines: Claude Code appends whole ones,
- * so in the file that was measured one starts where it ended then, or it
- * still ends there. A shorter file has neither, and a longer one that was
- * begun again has it only by a rare chance.
+ * marks no copied turn; for a mint an earlier release recorded, which
+ * marked no file; and in a file that was removed and begun again since,
+ * which no longer holds what was marked, whatever its size is now.
  */
 function sideOfMint(turn, mint) {
-  if (mint.sizes) {
-    const size = mint.sizes[turn.file.name];
-    if (size === undefined) {
+  if (mint.files) {
+    const mark = mint.files[turn.file.name];
+    if (mark === undefined) {
       if (mint.copyInto !== turn.file.name) return "after";
       if (turn.copied !== null) return turn.copied ? "before" : "after";
-    } else if (turn.file.bounds.has(size)) {
-      return turn.offset < size ? "before" : "after";
+    } else if (turn.file.holds(mark)) {
+      return turn.offset < mark.size ? "before" : "after";
     }
   }
   const at = Date.parse(turn.lastTimestamp);

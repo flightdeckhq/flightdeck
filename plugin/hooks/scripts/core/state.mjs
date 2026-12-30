@@ -276,8 +276,8 @@ function removeStateFile(name) {
 }
 
 // ---------------------------------------------------------------------
-// Session mint. A session SessionStart mints records when, and how much of
-// its conversation was on disk, so its flushes can tell the transcript
+// Session mint. A session SessionStart mints records when, and what of its
+// conversation was on disk, so its flushes can tell the transcript
 // turns that ran in it from the turns of a resumed conversation's earlier
 // sessions: a turn is reported only under the session that was current
 // when it ran. Kept under the Flightdeck session id rather than the marker
@@ -299,7 +299,7 @@ function writeSessionMint(sessionId, found) {
 /**
  * What ``sessionId`` recorded when it was minted: ``at``, in epoch
  * milliseconds, and what the hook found on disk (session.mjs
- * conversationOnDisk), whose ``sizes`` an earlier plugin release did not
+ * conversationOnDisk), whose ``files`` an earlier plugin release did not
  * record. Null when it recorded nothing: a session minted by a hook other
  * than SessionStart, a marker an earlier plugin release wrote, or an id
  * given through CLAUDE_SESSION_ID by something other than the SessionEnd

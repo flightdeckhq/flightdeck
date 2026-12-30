@@ -321,10 +321,11 @@ func awaitsReattachment(e consumer.EventPayload, closedSeq int64, assembled bool
 // awaitsStoredEnd reports whether a call that found its session closed
 // should be redelivered because the row has no stored end the call of a
 // client with two sources could be compared with. The worker closes a
-// row and stores the end's event together, so this is a row the reaper
-// closed, or one an earlier release, which did not, closed (a replica
-// still running it may store the end next). Only calls that would add
-// tokens wait, and not one its sequence already places before the end.
+// row and stores the end's event together, so the row was closed by the
+// reaper, or by an earlier release that stored the end in a second step
+// (a replica still running it may store it next). Only calls that would
+// add tokens wait, and not one its sequence already places before the
+// end.
 // On the last delivery the budget allows the call never waits.
 func (sp *SessionProcessor) awaitsStoredEnd(ctx context.Context, e consumer.EventPayload, closedSeq int64, clientType string) (bool, error) {
 	if e.FinalDelivery || !writer.HasTwoSources(clientType) || !tokenBearing(e) {

@@ -587,7 +587,8 @@ func WithOTLPContentOff() Option {
 }
 
 // eventInserter is the two event inserts storeEvent chooses between: the
-// writer's, or a session_end's (endInserter), which also close its run.
+// writer's own, or for a session_end endInserter's, which also settle
+// the end on its session's row.
 type eventInserter interface {
 	InsertEvent(ctx context.Context, row writer.EventRow) (string, error)
 	InsertEventWithContent(ctx context.Context, row writer.EventRow, content json.RawMessage) (string, error)

@@ -15619,8 +15619,9 @@ of these also as JSON, Python and a URL escape them. A shorter value stays, sinc
 out of ordinary words. A piece of a value is found where an ellipsis marks the
 cut, as in the errors google-genai's own validation raises, which quote the
 arguments shortened; one cut in another way is not.
-Should this fail, the event has the exception's class name alone. The
-exception the caller gets is the provider's.
+Should this fail, or the sensor have failed to read the arguments, the event
+has the exception's class name alone. The exception the caller gets is the
+provider's.
 
 A unit test reads the tool types of the installed SDKs and fails when one
 has a field that is named like a secret, or that the SDK marks as

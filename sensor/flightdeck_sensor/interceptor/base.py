@@ -4711,12 +4711,17 @@ def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
     except Exception:
         return ""
     credentials = None
-    try:
-        credentials = credentials_given(_captured(call_kwargs))
-        text = credentials.taken_out_of(text)
-    except Exception as fault:
-        log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
+    if getattr(call_kwargs, "without_content", False):
+        # The sensor failed to read the arguments, and has said so: an
+        # iterator among them can give what it does not see.
         text = ""
+    else:
+        try:
+            credentials = credentials_given(_captured(call_kwargs))
+            text = credentials.taken_out_of(text)
+        except Exception as fault:
+            log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
+            text = ""
     if credentials is None or credentials:
         with contextlib.suppress(Exception):
             setattr(exc, QUOTABLE_CREDENTIALS_ATTR, credentials)

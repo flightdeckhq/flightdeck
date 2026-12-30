@@ -1355,6 +1355,61 @@ def test_when_a_text_cannot_be_searched_the_exceptions_class_is_all_there_is(
     assert "(ValueError at " in caplog.text
 
 
+@pytest.mark.parametrize("fails", ["_to_read", "_materialised", "_snapshot"])
+@pytest.mark.parametrize(
+    ("call", "midway"),
+    [
+        (openai_plain, False),
+        (openai_stream, False),
+        (openai_stream, True),
+        (openai_stream_helper, False),
+        (openai_stream_helper, True),
+        (openai_async, False),
+        (openai_async_stream, False),
+        (openai_async_stream, True),
+        (openai_raw_view, False),
+        (openai_streaming_view, False),
+    ],
+)
+def test_an_error_of_a_call_whose_arguments_the_sensor_could_not_read(
+    call: Callable[..., Any],
+    midway: bool,
+    fails: str,
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The tools are an iterator, which only the SDK can read by then: what
+    it gives cannot be told, so nothing of the text is stored."""
+
+    def broken(*arguments: Any, **_: Any) -> Any:
+        raise ValueError(str(arguments))
+
+    monkeypatch.setattr(base, fails, broken)
+    session = start(True)
+    providers.status, providers.fail_mid_stream = (200, True) if midway else (400, False)
+    providers.error = f"cannot use {URL} with {TOKEN}"
+    with (
+        caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"),
+        pytest.raises(openai.APIError) as raised,
+    ):
+        call(providers, iter([copy.deepcopy(OPENAI_TOOL)]))
+
+    assert TOKEN in json.dumps(providers.sent[0]["tools"])
+    assert TOKEN in str(raised.value), "the caller's exception was changed"
+    _assert_no_secret(_wire(session))
+    _assert_no_secret(caplog.text)
+    # What the session_end of a sub-agent has that the exception ends.
+    ended = subagent_error(raised.value)
+    _assert_no_secret(json.dumps(ended))
+    if "Failed to" not in caplog.text:
+        pytest.skip("the SDK's helper reads the iterator before the sensor is asked")
+    raised_as = type(raised.value).__name__
+    assert ended == {"type": raised_as, "message": ""}
+    assert _error_text(session).partition(" [")[0] == raised_as
+
+
 # ----- what is left alone ------------------------------------------------------
 
 

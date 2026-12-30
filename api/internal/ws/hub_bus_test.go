@@ -289,6 +289,41 @@ func TestRegister_WaitsAgainWhenTheSubscriptionIsLostOnTheWay(t *testing.T) {
 	})
 }
 
+// The hub counts as unsubscribed before it closes its clients: a client that
+// its loop took in between would otherwise find the subscription it waited
+// for still there, and stay open through the gap. No loop runs here and the
+// hub's queue is full, so the listener stops at the message that closes the
+// clients.
+func TestListenNotify_IsUnsubscribedBeforeItClosesItsClients(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub(&fakeStore{})
+		bus := &recordingBus{InProcessBus: storage.NewInProcessBus(), gapFirst: true}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		for range cap(h.broadcast) {
+			h.Broadcast([]byte("{}"))
+		}
+		go h.ListenNotify(ctx, bus)
+		synctest.Wait()
+		select {
+		case <-h.subscription():
+		default:
+			t.Fatal("the hub is not subscribed before the loss")
+		}
+		// A payload the hub drops, which ends the first subscription.
+		if err := bus.Publish(ctx, store.NotifyChannel, "ignored"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		select {
+		case <-h.subscription():
+			t.Error("the hub still counts as subscribed when it closes its clients")
+		default:
+		}
+		go h.Run(ctx) // empties the queue, so the listener can end
+	})
+}
+
 // Once the hub's loop has ended it has no clients left, and Unregister
 // returns: an upgrade refused while the server stops does not hold the
 // handler.

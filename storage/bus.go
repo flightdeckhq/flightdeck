@@ -66,9 +66,8 @@ func NewBus(db *DB) Bus {
 // busBuffer is how many undelivered payloads a subscription holds
 // before a publisher waits for the subscriber. A revocation or a fleet
 // change is a few hundred bytes and the subscribers do a map delete or
-// one row read per payload, so 256 covers a burst (the hub's
-// per-client queue is sized the same) without letting a stuck
-// subscriber consume unbounded memory.
+// one row read per payload, so 256 covers a burst without letting a
+// stuck subscriber consume unbounded memory.
 const busBuffer = 256
 
 // InProcessBus delivers notifications between goroutines of one

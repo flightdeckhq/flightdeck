@@ -45,10 +45,19 @@ const writeTimeout = 10 * time.Second
 var subscriptionLostFrame = websocket.FormatCloseMessage(websocket.CloseServiceRestart,
 	"live updates were interrupted; reconnect and load again")
 
-// broadcastChannelBuffer bounds each client's outbound queue. A slow
-// WebSocket client that backs up beyond this many fleet updates is dropped
-// rather than allowed to balloon hub memory unboundedly.
+// broadcastChannelBuffer is how many messages may wait for the hub's loop
+// before the listener that brings them waits too. The loop only hands each
+// one to the clients' queues, so a few wait at most; 256 is a burst as large
+// as the one a subscription of the bus holds.
 const broadcastChannelBuffer = 256
+
+// clientQueueSize bounds each client's outbound queue. WritePump empties it
+// as fast as the client reads, so it fills only for a client that has
+// stopped reading or cannot keep up. Such a client is dropped at the next
+// message, and catches up by reconnecting. A message is a few kilobytes, so
+// 64 take a burst of changes and keep a stalled client to a few hundred
+// kilobytes of the hub's memory.
+const clientQueueSize = 64
 
 // Fleet update message types broadcast to dashboard WebSocket clients.
 // These appear in the “type“ field of fleetUpdate / directivesChanged
@@ -199,7 +208,7 @@ func (h *Hub) Register(ctx context.Context) (*Client, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		client := &Client{send: make(chan []byte, 64)}
+		client := &Client{send: make(chan []byte, clientQueueSize)}
 		select {
 		case h.register <- client:
 		case <-h.shutdown:

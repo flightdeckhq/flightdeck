@@ -1,5 +1,15 @@
+import { constants } from "node:buffer";
 import { describe, expect, it } from "vitest";
-import { canIndent, compactJson, indentedJson, isPlainValue, jsonText, numberOf, valueText } from "@/lib/json-text";
+import {
+  MAX_INDENT_CHARS,
+  canIndent,
+  compactJson,
+  indentedJson,
+  isPlainValue,
+  jsonText,
+  numberOf,
+  valueText,
+} from "@/lib/json-text";
 
 const NO_TEXT: unknown = JSON.parse('{"toString":"x","valueOf":"y"}');
 
@@ -7,6 +17,13 @@ const NO_TEXT: unknown = JSON.parse('{"toString":"x","valueOf":"y"}');
 const DEPTH = 100_000;
 let deep: unknown = NO_TEXT;
 for (let i = 0; i < DEPTH; i++) deep = [deep];
+
+/** A list of ``count`` values, each nested ``levels`` deep. */
+function chains(count: number, levels: number): unknown[] {
+  let chain: unknown = 1;
+  for (let i = 0; i < levels; i++) chain = [chain];
+  return Array.from({ length: count }, () => chain);
+}
 
 describe("jsonText", () => {
   it("is what String() gives", () => {
@@ -35,6 +52,35 @@ describe("numberOf", () => {
   });
 });
 
+describe("canIndent", () => {
+  /** The spaces JSON.stringify() indents a value with, counted in its text. */
+  const spacesIn = (value: unknown) =>
+    JSON.stringify(value, null, 2)
+      .split("\n")
+      .reduce((spaces, line) => spaces + line.length - line.trimStart().length, 0);
+
+  it("counts the spaces JSON.stringify() indents a value with", () => {
+    for (const value of [1, [1], { a: 1 }, { a: [1, { b: [null, " x\n  y"] }], c: 2 }, chains(3, 20)]) {
+      const spaces = spacesIn(value);
+      expect(canIndent(value, spaces)).toBe(true);
+      expect(canIndent(value, spaces - 1)).toBe(false);
+    }
+  });
+
+  it("has a limit well under the longest text there can be, which a value of little size can pass", () => {
+    // The rest of the text, the value's own JSON (an event is at most 1 MiB)
+    // and the markup that colours it, fits beside the indentation.
+    expect(MAX_INDENT_CHARS * 8).toBeLessThan(constants.MAX_STRING_LENGTH);
+    // The indentation alone of these is longer than any text, so
+    // JSON.stringify() cannot but throw for them: the count says it, because
+    // the engine writes half a gigabyte, for seconds, before it does.
+    const value = chains(70, 2_000);
+    expect(JSON.stringify(value).length).toBeLessThan(300_000);
+    expect(canIndent(value, constants.MAX_STRING_LENGTH)).toBe(false);
+    expect(canIndent(value)).toBe(false);
+  });
+});
+
 describe("indentedJson", () => {
   it("is what JSON.stringify() gives with an indentation of two", () => {
     for (const value of [{ a: [1, { b: null }], c: {} }, [], "a", 1.5, true, null, undefined]) {
@@ -42,11 +88,8 @@ describe("indentedJson", () => {
     }
   });
 
-  it("is one line for a value whose indentation would be longer than a string can be", () => {
-    let chain: unknown = 1;
-    for (let i = 0; i < 1_000; i++) chain = [chain];
-    const value = Array.from({ length: 700 }, () => chain);
-    expect(() => JSON.stringify(value, null, 2)).toThrow(RangeError);
+  it("is one line for a value whose indentation would pass the limit", () => {
+    const value = chains(1, 2_100);
     expect(canIndent(value)).toBe(false);
     expect(indentedJson(value)).toBe(JSON.stringify(value));
   });

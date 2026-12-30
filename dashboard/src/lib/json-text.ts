@@ -12,11 +12,12 @@ const INDENT = 2;
  *  JSON.stringify() has no stack for them in Chromium. 8 MiB of spaces is a
  *  value 2,000 levels deep, or 400,000 values ten levels deep: more than an
  *  event of ordinary shape holds (ingestion reads at most 1 MiB of one). */
-const MAX_INDENT_CHARS = 8 * 1024 * 1024;
+export const MAX_INDENT_CHARS = 8 * 1024 * 1024;
 
-/** Whether a JSON value can be written indented (see MAX_INDENT_CHARS). It
- *  is read level by level, so its depth costs no stack here either. */
-export function canIndent(value: unknown): boolean {
+/** Whether a JSON value can be written indented, with ``limit`` spaces at
+ *  most. It is read level by level, so its depth costs no stack here
+ *  either. */
+export function canIndent(value: unknown, limit = MAX_INDENT_CHARS): boolean {
   let spaces = 0;
   let level: unknown[] = [value];
   for (let depth = 1; level.length > 0; depth++) {
@@ -28,7 +29,7 @@ export function canIndent(value: unknown): boolean {
       spaces += (children.length * depth + (depth - 1)) * INDENT;
       for (const child of children) next.push(child);
     }
-    if (spaces > MAX_INDENT_CHARS) return false;
+    if (spaces > limit) return false;
     level = next;
   }
   return true;

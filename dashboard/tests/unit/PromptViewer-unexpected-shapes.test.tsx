@@ -42,10 +42,6 @@ function put(content: EventContent, path: readonly Step[], value: unknown): unkn
   return copy;
 }
 
-/** The one line of JSON of a value nested too deeply to indent, or what
- *  stands for it where even that has no stack. */
-const TOO_DEEP_NOTE = "\\(nested too deeply to show\\)";
-
 /** Every path into a value, the value's own included. */
 function pathsOf(value: unknown, at: readonly Step[] = []): (readonly Step[])[] {
   if (value === null || typeof value !== "object") return [at];
@@ -297,7 +293,9 @@ describe("PromptViewer: names that every object has members of", () => {
 describe("PromptViewer: a value nested too deeply to lay out", () => {
   /** Past what JSON.stringify() can indent in any browser. */
   const DEEP = 9_000;
-  const DEEP_SHOWN = new RegExp(`\\[{100}|${TOO_DEEP_NOTE}`);
+  /** Such a value's one line of JSON, or what stands for it where even
+   *  that has no stack. */
+  const DEEP_SHOWN = /\[{100}|\(nested too deeply to show\)/;
 
   it.each<[string, PromptRecord, Step[], string]>([
     ["a message's role", anthropic, ["messages", 0, "role"], "prompt-box-message-0"],
@@ -327,8 +325,8 @@ describe("PromptViewer: a value nested too deeply to lay out", () => {
     expect(screen.getByTestId("prompt-box-message-2")).toHaveTextContent(DEEP_SHOWN);
   });
 
-  it("many chains whose indentation is longer than any text can be", async () => {
-    const value = Array.from({ length: 700 }, () => nested(1_000));
+  it("a value whose indentation would pass the limit is on one line", async () => {
+    const value = nested(2_100);
     await open(anthropic, put(anthropic.content, ["messages", 0, "content"], { value }));
     expect(screen.getByTestId("pretty-json").textContent).toBe(JSON.stringify({ value }));
   });
@@ -362,14 +360,19 @@ describe("PromptViewer: any field of any record can hold any of these", () => {
     ["__proto__", "__proto__"],
   ];
   const records: [string, PromptRecord][] = Object.entries(PROMPT_RECORDS);
+  // A test for each field, so that none draws more than a few tabs: one for
+  // each record drew some hundreds, for seconds on a slow machine.
   for (const [name, record] of records) {
-    it.each(VALUES)(`${name}: %s`, async (_, value) => {
-      for (const path of pathsOf(record.content).slice(1)) {
-        const container = await open(record, put(record.content, path, value));
-        expect(container.querySelector("[data-testid]"), path.join(".")).not.toBeNull();
-        cleanup();
-      }
-    });
+    it.each(pathsOf(record.content).slice(1).map((path) => [path.join("."), path] as const))(
+      `${name}: %s`,
+      async (_, path) => {
+        for (const [label, value] of VALUES) {
+          const container = await open(record, put(record.content, path, value));
+          expect(container.querySelector("[data-testid]"), label).not.toBeNull();
+          cleanup();
+        }
+      },
+    );
   }
 
   it("a megabyte of text, in the names as in the contents", async () => {
@@ -382,29 +385,24 @@ describe("PromptViewer: any field of any record can hold any of these", () => {
   });
 });
 
-// Last in the file: without a bound the failure is React's own, outside any
-// error boundary, and no later test in the file could render.
 describe("PromptViewer: tool results inside tool results", () => {
-  /** Enough of them, drawn one in another, to end a browser's tab. */
-  const LEVELS = 2_000;
-  const INNERMOST = new RegExp(`innermost|${TOO_DEEP_NOTE}`);
+  /** More of them than are drawn one in another. Each adds two elements and
+   *  more to the depth of what it draws, so without a bound this many go
+   *  past MOST_DEEP; some thousands would end a browser's tab. */
+  const LEVELS = 100;
+  const MOST_DEEP = 100;
 
-  function boxesDeep(container: HTMLElement): number {
-    let deepest = 0;
-    container.querySelectorAll("pre").forEach((pre) => {
-      let depth = 0;
-      for (let el: Element | null = pre; el && el !== container; el = el.parentElement) depth++;
-      deepest = Math.max(deepest, depth);
-    });
-    return deepest;
+  /** How many elements the deepest one is in, its own included. */
+  function deepest(element: Element): number {
+    return 1 + Math.max(0, ...Array.from(element.children, deepest));
   }
 
   it("an Anthropic tool_result shows as its JSON from some depth on", async () => {
     let block: unknown = { type: "text", text: "innermost" };
     for (let i = 0; i < LEVELS; i++) block = { type: "tool_result", content: [block] };
     const container = await open(anthropic, put(anthropic.content, ["messages", 0, "content"], [block]));
-    expect(screen.getByTestId("prompt-box-message-0")).toHaveTextContent(INNERMOST);
-    expect(boxesDeep(container)).toBeLessThan(100);
+    expect(screen.getByTestId("prompt-box-message-0")).toHaveTextContent("innermost");
+    expect(deepest(container)).toBeLessThan(MOST_DEEP);
   });
 
   it.each<[string, (inner: unknown) => unknown]>([
@@ -414,8 +412,8 @@ describe("PromptViewer: tool results inside tool results", () => {
     let part: unknown = { text: "innermost" };
     for (let i = 0; i < LEVELS; i++) part = wrap(part);
     const container = await open(otel, put(otel.content, ["messages", 0, "parts"], [part]));
-    expect(screen.getByTestId("prompt-box-message-0")).toHaveTextContent(INNERMOST);
-    expect(boxesDeep(container)).toBeLessThan(100);
+    expect(screen.getByTestId("prompt-box-message-0")).toHaveTextContent("innermost");
+    expect(deepest(container)).toBeLessThan(MOST_DEEP);
   });
 
   it("guard: a few results inside one another are drawn as results", async () => {

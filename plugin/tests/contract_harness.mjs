@@ -398,7 +398,9 @@ export function startCaptureServer() {
  * matching POSTs (Infinity for all of them) with ``status`` and ``body``
  * (ingestion's JSON error by default); ``delay(predicate, ms)`` answers a
  * matching POST ``ms`` late, as a slow server would; ``hold(predicate)``
- * keeps matching POSTs unanswered until ``release()``. Every other POST is
+ * keeps matching POSTs unanswered until ``release()``;
+ * ``direct(predicate, directive)`` answers the next matching POST 200 with
+ * ``directive``, once, as ingestion hands one out. Every other POST is
  * answered 200. ``accepted()`` holds the bodies answered 200, in the order
  * they were answered; ``attempts()`` every body, in arrival order.
  */
@@ -409,10 +411,13 @@ export function startFaultyServer() {
   const delays = [];
   const holds = [];
   const held = [];
+  const directives = [];
   const accept = (parsed, res) => {
     accepted.push(parsed);
+    const due = directives.findIndex((d) => d.predicate(parsed));
+    const directive = due < 0 ? null : directives.splice(due, 1)[0].directive;
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end('{"status":"ok","attached":false}');
+    res.end(JSON.stringify({ status: "ok", attached: false, directive }));
   };
   const server = createServer((req, res) => {
     let body = "";
@@ -456,6 +461,7 @@ export function startFaultyServer() {
           faults.push({ predicate, status, times, body, contentType }),
         delay: (predicate, ms) => delays.push({ predicate, ms }),
         hold: (predicate) => holds.push(predicate),
+        direct: (predicate, directive) => directives.push({ predicate, directive }),
         heldCount: () => held.length,
         release: () => {
           holds.length = 0;
@@ -532,31 +538,46 @@ export async function pollUntil(predicate, label, deadlineMs = 15000) {
 const signalledFile = (env) => join(env.TMPDIR, "signalled.txt");
 /**
  * The hook environment ``env`` in which the hook sends itself ``signal``
- * at its ``nth`` call of node:fs's ``fn`` on a path that holds ``part``,
- * before the call or, with ``done``, after it.
+ * at its ``nth`` call of node:fs's ``fn`` (a name, or a list of them) on a
+ * path that holds ``part`` (or that ``part``, a RegExp, matches), before
+ * the call or, with ``done``, after it.
  */
 export function signalledAt(env, { fn, part, nth = 1, done = false, signal = "SIGKILL" }) {
   const preload = `
     import fs from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
-    const { ${fn}: real, writeFileSync, renameSync } = fs;
+    const real = { ...fs };
     const file = ${JSON.stringify(signalledFile(env))};
-    const stop = () => {
-      writeFileSync(file + ".tmp", String(process.pid));
-      renameSync(file + ".tmp", file);
+    const matches = (arg) => typeof arg === "string" && ${part instanceof RegExp ? `${part}.test(arg)` : `arg.includes(${JSON.stringify(part)})`};
+    let calls = 0;
+    const stopIfNth = () => {
+      if (++calls !== ${nth}) return;
+      real.writeFileSync(file + ".tmp", String(process.pid));
+      real.renameSync(file + ".tmp", file);
       process.kill(process.pid, ${JSON.stringify(signal)});
     };
-    let calls = 0;
-    fs.${fn} = (...args) => {
-      const hit = args.some((arg) => typeof arg === "string" && arg.includes(${JSON.stringify(part)})) && ++calls === ${nth};
-      if (hit && !${done}) stop();
-      const result = real(...args);
-      if (hit && ${done}) stop();
-      return result;
-    };
+    for (const fn of ${JSON.stringify([fn].flat())}) {
+      fs[fn] = (...args) => {
+        const hit = args.some(matches);
+        if (hit && !${done}) stopIfNth();
+        const result = real[fn](...args);
+        if (hit && ${done}) stopIfNth();
+        return result;
+      };
+    }
     syncBuiltinESMExports();`;
   return { ...env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
 }
+
+// The calls of node:fs the plugin makes a file or a directory with.
+const MAKING = ["openSync", "writeFileSync", "appendFileSync", "linkSync", "renameSync", "mkdirSync"];
+
+/**
+ * The hook environment ``env`` in which the hook is killed as soon as it
+ * has made a file or directory whose path ``path`` matches, whichever call
+ * makes it, and before it does anything more.
+ */
+export const killedOnceMade = (env, path) => signalledAt(env, { fn: MAKING, part: path, done: true });
 
 /** The pid of the process of ``env`` that signalledAt stops, once it stands still. It goes on at the latest when the test ``t`` ends. */
 export async function stands(t, env) {

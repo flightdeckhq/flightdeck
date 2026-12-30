@@ -4370,7 +4370,8 @@ Async hooks of a session can overlap with each other and with its
 `SessionEnd`, so three pieces of state guard them:
 
 - A turn's marker is claimed before its POST and names the claiming
-  process; it is emptied once the server accepts the turn. When the POST
+  process as soon as it is there (see Session identity); it is emptied
+  once the server accepts the turn, so an empty one reads as sent. When the POST
   fails, the claim is released and the flush stops there, so the next
   hook sends that turn and the ones after it; during an outage each hook
   pays one failed POST. A turn ingestion refuses as invalid (a 400 with
@@ -4385,8 +4386,8 @@ Async hooks of a session can overlap with each other and with its
   before `SessionEnd` runs, and their claims stay behind: a subagent's
   `SubagentStop` and the SessionEnd worker, the last processes to read a
   transcript, take over every claim that was never confirmed and whose
-  process is gone, and send the turn. A takeover rewrites the claim
-  under a lock, so two processes never take over one turn, and a claim
+  process is gone, and send the turn. A takeover replaces the claim with
+  its own under a lock, so two processes never take over one turn, and a claim
   held by a live process is left to it, so two live processes never send
   one turn (the worker would count two concurrent copies). Interactive
   runs do not cancel async hooks; they finish after `SessionEnd`. The
@@ -4448,6 +4449,17 @@ resuming that conversation (Claude Code keeps its session id on
 `--resume`, not on `--fork-session`) within seven days continues the
 same Flightdeck session; in the `$TMPDIR` fallback a reboot clears the
 marker.
+
+A hook can be killed between any two of its steps, and the first hooks of
+an invocation can run at once, so the marker is never there without its id.
+A hook writes the id to a file of its own and makes the marker as a hard
+link to it, which the file system lets one process do. A killed hook thus
+leaves no marker or a whole one, and hooks that make it at the same moment
+all report under the id of the one that did. A turn's claim is made the same
+way. Where the file system has no hard links (FAT, some network and shared
+folders), the file is renamed into place under a lock directory instead. So
+is the id over an empty marker, which names no session: a hook of a plugin up
+to 0.12.0 could leave one when it was killed.
 
 A session that `SessionStart` mints also records when, and what of its
 conversation was on disk: for its transcript, its subagents' transcripts and

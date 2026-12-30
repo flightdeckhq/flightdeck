@@ -15,10 +15,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
-  closeSync,
   existsSync,
+  linkSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -218,37 +217,28 @@ export function readOrCreateSessionMarker(markerKey, { lookAtMint = null } = {})
   // none of which another user of a shared temp root should read.
   // The mode applies when the directory is created.
   mkdirOwnerOnly(dir);
-  try {
-    const existing = readFileSync(file, "utf8").trim();
-    if (existing) {
-      touchStateFile(file);
-      return existing;
-    }
-  } catch {
-    /* fall through to create */
+  const existing = readSessionMarker(markerKey);
+  if (existing) {
+    touchStateFile(file);
+    return existing;
   }
   const candidate = randomUUID();
   // The mint is written before the marker, so a hook that reads the
   // marker always finds it.
   const minted = lookAtMint !== null && writeSessionMint(candidate, lookAtMint());
+  let created = false;
   try {
-    const fd = openSync(file, "wx");
-    try {
-      writeFileSync(fd, candidate);
-    } finally {
-      closeSync(fd);
-    }
-    return candidate;
-  } catch (err) {
-    if (minted) removeStateFile(`minted-${candidate}.txt`);
-    if (err && err.code === "EEXIST") {
-      // Concurrent first-hook race: another process beat us to the
-      // file. Read whatever they wrote so every hook in the same
-      // Claude Code run still agrees on one session id.
-      const winner = readFileSync(file, "utf8").trim();
-      if (winner) return winner;
-    }
-    throw err;
+    // An empty marker names no session: releases up to 0.12.0 made the file
+    // before they wrote the id, and a hook killed in between left it.
+    created = createWhole(file, candidate, { overEmpty: true });
+    if (created) return candidate;
+    // Concurrent first-hook race: another process beat us to the file.
+    // Its id is what every hook in the same Claude Code run agrees on.
+    const winner = readSessionMarker(markerKey);
+    if (winner) return winner;
+    throw new Error(`no session id in ${file}`);
+  } finally {
+    if (minted && !created) removeStateFile(`minted-${candidate}.txt`);
   }
 }
 
@@ -742,12 +732,36 @@ export function updateControlState(sessionId, update) {
  * empty deletes the file, so a reader on the common path finds none.
  */
 function updateJsonObject(path, update, { removeWhenEmpty = false } = {}) {
-  const lockPath = `${path}.lock`;
   try {
     mkdirOwnerOnly(stateDir());
   } catch {
     return update(readJsonObject(path));
   }
+  return underLock(path, () => {
+    try {
+      const next = update(readJsonObject(path));
+      if (removeWhenEmpty && Object.keys(next).length === 0) {
+        try {
+          unlinkSync(path);
+        } catch (err) {
+          if (err?.code !== "ENOENT") throw err;
+        }
+        return next;
+      }
+      replaceWhole(path, JSON.stringify(next));
+      return next;
+    } catch {
+      return readJsonObject(path);
+    }
+  });
+}
+
+/**
+ * Run ``work`` under the lock directory of the state file at ``path``, or
+ * without it when it is still held after STATE_LOCK_WAIT_MS.
+ */
+function underLock(path, work) {
+  const lockPath = `${path}.lock`;
   const deadline = Date.now() + STATE_LOCK_WAIT_MS;
   let locked = takeLockDir(lockPath);
   while (!locked && Date.now() < deadline) {
@@ -755,30 +769,7 @@ function updateJsonObject(path, update, { removeWhenEmpty = false } = {}) {
     locked = takeLockDir(lockPath);
   }
   try {
-    const next = update(readJsonObject(path));
-    if (removeWhenEmpty && Object.keys(next).length === 0) {
-      try {
-        unlinkSync(path);
-      } catch (err) {
-        if (err?.code !== "ENOENT") throw err;
-      }
-      return next;
-    }
-    const partial = `${path}.${process.pid}.tmp`;
-    try {
-      writeFileSync(partial, JSON.stringify(next));
-      renameSync(partial, path);
-    } catch (err) {
-      try {
-        unlinkSync(partial);
-      } catch {
-        /* never written */
-      }
-      throw err;
-    }
-    return next;
-  } catch {
-    return readJsonObject(path);
+    return work();
   } finally {
     if (locked) {
       try {
@@ -786,6 +777,60 @@ function updateJsonObject(path, update, { removeWhenEmpty = false } = {}) {
       } catch {
         /* removed as stale by another hook */
       }
+    }
+  }
+}
+
+// A hook can be killed between any two calls. So a file other hooks act on
+// is written under a name of this process first and put in its place in one
+// step: it is never there without its content.
+
+/** Make ``content`` the content of the file at ``path``: the old one stays until the new one is there, whole. */
+function replaceWhole(path, content) {
+  const partial = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(partial, content);
+    renameSync(partial, path);
+  } catch (err) {
+    try {
+      unlinkSync(partial);
+    } catch {
+      /* never written */
+    }
+    throw err;
+  }
+}
+
+/**
+ * Create the file at ``path`` with ``content`` unless there is one. True
+ * for the one hook of several at once that does; the others find its
+ * content there. ``overEmpty`` takes an empty file for none.
+ *
+ * A hard link is what one process only can make, on Linux, macOS and
+ * Windows (NTFS) alike. An empty file, and a file system without hard links
+ * (FAT, some network and shared folders), take the lock and a rename.
+ */
+function createWhole(path, content, { overEmpty = false } = {}) {
+  const partial = `${path}.${process.pid}.tmp`;
+  const isEmpty = () => overEmpty && statSync(path, { throwIfNoEntry: false })?.size === 0;
+  try {
+    writeFileSync(partial, content);
+    try {
+      linkSync(partial, path);
+      return true;
+    } catch (err) {
+      if (err?.code === "EEXIST" && !isEmpty()) return false;
+    }
+    return underLock(path, () => {
+      if (existsSync(path) && !isEmpty()) return false;
+      renameSync(partial, path);
+      return true;
+    });
+  } finally {
+    try {
+      unlinkSync(partial);
+    } catch {
+      /* renamed into place, or never written */
     }
   }
 }
@@ -1176,7 +1221,7 @@ export function reclaimOrphanedTurn(messageId) {
     if (!claim.startsWith(CLAIM_PREFIX)) return false;
     const pid = Number.parseInt(claim.slice(CLAIM_PREFIX.length), 10);
     if (!(Number.isInteger(pid) && pid > 0 && pid !== process.pid && !processAlive(pid))) return false;
-    writeFileSync(file, `${CLAIM_PREFIX}${process.pid}`);
+    replaceWhole(file, `${CLAIM_PREFIX}${process.pid}`);
     return true;
   } catch {
     return false;
@@ -1189,26 +1234,28 @@ export function reclaimOrphanedTurn(messageId) {
   }
 }
 
+/**
+ * Claim ``messageId``'s post_call for this process. False when it is
+ * claimed, sent or refused already.
+ */
 export function markEmittedTurn(messageId) {
+  // Every flush asks this of every turn of the transcript, and most are
+  // sent already.
+  if (isTurnEmitted(messageId)) return false;
   const dir = stateDir();
-  const file = join(dir, `emitted-${messageId}.txt`);
   try {
     mkdirOwnerOnly(dir);
-    // The claim names the claiming process; markTurnSent empties the
-    // file once the server accepted the turn, so a sent turn's marker
-    // costs an inode but no data block, and releaseTurnClaim removes
-    // it when the POST failed. A claim whose process died before either
-    // (a hook killed mid-flush) is taken over by SubagentStop or the
-    // SessionEnd worker (reclaimOrphanedTurn).
-    const fd = openSync(file, "wx");
-    try {
-      writeFileSync(fd, `${CLAIM_PREFIX}${process.pid}`);
-    } finally {
-      closeSync(fd);
-    }
-    return true;
-  } catch (err) {
-    if (err && err.code === "EEXIST") return false;
+    // The claim names the claiming process as soon as it is there;
+    // markTurnSent empties the file once the server accepted the turn, so
+    // a sent turn's marker costs an inode but no data block, and
+    // releaseTurnClaim removes it when the POST failed. A claim whose
+    // process died before either (a hook killed mid-flush) is taken over
+    // by SubagentStop or the SessionEnd worker (reclaimOrphanedTurn).
+    // Releases up to 0.12.0 made the file before they named the process:
+    // the empty one their killed hook could leave reads as sent, since
+    // nothing tells it from the many that were.
+    return createWhole(join(dir, `emitted-${messageId}.txt`), `${CLAIM_PREFIX}${process.pid}`);
+  } catch {
     return true; // fail open -- better to re-emit than silently drop
   }
 }

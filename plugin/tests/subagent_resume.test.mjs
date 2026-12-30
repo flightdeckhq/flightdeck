@@ -1483,7 +1483,7 @@ describe("a subagent that was interrupted", () => {
 
   // Where the hook that finds an interrupted subagent is stopped or killed.
   const UNMARKED = ["has owed the end and not left the marker", { fn: "mkdirSync", part: "subagent-ends-", nth: 2 }];
-  const TAKEN = ["has taken the end to send it", { fn: "openSync", part: "emitted-" }];
+  const TAKEN = ["has taken the end to send it", { fn: "linkSync", part: "emitted-" }];
 
   /**
    * Run SessionEnd while the hook ``event``, which holds the end of the

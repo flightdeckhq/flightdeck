@@ -3246,13 +3246,13 @@ class StreamHelperCall:
             return sent, _returning(self.made)
         if self._is_async:
             _discard(self.made)
-        return sent, _returning(self._send(**_sending(session, sent)))
         # A second request from the same arguments. An iterator the sensor
         # read into a list is sent whole again. When the sensor failed to
         # read the arguments, one of theirs was handed to the SDK as it is,
         # and an SDK that read it at the call (anthropic 0.86; 2.x reads it
         # on entry) finds it used up here: the API then refuses empty
         # messages, and takes empty tools.
+        return sent, _returning(self._send(**_sending(session, sent)))
 
 
 def _request_coroutines(manager: Any) -> list[Any]:

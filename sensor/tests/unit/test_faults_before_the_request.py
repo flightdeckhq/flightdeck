@@ -242,12 +242,6 @@ def test_iterators_inside_iterators_are_handed_over_whole_wherever_the_read_fail
     raise AssertionError("the walk never came to its end")
 
 
-def test_arguments_without_an_iterator_are_the_callers_own_objects(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An object that cannot even be asked for its class, as a proxy to
-    nothing (a web framework's request outside a request) cannot."""
-
 def test_one_iterator_given_in_two_places_reaches_the_sdk_as_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -273,6 +267,12 @@ def test_one_iterator_given_in_two_places_reaches_the_sdk_as_one(
     monkeypatch.setattr(base, "_as_sent", _failing)
     assert arguments.send(**arguments.kwargs) == unsensored
 
+
+def test_arguments_without_an_iterator_are_the_callers_own_objects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An object that cannot even be asked for its class, as a proxy to
+    nothing (a web framework's request outside a request) cannot."""
 
     class Unbound:
         @property

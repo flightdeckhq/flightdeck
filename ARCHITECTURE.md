@@ -349,6 +349,7 @@ flightdeck/
 │           ├── test_egress_url_validation.py
 │           ├── test_errors.py
 │           ├── test_fault_log_lines.py
+│           ├── test_faults_before_the_request.py
 │           ├── test_framework_attribution.py
 │           ├── test_identity_vectors.py
 │           ├── test_import_hook.py
@@ -749,13 +750,43 @@ builds or sends the report of a call (the `post_call`, `embeddings` or
 `llm_error` event), on every path a call can take (plain or streamed,
 sync or async, through a raw or a streaming view, a Gemini background
 run, a Claude Agent SDK run), it loses that report, logs one WARNING,
-and never changes the caller's result or raises into the caller's call. What reaches the caller, on purpose, is the provider
-call's own exception, the exceptions the sensor raises to stop a call
+and never changes the caller's result or raises into the caller's call.
+What reaches the caller, on purpose, is the provider call's own
+exception, the exceptions the sensor raises to stop a call
 (`BudgetExceededError`, `DirectiveError`, `MCPPolicyBlocked`), and
 anything that is not an `Exception` (`KeyboardInterrupt`, `SystemExit`,
-a cancellation). Work before the request is not covered: a fault while
-the sensor walks the arguments, copies them for content or builds the
-`pre_call` is raised, with nothing sent.
+a cancellation).
+
+It fails open before the request too. When the sensor fails while it
+reads a call's arguments, estimates its tokens, copies the arguments for
+content or builds the events that precede the call, the call goes to the
+provider as the caller made it, one WARNING says what is missing, and the
+rest is reported:
+
+| What failed | Missing from the report |
+|---|---|
+| Reading the arguments (`materialise_iterators`) | the estimate and the content |
+| The estimate | the estimate |
+| The copy for content | the content |
+| Building or sending the `pre_call`, `policy_warn` or `policy_block` | that event |
+
+Arguments the sensor failed to read can hold an iterator, which only the
+SDK may read now, so the sensor does not look at them again; an iterator
+it had begun to read is handed over as one that yields the items it took,
+then the rest. A call without an estimate has `tokens_input` 0 and
+`estimated_via` `none` on its `pre_call`, and is checked against the
+policy on the tokens used so far: one that would itself have crossed a
+threshold passes, and the next one does not, because the `post_call`
+counts the tokens the provider reports as for any call. Without content
+the `post_call` has its tokens, cost, model, latency and tool calls and
+`has_content` false. A response that names no usage is counted on the
+estimate, so without one it counts nothing.
+
+The policy decision on a model call is not bookkeeping, and no guard
+stands around it. A stop and a block refuse the call and a degrade swaps
+its model whatever else failed, a block also when its own event cannot be
+sent. A fault in the decision itself (the shutdown check, the policy
+check, applying a degrade) is raised, with nothing sent.
 
 What the sensor logs about a fault it caught says what it failed to do,
 the exception's class name, and where in the sensor's own code it was
@@ -768,12 +799,12 @@ package's source and fails when any other logging call is given an
 exception. Three lines of the transport are that test's only exceptions,
 because they quote the connection's own error or an HTTP status: a
 control plane that cannot be reached, an attempt that is tried again, and
-an event that was refused. The level says what the fault cost. It is a WARNING when
-something is missing in Flightdeck or was not enforced: an event, a run,
-a child session, a call's content, tool calls, tokens or cost, a policy
-that could not be fetched (a 404 is not one: it means there is none), a
-directive that was not applied. It is a DEBUG line when the sensor goes
-on another way, such as a rougher estimate.
+an event that was refused. The level says what the fault cost. It is a
+WARNING when something is missing in Flightdeck or was not enforced: an
+event, a run, a child session, a call's content, tool calls, tokens or
+cost, a policy that could not be fetched (a 404 is not one: it means
+there is none), a directive that was not applied. It is a DEBUG line when
+the sensor goes on another way, such as a rougher estimate.
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in
@@ -1072,8 +1103,9 @@ lists read) before the request method the sensor patches is called. An iterator 
 untouched. A request nests far less than 64 levels, and the limit also
 stops the walk on arguments that hold themselves, which reach the SDK as
 they are and are rejected there. Should the walk still run out of stack,
-the arguments go to the SDK unread and the sensor logs it at debug
-level. A file is an iterator too and is passed on as it is.
+the arguments go to the SDK as they are, as after any fault in reading
+them (see Design principles). A file is an iterator too and is passed on
+as it is.
 
 The SDK is handed, in place of each iterator, an iterator of the
 sensor's over the same items, inside copies of the containers on the

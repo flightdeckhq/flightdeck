@@ -1476,7 +1476,9 @@ _REPORTERS = {
         "_on_entry",
         "call_stream_helper",
         "_pre_call_event",
-        "_pre_call",
+        # Called by _pre_call, whose own callers are here too.
+        "_report_block",
+        "_report_warn",
         "_post_call",
         "_emit_error",
         "_emit_stop_reason_error",

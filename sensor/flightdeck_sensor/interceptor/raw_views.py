@@ -498,7 +498,7 @@ def send_deferred(
     for the SDK's response, for an SDK whose own objects must reach it."""
     arguments = base.materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
-    estimated, estimated_via = provider.estimate_tokens(kwargs)
+    estimated, estimated_via = base._estimate(provider, kwargs)
     call_kwargs = base._pre_call(session, provider, kwargs, estimated, estimated_via)
     t0 = time.monotonic()
 

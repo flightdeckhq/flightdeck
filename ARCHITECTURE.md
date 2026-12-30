@@ -3735,7 +3735,8 @@ returned, POST the full schema to `{api_url}/v1/directives/register`.
 `DirectivePayloadSchema`, looks up the handler in `_directive_registry`,
 verifies fingerprint match, runs the handler with a 5-second timeout via
 `_run_handler_with_timeout`, and enqueues a `directive_result` event with
-`directive_status` (`"success"` or `"error"`), `result`, and `error`.
+`directive_status` (`"success"` or `"error"`), `result`, and `error` (for a
+handler that raised, the exception's class name).
 Never raises — always fails open.
 For a directive addressed to a child session the handler runs once, its
 context names the child and the child's tokens and model, and the result
@@ -3801,8 +3802,9 @@ report leaves the call's tokens counted, and the next call's policy
 check sees them.
 
 `PolicyCache._forced_degrade` is a boolean flag that arms a forced DEGRADE
-decision in `check`. Set by `set_degrade_model(model)` when the sensor
-receives a DEGRADE directive from the server. Cleared by
+decision in `check`. Set by `set_degrade_model(model, policy_id, scope)`
+when the sensor receives a DEGRADE directive from the server; the decision
+then names the policy the `policy_degrade` event named. Cleared by
 `update(policy_dict)` (called for `POLICY_UPDATE` directives) so a fresh
 policy can un-stick the forced state if the server retracts the degrade.
 
@@ -14905,9 +14907,11 @@ Required fields on every policy event:
 - `policy_id` — UUID of the policy row, `"local"` for sensor-side
   init(limit=...) thresholds and for the block that
   `init(mcp_block_on_uncertainty=True)` makes when no MCP policy could
-  be fetched, or `"server"` when a warn / degrade directive arrives for
-  a policy the sensor never fetched (one created after the session
-  started, or one scoped to a child session).
+  be fetched, or `"server"` for a policy of the server's that the sensor
+  never fetched (one created after the session started, or one scoped to
+  a child session): on the event of the warn / degrade directive that
+  comes from it, on every later call the degrade applies to, and on a warn
+  or block at a limit a `policy_update` set where none was fetched.
 - `scope` — `"org"` / `"flavor:<v>"` / `"session:<v>"` /
   `"global"` / `"local_failsafe"` / `"fail_open"` / `"server"` (the
   same unfetched-policy case as `policy_id="server"`).
@@ -15090,8 +15094,14 @@ Sensor's acknowledgement / execution response. Fields:
   `custom`, etc.).
 - `result`: handler return value (custom directives) or action-specific
   dict (`from_model` / `to_model` for degrade, `reason` for shutdown).
-- `error`: plain string when `directive_status="error"`. (Distinct from
-  the structured `LLM_ERROR` payload.)
+- `error`: plain string when `directive_status="error"`: `handler not
+  found`, `fingerprint mismatch`, `timeout`, or, when the handler raised,
+  the exception's class name. Never the exception's text, whatever the
+  capture setting: the handler is the application's code, and its
+  exception can quote anything it was working on. A handler that has
+  something to say about a failure returns it: `result` is stored with
+  the event as it is (the dashboard's event row shows `error`, not
+  `result`). (Distinct from the structured `LLM_ERROR` payload.)
 - `duration_ms`: handler execution time.
 
 ### `session_signal`
@@ -15799,9 +15809,10 @@ inserts without an `event_content` row, after the capture gate, to set
   `session_signal`), from the same list. On other signals the same key
   names are metadata: `config_changed` has the settings file's path in
   `file_path`.
-- Everything else keeps its bytes. `result` and `error` of a
-  `directive_result` are a custom directive's return value, not captured
-  content, and `mime_type` names a type.
+- Everything else keeps its bytes. The `result` of a `directive_result` is
+  a custom directive's return value and its `error` a fixed phrase or an
+  exception's class name, neither of them captured content, and
+  `mime_type` names a type.
 
 **A new field.** A client field that can hold captured content and is
 stored in `events.payload` is added to `RemoveInlineContent`, and to its

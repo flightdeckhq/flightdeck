@@ -2635,7 +2635,7 @@ class Session:
             }
             self.send(ack, or_drop=of_child)
             if child is None:
-                self.policy.set_degrade_model(degrade_to)
+                self.policy.set_degrade_model(degrade_to, policy.policy_id, policy.scope)
             else:
                 with self._lock:
                     child.degrade_policy_id = policy.policy_id

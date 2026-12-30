@@ -15,12 +15,15 @@ and no word about a limit when it does not.
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from anthropic.types import Message
 
+from flightdeck_sensor.core.exceptions import BudgetExceededError
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import Directive, DirectiveAction, SensorConfig
 from flightdeck_sensor.interceptor import base
@@ -60,6 +63,29 @@ def _assert_clears_validator(payload: dict[str, Any], decision: str) -> None:
     for field in _REQUIRED_DECISION_FIELDS:
         assert isinstance(block[field], str) and block[field], field
     assert block["decision"] == decision
+
+
+def test_the_required_fields_are_the_ones_ingestion_asks_for() -> None:
+    """Of the block of a policy event, of a ``pre_call`` and of a
+    ``post_call``: three lists in its validator."""
+    validator = Path(__file__).resolve().parents[3] / "ingestion/internal/handlers/events.go"
+    if not validator.is_file():
+        pytest.skip("the ingestion sources are not beside the sensor's")
+    asked = re.findall(r'range \[\]string\{("policy_id", "scope"[^}]*)\}', validator.read_text())
+    wanted = ", ".join(f'"{name}"' for name in _REQUIRED_DECISION_FIELDS)
+    assert asked == [wanted] * 3
+
+
+def _assert_all_accepted(session: Session) -> None:
+    """Ingestion refuses an event with an empty field in one of its decision
+    blocks: a 400, and the event is lost with the tokens it carries."""
+    for payload in _enqueued(session):
+        blocks = [name for name in payload if name.startswith("policy_decision")]
+        assert ("policy_decision" in blocks) is payload["event_type"].startswith("policy_")
+        for name in blocks:
+            for field in _REQUIRED_DECISION_FIELDS:
+                value = payload[name][field]
+                assert isinstance(value, str) and value, (payload["event_type"], name, field)
 
 
 def _enqueued(session: Session) -> list[dict[str, Any]]:
@@ -252,6 +278,85 @@ def test_server_degrade_directive_names_the_server_when_no_policy_was_fetched() 
     _assert_clears_validator(degrade, "degrade")
     assert degrade["policy_decision"]["policy_id"] == "server"
     assert degrade["policy_decision"]["scope"] == "server"
+
+
+@pytest.mark.parametrize("fetched", [False, True], ids=["none fetched", "another fetched"])
+@pytest.mark.parametrize("named", [False, True], ids=["not named", "named"])
+def test_the_calls_after_a_degrade_name_the_policy_the_degrade_came_from(
+    named: bool, fetched: bool
+) -> None:
+    """The same as the ``policy_degrade``, also for a policy created after the
+    session started, which the sensor never fetched."""
+    session, _ = _make_session()
+    if fetched:
+        session.policy.update({**_FETCHED_POLICY, "token_limit": 1_000_000})
+    session.event_queue = MagicMock()
+    names = {"policy_id": "11111111-2222-4333-8444-555555555555", "policy_scope": "org"}
+    session._apply_directive(
+        Directive(
+            action=DirectiveAction.DEGRADE,
+            reason="token_budget_degrade",
+            payload={"degrade_to": _DEGRADED, **(names if named else {})},
+        )
+    )
+    assert [_call(session, 10), _call(session, 10)] == [_DEGRADED] * 2
+
+    _assert_all_accepted(session)
+    expected = ("server", "server")
+    if fetched:
+        expected = (_POLICY_ID, "flavor:test")
+    if named:
+        expected = (names["policy_id"], names["policy_scope"])
+    decisions = [_of_type(session, "policy_degrade")["policy_decision"]] + [
+        p["policy_decision_pre"] for p in _enqueued(session) if p["event_type"] == "pre_call"
+    ]
+    assert [(d["policy_id"], d["scope"], d["decision"]) for d in decisions] == [
+        (*expected, "degrade")
+    ] * 3
+
+
+@pytest.mark.parametrize(
+    ("used", "then", "decided"),
+    [
+        (850, 0, {"pre_call": "warn", "policy_warn": "warn"}),
+        (950, 0, {"pre_call": "degrade"}),
+        (1000, 0, {"pre_call": "block", "policy_block": "block"}),
+        (0, 850, {"post_call": "warn"}),
+        (0, 1200, {"post_call": "block"}),
+    ],
+    ids=["warns", "degrades", "blocks", "warns after the call", "blocks after the call"],
+)
+def test_a_limit_a_policy_update_set_names_the_server_when_no_policy_was_fetched(
+    used: int, then: int, decided: dict[str, str]
+) -> None:
+    """A ``policy_update`` carries the thresholds and no id."""
+    session, _ = _make_session()
+    session.event_queue = MagicMock()
+    if used:
+        _call(session, used)
+    session.event_queue = MagicMock()
+    session._apply_directive(
+        Directive(
+            action=DirectiveAction.POLICY_UPDATE,
+            reason="policy changed",
+            payload={"token_limit": 1000, "degrade_to": _DEGRADED},
+        )
+    )
+    if "policy_block" in decided:
+        with pytest.raises(BudgetExceededError):
+            _call(session, then)
+    else:
+        _call(session, then)
+
+    _assert_all_accepted(session)
+    blocks = {
+        p["event_type"]: block
+        for p in _enqueued(session)
+        for name, block in p.items()
+        if name.startswith("policy_decision")
+    }
+    assert {kind: block["decision"] for kind, block in blocks.items()} == decided
+    assert {(b["policy_id"], b["scope"]) for b in blocks.values()} == {("server", "server")}
 
 
 def test_child_session_start_carries_the_parent_capture_posture() -> None:

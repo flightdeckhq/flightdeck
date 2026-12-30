@@ -1414,6 +1414,7 @@ def _stored_tool(tool: Any) -> Any:
         ({"server_url": f"litellm_proxy?k={KEY}"}, {"server_url": "named://unreadable/docs"}),
         # litellm's own gateway is no URL, and holds nothing to replace.
         ({"server_url": "litellm_proxy"}, {"server_url": "litellm_proxy"}),
+        ({"server_url": "litellm_proxy/"}, {"server_url": "litellm_proxy/"}),
         ({"server_url": "litellm_proxy/mcp/a,b"}, {"server_url": "litellm_proxy/mcp/a,b"}),
         # Any other name can be a key put there by mistake.
         ({"server_url": KEY}, {"server_url": "named://unreadable/docs"}),

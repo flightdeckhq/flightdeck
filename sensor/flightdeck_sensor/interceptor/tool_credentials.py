@@ -55,7 +55,7 @@ def _header_values(value: Any, _name: str = "") -> Any:
 # How litellm's own MCP gateway is named in a URL's place, with the servers
 # asked for (``litellm_proxy/mcp/<names>``). Any other text that is no URL could
 # be a key put there by mistake.
-_LITELLM_GATEWAY_RE = re.compile(r"litellm_proxy(/[\w.,-]+)*", re.ASCII)
+_LITELLM_GATEWAY_RE = re.compile(r"litellm_proxy(/[\w.,-]+)*/?", re.ASCII)
 
 
 def _address(value: Any, name: str) -> Any:

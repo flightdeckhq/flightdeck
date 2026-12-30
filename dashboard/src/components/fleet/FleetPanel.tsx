@@ -40,6 +40,7 @@ import { FacetIcon } from "@/components/facets/FacetIcon";
 import { ClientTypePill } from "@/components/facets/ClientTypePill";
 import { TelemetrySourcePill } from "@/components/facets/TelemetrySourcePill";
 import { TruncatedText } from "@/components/ui/TruncatedText";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { useFleetStore } from "@/store/fleet";
 import { OctagonX, X, Zap } from "lucide-react";
 
@@ -306,14 +307,19 @@ export function FleetPanel({
         }}
       >
         {flavors.map((f) => (
-          <FlavorItem
+          <ErrorBoundary
             key={f.flavor}
-            flavor={f}
-            isActive={activeFlavorFilter === f.flavor}
-            onFlavorClick={onFlavorClick}
-            directives={directivesForAgent(f, customDirectivesByFlavor)}
-            sidebarWidth={sidebarWidth}
-          />
+            resetKey={f.flavor}
+            fallback={(error) => <ErrorNotice kind="row" className="px-3 py-2" {...error} />}
+          >
+            <FlavorItem
+              flavor={f}
+              isActive={activeFlavorFilter === f.flavor}
+              onFlavorClick={onFlavorClick}
+              directives={directivesForAgent(f, customDirectivesByFlavor)}
+              sidebarWidth={sidebarWidth}
+            />
+          </ErrorBoundary>
         ))}
         {flavors.length > 6 && (
           <div

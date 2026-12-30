@@ -49,11 +49,14 @@ from flightdeck_sensor.transport.client import (
 )
 from tests.unit._child_process import CaptureServer, child_env, finish, read_until, start_child
 from tests.unit._signal_child import (
+    BOTH_BY_A_DIRECTIVE,
+    BOTH_BY_A_LINE,
     BUSY,
     INFLIGHT_EVENT_TYPE,
     NO_EFFECT,
     SETTLE,
     SIGINT_DEFAULT,
+    STILL_HELD,
     WAITING,
     WAITING_BRIEFLY,
 )
@@ -439,6 +442,21 @@ def test_the_exit_is_bounded_when_the_drain_thread_was_already_waiting_for_a_log
     assert code == -signal.SIGTERM, (code, out, err)
     assert elapsed < SIGNAL_EXIT_LIMIT_SECS + SHUTDOWN_SLACK_SECS, elapsed
     assert events == ["session_start"], events
+
+
+@posix_only
+@pytest.mark.parametrize("held", [BOTH_BY_A_DIRECTIVE, BOTH_BY_A_LINE])
+def test_the_exit_is_not_bounded_while_the_directive_thread_is_held_as_well(held: str) -> None:
+    # The limit of the bound, which ARCHITECTURE.md states (Shutdown and
+    # signals): nothing is left to deliver the signal again. The process
+    # still ends by it, once that thread is free.
+    with CaptureServer() as capture:
+        proc, _session_id = _start(capture, "log", held)
+        proc.send_signal(signal.SIGTERM)
+        code, out, err = finish(proc)
+        events = capture.event_types()
+    assert events[:2] == ["session_start", STILL_HELD], (events, err)
+    assert code == -signal.SIGTERM, (code, out, err)
 
 
 @posix_only

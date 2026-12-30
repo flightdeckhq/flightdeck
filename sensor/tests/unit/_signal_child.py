@@ -67,7 +67,14 @@ child begins to wait. The ``gap`` mode shows that case on purpose. Modes:
   has a line to log; with ``waiting`` the drain thread is waiting for that
   lock before READY, to log an event it could not post. The handler does not
   return until ``WAIT_SECS`` have passed, except with ``waiting-briefly``:
-  then it returns as soon as the sensor's signal handler has.
+  then it returns as soon as the sensor's signal handler has. With
+  ``both-by-a-directive`` and ``both-by-a-line`` the directive thread is held
+  before READY as well as the drain thread: by the handler of a custom
+  directive, or by a line of its own for the same log handler. Still in the
+  log handler, the main thread posts ``STILL_HELD`` once the time in which the
+  process should have ended is over (cut to ``SHORT_EXIT_LIMIT_SECS`` here),
+  and then lets the directive thread go: the directive's handler returns, or
+  the log handler does.
 
 A lock is held in a ``time.sleep`` loop, not a busy loop: on Python 3.13
 an exception a signal handler raises while the interrupted code is at a
@@ -124,6 +131,17 @@ NO_EFFECT_SECS = 0.5
 SETTLE = "settle"
 WAITING = "waiting"
 WAITING_BRIEFLY = "waiting-briefly"
+BOTH_BY_A_DIRECTIVE = "both-by-a-directive"
+BOTH_BY_A_LINE = "both-by-a-line"
+# The bound on the exit in those two (SIGNAL_EXIT_LIMIT_SECS is 12 s), what
+# they post when it has passed, and how long after it: three looks of the
+# directive thread's, had it not been held.
+SHORT_EXIT_LIMIT_SECS = 2.0
+STILL_HELD = "still_held"
+STILL_HELD_AFTER_SECS = 3.0
+# The two threads of the sensor's.
+DRAIN_THREAD = "flightdeck-event-queue"
+DIRECTIVE_THREAD = "flightdeck-directive-queue"
 
 
 def _wait(seconds: float) -> None:
@@ -217,16 +235,18 @@ def _signal_in_the_gap(server: str, session: Any, let_go: int) -> None:
 
 
 class _WatchedLock:
-    """A log handler's lock that notes when a thread other than the main one
-    comes to wait for it."""
+    """A log handler's lock that notes which threads have come for it."""
 
     def __init__(self, lock: Any) -> None:
         self._lock = lock
-        self.waited_for = threading.Event()
+        self._came: set[str] = set()
+
+    def wait_until_wanted_by(self, thread: str) -> None:
+        while thread not in self._came:
+            time.sleep(HOLD_POLL_SECS)
 
     def acquire(self, *args: Any, **kwargs: Any) -> Any:
-        if threading.current_thread() is not threading.main_thread():
-            self.waited_for.set()
+        self._came.add(threading.current_thread().name)
         return self._lock.acquire(*args, **kwargs)
 
     def release(self) -> None:
@@ -243,11 +263,15 @@ class _BlockedHandler(logging.Handler):
     """A log handler that does not return for the main thread's line, with
     its lock held: one that writes to a full pipe, or to a slow network."""
 
-    def __init__(self, session: Any, option: str) -> None:
+    def __init__(self, server: str, session: Any, option: str) -> None:
         super().__init__()
         self.lock: Any = _WatchedLock(self.lock)
+        self._server = server
         self._session = session
         self._option = option
+        # The handler of the custom directive: that it runs, and may return.
+        self._running = threading.Event()
+        self._let_go = threading.Event()
 
     def emit(self, record: logging.LogRecord) -> None:
         if threading.current_thread() is not threading.main_thread():
@@ -259,16 +283,53 @@ class _BlockedHandler(logging.Handler):
                     "session_id": self._session.config.session_id,
                 }
             )
-            self.lock.waited_for.wait()
+            self.lock.wait_until_wanted_by(DRAIN_THREAD)
+        if self._option in (BOTH_BY_A_DIRECTIVE, BOTH_BY_A_LINE):
+            self._hold_the_directive_thread()
         print("READY", flush=True)
         deadline = time.monotonic() + WAIT_SECS
         while time.monotonic() < deadline:
             time.sleep(HOLD_POLL_SECS)
-            if self._option == WAITING_BRIEFLY and self._session._signal_shutdown is not None:
-                return  # Python is back here: the sensor's handler has returned
+            shutdown = self._session._signal_shutdown
+            if shutdown is None:
+                continue
+            # Python is back here: the sensor's handler has returned.
+            if self._option == WAITING_BRIEFLY:
+                return
+            if self._option in (BOTH_BY_A_DIRECTIVE, BOTH_BY_A_LINE):
+                _wait(STILL_HELD_AFTER_SECS)
+                _post_marker(self._server, STILL_HELD)
+                if self._option == BOTH_BY_A_LINE:
+                    return
+                self._let_go.set()
+                _wait(WAIT_SECS)
+
+    def _hold_the_directive_thread(self) -> None:
+        import flightdeck_sensor
+        from flightdeck_sensor.core.types import Directive, DirectiveAction
+        from flightdeck_sensor.transport import client as transport
+
+        transport.SIGNAL_EXIT_LIMIT_SECS = SHORT_EXIT_LIMIT_SECS
+        fingerprint = ""
+        if self._option == BOTH_BY_A_DIRECTIVE:
+
+            @flightdeck_sensor.directive("hold")
+            def hold(_context: Any) -> None:
+                self._running.set()
+                self._let_go.wait()
+
+            fingerprint = flightdeck_sensor._directive_registry["hold"].fingerprint
+        # Of a directive nobody registered the sensor logs that it knows none.
+        payload = {"directive_name": "hold", "fingerprint": fingerprint, "parameters": {}}
+        directive = Directive(action=DirectiveAction.CUSTOM, reason="", payload=payload)
+        self._session.event_queue._directive_queue.put((directive,))
+        if self._option == BOTH_BY_A_DIRECTIVE:
+            self._running.wait()
+        else:
+            self.lock.wait_until_wanted_by(DIRECTIVE_THREAD)
 
 
-def _log_from_a_blocked_handler(session: Any, option: str) -> None:
+def _log_from_a_blocked_handler(server: str, session: Any, option: str) -> None:
     """The ``log`` mode, up to the return of the handler."""
     post = session.client.post_event
 
@@ -283,7 +344,7 @@ def _log_from_a_blocked_handler(session: Any, option: str) -> None:
     session.client.post_event = refuses_the_event
     if option == SETTLE:
         session.queued_stream_settles.append(broken)
-    logging.getLogger().addHandler(_BlockedHandler(session, option))
+    logging.getLogger().addHandler(_BlockedHandler(server, session, option))
     logging.getLogger("application").warning("a line of the application's")
 
 
@@ -397,7 +458,7 @@ def main() -> None:
         print("READY", flush=True)
         _blocked_in_a_read(read_end)
     elif mode == "log":
-        _log_from_a_blocked_handler(session, option)
+        _log_from_a_blocked_handler(server, session, option)
     else:
         print("READY", flush=True)
     _wait(SHORT_WAIT_SECS if mode == "ignore" else WAIT_SECS)

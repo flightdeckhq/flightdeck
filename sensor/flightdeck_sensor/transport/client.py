@@ -449,8 +449,8 @@ SESSION_END_MIN_POST_SECS = 0.5
 # is skipped), and session_end still gets its one short attempt after it,
 # 10.5 s in all. Well inside Kubernetes' default 30 s termination grace
 # period. A request timeout bounds each socket operation, not name
-# resolution, so a slow DNS lookup for the control plane is not covered (the
-# exit then is bounded by SIGNAL_EXIT_LIMIT_SECS).
+# resolution, so a slow DNS lookup for the control plane is not covered (see
+# SIGNAL_EXIT_LIMIT_SECS for the exit then).
 SHUTDOWN_LIMIT_SECS = max(SHUTDOWN_TIMEOUT_SECS, _TIMEOUT_SECS + SESSION_END_MIN_POST_SECS)
 
 # Room on top of SHUTDOWN_LIMIT_SECS for a waiter to see the shutdown
@@ -471,7 +471,10 @@ _DIRECTIVE_WAIT_SECS = 1.0
 # can be waiting for a log handler's lock that the interrupted code holds, or
 # for a name lookup, neither of which it can give up. Well inside Kubernetes'
 # default 30 s termination grace period, and later than any shutdown that
-# still sends session_end.
+# still sends session_end. It does not hold while the directive thread is held
+# too, by the handler of a custom directive, which runs with no time limit, or
+# by a line of its own for the same log handler: the process then ends once one
+# of the two threads is free.
 SIGNAL_EXIT_LIMIT_SECS = SHUTDOWN_LIMIT_SECS + _SHUTDOWN_FINISH_SLACK_SECS + _DIRECTIVE_WAIT_SECS
 
 # How long that shutdown waits for a lock the code a signal interrupted may
@@ -712,9 +715,10 @@ class DrainShutdown:
     def deliver_overdue(self) -> None:
         """Deliver the signal asked for when the shutdown has not finished in
         the time it is given, while the handler that asked stays installed.
-        Called by the directive thread now and then, for a drain thread that is
-        stuck and so will not finish it (see SIGNAL_EXIT_LIMIT_SECS). The
-        handler passes a second signal on at once, so the process ends."""
+        Called by the directive thread before each wait for a directive, for a
+        drain thread that is stuck and so will not finish it (see
+        SIGNAL_EXIT_LIMIT_SECS). The handler passes a second signal on at
+        once, so the process ends."""
         asked = self._redeliver
         if asked is None or self._finished.is_set():
             return

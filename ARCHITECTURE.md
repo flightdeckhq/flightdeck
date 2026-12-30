@@ -4082,23 +4082,30 @@ and waits on none:
    limit and its half-second slack have passed since the signal (half a
    second after a shutdown that finished past its limit). When the drain
    thread has not finished by then, the directive thread, which looks once
-   a second, delivers the deferred signal in its place: the process ends by
-   it 12 seconds after it came at the latest (`SIGNAL_EXIT_LIMIT_SECS`),
-   without the `session_end` the drain thread could not send. That happens
-   when the drain thread was already waiting for a log handler's lock that
-   the interrupted code holds, or when a name lookup takes that long. A
+   a second while it waits for a directive, delivers the deferred signal in
+   its place: the process ends by it within 12 seconds of its arrival
+   (`SIGNAL_EXIT_LIMIT_SECS`), without the `session_end` the drain thread
+   could not send. That happens when the drain thread was already waiting
+   for a log handler's lock that the interrupted code holds, or when a name
+   lookup takes that long. The bound does not hold while the directive
+   thread is held as well, by the handler of a custom directive, which runs
+   with no time limit, or by a line of its own for the same log handler: the
+   process then ends once one of the two threads is free, and not before. A
    main thread inside a long computation in native code, which no signal
-   interrupts, still holds the exit until that call returns.
+   interrupts, also holds the exit until that call returns.
 3. A second signal while that shutdown runs, or after it, is passed on at
    once, so it forces the exit. A signal that interrupts `end` itself is
    passed on at once too; one that arrives while `end` runs on another
    thread waits for it (2 seconds at most).
 
 The signal itself can land in the gap described above, as the main thread
-enters a blocking call. With the sensor's handler installed, a SIGTERM or
-SIGINT that arrives in that instant takes effect when the call returns, as in
-any Python program with a handler for it. The sensor cannot deliver it again,
-since none of its code has run. A signal that arrives while the call blocks
+enters a blocking call. A signal that arrives in that instant takes effect
+when the call returns, as in any Python program with a handler for it, and the
+sensor cannot deliver it again, since none of its code has run. In a program
+with no SIGTERM handler of its own it is the sensor's that brings the gap: the
+default action would end the process at once, and with the sensor a main
+thread that then waits for long, such as a server's without traffic, can miss
+the stop until it is killed. A signal that arrives while the call blocks
 interrupts it and takes effect at once.
 
 The drain thread's shutdown has one deadline, 8 seconds from the signal
@@ -4115,8 +4122,8 @@ So the shutdown ends within about 10.5 seconds of the signal
 (`SHUTDOWN_LIMIT_SECS`), well inside the 30 seconds Kubernetes gives a pod
 between SIGTERM and SIGKILL. A request timeout bounds each socket
 operation (the connect, each read), not name resolution, so a slow DNS
-lookup for the control plane can take longer; the exit is bounded all the
-same (step 2). The drain thread writes nothing to the log until
+lookup for the control plane can take longer; step 2 says what bounds the
+exit then. The drain thread writes nothing to the log until
 `session_end` is out: the interrupted code can be inside a log handler, and
 holds its lock for as long as the handler takes, on a full pipe for example.
 A POST that fails during the shutdown is counted, and whatever else the

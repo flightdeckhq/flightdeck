@@ -4279,7 +4279,8 @@ tool event whose POST was in flight keeps the cancelled process's
 claim, which a subagent's `SubagentStop` or the `SessionEnd` worker
 takes over (see below and Tool calls and failures); a `session_start` that was not accepted is retried by the next
 hook; a subagent's `session_end` stays owed until a later hook sends it
-(see Subagent hooks); and the policy cache is written before the policy
+(see Subagent hooks), and so do the events of a directive (see
+Enforcement); and the policy cache is written before the policy
 events, so gating continues. Lost for good are the remaining
 `policy_mcp_warn` / `policy_mcp_block` events of a `SessionStart`. A
 `PreToolUse` that times out lets the tool call through, like every
@@ -4366,7 +4367,7 @@ transcript-turn POST after 25 s (`HOOK_FLUSH_DEADLINE_MS`; the SessionEnd
 worker uses 20 s) and leaves the rest to a later hook.
 
 Async hooks of a session can overlap with each other and with its
-`SessionEnd`, so two pieces of state guard them:
+`SessionEnd`, so three pieces of state guard them:
 
 - A turn's marker is claimed before its POST and names the claiming
   process; it is emptied once the server accepts the turn. When the POST
@@ -4392,6 +4393,9 @@ Async hooks of a session can overlap with each other and with its
   liveness check is a signal-0 probe of the pid: a reused pid reads as
   alive, and that turn is then lost as it would have been without the
   takeover.
+- The events a directive owes stay in the session's control state until
+  the server has answered the last of them, under the same kind of claim
+  (see Enforcement).
 - `SessionEnd` leaves an ended-session marker with the session id. A
   hook of the same Claude Code session that starts after it reports
   under that id and skips the `session_start` backstop, so it neither
@@ -4445,21 +4449,39 @@ resuming that conversation (Claude Code keeps its session id on
 same Flightdeck session; in the `$TMPDIR` fallback a reboot clears the
 marker.
 
-A session that `SessionStart` mints also records when: the time is
-written to `minted-${sessionId}.txt` before the marker itself, so any
-hook that reads the marker finds it. It is keyed on the Flightdeck
-session id rather than on the marker, so the SessionEnd worker and a
+A session that `SessionStart` mints also records when, and what of its
+conversation was on disk: for its transcript, its subagents' transcripts and
+Claude Code's record of its own calls (see Per-turn flush), the size and a
+digest of the last kilobyte, never the text. This mint is written to
+`minted-${sessionId}.txt` before the marker itself, so any hook that reads
+the marker finds it. It is keyed on the Flightdeck session id rather than on the marker, so the SessionEnd worker and a
 hook that runs after `SessionEnd`, which no longer have the marker,
 still find it, and it is not deleted at `SessionEnd`; the seven-day
 prune removes it. Every transcript flush of the session sends only the
-turns that ran after that time (see Subagent hooks). The mint time and
-the transcript's record times come from the same machine clock, so a
-clock that steps back by Δ after `SessionStart` loses up to Δ of that
-session's first turns, whose times read as before the mint. A session
-minted by any other hook records no time, since its conversation was
+turns that ran after the mint (see Subagent hooks). A session
+minted by any other hook records none, since its conversation was
 already running when the marker was written (as when the marker was
 pruned), and neither does a marker an earlier plugin release wrote; such
 a session's flushes send every unsent turn of the transcript.
+
+Whether a turn ran before or after a mint is read from where it stands, not
+from its time, since a machine's clock can be set back at any moment and the
+session's first turns would then read as older than the session. Claude Code
+only appends to these files, so a turn whose first record lies within the
+size recorded at the mint ran before it, and every other one ran after it; a
+file that was not there then holds only later turns. The exception is the
+transcript of a fork. `claude --resume <id> --fork-session` writes the
+history of the conversation it forks from only with the fork's first prompt,
+after `SessionStart`. Claude Code names that conversation on each assistant
+record it copies (`requestSessionId`, differing from the record's own
+`sessionId`), and in such a transcript those turns ran before the mint and
+the others after it. The times are compared only where neither rule can
+tell: in a fork's transcript written after the mint that marks no copy (a
+Claude Code without that field); for a mint an earlier plugin release
+recorded, which holds the time alone; and in a file that was removed and
+begun again after the mint, as when someone clears Claude Code's project
+folder during a session. Such a file no longer has the digest's bytes at
+the size recorded, however long it has grown.
 
 ### `session_start` with context
 
@@ -4542,7 +4564,11 @@ shell). `session_source` is the hook's `source` (known values include
 `CLAUDE_CODE_ENTRYPOINT` (known values include `cli` for an interactive
 terminal session and `sdk-cli` for `claude -p`; the SDKs set their own).
 `attended` says whether a human is at the terminal, `child_session`
-that Claude Code was launched from inside another Claude Code session,
+that a shell command of another Claude Code session started this one
+(Claude Code sets `CLAUDE_CODE_EXECPATH` for those commands but not for
+its own hooks, so a hook has it only when its session inherited it;
+`CLAUDE_CODE_CHILD_SESSION` is set for every hook of every session and
+tells nothing),
 `remote` / `remote_session_id` mark a cloud session and `ci` /
 `ci_provider` a CI run. `agent_type` stays `coding` for every plugin
 session because the ingestion vocabulary is `coding` / `production`;
@@ -4934,17 +4960,18 @@ resumed child.
 
 **Never misfiled.** A transcript turn is sent only under the Flightdeck
 session that was current when it ran. A flush in a session with a
-recorded mint time (see Session identity) skips every turn that ran
+recorded mint (see Session identity) skips every turn that ran
 before it, for the root and its subagents alike, and writes to the
 hook's stderr how many of them it has no record of sending. The other
 end is bounded too: a process that goes on reporting under a session
 after a resume has minted a later one (the `SessionEnd` worker, or a
 hook that started before the resume) looks at the conversation's marker
-before and after each transcript read, and sends no turn that ran at or
-after the later session's mint; that session sends it. The look finds a
+before and after each transcript read, and sends no turn that ran after
+the later session's mint; that session sends it. The look finds a
 later session in the marker while it runs and, once its `SessionEnd`
 has deleted the marker, in the ended-session marker (see Hook
-configuration); when both name one, the earlier mint applies. A
+configuration); when the two markers, or the two looks, name different
+sessions, the one read first applies, which is the earlier. A
 session's marker is written before any of its turns, and its
 ended-session marker before the marker is deleted, so whenever one of
 its turns is in what was read, the second look sees that session, unless
@@ -4955,11 +4982,11 @@ after its parent's session changed sends only its new turns, under its
 new child, and a turn still unsent when its session ends is never sent:
 it is dropped rather than filed under a later session that did not exist
 when it ran. Its last chance is the `SessionEnd` worker: after the
-root's `session_end` it flushes every subagent transcript written since
-the mint (the `agent-<agent_id>.jsonl` files under
+root's `session_end` it flushes every subagent transcript that has grown
+since the mint (the `agent-<agent_id>.jsonl` files under
 `<parent>/subagents/`, nested subagents included, each subagent's role
 read from its meta file's `agentType`), taking over orphaned claims, and
-sends the ends still owed. A session without a mint time skips that
+sends the ends still owed. A session without a mint skips that
 pass.
 
 **Interrupted subagents.** Claude Code runs no `SubagentStop` for a
@@ -5017,7 +5044,7 @@ copied to another machine has none. Two rules keep a lost marker from
 counting a call twice or in the wrong session. A flush sends only the
 turns that ran after its session was minted (see Subagent hooks), so
 a resumed conversation does not send its history again under the new
-session; a session without a recorded mint time re-reads its whole
+session; a session without a recorded mint re-reads its whole
 transcript. And each turn's `post_call` carries an event id derived
 from the model call's message id (`uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://claude-code/post_call/<message id>")`), so every copy of
@@ -5062,7 +5089,7 @@ version that writes no such file has its compactions' tokens uncounted.
 
 Every flush reads the file together with the transcript and sends each
 compaction call among the turns, in time order and under the same rules
-(once, retried, bounded by the session's mint time), so it counts in
+(once, retried, bounded by the session's mint), so it counts in
 `tokens_used_session` too. Its `post_call` has the request's model as
 `model` and `model_requested`, no `model_served` (the record does not name
 the model that answered), `provider_metadata.query_source` = `compact`, the
@@ -5208,12 +5235,12 @@ hook script as a detached worker process (`observe_cli.mjs
 `CLAUDE_SESSION_ID`). The worker flushes any transcript turns that
 `Stop` or `PostToolUse` had not yet emitted as `post_call` events,
 sends the session's owed tool events, and POSTs the `session_end`;
-then, in a session with a recorded mint time, it sends its subagents'
+then, in a session with a recorded mint, it sends its subagents'
 remaining turns, owed tool events and owed `session_end`s (see
 Subagent hooks). It never touches the session, `session_start` or
 policy markers, which a new session may own by then, and writes only
-the per-message `emitted-` markers, the owed subagent ends and the owed
-tool events. Because
+the per-message `emitted-` markers, the owed subagent ends, the owed
+tool events and the control state (see Enforcement). Because
 the hook itself never waits on the network it finishes inside the
 budget whatever the server does; the
 test suite asserts it returns under `SESSION_END_HOOK_BUDGET_MS` with
@@ -6028,6 +6055,36 @@ The events are built by the shared `core/directives.mjs` from Claude
 Code's words, which `claude_code/control.mjs` holds (see Shared modules). The
 policy event has the turn the directive arrived in, also when the next
 prompt's hook sends it (see Turns).
+
+They are owed from the moment the directive is recorded, in one write with
+the stop or the notice, until the server has answered the last of them. A
+later hook of the session sends them (any but the gates, `SessionStart`,
+`SubagentStart` and `SubagentStop`), else the `SessionEnd` worker does. The
+sender holds the directive under its process id and notes each event as it
+is answered, so a failed POST, or a kill at any point (Claude Code kills the
+pending async hooks of a print-mode or SDK run at its end), leaves the rest
+to another hook or the worker, which takes them over once that process is
+gone. Each event's `id` is derived
+from a key the directive gets when it is first taken
+(`uuid5(NAMESPACE_FLIGHTDECK,
+"flightdeck://claude-code/directive_event/<key>/<event type>")`), and its
+time is that moment, plus a millisecond for each event before it, since
+events of one time are listed in no set order. So every send of it is the
+same event, which the worker stores once. An event ingestion refuses as
+invalid is not sent again, and the ones after it still are (see Hook
+configuration); one refused for its time gets a new id and time. The `SessionEnd` worker, which no hook follows, waits up to
+three seconds for a live hook that holds a directive, and leaves the control
+state in place while something is still owed, for a hook that is still
+running. A stopped session is therefore closed with
+`directive_shutdown` whenever Claude Code runs `SessionEnd` and the server
+answers. When Claude Code or the machine dies first and no hook is left to
+send them, the session goes stale, then lost, and the reaper closes it (see
+Session state machine).
+
+A stopped subagent's events are sent the same way, by its own hooks and its
+`SubagentStop`, else by the `SessionEnd` worker's pass over the subagents.
+While they are owed, so is the end its `SubagentStop` recorded (see Subagent
+hooks).
 
 A subagent's hooks also apply the control state of the session that
 spawned it, so stopping a session stops its subagents.
@@ -14734,7 +14791,7 @@ holds that turn), `tool_call` and `mcp_tool_call` (from the
 `tool_use_id`, when the hook carries one), and a subagent's `session_end`
 (from the child's session id and the end's time). A `session_start`
 carries an id the plugin mints and keeps until the server acknowledges
-it. Its other events carry no id, so the worker generates one, and it
+it, and so do the events of a directive (see Enforcement). Its other events carry no id, so the worker generates one, and it
 stamps no `originating_event_id`.
 
 The field may name an event of another run: a sub-agent's `session_start`

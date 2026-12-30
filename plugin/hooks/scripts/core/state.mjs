@@ -204,12 +204,13 @@ export function ephemeralSessionId(cwd) {
 
 /**
  * Return the session id stored under ``markerKey``, minting a uuid4 and
- * storing it when there is none yet. With ``recordMint`` (the hook is a
- * SessionStart) a minted session also records when it was minted (see
- * readSessionMintTime). Throws when the directory or file cannot be used;
- * the caller then falls back to ephemeralSessionId.
+ * storing it when there is none yet. With ``lookAtMint`` (the hook is a
+ * SessionStart) a minted session also records when it was minted and what
+ * ``lookAtMint()`` found on disk then (see readSessionMint). Throws when
+ * the directory or file cannot be used; the caller then falls back to
+ * ephemeralSessionId.
  */
-export function readOrCreateSessionMarker(markerKey, { recordMint = false } = {}) {
+export function readOrCreateSessionMarker(markerKey, { lookAtMint = null } = {}) {
   const dir = stateDir();
   const file = join(dir, `session-${markerKey}.txt`);
   // Owner-only: the directory holds session markers, the cached
@@ -227,9 +228,9 @@ export function readOrCreateSessionMarker(markerKey, { recordMint = false } = {}
     /* fall through to create */
   }
   const candidate = randomUUID();
-  // The mint time is written before the marker, so a hook that reads the
+  // The mint is written before the marker, so a hook that reads the
   // marker always finds it.
-  const minted = recordMint && writeSessionMintTime(candidate);
+  const minted = lookAtMint !== null && writeSessionMint(candidate, lookAtMint());
   try {
     const fd = openSync(file, "wx");
     try {
@@ -275,18 +276,20 @@ function removeStateFile(name) {
 }
 
 // ---------------------------------------------------------------------
-// Session mint time. A session SessionStart mints records when, so its
-// flushes can tell the transcript turns that ran in it from the turns of
-// a resumed conversation's earlier sessions: a turn is reported only
-// under the session that was current when it ran. Kept under the
-// Flightdeck session id rather than the marker key, so the SessionEnd
-// worker and a hook that runs after SessionEnd, which no longer have the
-// marker, still find it; SessionEnd leaves it to the prune.
+// Session mint. A session SessionStart mints records when, and what of its
+// conversation was on disk, so its flushes can tell the transcript
+// turns that ran in it from the turns of a resumed conversation's earlier
+// sessions: a turn is reported only under the session that was current
+// when it ran. Kept under the Flightdeck session id rather than the marker
+// key, so the SessionEnd worker and a hook that runs after SessionEnd,
+// which no longer have the marker, still find it; SessionEnd leaves it to
+// the prune. The file is the time on one line and the rest as JSON on the
+// next.
 // ---------------------------------------------------------------------
 
-function writeSessionMintTime(sessionId) {
+function writeSessionMint(sessionId, found) {
   try {
-    writeFileSync(join(stateDir(), `minted-${sessionId}.txt`), new Date().toISOString());
+    writeFileSync(join(stateDir(), `minted-${sessionId}.txt`), `${new Date().toISOString()}\n${JSON.stringify(found)}`);
     return true;
   } catch {
     return false; // the session's flushes then send every unsent turn
@@ -294,16 +297,20 @@ function writeSessionMintTime(sessionId) {
 }
 
 /**
- * When ``sessionId`` was minted, in epoch milliseconds, or null when it
- * recorded no time: a session minted by a hook other than SessionStart,
- * a marker an earlier plugin release wrote, or an id given through
- * CLAUDE_SESSION_ID by something other than the SessionEnd hand-off.
+ * What ``sessionId`` recorded when it was minted: ``at``, in epoch
+ * milliseconds, and what the hook found on disk (session.mjs
+ * conversationOnDisk), whose ``files`` an earlier plugin release did not
+ * record. Null when it recorded nothing: a session minted by a hook other
+ * than SessionStart, a marker an earlier plugin release wrote, or an id
+ * given through CLAUDE_SESSION_ID by something other than the SessionEnd
+ * hand-off.
  */
-export function readSessionMintTime(sessionId) {
+export function readSessionMint(sessionId) {
   if (!sessionId) return null;
   try {
-    const at = Date.parse(readFileSync(join(stateDir(), `minted-${sessionId}.txt`), "utf8").trim());
-    return Number.isFinite(at) ? at : null;
+    const [time, found] = readFileSync(join(stateDir(), `minted-${sessionId}.txt`), "utf8").split("\n");
+    const at = Date.parse(time.trim());
+    return Number.isFinite(at) ? { ...(found && JSON.parse(found)), at } : null;
   } catch {
     return null;
   }
@@ -787,13 +794,16 @@ function updateJsonObject(path, update, { removeWhenEmpty = false } = {}) {
 // Owed work. A hook records what it is about to send before its first
 // POST and drops the record once the server has answered; a record left
 // behind (a failed POST, a hook killed mid-way) is sent by a later hook
-// of the same session, or by the SessionEnd worker. Two kinds:
+// of the same session, or by the SessionEnd worker. Three kinds:
 //   * subagent ends (``subagent-ends-<outer session>.json``, keyed by
 //     child session id): SubagentStop's child session_end, owed until the
 //     child's turns are sent and the end is accepted;
 //   * tool events (``tool-calls-<session>.json``, keyed by tool_use_id):
 //     a tool_call or mcp_tool_call until the server has answered, rebuilt
-//     from the record and the transcript after a failed POST.
+//     from the record and the transcript after a failed POST;
+//   * the events of a directive (``pending`` in the session's control
+//     state, written with the stop or notice itself), until the server
+//     has answered every one of them.
 // One file per session and kind, absent when nothing is owed. Each record
 // names the process working on it (``pid``, null once released) and is
 // taken over like a turn's claim: only from a process that is gone.
@@ -938,6 +948,45 @@ export function releaseOwedToolCall(sessionId, toolUseId) {
 /** Forget an owed tool event: the server accepted it, or refused it for good. */
 export function dropOwedToolCall(sessionId, toolUseId) {
   dropOwed(OWED_TOOL_CALLS, sessionId, toolUseId);
+}
+
+/** The directives of ``sessionId`` whose events are owed, in the order they arrived. */
+export function readOwedDirectives(sessionId) {
+  return pendingOf(readControlState(sessionId));
+}
+
+function pendingOf(controlState) {
+  return Array.isArray(controlState.pending) ? controlState.pending : [];
+}
+
+/**
+ * Take, for this process, the owed directives of ``sessionId`` no live
+ * process holds. The first take gives each the ``key`` and the time
+ * (``at``) all its events are sent with, whichever process sends them.
+ */
+export function takeOwedDirectives(sessionId) {
+  let taken = [];
+  updateControlState(sessionId, (state) => {
+    const pending = pendingOf(state).map((entry) =>
+      heldByAnother(entry) ? entry : { key: randomUUID(), at: new Date().toISOString(), ...entry, pid: process.pid },
+    );
+    taken = pending.filter((entry) => entry.pid === process.pid);
+    return { ...state, pending };
+  });
+  return taken;
+}
+
+/** Keep ``entry`` in place of the owed directive ``key``, or forget it (null): the server has answered all its events. */
+export function settleOwedDirective(sessionId, key, entry) {
+  updateControlState(sessionId, (state) => ({
+    ...state,
+    pending: pendingOf(state).flatMap((owed) => (owed.key !== key ? [owed] : entry ? [entry] : [])),
+  }));
+}
+
+/** Whether a live process is still sending the events of a directive ``sessionId`` owes. */
+export function owedDirectiveHeld(sessionId) {
+  return readOwedDirectives(sessionId).some(heldByAnother);
 }
 
 /**

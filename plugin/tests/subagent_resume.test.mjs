@@ -25,7 +25,7 @@
 import "./clean_env.mjs";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
@@ -33,8 +33,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -61,6 +61,8 @@ import {
   pollUntil,
   privateTmp,
   runScript,
+  signalledAt,
+  stands,
   startFaultyServer,
 } from "./contract_harness.mjs";
 
@@ -147,6 +149,17 @@ function wakeRecord() {
 }
 
 const REPORT = "4 files";
+
+/** The request and the outcome ``uuid`` Claude Code records for the call that compacted the main conversation. */
+function compactionRecords(uuid, at) {
+  const call = { type: "attachment", agentId: "model-calls", timestamp: at };
+  const sent = { model: "claude-sonnet-4-5", from: { runs: [{ first: "a", last: "b", count: 2 }] } };
+  const came = { requestId: "req_c", stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } };
+  return [
+    { ...call, uuid: `${uuid}-sent`, parentUuid: null, attachment: { type: "model_call", source: "compact", sent } },
+    { ...call, uuid, parentUuid: `${uuid}-sent`, attachment: { type: "model_call", source: "compact", came } },
+  ];
+}
 
 /** A SubagentHandback call reporting ``report``, and its result. */
 function handbackRecords(id, report = REPORT) {
@@ -334,7 +347,7 @@ describe("a subagent across two coordinator sessions, a failed POST and two resu
   }
 });
 
-describe("the mint time that bounds a session's flushes", () => {
+describe("the mint that bounds a session's flushes", () => {
   let capture;
   before(async () => {
     capture = await startFaultyServer();
@@ -362,6 +375,206 @@ describe("the mint time that bounds a session's flushes", () => {
     assert.match(stop.stderr, /2 transcript turn\(s\) older than this session were not sent/);
   });
 
+  // The machine's clock can be set back at any moment, by a second or two
+  // when it is synchronised. A record's time then says nothing of its order.
+  it("a session whose clock was set back after its start keeps its first calls, a subagent's and a compaction's included", async () => {
+    const conv = conversation();
+    const box = machine(capture.port);
+    const [root, first, last, unsent] = [msgId(), msgId(), msgId(), msgId()];
+    await run(rootHook(conv, "SessionStart", { source: "startup" }), box.env);
+    append(conv.parent, [userRecord("go", at(-2)), assistantRecord(root, at(-2))]);
+    const compaction = randomUUID();
+    mkdirSync(join(conv.subagents, "model-calls"));
+    append(join(conv.subagents, "model-calls", "calls.jsonl.record"), compactionRecords(compaction, at(-1.5)));
+    const stop = await run(rootHook(conv, "Stop"), box.env);
+    assert.doesNotMatch(stop.stderr, /older than this session/);
+    append(conv.sub, [userRecord("count the files", at(-2)), assistantRecord(first, at(-2))]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    await run(agentHook(conv, "PostToolUse", toolUse()), box.env);
+    append(conv.sub, [assistantRecord(last, at(-1))]);
+    await run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${last}` }), box.env);
+    // A subagent no hook reported, its transcript last written, by that
+    // clock, before the session began.
+    const other = join(conv.subagents, "agent-b1.jsonl");
+    append(other, [assistantRecord(unsent, at(-2))]);
+    writeFileSync(join(conv.subagents, "agent-b1.meta.json"), JSON.stringify({ agentType: "Explore" }));
+    const written = Date.now() / 1000 - 60;
+    utimesSync(other, written, written);
+    await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+    const bodies = ofConversation(capture.accepted(), conv);
+    const [sid] = rootStarts(bodies).map((b) => b.session_id);
+    const child = _subagentChildSessionId(sid, conv.agent);
+    assert.deepEqual(
+      bodies.filter((b) => b.event_type === "post_call").map((b) => [b.id, b.session_id]),
+      [
+        [postCallEventId(root), sid],
+        [postCallEventId(compaction), sid],
+        [postCallEventId(first), child],
+        [postCallEventId(last), child],
+        [postCallEventId(unsent), _subagentChildSessionId(sid, "b1")],
+      ],
+    );
+  });
+
+  it("a resumed conversation whose clock was set back before the resume still leaves its history out", async () => {
+    const conv = conversation();
+    const box = machine(capture.port);
+    const [old, oldSub, fresh, freshSub] = [msgId(), msgId(), msgId(), msgId()];
+    append(conv.parent, [assistantRecord(old, at(2))]);
+    append(conv.sub, [userRecord("count the files", at(2)), assistantRecord(oldSub, at(2))]);
+    await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+    append(conv.parent, [userRecord("go on", at(-1)), assistantRecord(fresh, at(-1))]);
+    await run(rootHook(conv, "Stop"), box.env);
+    append(conv.sub, [resumeRecord("count again"), assistantRecord(freshSub, at(-1))]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    await run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${freshSub}` }), box.env);
+    assert.deepEqual(
+      ofConversation(capture.accepted(), conv).filter((b) => b.event_type === "post_call").map((b) => b.id),
+      [fresh, freshSub].map(postCallEventId),
+    );
+  });
+
+  // Claude Code writes the history of a print-mode fork only with the fork's
+  // first prompt, after SessionStart, with its own times.
+  describe("a fork whose history is written after its SessionStart", () => {
+    /** ``record`` as Claude Code copies it into the fork ``conv``: naming the conversation its request was made in. */
+    const copied = (conv, record) => ({ ...record, sessionId: conv.native, requestSessionId: randomUUID() });
+
+    /** The calls a fork sends of ``records``, written to its transcript once it has started. */
+    async function sentByFork(records) {
+      const conv = conversation();
+      rmSync(conv.parent);
+      const box = machine(capture.port);
+      await run(rootHook(conv, "SessionStart", { source: "fork" }), box.env);
+      append(conv.parent, records(conv));
+      await run(rootHook(conv, "Stop"), box.env);
+      return ofConversation(capture.accepted(), conv).filter((b) => b.event_type === "post_call").map((b) => b.id);
+    }
+
+    it("leaves it out by its mark, whatever the clock says, and keeps the fork's own calls", async () => {
+      const [old, fresh] = [msgId(), msgId()];
+      const sent = await sentByFork((conv) => [copied(conv, assistantRecord(old, at(2))), userRecord("go on", at(-1)), assistantRecord(fresh, at(-1))]);
+      assert.deepEqual(sent, [postCallEventId(fresh)]);
+    });
+
+    it("leaves it out by its time when a Claude Code marks no copy", async () => {
+      const [old, fresh] = [msgId(), msgId()];
+      const sent = await sentByFork(() => [assistantRecord(old, at(-60)), userRecord("go on", at(1)), assistantRecord(fresh, at(1))]);
+      assert.deepEqual(sent, [postCallEventId(fresh)]);
+    });
+  });
+
+  // Someone cleared Claude Code's project folder, or the transcript went on
+  // in another one: what the session measured at its start is not there.
+  describe("a resumed conversation whose transcript was removed and begun again", () => {
+    // New calls are dated ahead: their time counts here, and the machine's
+    // clock can be set back by a second or two.
+    const SOON = 5;
+
+    /** A resumed conversation: ``begin(path, records)`` begins one of its files again, ``calls()`` are the calls sent. */
+    async function resumed(role) {
+      const conv = conversation(role);
+      const box = machine(capture.port);
+      const history = [msgId(), msgId(), msgId()];
+      for (const file of [conv.parent, conv.sub]) append(file, history.map((id) => assistantRecord(id + (file === conv.sub ? "s" : ""), at(-60))));
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      const begin = (path, records) => {
+        rmSync(path);
+        append(path, records);
+      };
+      const calls = () => ofConversation(capture.accepted(), conv).filter((b) => b.event_type === "post_call").map((b) => b.id);
+      return { conv, box, history, begin, calls };
+    }
+
+    it("sends its new calls and leaves out the history, however far the file has grown", async () => {
+      const { conv, box, history, begin, calls } = await resumed();
+      const measured = statSync(conv.parent).size;
+      const [first, second, crossing, last] = [msgId(), msgId(), msgId(), msgId()];
+      // One call of the history is in the new file too, as in a file moved in part.
+      begin(conv.parent, [assistantRecord(history[2], at(-60)), assistantRecord(first, at(SOON))]);
+      await run(rootHook(conv, "Stop"), box.env);
+      assert.deepEqual(calls(), [first].map(postCallEventId));
+      append(conv.parent, [assistantRecord(second, at(SOON))]);
+      // The next call starts within the size measured, and its answer ends past it.
+      const starts = statSync(conv.parent).size;
+      const long = assistantRecord(crossing, at(SOON));
+      long.message.content = [{ type: "text", text: "x".repeat(measured) }];
+      append(conv.parent, [long]);
+      assert.ok(starts < measured && statSync(conv.parent).size > measured, "the file has passed its old size");
+      await run(rootHook(conv, "Stop"), box.env);
+      append(conv.parent, [assistantRecord(last, at(SOON))]);
+      await run(rootHook(conv, "Stop"), box.env);
+      assert.deepEqual(calls(), [first, second, crossing, last].map(postCallEventId));
+    });
+
+    it("sends them too when its records are as long as the old ones, so that it passes through the same sizes", async () => {
+      const { conv, box, history, begin, calls } = await resumed();
+      begin(conv.parent, history.map((id) => assistantRecord(id, at(-60))));
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      const { size } = statSync(conv.parent);
+      const before = calls().length;
+      const fresh = [msgId(), msgId(), msgId(), msgId()];
+      rmSync(conv.parent);
+      for (const [i, id] of fresh.entries()) {
+        append(conv.parent, [assistantRecord(id, at(SOON))]);
+        if (i === history.length - 1) assert.equal(statSync(conv.parent).size, size, "as long as it was");
+        await run(rootHook(conv, "Stop"), box.env);
+      }
+      assert.deepEqual(calls().slice(before), fresh.map(postCallEventId));
+    });
+
+    it("sends a subagent's new calls, by its own hooks or with the session's end", async () => {
+      const { conv, box, history, begin, calls } = await resumed("Explore");
+      const [first, second] = [msgId(), msgId()];
+      begin(conv.sub, [assistantRecord(`${history[2]}s`, at(-60)), resumeRecord("again"), assistantRecord(first, at(SOON))]);
+      await run(agentHook(conv, "PostToolUse", toolUse()), box.env);
+      assert.deepEqual(calls(), [first].map(postCallEventId));
+      append(conv.sub, [assistantRecord(second, at(SOON))]);
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      assert.deepEqual(calls(), [first, second].map(postCallEventId));
+    });
+
+    it("sends a subagent's new calls with the session's end from a file as long as the old one", async () => {
+      const { conv, box, begin, calls } = await resumed("Explore");
+      const { size } = statSync(conv.sub);
+      const fresh = [msgId(), msgId(), msgId()].map((id) => `${id}s`);
+      begin(conv.sub, fresh.map((id) => assistantRecord(id, at(SOON))));
+      assert.equal(statSync(conv.sub).size, size);
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      assert.deepEqual(calls(), fresh.map(postCallEventId));
+    });
+
+    it("sends the call of a compaction", async () => {
+      const { conv, box, begin, calls } = await resumed();
+      const record = join(conv.subagents, "model-calls", "calls.jsonl.record");
+      mkdirSync(join(conv.subagents, "model-calls"));
+      const old = [1, 2, 3].flatMap(() => compactionRecords(randomUUID(), at(-60)));
+      append(record, old);
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      const fresh = randomUUID();
+      begin(record, [...old.slice(0, 2), ...compactionRecords(fresh, at(SOON))]);
+      await run(rootHook(conv, "Stop"), box.env);
+      assert.deepEqual(calls().slice(-1), [postCallEventId(fresh)]);
+    });
+  });
+
+  it("a session an earlier release started, which recorded only the time, is bounded by the time", async () => {
+    const conv = conversation();
+    const box = machine(capture.port);
+    const [old, fresh] = [msgId(), msgId()];
+    await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+    const [sid] = rootStarts(ofConversation(capture.accepted(), conv)).map((b) => b.session_id);
+    writeFileSync(join(box.stateDir, `minted-${sid}.txt`), now());
+    append(conv.parent, [assistantRecord(old, at(-60)), assistantRecord(fresh, at(1))]);
+    await run(rootHook(conv, "Stop"), box.env);
+    assert.deepEqual(
+      ofConversation(capture.accepted(), conv).filter((b) => b.event_type === "post_call").map((b) => b.id),
+      [postCallEventId(fresh)],
+    );
+  });
+
   it("a session minted by a hook other than SessionStart records no time and sends every turn", async () => {
     const conv = conversation();
     const box = machine(capture.port);
@@ -374,7 +587,7 @@ describe("the mint time that bounds a session's flushes", () => {
     assert.equal(existsSync(join(box.stateDir, `minted-${sid}.txt`)), false);
   });
 
-  it("a marker an earlier release wrote, without a mint time, keeps sending the whole transcript", async () => {
+  it("a marker an earlier release wrote, without a mint, keeps sending the whole transcript", async () => {
     const conv = conversation();
     const box = machine(capture.port);
     const sid = randomUUID();
@@ -629,6 +842,36 @@ describe("a SessionEnd worker still running when a resume mints a later session"
       assert.equal(calls[0].parent_session_id, s2);
     });
   }
+});
+
+describe("a SessionEnd worker still running when a resume mints a later session, on a clock that was set back", () => {
+  it("sends the ended session's calls and leaves it the later one's", async () => {
+    const capture = await startFaultyServer();
+    try {
+      const conv = conversation();
+      const box = machine(capture.port);
+      const [own, later] = [msgId(), msgId()];
+      const mine = () => ofConversation(capture.accepted(), conv);
+      await run(rootHook(conv, "SessionStart", { source: "startup" }), box.env);
+      const [s1] = rootStarts(mine()).map((b) => b.session_id);
+      // The clock is set back between S1's last call and the resume.
+      append(conv.parent, [assistantRecord(own, at(2))]);
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), { ...box.env, FLIGHTDECK_SERVER: await unreachableServer() });
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      append(conv.parent, [userRecord("go on", at(-1)), assistantRecord(later, at(-1))]);
+      const worker = { ...box.env, CLAUDE_SESSION_ID: s1 };
+      await runScript(JSON.stringify(rootHook(conv, "SessionEnd", { reason: "other" })), worker, [SESSION_END_WORKER_FLAG]);
+      assert.deepEqual(callsOf(mine(), own).map((b) => b.session_id), [s1]);
+      assert.deepEqual(callsOf(mine(), later), []);
+      await run(rootHook(conv, "Stop"), box.env);
+      assert.deepEqual(callsOf(mine(), own).length, 1);
+      const [s2] = rootStarts(mine()).map((b) => b.session_id).filter((id) => id !== s1);
+      assert.deepEqual(callsOf(mine(), later).map((b) => b.session_id), [s2]);
+    } finally {
+      capture.server.closeAllConnections();
+      capture.server.close();
+    }
+  });
 });
 
 /** A server address nothing listens on: a POST to it fails at once. */
@@ -1212,36 +1455,6 @@ describe("a subagent that was interrupted", () => {
     assert.deepEqual(endCounts(found.map(({ child }) => child)), found.map(() => 1));
   });
 
-  /** Where a hook started with signalledAt leaves its pid before it sends itself the signal. */
-  const signalledFile = (env) => join(env.TMPDIR, "signalled.txt");
-  /**
-   * The hook environment ``env`` in which the hook sends itself ``signal``
-   * at its ``nth`` call of node:fs's ``fn`` on a path that holds ``part``,
-   * before the call or, with ``done``, after it.
-   */
-  function signalledAt(env, { fn, part, nth = 1, done = false, signal = "SIGKILL" }) {
-    const preload = `
-      import fs from "node:fs";
-      import { syncBuiltinESMExports } from "node:module";
-      const { ${fn}: real, writeFileSync, renameSync } = fs;
-      const file = ${JSON.stringify(signalledFile(env))};
-      const stop = () => {
-        writeFileSync(file + ".tmp", String(process.pid));
-        renameSync(file + ".tmp", file);
-        process.kill(process.pid, ${JSON.stringify(signal)});
-      };
-      let calls = 0;
-      fs.${fn} = (...args) => {
-        const hit = args.some((arg) => typeof arg === "string" && arg.includes(${JSON.stringify(part)})) && ++calls === ${nth};
-        if (hit && !${done}) stop();
-        const result = real(...args);
-        if (hit && ${done}) stop();
-        return result;
-      };
-      syncBuiltinESMExports();`;
-    return { ...env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
-  }
-
   for (const [moment, call, sent, next, extra] of [
     ["has owed the end and not left the marker", { fn: "renameSync", part: "subagent-ends-", done: true }, 0, "Stop", {}],
     ["has left the marker", { fn: "writeFileSync", part: "subagent-ended-", done: true }, 0, "SessionEnd", { reason: "other" }],
@@ -1266,24 +1479,6 @@ describe("a subagent that was interrupted", () => {
         assert.equal(end.end_reason, "interrupted");
       }
     });
-  }
-
-  /** The pid of the process of ``env`` that signalledAt stops, once it stands still. It goes on at the latest when the test ``t`` ends. */
-  async function stands(t, env) {
-    const file = signalledFile(env);
-    await pollUntil(() => existsSync(file), "the process at its point");
-    const pid = Number(readFileSync(file, "utf8"));
-    rmSync(file);
-    t.after(() => {
-      try {
-        process.kill(pid, "SIGCONT");
-      } catch {
-        /* it is done */
-      }
-    });
-    // It says so before it stops: a SIGCONT sent in between would be lost.
-    await pollUntil(() => execFileSync("ps", ["-o", "state=", "-p", String(pid)], { encoding: "utf8" }).startsWith("T"), "its stop");
-    return pid;
   }
 
   // Where the hook that finds an interrupted subagent is stopped or killed.

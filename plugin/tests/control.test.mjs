@@ -4,7 +4,7 @@
 import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,9 +19,19 @@ import {
   sendPendingControlEvents,
   stopMessage,
 } from "../hooks/scripts/claude_code/control.mjs";
+import { setLog } from "../hooks/scripts/core/log.mjs";
 import { setDirectiveSink } from "../hooks/scripts/core/poster.mjs";
+import { _subagentChildSessionId } from "../hooks/scripts/claude_code/subagent.mjs";
 import { readControlState, updateControlState } from "../hooks/scripts/core/state.mjs";
-import { startFaultyServer } from "./contract_harness.mjs";
+import {
+  assertIngestionContract,
+  hookEnv,
+  pollUntil,
+  runScript,
+  signalledAt,
+  stands,
+  startFaultyServer,
+} from "./contract_harness.mjs";
 
 let root;
 let savedData;
@@ -196,13 +206,14 @@ describe("sendPendingControlEvents", () => {
       assert.ok(readControlState("s1").stopped, "the stop stays in force after its events are sent");
       // At the session's end nothing more is owed; the state goes, and the
       // caller learns the session was stopped so it sends no other end.
-      assert.equal(await finishControl({ cfg, sessionId: "s1", basePayload: base }), true);
+      const ended = { stopped: true, owed: false, failed: false };
+      assert.deepEqual(await finishControl({ cfg, sessionId: "s1", basePayload: base }), ended);
       assert.deepEqual(readControlState("s1"), {});
       assert.equal(bodies.length, 2);
       recordDirective(true, "s2", { id: "e", action: "shutdown" });
-      assert.equal(await finishControl({ cfg, sessionId: "s2", basePayload: base }), true);
+      assert.deepEqual(await finishControl({ cfg, sessionId: "s2", basePayload: base }), ended);
       assert.deepEqual(bodies.slice(2).map((b) => b.event_type), ["directive_result", "session_end"]);
-      assert.equal(await finishControl({ cfg, sessionId: "s3", basePayload: base }), false);
+      assert.deepEqual(await finishControl({ cfg, sessionId: "s3", basePayload: base }), { ...ended, stopped: false });
     } finally {
       server.closeAllConnections();
       server.close();
@@ -285,3 +296,262 @@ describe("events the server did not accept", () => {
   });
 });
 
+describe("the events of a directive, one by one", () => {
+  const STOP = { id: "b", action: "shutdown", reason: "token_budget_exceeded" };
+  const SKEW = '{"error":"timestamp out of allowed clock-skew window; check sensor host clock"}';
+
+  /** ``run(send, capture)`` with a server to fail; ``send()`` sends what s1 owes and returns the lines it logged. */
+  async function withServer(run) {
+    const capture = await startFaultyServer();
+    const cfg = { enforcement: true, server: `http://127.0.0.1:${capture.port}`, token: "t" };
+    const send = async () => {
+      const lines = [];
+      setLog((line) => lines.push(line));
+      try {
+        await sendPendingControlEvents({ cfg, sessionId: "s1", basePayload: base });
+      } finally {
+        setLog(null);
+      }
+      return lines;
+    };
+    try {
+      await run(send, capture);
+    } finally {
+      capture.server.closeAllConnections();
+      capture.server.close();
+    }
+  }
+  const types = (bodies) => bodies.map((b) => b.event_type);
+
+  it("one the server refuses as invalid is not sent again and does not hold back the end", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "directive_result", { status: 400, times: Infinity });
+      const lines = await send();
+      assert.deepEqual(types(capture.attempts()), ["directive_result", "policy_block", "session_end"]);
+      assert.deepEqual(types(capture.accepted()), ["policy_block", "session_end"]);
+      assert.deepEqual(readControlState("s1").pending, [], "nothing is owed any more");
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /refused a directive_result event \(HTTP 400\); it is not sent again/);
+      await send();
+      assert.equal(capture.attempts().length, 3);
+    });
+  });
+
+  it("one refused for its time stays owed, and goes out as a new event", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "directive_result", { status: 400, body: SKEW });
+      await send();
+      assert.deepEqual(types(capture.attempts()), ["directive_result"]);
+      await send();
+      assert.deepEqual(types(capture.accepted()), ["directive_result", "policy_block", "session_end"]);
+      assert.notEqual(capture.attempts()[0].id, capture.accepted()[0].id);
+    });
+  });
+
+  it("are dated a millisecond apart, in their order, in every send", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "policy_block", { times: 2 });
+      for (let i = 0; i < 3; i++) await send();
+      assert.deepEqual(types(capture.accepted()), ["directive_result", "policy_block", "session_end"]);
+      const start = Date.parse(capture.accepted()[0].timestamp);
+      assert.deepEqual(capture.accepted().map((b) => Date.parse(b.timestamp) - start), [0, 1, 2]);
+      const blocks = capture.attempts().filter((b) => b.event_type === "policy_block");
+      assert.equal(blocks.length, 3);
+      assert.equal(new Set(blocks.map((b) => `${b.id} ${b.timestamp}`)).size, 1, "the same event each time");
+    });
+  });
+
+  it("are said to be kept when a POST fails, not dropped", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "directive_result", { status: 503 });
+      const lines = await send();
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /cannot reach http:\/\/127\.0\.0\.1:\d+: HTTP 503\. a directive's events are kept for a later hook\./);
+    });
+  });
+});
+
+// The hook that sends a stop's events is asynchronous, and Claude Code
+// kills it when a print-mode or SDK run ends: at any of its steps. The real
+// hooks run here, against a server that records what it accepted.
+describe("a stopped session ends on the server whatever becomes of the hook sending its events", () => {
+  let capture;
+  before(async () => {
+    capture = await startFaultyServer();
+  });
+  after(() => {
+    capture.server.closeAllConnections();
+    capture.server.close();
+  });
+
+  const SUBAGENT = { agent_id: "a1", agent_type: "Explore" };
+
+  /** A session a directive has stopped, whose events no hook has sent yet; with ``child``, its subagent is the one stopped. */
+  async function stoppedSession({ reason = "manual", child = false } = {}) {
+    const dir = mkdtempSync(join(root, "stopped-"));
+    const native = randomUUID();
+    const transcript = join(dir, `${native}.jsonl`);
+    const env = hookEnv(
+      {},
+      {
+        FLIGHTDECK_SERVER: `http://127.0.0.1:${capture.port}`,
+        FLIGHTDECK_TOKEN: "tok_test",
+        FLIGHTDECK_BILLING_MODE: "subscription",
+        FLIGHTDECK_ENFORCEMENT: "1",
+        // The SessionEnd hook waits for its worker.
+        FLIGHTDECK_SESSION_END_GRACE_MS: "10000",
+        CLAUDE_PLUGIN_DATA: join(dir, "plugin-data"),
+        TMPDIR: dir,
+      },
+    );
+    const hook = (name, extra = {}, hookEnvironment = env) =>
+      runScript(JSON.stringify({ hook_event_name: name, session_id: native, transcript_path: transcript, cwd: dir, ...extra }), hookEnvironment);
+    const mine = () => capture.accepted().filter((b) => b.context?.claude_code_session_id === native);
+    await hook("SessionStart", { source: "startup" });
+    const sid = mine()[0].session_id;
+    if (child) await hook("SubagentStart", SUBAGENT);
+    const stopped = child ? _subagentChildSessionId(sid, SUBAGENT.agent_id) : sid;
+    process.env.CLAUDE_PLUGIN_DATA = env.CLAUDE_PLUGIN_DATA;
+    recordDirective(true, stopped, { id: "d1", action: "shutdown", reason }, "prompt-1");
+    const prompt = (hookEnvironment) => hook("UserPromptSubmit", { prompt: "go on", prompt_id: "prompt-2" }, hookEnvironment);
+    /** What the server stores of the stopped session: a copy of an event it has is dropped. */
+    const stored = () => {
+      const seen = new Map();
+      for (const body of mine().filter((b) => b.session_id === stopped)) {
+        assertIngestionContract(body);
+        seen.set(body.id ? `${body.id} ${body.timestamp}` : randomUUID(), body);
+      }
+      return [...seen.values()];
+    };
+    const ends = () => stored().filter((b) => b.event_type === "session_end").map((b) => b.close_reason);
+    /** The environment in which a hook gets ``signal`` at ``step`` of its work on that control state. */
+    const signalled = (step, signal) => signalledAt(env, { part: `control-${stopped}`, ...step, signal });
+    return { hook, prompt, transcript, sid, stopped, stored, ends, signalled, standing: (t) => stands(t, env) };
+  }
+
+  // Without the prompt's own pre_call, which a hook that goes on sends too.
+  const typesOf = (bodies) => bodies.map((b) => b.event_type).filter((type) => !["session_start", "pre_call"].includes(type));
+
+  // The steps of the hook, each a write of the session's control state
+  // under its lock: once it has let go of the first one, or before the nth.
+  const TAKEN = { fn: "rmdirSync", done: true };
+  const notNoted = (nth) => ({ fn: "mkdirSync", nth });
+
+  for (const [moment, call, sent] of [
+    ["has taken the events and posted none", TAKEN, []],
+    ["has posted the first and not noted it", notNoted(2), ["directive_result"]],
+    ["has posted the second and not noted it", notNoted(3), ["directive_result", "policy_block"]],
+    ["has posted the last and not noted it", notNoted(4), ["directive_result", "policy_block", "session_end"]],
+  ]) {
+    it(`killed once it ${moment}: SessionEnd sends the rest, and nothing is stored twice`, async () => {
+      const s = await stoppedSession({ reason: "token_budget_exceeded" });
+      const killed = await s.prompt(s.signalled(call));
+      assert.notEqual(killed.code, 0, "the hook was killed");
+      assert.deepEqual(typesOf(s.stored()), sent);
+      await s.hook("SessionEnd", { reason: "other" });
+      assert.deepEqual(typesOf(s.stored()), ["directive_result", "policy_block", "session_end"]);
+      assert.deepEqual(s.ends(), ["directive_shutdown"]);
+      const block = s.stored().find((b) => b.event_type === "policy_block");
+      assert.equal(block.turn_id, "prompt-1", "the turn the stop arrived in");
+      assert.deepEqual(readControlState(s.stopped), {}, "nothing is owed any more");
+    });
+  }
+
+  for (const [fate, signal] of [
+    ["is killed under it", "SIGKILL"],
+    ["goes on under it", "SIGCONT"],
+  ]) {
+    it(`SessionEnd waits for a hook still at it, which ${fate}`, async (t) => {
+      const s = await stoppedSession();
+      const sending = s.prompt(s.signalled(TAKEN, "SIGSTOP"));
+      const holder = await s.standing(t);
+      // The worker sends this call just before it turns to the stop.
+      writeFileSync(
+        s.transcript,
+        `${JSON.stringify({ type: "assistant", timestamp: new Date(Date.now() + 60_000).toISOString(), message: { id: `msg_${randomUUID()}`, model: "claude-opus-5-5", role: "assistant", content: [], usage: { output_tokens: 1 } } })}\n`,
+      );
+      const ending = s.hook("SessionEnd", { reason: "other" });
+      await pollUntil(() => typesOf(s.stored()).includes("post_call"), "the worker at work");
+      process.kill(holder, signal);
+      await Promise.all([sending, ending]);
+      assert.deepEqual(typesOf(s.stored()), ["post_call", "directive_result", "session_end"]);
+      assert.deepEqual(s.ends(), ["directive_shutdown"]);
+    });
+  }
+
+  it("a stop whose end the server did not accept at SessionEnd stays owed, and a late hook sends it", async () => {
+    const s = await stoppedSession();
+    capture.fail((b) => b.session_id === s.sid && b.event_type === "session_end");
+    await s.hook("SessionEnd", { reason: "other" });
+    assert.deepEqual(typesOf(s.stored()), ["directive_result"]);
+    await s.hook("Notification", { notification_type: "idle_prompt" });
+    assert.deepEqual(s.ends(), ["directive_shutdown"]);
+  });
+
+  it("a stopped subagent ends with SubagentStop when the hook sending its events was killed", async () => {
+    const s = await stoppedSession({ child: true });
+    const killed = await s.hook("Notification", { notification_type: "idle_prompt", ...SUBAGENT }, s.signalled(TAKEN));
+    assert.notEqual(killed.code, 0, "the hook was killed");
+    await s.hook("SubagentStop", SUBAGENT);
+    assert.deepEqual(s.ends(), ["directive_shutdown"]);
+  });
+
+  it("a stopped subagent no SubagentStop ended ends with the session", async () => {
+    const s = await stoppedSession({ child: true });
+    const subagents = join(s.transcript.replace(/\.jsonl$/, ""), "subagents");
+    mkdirSync(subagents, { recursive: true });
+    writeFileSync(join(subagents, "agent-a1.jsonl"), "");
+    writeFileSync(join(subagents, "agent-a1.meta.json"), JSON.stringify({ agentType: SUBAGENT.agent_type }));
+    await s.hook("SessionEnd", { reason: "other" });
+    assert.deepEqual(typesOf(s.stored()), ["directive_result", "session_end"]);
+    assert.deepEqual(s.ends(), ["directive_shutdown"]);
+  });
+
+  it("a stopped subagent whose events a hook still held at SubagentStop ends with the session", async (t) => {
+    const s = await stoppedSession({ child: true });
+    const sending = s.hook("Notification", { notification_type: "idle_prompt", ...SUBAGENT }, s.signalled(TAKEN, "SIGSTOP"));
+    const holder = await s.standing(t);
+    await s.hook("SubagentStop", SUBAGENT);
+    assert.deepEqual(s.ends(), [], "left to the hook that holds it");
+    process.kill(holder, "SIGKILL");
+    await sending;
+    await s.hook("SessionEnd", { reason: "other" });
+    assert.deepEqual(s.ends(), ["directive_shutdown"]);
+  });
+});
+
+describe("a stop that arrives in the answer to the session's last events", () => {
+  it("still ends the session, once", async () => {
+    const types = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const { event_type: type } = JSON.parse(body);
+        types.push(type);
+        const directive = type === "policy_warn" ? { id: "late", action: "shutdown", reason: "manual" } : null;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok", directive }));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    setDirectiveSink((sid, d) => recordDirective(true, sid, d));
+    try {
+      const cfg = { enforcement: true, server: `http://127.0.0.1:${server.address().port}`, token: "t" };
+      recordDirective(true, "s1", { id: "w", action: "warn", reason: "token_budget_warning" });
+      const { stopped } = await finishControl({ cfg, sessionId: "s1", basePayload: base, waitMs: 1000 });
+      assert.equal(stopped, true);
+      assert.deepEqual(types, ["policy_warn", "directive_result", "session_end"]);
+      assert.deepEqual(readControlState("s1"), {});
+    } finally {
+      setDirectiveSink(null);
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});

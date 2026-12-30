@@ -17,6 +17,8 @@ import { assertIngestionContract, hookEnv, pollUntil, privateTmp, runScript, sta
 const MODEL = "claude-haiku-5-5";
 const USAGE = { input_tokens: 1764, cache_creation_input_tokens: 9, cache_read_input_tokens: 18599, output_tokens: 590 };
 const iso = (ms) => new Date(ms).toISOString();
+/** A time that reads as earlier than what a test dates later, also when the machine's clock is set back by a second or two in between. */
+const earlier = () => Date.now() - 5000;
 const lines = (records) => records.map((r) => `${JSON.stringify(r)}\n`).join("");
 
 /** The three records Claude Code writes for one call of its own. */
@@ -168,7 +170,7 @@ describe("a compaction's call through the hooks", () => {
   it("is sent by PostCompact, before its signal, and by no later hook", async () => {
     const s = session();
     await s.hook("SessionStart", { source: "startup" });
-    const call = ownCall();
+    const call = ownCall({ at: earlier() });
     writeFileSync(s.ownCalls, lines(call));
     await s.hook("PostCompact", { trigger: "manual", compact_summary: "The summary." });
     await s.hook("Stop");
@@ -263,7 +265,7 @@ describe("a compaction's call through the hooks", () => {
     writeFileSync(s.subagentTranscript("a1"), "");
     writeFileSync(s.subagentTranscript("a1").replace(".jsonl", ".meta.json"), JSON.stringify({ agentType: "general-purpose" }));
     await s.hook("SubagentStart", subagent);
-    const call = ownCall({ agentId: "a1" });
+    const call = ownCall({ agentId: "a1", at: earlier() });
     writeFileSync(s.ownCalls, lines(call));
     const started = s.sent().filter((b) => b.event_type === "session_start");
     const child = started.find((b) => b.parent_session_id);

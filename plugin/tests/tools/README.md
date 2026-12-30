@@ -123,7 +123,7 @@ names the line and the field, never the text.
 | Every record | `type`, `subtype`, `uuid`, `parentUuid`, `logicalParentUuid`, `sessionId`, `promptId`, `timestamp` |
 | Every record that is not cut down | also `agentId`, `isSidechain`, `version` |
 | `user` | `isMeta`, `isCompactSummary`, `origin` (its `kind`), `toolCallEnded`, `message` (`role`, `content`) |
-| `assistant` | `requestId`, `requestedModel`, `effort`, `isApiErrorMessage`, `apiError`, `apiErrorStatus`, `message` (`id`, `role`, `model`, `stop_reason`, `usage`, `content`) |
+| `assistant` | `requestId`, `requestSessionId`, `requestedModel`, `effort`, `isApiErrorMessage`, `apiError`, `apiErrorStatus`, `message` (`id`, `role`, `model`, `stop_reason`, `usage`, `content`) |
 | `usage` | `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation` (`ephemeral_1h_input_tokens`), `output_tokens_details` (`thinking_tokens`), `server_tool_use` (`web_search_requests`, `web_fetch_requests`), `service_tier`, `speed`, `inference_geo` |
 | A block of `content` | `type`, `text`, `id`, `name`, `input`, `tool_use_id`, `is_error`, `content`, `source` (`type`, `media_type`, `data`); `thinking` and `signature` are emptied: a signature can hold the id of an API organization |
 | `system`, `compact_boundary` | `compactMetadata` (its `trigger`) |

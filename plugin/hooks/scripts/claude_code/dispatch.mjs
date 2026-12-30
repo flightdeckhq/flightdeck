@@ -14,14 +14,21 @@ import {
   isSubagentEnded,
   markerKeyFor,
   pruneStateDir,
-  readSessionMintTime,
+  readSessionMint,
   recordModelSwitch,
   swapSessionCwd,
 } from "../core/state.mjs";
 import { clearSessionPolicyCache } from "../mcp_policy.mjs";
 import { withCompactionCalls } from "./compaction_calls.mjs";
 import { safeCollectContext } from "./context.mjs";
-import { GATE_FLAG, finishControl, gateDecision, recordDirective, sendPendingControlEvents } from "./control.mjs";
+import {
+  DIRECTIVE_EVENTS_WAIT_MS,
+  GATE_FLAG,
+  finishControl,
+  gateDecision,
+  recordDirective,
+  sendPendingControlEvents,
+} from "./control.mjs";
 import { CLAUDE_CODE_EVENTS } from "./events.mjs";
 import { INTERRUPT_SETTLE_MS, finalTurns, oweInterruptedToolCalls, waitForInterruptedTurn } from "./interrupt.mjs";
 import { buildMcpToolCallPayload, resolveMcpToolIdentity } from "./mcp.mjs";
@@ -211,16 +218,16 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   }
 
   let sessionId = outerSessionId;
-  // When the outer session was minted, null when it recorded no time.
+  // The outer session's mint, null when it recorded none.
   // Every transcript flush of this hook, the root's and a subagent's,
   // sends only the turns that ran after it: a turn is reported only under
   // the session that was current when it ran (ARCHITECTURE.md, Plugin >
   // Subagent hooks).
-  const notBefore = readSessionMintTime(outerSessionId);
+  const notBefore = readSessionMint(outerSessionId);
   // A process that keeps reporting under this session after a resume
   // minted a later one (the SessionEnd worker, a hook that started before
   // the resume) sends none of the later session's turns: each transcript
-  // read is bounded by that session's mint time (readTurnsBounded).
+  // read is bounded by that session's mint (readTurnsBounded).
   const laterMint = () => laterSessionMint(hookEvent, outerSessionId);
   // ``transcriptPath`` defaults to the parent's transcript path
   // from hookEvent. When the hook fires inside subagent context,
@@ -515,8 +522,11 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     }
     // A session a directive stopped already ends with its own
     // session_end (close_reason directive_shutdown).
-    if (!(await finishControl({ cfg, sessionId, basePayload }))) {
+    const control = await finishControl({ cfg, sessionId, basePayload, waitMs: DIRECTIVE_EVENTS_WAIT_MS });
+    if (!control.stopped) {
       reachable = await postEvent(cfg.server, cfg.token, sessionId, sessionEndPayload(basePayload, hookEvent));
+    } else if (control.failed) {
+      reachable = false;
     }
     // The subagents' last chance to be reported under their own child
     // sessions, after the root's session_end so that a slow pass cannot

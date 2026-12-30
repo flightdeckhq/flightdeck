@@ -53,14 +53,9 @@ const inputs = {
 const names = { bash: "Bash", write: "Write", mcp: "mcp__db__query", serverTool: "web_search", serverMcp: "lookup" };
 const call = (key, type = "tool_use") => ({ type, id: ids[key], name: names[key], input: inputs[key] });
 
-// How far after its writing the transcript is dated. A turn dated before its
-// session's start is not sent, and a virtual machine's clock can step back by
-// a second or two between the two; ingestion takes up to five minutes ahead.
-const TURN_LEAD_MS = 60_000;
-
 /** The transcript of one prompt that led to a model call, three tools and a last call. */
 function writeTranscript(path, native) {
-  const timestamp = new Date(Date.now() + TURN_LEAD_MS).toISOString();
+  const timestamp = new Date().toISOString();
   const user = (content) => ({ type: "user", timestamp, message: { role: "user", content } });
   const assistant = (id, content) => ({
     type: "assistant",

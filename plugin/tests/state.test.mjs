@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -45,7 +45,7 @@ import {
   owedSubagentEndHeld,
   readOwedSubagentEnds,
   readOwedToolCalls,
-  readSessionMintTime,
+  readSessionMint,
   reclaimOrphanedTurn,
   releaseOwedSubagentEnd,
   releaseOwedToolCall,
@@ -401,23 +401,26 @@ describe("turn claims", () => {
   });
 });
 
-describe("session mint time", () => {
+describe("session mint", () => {
   it("is recorded, before the marker, only when the hook minting the session asks", () => {
     process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
     const before = Date.now();
-    const minted = readOrCreateSessionMarker(markerKeyFor(randomUUID()), { recordMint: true });
-    const at = readSessionMintTime(minted);
-    assert.ok(at >= before && at <= Date.now(), "the mint time is when the marker was written");
+    const found = { files: { "a.jsonl": { size: 12, tail: "0f" } } };
+    const minted = readOrCreateSessionMarker(markerKeyFor(randomUUID()), { lookAtMint: () => found });
+    const { at, ...rest } = readSessionMint(minted);
+    // The clock can be set back in between.
+    assert.ok(Math.abs(at - before) < 60_000, "when the marker was written");
+    assert.deepEqual(rest, found, "and what was on disk");
     const plain = readOrCreateSessionMarker(markerKeyFor(randomUUID()));
-    assert.equal(readSessionMintTime(plain), null, "a session another hook minted has none");
+    assert.equal(readSessionMint(plain), null, "a session another hook minted has none");
   });
 
   it("is not recorded for a marker that already exists", () => {
     process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
     const key = markerKeyFor(randomUUID());
     const sid = readOrCreateSessionMarker(key);
-    assert.equal(readOrCreateSessionMarker(key, { recordMint: true }), sid);
-    assert.equal(readSessionMintTime(sid), null);
+    assert.equal(readOrCreateSessionMarker(key, { lookAtMint: () => assert.fail("looked") }), sid);
+    assert.equal(readSessionMint(sid), null);
     assert.equal(existsSync(join(stateDir(), `minted-${sid}.txt`)), false);
   });
 
@@ -425,21 +428,57 @@ describe("session mint time", () => {
     process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
     const native = randomUUID();
     const sid = getSessionId({ session_id: native, hook_event_name: "SessionStart" });
-    const at = readSessionMintTime(sid);
-    assert.ok(at !== null, "SessionStart records it");
+    const mint = readSessionMint(sid);
+    assert.ok(mint !== null, "SessionStart records it");
     clearSessionCacheFiles({ session_id: native }, sid);
-    assert.equal(readSessionMintTime(sid), at);
+    assert.deepEqual(readSessionMint(sid), mint);
     const resumed = getSessionId({ session_id: native, hook_event_name: "SessionStart" });
     assert.notEqual(resumed, sid);
-    assert.ok(readSessionMintTime(resumed) >= at, "a resume mints its own");
+    assert.ok(readSessionMint(resumed) !== null, "a resume mints its own");
+  });
+
+  it("records the mark of each file of the conversation, or that a fork's history is still to come", () => {
+    const dir = mkdtempSync(join(root, "conv-"));
+    const start = (native, source) => {
+      process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
+      const transcript = join(dir, `${native}.jsonl`);
+      const { at, ...found } = readSessionMint(
+        getSessionId({ session_id: native, hook_event_name: "SessionStart", source, transcript_path: transcript }),
+      );
+      return found;
+    };
+    const native = randomUUID();
+    assert.deepEqual(start(native, "startup"), { files: {} });
+    assert.deepEqual(start(native, "clear"), { files: {} });
+    assert.deepEqual(start(native, "fork"), { files: {}, copyInto: `${native}.jsonl` });
+    mkdirSync(join(dir, native, "subagents", "model-calls"), { recursive: true });
+    writeFileSync(join(dir, `${native}.jsonl`), "12345");
+    writeFileSync(join(dir, native, "subagents", "agent-a1.jsonl"), "123");
+    writeFileSync(join(dir, native, "subagents", "agent-a1.meta.json"), "{}");
+    writeFileSync(join(dir, native, "subagents", "model-calls", "calls.jsonl.record"), "1");
+    const files = Object.fromEntries(
+      [
+        [`${native}.jsonl`, "12345"],
+        ["agent-a1.jsonl", "123"],
+        ["calls.jsonl.record", "1"],
+      ].map(([name, text]) => [name, { size: text.length, tail: createHash("sha256").update(text).digest("hex").slice(0, 16) }]),
+    );
+    for (const source of ["resume", "fork", undefined]) assert.deepEqual(start(native, source), { files });
+  });
+
+  it("holds only the time when an earlier release recorded it", () => {
+    process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
+    mkdirSync(stateDir(), { recursive: true });
+    writeFileSync(join(stateDir(), "minted-old.txt"), "2026-12-01T10:00:00.000Z");
+    assert.deepEqual(readSessionMint("old"), { at: Date.parse("2026-12-01T10:00:00.000Z") });
   });
 
   it("reads as none when unreadable", () => {
     process.env.CLAUDE_PLUGIN_DATA = mkdtempSync(join(root, "data-"));
     mkdirSync(stateDir(), { recursive: true });
     writeFileSync(join(stateDir(), "minted-garbled.txt"), "yesterday");
-    assert.equal(readSessionMintTime("garbled"), null);
-    assert.equal(readSessionMintTime(""), null);
+    assert.equal(readSessionMint("garbled"), null);
+    assert.equal(readSessionMint(""), null);
   });
 });
 

@@ -3609,6 +3609,13 @@ does not gate a server it cannot identify.
 Enforcement fails open: a callback that raises allows the call, and a
 stop already received stays in force until the run ends.
 
+A fault of the sensor's own costs what it was reporting and no more. A
+call that cannot be reported is lost with its tool calls, under one
+WARNING of its own, while the message that made it complete, the turn's
+end and the run's end are reported. A run the sensor cannot set up runs
+with the caller's own options and goes unreported as a whole, which its
+WARNING says.
+
 ### Runtime context auto-collection
 
 `sensor/flightdeck_sensor/core/context.py` runs a pluggable collector chain

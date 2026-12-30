@@ -335,6 +335,9 @@ def route_directive(session_id: str, directive: Any) -> bool:
     return True
 
 
+# What failed, in the line of a call whose report was lost.
+_REPORT_A_CALL = "report a Claude Agent SDK call"
+
 # The model Claude Code names on an assistant message it wrote itself
 # (an API error or an interrupt) rather than one the model returned.
 _SYNTHETIC_MODEL = "<synthetic>"
@@ -838,7 +841,7 @@ class SdkRun:
 
     def _flush_chain(self, chain: str | None) -> None:
         """Report a chain's message with the best numbers there are now."""
-        taken = self._take(chain)
+        taken = self._take_or_lose(chain)
         if taken is None:
             return
         pending, call = taken
@@ -847,7 +850,27 @@ class SdkRun:
         except Exception as exc:
             log_fault(_log, "count a Claude Agent SDK call; its output is an estimate", exc)
             output = usage.Output(call.counts.output, usage.ESTIMATED)
-        self._send_call(chain, pending, call, output)
+        self._send_or_lose(chain, pending, call, output)
+
+    # A call is reported as the chain's next message, or the turn's result,
+    # arrives. A fault in its report costs that call, never what arrived.
+
+    def _take_or_lose(self, chain: str | None) -> tuple[dict[str, Any], usage.Call] | None:
+        """:meth:`_take`, or None when the message cannot be read."""
+        try:
+            return self._take(chain)
+        except Exception as exc:
+            log_fault(_log, _REPORT_A_CALL, exc)
+            return None
+
+    def _send_or_lose(
+        self, chain: str | None, pending: dict[str, Any], stated: usage.Call, output: usage.Output
+    ) -> None:
+        """:meth:`_send_call`, or a warning."""
+        try:
+            self._send_call(chain, pending, stated, output)
+        except Exception as exc:
+            log_fault(_log, _REPORT_A_CALL, exc)
 
     def _close_turn(self, result: Any) -> bool:
         """At a turn's result: report every message still collected, the
@@ -859,7 +882,7 @@ class SdkRun:
                 self._flush_chain(chain)
         if self.session_id is None or self._ended:
             return False
-        taken = self._take(None)
+        taken = self._take_or_lose(None)
         call = taken[1] if taken else None
         output: usage.Output | None = None
         unlisted: list[usage.Unlisted] = []
@@ -874,19 +897,22 @@ class SdkRun:
         if taken is not None:
             pending, call = taken
             pending["stop_reason"] = pending["stop_reason"] or getattr(result, "stop_reason", None)
-            self._send_call(
+            self._send_or_lose(
                 None, pending, call, output or usage.Output(call.counts.output, usage.ESTIMATED)
             )
         for rest in unlisted:
-            self._post(
-                self._model_call(
-                    rest.model,
-                    _token_fields(
-                        rest.counts, rest.counts.output, one_hour_stated=rest.one_hour_stated
-                    ),
-                    query_source=_UNLISTED,
+            try:
+                self._post(
+                    self._model_call(
+                        rest.model,
+                        _token_fields(
+                            rest.counts, rest.counts.output, one_hour_stated=rest.one_hour_stated
+                        ),
+                        query_source=_UNLISTED,
+                    )
                 )
-            )
+            except Exception as exc:
+                log_fault(_log, _REPORT_A_CALL, exc)
         return bool(unlisted)
 
     def _end_turn(self, result: Any, *, denials: int, unlisted: bool) -> None:

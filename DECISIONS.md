@@ -2331,9 +2331,10 @@ until a frame comes (it would hide a gap the dashboard has too).
 **Decision:** where a request hands its provider a credential so that a tool
 the provider runs can reach something (an MCP server's token and headers, a
 search API's key, a container's domain secret), the sensor stores `<redacted>`
-for its value and an address in its shown form. ARCHITECTURE, "Credentials for
-hosted tools", lists the fields. It is the one exception to storing exactly what
-the provider received; the provider's shape and every other value stay.
+for its value and an address in its shown form, also in an error that quotes
+them. ARCHITECTURE, "Credentials for hosted tools", lists the fields. It is the
+one exception to storing exactly what the provider received; the provider's
+shape and every other value stay.
 **Why:** such a value opens a system outside the conversation, and with capture
 on everyone who may read prompts could read it. It tells a reader nothing about
 the call; which tool the model was offered, and with what kind of key, still shows.

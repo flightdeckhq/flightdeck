@@ -182,11 +182,12 @@ Pushing the tag triggers `.github/workflows/release.yml`:
   the bundle embedded, writes the archives and `checksums.txt`, signs
   `checksums.txt` keyless with cosign, creates the GitHub release with
   the tag's CHANGELOG section as its notes and uploads the assets, and
-  pushes the Homebrew formula to the tap (stable tags only). The job
-  then reads the published release's body back and fails when it is
-  shorter than that section, because goreleaser reports no error for a
-  release without its notes. The binaries are kept as a workflow
-  artifact.
+  pushes the Homebrew formula to the tap (stable tags only). The
+  binaries are kept as a workflow artifact.
+- **release-notes** (after goreleaser; no job waits for it): reads the
+  published release's body back and fails when it is shorter than the
+  tag's CHANGELOG section, because goreleaser reports no error for a
+  release without its notes.
 - **publish-cli** (after goreleaser): builds one `flightdeck-cli` wheel
   per platform from those binaries and publishes them to PyPI through
   OIDC trusted publishing (no API key stored).
@@ -337,15 +338,20 @@ Published artifacts are built from the tag; do not move the tag.
    bump.
 
 2. **The GitHub release exists but a later job failed** (a PyPI or
-   Docker Hub error, the image scan): if the failure was transient,
-   re-run the failed jobs from the Actions page. goreleaser replaces the
-   release's assets (`release.mode: replace`), the PyPI steps skip a
-   version that already exists, and the Docker push is idempotent. If it
-   needs a code change, release a patch version. A failed image scan
-   lands here: the fix is a newer base image digest in the `Dockerfile`
-   or a Go dependency bump. The install gate starts only when the
-   Release workflow succeeds, so after a re-run that turns it green,
-   run the gate by hand (`gh workflow run install-gate.yml -f
+   Docker Hub error, the image scan; for **release-notes** see case 4):
+   if the failure was transient, use **Re-run failed jobs** on the
+   Actions page. The PyPI steps skip a version that already exists, and
+   the Docker push is idempotent. Do not use **Re-run all jobs**:
+   goreleaser does not replace the assets of a release, GitHub refuses
+   each one that is already there (422), and the job fails. The same
+   stops a re-run of a goreleaser job that failed after its uploads (at
+   the formula, for example): delete the release and keep the tag
+   (`gh release delete vX.Y.Z`, without `--cleanup-tag`), then re-run it.
+   If the failure needs a code change, release a patch version. A failed
+   image scan lands here: the fix is a newer base image digest in the
+   `Dockerfile` or a Go dependency bump. The install gate starts only
+   when the Release workflow succeeds, so after a re-run that turns it
+   green, run the gate by hand (`gh workflow run install-gate.yml -f
    tag=vX.Y.Z`) if it did not start on its own.
 
 3. **The install gate is red:** something published does not install or
@@ -353,8 +359,23 @@ Published artifacts are built from the tag; do not move the tag.
    output on failure), fix on `main` and release a patch version. A
    published artifact is never replaced in place.
 
-4. **Release notes wrong:** edit the GitHub release by hand, or fix
-   CHANGELOG.md on `main`; the notes are not regenerated.
+4. **Release notes missing or wrong:** when the **release-notes** job
+   fails, the release was published without its notes or with a part of
+   them (or GitHub's API did not answer, as the job's log then says, and
+   only the re-run is needed). Everything else goes out as usual. Do not
+   delete the tag or the release. Set the body from a checkout of the
+   tag, then use **Re-run failed jobs**, which repeats that job alone:
+
+   ```bash
+   python3 scripts/release_notes.py vX.Y.Z -o notes.md
+   gh release edit vX.Y.Z --notes-file notes.md
+   ```
+
+   The install gate waits for a green Release workflow, so it tests
+   nothing until that re-run passes; run it by hand if it did not start
+   on its own (case 2). When the notes are there but say something
+   wrong, edit the GitHub release by hand, or fix CHANGELOG.md on
+   `main`; the notes are not regenerated.
 
 Do not upload to PyPI or Docker Hub by hand. Always go through the
 release pipeline so every channel carries the same build.

@@ -158,9 +158,10 @@ jobs:
       - name: The bundle is in place
         run: test -f webui/dist/index.html
 
-      # The release notes are the tag's CHANGELOG section (the
-      # Unreleased section for a pre-release), written outside dist/,
-      # which goreleaser --clean empties.
+      # The release notes are the tag's CHANGELOG section (for a
+      # pre-release the section of its release once that is dated, and
+      # the Unreleased section before that), written outside dist/, which
+      # goreleaser --clean empties.
       - name: Release notes from CHANGELOG.md
         run: python3 scripts/release_notes.py "$GITHUB_REF_NAME" -o "$RUNNER_TEMP/release-notes.md"
 
@@ -190,12 +191,42 @@ jobs:
           # on a pre-release (the formula is skipped).
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
 
-      # goreleaser reports success whatever it published as the body, so
-      # the body is read back from the release. $(...) drops the newlines
-      # at the end of both texts; goreleaser adds one of its own. The
-      # request is retried because a release can take a moment to be
-      # served by its tag after it is published.
-      - name: The published release carries its notes
+      - name: Keep the binaries for the PyPI wheels
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: binaries
+          path: |
+            dist/artifacts.json
+            dist/flightdeck_*/flightdeck
+            dist/flightdeck_*/flightdeck.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  # goreleaser reports success whatever it published as the release's
+  # body, so this job reads the body back and compares it with the notes.
+  # It is a job of its own that no other job needs: by the time the body
+  # can be read, the release and the formula are out, so the packages and
+  # the image must follow. A failure still turns the workflow red, and
+  # once the body is set by hand this job alone is re-run (RELEASING.md,
+  # "If a release fails").
+  release-notes:
+    name: The published release carries its notes
+    runs-on: ubuntu-24.04
+    needs: goreleaser
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Release notes from CHANGELOG.md
+        run: python3 scripts/release_notes.py "$GITHUB_REF_NAME" -o "$RUNNER_TEMP/release-notes.md"
+
+      # $(...) drops the newlines at the end of both texts; goreleaser
+      # adds one of its own. The request is retried because a release can
+      # take a moment to be served by its tag after it is published.
+      - name: The release body is not shorter than the notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -207,20 +238,9 @@ jobs:
           done
           echo "release body: ${#body} characters, release notes: ${#notes}"
           if [ "${#body}" -lt "${#notes}" ]; then
-            echo "::error::the release $GITHUB_REF_NAME was published without its notes, or with a part of them"
+            echo "::error::the release $GITHUB_REF_NAME was published without its notes, or with a part of them (RELEASING.md, If a release fails)"
             exit 1
           fi
-
-      - name: Keep the binaries for the PyPI wheels
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: binaries
-          path: |
-            dist/artifacts.json
-            dist/flightdeck_*/flightdeck
-            dist/flightdeck_*/flightdeck.exe
-          if-no-files-found: error
-          retention-days: 7
 
   publish-cli:
     name: Publish flightdeck-cli to PyPI

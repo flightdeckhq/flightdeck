@@ -4,6 +4,84 @@ All notable changes to Flightdeck are documented here.
 
 ## Unreleased
 
+## v0.12.1 — 2026-12-30
+
+Fixes for the sensor, the Claude Code plugin, the server and the dashboard.
+Upgrade if your agents use litellm with prompt capture on (a call could fail
+after the provider had answered), if you use the Claude Code plugin (a
+session stopped by you or by a token policy could stay open, and a clock set
+back could cost a session its first model calls), or if your server runs on
+Postgres (open dashboards missed updates when it lost its database
+connection). Compared with v0.12.0 the database schema is unchanged and no
+event field, endpoint or setting is added or removed, but
+`context.child_session` is now sent only for a Claude Code session that a
+shell command of another one started, and `GET /v1/stream` closes with code
+1012 when updates may have been missed.
+
+**Upgrade notes**
+
+- **Update each part you use.** The sensor's fixes come with `pip install -U
+  flightdeck-sensor`, and the plugin's with `claude plugin update
+  flightdeck@flightdeck-plugins` and a restart of Claude Code (marketplace
+  installs do not update themselves); updating the server alone brings
+  neither. The order does not matter: the server, the sensor and the plugin
+  of this release each work with the others of v0.12.0.
+- **A client of your own on `GET /v1/stream` has to reconnect.** On
+  Postgres, a server that loses its database connection for live updates now
+  closes every open stream with the WebSocket close code 1012, where the
+  stream stayed open and missed updates without a sign. Connect again, then
+  load again what you show. The dashboard does so by itself.
+- **Coming from v0.11.0 or older, follow the upgrade notes of v0.12.0 too.**
+  The first start of this release then changes the database schema, so make
+  a backup before it.
+
+### Fixed
+
+- **A litellm call with `metadata` no longer fails after the provider has
+  answered.** With `capture_prompts` on, the sensor could raise
+  `RuntimeError: dictionary changed size during iteration` out of
+  `litellm.completion`, because litellm adds to that dict from another
+  thread. The same could happen when your own threads changed a call's
+  arguments. What is captured is unchanged.
+- **An error inside the sensor's own report no longer reaches your call.** A
+  plain call that was not streamed raised it in place of the provider's
+  answer. The call now returns its answer, the sensor logs one warning, and
+  the call's tokens still count against the budget. In a Claude Agent SDK
+  run a report the sensor could not make is now logged as a warning too,
+  without the error's text.
+- **A Claude Code session that Flightdeck stopped closes when its client
+  exits.** A `claude -p` or Agent SDK client that exited right after a
+  refused prompt left the session shown as active, then stale, sometimes
+  without the stop's acknowledgement. The stop itself always held. The
+  plugin now keeps a stop's events until the server has them, and sends what
+  is left when the session ends.
+- **`context.child_session` marks only a Claude Code session that a shell
+  command of another one started.** It was true for every session. Sessions
+  already stored keep the old value.
+- **The Claude Code plugin no longer loses model calls when the machine's
+  clock is set back.** A clock corrected backwards by a second or two just
+  after a session started, as happens in virtual machines and WSL, made the
+  plugin take the session's first calls for an earlier session's and never
+  send them.
+- **The dashboard catches up after the server loses its database connection
+  for live updates.** On Postgres, when that connection dropped (a database
+  restart or failover), open dashboards kept showing the fleet as it was and
+  missed what happened until the server was listening again. The server now
+  closes their live streams, and each dashboard reconnects and catches up,
+  the Agents page's numbers and an agent's open swimlane included. A client
+  of `GET /v1/stream` sees the WebSocket close code 1012. The server also
+  lets go of a client that has stopped reading after ten seconds, instead of
+  holding its connection open.
+- **The dashboard no longer goes blank when something on it cannot be
+  drawn.** A run or an event with a value in an unexpected shape now costs
+  its own row, tab or panel, or at worst the page's content. What is missing
+  says so and offers **Try again**; the navigation keeps working, and a
+  drawer can still be closed.
+- **GitHub releases show their release notes.** Since v0.9.0 the release
+  pipeline published releases with an empty description. A release's page
+  now carries its section of this changelog, and the pipeline fails when it
+  does not.
+
 ## v0.12.0 — 2026-12-28
 
 The sensor meters Gemini calls made through the google-genai SDK, the

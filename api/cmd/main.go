@@ -1,5 +1,5 @@
 // @title       Flightdeck Query API
-// @version     0.12.0
+// @version     0.12.1
 // @description Fleet visibility, session history, and control plane for AI agent fleets
 // @BasePath    /api
 // @security    BearerAuth

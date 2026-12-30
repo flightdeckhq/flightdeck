@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useMemo, useRef } from "react";
+import { useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useFleetStore } from "@/store/fleet";
 import { INITIAL_BACKOFF_MS, useWebSocket } from "./useWebSocket";
 import { wsAccessTokenQuery } from "@/lib/api";
@@ -19,6 +19,13 @@ const KEEPALIVE_WS_DISABLED = isKeepaliveWsDisabled();
  *  reopen restarts the wait and the burst costs one refetch, and the
  *  page still catches up two seconds after the stream is back. */
 export const RESYNC_DELAY_MS = 2 * INITIAL_BACKOFF_MS;
+
+/** How long a page's figures wait for its live stream to open before
+ *  they are asked for without it. An open takes a few round trips, well
+ *  under a second on a slow link, so after two seconds the stream is
+ *  refused or held up, and figures that may miss an event are better
+ *  than none. */
+export const STREAM_OPEN_WAIT_MS = 2000;
 
 // Browsers cannot attach an Authorization header to the WebSocket
 // upgrade handshake, so the server accepts the bearer access token
@@ -44,6 +51,7 @@ export function useFleet(onEvent?: (event: AgentEvent) => void, onFirstOpen?: ()
   const applyUpdate = useFleetStore((s) => s.applyUpdate);
   const setLastEvent = useFleetStore((s) => s.setLastEvent);
   const noteSessionChange = useFleetStore((s) => s.noteSessionChange);
+  const setLiveStream = useFleetStore((s) => s.setLiveStream);
   const resync = useFleetStore((s) => s.resync);
   const flavors = useFleetStore((s) => s.flavors);
   const loading = useFleetStore((s) => s.loading);
@@ -115,7 +123,25 @@ export function useFleet(onEvent?: (event: AgentEvent) => void, onFirstOpen?: ()
         : `${WS_BASE_URL}?${wsAccessTokenQuery()}`,
     [],
   );
-  useWebSocket(wsUrl, handleMessage, handleReconnect, onFirstOpen);
+  // A layout effect: the rows' own effects, which run before this
+  // component's but after every layout effect, must already find the
+  // stream on its way.
+  useLayoutEffect(() => {
+    if (wsUrl === null) return;
+    setLiveStream("opening");
+    const timer = window.setTimeout(() => {
+      if (useFleetStore.getState().liveStream === "opening") setLiveStream("late");
+    }, STREAM_OPEN_WAIT_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setLiveStream("none");
+    };
+  }, [wsUrl, setLiveStream]);
+  const handleFirstOpen = useCallback(() => {
+    setLiveStream("open");
+    onFirstOpen?.();
+  }, [setLiveStream, onFirstOpen]);
+  useWebSocket(wsUrl, handleMessage, handleReconnect, handleFirstOpen);
 
   return { flavors, loading, error };
 }

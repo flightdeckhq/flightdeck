@@ -10497,12 +10497,12 @@ matters at a start: the `flightdeck` binary serves HTTP while its
 services start, the hub subscribes after the price table and the global
 MCP policy are written, and the workers may store and announce an event
 before that. The dashboard relies on the order: it loads its window again
-when the stream opens, and what is stored after that moment reaches it
-only through the stream. The handler waits up to 10 seconds
-(`handlers.streamReadyTimeout`), then answers `503`; the dashboard tries
-again with its usual backoff. When the server begins to shut down the
-handler answers `503` at once (`Hub.BeginShutdown`), so a client that
-waits does not hold the stop.
+and asks for the per-agent summaries on screen when the stream opens, and
+what is stored after that moment reaches it only through the stream. The
+handler waits up to 10 seconds (`handlers.streamReadyTimeout`), then
+answers `503`; the dashboard tries again with its usual backoff. When the
+server begins to shut down the handler answers `503` at once
+(`Hub.BeginShutdown`), so a client that waits does not hold the stop.
 
 What is announced while the hub is not subscribed reaches no stream, so no
 stream stays open across a lost subscription (on Postgres, the `LISTEN`
@@ -11739,9 +11739,9 @@ agent's run, a reconnect, the next visit) instead of loading again at
 once. Each row carries
 per-agent KPI sparklines fetched from
 `GET /v1/agents/:id/summary?period=7d&bucket=day` (one fetch per
-visible row on first mount, cached module-level so a re-render
-or modal-open does not refetch; after the live stream reconnected they
-are fetched again, see the live update contract below).
+visible row each time the page is opened, cached module-level so a
+re-render or modal-open does not refetch; after the live stream
+reconnected they are fetched again, see the live update contract below).
 
 Columns, left to right:
 
@@ -11885,14 +11885,36 @@ endpoint counts them, counts an `llm_error` and a failed `tool_call`
 in `errors`, and raises
 `latency_p95_ms` to a `post_call`'s latency above it, then ticks a
 per-agent counter so only that row's memoised cells invalidate.
-Events broadcast while the stream was down are patched into nothing, so
-when `resyncSeq` moves after a reconnect the summaries that a mounted view
-shows are fetched again, each once; a cell keeps its value until its fetch
-lands. The others are dropped from the cache, and the next view that shows
-one fetches it: a visit to `/agents` leaves up to a roster page of
-summaries behind, which another page must not fetch again just when the
-server is back. The per-agent modal, mounted closed on every page with the
-agent drawer, shows none.
+The patches keep a summary current only while a stream brings every event.
+The cache outlives the page, and the stream does not: each page that holds
+one opens its own and closes it when it is left. So no cached summary
+counts as current any more when a page's stream opens, when that page is
+left, and when `resyncSeq` moves after a reconnect. On an open and on a
+reconnect the summaries that a mounted view shows are fetched again, each
+once; a cell keeps its value until its fetch lands, and when the fetch
+fails until the next open or reconnect. The others stay in the cache as
+they are, and the next view that shows one fetches it: a visit to
+`/agents` leaves up to a roster page of summaries behind, which another
+page must not fetch again just when its stream opens or the server is
+back. The per-agent modal, mounted closed on every page with the agent
+drawer, shows none.
+
+No summary is asked for while the page's stream is still opening (the
+store's `liveStream`). The answers then hold everything stored before the
+stream opened, the stream brings the rest, and a first visit asks once.
+After `STREAM_OPEN_WAIT_MS` (two seconds) the page asks without the stream,
+and once more when it opens after all.
+
+An event that arrives while its agent's summary is on its way may be in
+the answer or not: neither carries a mark that would tell. The answer is
+shown as it is, and the summary is fetched once more when the agent has
+sent nothing that changes a figure for `AGENT_PAUSE_MS` (one second). An
+event is broadcast after its commit, so that fetch, sent after it arrived,
+counts it. Should another event overtake that fetch too, the next pause to
+wait for is twice as long. An agent that never pauses therefore costs no
+further fetch, and one that sends at a steady pace a few at most; until it
+pauses, its figures can lack the events that arrived during that one
+request.
 
 The agent drawer's open/closed state is URL-backed via the
 `?agent_drawer=<agent_id>` query param: a `/agents` row click
@@ -12499,6 +12521,10 @@ other views that the stream keeps current to refetch their own data: the
 Fleet page's window of events, an open run drawer, the per-agent summaries
 on screen and an open per-agent swimlane modal. The fleet is asked for
 first, so the roster does not wait behind the summaries, one request each.
+A page's first open is not a reconnect: `useFleet` asked for the fleet when
+the page mounted, and moves the store's `liveStream` from `opening` to
+`open`, on which only the per-agent summaries on screen are fetched (see
+Agents table) and, on Fleet, the window's events.
 The agent drawer's Events and Runs tabs and its header panels do not follow
 the stream, so neither a broadcast nor a reconnect changes them. The server
 closes the stream
@@ -13884,7 +13910,8 @@ session map, WebSocket stream, customDirectives slice.
 `dashboard/src/hooks/useWebSocket.ts` reconnects with exponential
 backoff: 1s → 2s → 4s, capped at 30s, starting over after every
 successful open. The first socket that opens calls the caller's
-`onFirstOpen`, which the Fleet page uses to load its window's events
+`onFirstOpen`, with which `useFleet` records that the page's stream is
+open (see Agents table) and the Fleet page loads its window's events
 again (see Bulk historical events hook). When a socket opens after an
 earlier one was lost it calls `onReconnect` instead; `useFleet` uses it
 to refetch what the page missed while the stream was down (see Fleet

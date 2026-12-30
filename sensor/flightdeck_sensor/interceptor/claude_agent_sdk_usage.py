@@ -18,6 +18,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.providers.anthropic import _CHARS_PER_TOKEN_ESTIMATE
 
 if TYPE_CHECKING:
@@ -272,7 +273,7 @@ class UsageLedger:
         totals = getattr(result, "model_usage", None)
         stated: dict[str, tuple[str, Counts]] = {}
         one_hour_stated = False
-        for name, entry in totals.items() if isinstance(totals, dict) else ():
+        for name, entry in dict_copy(totals).items() if isinstance(totals, dict) else ():
             if not isinstance(entry, dict):
                 continue
             one_hour_stated |= "cacheCreationEphemeral1hInputTokens" in entry

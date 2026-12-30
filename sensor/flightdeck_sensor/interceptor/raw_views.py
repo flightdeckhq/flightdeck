@@ -33,6 +33,7 @@ import time
 import weakref
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
 from flightdeck_sensor.core.types import EventType
 from flightdeck_sensor.interceptor import base
@@ -64,7 +65,7 @@ def raw_response_mode(kwargs: dict[str, Any]) -> str | None:
     headers = kwargs.get("extra_headers")
     if not isinstance(headers, dict):
         return None
-    for name, value in headers.items():
+    for name, value in dict_copy(headers).items():
         if isinstance(name, str) and name.lower() == RAW_RESPONSE_HEADER.lower():
             return value if isinstance(value, str) else None
     return None

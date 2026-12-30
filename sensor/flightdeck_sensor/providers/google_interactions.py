@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers.google import (
@@ -137,7 +138,7 @@ def _measure(value: Any, depth: int = 0) -> tuple[int, int]:
     if isinstance(value, (str, bytes)):
         return len(value), 0
     if isinstance(value, dict):
-        fields = value
+        fields = dict_copy(value)
     elif isinstance(value, (list, tuple)):
         parts = [_measure(item, depth + 1) for item in value]
         return sum(c for c, _ in parts), sum(p for _, p in parts)
@@ -280,7 +281,7 @@ def _merge(step: dict[str, Any], delta: dict[str, Any]) -> None:
     """Fold a delta of the step's own type into it (a hosted tool's call or
     result, which starts empty and arrives in deltas): a list is extended,
     any other value replaces the one before."""
-    for name, value in delta.items():
+    for name, value in dict_copy(delta).items():
         before = step.get(name)
         if isinstance(before, list) and isinstance(value, list):
             step[name] = [*before, *value]
@@ -588,7 +589,7 @@ class InteractionsProvider(GoogleProvider):
                 parsed = None
             if isinstance(parsed, dict):
                 return parsed
-        return {k: v for k, v in _received(response).items() if k not in _SDK_FIELDS}
+        return {k: v for k, v in dict_copy(_received(response)).items() if k not in _SDK_FIELDS}
 
     def extract_content(
         self,

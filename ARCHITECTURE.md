@@ -288,6 +288,7 @@ flightdeck/
 │   │   │   ├── agent_id.py     # 5-tuple → deterministic agent_id derivation
 │   │   │   ├── errors.py       # Provider exception or non-success stop reason → structured llm_error taxonomy + payload wrapper
 │   │   │   ├── exceptions.py   # BudgetExceededError, DirectiveError, ConfigurationError
+│   │   │   ├── containers.py   # One-step copy of a dict other code may be writing into
 │   │   │   ├── tool_capture.py # event_content envelope for a captured tool call (MCP, LLM-side, Agent SDK)
 │   │   │   └── import_hook.py  # sys.meta_path finder: runs patch() for an SDK as the application imports it
 │   │   ├── transport/
@@ -338,6 +339,7 @@ flightdeck/
 │           ├── test_compat_crewai_mcp.py
 │           ├── test_claude_agent_sdk_turn.py
 │           ├── test_claude_agent_sdk_usage.py
+│           ├── test_containers_changed_while_read.py
 │           ├── test_context.py
 │           ├── test_cross_agent_messages.py
 │           ├── test_custom_directives.py
@@ -376,6 +378,7 @@ flightdeck/
 │           ├── test_provider_enum.py
 │           ├── test_providers.py
 │           ├── test_raw_stream_capture.py
+│           ├── test_report_faults.py
 │           ├── test_session.py
 │           ├── test_session_lifecycle_enrichment.py
 │           ├── test_signal_shutdown.py
@@ -738,6 +741,21 @@ event throughput. The drain thread also ends the session when the process
 receives SIGTERM or SIGINT (see "Shutdown and signals"), so a signal
 handler never does that work on the thread the signal interrupted.
 
+The sensor fails open on a fault of its own. When it fails while it
+builds or sends the report of a call (the `post_call`, `embeddings` or
+`llm_error` event), on every path a call can take (plain or streamed,
+sync or async, through a raw or a streaming view, a Gemini background
+run, a Claude Agent SDK run), it loses that report, logs one WARNING
+with the exception's class name alone (its text can quote the caller's
+content), and never changes the caller's result or raises into the
+caller's call. What reaches the caller, on purpose, is the provider
+call's own exception, the exceptions the sensor raises to stop a call
+(`BudgetExceededError`, `DirectiveError`, `MCPPolicyBlocked`), and
+anything that is not an `Exception` (`KeyboardInterrupt`, `SystemExit`,
+a cancellation). Work before the request is not covered: a fault while
+the sensor walks the arguments, copies them for content or builds the
+`pre_call` is raised, with nothing sent.
+
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in
 a sidecar container or system service.
@@ -1093,18 +1111,30 @@ a following (`wrap()`) proxy: its entry may come under a session, so its
 iterators are read at the call all the same, and the entry's estimate
 counts them.
 
-An ordinary call's arguments hold no iterator and are only walked, never
-copied: the lists, tuples, dicts and strings go to the SDK as the same
-objects. A dict view, a set, a deque or a range given for one of the
-arguments the sensor reads reaches the SDK as the same object too, and
-content capture stores it as the list of its items in their own order,
-which is what the SDK sends, since JSON cannot write the collection
-itself. The walk takes about 7.5 µs for a request of 3 messages and 3
-tools and about 0.17 ms for one of 300 messages and 20 tools, against 33
-µs and 3.5 ms for the OpenAI estimate of the same requests, so about 23%
-and 5% of it (Python 3.13 on a developer machine, a session active, the
-tools carrying six-property JSON schemas). Content capture for such a
-call walks nothing more.
+An ordinary call's arguments hold no iterator and are only walked: the
+lists, tuples, dicts and strings go to the SDK as the same objects. A
+dict view, a set, a deque or a range given for one of the arguments the
+sensor reads reaches the SDK as the same object too, and content capture
+stores it as the list of its items in their own order, which is what the
+SDK sends, since JSON cannot write the collection itself. The walk takes
+about 7.5 µs for a request of 3 messages and 3 tools and about 0.17 ms
+for one of 300 messages and 20 tools, against 33 µs and 3.5 ms for the
+OpenAI estimate of the same requests, so about 23% and 5% of it (Python
+3.13 on a developer machine, a session active, the tools carrying
+six-property JSON schemas). Content capture reads, of a call's
+arguments, only those it stores.
+
+A call's arguments and a provider's response are not the sensor's own:
+the application's other threads, and the SDK's, can write into them
+while the sensor reads them (litellm's logging thread adds
+`hidden_params` to the caller's `metadata` after `completion` has
+returned). A loop over a dict or a set raises `RuntimeError` when that
+happens. So the sensor copies the entries of a dict or set it does not
+own in one step, walks the copy, and stores it as it was at that moment
+(`core/containers.py`). The step is one call into the interpreter that
+runs no Python code for the text keys a request has: with the GIL no
+other thread runs before it returns, and on a free-threaded build it
+holds the container's own lock, which every write takes.
 
 The stored content is the JSON the provider received, never an object's
 string form: a pydantic model in an argument the sensor reads (the
@@ -3677,6 +3707,10 @@ explicitly. This guarantees `tokens_used_session`
 reports the correct total of the session the event goes on under both
 single-threaded and concurrent use. The check after the call
 (`policy_decision_post`) uses `totals.process`: the budget is the run's.
+
+The call's content is read after step 1, so a fault in the rest of the
+report leaves the call's tokens counted, and the next call's policy
+check sees them.
 
 `PolicyCache._forced_degrade` is a boolean flag that arms a forced DEGRADE
 decision in `check`. Set by `set_degrade_model(model)` when the sensor

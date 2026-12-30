@@ -33,6 +33,7 @@ import weakref
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypeVar, cast
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.errors import (
     REQUEST_ID_MAX_LEN,
     TIMEOUT_EXCEPTION_NAMES,
@@ -830,11 +831,12 @@ def _to_read(value: Any, depth: int = 0) -> bool:
     :data:`_MAX_ARGUMENT_DEPTH`: an iterator, a collection JSON cannot
     write (see :data:`_LISTED_COLLECTIONS`), a mapping that is not a dict,
     a pydantic model or a left-out value (see
-    :data:`_OMITTED_VALUE_TYPES`). A walk that copies nothing, the whole
-    cost of an ordinary call's arguments."""
+    :data:`_OMITTED_VALUE_TYPES`). The whole cost of an ordinary call's
+    arguments: a walk that keeps nothing and copies only each dict's
+    values, in one step (see :mod:`flightdeck_sensor.core.containers`)."""
     kind = type(value)
     if kind is dict:
-        items: Any = value.values()
+        items: Any = list(value.values())
     elif kind is list or kind is tuple:
         items = value
     else:
@@ -976,27 +978,29 @@ def _materialised(
     if kind is list or kind is tuple:
         if depth >= _MAX_ARGUMENT_DEPTH:
             return value
-        items: list[Any] | None = None
-        for index, item in enumerate(value):
+        # A copy: reading an item can run the caller's code, and its other
+        # threads, which may change the list meanwhile.
+        items = list(value)
+        changed = False
+        for index, item in enumerate(items):
             read = _materialised(item, failure, depth + 1, dump)
             if read is not item:
-                if items is None:
-                    items = list(value)
                 items[index] = read
-        if items is None:
+                changed = True
+        if not changed:
             return value
         return items if kind is list else tuple(items)
     if kind is dict:
         if depth >= _MAX_ARGUMENT_DEPTH:
             return value
-        entries: dict[Any, Any] | None = None
-        for key, item in value.items():
+        entries = dict_copy(value)
+        changed = False
+        for key, item in entries.items():
             read = _materialised(item, failure, depth + 1, dump)
             if read is not item:
-                if entries is None:
-                    entries = dict(value)
                 entries[key] = read
-        return value if entries is None else entries
+                changed = True
+        return entries if changed else value
     model = _model_class()
     if dump is not None and model is not None and isinstance(value, model):
         try:
@@ -1025,32 +1029,34 @@ def _materialised(
 def _rebuilt(value: Any, convert: Callable[[Any, int], Any], depth: int) -> Any:
     """``value`` with ``convert`` applied to each item of the lists,
     tuples and dicts it is made of: the very same object when no item
-    changed, else a copy along the path to each change only."""
+    changed, else a copy along the path to each change only. Each one is
+    walked as it was at one moment, in a copy: other code, the caller's
+    or an SDK's, may change it while its items are converted."""
     kind = type(value)
     if kind is list or kind is tuple:
-        items: list[Any] | None = None
-        for index, item in enumerate(value):
+        items = list(value)
+        changed = False
+        for index, item in enumerate(items):
             if type(item) in _PLAIN_TYPES:
                 continue
             new = convert(item, depth + 1)
             if new is not item:
-                if items is None:
-                    items = list(value)
                 items[index] = new
-        if items is None:
+                changed = True
+        if not changed:
             return value
         return items if kind is list else tuple(items)
     if kind is dict or kind is _ReadArguments:
-        entries: dict[Any, Any] | None = None
-        for key, item in value.items():
+        entries = dict_copy(value)
+        changed = False
+        for key, item in entries.items():
             if type(item) in _PLAIN_TYPES:
                 continue
             new = convert(item, depth + 1)
             if new is not item:
-                if entries is None:
-                    entries = dict(value)
                 entries[key] = new
-        return value if entries is None else entries
+                changed = True
+        return entries if changed else value
     return value
 
 
@@ -1112,14 +1118,14 @@ def as_received(value: Any, depth: int = 0) -> Any:
     if depth >= _MAX_ARGUMENT_DEPTH:
         return value
     if isinstance(value, _LISTED_COLLECTIONS):
-        return [as_received(item, depth + 1) for item in value]
+        return [as_received(item, depth + 1) for item in list(value)]
     kind = type(value)
     if (kind is dict or kind is _ReadArguments) and any(
-        type(item).__name__ in _OMITTED_VALUE_TYPES for item in value.values()
+        type(item).__name__ in _OMITTED_VALUE_TYPES for item in list(value.values())
     ):
         value = {
             key: item
-            for key, item in value.items()
+            for key, item in dict_copy(value).items()
             if type(item).__name__ not in _OMITTED_VALUE_TYPES
         }
     elif kind is not dict and isinstance(value, collections.abc.Mapping):
@@ -1141,9 +1147,17 @@ def _snapshot(value: Any, depth: int = 0, dump: Callable[[Any], Any] | None = No
     if kind in _PLAIN_TYPES or depth >= _MAX_ARGUMENT_DEPTH:
         return value
     if kind is list or kind is tuple:
-        return [_snapshot(item, depth + 1, dump) for item in value]
+        items = list(value)
+        for index, item in enumerate(items):
+            if type(item) not in _PLAIN_TYPES:
+                items[index] = _snapshot(item, depth + 1, dump)
+        return items
     if kind is dict:
-        return {key: _snapshot(item, depth + 1, dump) for key, item in value.items()}
+        entries = dict_copy(value)
+        for key, item in entries.items():
+            if type(item) not in _PLAIN_TYPES:
+                entries[key] = _snapshot(item, depth + 1, dump)
+        return entries
     if dump is not None:
         original = value.original if kind is _Dumped else value
         model = _model_class()
@@ -1276,17 +1290,23 @@ def _keep_the_copy_sent(
 
 
 def _captured(call_kwargs: dict[str, Any]) -> dict[str, Any]:
-    """The arguments content capture stores for a call: those
-    :func:`_sending` copied when the call was handed to the SDK, the rest
-    as they are, resolved by :func:`as_received`."""
+    """A call's arguments for content capture to read. Those it stores
+    (:data:`_READ_ARGUMENT_NAMES`) are the copies :func:`_sending` took
+    when the call was handed to the SDK, resolved by :func:`as_received`;
+    the rest are the caller's own objects, passed on unread (an SDK may
+    still be writing into one: litellm into its ``metadata``). One given
+    as a left-out value is dropped."""
     captured = getattr(call_kwargs, "captured", None)
     if captured is not None:
         merged = _ReadArguments(call_kwargs)
         merged.update(captured)
         call_kwargs = merged
     if isinstance(call_kwargs, _ReadArguments):
-        received: dict[str, Any] = as_received(call_kwargs)
-        return received
+        return {
+            name: as_received(value, 1) if name in _READ_ARGUMENT_NAMES else value
+            for name, value in call_kwargs.items()
+            if type(value).__name__ not in _OMITTED_VALUE_TYPES
+        }
     return call_kwargs
 
 
@@ -1407,7 +1427,7 @@ def _holds_read_iterator(value: Any, depth: int = 1) -> bool:
     if kind is list or kind is tuple:
         items: Any = value
     elif kind is dict:
-        items = value.values()
+        items = list(value.values())
     else:
         return False
     return any(
@@ -1558,6 +1578,14 @@ def settle_later(
     return settle
 
 
+def log_fault(log: logging.Logger, what: str, exc: Exception) -> None:
+    """The one line a fault of the sensor's own leaves when it costs a
+    call's report, or a part of it: what the sensor failed to do, and the
+    exception's class name. Never its text or its traceback, which can
+    quote the caller's content."""
+    log.warning("Failed to %s (%s)", what, type(exc).__name__)
+
+
 def _report(
     session: Session,
     provider: Provider,
@@ -1572,7 +1600,10 @@ def _report(
     defer: Defer | None,
 ) -> None:
     """Report an answered call now, and tell ``counted_on`` the child it was
-    counted on, unless ``defer`` takes it over."""
+    counted on, unless ``defer`` takes it over. The provider has answered,
+    so a fault of the sensor's own in here costs the report and is logged:
+    the caller gets the answer. Only what the sensor raises on purpose to
+    stop a call passes, and what is not an ``Exception``."""
     if defer is not None:
         try:
             settle = settle_later(
@@ -1587,18 +1618,23 @@ def _report(
                 return
         except Exception:
             _log.debug("Deferring a call's report failed; reporting it now", exc_info=True)
-    child = _post_call(
-        session,
-        provider,
-        response,
-        estimated,
-        latency_ms,
-        call_kwargs,
-        event_type=event_type,
-        estimated_via=estimated_via,
-    )
-    if counted_on is not None:
-        counted_on(child)
+    try:
+        child = _post_call(
+            session,
+            provider,
+            response,
+            estimated,
+            latency_ms,
+            call_kwargs,
+            event_type=event_type,
+            estimated_via=estimated_via,
+        )
+        if counted_on is not None:
+            counted_on(child)
+    except (BudgetExceededError, DirectiveError, MCPPolicyBlocked):
+        raise
+    except Exception as exc:
+        log_fault(_log, f"post {event_type.value}", exc)
 
 
 # ------------------------------------------------------------------
@@ -2336,14 +2372,17 @@ class _GuardCore(HandedToCaller):
             return None
         if not self._finalized:
             self._finalized = True
-            _post_call(
+            _report(
                 self._session,
                 self._provider,
                 result,
                 self._estimated,
                 int((time.monotonic() - self._t0) * 1000),
                 self._kwargs,
+                event_type=EventType.POST_CALL,
                 estimated_via=self._estimated_via,
+                counted_on=None,
+                defer=None,
             )
         return result
 
@@ -4238,6 +4277,21 @@ def _post_call(
     with contextlib.suppress(Exception):
         resp_model = getattr(response, "model", "") or resp_model
 
+    # Atomically count the tokens on the session the call is reported on
+    # and capture the post-increment totals in one critical section. The
+    # captured total is then passed explicitly into _build_payload as
+    # tokens_used_session so concurrent threads' contributions cannot
+    # leak into this thread's reported running total. Without this
+    # capture order, _build_payload would read the total after
+    # other threads' record_usage calls had already advanced it,
+    # producing duplicate or skipped values on the dashboard token
+    # curve. The call's events are built on the sub-agent the tokens were
+    # counted on, even if it ends meanwhile: session.send then moves them.
+    # Before the content is read, so that a fault there, which costs the
+    # event, leaves the call counted for the next call's policy check.
+    totals = session.record_usage(usage)
+    session.record_model(resp_model)
+
     # Extract content when capture_prompts is enabled
     content_dict: dict[str, Any] | None = None
     has_content = False
@@ -4270,19 +4324,6 @@ def _post_call(
                 # event_content.embedding_output.
                 "embedding_output": pc.embedding_output,
             }
-
-    # Atomically count the tokens on the session the call is reported on
-    # and capture the post-increment totals in one critical section. The
-    # captured total is then passed explicitly into _build_payload as
-    # tokens_used_session so concurrent threads' contributions cannot
-    # leak into this thread's reported running total. Without this
-    # capture order, _build_payload would read the total after
-    # other threads' record_usage calls had already advanced it,
-    # producing duplicate or skipped values on the dashboard token
-    # curve. The call's events are built on the sub-agent the tokens were
-    # counted on, even if it ends meanwhile: session.send then moves them.
-    totals = session.record_usage(usage)
-    session.record_model(resp_model)
 
     # Embeddings carry input tokens only -- the provider response shape
     # populates ``usage.prompt_tokens`` with ``completion_tokens`` absent or

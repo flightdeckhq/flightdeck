@@ -99,12 +99,16 @@ def main() -> None:
         int((time.monotonic() - t0) * 1000),
     )
 
-    # OpenAI route -- different transport but same wrapper.
+    # OpenAI route -- different transport but same wrapper. litellm keeps
+    # the caller's own metadata dict, and its logging thread writes into it
+    # after the call has returned, while the sensor builds the event.
+    metadata = {"team": "playground"}
     t0 = time.monotonic()
     litellm.completion(
         model="gpt-4o-mini",
         messages=[{"role": "user", "content": "hi"}],
         max_tokens=5,
+        metadata=metadata,
     )
     print_result(
         "litellm.completion (OpenAI route)",
@@ -123,6 +127,12 @@ def main() -> None:
         "post_call",
         timeout=8,
         model_contains="gpt-4o-mini",
+    )
+    print_result(
+        "a call with metadata is reported",
+        True,
+        0,
+        f"keys of the caller's metadata now: {sorted(metadata)}",
     )
 
     # Sync streaming on the Anthropic route (litellm's raw-httpx path).

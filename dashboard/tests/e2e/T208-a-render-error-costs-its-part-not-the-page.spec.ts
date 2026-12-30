@@ -3,12 +3,14 @@
  * the page.
  *
  * Fixture: an agent of this spec run's own (``createPrivateAgent``), one run
- * with a captured OpenAI Responses ``post_call`` and three tool calls.
+ * with a captured OpenAI Responses ``post_call`` or three tool calls.
  *
- * - The drawer: the call's response holds an output item whose type is
- *   ``constructor``, posted through ingestion as a client could send it, and
- *   the Prompts tab cannot draw it. The notice stands in the call's place;
- *   the list, the Timeline and Close stay.
+ * - The drawer: the Prompts tab draws a captured call whatever the shape of
+ *   its values, so the fault is the browser's: its number formatting fails
+ *   for the one token count that only this call's response holds. The notice
+ *   stands in the call's place; the list, the Timeline and Close stay.
+ * - An output item whose type is ``constructor``, posted through ingestion as
+ *   a client could send it, is no fault: the Prompts tab shows it as its JSON.
  * - A row and a page: ingestion refuses the values that would break these,
  *   so the API's answer is changed on its way to the browser: one event's
  *   tool name becomes an object, and the facets lose their event types. The
@@ -32,27 +34,35 @@ import {
   type PrivateAgent,
 } from "./_fixtures";
 
-/** In the value the row fails on: a text a log line must never hold. */
+/** In what a part fails on (the row's value, the error's message): a text a
+ *  log line must never hold. */
 const MARKER = "T208-CLIENT-TEXT";
 const EVENTS_API = /\/v1\/events\?/;
 
-const HOSTILE_CALL = {
-  provider: "openai",
-  model: "gpt-5-mini",
-  system: null,
-  messages: [],
-  input: "What is in the box? T208-USER",
-  tools: null,
-  response: {
-    id: "resp_t208",
-    object: "response",
+/** The input tokens of the call that cannot be drawn: no other number on the
+ *  page is this one. */
+const FAILING_COUNT = 208_208;
+
+/** A captured Responses call with ``output`` and ``inputTokens``. */
+function responsesCall(output: Record<string, unknown>[], inputTokens: number) {
+  return {
+    provider: "openai",
     model: "gpt-5-mini",
-    status: "completed",
-    output: [{ type: "constructor", id: "item_t208" }],
-    usage: { input_tokens: 9, output_tokens: 3, total_tokens: 12 },
-  },
-  captured_at: new Date().toISOString(),
-};
+    system: null,
+    messages: [],
+    input: "What is in the box? T208-USER",
+    tools: null,
+    response: {
+      id: "resp_t208",
+      object: "response",
+      model: "gpt-5-mini",
+      status: "completed",
+      output,
+      usage: { input_tokens: inputTokens, output_tokens: 3, total_tokens: inputTokens + 3 },
+    },
+    captured_at: new Date().toISOString(),
+  };
+}
 const OPENAI_CALL = { client_type: "flightdeck_sensor", framework: null, model: "gpt-5-mini", provider: "openai" };
 
 /** The page's console errors from here on, without the browser's own lines
@@ -80,8 +90,19 @@ test.describe("T208 — a render error costs its part, not the page", () => {
     agent = createPrivateAgent("t208-render-error", 1);
     await startPrivateAgent(page, agent);
     const run = agent.sessionIds[0]!;
-    const call = await postPrivatePostCall(page, agent, run, HOSTILE_CALL, OPENAI_CALL);
+    const message = { type: "message", role: "assistant", content: [{ type: "output_text", text: "A cat." }] };
+    const call = await postPrivatePostCall(page, agent, run, responsesCall([message], FAILING_COUNT), OPENAI_CALL);
     const errors = consoleErrors(page);
+    await page.addInitScript(
+      ({ count, text }) => {
+        const format = Number.prototype.toLocaleString;
+        Number.prototype.toLocaleString = function (this: number, ...args: Parameters<typeof format>) {
+          if (Number(this) === count) throw new TypeError(text);
+          return format.apply(this, args);
+        };
+      },
+      { count: FAILING_COUNT, text: MARKER },
+    );
 
     await page.goto(`/events?run=${run}`);
     const drawer = runDrawerOf(page, run);
@@ -90,6 +111,7 @@ test.describe("T208 — a render error costs its part, not the page", () => {
     const notice = drawer.getByRole("alert");
     await expect(notice).toContainText("This part could not be shown.");
     await expect.poll(() => errors).toEqual([expect.stringMatching(FAULT_LINE)]);
+    expect(errors.join("\n")).not.toContain(MARKER);
 
     // It cannot be drawn on a second try either, and the drawer is whole
     // around it.
@@ -104,6 +126,26 @@ test.describe("T208 — a render error costs its part, not the page", () => {
     await drawer.getByTestId("session-drawer-close").click();
     await expect(drawer).toHaveCount(0);
     await expect(page.getByTestId("events-table")).toBeVisible();
+  });
+
+  test("a call with an output item of a type named constructor is drawn, the item as its JSON", async ({ page }) => {
+    agent = createPrivateAgent("t208-render-error", 1);
+    await startPrivateAgent(page, agent);
+    const run = agent.sessionIds[0]!;
+    const item = { type: "constructor", id: "item_t208" };
+    const call = await postPrivatePostCall(page, agent, run, responsesCall([item], 9), OPENAI_CALL);
+    const errors = consoleErrors(page);
+
+    await page.goto(`/events?run=${run}`);
+    const drawer = runDrawerOf(page, run);
+    await drawer.getByTestId("drawer-tab-prompts").click();
+    await drawer.getByTestId(`prompts-row-${call}`).click();
+    const shown = drawer.getByTestId("responses-output-item-0");
+    await expect(shown.getByTestId("pretty-json")).toContainText('"type": "constructor"');
+    await expect(shown.getByTestId("pretty-json")).toContainText('"id": "item_t208"');
+    await expect(drawer.getByTestId("prompt-box-response")).toContainText("Tokens in: 9");
+    await expect(drawer.getByRole("alert")).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 
   test("an event that cannot be drawn costs its row", async ({ page }) => {

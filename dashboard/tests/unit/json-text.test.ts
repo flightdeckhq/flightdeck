@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jsonText, numberOf } from "@/lib/json-text";
+import { canIndent, compactJson, indentedJson, jsonText, numberOf, valueText } from "@/lib/json-text";
 
 const NO_TEXT: unknown = JSON.parse('{"toString":"x","valueOf":"y"}');
 
@@ -32,5 +32,42 @@ describe("numberOf", () => {
     }
     expect(numberOf(NO_TEXT)).toBeNaN();
     expect(numberOf(deep)).toBeNaN();
+  });
+});
+
+describe("indentedJson", () => {
+  it("is what JSON.stringify() gives with an indentation of two", () => {
+    for (const value of [{ a: [1, { b: null }], c: {} }, [], "a", 1.5, true, null, undefined]) {
+      expect(indentedJson(value)).toBe(JSON.stringify(value, null, 2));
+    }
+  });
+
+  it("is one line for a value whose indentation would be longer than a string can be", () => {
+    let chain: unknown = 1;
+    for (let i = 0; i < 1_000; i++) chain = [chain];
+    const value = Array.from({ length: 700 }, () => chain);
+    expect(() => JSON.stringify(value, null, 2)).toThrow(RangeError);
+    expect(canIndent(value)).toBe(false);
+    expect(indentedJson(value)).toBe(JSON.stringify(value));
+  });
+
+  it("says so when a value is nested too deeply for one line as well", () => {
+    expect(indentedJson(deep)).toBe("(nested too deeply to show)");
+    expect(compactJson(deep)).toBe("(nested too deeply to show)");
+  });
+
+  it("indents a value of a megabyte that nests as events do", () => {
+    const rows = Array.from({ length: 40_000 }, (_, i) => ({ id: i, tags: ["a", "b"] }));
+    expect(canIndent({ response: { output: [{ content: rows }] } })).toBe(true);
+  });
+});
+
+describe("valueText", () => {
+  it("is text as it is, and an object or a list as its JSON", () => {
+    expect(["a", 1.5, true, null].map(valueText)).toEqual(["a", "1.5", "true", "null"]);
+    expect(valueText({ a: 1 })).toBe('{"a":1}');
+    expect(valueText(["a", 1])).toBe('["a",1]');
+    expect(valueText(NO_TEXT)).toBe('{"toString":"x","valueOf":"y"}');
+    expect(valueText(deep)).toBe("(nested too deeply to show)");
   });
 });

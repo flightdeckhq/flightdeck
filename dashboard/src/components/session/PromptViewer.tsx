@@ -16,6 +16,8 @@ import {
   readCutJson,
   type JsonPath,
 } from "@/lib/cut-json";
+import { entryFor } from "@/lib/entry-for";
+import { canIndent, compactJson, indentedJson, valueText } from "@/lib/json-text";
 import type { EventContent, OutputDimensions } from "@/lib/types";
 import { EmbeddingsInput } from "./EmbeddingsContentViewer";
 
@@ -115,7 +117,7 @@ function RoleBadge({
   styles?: Record<string, { bg: string; color: string; border: string }>;
   label?: string;
 }) {
-  const style = styles[role] ?? defaultRoleBadge;
+  const style = entryFor(styles, role) ?? defaultRoleBadge;
   return (
     <span
       className="font-mono text-[10px] font-semibold uppercase"
@@ -216,13 +218,15 @@ function ViewBox({
   );
 }
 
-/** The parsed value of a string that holds a JSON object or array, else undefined. */
+/** The parsed value of a string that holds a JSON object or array, else
+ *  undefined; one nested too deeply to lay out is undefined too, so it is
+ *  shown as written. */
 export function parseJsonContainer(text: string): object | undefined {
   const trimmed = text.trim();
   if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return undefined;
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    return parsed !== null && typeof parsed === "object" ? parsed : undefined;
+    return parsed !== null && typeof parsed === "object" && canIndent(parsed) ? parsed : undefined;
   } catch {
     return undefined;
   }
@@ -294,18 +298,24 @@ function CacheControlMark({ control }: { control: unknown }) {
   );
 }
 
+/** The most tool results drawn inside one another; one deeper shows as its
+ *  JSON. A provider's result holds no result of its own and a framework's a
+ *  few at most, and a page nested some thousands of boxes deep ends the
+ *  browser's tab. */
+const MAX_NESTED_RESULTS = 16;
+
 /** Provider content blocks, each in the provider's own terms; a block
  *  that carries ``cache_control`` is marked under it, unless it is shown
  *  as its JSON (a block type the viewer does not know), which already
- *  shows the key. */
-function ContentBlocks({ blocks }: { blocks: unknown[] }) {
+ *  shows the key. ``depth`` counts the tool results the blocks are in. */
+function ContentBlocks({ blocks, depth = 0 }: { blocks: unknown[]; depth?: number }) {
   if (blocks.length === 0) {
     return <div className="text-xs" style={{ color: "var(--muted-text)" }}>(empty)</div>;
   }
   return (
     <div className="space-y-2">
       {blocks.map((raw, i) => {
-        const block = contentBlock(raw, i);
+        const block = contentBlock(raw, i, depth);
         const shownAsJson = isValidElement(block) && block.type === JsonBox;
         if (!isPlainObject(raw) || raw.cache_control == null || shownAsJson) return block;
         return (
@@ -330,7 +340,7 @@ const NO_INPUT = "(no input)";
 const NO_ARGUMENTS = "(no arguments)";
 
 /** One provider content block. */
-function contentBlock(raw: unknown, i: number): React.ReactNode {
+function contentBlock(raw: unknown, i: number, depth: number): React.ReactNode {
   if (typeof raw === "string") return <TextOrJson key={i} text={raw} />;
   if (!isPlainObject(raw)) return <JsonBox key={i} data={raw} />;
   const type = typeof raw.type === "string" ? raw.type : "";
@@ -354,11 +364,11 @@ function contentBlock(raw: unknown, i: number): React.ReactNode {
     const name = typeof raw.name === "string" ? raw.name : UNNAMED_TOOL;
     return <ToolUseBox key={i} name={name} input={raw.input} />;
   }
-  if (type === "tool_result") {
+  if (type === "tool_result" && depth < MAX_NESTED_RESULTS) {
     return (
       <div key={i}>
         <BlockLabel>tool result</BlockLabel>
-        <ToolResultBlock block={raw} />
+        <ToolResultBlock block={raw} depth={depth} />
       </div>
     );
   }
@@ -676,8 +686,8 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
   }
 
   const messages = Array.isArray(content.messages) ? content.messages : [];
-  const provider = content.provider ?? "unknown";
-  const model = content.model ?? "";
+  const provider = valueText(content.provider ?? "unknown");
+  const model = valueText(content.model ?? "");
   // A tool call's content row (the sensor's tool_call, mcp_tool_call
   // and mcp_prompt_get, Claude Code's tool_call over OpenTelemetry)
   // keeps its arguments and result in tool_input / tool_output and
@@ -726,7 +736,7 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
           <div className="space-y-2">
             {messages.map((entry: unknown, i: number) => {
               const msg: Record<string, unknown> = isPlainObject(entry) ? entry : { content: entry };
-              const role = String(msg.role ?? `message_${i}`);
+              const role = valueText(msg.role ?? `message_${i}`);
               return (
                 // Key is event-id-scoped so React doesn't re-use a longer
                 // event's DOM nodes (or a box's Rendered/JSON choice) when
@@ -746,27 +756,26 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
           <div className="space-y-1.5">
             {content.tools.map((entry: unknown, i: number) => {
               const tool: Record<string, unknown> = isPlainObject(entry) ? entry : {};
+              const fn = isPlainObject(tool.function) ? tool.function : {};
               // A Responses tool is flat ({type, name, description,
               // parameters}); a hosted one (web_search_preview, ...)
               // carries only its type, which names it.
-              const name =
-                (tool.name as string) ??
-                ((tool.function as Record<string, unknown>)?.name as string) ??
-                (responses && typeof tool.type === "string" ? tool.type : `tool_${i}`);
+              const name = valueText(
+                tool.name ?? fn.name ?? (responses && typeof tool.type === "string" ? tool.type : `tool_${i}`),
+              );
               // Plugin-captured tool_use calls carry { type, name, input }.
               // Prefer rendering the call (actual input values) when input
               // is present; otherwise fall back to the declaration path
               // (description + input_schema) used by LLM-request tool defs.
               const input = isPlainObject(tool.input) ? tool.input : null;
-              const desc = input == null
-                ? ((tool.description as string) ?? ((tool.function as Record<string, unknown>)?.description as string) ?? null)
-                : null;
+              const desc = input == null ? valueText(tool.description ?? fn.description ?? "") : null;
               const schema = input == null
-                ? ((tool.input_schema as Record<string, unknown>) ??
-                  ((tool.function as Record<string, unknown>)?.parameters as Record<string, unknown>) ??
-                  (responses && isPlainObject(tool.parameters) ? tool.parameters : null))
+                ? (tool.input_schema ?? fn.parameters ?? (responses ? tool.parameters : null))
                 : null;
-              const props = (schema?.properties as Record<string, Record<string, unknown>>) ?? null;
+              const properties = isPlainObject(schema) ? (schema.properties ?? null) : null;
+              const props = isPlainObject(properties) ? properties : null;
+              // Properties that are no object name no parameter: shown as sent.
+              const otherProperties = properties !== null && props === null ? valueText(properties) : null;
 
               return (
                 <ViewBox
@@ -791,13 +800,18 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
                           <div key={propName} className="flex items-center gap-2 font-mono text-xs">
                             <span className="font-medium" style={{ color: "var(--text)" }}>{propName}</span>
                             <span style={{ color: "var(--muted-text)" }}>·</span>
-                            <span style={{ color: "var(--muted-text)" }}>{(propDef as Record<string, unknown>).type as string ?? "any"}</span>
+                            <span style={{ color: "var(--muted-text)" }}>{parameterType(propDef)}</span>
                           </div>
                         ))}
                       </div>
                     </>
                   )}
-                  {input == null && !desc && !(props && Object.keys(props).length > 0) && (
+                  {otherProperties !== null && (
+                    <div className="mt-1 font-mono text-xs" style={{ color: "var(--muted-text)", overflowWrap: "anywhere" }}>
+                      {otherProperties}
+                    </div>
+                  )}
+                  {input == null && !desc && otherProperties === null && !(props && Object.keys(props).length > 0) && (
                     <div className="text-xs" style={{ color: "var(--muted-text)" }}>(no input)</div>
                   )}
                 </div>
@@ -839,6 +853,16 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
       )}
     </div>
   );
+}
+
+/** A tool parameter's type, as its row shows it: as stored (a JSON Schema
+ *  type is a name or a list of names), and ``any`` for a definition that
+ *  names none. */
+function parameterType(definition: unknown): React.ReactNode {
+  if (definition === null) return "null";
+  const type = isPlainObject(definition) ? definition.type : null;
+  if (Array.isArray(type) && type.every((name) => typeof name === "string")) return type;
+  return valueText(type ?? "any");
 }
 
 /** The tab's header: the provider's logo (by the model when it names
@@ -900,8 +924,8 @@ function EmbeddingsContent({
   eventId: string;
   outputDimensions?: OutputDimensions | null;
 }) {
-  const provider = content.provider ?? "unknown";
-  const model = content.model ?? "";
+  const provider = valueText(content.provider ?? "unknown");
+  const model = valueText(content.model ?? "");
   const section = embeddingsInputSection(provider);
   const dimensions = isPlainObject(outputDimensions) ? outputDimensions : null;
   return (
@@ -1358,7 +1382,7 @@ function codeInterpreterOutput(output: unknown): unknown {
  *  ones not stored. */
 function responsesToolFields(type: string, item: Record<string, unknown>): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
-  for (const name of RESPONSES_TOOL_ITEM_FIELDS[type] ?? []) {
+  for (const name of entryFor(RESPONSES_TOOL_ITEM_FIELDS, type) ?? []) {
     const value = item[name];
     if (value == null) continue;
     if (name === "action" && isPlainObject(value)) {
@@ -1402,7 +1426,7 @@ function ResponsesOutputItem({ item, index }: { item: unknown; index: number }) 
     body = <ResponsesFunctionCall item={obj} />;
   } else if (type === "reasoning") {
     body = <ResponsesReasoningItem item={obj} />;
-  } else if (type !== null && type in RESPONSES_TOOL_ITEM_FIELDS) {
+  } else if (type !== null && entryFor(RESPONSES_TOOL_ITEM_FIELDS, type)) {
     body = <ResponsesToolItem type={type} item={obj} />;
   } else {
     body = (
@@ -1480,7 +1504,7 @@ function ResponsesStatus({ response }: { response: Record<string, unknown> }) {
   const error = isPlainObject(response.error) ? response.error : null;
   const errorText = error
     ? [error.code, error.message].filter((v): v is string => typeof v === "string" && v.length > 0).join(" · ") ||
-      JSON.stringify(error)
+      compactJson(error)
     : null;
   const showStatus = (status !== null && status !== RESPONSES_STATUS_COMPLETED) || reason !== null;
   if (!showStatus && errorText === null) return null;
@@ -1537,10 +1561,10 @@ function genaiList(value: unknown): unknown[] {
  *  stored; text that holds a JSON list or object (how such content is
  *  also stored) is that JSON, and any other text is the instructions as
  *  sent. */
-function genaiSystem(systemPrompt: string | unknown[] | null): unknown {
+function genaiSystem(systemPrompt: unknown): unknown {
   if (Array.isArray(systemPrompt)) return systemPrompt.length > 0 ? systemPrompt : undefined;
   if (systemPrompt == null || systemPrompt === "") return undefined;
-  return parseJsonContainer(systemPrompt) ?? systemPrompt;
+  return typeof systemPrompt === "string" ? (parseJsonContainer(systemPrompt) ?? systemPrompt) : systemPrompt;
 }
 
 function Muted({ children, testId }: { children: React.ReactNode; testId?: string }) {
@@ -1552,20 +1576,21 @@ function Muted({ children, testId }: { children: React.ReactNode; testId?: strin
 }
 
 /** A value as the framework sent it: text (pretty-printed when it holds
- *  JSON), an object as labelled fields, a list as message parts. */
-function GenaiValue({ value }: { value: unknown }) {
+ *  JSON), an object as labelled fields, a list as message parts.
+ *  ``depth`` counts the tool results the value is in. */
+function GenaiValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
   if (value == null) return <Muted>(none)</Muted>;
   if (typeof value === "string") {
     if (value.length === 0) return <Muted>(empty)</Muted>;
     const parsed = parseJsonContainer(value);
-    if (parsed !== undefined) return <GenaiValue value={parsed} />;
+    if (parsed !== undefined) return <GenaiValue value={parsed} depth={depth} />;
     return (
       <div className="rounded-md p-2.5" style={textBoxStyle}>
         {value}
       </div>
     );
   }
-  if (Array.isArray(value)) return <GenaiParts parts={value} />;
+  if (Array.isArray(value)) return <GenaiParts parts={value} depth={depth} />;
   if (isPlainObject(value)) {
     if (Object.keys(value).length === 0) return <Muted>(empty)</Muted>;
     return (
@@ -1614,7 +1639,19 @@ function GenaiToolCall({ name, args, id }: { name: unknown; args: unknown; id: u
 }
 
 /** A tool's result inside a message, with the call it answers. */
-function GenaiToolResponse({ name, value, id, status }: { name: unknown; value: unknown; id: unknown; status?: unknown }) {
+function GenaiToolResponse({
+  name,
+  value,
+  id,
+  status,
+  depth,
+}: {
+  name: unknown;
+  value: unknown;
+  id: unknown;
+  status?: unknown;
+  depth: number;
+}) {
   return (
     <div data-testid="genai-part-tool-response">
       <BlockLabel>
@@ -1627,13 +1664,13 @@ function GenaiToolResponse({ name, value, id, status }: { name: unknown; value: 
           {id}
         </div>
       )}
-      <GenaiValue value={value} />
+      <GenaiValue value={value} depth={depth + 1} />
     </div>
   );
 }
 
 /** One part of a message, in the framework's terms. */
-function GenaiPart({ part }: { part: unknown }) {
+function GenaiPart({ part, depth }: { part: unknown; depth: number }) {
   if (typeof part === "string") return <TextOrJson text={part} />;
   if (!isPlainObject(part)) return <JsonBox data={part} />;
   const type = typeof part.type === "string" ? part.type : "";
@@ -1654,8 +1691,9 @@ function GenaiPart({ part }: { part: unknown }) {
   if (type === "tool_call" || type === "server_tool_call") {
     return <GenaiToolCall name={part.name} args={part.arguments} id={part.id} />;
   }
-  if (type === "tool_call_response" || type === "server_tool_call_response") {
-    return <GenaiToolResponse name={part.name} value={part.response ?? part.result} id={part.id} />;
+  const drawsResults = depth < MAX_NESTED_RESULTS;
+  if ((type === "tool_call_response" || type === "server_tool_call_response") && drawsResults) {
+    return <GenaiToolResponse name={part.name} value={part.response ?? part.result} id={part.id} depth={depth} />;
   }
   if (type === "uri" || type === "blob" || type === "file") {
     const detail = [part.mime_type, part.modality, type === "uri" ? part.uri : null]
@@ -1672,20 +1710,20 @@ function GenaiPart({ part }: { part: unknown }) {
       const use = part.toolUse;
       return <GenaiToolCall name={use.name} args={use.input} id={use.toolUseId} />;
     }
-    if (isPlainObject(part.toolResult)) {
+    if (isPlainObject(part.toolResult) && drawsResults) {
       const result = part.toolResult;
-      return <GenaiToolResponse name={null} value={result.content} id={result.toolUseId} status={result.status} />;
+      return <GenaiToolResponse name={null} value={result.content} id={result.toolUseId} status={result.status} depth={depth} />;
     }
   }
   return <JsonBox data={part} />;
 }
 
-function GenaiParts({ parts }: { parts: unknown[] }) {
+function GenaiParts({ parts, depth = 0 }: { parts: unknown[]; depth?: number }) {
   if (parts.length === 0) return <Muted>(empty)</Muted>;
   return (
     <div className="space-y-2">
       {parts.map((part, i) => (
-        <GenaiPart key={i} part={part} />
+        <GenaiPart key={i} part={part} depth={depth} />
       ))}
     </div>
   );
@@ -1810,7 +1848,7 @@ function GenaiToolDefinition({ entry, index, eventId }: { entry: unknown; index:
 }
 
 function OtelGenaiContent({ content, eventId }: { content: EventContent; eventId: string }) {
-  const model = content.model ?? "";
+  const model = valueText(content.model ?? "");
   const provider = getProvider(model);
   const system = genaiSystem(content.system_prompt);
   const messages = Array.isArray(content.messages) ? content.messages : [];
@@ -2395,7 +2433,7 @@ function GeminiResponse({ response, callNames }: { response: unknown; callNames:
 }
 
 function GeminiContent({ content, eventId }: { content: EventContent; eventId: string }) {
-  const model = content.model ?? "";
+  const model = valueText(content.model ?? "");
   const turns = Array.isArray(content.input) ? content.input : null;
   // Function calls by id, for a response that names its call by id only.
   const callNames = useMemo(() => geminiCallNames(content.input), [content.input]);
@@ -2525,7 +2563,7 @@ function RenderedResponse({
   const resp = response as Record<string, unknown>;
 
   // Extract usage
-  const usage = resp.usage as Record<string, number> | undefined;
+  const usage = resp.usage as Record<string, unknown> | null | undefined;
   const tokensIn = usage?.input_tokens ?? usage?.prompt_tokens;
   const tokensOut = usage?.output_tokens ?? usage?.completion_tokens;
 
@@ -2567,15 +2605,19 @@ function RenderedResponse({
   );
 }
 
+function tokensText(count: unknown): string {
+  return typeof count === "number" ? count.toLocaleString() : valueText(count);
+}
+
 /** The response's token counts, under its body: nothing when it reports
  *  neither. */
-function TokenLine({ tokensIn, tokensOut }: { tokensIn: number | undefined; tokensOut: number | undefined }) {
+function TokenLine({ tokensIn, tokensOut }: { tokensIn: unknown; tokensOut: unknown }) {
   if (tokensIn == null && tokensOut == null) return null;
   return (
     <div className="mt-2 font-mono text-[11px]" style={{ color: "var(--muted-text)" }}>
-      {tokensIn != null && <span>Tokens in: {tokensIn.toLocaleString()}</span>}
+      {tokensIn != null && <span>Tokens in: {tokensText(tokensIn)}</span>}
       {tokensIn != null && tokensOut != null && <span> · </span>}
-      {tokensOut != null && <span>Tokens out: {tokensOut.toLocaleString()}</span>}
+      {tokensOut != null && <span>Tokens out: {tokensText(tokensOut)}</span>}
     </div>
   );
 }
@@ -2722,12 +2764,15 @@ function ToolResponseBlocks({ blocks, pluginRow }: { blocks: unknown[]; pluginRo
 function ToolResultBlock({
   block,
   pluginRow = false,
+  depth = 0,
 }: {
   block: Record<string, unknown>;
   /** Whether the block is the Claude Code plugin's own (a hook
    *  tool_call's response on a ``claude_code`` row): only then is a
    *  text with no cut list but a trailing "…" its earlier cut form. */
   pluginRow?: boolean;
+  /** How many tool results the block is in. */
+  depth?: number;
 }) {
   const rawContent = block.content;
   const contentString = typeof rawContent === "string" ? rawContent : null;
@@ -2735,18 +2780,19 @@ function ToolResultBlock({
 
   // Parse nested JSON content so structured fields (stdout, stderr,
   // interrupted, isImage, ...) render as fields rather than
-  // escape-encoded soup.
+  // escape-encoded soup. JSON nested too deeply to lay out stays text.
   let parsed: unknown = undefined;
   if (contentString != null) {
     try {
-      parsed = JSON.parse(contentString);
+      const json: unknown = JSON.parse(contentString);
+      if (canIndent(json)) parsed = json;
     } catch {
       parsed = undefined;
     }
   }
 
   if (Array.isArray(rawContent)) {
-    return <ContentBlocks blocks={rawContent} />;
+    return <ContentBlocks blocks={rawContent} depth={depth + 1} />;
   }
 
   const cutNote = pointers && parsed !== undefined ? describeCuts(parsed, pointers) : [];
@@ -2841,7 +2887,7 @@ function ToolResultBlock({
         wordBreak: "break-word",
       }}
     >
-      {JSON.stringify(rawContent, null, 2)}
+      {indentedJson(rawContent)}
     </pre>
   );
 }

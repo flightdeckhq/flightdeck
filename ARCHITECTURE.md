@@ -12988,6 +12988,16 @@ pretty-printed; **JSON** shows the value exactly as stored, as indented,
 highlighted JSON that wraps at the box's width. Each box keeps its own
 choice, and a newly opened event starts every box on Rendered.
 
+A client can send any JSON inside a call, and no type or depth of a value
+keeps the tab from drawing the call. An object or a list sent as a
+message's role, as a declared tool's name, description or parameter
+type, or as a token count is shown in that place as its JSON. Depth is
+bounded, because indentation grows with it and a page nested thousands of
+boxes deep ends the browser's tab: a value whose indentation would pass
+8 MiB (some 2,000 levels) is written on one line, text that holds such
+JSON is shown as written, and a tool result inside 16 others is shown as
+its JSON.
+
 The Prompts tab's empty states read the run's stored capture posture,
 `capture_prompts` on `GET /v1/sessions/:id` (the run drawer and the
 event drawer both load the run through it), and whether any of its

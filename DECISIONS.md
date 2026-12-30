@@ -2324,3 +2324,19 @@ each client reconnects, waits for the next subscription and loads again.
 client would have to know it); serving no HTTP until the services are up
 (events are accepted from the first moment on purpose); a test that posts again
 until a frame comes (it would hide a gap the dashboard has too).
+
+## D349 -- One pending stop per session is checked by the statement that writes it, not by a unique index
+
+**Date:** 2026-12-30
+**Decision:** a call past a block limit writes a `shutdown` for its session
+only while none is pending for it, and the INSERT itself makes that check.
+The schema has no unique index for it. Two worker replicas that evaluate two
+calls of one session at the same moment can therefore write one stop each.
+**Why:** directives never expire, so a database in use can already hold two
+pending stops for a session, and creating the index would fail there. An
+operator's stop must also be accepted beside the limit's.
+**Rejected alternative:** a partial unique index on `session_id` for pending
+stops (for both reasons; its migration would first have to delete users'
+rows); locking the session's row before the check, which closes the gap
+between replicas (one more statement and a lock for every call past a limit,
+to save a second stop that does no harm).

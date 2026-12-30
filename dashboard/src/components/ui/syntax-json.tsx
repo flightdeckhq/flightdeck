@@ -17,6 +17,71 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/** A quotation mark as escapeHtml writes it. */
+const QUOTE = "&quot;";
+
+const BACKSLASH_CODE = 0x5c;
+const AMPERSAND_CODE = 0x26;
+
+/** Whitespace and the colon that make the string before them a key. */
+const COLON_AFTER = /\s*:/y;
+
+/** A key in escaped JSON text: from its opening quotation mark to after its
+ *  closing one, and where the text goes on after the key's colon. */
+interface JsonKey {
+  start: number;
+  end: number;
+  next: number;
+}
+
+/**
+ * The keys of HTML-escaped JSON text: what
+ * ``/(&quot;(?:\\.|[^&\\])*?&quot;)\s*:/g`` matches, in one pass. The pattern
+ * tries every quotation mark as the start of a key and reads on from each to
+ * the next entity that no backslash precedes, so a text that holds JSON, all
+ * of its marks inside one long string, is read once per mark: minutes for a
+ * megabyte. But every start before that entity ends at that same entity: when
+ * the first is no key, none of them is, and the search goes on from there.
+ *
+ * ``read`` counts the characters gone over, at most the text's length: the
+ * tests hold the search to that.
+ */
+export function findJsonKeys(escaped: string): { keys: JsonKey[]; read: number } {
+  const keys: JsonKey[] = [];
+  let read = 0;
+  let start = escaped.indexOf(QUOTE);
+  while (start !== -1) {
+    const from = start + QUOTE.length;
+    let at = from;
+    while (at < escaped.length) {
+      const code = escaped.charCodeAt(at);
+      if (code === AMPERSAND_CODE) break;
+      at += code === BACKSLASH_CODE ? 2 : 1;
+    }
+    read += at - from;
+    const end = at + QUOTE.length;
+    COLON_AFTER.lastIndex = end;
+    if (escaped.startsWith(QUOTE, at) && COLON_AFTER.test(escaped)) {
+      keys.push({ start, end, next: COLON_AFTER.lastIndex });
+      start = escaped.indexOf(QUOTE, COLON_AFTER.lastIndex);
+    } else {
+      start = escaped.indexOf(QUOTE, at);
+    }
+  }
+  return { keys, read };
+}
+
+function colorKeys(escaped: string, color: string): string {
+  const parts: string[] = [];
+  let done = 0;
+  for (const { start, end, next } of findJsonKeys(escaped).keys) {
+    parts.push(escaped.slice(done, start), `<span style="color:${color}">${escaped.slice(start, end)}</span>:`);
+    done = next;
+  }
+  parts.push(escaped.slice(done));
+  return parts.join("");
+}
+
 /** The colours of a JSON value's keys, strings, numbers and literals
  *  (``true``, ``false``, ``null``); punctuation is in the secondary text
  *  colour. */
@@ -65,17 +130,15 @@ export function SyntaxJson({
   //    written on one line
   // 2. HTML-escape so any user-controlled `<`, `>`, `&` cannot break
   //    out of the <pre> via dangerouslySetInnerHTML
-  // 3. Regex-wrap the *escaped* string with span tags. The regex now
-  //    operates on the escaped form (`&quot;` instead of `"`), so the
-  //    patterns must match the escaped quote.
+  // 3. Wrap the *escaped* string's tokens with span tags: the keys by
+  //    findJsonKeys, the values by regex. Both operate on the escaped form
+  //    (`&quot;` instead of `"`), so they must match the escaped quote. Each
+  //    value pattern starts at a colon and stops at the first entity, so it
+  //    reads no part of the text twice.
   // indentedJson returns undefined for undefined and functions.
   const escaped = escapeHtml(indentedJson(data) ?? String(data));
 
-  const colored = escaped
-    .replace(
-      /(&quot;(?:\\.|[^&\\])*?&quot;)\s*:/g,
-      (_, key) => `<span style="color:${colors.key}">${key}</span>:`,
-    )
+  const colored = colorKeys(escaped, colors.key)
     .replace(
       /:\s*(&quot;(?:\\.|[^&\\])*?&quot;)/g,
       (match, val) => match.replace(val, () => `<span style="color:${colors.string}">${val}</span>`),

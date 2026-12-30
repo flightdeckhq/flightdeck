@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { render } from "@testing-library/react";
-import { SyntaxJson } from "@/components/ui/syntax-json";
+import { SyntaxJson, findJsonKeys } from "@/components/ui/syntax-json";
 
 describe("SyntaxJson", () => {
   it("shows the value exactly, including $ patterns", () => {
@@ -34,5 +34,94 @@ describe("SyntaxJson", () => {
     expect(wrapped.className).not.toContain("overflow-x-auto");
     expect(wrapped.style.overflowWrap).toBe("anywhere");
     expect(wrapped.dataset.wrap).toBe("true");
+  });
+});
+
+/** JSON text as SyntaxJson escapes it. */
+function escapedJson(value: unknown): string {
+  return JSON.stringify(value, null, 2)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** What the keys of escaped JSON text are. Not for a long text: it reads a
+ *  text once for each quotation mark in it. */
+const KEY_PATTERN = /(&quot;(?:\\.|[^&\\])*?&quot;)\s*:/g;
+
+/** A generator of numbers from 0 up to 1, the same ones on every run. */
+function numbers(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 1_664_525 + 1_013_904_223) % 2 ** 32;
+    return state / 2 ** 32;
+  };
+}
+
+describe("findJsonKeys", () => {
+  it("finds what the pattern matches, in JSON made of the pieces that decide a match", () => {
+    const next = numbers(20_261_230);
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+    const PIECES = ['"', "\\", "&", "<", "'", ":", " ", " :", '":', '" :', "\n", "a", "1", ",", "&quot;", "\u2028"];
+    const text = () => Array.from({ length: Math.floor(next() * 7) }, () => pick(PIECES)).join("");
+    const value = (depth: number): unknown => {
+      const kind = depth > 3 ? 0 : next();
+      if (kind < 0.55) return pick([text, text, text, () => 12, () => null, () => true])();
+      const size = Math.floor(next() * 4);
+      if (kind < 0.7) return Array.from({ length: size }, () => value(depth + 1));
+      return Object.fromEntries(Array.from({ length: size }, () => [text(), value(depth + 1)]));
+    };
+    let keys = 0;
+    for (let i = 0; i < 5_000; i++) {
+      const escaped = escapedJson(value(0));
+      const matches = Array.from(escaped.matchAll(KEY_PATTERN), (match) => ({
+        start: match.index,
+        end: match.index + match[1]!.length,
+        next: match.index + match[0].length,
+      }));
+      expect(findJsonKeys(escaped).keys, escaped).toEqual(matches);
+      keys += matches.length;
+    }
+    expect(keys).toBeGreaterThan(3_000);
+  });
+
+  /** A list of records as JSON text of at least ``length`` characters. */
+  const document = (length: number) => {
+    const rows: unknown[] = [];
+    for (let size = 0; size < length; ) {
+      const row = { id: rows.length, name: `row ${rows.length}`, active: true, tags: ["a", "b"], note: null };
+      rows.push(row);
+      size += JSON.stringify(row).length + 1;
+    }
+    return JSON.stringify(rows);
+  };
+  const MEGABYTE = 1_048_576;
+
+  it.each<[string, (length: number) => unknown]>([
+    ["a text that holds JSON", document],
+    ["a JSON document", (length) => JSON.parse(document(length)) as unknown],
+    ["quotation marks", (length) => '"'.repeat(length)],
+    ["quotation marks before an entity", (length) => `${'"'.repeat(length)}&`],
+    ["quotation marks and colons", (length) => '":'.repeat(length / 2)],
+    ["quotation marks far apart", (length) => `"${" ".repeat(1_000)}`.repeat(Math.ceil(length / 1_001))],
+    ["backslashes", (length) => "\\".repeat(length)],
+  ])("reads no character of %s twice", (_, build) => {
+    for (const length of [1_000, MEGABYTE]) {
+      const escaped = escapedJson(build(length));
+      expect(escaped.length).toBeGreaterThan(length * 0.9);
+      expect(findJsonKeys(escaped).read).toBeLessThanOrEqual(escaped.length);
+    }
+  });
+
+  it("a megabyte of text that holds JSON is drawn whole", () => {
+    // A search that reads a text more than once fails here, on a short one:
+    // on the megabyte it would hold the test run up for minutes.
+    const short = escapedJson(document(1_000));
+    expect(findJsonKeys(short).read).toBeLessThanOrEqual(short.length);
+    const text = document(MEGABYTE);
+    const { container } = render(<SyntaxJson data={text} wrap />);
+    expect(container.textContent === JSON.stringify(text)).toBe(true);
   });
 });

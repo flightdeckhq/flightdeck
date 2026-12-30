@@ -34,6 +34,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -460,6 +461,75 @@ describe("the mint that bounds a session's flushes", () => {
       const [old, fresh] = [msgId(), msgId()];
       const sent = await sentByFork(() => [assistantRecord(old, at(-60)), userRecord("go on", at(1)), assistantRecord(fresh, at(1))]);
       assert.deepEqual(sent, [postCallEventId(fresh)]);
+    });
+  });
+
+  // Someone cleared Claude Code's project folder, or the transcript went on
+  // in another one: what the session measured at its start is not there.
+  describe("a resumed conversation whose transcript was removed and begun again", () => {
+    // New calls are dated ahead: their time counts here, and the machine's
+    // clock can be set back by a second or two.
+    const SOON = 5;
+
+    /** A resumed conversation: ``begin(path, records)`` begins one of its files again, ``calls()`` are the calls sent. */
+    async function resumed(role) {
+      const conv = conversation(role);
+      const box = machine(capture.port);
+      const history = [msgId(), msgId(), msgId()];
+      for (const file of [conv.parent, conv.sub]) append(file, history.map((id) => assistantRecord(id + (file === conv.sub ? "s" : ""), at(-60))));
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      const begin = (path, records) => {
+        rmSync(path);
+        append(path, records);
+      };
+      const calls = () => ofConversation(capture.accepted(), conv).filter((b) => b.event_type === "post_call").map((b) => b.id);
+      return { conv, box, history, begin, calls };
+    }
+
+    it("sends its new calls and leaves out the history, however far the file has grown", async () => {
+      const { conv, box, history, begin, calls } = await resumed();
+      const measured = statSync(conv.parent).size;
+      const [first, second, crossing, last] = [msgId(), msgId(), msgId(), msgId()];
+      // One call of the history is in the new file too, as in a file moved in part.
+      begin(conv.parent, [assistantRecord(history[2], at(-60)), assistantRecord(first, at(SOON))]);
+      await run(rootHook(conv, "Stop"), box.env);
+      assert.deepEqual(calls(), [first].map(postCallEventId));
+      append(conv.parent, [assistantRecord(second, at(SOON))]);
+      // The next call starts within the size measured, and its answer ends past it.
+      const starts = statSync(conv.parent).size;
+      const long = assistantRecord(crossing, at(SOON));
+      long.message.content = [{ type: "text", text: "x".repeat(measured) }];
+      append(conv.parent, [long]);
+      assert.ok(starts < measured && statSync(conv.parent).size > measured, "the file has passed its old size");
+      await run(rootHook(conv, "Stop"), box.env);
+      append(conv.parent, [assistantRecord(last, at(SOON))]);
+      await run(rootHook(conv, "Stop"), box.env);
+      assert.deepEqual(calls(), [first, second, crossing, last].map(postCallEventId));
+    });
+
+    it("sends a subagent's new calls, by its own hooks or with the session's end", async () => {
+      const { conv, box, history, begin, calls } = await resumed("Explore");
+      const [first, second] = [msgId(), msgId()];
+      begin(conv.sub, [assistantRecord(`${history[2]}s`, at(-60)), resumeRecord("again"), assistantRecord(first, at(SOON))]);
+      await run(agentHook(conv, "PostToolUse", toolUse()), box.env);
+      assert.deepEqual(calls(), [first].map(postCallEventId));
+      append(conv.sub, [assistantRecord(second, at(SOON))]);
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      assert.deepEqual(calls(), [first, second].map(postCallEventId));
+    });
+
+    it("sends the call of a compaction", async () => {
+      const { conv, box, begin, calls } = await resumed();
+      const record = join(conv.subagents, "model-calls", "calls.jsonl.record");
+      mkdirSync(join(conv.subagents, "model-calls"));
+      const old = [1, 2, 3].flatMap(() => compactionRecords(randomUUID(), at(-60)));
+      append(record, old);
+      await run(rootHook(conv, "SessionEnd", { reason: "other" }), box.env);
+      await run(rootHook(conv, "SessionStart", { source: "resume" }), box.env);
+      const fresh = randomUUID();
+      begin(record, [...old.slice(0, 2), ...compactionRecords(fresh, at(SOON))]);
+      await run(rootHook(conv, "Stop"), box.env);
+      assert.deepEqual(calls().slice(-1), [postCallEventId(fresh)]);
     });
   });
 

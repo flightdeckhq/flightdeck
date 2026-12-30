@@ -4442,8 +4442,13 @@ record it copies (`requestSessionId`, differing from the record's own
 `sessionId`), and in such a transcript those turns ran before the mint and
 the others after it. The times are compared only where neither rule can
 tell: in a fork's transcript written after the mint that marks no copy (a
-Claude Code without that field), and for a mint an earlier plugin release
-recorded, which holds the time alone.
+Claude Code without that field); for a mint an earlier plugin release
+recorded, which holds the time alone; and in a file that was removed and
+begun again after the mint, as when someone clears Claude Code's project
+folder during a session. Such a file is known by its lines. Claude Code
+appends whole ones, so in the file that was measured a line starts, or the
+file ends, at the size recorded. A shorter file has no such place, and a
+longer one that was begun again has a line there only by a rare chance.
 
 ### `session_start` with context
 

@@ -1293,9 +1293,10 @@ export async function finishSubagentsAtSessionEnd({
     if (!match) continue;
     const transcript = join(dir, name);
     try {
-      // Not written since the session began: none of its turns ran in it.
+      // Not written since the session began: none of its turns ran in it. A
+      // file that is shorter now was begun again since.
       const { size, mtimeMs } = statSync(transcript);
-      if (notBefore.sizes ? size <= notBefore.sizes[name] : mtimeMs < notBefore.at) continue;
+      if (notBefore.sizes ? size === notBefore.sizes[name] : mtimeMs < notBefore.at) continue;
     } catch {
       continue;
     }

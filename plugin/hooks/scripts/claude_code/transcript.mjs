@@ -34,13 +34,24 @@ export function isInterruptMarker(content) {
 // permission or for another call, has another mark or none.
 const STOPPED_DURING_RUN = "stopped_during_run";
 
-/** The lines of a JSONL file's ``text`` that are not empty, each with the byte it starts at. */
-export function* jsonlLines(text) {
+/**
+ * The lines of the JSONL file at ``path`` that are not empty, each with the
+ * byte it starts at (``offset``). ``file`` says what they were read from:
+ * its ``name``, and in ``bounds`` the bytes at which a line starts or the
+ * file ends. Throws when the file cannot be read.
+ */
+export function readJsonl(path) {
+  const text = readFileSync(path, "utf8");
+  const lines = [];
+  const bounds = new Set();
   let offset = 0;
   for (const line of text.split("\n")) {
-    if (line.length > 0) yield [line, offset];
+    bounds.add(offset);
+    if (line.length > 0) lines.push({ line, offset });
     offset += Buffer.byteLength(line, "utf8") + 1;
   }
+  bounds.add(offset - 1);
+  return { lines, file: { name: basename(path), bounds } };
 }
 
 /**
@@ -74,8 +85,8 @@ export function isRealModel(model) {
  * ``userTurn.promptId`` is the id of the prompt a turn answers: that of the
  * user record before it, or, when that record names none, the last one a
  * user record named; null while none has.
- * ``file`` and ``offset`` say where a turn is: the transcript's name and the
- * byte its first record starts at. ``copied`` is true for a turn another
+ * ``file`` and ``offset`` say where a turn is: the transcript (readJsonl) and
+ * the byte its first record starts at. ``copied`` is true for a turn another
  * conversation made, which a fork's transcript starts with: Claude Code
  * names that conversation on each of its records. It is null when the
  * transcript has no such turn, since an older Claude Code marks none.
@@ -84,12 +95,13 @@ export function isRealModel(model) {
  */
 export function readTurns(transcriptPath) {
   if (!transcriptPath) return [];
-  let raw;
+  let read;
   try {
-    raw = readFileSync(transcriptPath, "utf8");
+    read = readJsonl(transcriptPath);
   } catch {
     return [];
   }
+  const { lines, file } = read;
   // "Last user-role record we saw" -- both real prompts and tool_result
   // injections. We track it per-record rather than per-prompt because
   // every new assistant turn (including follow-up turns after a
@@ -103,7 +115,7 @@ export function readTurns(transcriptPath) {
   let lastClaudeVersion = null;
   const groups = new Map();
   const groupOrder = [];
-  for (const [line, offset] of jsonlLines(raw)) {
+  for (const { line, offset } of lines) {
     let rec;
     try {
       rec = JSON.parse(line);
@@ -201,7 +213,6 @@ export function readTurns(transcriptPath) {
     }
   }
   const out = [];
-  const file = basename(transcriptPath);
   const marksCopies = [...groups.values()].some((group) => group.copied);
   for (const id of groupOrder) {
     const group = groups.get(id);

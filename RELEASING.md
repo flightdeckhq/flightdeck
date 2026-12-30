@@ -184,10 +184,14 @@ Pushing the tag triggers `.github/workflows/release.yml`:
   the tag's CHANGELOG section as its notes and uploads the assets, and
   pushes the Homebrew formula to the tap (stable tags only). The
   binaries are kept as a workflow artifact.
+- **release-notes** (after goreleaser; no job waits for it): reads the
+  published release's body back and fails when it is shorter than the
+  tag's CHANGELOG section, because goreleaser reports no error for a
+  release without its notes.
 - **publish-cli** (after goreleaser): builds one `flightdeck-cli` wheel
   per platform from those binaries and publishes them to PyPI through
   OIDC trusted publishing (no API key stored).
-- **publish-sensor** (after verify, stable tags only): builds and
+- **publish-sensor** (after publish-cli, stable tags only): builds and
   publishes `flightdeck-sensor` the same way.
 - **publish-docker** (after goreleaser): builds the image for
   linux/amd64, scans it with Trivy (the release fails on a HIGH or
@@ -221,10 +225,10 @@ the leg in minutes.
 
 | Leg | Runner | Channel |
 |---|---|---|
-| linux-amd64 | ubuntu-24.04 | `install.sh` piped from the raw URL of the tag, after a check that `https://flightdeck-hq.com/install.sh` serves the same bytes; `pip install flightdeck-cli==<version>` and `uvx flightdeck-cli`; `docker run -p … -v <new volume>:/data flightdeckhq/flightdeck:<tag>` (token read from `docker logs`, no data-dir warning in them, clean `docker stop`, then a new container on the same volume serves the session); the `install.sh` binary once more with `--database-url` on a Postgres service container |
-| linux-arm64 | ubuntu-24.04-arm | `install.sh`, with the same check of the site's copy |
-| macos-arm64 | macos-14 | `brew install flightdeckhq/tap/flightdeck`, `brew test`, the checks on the installed binary, then `brew services start flightdeck`: the same checks against the service on `:4000` (start-up block read from its log), `~/.flightdeck/flightdeck.db` exists, and the session is served after `brew services stop` and `start` |
-| macos-amd64 | macos-15-intel | `install.sh` |
+| linux-amd64 | ubuntu-24.04 | `install.sh` piped from the raw URL of the tag, after a check that `https://flightdeck-hq.com/install.sh` serves the same bytes; `pip install flightdeck-cli==<version>` and `uvx flightdeck-cli`; `docker run -p … -v <new volume>:/data flightdeckhq/flightdeck:<tag>` (token read from `docker logs`, no data-dir warning in them, clean `docker stop`, then a new container on the same volume serves the session); the `install.sh` binary once more with `--database-url` on a Postgres service container; `flightdeck service` on the `install.sh` binary against the runner's systemd (`scripts/service-gate.sh`); `install.sh` with `FLIGHTDECK_CONNECT=claude-code` and a stand-in `claude` first on `PATH`, after which `flightdeck connect --detected` reports Claude Code connected |
+| linux-arm64 | ubuntu-24.04-arm | `install.sh`, with the same check of the site's copy; `flightdeck service` against systemd |
+| macos-arm64 | macos-15 | `brew install flightdeckhq/tap/flightdeck`, `brew test`, the checks on the installed binary, `flightdeck service install` refusing and naming `brew services`, then `brew services start flightdeck`: the same checks against the service on `:4000` (start-up block read from its log), `~/.flightdeck/flightdeck.db` exists, and the session is served after `brew services stop` and `start` |
+| macos-amd64 | macos-15-intel | `install.sh`; `flightdeck service` against launchd |
 | windows-amd64 | windows-2022 | `install.ps1` piped from the raw URL of the tag under Windows PowerShell 5.1 (the `.zip`), after a check under 5.1 and PowerShell 7 that `irm https://flightdeck-hq.com/install.ps1` returns the same script, then the checks under Git Bash |
 
 Every leg checks `flightdeck --version` prints `flightdeck <tag>`. No
@@ -239,8 +243,9 @@ the stop there ends the process outright, so that leg's restart also
 proves a start after a kill, and its exit status is not checked.
 
 On a pre-release tag the tap has no formula, so the macos-arm64 leg
-installs with `install.sh` and its `brew services` step does not run;
-that step runs on stable tags only.
+installs with `install.sh`, checks `flightdeck service` as macos-amd64
+does, and its `brew services` step does not run; that step runs on
+stable tags only.
 
 `scripts/install-gate.sh` is also run by CI on every pull request,
 against the binary it builds (SQLite, then Postgres) and against the
@@ -333,15 +338,26 @@ Published artifacts are built from the tag; do not move the tag.
    bump.
 
 2. **The GitHub release exists but a later job failed** (a PyPI or
-   Docker Hub error, the image scan): if the failure was transient,
-   re-run the failed jobs from the Actions page. goreleaser replaces the
-   release's assets (`release.mode: replace`), the PyPI steps skip a
-   version that already exists, and the Docker push is idempotent. If it
-   needs a code change, release a patch version. A failed image scan
-   lands here: the fix is a newer base image digest in the `Dockerfile`
-   or a Go dependency bump. The install gate starts only when the
-   Release workflow succeeds, so after a re-run that turns it green,
-   run the gate by hand (`gh workflow run install-gate.yml -f
+   Docker Hub error, the image scan; for **release-notes** see case 4):
+   if the failure was transient, use **Re-run failed jobs** on the
+   Actions page. The PyPI steps skip a version that already exists, and
+   the Docker push is idempotent. Do not use **Re-run all jobs** while
+   the release exists: it runs goreleaser again, which does not replace
+   the assets of a release, so GitHub refuses each one that is already
+   there (422) and the job fails. The same stops a re-run of a goreleaser
+   job that failed after its uploads (at the formula, for example, with a
+   lapsed tap token): fix the cause, delete the release and keep the tag
+   (`gh release delete vX.Y.Z`, without `--cleanup-tag`), then use
+   **Re-run failed jobs** within a day of the first run: the job takes
+   the dashboard bundle from it, and that is kept for one day. Later, use
+   **Re-run all jobs**, which is safe once the release is deleted. This
+   path has not been used on a real release, and GitHub does not document
+   whether a re-run reads a renewed token.
+   If the failure needs a code change, release a patch version. A failed
+   image scan lands here: the fix is a newer base image digest in the
+   `Dockerfile` or a Go dependency bump. The install gate starts only
+   when the Release workflow succeeds, so after a re-run that turns it
+   green, run the gate by hand (`gh workflow run install-gate.yml -f
    tag=vX.Y.Z`) if it did not start on its own.
 
 3. **The install gate is red:** something published does not install or
@@ -349,8 +365,23 @@ Published artifacts are built from the tag; do not move the tag.
    output on failure), fix on `main` and release a patch version. A
    published artifact is never replaced in place.
 
-4. **Release notes wrong:** edit the GitHub release by hand, or fix
-   CHANGELOG.md on `main`; the notes are not regenerated.
+4. **Release notes missing or wrong:** when the **release-notes** job
+   fails, the release was published without its notes or with a part of
+   them (or GitHub's API did not answer, as the job's log then says, and
+   only the re-run is needed). Everything else goes out as usual. Do not
+   delete the tag or the release. Set the body from a checkout of the
+   tag, then use **Re-run failed jobs**, which repeats that job alone:
+
+   ```bash
+   python3 scripts/release_notes.py vX.Y.Z -o notes.md
+   gh release edit vX.Y.Z --notes-file notes.md
+   ```
+
+   The install gate waits for a green Release workflow, so it tests
+   nothing until that re-run passes; run it by hand if it did not start
+   on its own (case 2). When the notes are there but say something
+   wrong, edit the GitHub release by hand, or fix CHANGELOG.md on
+   `main`; the notes are not regenerated.
 
 Do not upload to PyPI or Docker Hub by hand. Always go through the
 release pipeline so every channel carries the same build.

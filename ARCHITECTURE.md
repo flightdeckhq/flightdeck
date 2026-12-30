@@ -242,6 +242,7 @@ flightdeck/
 ├── scripts/version.py          # Version source tool: set / check / check --tag / changelog
 ├── scripts/pricing_refresh.py  # `make pricing-refresh`: regenerates the vendored pricing catalogue from litellm's price list
 ├── scripts/release_notes.py    # The tag's CHANGELOG section as the GitHub release notes
+├── scripts/check_release_body.py  # Fails unless the release body goreleaser would publish is that section, unchanged
 ├── scripts/install-gate.sh     # The from-scratch install gate's checks: no database configured, health, token, one event, the dashboard, a restart that keeps the session
 ├── scripts/test-install-gate.sh  # Tests the gate's checks against fake binaries, each broken in one way the gate must catch
 ├── scripts/service-gate.sh     # `flightdeck service` against the real systemd or launchd: install, a kill the manager restarts, restart, reinstall on another port, remove
@@ -18161,11 +18162,19 @@ the installers' headers; closing it for everyone would need a verifier
 that needs no extra tool, which no package of the installers' size
 provides today. The GitHub release's
 notes are the tag's section of CHANGELOG.md (`scripts/release_notes.py`;
-a pre-release tag, `vX.Y.Z-rc.1`, takes the Unreleased section and is
+a pre-release tag, `vX.Y.Z-rc.1`, takes the section of `vX.Y.Z` once
+that is dated and the Unreleased section before that, and is
 marked as a pre-release, which the Homebrew tap and the installers'
 `latest` skip). CI cross-builds the six binaries with `goreleaser build
 --snapshot` on every pull request and builds the Docker image, so a
-target that stops compiling fails the PR, not the release. CI also runs
+target that stops compiling fails the PR, not the release. goreleaser
+reports no error when it publishes a release without its notes, so two
+checks compare them: on every pull request
+`scripts/check_release_body.py` runs goreleaser without publishing and
+fails unless the release body it would send is the notes file, and the
+release workflow reads the published release's body back in a job that
+fails when it is shorter than the notes. No other job waits for that
+one, so the packages and the image are published either way. CI also runs
 the install gate's checks (below) on the binary it builds and on that
 image, started on a new volume with a read-only root filesystem, and
 runs the checks against fake binaries that are each broken in one way
@@ -18218,7 +18227,7 @@ from its binaries and publishes them, publishes `flightdeck-sensor`
 (stable tags only), and scans, builds and pushes the image. When it
 completes, the install gate (`install-gate.yml`, also runnable by hand
 with a tag) installs the published artifacts on fresh runners, one leg
-per platform (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-14`, `macos-15-intel`,
+per platform (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`,
 `windows-2022`), through the channel under test (`install.sh`, `pip`
 and `uvx`, `docker run`, `brew` and `brew services`, `install.ps1`), and
 runs `scripts/install-gate.sh`. The installer legs run the tag's own

@@ -53,7 +53,10 @@ jobs:
   resolve:
     name: Resolve the tag
     runs-on: ubuntu-24.04
-    # A failed release publishes nothing to install.
+    # After a failed Release run a channel may have nothing to install.
+    # When only its release-notes job failed, everything is published:
+    # the gate runs once a re-run of that job turns Release green, or by
+    # hand.
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     outputs:
       tag: ${{ steps.tag.outputs.tag }}

@@ -35,17 +35,17 @@ please allow up to 90 days for a fix to ship before disclosing publicly.
 Flightdeck's capture posture is privacy-sensitive: when `capture_prompts` is
 disabled the system stores only metadata (token counts, model names, latency,
 tool names) and never message content. When it is enabled, requests and responses
-are stored whole, except for the credentials of an MCP server that a request
-names for the provider to connect to: the sensor replaces its tokens and header
-values and drops the user-info and query of its URL. The following are especially
-in scope:
+are stored whole, except for the credentials a request gives to the tools its
+provider runs, such as an MCP server's token, a search API's key or a container's
+secret for a domain: the sensor replaces their values, and drops the user-info and
+query of the URL such a tool connects to. The following are especially in scope:
 
 - Prompt or message content being stored or logged while capture is disabled,
   or content from an OpenTelemetry source on a server that runs with
   `--otlp-content off`.
 - Authentication or authorization bypass on the ingestion or query API.
 - SQL injection, secret exposure, or credential leakage, the credentials of such
-  an MCP server in stored content included.
+  a tool in stored content included.
 - Sensor behavior that could exfiltrate captured content to an unintended
   destination.
 
@@ -57,10 +57,10 @@ plugin to v0.12.0 or later (`claude plugin update
 flightdeck@flightdeck-plugins`, then restart Claude Code); updating the server
 alone does not stop it.
 
-The sensor of v0.12.1 and earlier stores the credentials of an MCP server that a
-request names, when capture is enabled. Updating the sensor stops it; what was
-stored stays in the database and its backups, readable by everyone who may read
-prompts. If your requests named such a server, replace its credentials.
+The sensor of v0.12.1 and earlier stores the credentials a request gives to the
+tools its provider runs, when capture is enabled. Updating the sensor stops it;
+what was stored stays in the database and its backups, readable by everyone who
+may read prompts. If your requests held such credentials, replace them.
 
 ## Content from OpenTelemetry sources
 

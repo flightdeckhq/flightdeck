@@ -7,10 +7,9 @@ import { LiveFeed } from "@/components/fleet/LiveFeed";
 import { EventDetailDrawer } from "@/components/fleet/EventDetailDrawer";
 import { Timeline } from "@/components/timeline/Timeline";
 import { SessionDrawer } from "@/components/session/SessionDrawer";
-import {
-  PerAgentSwimlaneModal,
-  usePerAgentModalTarget,
-} from "@/components/agents/PerAgentSwimlaneModal";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
+import { ContainedSwimlaneModal } from "@/components/agents/ContainedSwimlaneModal";
+import { usePerAgentModalTarget } from "@/components/agents/PerAgentSwimlaneModal";
 import type {
   AgentEvent,
   AgentSummary,
@@ -24,6 +23,7 @@ import type { ContextFilters } from "@/types/context";
 import {
   DEFAULT_TIME_RANGE,
   FEED_MAX_EVENTS,
+  FLEET_SIDEBAR_DEFAULT_WIDTH,
   PAUSE_QUEUE_MAX_EVENTS,
   SWIM_FADE_WIDTH_PX,
   TIME_RANGE_OPTIONS,
@@ -535,22 +535,38 @@ export function Fleet() {
   // Derived so it cannot drift out of sync with virtualNow.
   const catchingUp = virtualNow !== null;
 
+  // What the header's controls choose to show: another choice draws a
+  // part that failed again.
+  const shownKey = `${timeRange}|${activeFilter ?? ""}`;
+
   return (
     <div className="flex h-full">
-      <FleetPanel
-        flavors={sortedFlavors}
-        sessionStateCounts={sessionStateCounts}
-        tokensInRange={scopedTokens}
-        timeRange={timeRange}
-        onFlavorClick={handleFlavorClick}
-        activeFlavorFilter={flavorFilter}
-        directiveEvents={directiveEvents}
-        policyEvents={policyEvents}
-        contextFacets={contextFacets}
-        contextFilters={contextFilters}
-        onContextFilter={handleContextFilter}
-        onClearContext={handleClearContext}
-      />
+      <ErrorBoundary
+        resetKey={shownKey}
+        fallback={(error) => (
+          <div
+            className="flex shrink-0 flex-col border-r border-border bg-surface"
+            style={{ width: FLEET_SIDEBAR_DEFAULT_WIDTH }}
+          >
+            <ErrorNotice kind="part" {...error} />
+          </div>
+        )}
+      >
+        <FleetPanel
+          flavors={sortedFlavors}
+          sessionStateCounts={sessionStateCounts}
+          tokensInRange={scopedTokens}
+          timeRange={timeRange}
+          onFlavorClick={handleFlavorClick}
+          activeFlavorFilter={flavorFilter}
+          directiveEvents={directiveEvents}
+          policyEvents={policyEvents}
+          contextFacets={contextFacets}
+          contextFilters={contextFilters}
+          onContextFilter={handleContextFilter}
+          onClearContext={handleClearContext}
+        />
+      </ErrorBoundary>
 
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Fleet header */}
@@ -791,22 +807,27 @@ export function Fleet() {
             className="h-full"
             style={{ overflowY: "auto", overflowX: "auto", outline: "none" }}
           >
-            <Timeline
-              flavors={sortedFlavors}
-              flavorFilter={flavorFilter}
-              timeRange={timeRange}
-              onNodeClick={(id, _eventId, event) => {
-                selectSession(id);
-                setDirectEventDetail(event ?? null);
-              }}
-              activeFilter={activeFilter}
-              paused={paused}
-              pausedAt={pausedAt}
-              effectiveNowMs={effectiveNowMs}
-              sessionVersions={sessionVersions}
-              matchingSessionIds={matchingSessionIds}
-              onExpandRuns={runsModal.open}
-            />
+            <ErrorBoundary
+              resetKey={shownKey}
+              fallback={(error) => <ErrorNotice kind="part" className="h-full" {...error} />}
+            >
+              <Timeline
+                flavors={sortedFlavors}
+                flavorFilter={flavorFilter}
+                timeRange={timeRange}
+                onNodeClick={(id, _eventId, event) => {
+                  selectSession(id);
+                  setDirectEventDetail(event ?? null);
+                }}
+                activeFilter={activeFilter}
+                paused={paused}
+                pausedAt={pausedAt}
+                effectiveNowMs={effectiveNowMs}
+                sessionVersions={sessionVersions}
+                matchingSessionIds={matchingSessionIds}
+                onExpandRuns={runsModal.open}
+              />
+            </ErrorBoundary>
           </div>
           {swimCanScrollLeft && (
             <div
@@ -856,17 +877,24 @@ export function Fleet() {
             the user is reordering events to investigate, not waiting
             for the buffered events. So onResume here is intentionally
             wired to handleReturnToLive, not handleResume. */}
-        <LiveFeed
-          events={scopedFeedEvents}
-          onEventClick={setSelectedEvent}
-          activeFilter={activeFilter}
-          onFilterChange={setActiveFilter}
-          isPaused={paused}
-          queueLength={pauseQueue.length}
-          catchingUp={catchingUp}
-          onPause={handlePause}
-          onResume={handleReturnToLive}
-        />
+        <ErrorBoundary
+          resetKey={shownKey}
+          fallback={(error) => (
+            <ErrorNotice kind="part" className="shrink-0 border-t border-border" {...error} />
+          )}
+        >
+          <LiveFeed
+            events={scopedFeedEvents}
+            onEventClick={setSelectedEvent}
+            activeFilter={activeFilter}
+            onFilterChange={setActiveFilter}
+            isPaused={paused}
+            queueLength={pauseQueue.length}
+            catchingUp={catchingUp}
+            onPause={handlePause}
+            onResume={handleReturnToLive}
+          />
+        </ErrorBoundary>
       </div>
 
       <SessionDrawer
@@ -897,7 +925,7 @@ export function Fleet() {
         }}
       />
 
-      <PerAgentSwimlaneModal agent={runsModal.agent} onClose={runsModal.close} />
+      <ContainedSwimlaneModal agent={runsModal.agent} onClose={runsModal.close} />
     </div>
   );
 }

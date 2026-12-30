@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles/globals.css";
 import { ensureAccessToken } from "./lib/runtime-config";
+import { logRenderError } from "./components/ui/error-boundary";
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
@@ -18,7 +19,7 @@ if (!rootEl) {
 // fix path verbatim.
 ensureAccessToken()
   .then(() => {
-    ReactDOM.createRoot(rootEl).render(
+    ReactDOM.createRoot(rootEl, { onCaughtError: logRenderError }).render(
       <React.StrictMode>
         <App />
       </React.StrictMode>,

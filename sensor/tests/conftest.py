@@ -70,7 +70,7 @@ from flightdeck_sensor.core.session import Session  # noqa: E402
 from flightdeck_sensor.core.types import SensorConfig  # noqa: E402
 from flightdeck_sensor.providers.anthropic import AnthropicProvider  # noqa: E402
 from flightdeck_sensor.transport.client import ControlPlaneClient  # noqa: E402
-from tests import litellm_callbacks, network_guard  # noqa: E402
+from tests import litellm_callbacks, network_guard, sdk_classes  # noqa: E402
 from tests.litellm_logging_worker import retire_litellm_logging_worker  # noqa: E402
 
 if TYPE_CHECKING:
@@ -119,6 +119,29 @@ def litellm_callbacks_restored() -> Iterator[None]:
     it."""
     with litellm_callbacks.restored():
         yield
+
+
+@pytest.fixture(autouse=True)
+def _sdk_classes_as_found() -> Iterator[None]:
+    """A test that leaves an SDK class or function the sensor patches other
+    than it found it, with a fake on it or still patched, fails, by the name
+    of what it left, which is then put back: the tests after it in the process
+    would run against it (see ``tests/sdk_classes.py``)."""
+    before = sdk_classes.found()
+    yield
+    left = sdk_classes.changed_since(before)
+    if left:
+        sdk_classes.restore(before)
+        named = "; ".join(sdk_classes.names_of(left))
+        pytest.fail(f"the test left what the sensor patches changed: {named}", pytrace=False)
+
+
+@pytest.fixture
+def monkeypatch(_sdk_classes_as_found: None) -> Iterator[pytest.MonkeyPatch]:
+    """pytest's own, set up after the check above and so undone before it
+    looks, whichever fixture asks for it first."""
+    with pytest.MonkeyPatch.context() as patcher:
+        yield patcher
 
 
 # The running test's refused lookups while a test runs: the audit hook

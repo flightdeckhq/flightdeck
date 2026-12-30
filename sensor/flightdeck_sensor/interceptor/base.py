@@ -886,8 +886,11 @@ class _ReadIterator(list):  # type: ignore[type-arg]
     the SDK gets a :class:`_Replay` of them in its place (see
     :func:`_as_sent`)."""
 
-    # The exception the iterator raised after these items, if any.
+    # Why these are not all its items, if they are not: the exception it raised
+    # after them, or the one an iterator inside the last of them raised.
     error: Exception | None = None
+    # Whether it raised ``error`` itself: the SDK then gets it from this one.
+    raised: bool = False
     # The name of the iterator's type, and the TypeError message copying
     # it raises (see _pickling_error).
     kind: str = "generator"
@@ -1043,7 +1046,7 @@ def _materialised(
         try:
             read_items.source = iter(value)
         except Exception as exc:
-            read_items.error = exc
+            read_items.error, read_items.raised = exc, True
             failure.append(exc)
         while read_items.source is not None and not failure:
             try:
@@ -1052,11 +1055,13 @@ def _materialised(
                 read_items.source = None
                 break
             except Exception as exc:
-                read_items.error = exc
+                read_items.error, read_items.raised = exc, True
                 failure.append(exc)
                 break
             read_items.taken.append(item)
             read_items.append(_materialised(item, failure, depth + 1, dump, begun))
+            if failure:
+                read_items.error = failure[0]
         read_items.pickling_error = _pickling_error(value)
         return read_items
     return value
@@ -1122,7 +1127,7 @@ def _given_back(arguments: dict[str, Any], begun: dict[int, _ReadIterator]) -> d
 def _taken_then_rest(read: _ReadIterator, taken: list[Any]) -> Iterator[Any]:
     """See :func:`_given_back`."""
     yield from taken
-    if read.error is not None:
+    if read.raised and read.error is not None:
         raise read.error
     if read.source is not None:
         yield from read.source
@@ -1148,7 +1153,7 @@ def _as_sent(value: Any, depth: int = 0, generators: bool = False) -> Any:
     if isinstance(value, _ReadIterator):
         replay = _replay_type(value.kind)(
             [_as_sent(item, depth + 1, generators) for item in value],
-            value.error,
+            value.error if value.raised else None,
             value.pickling_error,
         )
         value.replay = replay

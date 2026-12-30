@@ -248,6 +248,56 @@ def test_iterators_inside_iterators_are_handed_over_whole_wherever_the_read_fail
     raise AssertionError("the walk never came to its end")
 
 
+def _assert_whole_or_says_so(kept: Any, given: Any) -> None:
+    """What is kept of an iterator holds all the items ``given``, or can be
+    told from a list that does: it is still an iterator, or a list with the
+    ``error`` that cut it short. Whoever looks for something in a call's
+    arguments later (the credentials an error can quote) must not take a part
+    for the whole."""
+    if hasattr(kept, "__next__") or getattr(kept, "error", None) is not None:
+        return
+    if isinstance(given, dict):
+        assert kept.keys() == given.keys()
+        for name, value in given.items():
+            _assert_whole_or_says_so(kept[name], value)
+    elif isinstance(given, list):
+        assert len(kept) == len(given)
+        for one, other in zip(kept, given, strict=True):
+            _assert_whole_or_says_so(one, other)
+    else:
+        assert kept == given
+
+
+@pytest.mark.parametrize("whose", ["the sensor's fault", "the caller's iterator"])
+def test_an_iterator_read_in_part_is_never_kept_as_if_it_were_whole(
+    monkeypatch: pytest.MonkeyPatch, whose: str
+) -> None:
+    """Wherever the reading stops: in an iterator, or in one inside it."""
+    for turn in range(1, MANY):
+        left = [turn]
+
+        def failing(items: list[Any], left: list[int] = left) -> Iterator[Any]:
+            for item in items:
+                left[0] -= 1
+                if left[0] == 0:
+                    raise _Midway("the iterator failed")
+                yield item
+
+        with monkeypatch.context() as broken:
+            if whose == "the sensor's fault":
+                reader = _FailsAt(broken, turn)
+                given = _conversation(_generator)
+            else:
+                given = _conversation(failing)
+            kept = base.materialise_iterators(given, lambda **sent: sent).kwargs
+        fired = reader.fired if whose == "the sensor's fault" else left[0] <= 0
+        _assert_whole_or_says_so(kept, _conversation(list))
+        if not fired:
+            assert _listed(kept) == _conversation(list)
+            return
+    raise AssertionError("the walk never came to its end")
+
+
 def test_one_iterator_given_in_two_places_reaches_the_sdk_as_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

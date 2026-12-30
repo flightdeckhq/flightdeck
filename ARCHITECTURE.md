@@ -15452,8 +15452,10 @@ snake case. Anthropic's server tools take no credentials, and its own
   model): the user-info, the query and the fragment are dropped, and an
   address that cannot be read is `named://unreadable/<name>`, with the name
   of the MCP server or `unnamed`. A key that is part of the path cannot be
-  told from the rest and is stored. A text that is a plain name, such as
-  litellm's `litellm_proxy`, is no URL and stays.
+  told from the rest and is stored. The name of litellm's own gateway,
+  `litellm_proxy` and what follows it, is no URL and stays; another text that
+  is none can be a key put there by mistake, and is an address that cannot be
+  read.
 - Everything else stays as it was sent, in the provider's own fields and
   order: the type, label and description, the allowed tools and domains,
   the approval setting, a domain secret's name and domain, a search's own
@@ -15494,8 +15496,9 @@ and in the `error` of its items. So the credentials the call's arguments give
 hosted tools, Anthropic's `mcp_servers` and what is in an `extra_body`
 included, are taken out of these texts before they are cut to size: each value
 of five characters or more, a URL as a whole by its shown form, and alone its
-password, its query and each value in that, and a token without the word
-before it (`Bearer`). A shorter value stays, since `1` or `true` would be taken
+user name, its password, its query with the fragment and each setting in that,
+with a name or without, and a token without the word before it (`Bearer`); all
+of these also as JSON, Python and a URL escape them. A shorter value stays, since `1` or `true` would be taken
 out of ordinary words. A piece of a value is found where an ellipsis marks the
 cut, as in the errors google-genai's own validation raises, which quote the
 arguments shortened; one cut in another way is not.

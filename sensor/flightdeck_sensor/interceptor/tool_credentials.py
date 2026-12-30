@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import re
 from typing import TYPE_CHECKING, Any, TypeAlias
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.tool_capture import REDACTED
@@ -52,9 +52,10 @@ def _header_values(value: Any, _name: str = "") -> Any:
     return _hidden(value)
 
 
-# A name, or names divided by slashes, and no URL: litellm's own MCP gateway is
-# called ``litellm_proxy``. It has no place for a credential.
-_PLAIN_NAME_RE = re.compile(r"[\w-]+(/[\w-]+)*", re.ASCII)
+# How litellm's own MCP gateway is named in a URL's place, with the servers
+# asked for (``litellm_proxy/mcp/<names>``). Any other text that is no URL could
+# be a key put there by mistake.
+_LITELLM_GATEWAY_RE = re.compile(r"litellm_proxy(/[\w.,-]+)*", re.ASCII)
 
 
 def _address(value: Any, name: str) -> Any:
@@ -62,7 +63,7 @@ def _address(value: Any, name: str) -> Any:
     may be stored: it can hold a password, or a key in its query."""
     if not isinstance(value, str):
         return _hidden(value)
-    return value if _PLAIN_NAME_RE.fullmatch(value) else shown_form(value, "url", name)
+    return value if _LITELLM_GATEWAY_RE.fullmatch(value) else shown_form(value, "url", name)
 
 
 # ----- where the fields are ---------------------------------------------------
@@ -339,19 +340,38 @@ def _texts_in(value: Any) -> Iterator[str]:
 
 
 def _as_quoted(text: str, kept: str) -> Iterator[tuple[str, str]]:
-    """The forms ``text``, stored as ``kept``, can have in an error, each with
-    what is stored in its place: as it is, escaped as in JSON, and what is
-    secret in it alone."""
-    yield text, kept
-    yield json.dumps(text)[1:-1], kept
-    # ``Bearer <token>``
-    yield text.partition(" ")[2], REDACTED
+    """What an error can show of ``text``, stored as ``kept``, each with what
+    is stored in its place."""
+    for form in _forms(text):
+        yield form, kept
+    for part in _secret_parts(text):
+        for form in (*_forms(part), *_forms(unquote(part))):
+            yield form, REDACTED
+
+
+def _forms(text: str) -> Iterator[str]:
+    """``text`` as an error can write it: as it is, and as JSON, Python (the
+    SDKs show an answer as a dict) and a URL escape it."""
+    for form in (text, json.dumps(text)[1:-1]):
+        yield form
+        yield form.replace("\\", "\\\\").replace("'", "\\'")
+    yield quote(text, safe="")
+    yield quote(text)
+
+
+def _secret_parts(text: str) -> Iterator[str]:
+    """What is secret in ``text`` alone, without the rest of it: the token
+    after a ``Bearer``; of a URL its user-info, both halves of that (a token
+    is often the user name), and its query and fragment, whole and by setting."""
+    yield text.partition(" ")[2]
     _, _, rest = text.partition("://")
-    before_query = re.split("[?#]", rest, maxsplit=1)[0]
-    query = rest[len(before_query) + 1 :]
-    user_info = before_query.partition("/")[0].rpartition("@")[0]
-    secret = [user_info, user_info.partition(":")[2], query]
-    secret += [setting.partition("=")[2] for setting in re.split("[&;#?]", query)]
-    for part in secret:
-        yield part, REDACTED
-        yield unquote(part), REDACTED
+    address = re.split("[?#]", rest, maxsplit=1)[0]
+    user_info = address.partition("/")[0].rpartition("@")[0]
+    user, _, password = user_info.partition(":")
+    yield from (user_info, user, password)
+    settings = rest[len(address) + 1 :]
+    yield settings
+    for setting in re.split("[&;#?]", settings):
+        value = setting.partition("=")[2]
+        # A key can stand there without a name, and end in ``=`` itself.
+        yield value if value.strip("=") else setting

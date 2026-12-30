@@ -26,6 +26,7 @@ import pickle
 import re
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, NamedTuple, get_args, get_type_hints
+from urllib.parse import quote
 
 import httpx
 import openai
@@ -1053,6 +1054,67 @@ def test_what_is_stored_of_an_error_that_quotes_a_value(
     assert expected in _error_text(session)
 
 
+# A key as the user name, in the query and in the fragment, each without a name.
+BARE_URL = f"https://{TOKEN}:x@mcp.example.com/mcp?a=1&{KEY}#{BEARER}"
+# What a base64 key can hold, and an apostrophe.
+ODD_KEY = f"{HEADER}+/{API_KEY}=="
+APOSTROPHE = f"{HEADER}'{API_KEY}"
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        pytest.param({"server_url": BARE_URL}, f"no user {TOKEN}", id="user name"),
+        pytest.param(
+            {"server_url": BARE_URL},
+            f"no route to https://{TOKEN}:***@mcp.example.com",
+            id="user name beside a masked password",
+        ),
+        pytest.param({"server_url": BARE_URL}, f"unknown {KEY}", id="part of the query"),
+        pytest.param({"server_url": BARE_URL}, f"no section {BEARER}", id="fragment"),
+        pytest.param({"server_url": BARE_URL}, f"near {BEARER[:-2]}...", id="piece of a fragment"),
+        pytest.param(
+            {"server_url": f"https://mcp.example.com/mcp?a=1&{KEY}=="},
+            f"bad {KEY}==",
+            id="padded key",
+        ),
+        # Between double quotes, so that the SDK's own error, which shows the
+        # answer as a Python dict, has to escape the apostrophe.
+        pytest.param({"authorization": APOSTROPHE}, f'got "{APOSTROPHE}"', id="apostrophe"),
+        pytest.param(
+            {"authorization": ODD_KEY}, f"got {quote(ODD_KEY, safe='')}", id="URL-encoded"
+        ),
+        pytest.param({"authorization": ODD_KEY}, f"got {quote(ODD_KEY)}", id="its slash kept"),
+        pytest.param(
+            {"headers": {"Authorization": f"Bearer {ODD_KEY}"}},
+            f"got {quote(ODD_KEY, safe='')}",
+            id="URL-encoded, without the word before it",
+        ),
+        pytest.param(
+            {"server_url": BARE_URL},
+            f"no route to https://proxy.example.com/?to={quote(BARE_URL, safe='')}",
+            id="URL-encoded URL",
+        ),
+        pytest.param(
+            {"server_url": URL}, f"no route to /?to={quote(URL, safe='')}", id="another one"
+        ),
+    ],
+)
+def test_the_forms_an_error_can_quote_a_value_in(
+    fields: dict[str, Any], said: str, providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    providers.status = 400
+    providers.error = said
+    tool = {"type": "mcp", "server_label": "docs", "require_approval": "never", **fields}
+    with pytest.raises(openai.APIStatusError):
+        openai_plain(providers, [tool])
+    text = _error_text(session)
+    _assert_no_secret(_wire(session))
+    assert _pieces_in(text) == []
+    assert said.split()[0] in text, "the provider's own words stay"
+
+
 def test_a_value_is_replaced_before_the_text_is_cut(
     providers: Providers, start: Callable[[bool], Session]
 ) -> None:
@@ -1350,9 +1412,12 @@ def _stored_tool(tool: Any) -> Any:
         # Not a readable URL: its text may hold a password anywhere.
         ({"server_url": f"https:/u:{PASSWORD}@h/mcp"}, {"server_url": "named://unreadable/docs"}),
         ({"server_url": f"litellm_proxy?k={KEY}"}, {"server_url": "named://unreadable/docs"}),
-        # A plain name, litellm's own gateway, holds nothing to replace.
+        # litellm's own gateway is no URL, and holds nothing to replace.
         ({"server_url": "litellm_proxy"}, {"server_url": "litellm_proxy"}),
-        ({"server_url": "litellm_proxy/mcp/docs"}, {"server_url": "litellm_proxy/mcp/docs"}),
+        ({"server_url": "litellm_proxy/mcp/a,b"}, {"server_url": "litellm_proxy/mcp/a,b"}),
+        # Any other name can be a key put there by mistake.
+        ({"server_url": KEY}, {"server_url": "named://unreadable/docs"}),
+        ({"server_url": f"litellm_proxy{KEY}"}, {"server_url": "named://unreadable/docs"}),
         # A reference stands for a value the text does not hold.
         (
             {"server_url": f"https://h.example/${{TENANT:-{KEY}}}/mcp?k={KEY}"},

@@ -2325,7 +2325,7 @@ client would have to know it); serving no HTTP until the services are up
 (events are accepted from the first moment on purpose); a test that posts again
 until a frame comes (it would hide a gap the dashboard has too).
 
-## D349 -- The sensor logs a fault's class and place, never its text or a traceback
+## D350 -- The sensor logs a fault's class and place, never its text or a traceback
 
 **Date:** 2026-12-30
 **Decision:** a line the Python sensor logs about an exception it caught holds

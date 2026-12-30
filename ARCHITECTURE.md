@@ -15541,7 +15541,11 @@ text of the error that could quote it is not stored. Looked into are lists, tupl
 every other collection, dicts and every other mapping, the SDKs' models, and
 as the value itself text, bytes and numbers. They are looked into as they are
 when the call fails, and lists, tuples and dicts also as they were when it was
-made, since the caller can change its own meanwhile. Not looked into are:
+made, since the caller can change its own meanwhile. A call that is reported
+later than it is made keeps what was found when it was made: a background run
+of the Interactions API, a litellm stream whose request leaves at its first
+read, and an Anthropic stream manager made with no session active. Not looked
+into are:
 
 - an iterator the sensor does not read for itself, such as one given as
   `mcp_servers` or inside an `extra_body`: it is the SDK's to read, and reaches

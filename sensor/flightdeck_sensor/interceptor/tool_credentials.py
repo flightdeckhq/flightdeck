@@ -72,68 +72,93 @@ def _address(value: Any, name: str) -> Any:
 # ----- where the fields are ---------------------------------------------------
 
 # A field's name leads to what replaces its value, or to the fields inside it:
-# of the dict it holds, or of each dict in the list it holds. The names are in
-# snake case and stand for camel case too: Gemini's API takes both, and
-# google-genai 3.9 mixes them in one request.
+# of the dict it holds, or of each dict in the list it holds. The names are
+# compared bare (see _bare): Gemini's API takes both snake and camel case, and
+# google-genai 3.9 mixes them in one request; and a name in other capitals is an
+# easy mistake, which a server can let pass and an error can quote.
 Fields: TypeAlias = "dict[str, Fields | Callable[[Any, str], Any]]"
 
-_MCP_SERVER: Fields = {
-    "authorization": _hidden,
-    "authorization_token": _hidden,
-    "headers": _header_values,
-    "server_url": _address,
-    "url": _address,
-}
+
+def _bare(name: Any) -> str:
+    """A name without capitals, ``_`` and ``-``; empty for what is none."""
+    return name.replace("_", "").replace("-", "").lower() if isinstance(name, str) else ""
+
+
+def _by_bare_name(fields: Fields) -> Fields:
+    """``fields``, and those inside them, under their bare names. The very same
+    dict when they are already: some are told apart by which one they are."""
+    bare = {
+        _bare(name): _by_bare_name(field) if isinstance(field, dict) else field
+        for name, field in fields.items()
+    }
+    return fields if all(bare.get(name) is field for name, field in fields.items()) else bare
+
+
+_MCP_SERVER: Fields = _by_bare_name(
+    {
+        "authorization": _hidden,
+        "authorization_token": _hidden,
+        "headers": _header_values,
+        "server_url": _address,
+        "url": _address,
+    }
+)
 # The ``type`` of a ``tools`` entry that names an MCP server: OpenAI's, the
 # Gemini Interactions API's, and that of Anthropic's ``mcp_servers``, which
 # litellm takes among its ``tools``.
-_MCP_SERVER_TYPES = ("mcp", "mcp_server", "url")
+_MCP_SERVER_TYPES = frozenset(map(_bare, ("mcp", "mcp_server", "url")))
 
 # OpenAI's container, for its code interpreter and its shell.
-_CONTAINER: Fields = {"network_policy": {"domain_secrets": {"value": _hidden}}}
-_SEARCH: Fields = {"api_key": _hidden}
-_API_KEY: Fields = {"api_key_string": _hidden}
-_GOOGLE_AUTH: Fields = {
-    "api_key": _hidden,
-    "api_key_config": _API_KEY,
-    "oauth_config": {"access_token": _hidden},
-    "oidc_config": {"id_token": _hidden},
-}
+_CONTAINER: Fields = _by_bare_name({"network_policy": {"domain_secrets": {"value": _hidden}}})
+_SEARCH: Fields = _by_bare_name({"api_key": _hidden})
+_API_KEY: Fields = _by_bare_name({"api_key_string": _hidden})
+_GOOGLE_AUTH: Fields = _by_bare_name(
+    {
+        "api_key": _hidden,
+        "api_key_config": _API_KEY,
+        "oauth_config": {"access_token": _hidden},
+        "oidc_config": {"id_token": _hidden},
+    }
+)
 # An entry of ``tools`` that is no MCP server.
-_TOOL: Fields = {
-    "container": _CONTAINER,
-    "environment": _CONTAINER,
-    "mcp_servers": {"streamable_http_transport": _MCP_SERVER},
-    "exa_ai_search": _SEARCH,
-    "parallel_ai_search": _SEARCH,
-    "exa_ai_search_config": _SEARCH,
-    "parallel_ai_search_config": _SEARCH,
-    "google_maps": {"auth_config": _GOOGLE_AUTH},
-    "retrieval": {
-        "external_api": {
-            "api_auth": {"api_key_config": _API_KEY},
-            "auth_config": _GOOGLE_AUTH,
-            "endpoint": _address,
-        }
-    },
-}
+_TOOL: Fields = _by_bare_name(
+    {
+        "container": _CONTAINER,
+        "environment": _CONTAINER,
+        "mcp_servers": {"streamable_http_transport": _MCP_SERVER},
+        "exa_ai_search": _SEARCH,
+        "parallel_ai_search": _SEARCH,
+        "exa_ai_search_config": _SEARCH,
+        "parallel_ai_search_config": _SEARCH,
+        "google_maps": {"auth_config": _GOOGLE_AUTH},
+        "retrieval": {
+            "external_api": {
+                "api_auth": {"api_key_config": _API_KEY},
+                "auth_config": _GOOGLE_AUTH,
+                "endpoint": _address,
+            }
+        },
+    }
+)
 # An item of a conversation: OpenAI's ``additional_tools`` and
 # ``tool_search_output`` and Gemini's ``system_input`` list tools.
-_ITEM: Fields = {"tools": _TOOL, "added_tools": _TOOL, "removed_tools": _TOOL}
-_ALLOWLIST: Fields = {"transform": _header_values}
-_NETWORK: Fields = {"allowlist": _ALLOWLIST}
-_ENVIRONMENT: Fields = {"network": _NETWORK}
-_RESPONSE: Fields = {
-    # The request's tools, repeated.
-    "tools": _TOOL,
-    # OpenAI's items, those of a stored prompt included.
-    "output": _ITEM,
-    "instructions": _ITEM,
-    # An interaction's, and the environment it ran in.
-    "input": _ITEM,
-    "steps": _ITEM,
-    "environment": _ENVIRONMENT,
-}
+_ITEM: Fields = _by_bare_name({"tools": _TOOL, "added_tools": _TOOL, "removed_tools": _TOOL})
+_ALLOWLIST: Fields = _by_bare_name({"transform": _header_values})
+_NETWORK: Fields = _by_bare_name({"allowlist": _ALLOWLIST})
+_ENVIRONMENT: Fields = _by_bare_name({"network": _NETWORK})
+_RESPONSE: Fields = _by_bare_name(
+    {
+        # The request's tools, repeated.
+        "tools": _TOOL,
+        # OpenAI's items, those of a stored prompt included.
+        "output": _ITEM,
+        "instructions": _ITEM,
+        # An interaction's, and the environment it ran in.
+        "input": _ITEM,
+        "steps": _ITEM,
+        "environment": _ENVIRONMENT,
+    }
+)
 # Where a response, and an item of a conversation, says what failed.
 _ERRORS = ("error", "errors")
 _RESPONSE_ITEMS = ("output", "instructions", "input", "steps")
@@ -141,31 +166,33 @@ _RESPONSE_ITEMS = ("output", "instructions", "input", "steps")
 # A call's arguments: more than what is stored of them, since an error can
 # quote any. ``config`` is google-genai's, ``request`` the other form its
 # Interactions API takes.
-_REQUEST: Fields = {
-    **_ITEM,
-    "input": _ITEM,
-    "mcp_servers": _MCP_SERVER,
-    "environment": _ENVIRONMENT,
-}
-_ARGUMENTS: Fields = {
-    **_REQUEST,
-    "extra_body": _REQUEST,
-    "request": {"body": _REQUEST},
-    "config": {"tools": _TOOL, "http_options": {"extra_body": _REQUEST}},
-}
+_REQUEST: Fields = _by_bare_name(
+    {
+        **_ITEM,
+        "input": _ITEM,
+        "mcp_servers": _MCP_SERVER,
+        "environment": _ENVIRONMENT,
+    }
+)
+_ARGUMENTS: Fields = _by_bare_name(
+    {
+        **_REQUEST,
+        "extra_body": _REQUEST,
+        "request": {"body": _REQUEST},
+        "config": {"tools": _TOOL, "http_options": {"extra_body": _REQUEST}},
+    }
+)
 
-QUOTABLE_ARGUMENTS = frozenset(_ARGUMENTS)
 # An entry of ``tools`` as an error can quote it: one whose ``type`` is wrong or
 # missing is refused, and can name an MCP server all the same.
-_ANY_TOOL: Fields = {**_TOOL, **_MCP_SERVER}
+_ANY_TOOL: Fields = _by_bare_name({**_TOOL, **_MCP_SERVER})
 # Where a text can stand that holds no credential: a prompt, the id of a
 # container or an environment, and ``disabled`` for a network.
 _CAN_BE_TEXT = (_ITEM, _CONTAINER, _ENVIRONMENT, _NETWORK, _ALLOWLIST)
 # The class names of the SDKs' sentinels for an argument left out.
 _LEFT_OUT_TYPES = frozenset({"NotGiven", "Omit", "Unset"})
 
-_NAMES = ("server_label", "name")
-_CAPITAL_RE = re.compile("[A-Z]")
+_NAMES = tuple(map(_bare, ("server_label", "name")))
 
 
 def without_tool_credentials(content: dict[str, Any], *arguments: dict[str, Any]) -> dict[str, Any]:
@@ -208,25 +235,35 @@ def _that_can_fail(stored: dict[str, Any]) -> Iterator[dict[Any, Any]]:
 
 def _replaced(value: Any, fields: Fields, name: str = "") -> Any:
     """``value`` with ``fields`` replaced in it, when it is a dict, or in each
-    dict in it, when it is a list. A subclass counts, and so does a tuple:
-    JSON writes them alike. ``name`` is that of what holds it."""
+    dict in it, when it is a list, also of lists. A subclass counts, and so does
+    a tuple: JSON writes them alike. ``name`` is that of what holds it."""
     if isinstance(value, dict):
         return _with_fields_replaced(value, fields, name)
     if isinstance(value, (list, tuple)):
         return [
-            _with_fields_replaced(item, fields, name) if isinstance(item, dict) else item
+            _replaced(item, fields, name)
+            if isinstance(item, (dict, list, tuple)) and not _is_token_ids(item)
+            else item
             for item in value
         ]
     return value
 
 
+def _is_token_ids(value: Any) -> bool:
+    """Whether a list in a list begins with a number: an input of an embeddings
+    call as token ids. There can be hundreds of thousands, and to look at each
+    would hold the caller's thread for tens of milliseconds."""
+    return not isinstance(value, dict) and bool(value) and type(value[0]) is int
+
+
 def _with_fields_replaced(value: dict[Any, Any], fields: Fields, name: str) -> dict[Any, Any]:
     copy = dict_copy(value)
-    name = next((n for n in map(copy.get, _NAMES) if isinstance(n, str)), name)
-    if fields is _TOOL and copy.get("type") in _MCP_SERVER_TYPES:
+    named = {_bare(key): item for key, item in copy.items()}
+    name = _name_in(named, name)
+    if fields is _TOOL and _bare(named.get("type")) in _MCP_SERVER_TYPES:
         fields = _MCP_SERVER
     for key, item in copy.items():
-        field = fields.get(_snake_case(key)) if isinstance(key, str) else None
+        field = fields.get(_bare(key))
         if field is not None:
             # A key that is there already: the dict keeps its size.
             copy[key] = (
@@ -235,8 +272,10 @@ def _with_fields_replaced(value: dict[Any, Any], fields: Fields, name: str) -> d
     return copy
 
 
-def _snake_case(key: str) -> str:
-    return _CAPITAL_RE.sub(lambda capital: "_" + capital[0].lower(), key)
+def _name_in(named: dict[str, Any], name: str) -> str:
+    """What an MCP server is called, by the fields of its entry under their
+    bare names, else ``name``."""
+    return next((n for n in map(named.get, _NAMES) if isinstance(n, str)), name)
 
 
 # ----- the credentials in a text ----------------------------------------------
@@ -324,9 +363,14 @@ def credentials_given(*states: dict[str, Any]) -> Credentials:
     :func:`_look_into`."""
     stored: dict[str, str] = {}
     for arguments in states:
-        given = {name: arguments[name] for name in QUOTABLE_ARGUMENTS if name in arguments}
+        given = {name: value for name, value in arguments.items() if can_be_quoted(name)}
         _collect(given, _ARGUMENTS, "", stored)
     return Credentials(stored)
+
+
+def can_be_quoted(argument: str) -> bool:
+    """Whether a call's argument of this name can hold a credential."""
+    return _bare(argument) in _ARGUMENTS
 
 
 def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> None:
@@ -334,11 +378,11 @@ def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> N
     replaces, and what an error can show of it."""
     inside = _look_into(value)
     if isinstance(inside, dict):
-        name = next((n for n in map(inside.get, _NAMES) if isinstance(n, str)), name)
+        name = _name_in({_bare(key): item for key, item in inside.items()}, name)
         if fields is _TOOL:
             fields = _ANY_TOOL
         for key, item in inside.items():
-            field = fields.get(_snake_case(key)) if isinstance(key, str) else None
+            field = fields.get(_bare(key))
             if isinstance(field, dict):
                 _collect(item, field, name, stored)
             elif field is not None:
@@ -369,9 +413,11 @@ def _look_into(value: Any) -> dict[Any, Any] | list[Any] | str | None:
         return value.decode()
     if isinstance(value, numbers.Number):
         return str(value)
-    if isinstance(value, dict):
+    if type(value) is dict:
         return dict_copy(value)
     if isinstance(value, Mapping):
+        # A dict of another type too: it can give its values when they are
+        # read, and the SDK sends what it gives, not what it holds.
         return _dict_of(value)
     if isinstance(value, Collection):
         if getattr(value, "error", None) is not None:
@@ -387,7 +433,7 @@ def _look_into(value: Any) -> dict[Any, Any] | list[Any] | str | None:
 
 
 def _dict_of(value: Mapping[Any, Any]) -> dict[Any, Any]:
-    """A mapping that is not a dict as one. It can have a name more than once,
+    """A mapping that is not a plain dict as one. It can have a name more than once,
     as headers do: all its values are under that name then."""
     found: dict[Any, list[Any]] = {}
     for key, item in value.items():

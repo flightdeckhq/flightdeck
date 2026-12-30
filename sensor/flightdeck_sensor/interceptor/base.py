@@ -59,7 +59,7 @@ from flightdeck_sensor.core.types import (
     TokenUsage,
 )
 from flightdeck_sensor.interceptor.tool_credentials import (
-    QUOTABLE_ARGUMENTS,
+    can_be_quoted,
     credentials_given,
     without_tool_credentials,
 )
@@ -1199,7 +1199,7 @@ def _sending(session: Session, call_kwargs: dict[str, Any]) -> dict[str, Any]:
     sending.quotable = {
         name: _snapshot(value)
         for name, value in call_kwargs.items()
-        if name in QUOTABLE_ARGUMENTS and name not in _READ_ARGUMENT_NAMES
+        if name not in _READ_ARGUMENT_NAMES and can_be_quoted(name)
     }
     return sending
 

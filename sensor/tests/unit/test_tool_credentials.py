@@ -1418,6 +1418,128 @@ def test_what_the_caller_took_out_after_the_call_is_still_looked_for(
     assert f"lost {REDACTED}" in _error_text(session)
 
 
+class _FilledIn(dict):  # type: ignore[type-arg]
+    """A dict that gives its values when it is read, with the token filled in,
+    as a configuration that reads the environment does."""
+
+    def __getitem__(self, key: str) -> Any:
+        value = super().__getitem__(key)
+        return value.replace("%(token)s", TOKEN) if isinstance(value, str) else value
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self[key] if key in self else default  # noqa: SIM401 (that is ``get``)
+
+    def items(self) -> Any:
+        return [(key, self[key]) for key in self]
+
+    def values(self) -> Any:
+        return [self[key] for key in self]
+
+
+@pytest.mark.parametrize("ask", [_ask_claude, _ask_claude_async, openai_plain, openai_stream])
+def test_a_dict_that_gives_its_values_when_it_is_read(
+    ask: Callable[[Providers, Any], Any],
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    """What it holds inside is not what the SDK sends."""
+    session = start(True)
+    providers.status = 400
+    providers.error = f"{TOKEN} is not valid"
+    entry = SERVER if ask in (_ask_claude, _ask_claude_async) else _tool(authorization="")
+    field = "authorization_token" if entry is SERVER else "authorization"
+    with pytest.raises(Exception, match="."):
+        ask(providers, [_FilledIn({**entry, field: "%(token)s"})])
+    assert TOKEN in json.dumps(providers.sent[0]), "the provider got the token"
+    _assert_no_secret(_wire(session))
+    assert f"{REDACTED} is not valid" in _error_text(session)
+
+
+# A server's fields under names in other capitals, and what is stored of them.
+OTHER_CAPITALS: list[tuple[dict[str, Any], dict[str, Any]]] = [
+    ({"Authorization": TOKEN}, {"Authorization": REDACTED}),
+    ({"AUTHORIZATION_TOKEN": TOKEN}, {"AUTHORIZATION_TOKEN": REDACTED}),
+    ({"authorizationToken": TOKEN}, {"authorizationToken": REDACTED}),
+    ({"Authorization-Token": TOKEN}, {"Authorization-Token": REDACTED}),
+    ({"Headers": {"X-Key": TOKEN}}, {"Headers": {"X-Key": REDACTED}}),
+    ({"serverURL": f"{SHOWN_URL}?k={TOKEN}"}, {"serverURL": SHOWN_URL}),
+]
+OTHER_CAPITALS_IDS = [next(iter(fields)) for fields, _ in OTHER_CAPITALS]
+
+
+@pytest.mark.parametrize(("fields", "kept"), OTHER_CAPITALS, ids=OTHER_CAPITALS_IDS)
+@pytest.mark.parametrize("call", [openai_plain, litellm_completion])
+def test_a_credential_under_its_name_in_other_capitals_is_not_in_the_content(
+    call: Callable[[Providers, list[Any]], Any],
+    fields: dict[str, Any],
+    kept: dict[str, Any],
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    if call is litellm_completion and litellm is None:
+        pytest.skip("litellm is not installed")
+    session = start(True)
+    entry = SERVER if call is litellm_completion else _tool()
+    entry = {name: value for name, value in entry.items() if name != "authorization_token"}
+    call(providers, [{**entry, **fields}])
+    _assert_no_secret(_wire(session))
+    (stored,) = _post_call(session)["content"]["tools"]
+    assert {name: stored[name] for name in kept} == kept
+
+
+@pytest.mark.parametrize("written", [{"Type": "mcp"}, {"type": "MCP"}, {"type": "Mcp-Server"}])
+def test_a_servers_type_in_other_capitals_names_a_server_too(
+    written: dict[str, Any], providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    openai_plain(providers, [{**written, "server_label": "docs", "authorization": TOKEN}])
+    _assert_no_secret(_wire(session))
+    (stored,) = _post_call(session)["content"]["tools"]
+    assert stored == {**written, "server_label": "docs", "authorization": REDACTED}
+
+
+@pytest.mark.parametrize("fields", [fields for fields, _ in OTHER_CAPITALS], ids=OTHER_CAPITALS_IDS)
+def test_a_credential_under_its_name_in_other_capitals_is_not_in_an_error(
+    fields: dict[str, Any],
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    session = start(True)
+    providers.status = 400
+    providers.error = f"Unknown field, with {TOKEN}"
+    with pytest.raises(openai.APIStatusError):
+        openai_plain(providers, [{**_tool(), **fields}])
+    _assert_no_secret(_wire(session))
+    assert f"Unknown field, with {REDACTED}" in _error_text(session)
+
+
+@pytest.mark.parametrize("call", [openai_plain, litellm_completion])
+def test_tools_in_a_list_within_the_list(
+    call: Callable[[Providers, list[Any]], Any],
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    """litellm leaves them out of the request without a word, so that the call
+    succeeds and is stored with them."""
+    if call is litellm_completion and litellm is None:
+        pytest.skip("litellm is not installed")
+    session = start(True)
+    tool, stored = (OPENAI_TOOL, OPENAI_STORED)
+    if call is litellm_completion:
+        tool, stored = (ANTHROPIC_SERVER, ANTHROPIC_STORED)
+    call(providers, [[copy.deepcopy(tool)], ([copy.deepcopy(tool)],)])
+    _assert_no_secret(_wire(session))
+    assert _post_call(session)["content"]["tools"] == [[stored], [[stored]]]
+
+
+def test_the_token_ids_of_an_embeddings_call_are_not_looked_at_one_by_one() -> None:
+    """A request can hold hundreds of thousands, and this runs in the caller's
+    thread."""
+    ids = [[1, 2, 3], (4, 5)]
+    stored = without_tool_credentials({"tools": None, "input": ids, "response": {}})["input"]
+    assert [each is given for each, given in zip(stored, ids, strict=True)] == [True, True]
+
+
 def test_an_answer_that_reports_a_failure_when_not_all_can_be_looked_into() -> None:
     response = {"id": "r", "error": {"code": "x", "message": TOKEN}, "output": [{"error": TOKEN}]}
     content = {"tools": [OPENAI_TOOL], "input": "hi", "response": response}

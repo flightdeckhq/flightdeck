@@ -13,7 +13,8 @@ exception.
 
 A fault that comes from a shape (an SDK newer than the sensor knows, an
 object it cannot read) comes again on every call, so a line is a WARNING
-the first time and then only now and again (:func:`_times_not_shown`).
+the first time in a session and then only now and again
+(:func:`_times_not_shown`).
 """
 
 from __future__ import annotations
@@ -97,6 +98,13 @@ def _forget_the_oldest() -> None:
         except RuntimeError:
             return  # another thread changed it meanwhile; the next new line tries again
         _remembered.pop(oldest, None)
+
+
+def forget_lines() -> None:
+    """A session starts: each line is a WARNING again the first time. An
+    application can end a session and start one with another address or token,
+    and must hear that this one does not work either."""
+    _remembered.clear()
 
 
 def _write(log: logging.Logger, level: int, line: str) -> None:

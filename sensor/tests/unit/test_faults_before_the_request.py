@@ -74,7 +74,7 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     assert all(r.exc_info is None for r in caplog.records)
     said = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     caplog.clear()
-    faults._remembered.clear()
+    faults.forget_lines()
     return [without_place(line) for line in said]
 
 

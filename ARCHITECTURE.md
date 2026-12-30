@@ -816,9 +816,11 @@ logger, words, class and place) it is a WARNING; each time after that it is
 a DEBUG line, and at most every ten minutes it is a WARNING again, with the
 number of times it was not. The transport's two lines about a control plane
 it cannot reach are kept the same way. The sensor remembers up to 256 such
-lines for the process, and forgets first the one whose WARNING is the
-oldest. It takes no lock for this: the code runs inside the caller's call,
-on any thread, and a signal can interrupt it.
+lines for the process, until a session starts, so that an `init()` with
+another address says again that it reaches no server. When there are more, it
+forgets first the one whose WARNING is the oldest. It takes no lock for this:
+the code runs inside the caller's call, on any thread, and a signal can
+interrupt it.
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in

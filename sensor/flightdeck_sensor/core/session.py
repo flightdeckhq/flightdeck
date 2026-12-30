@@ -34,7 +34,7 @@ from flightdeck_sensor.core import context as _runtime_context
 from flightdeck_sensor.core.agent_id import derive_agent_id
 from flightdeck_sensor.core.errors import QUOTABLE_CREDENTIALS_ATTR
 from flightdeck_sensor.core.exceptions import DirectiveError
-from flightdeck_sensor.core.faults import log_fault
+from flightdeck_sensor.core.faults import forget_lines, log_fault
 from flightdeck_sensor.core.policy import PolicyCache, PolicyResult
 from flightdeck_sensor.core.types import (
     POLICY_FROM_SERVER,
@@ -696,6 +696,7 @@ class Session:
         in-effect policy state. Otherwise the snapshot is empty for
         every fresh session — the cache hasn't populated yet.
         """
+        forget_lines()  # before the first fetch, which can fail as in the last session
         self._preflight_policy()
         self._preflight_mcp_policy()
         self._post_event(EventType.SESSION_START)

@@ -98,9 +98,9 @@ def _litellm_logging_worker_retired() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _no_line_of_a_fault_remembered() -> None:
     """The sensor logs a line about a fault as a WARNING the first time and at
-    DEBUG level when it comes again (``core/faults.py``), for the life of the
-    process: each test starts with none said, whatever ran before it."""
-    faults._remembered.clear()
+    DEBUG level when it comes again (``core/faults.py``), until a session
+    starts: each test starts with none said, whatever ran before it."""
+    faults.forget_lines()
 
 
 @pytest.fixture(autouse=True)

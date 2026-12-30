@@ -571,6 +571,34 @@ def test_a_control_plane_that_stays_out_of_reach_warns_now_and_again(
     _lines(caplog)
 
 
+@pytest.mark.parametrize("answer", ["none", "a 401"])
+def test_every_session_says_what_it_cannot_reach(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """Somebody who corrects the address and calls init() again learns that it
+    is still wrong: silence is what a working server looks like."""
+
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        if answer == "none":
+            raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        raise urllib.error.HTTPError("http://127.0.0.1:9", 401, FAULT_TEXT, None, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(urllib.request, "urlopen", failing)
+    monkeypatch.setattr(retry.time, "sleep", lambda _secs: None)
+    said = []
+    for port in (9, 9, 19):
+        flightdeck_sensor.init(server=f"http://127.0.0.1:{port}/ingest", token="tok", quiet=True)
+        flightdeck_sensor.teardown()
+        said.append([r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING])
+        _lines(caplog)
+        caplog.clear()
+    assert any("the token policy; none is in force" in line for line in said[0])
+    assert any(" MCP policy; MCP calls are not checked" in line for line in said[0])
+    refused = "Control plane unreachable" if answer == "none" else "Control plane returned HTTP 401"
+    assert any(refused in line for line in said[0])
+    assert said == [said[0]] * 3
+
+
 # ----- a place of every kind ---------------------------------------------------------
 
 

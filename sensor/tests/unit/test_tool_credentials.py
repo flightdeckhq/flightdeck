@@ -1296,7 +1296,7 @@ class _Headers(collections.UserDict):  # type: ignore[type-arg]
         return collections.deque(TWICE)
 
 
-@pytest.mark.parametrize(
+in_any_shape = pytest.mark.parametrize(
     ("arguments", "secret", "outcome"),
     [
         pytest.param({"tools": [_tool(headers=headers)]}, secret, outcome, id=f"headers: {name}")
@@ -1352,6 +1352,9 @@ class _Headers(collections.UserDict):  # type: ignore[type-arg]
         ]
     ],
 )
+
+
+@in_any_shape
 def test_an_error_that_quotes_arguments_of_any_shape(
     arguments: dict[str, Any], secret: str, outcome: str, start: Callable[[bool], Session]
 ) -> None:
@@ -2200,6 +2203,36 @@ def _failing_once(monkeypatch: pytest.MonkeyPatch, name: str, call: Callable[[],
 reading_fails = pytest.mark.parametrize("fails", ["_to_read", "_materialised"])
 
 
+@in_any_shape
+@pytest.mark.parametrize("later", [False, True], ids=["reported now", "reported later"])
+@pytest.mark.parametrize(
+    ("fails", "beside"),
+    [("_to_read", {"messages": []}), ("_snapshot", {})],
+    ids=["reading another argument fails", "copying it fails"],
+)
+def test_nothing_is_searched_where_the_sensor_could_not_read_the_arguments(
+    fails: str,
+    beside: dict[str, Any],
+    later: bool,
+    arguments: dict[str, Any],
+    secret: str,
+    outcome: str,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whatever would be found: the text is left out, not searched."""
+    session = start(True)
+
+    def handed_over() -> dict[str, Any]:
+        read = base.materialise_iterators({**arguments, **beside}, dict, "openai")
+        return base._sending(session, read.kwargs)
+
+    kwargs = _failing_once(monkeypatch, fails, handed_over)
+    error = ValueError(f"cannot use {secret} here")
+    assert base._storable_text(error, base.kept_of(kwargs, {}) if later else kwargs) == ""
+    assert subagent_error(error) == {"type": "ValueError", "message": ""}
+
+
 @pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here")
 @reading_fails
 @pytest.mark.parametrize("view", [False, True], ids=["plain", "raw view"])
@@ -2278,7 +2311,7 @@ def test_a_credential_after_the_point_where_the_sensor_stopped_reading(
 
 
 @pytest.mark.skipif(litellm is None, reason="litellm is not installed")
-@reading_fails
+@pytest.mark.parametrize("fails", ["_to_read", "_materialised", "_snapshot"])
 def test_the_copy_of_a_stream_whose_arguments_the_sensor_could_not_read(
     fails: str,
     providers: Providers,
@@ -2292,6 +2325,8 @@ def test_the_copy_of_a_stream_whose_arguments_the_sensor_could_not_read(
     providers.status, providers.error = 400, f"cannot use {API_KEY}"
     tools = iter([{"googleMaps": {"authConfig": {"apiKey": API_KEY}}}])
     request = {**_litellm_chat(tools), "model": f"gemini/{GEMINI_MODEL}"}  # type: ignore[arg-type]
+    # litellm's own type, which the sensor reads again for the copy.
+    request["messages"] = [litellm.Message(role="user", content="hi")]
     stream = _failing_once(
         monkeypatch,
         fails,

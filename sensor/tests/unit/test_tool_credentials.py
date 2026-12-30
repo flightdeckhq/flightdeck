@@ -1461,6 +1461,49 @@ def test_a_background_run_whose_arguments_the_sensor_could_not_read(
     assert (event["tokens_input"], event["tokens_output"]) == (3, 2)
 
 
+@pytest.mark.parametrize(
+    "call", [openai_plain, openai_stream, openai_async, openai_async_stream, openai_raw_view]
+)
+def test_a_credential_after_the_point_where_the_sensor_stopped_reading(
+    call: Callable[..., Any],
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The items read so far must not pass for all there are: the error would
+    be searched for the credentials in those alone, and stored."""
+    session = start(True)
+    first = {"type": "function", "name": "f", "parameters": {"type": "object", "properties": {}}}
+    second = {**OPENAI_TOOL, "server_label": "second", "authorization": None, "headers": None}
+    given = [first, second, copy.deepcopy(OPENAI_TOOL)]
+    real, taken = base._materialised, []
+
+    def stops_at_the_second(value: Any, *arguments: Any) -> Any:
+        if value is first or value is second:
+            taken.append(value)
+        if value is second:
+            raise ValueError(str(value))
+        return real(value, *arguments)
+
+    monkeypatch.setattr(base, "_materialised", stops_at_the_second)
+    providers.status = 400
+    providers.error = f"tools[2]: cannot use {URL} with {TOKEN} and {HEADER}"
+    with (
+        caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"),
+        pytest.raises(openai.BadRequestError, match=TOKEN) as raised,
+    ):
+        call(providers, iter(given))
+
+    assert taken == [first, second], "the first item was read, and the second one was not"
+    assert [tool["type"] for tool in providers.sent[0]["tools"]] == ["function", "mcp", "mcp"]
+    assert providers.sent[0]["tools"][2] == OPENAI_TOOL
+    _assert_no_secret(_wire(session))
+    _assert_no_secret(caplog.text)
+    assert _error_text(session) == "BadRequestError"
+    assert subagent_error(raised.value) == {"type": "BadRequestError", "message": ""}
+
+
 @pytest.mark.skipif(litellm is None, reason="litellm is not installed")
 @reading_fails
 def test_the_copy_of_a_stream_whose_arguments_the_sensor_could_not_read(
@@ -1486,8 +1529,10 @@ def test_the_copy_of_a_stream_whose_arguments_the_sensor_could_not_read(
         with pytest.raises(litellm.BadRequestError, match=API_KEY):
             list(read)
 
-    assert [API_KEY in json.dumps(sent) for sent in providers.sent] == [True, True]
     assert API_KEY not in _wire(session)
+    if providers.sent[0].get("tools") is None:
+        pytest.skip("this litellm sends no tools that are given as an iterator")
+    assert [API_KEY in json.dumps(sent) for sent in providers.sent] == [True, True]
     errors = [e["error"]["error_message"] for e in _events(session) if "error" in e]
     assert errors == ["BadRequestError"] * 2
 

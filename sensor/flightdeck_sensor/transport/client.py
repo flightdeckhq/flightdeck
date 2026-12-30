@@ -833,11 +833,10 @@ class EventQueue:
 
     @staticmethod
     def warn_dropped() -> None:
-        """Log one event a full queue dropped."""
-        _log.warning(
-            "Event queue full (%d), dropped oldest event",
-            _MAX_QUEUE_SIZE,
-        )
+        """Log one event a full queue dropped. While a busy agent keeps the
+        queue full every event drops one, so this is a WARNING now and again,
+        with the number of times it was not."""
+        log_warning(_log, f"Event queue full ({_MAX_QUEUE_SIZE}), dropped oldest event")
 
     def flush(self, timeout: float = _FLUSH_TIMEOUT_SECS) -> None:
         """Block until every currently-queued event has been processed.

@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from flightdeck_sensor.core import faults
 from flightdeck_sensor.core.exceptions import DirectiveError
 from flightdeck_sensor.core.types import Directive, DirectiveAction, SubagentScope
 from flightdeck_sensor.transport.body_limit import MAX_EVENT_BODY_BYTES
@@ -212,18 +213,14 @@ class TestEventQueue:
         finally:
             eq.close()
 
-    def test_drop_warning_fires_once_per_drop(self, caplog: pytest.LogCaptureFixture) -> None:
-        """Each forced drop emits its own warning -- no rate-limiting.
-
-        Regression guard: an earlier iteration of this code added a
-        rate-limited warning that summarized N drops in a single line.
-        That hid the real cardinality of dropped events from operators
-        and was reverted -- the production design intent is
-        that the queue cannot fill in normal operation because real
-        LLM provider latency throttles the producer naturally, so a
-        drop is supposed to be loud and rare. This test asserts the
-        1:1 correspondence between drops and warnings so any future
-        attempt to silence them lands as a failed test.
+    def test_every_drop_has_a_line_and_the_next_warning_their_number(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The first drop is a WARNING. A queue stays full while the control
+        plane is slow or down and the agent is busy, and then every event
+        drops one: each still has its own line, at DEBUG level, and the next
+        WARNING says how many there were, so that how much was lost can
+        always be read in the log.
         """
         # The drain thread takes one event and then blocks in post_event.
         # `draining` is set once it is blocked there, so the queue is
@@ -248,16 +245,21 @@ class TestEventQueue:
             while eq._queue.qsize() < _MAX_QUEUE_SIZE:
                 eq.enqueue({"top_up": True})
             caplog.clear()
-            with caplog.at_level(logging.WARNING, logger="flightdeck_sensor.transport.client"):
-                # 10 forced drops -> expect 10 warning lines, no
-                # summarization, no rate-limiting.
+            faults.forget_lines()
+            line = f"Event queue full ({_MAX_QUEUE_SIZE}), dropped oldest event"
+            with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor.transport.client"):
                 for i in range(10):
                     eq.enqueue({"overflow": i})
-            warn_lines = [r for r in caplog.records if "Event queue full" in r.message]
-            assert len(warn_lines) == 10, (
-                f"expected one warning per drop (10 total), got "
-                f"{len(warn_lines)}: {[r.message for r in warn_lines]}"
-            )
+                assert [(r.levelname, r.message) for r in caplog.records] == [
+                    ("WARNING", line),
+                    *[("DEBUG", line)] * 9,
+                ]
+                caplog.clear()
+                monkeypatch.setattr(faults, "_REMIND_AFTER_SECS", 0.0)
+                eq.enqueue({"overflow": 10})
+            ((level, said),) = [(r.levelname, r.message) for r in caplog.records]
+            assert level == "WARNING"
+            assert said == f"{line} [and 9 more since the last warning, logged at debug level]"
         finally:
             eq.close()
 

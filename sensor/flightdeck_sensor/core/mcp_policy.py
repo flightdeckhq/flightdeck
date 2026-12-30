@@ -203,6 +203,10 @@ class MCPPolicyCache:
         new_flavor: _Fetched | None = (None, {})
         if flavor:
             new_flavor = self._fetch_policy(api_url, token, flavor, "flavor", loaded_flavor)
+        if new_global is None and new_flavor is not None and new_flavor[0] is None:
+            # A wrong address or a proxy answers a 404 to both, so the
+            # flavor's says something only beside a global policy.
+            new_flavor = None
 
         # Atomic swap, so that no call is checked against one scope as it
         # is now and the other as it was.

@@ -657,6 +657,55 @@ def test_a_first_fetch_that_fails_leaves_none_in_force(
     ]
 
 
+FETCH_GLOBAL = "Failed to fetch the global MCP policy; "
+
+
+@pytest.mark.parametrize("failed", [NOT_FOUND, _http_error(500)], ids=["a 404", "a 500"])
+def test_a_flavors_404_is_not_believed_where_the_global_policy_was_not_fetched(
+    failed: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """At a wrong address, or behind a proxy that knows no such path, the
+    flavor's request is answered with a 404 as well."""
+    cache = _loaded()
+    before = cache.snapshot_identity()
+    _fetch(cache, failed, NOT_FOUND)
+    assert _decisions(cache) == ["block", "block", "allow"]
+    assert cache.snapshot_identity() == before
+    (said,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert said.startswith(FETCH_GLOBAL + "the one that is loaded stays in force")
+
+
+def test_a_flavors_404_beside_the_global_policy_removes_the_flavors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache = _loaded()
+    _fetch(cache, _global_doc(entries=[_deny(_MAPS)]), NOT_FOUND)
+    assert _decisions(cache) == ["block", "allow", "allow"]
+    assert cache.snapshot_identity() == {"global_policy_id": "global-id"}
+    assert [r for r in caplog.records if r.levelname == "WARNING"] == []
+
+
+@pytest.mark.parametrize("failsafe", [False, True])
+def test_a_first_fetch_whose_flavor_answers_404(
+    failsafe: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without the global policy none is in force, and
+    ``mcp_block_on_uncertainty`` decides; with it, it applies alone."""
+    cache = MCPPolicyCache(mcp_block_on_uncertainty=failsafe)
+    _fetch(cache, NOT_FOUND, NOT_FOUND)
+    assert not cache.is_populated()
+    assert _decisions(cache) == ["block" if failsafe else "allow"] * 3
+    (said,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert said.startswith(FETCH_GLOBAL + "MCP calls are not checked against it")
+    caplog.clear()
+
+    cache = MCPPolicyCache(mcp_block_on_uncertainty=failsafe)
+    _fetch(cache, _global_doc(entries=[_deny(_MAPS)]), NOT_FOUND)
+    assert cache.is_populated()
+    assert _decisions(cache) == ["block", "allow", "allow"]
+    assert [r for r in caplog.records if r.levelname == "WARNING"] == []
+
+
 # ----- known_servers + lookup_known_name ---------------------------
 
 

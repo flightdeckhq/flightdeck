@@ -16410,11 +16410,13 @@ directive carries token-budget thresholds only), so a change applies to
 the sessions that start after it. A fetch that fails (the control plane
 cannot be reached, answers with an error, or with something that is no
 policy) never takes away a policy that is loaded: each scope, global
-and flavor, keeps the one it has until a fetch succeeds. A 404 says
-that a flavor has no policy of its own; for the global policy, which
-always exists, it is a failed fetch too. Fail-open: if the control
-plane is unreachable AND `FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the
-agent proceeds with no MCP enforcement, unless it was started with
+and flavor, keeps the one it has until a fetch succeeds. The global
+policy always exists, so a 404 for it is a failed fetch too. A 404 for
+a flavor says that the flavor has no policy of its own, but only when
+the global one was fetched in the same go: a wrong address or a proxy
+answers both with a 404. Fail-open: if the control plane is unreachable
+AND `FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with
+no MCP enforcement, unless it was started with
 `init(mcp_block_on_uncertainty=True)`. A flavor's
 `block_on_uncertainty` cannot apply there, because it is part of the
 policy that was not fetched. With the init argument every MCP server is

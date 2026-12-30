@@ -21,7 +21,14 @@ import {
 import { clearSessionPolicyCache } from "../mcp_policy.mjs";
 import { withCompactionCalls } from "./compaction_calls.mjs";
 import { safeCollectContext } from "./context.mjs";
-import { GATE_FLAG, finishControl, gateDecision, recordDirective, sendPendingControlEvents } from "./control.mjs";
+import {
+  DIRECTIVE_EVENTS_WAIT_MS,
+  GATE_FLAG,
+  finishControl,
+  gateDecision,
+  recordDirective,
+  sendPendingControlEvents,
+} from "./control.mjs";
 import { CLAUDE_CODE_EVENTS } from "./events.mjs";
 import { INTERRUPT_SETTLE_MS, finalTurns, oweInterruptedToolCalls, waitForInterruptedTurn } from "./interrupt.mjs";
 import { buildMcpToolCallPayload, resolveMcpToolIdentity } from "./mcp.mjs";
@@ -515,8 +522,11 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
     }
     // A session a directive stopped already ends with its own
     // session_end (close_reason directive_shutdown).
-    if (!(await finishControl({ cfg, sessionId, basePayload }))) {
+    const control = await finishControl({ cfg, sessionId, basePayload, waitMs: DIRECTIVE_EVENTS_WAIT_MS });
+    if (!control.stopped) {
       reachable = await postEvent(cfg.server, cfg.token, sessionId, sessionEndPayload(basePayload, hookEvent));
+    } else if (control.failed) {
+      reachable = false;
     }
     // The subagents' last chance to be reported under their own child
     // sessions, after the root's session_end so that a slow pass cannot

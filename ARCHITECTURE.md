@@ -4244,7 +4244,8 @@ tool event whose POST was in flight keeps the cancelled process's
 claim, which a subagent's `SubagentStop` or the `SessionEnd` worker
 takes over (see below and Tool calls and failures); a `session_start` that was not accepted is retried by the next
 hook; a subagent's `session_end` stays owed until a later hook sends it
-(see Subagent hooks); and the policy cache is written before the policy
+(see Subagent hooks), and so do the events of a directive (see
+Enforcement); and the policy cache is written before the policy
 events, so gating continues. Lost for good are the remaining
 `policy_mcp_warn` / `policy_mcp_block` events of a `SessionStart`. A
 `PreToolUse` that times out lets the tool call through, like every
@@ -4331,7 +4332,7 @@ transcript-turn POST after 25 s (`HOOK_FLUSH_DEADLINE_MS`; the SessionEnd
 worker uses 20 s) and leaves the rest to a later hook.
 
 Async hooks of a session can overlap with each other and with its
-`SessionEnd`, so two pieces of state guard them:
+`SessionEnd`, so three pieces of state guard them:
 
 - A turn's marker is claimed before its POST and names the claiming
   process; it is emptied once the server accepts the turn. When the POST
@@ -4357,6 +4358,9 @@ Async hooks of a session can overlap with each other and with its
   liveness check is a signal-0 probe of the pid: a reused pid reads as
   alive, and that turn is then lost as it would have been without the
   takeover.
+- The events a directive owes stay in the session's control state until
+  the server has accepted the last of them, under the same kind of claim
+  (see Enforcement).
 - `SessionEnd` leaves an ended-session marker with the session id. A
   hook of the same Claude Code session that starts after it reports
   under that id and skips the `session_start` backstop, so it neither
@@ -5177,8 +5181,8 @@ then, in a session with a recorded mint time, it sends its subagents'
 remaining turns, owed tool events and owed `session_end`s (see
 Subagent hooks). It never touches the session, `session_start` or
 policy markers, which a new session may own by then, and writes only
-the per-message `emitted-` markers, the owed subagent ends and the owed
-tool events. Because
+the per-message `emitted-` markers, the owed subagent ends, the owed
+tool events and the control state (see Enforcement). Because
 the hook itself never waits on the network it finishes inside the
 budget whatever the server does; the
 test suite asserts it returns under `SESSION_END_HOOK_BUDGET_MS` with
@@ -5993,6 +5997,33 @@ The events are built by the shared `core/directives.mjs` from Claude
 Code's words, which `claude_code/control.mjs` holds (see Shared modules). The
 policy event has the turn the directive arrived in, also when the next
 prompt's hook sends it (see Turns).
+
+They are owed from the moment the directive is recorded, in one write with
+the stop or the notice, until the server has accepted the last of them. A
+later hook of the session sends them (any but the gates, `SessionStart`,
+`SubagentStart` and `SubagentStop`), else the `SessionEnd` worker does. The
+sender holds the directive under its process id and notes each event as it
+is accepted, so a failed POST, or a kill at any point (Claude Code kills the
+pending async hooks of a print-mode or SDK run at its end), leaves the rest
+to another hook or the worker, which takes them over once that process is
+gone. Each event's `id` is derived
+from a key the directive gets when it is first taken
+(`uuid5(NAMESPACE_FLIGHTDECK,
+"flightdeck://claude-code/directive_event/<key>/<event type>")`), and its
+time is that moment, so every send of it is the same event, which the worker
+stores once. The `SessionEnd` worker, which no hook follows, waits up to
+three seconds for a live hook that holds a directive, and leaves the control
+state in place while something is still owed, for a hook that is still
+running. A stopped session is therefore closed with
+`directive_shutdown` whenever Claude Code runs `SessionEnd` and the server
+answers. When Claude Code or the machine dies first and no hook is left to
+send them, the session goes stale, then lost, and the reaper closes it (see
+Session state machine).
+
+A stopped subagent's events are sent the same way, by its own hooks and its
+`SubagentStop`, else by the `SessionEnd` worker's pass over the subagents.
+While they are owed, so is the end its `SubagentStop` recorded (see Subagent
+hooks).
 
 A subagent's hooks also apply the control state of the session that
 spawned it, so stopping a session stops its subagents.
@@ -14638,7 +14669,7 @@ holds that turn), `tool_call` and `mcp_tool_call` (from the
 `tool_use_id`, when the hook carries one), and a subagent's `session_end`
 (from the child's session id and the end's time). A `session_start`
 carries an id the plugin mints and keeps until the server acknowledges
-it. Its other events carry no id, so the worker generates one, and it
+it, and so do the events of a directive (see Enforcement). Its other events carry no id, so the worker generates one, and it
 stamps no `originating_event_id`.
 
 The field may name an event of another run: a sub-agent's `session_start`

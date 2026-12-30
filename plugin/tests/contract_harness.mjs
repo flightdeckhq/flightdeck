@@ -4,8 +4,8 @@
 // file that imports it runs in its own process (node --test), so the
 // temp root below is per file.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -526,4 +526,52 @@ export async function pollUntil(predicate, label, deadlineMs = 15000) {
     }
     await new Promise((r) => setTimeout(r, 20));
   }
+}
+
+/** Where a hook started with signalledAt leaves its pid before it sends itself the signal. */
+const signalledFile = (env) => join(env.TMPDIR, "signalled.txt");
+/**
+ * The hook environment ``env`` in which the hook sends itself ``signal``
+ * at its ``nth`` call of node:fs's ``fn`` on a path that holds ``part``,
+ * before the call or, with ``done``, after it.
+ */
+export function signalledAt(env, { fn, part, nth = 1, done = false, signal = "SIGKILL" }) {
+  const preload = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { ${fn}: real, writeFileSync, renameSync } = fs;
+    const file = ${JSON.stringify(signalledFile(env))};
+    const stop = () => {
+      writeFileSync(file + ".tmp", String(process.pid));
+      renameSync(file + ".tmp", file);
+      process.kill(process.pid, ${JSON.stringify(signal)});
+    };
+    let calls = 0;
+    fs.${fn} = (...args) => {
+      const hit = args.some((arg) => typeof arg === "string" && arg.includes(${JSON.stringify(part)})) && ++calls === ${nth};
+      if (hit && !${done}) stop();
+      const result = real(...args);
+      if (hit && ${done}) stop();
+      return result;
+    };
+    syncBuiltinESMExports();`;
+  return { ...env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(preload)}` };
+}
+
+/** The pid of the process of ``env`` that signalledAt stops, once it stands still. It goes on at the latest when the test ``t`` ends. */
+export async function stands(t, env) {
+  const file = signalledFile(env);
+  await pollUntil(() => existsSync(file), "the process at its point");
+  const pid = Number(readFileSync(file, "utf8"));
+  rmSync(file);
+  t.after(() => {
+    try {
+      process.kill(pid, "SIGCONT");
+    } catch {
+      /* it is done */
+    }
+  });
+  // It says so before it stops: a SIGCONT sent in between would be lost.
+  await pollUntil(() => execFileSync("ps", ["-o", "state=", "-p", String(pid)], { encoding: "utf8" }).startsWith("T"), "its stop");
+  return pid;
 }

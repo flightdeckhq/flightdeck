@@ -21,6 +21,7 @@ import {
   isSubagentEnded,
   markSessionStarted,
   markSubagentEnded,
+  owedDirectiveHeld,
   owedSubagentEndHeld,
   owedToolCallHeld,
   oweSubagentEnd,
@@ -1007,11 +1008,11 @@ export function subagentResumedAfterFinalTurn({ subagentTranscript, parentTransc
  * the marker for a later session (``laterMint``) and the flush deadline.
  * Returns "sent" (the end was accepted, refused for good, or carried by a
  * directive's stop), "failed" (a POST failed or the flush ran out of
- * time: the end is still owed), "pending" (a tool event of the execution
- * is still owed, being sent by a live hook or past the deadline: the end
- * waits for a later flush, so that it follows that event, and the caller
- * goes on) or "superseded" (the subagent was resumed meanwhile, and an
- * end now would close the resumed child).
+ * time: the end is still owed), "pending" (a tool event of the execution,
+ * or the stop's own events, are still owed, being sent by a live hook or
+ * past the deadline: the end waits for a later flush, so that it follows
+ * them, and the caller goes on) or "superseded" (the subagent was resumed
+ * meanwhile, and an end now would close the resumed child).
  */
 export async function finishSubagentExecution({ cfg, childBase, entry, bounds = {}, hookEvent = null }) {
   const { notBefore = null, laterMint = null, deadline = defaultFlushDeadline() } = bounds;
@@ -1074,7 +1075,9 @@ export async function finishSubagentExecution({ cfg, childBase, entry, bounds = 
   if (entry.ended !== false && !isSubagentEnded(childSessionId)) return "superseded";
   // A subagent a directive stopped has ended with that stop's own
   // session_end; send what it still owes and drop its control state.
-  if (await finishControl({ cfg, sessionId: childSessionId, basePayload: childBase })) return "sent";
+  const control = await finishControl({ cfg, sessionId: childSessionId, basePayload: childBase });
+  if (control.failed && control.stopped) return "failed";
+  if (control.stopped) return control.owed ? "pending" : "sent";
   const sent = await sendEvent(cfg.server, cfg.token, childSessionId, payload);
   return sent.accepted || refusedForGood(sent, entry.at) ? "sent" : "failed";
 }
@@ -1329,6 +1332,11 @@ export async function finishSubagentsAtSessionEnd({
       deadline,
     });
     if (tools.failed) return;
+    // One a directive stopped, and no SubagentStop ended, ends with the
+    // stop's own events. An end that is still pending sends them below.
+    if (ends.pending.includes(childBase.session_id)) continue;
+    const control = await finishControl({ cfg, sessionId: childBase.session_id, basePayload: childBase });
+    if (control.failed) return;
   }
   // An end a live hook holds, or that waits for a tool event one is still
   // sending, gets its last try once those hooks are done or dead (a hook
@@ -1337,7 +1345,8 @@ export async function finishSubagentsAtSessionEnd({
   // A hook still at work after that leaves the end to itself.
   if (ends.pending.length > 0) {
     const waitUntil = Math.min(Date.now() + SUBAGENT_OWED_END_WAIT_MS, deadline ?? Infinity);
-    const held = (child) => owedToolCallHeld(child) || owedSubagentEndHeld(outerSessionId, child);
+    const held = (child) =>
+      owedToolCallHeld(child) || owedDirectiveHeld(child) || owedSubagentEndHeld(outerSessionId, child);
     while (ends.pending.some(held) && Date.now() < waitUntil) {
       await new Promise((resolve) => setTimeout(resolve, SUBAGENT_RESUME_POLL_MS));
     }

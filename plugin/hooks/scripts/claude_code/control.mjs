@@ -5,10 +5,19 @@
 // prompts of a stopped session and show the user budget notices, and the
 // next regular hook sends the events the directive owes.
 
+import { NAMESPACE_FLIGHTDECK } from "../agent_id.mjs";
 import { boundedToken } from "../core/config.mjs";
 import { eventsForDirective as eventsInWords, stopCause } from "../core/directives.mjs";
-import { postEvent, postHeartbeat } from "../core/poster.mjs";
-import { clearControlState, readControlState, updateControlState } from "../core/state.mjs";
+import { postHeartbeat, sendEvent } from "../core/poster.mjs";
+import {
+  clearControlState,
+  readControlState,
+  readOwedDirectives,
+  settleOwedDirective,
+  takeOwedDirectives,
+  updateControlState,
+} from "../core/state.mjs";
+import { uuid5 } from "../uuid5.mjs";
 
 /** argv flag of the hook entries that only gate. */
 export const GATE_FLAG = "--gate";
@@ -107,35 +116,51 @@ export function eventsForDirective(directive, basePayload) {
 }
 
 /**
- * Send, once, the events the session's recorded directives owe. A
- * directive whose event the server did not accept goes back to
- * ``pending``, remembering the events already sent, so a later hook sends
- * the rest in order and none twice. They have the turn the directive
- * arrived in, not that of the hook sending them.
+ * The id of the ``type`` event of the owed directive ``key``, the same in
+ * every send of it: a hook killed after the server accepted the event
+ * leaves it owed, a later one sends it again, and the workers store an
+ * event id once.
+ */
+function directiveEventId(key, type) {
+  return uuid5(NAMESPACE_FLIGHTDECK, `flightdeck://claude-code/directive_event/${key}/${type}`);
+}
+
+/**
+ * Send the events the session's recorded directives owe. A directive stays
+ * owed, held by this process, until the server has accepted its last
+ * event, with the events already accepted noted beside it. So a failed
+ * POST, or a hook killed at any point, leaves the rest for a later hook,
+ * in order. One a live process holds is left to it. The events have the
+ * turn the directive arrived in, not that of the hook sending them.
+ * Returns whether a POST failed.
  */
 export async function sendPendingControlEvents({ cfg, sessionId, basePayload }) {
-  if (!cfg.enforcement) return;
-  if (!(readControlState(sessionId).pending?.length > 0)) return;
-  let taken = [];
-  updateControlState(sessionId, (state) => {
-    taken = Array.isArray(state.pending) ? state.pending : [];
-    return { ...state, pending: [] };
-  });
-  const unsent = [];
-  for (const directive of taken) {
+  if (!cfg.enforcement || readOwedDirectives(sessionId).length === 0) return { failed: false };
+  let failed = false;
+  for (const directive of takeOwedDirectives(sessionId)) {
+    const { key, at } = directive;
     const sent = new Set(Array.isArray(directive.sent) ? directive.sent : []);
-    for (const payload of eventsForDirective(directive, { ...basePayload, turn_id: directive.turnId })) {
-      if (sent.has(payload.event_type)) continue;
-      if (!(await postEvent(cfg.server, cfg.token, sessionId, payload))) {
-        unsent.push({ ...directive, sent: [...sent] });
+    const owed = eventsForDirective(directive, { ...basePayload, turn_id: directive.turnId }).filter(
+      (payload) => !sent.has(payload.event_type),
+    );
+    while (owed.length > 0) {
+      const payload = { ...owed[0], id: directiveEventId(key, owed[0].event_type), timestamp: at };
+      const result = await sendEvent(cfg.server, cfg.token, sessionId, payload);
+      if (!result.accepted) {
+        // Refused for its time, the event can never be stored with it: the
+        // next take gives the directive a new one.
+        const fresh = result.clockSkew ? { key: undefined, at: undefined } : {};
+        settleOwedDirective(sessionId, key, { ...directive, sent: [...sent], pid: null, ...fresh });
+        failed = true;
         break;
       }
       sent.add(payload.event_type);
+      owed.shift();
+      if (owed.length > 0) settleOwedDirective(sessionId, key, { ...directive, sent: [...sent] });
     }
+    if (owed.length === 0) settleOwedDirective(sessionId, key, null);
   }
-  if (unsent.length > 0) {
-    updateControlState(sessionId, (state) => ({ ...state, pending: [...unsent, ...(state.pending ?? [])] }));
-  }
+  return { failed };
 }
 
 /**
@@ -179,17 +204,35 @@ export async function gateDecision({ cfg, hookName, sessionIds, stopOnly = false
   return notices.length > 0 ? { systemMessage: notices.join("\n") } : null;
 }
 
+// How long the SessionEnd worker, which no hook follows, waits for a live
+// hook that is sending a directive's events: that hook can be killed when
+// Claude Code exits, and the worker then sends the rest. A hook spends at
+// most TIMEOUT_MS (2 s, core/poster.mjs) on a POST; one second is margin.
+export const DIRECTIVE_EVENTS_WAIT_MS = 3_000;
+const DIRECTIVE_EVENTS_POLL_MS = 50;
+
 /**
- * At the session's end (the SessionEnd worker): send what its directives
- * still owe and drop its control state. Returns true when a directive
- * stopped the session, whose session_end (close_reason
- * directive_shutdown) the stop's own events carry, so the caller sends
- * no other.
+ * At the end of a session, or of a subagent's execution: send what its
+ * directives still owe, and drop its control state once nothing is owed.
+ * For up to ``waitMs`` it waits for a live hook that holds a directive, and
+ * sends what a directive that arrives meanwhile owes. Returns ``stopped``,
+ * true when a directive stopped the session: the stop's own events carry
+ * its session_end (close_reason directive_shutdown), so the caller sends no
+ * other; ``owed``, true when some of them are not accepted yet; and
+ * ``failed``, true when that is because a POST failed.
  */
-export async function finishControl({ cfg, sessionId, basePayload }) {
-  if (!cfg.enforcement) return false;
-  await sendPendingControlEvents({ cfg, sessionId, basePayload });
+export async function finishControl({ cfg, sessionId, basePayload, waitMs = 0 }) {
+  if (!cfg.enforcement) return { stopped: false, owed: false, failed: false };
+  const deadline = Date.now() + waitMs;
+  let failed = false;
+  for (;;) {
+    ({ failed } = await sendPendingControlEvents({ cfg, sessionId, basePayload }));
+    if (failed || readOwedDirectives(sessionId).length === 0 || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, DIRECTIVE_EVENTS_POLL_MS));
+  }
   const stopped = Boolean(readControlState(sessionId).stopped);
-  clearControlState(sessionId);
-  return stopped;
+  const owed = readOwedDirectives(sessionId).length > 0;
+  // Kept while something is owed: a late hook of the session sends it.
+  if (!owed) clearControlState(sessionId);
+  return { stopped, owed, failed };
 }

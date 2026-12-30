@@ -787,13 +787,16 @@ function updateJsonObject(path, update, { removeWhenEmpty = false } = {}) {
 // Owed work. A hook records what it is about to send before its first
 // POST and drops the record once the server has answered; a record left
 // behind (a failed POST, a hook killed mid-way) is sent by a later hook
-// of the same session, or by the SessionEnd worker. Two kinds:
+// of the same session, or by the SessionEnd worker. Three kinds:
 //   * subagent ends (``subagent-ends-<outer session>.json``, keyed by
 //     child session id): SubagentStop's child session_end, owed until the
 //     child's turns are sent and the end is accepted;
 //   * tool events (``tool-calls-<session>.json``, keyed by tool_use_id):
 //     a tool_call or mcp_tool_call until the server has answered, rebuilt
-//     from the record and the transcript after a failed POST.
+//     from the record and the transcript after a failed POST;
+//   * the events of a directive (``pending`` in the session's control
+//     state, written with the stop or notice itself), until the server
+//     has every one of them.
 // One file per session and kind, absent when nothing is owed. Each record
 // names the process working on it (``pid``, null once released) and is
 // taken over like a turn's claim: only from a process that is gone.
@@ -938,6 +941,45 @@ export function releaseOwedToolCall(sessionId, toolUseId) {
 /** Forget an owed tool event: the server accepted it, or refused it for good. */
 export function dropOwedToolCall(sessionId, toolUseId) {
   dropOwed(OWED_TOOL_CALLS, sessionId, toolUseId);
+}
+
+/** The directives of ``sessionId`` whose events are owed, in the order they arrived. */
+export function readOwedDirectives(sessionId) {
+  return pendingOf(readControlState(sessionId));
+}
+
+function pendingOf(controlState) {
+  return Array.isArray(controlState.pending) ? controlState.pending : [];
+}
+
+/**
+ * Take, for this process, the owed directives of ``sessionId`` no live
+ * process holds. The first take gives each the ``key`` and the time
+ * (``at``) all its events are sent with, whichever process sends them.
+ */
+export function takeOwedDirectives(sessionId) {
+  let taken = [];
+  updateControlState(sessionId, (state) => {
+    const pending = pendingOf(state).map((entry) =>
+      heldByAnother(entry) ? entry : { key: randomUUID(), at: new Date().toISOString(), ...entry, pid: process.pid },
+    );
+    taken = pending.filter((entry) => entry.pid === process.pid);
+    return { ...state, pending };
+  });
+  return taken;
+}
+
+/** Keep ``entry`` in place of the owed directive ``key``, or forget it (null): the server has its events. */
+export function settleOwedDirective(sessionId, key, entry) {
+  updateControlState(sessionId, (state) => ({
+    ...state,
+    pending: pendingOf(state).flatMap((owed) => (owed.key !== key ? [owed] : entry ? [entry] : [])),
+  }));
+}
+
+/** Whether a live process is still sending the events of a directive ``sessionId`` owes. */
+export function owedDirectiveHeld(sessionId) {
+  return readOwedDirectives(sessionId).some(heldByAnother);
 }
 
 /**

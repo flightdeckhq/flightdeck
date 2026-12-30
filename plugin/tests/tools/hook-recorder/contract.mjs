@@ -181,6 +181,7 @@ const USER = (kind) => ({
 const ASSISTANT = {
   ...RECORD,
   requestId: VALUE,
+  requestSessionId: VALUE,
   requestedModel: VALUE,
   effort: VALUE,
   isApiErrorMessage: VALUE,

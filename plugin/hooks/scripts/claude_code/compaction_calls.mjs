@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { isRealModel } from "./transcript.mjs";
+import { isRealModel, jsonlLines } from "./transcript.mjs";
 
 // The agent id Claude Code gives its own calls, and the directory they are in.
 const OWN_CALLS = "model-calls";
@@ -28,7 +28,7 @@ function ownCallsOf(transcriptPath) {
   return { file: join(subagents, OWN_CALLS, OWN_CALLS_FILE), agentId };
 }
 
-/** The records of ``file`` by uuid, in file order; none when it cannot be read. */
+/** The records of ``file`` by uuid, in file order, each with its ``offset``; none when it cannot be read. */
 function readByUuid(file) {
   const records = new Map();
   let text;
@@ -37,11 +37,10 @@ function readByUuid(file) {
   } catch {
     return records;
   }
-  for (const line of text.split("\n")) {
-    if (!line) continue;
+  for (const [line, offset] of jsonlLines(text)) {
     try {
       const record = JSON.parse(line);
-      if (typeof record?.uuid === "string") records.set(record.uuid, record);
+      if (typeof record?.uuid === "string") records.set(record.uuid, { ...record, offset });
     } catch {
       // A line Claude Code is still writing.
     }
@@ -98,6 +97,9 @@ function readCompactionCalls(transcriptPath) {
     const { model, output_config: outputConfig } = request.attachment.sent;
     calls.push({
       messageId: record.uuid,
+      file: OWN_CALLS_FILE,
+      offset: record.offset,
+      copied: null,
       querySource: COMPACTION,
       model: isRealModel(model) ? model : null,
       requestedModel: null,

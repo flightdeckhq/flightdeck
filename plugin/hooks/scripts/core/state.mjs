@@ -204,12 +204,13 @@ export function ephemeralSessionId(cwd) {
 
 /**
  * Return the session id stored under ``markerKey``, minting a uuid4 and
- * storing it when there is none yet. With ``recordMint`` (the hook is a
- * SessionStart) a minted session also records when it was minted (see
- * readSessionMintTime). Throws when the directory or file cannot be used;
- * the caller then falls back to ephemeralSessionId.
+ * storing it when there is none yet. With ``lookAtMint`` (the hook is a
+ * SessionStart) a minted session also records when it was minted and what
+ * ``lookAtMint()`` found on disk then (see readSessionMint). Throws when
+ * the directory or file cannot be used; the caller then falls back to
+ * ephemeralSessionId.
  */
-export function readOrCreateSessionMarker(markerKey, { recordMint = false } = {}) {
+export function readOrCreateSessionMarker(markerKey, { lookAtMint = null } = {}) {
   const dir = stateDir();
   const file = join(dir, `session-${markerKey}.txt`);
   // Owner-only: the directory holds session markers, the cached
@@ -227,9 +228,9 @@ export function readOrCreateSessionMarker(markerKey, { recordMint = false } = {}
     /* fall through to create */
   }
   const candidate = randomUUID();
-  // The mint time is written before the marker, so a hook that reads the
+  // The mint is written before the marker, so a hook that reads the
   // marker always finds it.
-  const minted = recordMint && writeSessionMintTime(candidate);
+  const minted = lookAtMint !== null && writeSessionMint(candidate, lookAtMint());
   try {
     const fd = openSync(file, "wx");
     try {
@@ -275,18 +276,20 @@ function removeStateFile(name) {
 }
 
 // ---------------------------------------------------------------------
-// Session mint time. A session SessionStart mints records when, so its
-// flushes can tell the transcript turns that ran in it from the turns of
-// a resumed conversation's earlier sessions: a turn is reported only
-// under the session that was current when it ran. Kept under the
-// Flightdeck session id rather than the marker key, so the SessionEnd
-// worker and a hook that runs after SessionEnd, which no longer have the
-// marker, still find it; SessionEnd leaves it to the prune.
+// Session mint. A session SessionStart mints records when, and how much of
+// its conversation was on disk, so its flushes can tell the transcript
+// turns that ran in it from the turns of a resumed conversation's earlier
+// sessions: a turn is reported only under the session that was current
+// when it ran. Kept under the Flightdeck session id rather than the marker
+// key, so the SessionEnd worker and a hook that runs after SessionEnd,
+// which no longer have the marker, still find it; SessionEnd leaves it to
+// the prune. The file is the time on one line and the rest as JSON on the
+// next.
 // ---------------------------------------------------------------------
 
-function writeSessionMintTime(sessionId) {
+function writeSessionMint(sessionId, found) {
   try {
-    writeFileSync(join(stateDir(), `minted-${sessionId}.txt`), new Date().toISOString());
+    writeFileSync(join(stateDir(), `minted-${sessionId}.txt`), `${new Date().toISOString()}\n${JSON.stringify(found)}`);
     return true;
   } catch {
     return false; // the session's flushes then send every unsent turn
@@ -294,16 +297,20 @@ function writeSessionMintTime(sessionId) {
 }
 
 /**
- * When ``sessionId`` was minted, in epoch milliseconds, or null when it
- * recorded no time: a session minted by a hook other than SessionStart,
- * a marker an earlier plugin release wrote, or an id given through
- * CLAUDE_SESSION_ID by something other than the SessionEnd hand-off.
+ * What ``sessionId`` recorded when it was minted: ``at``, in epoch
+ * milliseconds, and what the hook found on disk (session.mjs
+ * conversationOnDisk), whose ``sizes`` an earlier plugin release did not
+ * record. Null when it recorded nothing: a session minted by a hook other
+ * than SessionStart, a marker an earlier plugin release wrote, or an id
+ * given through CLAUDE_SESSION_ID by something other than the SessionEnd
+ * hand-off.
  */
-export function readSessionMintTime(sessionId) {
+export function readSessionMint(sessionId) {
   if (!sessionId) return null;
   try {
-    const at = Date.parse(readFileSync(join(stateDir(), `minted-${sessionId}.txt`), "utf8").trim());
-    return Number.isFinite(at) ? at : null;
+    const [time, found] = readFileSync(join(stateDir(), `minted-${sessionId}.txt`), "utf8").split("\n");
+    const at = Date.parse(time.trim());
+    return Number.isFinite(at) ? { ...(found && JSON.parse(found)), at } : null;
   } catch {
     return null;
   }

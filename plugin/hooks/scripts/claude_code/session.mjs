@@ -4,6 +4,8 @@
 // SessionEnd, and the session_start backstop.
 
 import { randomUUID } from "node:crypto";
+import { readdirSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 
 import { PLUGIN_VERSION } from "../core/config.mjs";
 import { sendEvent } from "../core/poster.mjs";
@@ -23,10 +25,11 @@ import {
   readEndedMarker,
   readOrCreateSessionMarker,
   readSessionMarker,
-  readSessionMintTime,
+  readSessionMint,
   touchSessionFiles,
 } from "../core/state.mjs";
 import { safeCollectContext } from "./context.mjs";
+import { subagentTranscriptsDir } from "./subagent.mjs";
 
 // ---------------------------------------------------------------------
 // Session id: uuid4 random, cached once per Claude Code invocation
@@ -102,11 +105,12 @@ export function getSessionId(hookEvent = {}) {
   }
 
   try {
-    // A session SessionStart mints records when, so its flushes skip the
-    // turns of a resumed conversation's earlier sessions. One that any
-    // other hook mints records nothing: its conversation was already
-    // running, so its start time is unknown.
-    const sessionId = readOrCreateSessionMarker(markerKey, { recordMint: isStart });
+    // A session SessionStart mints records what there was before it, so its
+    // flushes skip the turns of a resumed conversation's earlier sessions.
+    // One that any other hook mints records nothing: its conversation was
+    // already running, so where it started is unknown.
+    const lookAtMint = isStart ? () => conversationOnDisk(hookEvent) : null;
+    const sessionId = readOrCreateSessionMarker(markerKey, { lookAtMint });
     // SessionEnd may have run between the check above and the marker
     // read; the ended id wins then too.
     const endedMeanwhile = isStart ? null : readEndedMarker(markerKey);
@@ -123,29 +127,63 @@ function hookEventName(hookEvent) {
   return hookEvent.hook_event_name || hookEvent.event || "";
 }
 
+// How a conversation begins that has no earlier turns.
+const NEW_CONVERSATION_SOURCES = new Set(["startup", "clear"]);
+
 /**
- * The mint time of a later Flightdeck session that has taken this Claude
- * Code session over from ``sessionId``, or null when there is none (or
- * it recorded no mint time). A later session is named by the marker
+ * How much of a conversation is on disk as its SessionStart runs:
+ * ``sizes``, the bytes of its transcript, its subagents' transcripts and
+ * the record of the calls Claude Code made for itself, by file name. Claude
+ * Code only appends to these files, so what lies within those bytes ran
+ * before the session and what follows them ran in it. Claude Code writes
+ * the history of a print-mode fork only with the fork's first prompt:
+ * ``copyInto`` names the transcript it is still to be written to.
+ */
+function conversationOnDisk({ transcript_path: transcript, source }) {
+  const sizes = {};
+  const dir = subagentTranscriptsDir(transcript);
+  if (!dir) return {};
+  const measure = (path) => {
+    try {
+      sizes[basename(path)] = statSync(path).size;
+    } catch {
+      /* not there yet */
+    }
+  };
+  measure(transcript);
+  try {
+    for (const name of readdirSync(dir, { recursive: true })) {
+      if (/\.jsonl(\.record)?$/.test(name)) measure(join(dir, name));
+    }
+  } catch {
+    /* no subagents */
+  }
+  const main = basename(transcript);
+  const copyDue = !(main in sizes) && !NEW_CONVERSATION_SOURCES.has(source);
+  return { sizes, ...(copyDue && { copyInto: main }) };
+}
+
+/**
+ * The mint (readSessionMint) of a later Flightdeck session that has taken
+ * this Claude Code session over from ``sessionId``, or null when there is
+ * none (or it recorded none). A later session is named by the marker
  * while it runs and, once its SessionEnd has deleted the marker, by the
- * ended-session marker; of the two, the earlier mint wins. The
- * ended-session marker never names a session older than ``sessionId``
- * to a process still reporting under it: SessionStart removes it before
- * minting, and each SessionEnd overwrites it. A process that keeps
- * reporting under ``sessionId`` after a resume minted a new session (the
- * SessionEnd worker, a late hook) sends no turn that ran at or after it:
- * that turn is the new session's.
+ * ended-session marker. The marker is read first, so when the two name
+ * different ones its own is the earlier. The ended-session marker never
+ * names a session older than ``sessionId`` to a process still reporting
+ * under it: SessionStart removes it before minting, and each SessionEnd
+ * overwrites it. A process that keeps reporting under ``sessionId`` after
+ * a resume minted a new session (the SessionEnd worker, a late hook) sends
+ * no turn that ran after it: that turn is the new session's.
  */
 export function laterSessionMint(hookEvent, sessionId) {
   const nativeId = claudeCodeSessionId(hookEvent);
   const markerKey = nativeId ? markerKeyFor(nativeId) : cwdMarkerKey(process.cwd());
-  let earliest = null;
   for (const later of [readSessionMarker(markerKey), readEndedMarker(markerKey)]) {
-    if (!later || later === sessionId) continue;
-    const mint = readSessionMintTime(later);
-    if (mint !== null && (earliest === null || mint < earliest)) earliest = mint;
+    const mint = later && later !== sessionId ? readSessionMint(later) : null;
+    if (mint !== null) return mint;
   }
-  return earliest;
+  return null;
 }
 
 /**

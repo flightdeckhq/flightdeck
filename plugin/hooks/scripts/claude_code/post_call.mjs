@@ -210,43 +210,59 @@ function buildContent(turn, captureToolInputs) {
 //   * a turn ingestion refuses as invalid is never retried, so it cannot
 //     hold back the turns after it (refusedForGood);
 //   * a turn is sent only under the session that was current when it
-//     ran: with ``notBefore`` (the mint time of the session the flush
-//     reports under) an earlier turn is not sent, and with ``notAfter``
-//     (the mint time of a later session that has taken the conversation
-//     over) neither is a turn at or after it.
+//     ran: with ``notBefore`` (the mint of the session the flush reports
+//     under) an earlier turn is not sent, and with ``notAfter`` (the mint
+//     of a later session that has taken the conversation over) neither is
+//     a turn that ran after it.
 // ---------------------------------------------------------------------
 
 /**
- * True when ``turn`` ran before ``notBefore`` (epoch milliseconds). A
- * turn whose time the transcript does not give is taken as current.
+ * Whether ``turn`` ran "before" or "after" a session was minted
+ * (``mint``, state.mjs readSessionMint); null when nothing tells. What the
+ * transcript held at the mint ran before it, and what was added since ran
+ * after it, but for the copied turns a fork's transcript starts with when
+ * it was written after the mint. The clock takes no part, since it can be
+ * set back between the mint and a turn. A turn's time is compared only
+ * where nothing else tells: in such a fork's transcript when Claude Code
+ * marks no copied turn, and for a mint an earlier release recorded,
+ * without the sizes.
  */
-export function ranBefore(turn, notBefore) {
-  if (notBefore == null) return false;
+function sideOfMint(turn, mint) {
+  if (mint.sizes) {
+    const size = mint.sizes[turn.file];
+    if (size !== undefined) return turn.offset < size ? "before" : "after";
+    if (mint.copyInto !== turn.file) return "after";
+    if (turn.copied !== null) return turn.copied ? "before" : "after";
+  }
   const at = Date.parse(turn.lastTimestamp);
-  return Number.isFinite(at) && at < notBefore;
+  if (!Number.isFinite(at)) return null;
+  return at < mint.at ? "before" : "after";
 }
 
-/** True when ``turn`` ran at or after ``notAfter``; an unknown time is taken as before it. */
-export function ranAtOrAfter(turn, notAfter) {
-  if (notAfter == null) return false;
-  const at = Date.parse(turn.lastTimestamp);
-  return Number.isFinite(at) && at >= notAfter;
+/** Whether ``turn`` ran before the mint ``notBefore``; one that cannot be told is taken as current. */
+function ranBefore(turn, notBefore) {
+  return notBefore !== null && sideOfMint(turn, notBefore) === "before";
+}
+
+/** Whether ``turn`` ran after the mint ``notAfter``; one that cannot be told is taken as before it. */
+function ranAfter(turn, notAfter) {
+  return notAfter !== null && sideOfMint(turn, notAfter) === "after";
 }
 
 /**
  * Read a transcript's turns (``read()``) between two looks at the
  * conversation's marker (``laterMint()``, see laterSessionMint), and
- * return them with ``notAfter``, the earliest mint of a later session
- * either look found. A session's marker is written before any of its
- * turns, so a later session minted while the transcript was read is seen
- * by the second look before any of its turns can be in what was read.
+ * return them with ``notAfter``, the mint of the later session the looks
+ * found, the first look's when they found two. A session's marker is
+ * written before any of its turns, so a later session minted while the
+ * transcript was read is seen by the second look before any of its turns
+ * can be in what was read.
  */
 export function readTurnsBounded(read, laterMint = null) {
   const before = laterMint ? laterMint() : null;
   const turns = read();
   const after = laterMint ? laterMint() : null;
-  const found = [before, after].filter((t) => t != null);
-  return { turns, notAfter: found.length > 0 ? Math.min(...found) : null };
+  return { turns, notAfter: before ?? after };
 }
 
 /**
@@ -283,11 +299,11 @@ export function defaultFlushDeadline(now = Date.now()) {
  * ``{complete, failed}``: ``complete`` when every turn in scope was sent,
  * refused or left to a live claimant; ``failed`` when a POST failed and
  * the flush stopped there (the deadline stops it without ``failed``).
- * ``notBefore`` is the mint time of the session the flush reports under,
- * null when it recorded none, and ``notAfter`` the mint time of a later
- * session that has taken the conversation over (readTurnsBounded), null
- * when there is none; ``reclaimOrphaned`` takes over the claims of hooks
- * that died before confirming their turn.
+ * ``notBefore`` is the mint of the session the flush reports under
+ * (state.mjs readSessionMint), null when it recorded none, and ``notAfter``
+ * that of a later session that has taken the conversation over
+ * (readTurnsBounded), null when there is none; ``reclaimOrphaned`` takes
+ * over the claims of hooks that died before confirming their turn.
  */
 export async function flushPostCallTurns({
   cfg,
@@ -328,7 +344,7 @@ export async function flushPostCallTurns({
         .slice(seen - 1)
         .filter(
           (t) =>
-            !t.synthetic && !ranBefore(t, notBefore) && !ranAtOrAfter(t, notAfter) && !isTurnEmitted(t.messageId),
+            !t.synthetic && !ranBefore(t, notBefore) && !ranAfter(t, notAfter) && !isTurnEmitted(t.messageId),
         ).length;
       process.stderr.write(
         `flightdeck: transcript flush deadline reached; ${unflushed} transcript turn(s) left unflushed.\n`,
@@ -345,7 +361,7 @@ export async function flushPostCallTurns({
     }
     // A turn of the later session that has taken the conversation over:
     // that session's own hooks send it.
-    if (ranAtOrAfter(turn, notAfter)) continue;
+    if (ranAfter(turn, notAfter)) continue;
     if (!markEmittedTurn(turn.messageId)) {
       // Claimed by another hook. Only SubagentStop and the SessionEnd
       // worker take over a claim, and only one whose process is gone.

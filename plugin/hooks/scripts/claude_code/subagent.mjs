@@ -544,7 +544,7 @@ export function subagentChildBase({
 
 /**
  * SubagentStart and SubagentStop. ``basePayload`` is the outer session's;
- * ``notBefore`` is its mint time, null when it recorded none;
+ * ``notBefore`` is its mint, null when it recorded none;
  * ``laterMint`` looks for a later session that has taken the
  * conversation over (laterSessionMint); no transcript POST starts after
  * ``deadline``. Returns
@@ -640,7 +640,7 @@ async function startSubagent({ cfg, hookEvent, outerSessionId, childBase, role, 
     const run = { subagentTranscript, parentTranscript: hookEvent.transcript_path, role };
     // When the subagent ran last, for one that has: under this session (its
     // ended marker) or, with turns older than it, under an earlier one.
-    const since = resumed ? subagentEndedAt(childSessionId) : bounds.notBefore;
+    const since = resumed ? subagentEndedAt(childSessionId) : (bounds.notBefore?.at ?? null);
     if (since !== null) await waitForResumePrompt({ ...run, since });
     const resumeMessage = subagentResumeMessage({ ...run, since });
     if (resumeMessage !== null) {
@@ -1004,7 +1004,7 @@ export function subagentResumedAfterFinalTurn({ subagentTranscript, parentTransc
  * end): send the turns of its transcript no hook has sent, then, once
  * they are all sent, its session_end, so the end follows every call it
  * closes. ``hookEvent`` is SubagentStop's own, absent on a retry;
- * ``bounds`` holds the session's mint time (``notBefore``), the look at
+ * ``bounds`` holds the session's mint (``notBefore``), the look at
  * the marker for a later session (``laterMint``) and the flush deadline.
  * Returns "sent" (the end was accepted, refused for good, or carried by a
  * directive's stop), "failed" (a POST failed or the flush ran out of
@@ -1258,7 +1258,7 @@ export async function sendOwedSubagentEnds({
  * killed with the session has no SubagentStop to send them), then once
  * more any end left to a live hook, or waiting for a tool event one was
  * still sending, and that of an interrupted subagent that still has not
- * ended. Only for a session with a mint time: without that bound the
+ * ended. Only for a session with a mint: without that bound the
  * pass could send an earlier session's turns under this session's
  * children. ``laterMint`` looks for a later session a resume has minted
  * meanwhile, whose turns the pass leaves to it.
@@ -1294,7 +1294,8 @@ export async function finishSubagentsAtSessionEnd({
     const transcript = join(dir, name);
     try {
       // Not written since the session began: none of its turns ran in it.
-      if (statSync(transcript).mtimeMs < notBefore) continue;
+      const { size, mtimeMs } = statSync(transcript);
+      if (notBefore.sizes ? size <= notBefore.sizes[name] : mtimeMs < notBefore.at) continue;
     } catch {
       continue;
     }

@@ -14,7 +14,7 @@ import {
   isSubagentEnded,
   markerKeyFor,
   pruneStateDir,
-  readSessionMintTime,
+  readSessionMint,
   recordModelSwitch,
   swapSessionCwd,
 } from "../core/state.mjs";
@@ -218,16 +218,16 @@ export async function dispatchHookEvent({ cfg, hookEvent, input, sessionEndWorke
   }
 
   let sessionId = outerSessionId;
-  // When the outer session was minted, null when it recorded no time.
+  // The outer session's mint, null when it recorded none.
   // Every transcript flush of this hook, the root's and a subagent's,
   // sends only the turns that ran after it: a turn is reported only under
   // the session that was current when it ran (ARCHITECTURE.md, Plugin >
   // Subagent hooks).
-  const notBefore = readSessionMintTime(outerSessionId);
+  const notBefore = readSessionMint(outerSessionId);
   // A process that keeps reporting under this session after a resume
   // minted a later one (the SessionEnd worker, a hook that started before
   // the resume) sends none of the later session's turns: each transcript
-  // read is bounded by that session's mint time (readTurnsBounded).
+  // read is bounded by that session's mint (readTurnsBounded).
   const laterMint = () => laterSessionMint(hookEvent, outerSessionId);
   // ``transcriptPath`` defaults to the parent's transcript path
   // from hookEvent. When the hook fires inside subagent context,

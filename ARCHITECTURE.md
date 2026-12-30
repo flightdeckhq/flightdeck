@@ -4414,21 +4414,36 @@ resuming that conversation (Claude Code keeps its session id on
 same Flightdeck session; in the `$TMPDIR` fallback a reboot clears the
 marker.
 
-A session that `SessionStart` mints also records when: the time is
-written to `minted-${sessionId}.txt` before the marker itself, so any
-hook that reads the marker finds it. It is keyed on the Flightdeck
+A session that `SessionStart` mints also records when, and how much of its
+conversation was on disk: the size of its transcript, of its subagents'
+transcripts and of Claude Code's record of its own calls (see Per-turn
+flush). This mint is written to `minted-${sessionId}.txt` before the marker
+itself, so any hook that reads the marker finds it. It is keyed on the Flightdeck
 session id rather than on the marker, so the SessionEnd worker and a
 hook that runs after `SessionEnd`, which no longer have the marker,
 still find it, and it is not deleted at `SessionEnd`; the seven-day
 prune removes it. Every transcript flush of the session sends only the
-turns that ran after that time (see Subagent hooks). The mint time and
-the transcript's record times come from the same machine clock, so a
-clock that steps back by Δ after `SessionStart` loses up to Δ of that
-session's first turns, whose times read as before the mint. A session
-minted by any other hook records no time, since its conversation was
+turns that ran after the mint (see Subagent hooks). A session
+minted by any other hook records none, since its conversation was
 already running when the marker was written (as when the marker was
 pruned), and neither does a marker an earlier plugin release wrote; such
 a session's flushes send every unsent turn of the transcript.
+
+Whether a turn ran before or after a mint is read from where it stands, not
+from its time, since a machine's clock can be set back at any moment and the
+session's first turns would then read as older than the session. Claude Code
+only appends to these files, so a turn whose first record lies within the
+size recorded at the mint ran before it, and every other one ran after it; a
+file that was not there then holds only later turns. The exception is the
+transcript of a fork. `claude --resume <id> --fork-session` writes the
+history of the conversation it forks from only with the fork's first prompt,
+after `SessionStart`. Claude Code names that conversation on each assistant
+record it copies (`requestSessionId`, differing from the record's own
+`sessionId`), and in such a transcript those turns ran before the mint and
+the others after it. The times are compared only where neither rule can
+tell: in a fork's transcript written after the mint that marks no copy (a
+Claude Code without that field), and for a mint an earlier plugin release
+recorded, which holds the time alone.
 
 ### `session_start` with context
 
@@ -4907,17 +4922,18 @@ resumed child.
 
 **Never misfiled.** A transcript turn is sent only under the Flightdeck
 session that was current when it ran. A flush in a session with a
-recorded mint time (see Session identity) skips every turn that ran
+recorded mint (see Session identity) skips every turn that ran
 before it, for the root and its subagents alike, and writes to the
 hook's stderr how many of them it has no record of sending. The other
 end is bounded too: a process that goes on reporting under a session
 after a resume has minted a later one (the `SessionEnd` worker, or a
 hook that started before the resume) looks at the conversation's marker
-before and after each transcript read, and sends no turn that ran at or
-after the later session's mint; that session sends it. The look finds a
+before and after each transcript read, and sends no turn that ran after
+the later session's mint; that session sends it. The look finds a
 later session in the marker while it runs and, once its `SessionEnd`
 has deleted the marker, in the ended-session marker (see Hook
-configuration); when both name one, the earlier mint applies. A
+configuration); when the two markers, or the two looks, name different
+sessions, the one read first applies, which is the earlier. A
 session's marker is written before any of its turns, and its
 ended-session marker before the marker is deleted, so whenever one of
 its turns is in what was read, the second look sees that session, unless
@@ -4928,11 +4944,11 @@ after its parent's session changed sends only its new turns, under its
 new child, and a turn still unsent when its session ends is never sent:
 it is dropped rather than filed under a later session that did not exist
 when it ran. Its last chance is the `SessionEnd` worker: after the
-root's `session_end` it flushes every subagent transcript written since
-the mint (the `agent-<agent_id>.jsonl` files under
+root's `session_end` it flushes every subagent transcript that has grown
+since the mint (the `agent-<agent_id>.jsonl` files under
 `<parent>/subagents/`, nested subagents included, each subagent's role
 read from its meta file's `agentType`), taking over orphaned claims, and
-sends the ends still owed. A session without a mint time skips that
+sends the ends still owed. A session without a mint skips that
 pass.
 
 **Interrupted subagents.** Claude Code runs no `SubagentStop` for a
@@ -4990,7 +5006,7 @@ copied to another machine has none. Two rules keep a lost marker from
 counting a call twice or in the wrong session. A flush sends only the
 turns that ran after its session was minted (see Subagent hooks), so
 a resumed conversation does not send its history again under the new
-session; a session without a recorded mint time re-reads its whole
+session; a session without a recorded mint re-reads its whole
 transcript. And each turn's `post_call` carries an event id derived
 from the model call's message id (`uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://claude-code/post_call/<message id>")`), so every copy of
@@ -5035,7 +5051,7 @@ version that writes no such file has its compactions' tokens uncounted.
 
 Every flush reads the file together with the transcript and sends each
 compaction call among the turns, in time order and under the same rules
-(once, retried, bounded by the session's mint time), so it counts in
+(once, retried, bounded by the session's mint), so it counts in
 `tokens_used_session` too. Its `post_call` has the request's model as
 `model` and `model_requested`, no `model_served` (the record does not name
 the model that answered), `provider_metadata.query_source` = `compact`, the
@@ -5181,7 +5197,7 @@ hook script as a detached worker process (`observe_cli.mjs
 `CLAUDE_SESSION_ID`). The worker flushes any transcript turns that
 `Stop` or `PostToolUse` had not yet emitted as `post_call` events,
 sends the session's owed tool events, and POSTs the `session_end`;
-then, in a session with a recorded mint time, it sends its subagents'
+then, in a session with a recorded mint, it sends its subagents'
 remaining turns, owed tool events and owed `session_end`s (see
 Subagent hooks). It never touches the session, `session_start` or
 policy markers, which a new session may own by then, and writes only

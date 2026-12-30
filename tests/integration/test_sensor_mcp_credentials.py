@@ -1,0 +1,242 @@
+"""The credentials of an MCP server that a request names never reach the
+database.
+
+``init()`` and ``patch()`` against the dev stack, the SDKs' own clients, the
+providers mocked at the HTTP boundary with respx: sensor -> ingestion ->
+NATS -> workers -> database -> query API run for real. The provider gets the
+token, the header values and the URL as the caller wrote them; the stored
+row, its content and what ``GET /v1/events/:id/content`` serves hold none of
+them, and with capture off there is no content at all.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import json
+import os
+import urllib.error
+import urllib.request
+import uuid
+from typing import TYPE_CHECKING, Any
+
+import flightdeck_sensor
+import httpx
+import openai
+import pytest
+import respx
+
+from .conftest import (
+    API_URL,
+    INGESTION_URL,
+    TOKEN,
+    auth_headers,
+    delete_flavor_data,
+    query_rows,
+    wait_until,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+HAS_INTERACTIONS = (
+    importlib.util.find_spec("google") is not None
+    and importlib.util.find_spec("google.genai") is not None
+    and importlib.util.find_spec("google.genai._gaos") is not None
+)
+
+PASSWORD = "e2e-password-7f3a91"
+KEY = "e2e-querykey-91bc27"
+BEARER = "e2e-bearer-5d20e4"
+HEADER = "e2e-header-c4e815"
+OAUTH = "e2e-oauth-2b6f73"
+SECRETS = (PASSWORD, KEY, BEARER, HEADER, OAUTH)
+URL = f"https://user:{PASSWORD}@mcp.example.com/mcp?api_key={KEY}"
+HEADERS = {"Authorization": f"Bearer {BEARER}", "X-Api-Key": HEADER}
+# What is stored of the two.
+SHOWN_URL = "https://mcp.example.com/mcp"
+SHOWN_HEADERS = {"Authorization": "<redacted>", "X-Api-Key": "<redacted>"}
+
+OPENAI_TOOL = {
+    "type": "mcp",
+    "server_label": "docs",
+    "server_url": URL,
+    "authorization": OAUTH,
+    "headers": HEADERS,
+    "allowed_tools": ["search"],
+    "require_approval": "never",
+}
+OPENAI_STORED = {
+    **OPENAI_TOOL,
+    "server_url": SHOWN_URL,
+    "authorization": "<redacted>",
+    "headers": SHOWN_HEADERS,
+}
+GEMINI_TOOL = {"type": "mcp_server", "name": "docs", "url": URL, "headers": HEADERS}
+GEMINI_STORED = {**GEMINI_TOOL, "url": SHOWN_URL, "headers": SHOWN_HEADERS}
+# How long an event takes to reach the database through the stack.
+LANDED_S = 20.0
+
+
+class Providers:
+    """The mock APIs. Their answers repeat the request's tools."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    def openai(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.sent.append(body)
+        text = {"type": "output_text", "text": "hello", "annotations": []}
+        message = {
+            "type": "message",
+            "id": "msg_1",
+            "status": "completed",
+            "role": "assistant",
+            "content": [text],
+        }
+        answer = {
+            "id": "resp_1",
+            "object": "response",
+            "created_at": 1,
+            "model": body["model"],
+            "status": "completed",
+            "output": [message],
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": body["tools"],
+            "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
+        }
+        return httpx.Response(200, json=answer)
+
+    def gemini(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.sent.append(body)
+        text = {"type": "text", "text": "hello"}
+        answer = {
+            "id": "int_1",
+            "object": "interaction",
+            "model": body["model"],
+            "status": "completed",
+            "steps": [{"type": "model_output", "content": [text]}],
+            "tools": body["tools"],
+            "usage": {"total_input_tokens": 3, "total_output_tokens": 2, "total_tokens": 5},
+        }
+        return httpx.Response(200, json=answer)
+
+
+@pytest.fixture
+def providers() -> Iterator[Providers]:
+    apis = Providers()
+    with respx.mock(assert_all_called=False) as router:
+        router.post("https://api.openai.com/v1/responses").mock(side_effect=apis.openai)
+        router.post(
+            url__regex=r"https://generativelanguage\.googleapis\.com/.*/interactions$"
+        ).mock(side_effect=apis.gemini)
+        yield apis
+
+
+@pytest.fixture
+def flavor() -> Iterator[str]:
+    name = f"e2e-mcp-credentials-{uuid.uuid4().hex[:10]}"
+    os.environ["AGENT_FLAVOR"] = name
+    with contextlib.suppress(Exception):
+        flightdeck_sensor.teardown()
+    try:
+        yield name
+    finally:
+        with contextlib.suppress(Exception):
+            flightdeck_sensor.teardown()
+        os.environ.pop("AGENT_FLAVOR", None)
+        delete_flavor_data(name)
+
+
+def _ask_openai() -> None:
+    client = openai.OpenAI(api_key="test-key", max_retries=0)
+    client.responses.create(model="gpt-4o-mini", input="hi", tools=[OPENAI_TOOL])
+
+
+def _ask_gemini() -> None:
+    from google import genai
+
+    client = genai.Client(api_key="test-key")
+    client.interactions.create(model="gemini-3.1-flash-lite", input="hi", tools=[GEMINI_TOOL])
+
+
+def _landed_call(flavor: str, *, capture: bool) -> dict[str, Any]:
+    found: list[dict[str, Any]] = []
+
+    def _landed() -> bool:
+        nonlocal found
+        found = query_rows(
+            "SELECT * FROM events WHERE flavor = :'flavor' AND event_type = 'post_call'",
+            flavor=flavor,
+        )
+        return bool(found)
+
+    wait_until(_landed, timeout=LANDED_S, msg=f"no post_call for {flavor}")
+    (row,) = found
+    assert bool(row["has_content"]) is capture
+    return row
+
+
+def _content(event_id: Any) -> dict[str, Any] | None:
+    request = urllib.request.Request(
+        f"{API_URL}/v1/events/{event_id}/content", headers=auth_headers()
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as resp:
+            body: dict[str, Any] = json.loads(resp.read())
+            return body
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+PROVIDERS = [
+    pytest.param(_ask_openai, OPENAI_STORED, SECRETS, id="openai"),
+    pytest.param(
+        _ask_gemini,
+        GEMINI_STORED,
+        (PASSWORD, KEY, BEARER, HEADER),
+        id="gemini-interactions",
+        marks=pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here"),
+    ),
+]
+
+
+@pytest.mark.parametrize("capture", [True, False], ids=["capture-on", "capture-off"])
+@pytest.mark.parametrize(("ask", "stored", "given"), PROVIDERS)
+def test_no_credential_of_an_mcp_server_is_stored(
+    providers: Providers,
+    flavor: str,
+    ask: Callable[[], None],
+    stored: dict[str, Any],
+    given: tuple[str, ...],
+    capture: bool,
+) -> None:
+    flightdeck_sensor.init(
+        server=INGESTION_URL, token=TOKEN, capture_prompts=capture, agent_type="coding"
+    )
+    flightdeck_sensor.patch(quiet=True)
+    ask()
+
+    received = json.dumps(providers.sent[0]["tools"])
+    assert [value for value in given if value not in received] == []
+
+    event = _landed_call(flavor, capture=capture)
+    rows = query_rows("SELECT * FROM event_content WHERE event_id = :'id'", id=str(event["id"]))
+    content = _content(event["id"])
+    everything = json.dumps([event, rows, content], default=str)
+    assert [value for value in SECRETS if value in everything] == []
+
+    if not capture:
+        assert rows == []
+        assert content is None
+        return
+    assert content is not None
+    assert content["tools"] == [stored]
+    (repeated,) = content["response"]["tools"]
+    # The SDK's dump of an answer adds the fields the provider left out.
+    assert {name: repeated[name] for name in stored} == stored

@@ -130,8 +130,10 @@ def main() -> int:
         # 03_langchain, 04_langgraph, 06_crewai, 44_litellm_router,
         # 45_litellm_callback_sdk_calls and 52_google_interactions make
         # several Gemini calls in a row, and a busy Gemini model has taken
-        # 15 to 37s over one. 28_claude_agent_sdk drives Claude Code through
-        # sixteen sections: 97s measured, run on its own.
+        # 15 to 37s over one; 53_mcp_server_credentials makes one, beside a
+        # call for which OpenAI first asks an MCP server for its tools.
+        # 28_claude_agent_sdk drives Claude Code through sixteen sections:
+        # 97s measured, run on its own.
         if (
             "subagents" in name
             or "_genai_" in name
@@ -151,6 +153,7 @@ def main() -> int:
                 "44_litellm_router.py",
                 "45_litellm_callback_sdk_calls.py",
                 "52_google_interactions.py",
+                "53_mcp_server_credentials.py",
             )
         ):
             timeout_s = LONG_TIMEOUT_S

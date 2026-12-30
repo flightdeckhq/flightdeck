@@ -1,3 +1,5 @@
+import { indentedJson } from "@/lib/json-text";
+
 /**
  * SyntaxJson renders a JSON value with key/string/number/boolean
  * coloring. The input data may originate from event payloads which
@@ -59,14 +61,15 @@ export function SyntaxJson({
   wrap?: boolean;
   colors?: SyntaxColors;
 }) {
-  // 1. JSON.stringify
+  // 1. The value's JSON, indented; one nested too deeply for that is
+  //    written on one line
   // 2. HTML-escape so any user-controlled `<`, `>`, `&` cannot break
   //    out of the <pre> via dangerouslySetInnerHTML
   // 3. Regex-wrap the *escaped* string with span tags. The regex now
   //    operates on the escaped form (`&quot;` instead of `"`), so the
   //    patterns must match the escaped quote.
-  // JSON.stringify returns undefined for undefined and functions.
-  const escaped = escapeHtml(JSON.stringify(data, null, 2) ?? String(data));
+  // indentedJson returns undefined for undefined and functions.
+  const escaped = escapeHtml(indentedJson(data) ?? String(data));
 
   const colored = escaped
     .replace(

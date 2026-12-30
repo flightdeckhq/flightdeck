@@ -333,8 +333,9 @@ class ControlPlaneClient:
     def _handle_unavailable(self, exc: BaseException) -> Directive | None:
         """Say that an event is lost, then apply the unavailability policy,
         after exhausting retries. Under ``halt`` the line is said too: only
-        ``init()`` shows the application the exception, and one raised later,
-        on the drain thread, reaches the log by its class name alone."""
+        ``init()`` shows the application the exception. One raised later is
+        caught where the event was sent, for a call on the drain thread, and
+        is logged by its class name alone."""
         why = connection_error(exc)
         halt = self._unavailable_policy == "halt"
         log_warning(

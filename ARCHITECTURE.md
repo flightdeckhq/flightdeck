@@ -815,15 +815,14 @@ and so come again on every call. The first time a line is logged (the same
 logger, words, class and place) it is a WARNING; each time after that it is
 a DEBUG line, and at most every ten minutes it is a WARNING again, with the
 number of times it was not. The transport's three lines are kept the same
-way, and so is the one for an event that a full queue dropped. Each of them
-stands for the events lost since, so the one about a control
-plane that cannot be reached says that the event is lost and that calls go on
-unreported. The sensor remembers up to 256 such
-lines for the process, until a session starts, so that an `init()` with
-another address says again that it reaches no server. When there are more, it
-forgets first the one whose WARNING is the oldest. It takes no lock for this:
-the code runs inside the caller's call, on any thread, and a signal can
-interrupt it.
+way, and so is the one for an event that a full queue dropped. A line can
+then stand for many lost events, so the one about a control plane that
+cannot be reached says that the event is lost and that calls go on
+unreported. The sensor remembers up to 256 such lines for the process, until
+a session starts, so that an `init()` with another address says again that
+it reaches no server. When there are more, it forgets first the one whose
+WARNING is the oldest. It takes no lock for this: the code runs inside the
+caller's call, on any thread, and a signal can interrupt it.
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in

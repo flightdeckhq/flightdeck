@@ -278,7 +278,7 @@ func (pe *PolicyEvaluator) Evaluate(ctx context.Context, sessionID string) error
 		blockPct = int64(*policy.BlockAtPct)
 	}
 	if pctUsed >= blockPct {
-		return pe.writeDirective(ctx, sessionID, flavor, "shutdown", "token_budget_exceeded", nil)
+		return pe.writeStop(ctx, sessionID)
 	}
 
 	// Check degrade threshold (fire-once per session, atomic check-and-mark)
@@ -298,28 +298,43 @@ func (pe *PolicyEvaluator) Evaluate(ctx context.Context, sessionID string) error
 	return nil
 }
 
+// writeStopSQL stores a stop for the session $1 unless one is pending for
+// it, whoever issued that one. A delivered stop does not count: the
+// session went on calling, so it is told again. The writing statement
+// makes the check itself; two worker replicas running it for one session
+// at the same moment can still both write, which costs that session one
+// stop more.
+const writeStopSQL = `
+	INSERT INTO directives (session_id, flavor, action, reason, issued_by)
+	SELECT s.session_id, s.flavor, 'shutdown', 'token_budget_exceeded', 'policy_evaluator'
+	FROM sessions s
+	WHERE s.session_id = $1
+	  AND NOT EXISTS (
+		SELECT 1 FROM directives d
+		WHERE d.session_id = s.session_id AND d.action = 'shutdown' AND d.delivered_at IS NULL
+	  )`
+
+// writeStop tells a session past its block threshold to stop. It runs for
+// every call past the threshold.
+func (pe *PolicyEvaluator) writeStop(ctx context.Context, sessionID string) error {
+	res, err := pe.db.ExecContext(ctx, writeStopSQL, sessionID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	slog.Info("policy directive issued", "session_id", sessionID, "action", "shutdown", "reason", "token_budget_exceeded")
+	return nil
+}
+
+// writeDirective stores a warn or a degrade. The caller writes each once
+// per session (CheckAndMarkFired).
 func (pe *PolicyEvaluator) writeDirective(
 	ctx context.Context,
 	sessionID, flavor, action, reason string,
 	degradeTo *string,
 ) error {
-	// For shutdown: always write (no dedup -- fires on every post_call past limit)
-	// For warn/degrade: already deduped by hasFired/markFired
-	if action == "shutdown" {
-		// Check if shutdown already pending
-		var exists bool
-		err := pe.db.Reader().QueryRowContext(ctx, `
-			SELECT EXISTS(SELECT 1 FROM directives
-			WHERE session_id = $1 AND action = 'shutdown' AND delivered_at IS NULL)
-		`, sessionID).Scan(&exists)
-		if err != nil {
-			return err
-		}
-		if exists {
-			return nil
-		}
-	}
-
 	query := `INSERT INTO directives (session_id, flavor, action, reason, degrade_to, issued_by) VALUES ($1, $2, $3, $4, $5, 'policy_evaluator')`
 	_, err := pe.db.ExecContext(ctx, query, sessionID, flavor, action, reason, degradeTo)
 	if err != nil {

@@ -218,9 +218,9 @@ def test_what_was_read_is_the_same_object_unless_an_item_changed() -> None:
     assert changed["content"][1] == {"tags": {1}}
 
 
-def test_a_copied_dict_runs_no_code_of_its_keys() -> None:
-    """What makes the copy one step: with the GIL no other thread runs until
-    code of the interpreter's own that calls no Python returns."""
+def test_copying_a_dict_asks_no_key_for_its_hash() -> None:
+    """A dict keeps its keys' hashes, so a copy runs no code of theirs for
+    them, and with the GIL no other thread gets its turn there."""
     other = _OtherCode()
     held: dict[Any, Any] = {other: 1, "k": 2}
     other.turn = _adds_an_entry_to(held)

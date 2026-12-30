@@ -24,9 +24,9 @@ def dict_copy(value: dict[Any, Any]) -> dict[Any, Any]:
     """The entries ``value`` holds now, as a plain dict of the sensor's own.
 
     Copying a dict is one call into the interpreter that runs no Python
-    code, a key's ``__hash__`` and ``__eq__`` included. With the GIL no
-    other thread runs before it returns; without it (a free-threaded
-    build) the copy holds the dict's own lock, which every write takes. A
-    subclass that iterates its own way (``OrderedDict``) is copied that
-    way, in its order."""
+    code for the text keys a request has. With the GIL no other thread
+    runs before it returns; without it (a free-threaded build) the copy
+    holds the dict's own lock, which every write takes. A subclass that
+    iterates its own way (``OrderedDict``) is copied that way, in its
+    order."""
     return value.copy() if type(value) is dict else dict(value)

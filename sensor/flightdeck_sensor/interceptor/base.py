@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypeVar, cast
 
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.errors import (
+    QUOTABLE_CREDENTIALS_ATTR,
     REQUEST_ID_MAX_LEN,
     TIMEOUT_EXCEPTION_NAMES,
     AbortReason,
@@ -57,6 +58,10 @@ from flightdeck_sensor.core.types import (
     PolicyDecision,
     PolicyDecisionSummary,
     TokenUsage,
+)
+from flightdeck_sensor.interceptor.tool_credentials import (
+    credentials_given,
+    without_tool_credentials,
 )
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once, token_count
 
@@ -4476,14 +4481,14 @@ def _post_call(
         and call_kwargs is not None
         and not getattr(call_kwargs, "without_content", False)
     ):
+        arguments = _captured(call_kwargs)
         pc = provider.extract_content(
-            _captured(call_kwargs),
+            arguments,
             content_response if content_response is not None else response,
             event_type=event_type,
         )
         if pc is not None:
             pc.session_id = session.current_session_id()
-            has_content = True
             content_dict = {
                 "system": pc.system,
                 "messages": pc.messages,
@@ -4504,6 +4509,18 @@ def _post_call(
                 # event_content.embedding_output.
                 "embedding_output": pc.embedding_output,
             }
+            try:
+                content_dict = without_tool_credentials(content_dict, arguments)
+                has_content = True
+            except Exception as exc:
+                # The content may still hold them, so it is not sent.
+                content_dict = None
+                log_fault(
+                    _log,
+                    "take the credentials of hosted tools out of a call's content; "
+                    "the call is reported without its content",
+                    exc,
+                )
 
     # Embeddings carry input tokens only -- the provider response shape
     # populates ``usage.prompt_tokens`` with ``completion_tokens`` absent or
@@ -4682,6 +4699,30 @@ def _post_call(
 # ------------------------------------------------------------------
 
 
+def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
+    """The text of a call's exception as it may be stored: the provider can
+    quote the request in it, and with it a credential the call gives a hosted
+    tool. Empty when it cannot be told, so that the event has the exception's
+    class name alone. The exception itself keeps its text and gets a note of
+    the credentials, for the session_end of a sub-agent it ends (see
+    ``subagent_error``)."""
+    try:
+        text = str(exc)
+    except Exception:
+        return ""
+    credentials = None
+    try:
+        credentials = credentials_given(_captured(call_kwargs))
+        text = credentials.taken_out_of(text)
+    except Exception as fault:
+        log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
+        text = ""
+    if credentials is None or credentials:
+        with contextlib.suppress(Exception):
+            setattr(exc, QUOTABLE_CREDENTIALS_ATTR, credentials)
+    return text
+
+
 def _emit_error(
     session: Session,
     provider: Provider,
@@ -4708,6 +4749,11 @@ def _emit_error(
             # is off, _redacted_message returns the class name only so
             # the fragment stays out of events.payload.
             capture_prompts=session.config.capture_prompts,
+            text=(
+                _storable_text(exc, call_kwargs)
+                if session.config.capture_prompts and call_kwargs
+                else None
+            ),
         )
 
         model: str | None = None

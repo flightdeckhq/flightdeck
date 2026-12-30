@@ -645,6 +645,7 @@ def classify_exception(
     provider_hint: str | None = None,
     is_stream_error: bool = False,
     capture_prompts: bool = False,
+    text: str | None = None,
 ) -> ErrorClassification:
     """Classify a live provider exception against the error taxonomy.
 
@@ -663,7 +664,9 @@ def classify_exception(
     ``_ERROR_MESSAGE_MAX_LEN`` chars). Capture posture is enforced here:
     content_filter exceptions echo the offending prompt fragment in
     their string representation, so capture-off must NOT pass that
-    string through. The exception: the parse failures in
+    string through. ``text`` is the exception's text as it may be stored,
+    which the caller gives when the call's arguments could be quoted in it
+    (``base._storable_text``). The exception: the parse failures in
     ``_PARSE_FAILURE_DETAILS`` carry a sensor-authored message under
     either posture, which echoes nothing from the provider.
 
@@ -725,7 +728,7 @@ def classify_exception(
             message = f"{cls_name}: {parse_failure[1]}"
         else:
             message = _redacted_message(
-                raised, type(raised).__name__, capture_prompts=capture_prompts
+                raised, type(raised).__name__, capture_prompts=capture_prompts, text=text
             )
         retryable = _RETRYABLE.get(base, False)
 
@@ -959,6 +962,11 @@ def _extract_message_hint(exc: BaseException) -> str:
 # key, so the cap bounds both against a hostile or malformed header.
 REQUEST_ID_MAX_LEN = 128
 
+# Set on the exception of a model call whose arguments give hosted tools
+# credentials: the ``Credentials`` its text may quote (interceptor/
+# tool_credentials.py), or None when they could not be told.
+QUOTABLE_CREDENTIALS_ATTR = "_flightdeck_quotable_credentials"
+
 
 def _extract_request_id(exc: BaseException) -> str | None:
     for attr in ("request_id", "x_request_id"):
@@ -1014,8 +1022,10 @@ def _redacted_message(
     cls_name: str,
     *,
     capture_prompts: bool = False,
+    text: str | None = None,
 ) -> str:
-    """Class name plus optionally the exception's clipped string repr.
+    """Class name plus optionally the exception's clipped string repr, or
+    ``text`` in its place.
 
     ``capture_prompts`` gates the inclusion of ``str(exc)`` (the capture
     posture). When False, returns ``cls_name`` only — provider
@@ -1030,7 +1040,7 @@ def _redacted_message(
     if not capture_prompts:
         return cls_name
     try:
-        raw = str(exc)
+        raw = str(exc) if text is None else text
     except Exception:
         raw = ""
     if not raw:

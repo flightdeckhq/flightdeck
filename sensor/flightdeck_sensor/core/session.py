@@ -32,6 +32,7 @@ from pydantic import ValidationError
 
 from flightdeck_sensor.core import context as _runtime_context
 from flightdeck_sensor.core.agent_id import derive_agent_id
+from flightdeck_sensor.core.errors import QUOTABLE_CREDENTIALS_ATTR
 from flightdeck_sensor.core.exceptions import DirectiveError
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.policy import PolicyCache, PolicyResult
@@ -373,8 +374,21 @@ PENDING_CHILD_POSTS_WAIT_SECS = 2.0
 def subagent_error(exc: BaseException) -> dict[str, str]:
     """A child sub-agent session_end's ``error`` block for ``exc``: its type
     and its message. :meth:`Session.emit_subagent_session_end` drops the
-    message unless capture_prompts is on."""
-    return {SUBAGENT_ERROR_TYPE_KEY: type(exc).__name__, SUBAGENT_ERROR_MESSAGE_KEY: str(exc)}
+    message unless capture_prompts is on.
+
+    The exception can be a model call's, or a framework's raised in its
+    place, and quote a credential the call gave a hosted tool, which is
+    taken out."""
+    message = str(exc)
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if hasattr(cause, QUOTABLE_CREDENTIALS_ATTR):
+            credentials = getattr(cause, QUOTABLE_CREDENTIALS_ATTR)
+            message = "" if credentials is None else credentials.taken_out_of(message)
+        cause = cause.__cause__ or cause.__context__
+    return {SUBAGENT_ERROR_TYPE_KEY: type(exc).__name__, SUBAGENT_ERROR_MESSAGE_KEY: message}
 
 
 # The bound on each name in a framework signal's signal_data (an agent's

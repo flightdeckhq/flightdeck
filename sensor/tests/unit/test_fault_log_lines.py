@@ -26,6 +26,7 @@ import pytest
 
 import flightdeck_sensor
 from flightdeck_sensor.core import faults, import_hook
+from flightdeck_sensor.core.exceptions import DirectiveError
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import (
     Directive,
@@ -98,9 +99,9 @@ TAKES_THE_TEXT = {
     ("interceptor/base.py", "_pickling_error"): "raised to the SDK as the iterator raises it",
     ("interceptor/base.py", "_storable_text"): "an llm_error, with capture on, credentials out",
     ("interceptor/mcp.py", "_classify_mcp_error"): "an MCP event's error, with capture on",
-    ("transport/client.py", "_handle_unavailable"): "the DirectiveError of the halt policy; its "
-    "line is in the list above",
-    ("transport/retry.py", "connection_error"): "the two lines in the list above",
+    ("transport/client.py", "_do_request"): "a number; its line is in the list above",
+    ("transport/retry.py", "connection_error"): "two lines in the list above, and the "
+    "DirectiveError of the halt policy",
     ("transport/retry.py", "with_retry"): "its line is in the list above",
 }
 
@@ -548,6 +549,9 @@ def test_an_http_answer_is_named_by_its_status_and_not_by_its_words(
     assert _levels(caplog) == ["WARNING", "WARNING"]
 
 
+LOST = "the event is lost and calls go on unreported"
+
+
 @pytest.mark.parametrize("answer", ["none", "a 503"])
 def test_a_control_plane_that_stays_out_of_reach_warns_now_and_again(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, answer: str
@@ -566,9 +570,29 @@ def test_a_control_plane_that_stays_out_of_reach_warns_now_and_again(
     why = "<urlopen error [Errno 111] Connection refused>" if answer == "none" else "HTTP 503"
     assert said == [
         f"Transient failure (attempt 1/2), retrying in 0.2s: {why}",
-        f"Control plane unreachable (policy=continue): {why}",
+        f"Control plane unreachable (policy=continue); {LOST}: {why}",
     ]
     _lines(caplog)
+
+
+def test_under_halt_the_log_says_that_the_server_is_out_of_reach(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once the process runs, the DirectiveError is raised on the thread that
+    sends the events, and the line about it names the class alone."""
+
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", failing)
+    monkeypatch.setattr(retry.time, "sleep", lambda _secs: None)
+    client = ControlPlaneClient("http://127.0.0.1:9", "tok", unavailable_policy="halt")
+    for _ in range(3):
+        with pytest.raises(DirectiveError, match="Control plane unreachable: <urlopen error"):
+            client.post_event({"event_type": "post_call"})
+    said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    why = "<urlopen error [Errno 111] Connection refused>"
+    assert said[1:] == [f"Control plane unreachable (policy=halt); {LOST}: {why}"]
 
 
 @pytest.mark.parametrize("answer", ["none", "a 401"])
@@ -889,7 +913,9 @@ def test_a_refused_event_is_named_by_its_status_alone(
         raise urllib.error.HTTPError("http://127.0.0.1:9", 400, FAULT_TEXT, None, None)  # type: ignore[arg-type]
 
     monkeypatch.setattr(urllib.request, "urlopen", refused)
-    ControlPlaneClient("http://127.0.0.1:9", "tok").post_event(
-        {"event_type": "post_call", "content": json.dumps(CONTENT)}
-    )
-    assert _lines(caplog) == ["Control plane returned HTTP 400"]
+    client = ControlPlaneClient("http://127.0.0.1:9", "tok")
+    for _ in range(3):
+        client.post_event({"event_type": "post_call", "content": json.dumps(CONTENT)})
+    assert _lines(caplog) == ["Control plane returned HTTP 400"] * 3
+    # A token that is refused refuses every event.
+    assert _levels(caplog) == ["WARNING", "DEBUG", "DEBUG"]

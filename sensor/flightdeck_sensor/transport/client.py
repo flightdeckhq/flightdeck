@@ -327,17 +327,23 @@ class ControlPlaneClient:
             if ending is not None and ending():
                 raise
             # 4xx -- caller bug, not retryable
-            _log.warning("Control plane returned HTTP %d", exc.code)
+            log_warning(_log, f"Control plane returned HTTP {exc.code}")
             return {"status": "ok", "directive": None}
 
     def _handle_unavailable(self, exc: BaseException) -> Directive | None:
-        """Apply the unavailability policy after exhausting retries."""
-        if self._unavailable_policy == "halt":
-            raise DirectiveError(
-                action="halt",
-                reason=f"Control plane unreachable: {connection_error(exc)}",
-            )
-        log_warning(_log, f"Control plane unreachable (policy=continue): {connection_error(exc)}")
+        """Say that an event is lost, then apply the unavailability policy,
+        after exhausting retries. Under ``halt`` the line is said too: only
+        ``init()`` shows the application the exception, and one raised later,
+        on the drain thread, reaches the log by its class name alone."""
+        why = connection_error(exc)
+        halt = self._unavailable_policy == "halt"
+        log_warning(
+            _log,
+            f"Control plane unreachable (policy={'halt' if halt else 'continue'}); "
+            f"the event is lost and calls go on unreported: {why}",
+        )
+        if halt:
+            raise DirectiveError(action="halt", reason=f"Control plane unreachable: {why}")
         return None
 
     @staticmethod

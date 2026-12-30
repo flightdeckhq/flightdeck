@@ -59,8 +59,10 @@ from flightdeck_sensor.core.types import (
     TokenUsage,
 )
 from flightdeck_sensor.interceptor.tool_credentials import (
+    Credentials,
     can_be_quoted,
     credentials_given,
+    credentials_to_keep,
     without_tool_credentials,
 )
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once
@@ -1204,13 +1206,23 @@ def _sending(session: Session, call_kwargs: dict[str, Any]) -> dict[str, Any]:
     return sending
 
 
-def _states_of(call_kwargs: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+def _states_of(call_kwargs: dict[str, Any]) -> tuple[dict[str, Any] | Credentials, ...]:
     """A call's arguments as they are now and as they were when the call was
     handed to the SDK, for what an error can quote of them: the caller can
     change its own meanwhile. As the caller gave them, not as content capture
     stores them (:func:`as_received`), which has another form for some."""
-    copies = (getattr(call_kwargs, name, None) for name in ("captured", "quotable"))
+    copies = (getattr(call_kwargs, name, None) for name in ("captured", "quotable", "given"))
     return (call_kwargs, *(copy for copy in copies if copy))
+
+
+def reported_later(kept: dict[str, Any], call_kwargs: dict[str, Any]) -> dict[str, Any]:
+    """``kept``, the arguments a call is reported with later, long after it
+    went out or by a session that did not see it go, with the credentials
+    ``call_kwargs`` give now: an error can quote them then, and the caller can
+    have changed its arguments, and an SDK used up an iterator among them."""
+    arguments = _ReadArguments(kept)
+    arguments.given = credentials_to_keep(*_states_of(call_kwargs))
+    return arguments
 
 
 def _entry_copy(
@@ -1341,6 +1353,13 @@ class _ReadArguments(dict):  # type: ignore[type-arg]
     # A copy of the arguments that are not stored but that an error can quote a
     # credential from, set with it.
     quotable: dict[str, Any] | None = None
+    # The credentials found among them before (see reported_later), which every
+    # copy of them keeps.
+    given: Credentials | None = None
+
+    def __init__(self, arguments: dict[str, Any]) -> None:
+        super().__init__(arguments)
+        self.given = getattr(arguments, "given", None)
 
 
 # No argument handed to the SDK as the caller gave it (see Arguments.given).
@@ -3322,7 +3341,10 @@ def call_stream_helper(
     caller gets the SDK's exception, as without the sensor."""
     arguments = materialise_iterators(kwargs, real_fn, receiver)
     kwargs, send = arguments.kwargs, arguments.send
-    call_kwargs = kwargs if at_call is None else _sending(at_call[0], kwargs)
+    # With no session now, the entry that finds one reports what is sent of these.
+    call_kwargs = (
+        reported_later(kwargs, kwargs) if at_call is None else _sending(at_call[0], kwargs)
+    )
     # Imported on use: the session module imports this one.
     from flightdeck_sensor.core.session import Session as _Session
 

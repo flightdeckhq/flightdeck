@@ -195,7 +195,9 @@ _LEFT_OUT_TYPES = frozenset({"NotGiven", "Omit", "Unset"})
 _NAMES = tuple(map(_bare, ("server_label", "name")))
 
 
-def without_tool_credentials(content: dict[str, Any], *arguments: dict[str, Any]) -> dict[str, Any]:
+def without_tool_credentials(
+    content: dict[str, Any], *arguments: dict[str, Any] | Credentials
+) -> dict[str, Any]:
     """A call's ``content`` with the credentials its request gives hosted
     tools replaced by ``<redacted>``, and the URLs they connect to in the
     form that may be stored, also where the text of an error quotes them.
@@ -290,31 +292,39 @@ _ELLIPSIS_RE = re.compile(r"(\.\.\.|\u2026)")
 
 class Credentials:
     """What a call's arguments give hosted tools: each text that could stand
-    for a credential in an error, with what is stored in its place."""
+    for a credential in an error, with what is stored in its place. None when
+    it is not known: no text can be searched for it then."""
 
     __slots__ = ("_stored",)
 
-    def __init__(self, stored: dict[str, str]) -> None:
+    def __init__(self, stored: dict[str, str] | None) -> None:
         self._stored = stored
 
     def __bool__(self) -> bool:
-        return bool(self._stored)
+        return self._stored is None or bool(self._stored)
 
     def __repr__(self) -> str:
-        return f"<{len(self._stored)} texts not to be stored>"
+        count = "unknown" if self._stored is None else len(self._stored)
+        return f"<{count} texts not to be stored>"
 
     def __reduce__(self) -> tuple[type[Credentials], tuple[dict[str, str]]]:
         # An exception carries one (see base._storable_text), and an
         # application can send an exception to another process.
         return type(self), ({},)
 
+    def known(self) -> dict[str, str]:
+        if self._stored is None:
+            raise NotLookedIntoError("arguments that were not looked into")
+        return self._stored
+
     def taken_out_of(self, text: str) -> str:
         """``text`` as it may be stored."""
-        if not self._stored:
+        stored = self.known()
+        if not stored:
             return text
         # The longest first, so that a URL is found before its password.
-        quoted = sorted(self._stored, key=len, reverse=True)
-        text = re.sub("|".join(map(re.escape, quoted)), lambda m: self._stored[m[0]], text)
+        quoted = sorted(stored, key=len, reverse=True)
+        text = re.sub("|".join(map(re.escape, quoted)), lambda m: stored[m[0]], text)
         # A text that quotes the arguments shortened can cut a value in two.
         parts = _ELLIPSIS_RE.split(text)
         for at in range(0, len(parts) - 1, 2):
@@ -353,9 +363,9 @@ class NotLookedIntoError(ValueError):
     into. Its class name is all that is logged of it."""
 
 
-def credentials_given(*states: dict[str, Any]) -> Credentials:
+def credentials_given(*states: dict[str, Any] | Credentials) -> Credentials:
     """The credentials a call's arguments give hosted tools, in any of the
-    ``states`` the arguments were in.
+    ``states`` the arguments were in, one of which can be what was found before.
 
     Whatever shape the caller gave, either what is in it is found or this
     raises, and a text that could quote it is not stored. So nothing on the
@@ -363,9 +373,21 @@ def credentials_given(*states: dict[str, Any]) -> Credentials:
     :func:`_look_into`."""
     stored: dict[str, str] = {}
     for arguments in states:
+        if isinstance(arguments, Credentials):
+            stored |= arguments.known()
+            continue
         given = {name: value for name, value in arguments.items() if can_be_quoted(name)}
         _collect(given, _ARGUMENTS, "", stored)
     return Credentials(stored)
+
+
+def credentials_to_keep(*states: dict[str, Any] | Credentials) -> Credentials:
+    """What :func:`credentials_given` finds now, for a text that comes later,
+    when the arguments can be gone or changed; not known where it raises."""
+    try:
+        return credentials_given(*states)
+    except Exception:
+        return Credentials(None)
 
 
 def can_be_quoted(argument: str) -> bool:

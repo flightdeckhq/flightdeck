@@ -1532,6 +1532,184 @@ def test_tools_in_a_list_within_the_list(
     assert _post_call(session)["content"]["tools"] == [[stored], [[stored]]]
 
 
+# ----- a call that is reported long after it was made ---------------------------
+
+
+def _environment(value: str) -> dict[str, Any]:
+    entry = {"domain": "*.example.com", "transform": {"X-Key": value}}
+    return {"type": "remote", "network": {"allowlist": [entry]}}
+
+
+def _as_keywords(client: Any, **body: Any) -> Any:
+    return client.interactions.create(**body)
+
+
+def _as_a_request(client: Any, **body: Any) -> Any:
+    return client.interactions.create(request={"body": body})
+
+
+def _through_a_raw_view(client: Any, **body: Any) -> Any:
+    return client.interactions.with_raw_response.create(**body).parse()
+
+
+@pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here")
+@pytest.mark.parametrize("create", [_as_keywords, _as_a_request, _through_a_raw_view])
+@pytest.mark.parametrize(
+    ("given", "change", "secret"),
+    [
+        pytest.param({"environment": _environment(HEADER)}, None, HEADER, id="environment"),
+        pytest.param(
+            {"environment": _environment(HEADER)},
+            lambda body: body["environment"].clear(),
+            HEADER,
+            id="environment, emptied since",
+        ),
+        pytest.param(
+            {"tools": [copy.deepcopy(INTERACTIONS_TOOL)]},
+            lambda body: body["tools"][0].update(headers={"X-Api-Key": "another"}),
+            HEADER,
+            id="tool, changed since",
+        ),
+        pytest.param(
+            {"tools": [copy.deepcopy(INTERACTIONS_TOOL)]},
+            lambda body: body["tools"].clear(),
+            BEARER,
+            id="tools, emptied since",
+        ),
+    ],
+)
+def test_a_background_run_that_fails_and_quotes_what_its_create_gave(
+    create: Callable[..., Any],
+    given: dict[str, Any],
+    change: Callable[[dict[str, Any]], None] | None,
+    secret: str,
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    session = start(True)
+    client = _genai(providers)
+    body = copy.deepcopy(given)
+    run = create(client, model=GEMINI_MODEL, input="hi", background=True, **body)
+    assert secret in json.dumps(providers.sent[0])
+    if change is not None:
+        change(body)
+    providers.failed = True
+    providers.error = f"cannot use {secret} here"
+
+    client.interactions.get(run.id)
+
+    _assert_no_secret(_wire(session))
+    response = _post_call(session)["content"]["response"]
+    assert response["errors"] == [{"code": "internal", "message": f"cannot use {REDACTED} here"}]
+
+
+@pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here")
+def test_a_pending_run_keeps_no_credential_with_capture_off(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(False)
+    client = _genai(providers)
+    environment = _environment(HEADER)
+    client.interactions.create(
+        model=GEMINI_MODEL, input="hi", background=True, environment=environment
+    )
+    (run,) = session.pending_interactions.values()
+    assert getattr(run._kwargs, "given", None) is None
+
+
+@pytest.mark.skipif(litellm is None, reason="litellm is not installed")
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("make", "outcome"),
+    [
+        pytest.param(lambda tool: [tool], FOUND, id="list"),
+        pytest.param(lambda tool: (each for each in [tool]), NO_TEXT, id="generator"),
+        pytest.param(lambda tool: iter([tool]), NO_TEXT, id="iterator"),
+    ],
+)
+def test_a_litellm_stream_made_with_no_session_and_read_in_one(
+    make: Callable[[Any], Any],
+    outcome: str,
+    is_async: bool,
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """litellm sends the request at the first read, which is when the sensor
+    first sees the call: an iterator among its arguments is used up by then."""
+    session = start(True)
+    providers.status = 400
+    providers.error = f"cannot use {API_KEY} here"
+    tool = {"googleMaps": {"authConfig": {"apiKey": API_KEY}}}
+    request = {**_litellm_chat([]), "model": f"gemini/{GEMINI_MODEL}", "tools": make(tool)}
+
+    async def read_async() -> None:
+        client = _litellm_async_client(providers)
+        stream = await litellm.acompletion(**request, stream=True, client=client)
+        tool.clear()
+        monkeypatch.setattr(flightdeck_sensor, "_session", session)
+        async for _ in stream:
+            pass
+
+    def read() -> None:
+        stream = litellm.completion(**request, stream=True, client=_litellm_client(providers))
+        tool.clear()
+        monkeypatch.setattr(flightdeck_sensor, "_session", session)
+        list(stream)
+
+    monkeypatch.setattr(flightdeck_sensor, "_session", None)
+    with pytest.raises(Exception, match=".") as raised:
+        asyncio.run(read_async()) if is_async else read()
+    assert API_KEY in str(raised.value)
+    _assert_no_secret(_wire(session))
+    text = _error_text(session)
+    if outcome == FOUND:
+        assert f"cannot use {REDACTED} here" in text
+    else:
+        assert text == type(raised.value).__name__
+
+
+@pytest.mark.parametrize("at_call", [False, True], ids=["no session at the call", "a session"])
+@pytest.mark.parametrize(
+    ("make", "outcome"),
+    [
+        pytest.param(lambda server: [server], FOUND, id="list"),
+        pytest.param(lambda server: iter([server]), NO_TEXT, id="iterator"),
+    ],
+)
+def test_a_stream_manager_made_before_and_entered_later(
+    make: Callable[[Any], Any],
+    outcome: str,
+    at_call: bool,
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Which of the two states of a changed argument is sent depends on the
+    release of the SDK. Both are looked for."""
+    import anthropic
+
+    session = start(True)
+    providers.status = 400
+    providers.error = f"cannot use {TOKEN} here"
+    http = httpx.Client(transport=httpx.MockTransport(providers))
+    client = anthropic.Anthropic(api_key="k", max_retries=0, http_client=http)
+    server = dict(SERVER)
+    if not at_call:
+        monkeypatch.setattr(flightdeck_sensor, "_session", None)
+    manager = client.beta.messages.stream(**_claude_request(make(server)))
+    server.clear()
+    monkeypatch.setattr(flightdeck_sensor, "_session", session)
+    with pytest.raises(anthropic.APIStatusError), manager:
+        pass
+    _assert_no_secret(_wire(session))
+    text = _error_text(session)
+    if outcome == FOUND:
+        assert f"cannot use {REDACTED} here" in text
+    else:
+        assert text == "BadRequestError"
+
+
 def test_the_token_ids_of_an_embeddings_call_are_not_looked_at_one_by_one() -> None:
     """A request can hold hundreds of thousands, and this runs in the caller's
     thread."""

@@ -301,6 +301,9 @@ class _Pending:
         self._session = session
         self._provider = provider
         self._kwargs = {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS}
+        if session.config.capture_prompts:
+            # The run's error can quote the rest too, its environment for one.
+            self._kwargs = base.reported_later(self._kwargs, kwargs)
         self._report = settle
         self._sent_at = sent_at
         self._created = _moment(_field(interaction, "created"))

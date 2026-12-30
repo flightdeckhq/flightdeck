@@ -1,21 +1,32 @@
-"""The credentials of a hosted MCP server -- what is stored of a request that
-names an MCP server for the provider to connect to, against the real APIs and
-the dev stack.
+"""The credentials of hosted tools -- what is stored of a request that hands
+its provider a credential for a tool the provider runs, against the real APIs
+and the dev stack.
 
-One OpenAI Responses call with an ``mcp`` tool and one Gemini Interactions
-call with an ``mcp_server`` tool. Both name a public MCP server that asks for
-no credentials (DeepWiki's), and give it invented ones: a password and a key
-in the URL, a key in each of two headers and, for OpenAI, an OAuth token.
+Four calls, each with invented credentials:
+
+* OpenAI Responses with an ``mcp`` tool, and Gemini Interactions with an
+  ``mcp_server`` tool. Both name a public MCP server that asks for no
+  credentials (DeepWiki's) and give it a password and a key in the URL, a key
+  in each of two headers and, for OpenAI, an OAuth token.
+* OpenAI Responses with a code interpreter whose container may call one
+  domain, with a secret for it.
+* Gemini Interactions with a search through Exa, with an API key.
+
 Checked through the API with capture on: neither the event nor its content
 holds one of them, wherever it is looked for, the tools the provider repeats
-in its response included; each header value and the token is ``<redacted>``;
-the URL has lost its user-info and query; and the rest of the tool is stored
-as it was sent.
+in its response included; ``<redacted>`` stands for each; the URL has lost
+its user-info and query; and the rest of the tool is stored as it was sent.
+
+An account can be refused the last two (OpenAI's containers need an
+organization that allows them network access, and Google has Exa on Vertex AI
+only). A refused call has no content to check: its ``llm_error`` is looked
+through instead, and the line says REFUSED.
 
 A section without its key (``OPENAI_API_KEY``; ``GEMINI_API_KEY`` or
 ``GOOGLE_API_KEY``) or its SDK (``openai``; ``google-genai`` 2.9 or later) is
-skipped; exits 2 (SKIP) when both are. Live spend: two short calls, on
-``gpt-4o-mini`` and ``gemini-3.1-flash-lite``, well under a cent.
+skipped; exits 2 (SKIP) when both are. Live spend: at most four short calls,
+on ``gpt-4o-mini`` and ``gemini-3.1-flash-lite``, well under a cent, and
+OpenAI's fee for one container where it is allowed.
 """
 
 from __future__ import annotations
@@ -26,7 +37,7 @@ import os
 import sys
 import time
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import Any, NamedTuple
 
 import flightdeck_sensor
 
@@ -40,19 +51,18 @@ from _helpers import (
     wait_for_dev_stack,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-FLAVOR = "playground-mcp-server-credentials"
+FLAVOR = "playground-tool-credentials"
 OPENAI_MODEL = "gpt-4o-mini"
 GEMINI_MODEL = "gemini-3.1-flash-lite"
 QUESTION = "Say hi in one word. Use no tool."
-# OpenAI asks the server for its tools before the model answers, which takes a
-# few seconds; with a Gemini call of GEMINI_TIMEOUT_S beside it a call of this
-# length still fits run_all.py's 180 s.
-OPENAI_TIMEOUT_S = 60
+# OpenAI asks an MCP server for its tools before the model answers, which takes
+# a few seconds. Two calls of this length and two of GEMINI_TIMEOUT_S fit
+# run_all.py's 180 s.
+OPENAI_TIMEOUT_S = 40
 # The smallest limit the Responses API takes; one word needs no more.
 MAX_TOKENS = 16
+# The HTTP status of a request the account may not make.
+REFUSED = 400
 
 SERVER = "mcp.deepwiki.com/mcp"
 # Invented, and unlike anything else in a call, so that a search finds them.
@@ -61,7 +71,17 @@ KEY = "invented-query-key-91bc27"
 FIRST_HEADER = "invented-header-c4e815"
 SECOND_HEADER = "invented-header-5d20e4"
 OAUTH_TOKEN = "invented-oauth-token-2b6f73"
-CREDENTIALS = (PASSWORD, KEY, FIRST_HEADER, SECOND_HEADER, OAUTH_TOKEN)
+DOMAIN_SECRET = "invented-domain-secret-0d17ac"
+SEARCH_KEY = "invented-search-key-e53b08"
+CREDENTIALS = (
+    PASSWORD,
+    KEY,
+    FIRST_HEADER,
+    SECOND_HEADER,
+    OAUTH_TOKEN,
+    DOMAIN_SECRET,
+    SEARCH_KEY,
+)
 URL = f"https://user:{PASSWORD}@{SERVER}?api_key={KEY}"
 HEADERS = {"X-Api-Key": FIRST_HEADER, "X-Tenant-Key": SECOND_HEADER}
 # What is stored in their place.
@@ -69,23 +89,63 @@ STORED_URL = f"https://{SERVER}"
 STORED = "<redacted>"
 STORED_HEADERS = dict.fromkeys(HEADERS, STORED)
 
-OPENAI_TOOL = {
-    "type": "mcp",
-    "server_label": "deepwiki",
-    "server_url": URL,
-    "authorization": OAUTH_TOKEN,
-    "headers": HEADERS,
-    "allowed_tools": ["read_wiki_structure"],
-    "require_approval": "never",
-}
-OPENAI_STORED = {
-    **OPENAI_TOOL,
-    "server_url": STORED_URL,
-    "authorization": STORED,
-    "headers": STORED_HEADERS,
-}
-GEMINI_TOOL = {"type": "mcp_server", "name": "deepwiki", "url": URL, "headers": HEADERS}
-GEMINI_STORED = {**GEMINI_TOOL, "url": STORED_URL, "headers": STORED_HEADERS}
+
+def _openai_mcp(url: str, token: str, headers: dict[str, str]) -> dict[str, Any]:
+    return {
+        "type": "mcp",
+        "server_label": "deepwiki",
+        "server_url": url,
+        "authorization": token,
+        "headers": headers,
+        "allowed_tools": ["read_wiki_structure"],
+        "require_approval": "never",
+    }
+
+
+def _container(secret: str) -> dict[str, Any]:
+    entry = {"domain": "example.com", "name": "API_KEY", "value": secret}
+    policy = {"type": "allowlist", "allowed_domains": ["example.com"], "domain_secrets": [entry]}
+    return {"type": "code_interpreter", "container": {"type": "auto", "network_policy": policy}}
+
+
+def _gemini_mcp(url: str, headers: dict[str, str]) -> dict[str, Any]:
+    return {"type": "mcp_server", "name": "deepwiki", "url": url, "headers": headers}
+
+
+def _exa(key: str) -> dict[str, Any]:
+    return {
+        "type": "retrieval",
+        "retrieval_types": ["exa_ai_search"],
+        "exa_ai_search_config": {"api_key": key},
+    }
+
+
+class Call(NamedTuple):
+    """One call: the tool it sends, and what is to be stored of it."""
+
+    name: str
+    tool: dict[str, Any]
+    stored: dict[str, Any]
+    may_be_refused: bool = False
+
+
+OPENAI_CALLS = [
+    Call(
+        "OpenAI mcp",
+        _openai_mcp(URL, OAUTH_TOKEN, HEADERS),
+        _openai_mcp(STORED_URL, STORED, STORED_HEADERS),
+    ),
+    Call(
+        "OpenAI container domain secret",
+        _container(DOMAIN_SECRET),
+        _container(STORED),
+        may_be_refused=True,
+    ),
+]
+GEMINI_CALLS = [
+    Call("Gemini mcp_server", _gemini_mcp(URL, HEADERS), _gemini_mcp(STORED_URL, STORED_HEADERS)),
+    Call("Gemini Exa search", _exa(SEARCH_KEY), _exa(STORED), may_be_refused=True),
+]
 
 
 def _check(label: str, ok: bool, detail: str) -> None:
@@ -94,7 +154,7 @@ def _check(label: str, ok: bool, detail: str) -> None:
         raise AssertionError(f"{label}: {detail}")
 
 
-def _ask_openai() -> str:
+def _ask_openai(tool: dict[str, Any]) -> str:
     import openai
 
     client = openai.OpenAI(timeout=OPENAI_TIMEOUT_S, max_retries=0)
@@ -102,77 +162,78 @@ def _ask_openai() -> str:
         model=OPENAI_MODEL,
         input=QUESTION,
         max_output_tokens=MAX_TOKENS,
-        tools=[OPENAI_TOOL],  # type: ignore[list-item]
+        tools=[tool],  # type: ignore[list-item]
     )
-    (repeated,) = answer.model_dump()["tools"]
-    # What the caller gets is OpenAI's own answer.
-    as_sent = repeated["server_url"] == URL
-    return f"{answer.output_text!r}; OpenAI repeats the URL as sent: {as_sent}"
+    # What the caller gets is OpenAI's own answer, URL and all.
+    repeated = [value for value in CREDENTIALS if value in answer.model_dump_json()]
+    return f"{answer.output_text!r}; OpenAI repeats of what was sent: {repeated}"
 
 
-def _ask_gemini(api_key: str) -> str:
+def _ask_gemini(tool: dict[str, Any]) -> str:
     from google import genai
     from google.genai import types
 
-    client = genai.Client(
-        api_key=api_key, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_S * MS_PER_S)
-    )
-    answer = client.interactions.create(model=GEMINI_MODEL, input=QUESTION, tools=[GEMINI_TOOL])
+    key = os.environ.get("GEMINI_API_KEY") or os.environ["GOOGLE_API_KEY"]
+    options = types.HttpOptions(timeout=GEMINI_TIMEOUT_S * MS_PER_S)
+    client = genai.Client(api_key=key, http_options=options)
+    answer = client.interactions.create(model=GEMINI_MODEL, input=QUESTION, tools=[tool])
     return f"status {answer.status}"
 
 
-def _section(name: str, ask: Callable[[], str], stored: dict[str, Any]) -> None:
-    """One call in a session of its own, and what was stored of it."""
+def _run(call: Call, ask: Any) -> None:
+    """The call in a session of its own, and what was stored of it."""
     session_id = str(uuid.uuid4())
     init_sensor(session_id, flavor=FLAVOR)
     flightdeck_sensor.patch(quiet=True)
-    print(f"[playground:53_mcp_server_credentials] {name}: session_id={session_id}")
+    print(f"[playground:53_tool_credentials] {call.name}: session_id={session_id}")
+    refused = False
+    t0 = time.monotonic()
     try:
-        t0 = time.monotonic()
-        detail = ask()
-        print_result(f"{name} call", True, int((time.monotonic() - t0) * MS_PER_S), detail)
+        detail = ask(call.tool)
+    except Exception as exc:
+        if not call.may_be_refused or getattr(exc, "status_code", None) != REFUSED:
+            raise
+        refused = True
+        detail = f"REFUSED by the provider, so no content is stored: {str(exc)[:160]}"
     finally:
         flightdeck_sensor.teardown()
+    print_result(f"{call.name}: call", True, int((time.monotonic() - t0) * MS_PER_S), detail)
 
-    events = fetch_events_for_session(session_id, expect_event_types=["post_call"])
-    post_calls = [e for e in events if e["event_type"] == "post_call"]
-    _check(f"{name}: the call is reported", len(post_calls) == 1, f"{len(post_calls)} post_call")
-    (post_call,) = post_calls
-    content = fetch_event_content(post_call["id"])
+    outcome = "llm_error" if refused else "post_call"
+    events = fetch_events_for_session(session_id, expect_event_types=[outcome])
+    outcomes = [e for e in events if e["event_type"] == outcome]
+    _check(f"{call.name}: reported", len(outcomes) == 1, f"{len(outcomes)} {outcome}")
+    content = None if refused else fetch_event_content(outcomes[0]["id"])
     text = json.dumps([events, content])
     found = [value for value in CREDENTIALS if value in text]
-    _check(f"{name}: no event and no content holds a credential", not found, f"found: {found}")
-    tools = content["tools"]
-    _check(f"{name}: the rest of the tool is stored as sent", tools == [stored], json.dumps(tools))
-    print(
-        f"    tokens {post_call.get('tokens_input')} in, {post_call.get('tokens_output')} out"
-        f" ({post_call.get('model')})"
-    )
+    _check(f"{call.name}: nothing stored holds a credential", not found, f"found: {found}")
+    if content is not None:
+        tools = content["tools"]
+        same = tools == [call.stored]
+        _check(f"{call.name}: the rest is stored as sent", same, json.dumps(tools))
 
 
 def main() -> None:
-    gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    sections: list[tuple[str, Callable[[], str], dict[str, Any]]] = []
+    has_gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    calls: list[tuple[Call, Any]] = []
     if os.environ.get("OPENAI_API_KEY") and importlib.util.find_spec("openai"):
-        sections.append(("OpenAI Responses", _ask_openai, OPENAI_STORED))
+        calls += [(call, _ask_openai) for call in OPENAI_CALLS]
     else:
-        print("SKIP OpenAI Responses: needs OPENAI_API_KEY and openai", file=sys.stderr)
+        print("SKIP OpenAI: needs OPENAI_API_KEY and openai", file=sys.stderr)
     # find_spec raises when a parent package is missing.
     has_genai = importlib.util.find_spec("google") and importlib.util.find_spec("google.genai")
-    if gemini_key and has_genai and importlib.util.find_spec("google.genai._gaos"):
-        key = gemini_key
-        sections.append(("Gemini Interactions", lambda: _ask_gemini(key), GEMINI_STORED))
+    if has_gemini_key and has_genai and importlib.util.find_spec("google.genai._gaos"):
+        calls += [(call, _ask_gemini) for call in GEMINI_CALLS]
     else:
         print(
-            "SKIP Gemini Interactions: needs GEMINI_API_KEY (or GOOGLE_API_KEY)"
-            " and google-genai 2.9 or later",
+            "SKIP Gemini: needs GEMINI_API_KEY (or GOOGLE_API_KEY) and google-genai 2.9 or later",
             file=sys.stderr,
         )
-    if not sections:
+    if not calls:
         sys.exit(2)
     wait_for_dev_stack()
-    for section in sections:
-        _section(*section)
+    for call, ask in calls:
+        _run(call, ask)
 
 
 if __name__ == "__main__":

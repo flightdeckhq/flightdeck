@@ -1,12 +1,12 @@
-"""The credentials of an MCP server that a request names never reach the
-database.
+"""The credentials a request gives hosted tools never reach the database.
 
 ``init()`` and ``patch()`` against the dev stack, the SDKs' own clients, the
 providers mocked at the HTTP boundary with respx: sensor -> ingestion ->
-NATS -> workers -> database -> query API run for real. The provider gets the
-token, the header values and the URL as the caller wrote them; the stored
-row, its content and what ``GET /v1/events/:id/content`` serves hold none of
-them, and with capture off there is no content at all.
+NATS -> workers -> database -> query API run for real. The provider gets an
+MCP server's token, headers and URL, a container's domain secret and a search
+API's key as the caller wrote them; the stored row, its content and what
+``GET /v1/events/:id/content`` serves hold none of them, and with capture off
+there is no content at all.
 """
 
 from __future__ import annotations
@@ -50,12 +50,37 @@ KEY = "e2e-querykey-91bc27"
 BEARER = "e2e-bearer-5d20e4"
 HEADER = "e2e-header-c4e815"
 OAUTH = "e2e-oauth-2b6f73"
-SECRETS = (PASSWORD, KEY, BEARER, HEADER, OAUTH)
+DOMAIN_SECRET = "e2e-domainsecret-0d17ac"
+API_KEY = "e2e-apikey-e53b08"
+SECRETS = (PASSWORD, KEY, BEARER, HEADER, OAUTH, DOMAIN_SECRET, API_KEY)
 URL = f"https://user:{PASSWORD}@mcp.example.com/mcp?api_key={KEY}"
 HEADERS = {"Authorization": f"Bearer {BEARER}", "X-Api-Key": HEADER}
 # What is stored of the two.
 SHOWN_URL = "https://mcp.example.com/mcp"
 SHOWN_HEADERS = {"Authorization": "<redacted>", "X-Api-Key": "<redacted>"}
+
+
+
+def _container(secret: str) -> dict[str, Any]:
+    entry = {"domain": "api.example.com", "name": "API_KEY", "value": secret}
+    policy = {
+        "type": "allowlist",
+        "allowed_domains": ["api.example.com"],
+        "domain_secrets": [entry],
+    }
+    return {
+        "type": "code_interpreter",
+        "container": {"type": "auto", "network_policy": policy},
+    }
+
+
+def _search(key: str) -> dict[str, Any]:
+    return {
+        "type": "retrieval",
+        "retrieval_types": ["exa_ai_search"],
+        "exa_ai_search_config": {"api_key": key, "custom_config": {"numResults": 3}},
+    }
+
 
 OPENAI_TOOL = {
     "type": "mcp",
@@ -72,8 +97,10 @@ OPENAI_STORED = {
     "authorization": "<redacted>",
     "headers": SHOWN_HEADERS,
 }
+OPENAI_TOOLS = [OPENAI_TOOL, _container(DOMAIN_SECRET)]
 GEMINI_TOOL = {"type": "mcp_server", "name": "docs", "url": URL, "headers": HEADERS}
 GEMINI_STORED = {**GEMINI_TOOL, "url": SHOWN_URL, "headers": SHOWN_HEADERS}
+GEMINI_TOOLS = [GEMINI_TOOL, _search(API_KEY)]
 # How long an event takes to reach the database through the stack.
 LANDED_S = 20.0
 
@@ -138,7 +165,7 @@ def providers() -> Iterator[Providers]:
 
 @pytest.fixture
 def flavor() -> Iterator[str]:
-    name = f"e2e-mcp-credentials-{uuid.uuid4().hex[:10]}"
+    name = f"e2e-tool-credentials-{uuid.uuid4().hex[:10]}"
     os.environ["AGENT_FLAVOR"] = name
     with contextlib.suppress(Exception):
         flightdeck_sensor.teardown()
@@ -153,14 +180,14 @@ def flavor() -> Iterator[str]:
 
 def _ask_openai() -> None:
     client = openai.OpenAI(api_key="test-key", max_retries=0)
-    client.responses.create(model="gpt-4o-mini", input="hi", tools=[OPENAI_TOOL])
+    client.responses.create(model="gpt-4o-mini", input="hi", tools=OPENAI_TOOLS)
 
 
 def _ask_gemini() -> None:
     from google import genai
 
     client = genai.Client(api_key="test-key")
-    client.interactions.create(model="gemini-3.1-flash-lite", input="hi", tools=[GEMINI_TOOL])
+    client.interactions.create(model="gemini-3.1-flash-lite", input="hi", tools=GEMINI_TOOLS)
 
 
 def _landed_call(flavor: str, *, capture: bool) -> dict[str, Any]:
@@ -194,12 +221,24 @@ def _content(event_id: Any) -> dict[str, Any] | None:
         raise
 
 
+def _without_nulls(value: Any) -> Any:
+    """The SDK's dump of an answer adds the fields the provider left out."""
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    return [_without_nulls(v) for v in value] if isinstance(value, list) else value
+
+
 PROVIDERS = [
-    pytest.param(_ask_openai, OPENAI_STORED, SECRETS, id="openai"),
+    pytest.param(
+        _ask_openai,
+        [OPENAI_STORED, _container("<redacted>")],
+        (PASSWORD, KEY, BEARER, HEADER, OAUTH, DOMAIN_SECRET),
+        id="openai",
+    ),
     pytest.param(
         _ask_gemini,
-        GEMINI_STORED,
-        (PASSWORD, KEY, BEARER, HEADER),
+        [GEMINI_STORED, _search("<redacted>")],
+        (PASSWORD, KEY, BEARER, HEADER, API_KEY),
         id="gemini-interactions",
         marks=pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here"),
     ),
@@ -208,11 +247,11 @@ PROVIDERS = [
 
 @pytest.mark.parametrize("capture", [True, False], ids=["capture-on", "capture-off"])
 @pytest.mark.parametrize(("ask", "stored", "given"), PROVIDERS)
-def test_no_credential_of_an_mcp_server_is_stored(
+def test_no_credential_of_a_hosted_tool_is_stored(
     providers: Providers,
     flavor: str,
     ask: Callable[[], None],
-    stored: dict[str, Any],
+    stored: list[dict[str, Any]],
     given: tuple[str, ...],
     capture: bool,
 ) -> None:
@@ -236,7 +275,5 @@ def test_no_credential_of_an_mcp_server_is_stored(
         assert content is None
         return
     assert content is not None
-    assert content["tools"] == [stored]
-    (repeated,) = content["response"]["tools"]
-    # The SDK's dump of an answer adds the fields the provider left out.
-    assert {name: repeated[name] for name in stored} == stored
+    assert content["tools"] == stored
+    assert _without_nulls(content["response"]["tools"]) == stored

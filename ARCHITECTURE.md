@@ -13552,8 +13552,9 @@ a short notice with **Try again** in the part's place. It stands around:
 - the routed page (`App.tsx`; the navigation stays, and this notice also
   offers **Reload**), and, on the pages with a time-range picker (Fleet,
   Events, Analytics), what is below the picker;
-- each drawer (run, event, agent): its tab content, so the other tabs
-  stay, and the whole drawer, whose notice keeps a Close button;
+- each drawer (run, event, agent): its tab content and the run's or
+  agent's details above the tabs, each on its own, and the whole drawer,
+  whose notice keeps a Close button;
 - each row that draws one client-sent record: the Fleet sidebar's agents,
   the swimlane's rows, the Events table, the Live feed, the run drawer's
   Timeline and the search palette's results.

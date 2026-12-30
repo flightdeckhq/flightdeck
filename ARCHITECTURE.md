@@ -11646,7 +11646,8 @@ once. Each row carries
 per-agent KPI sparklines fetched from
 `GET /v1/agents/:id/summary?period=7d&bucket=day` (one fetch per
 visible row on first mount, cached module-level so a re-render
-or modal-open does not refetch).
+or modal-open does not refetch; after the live stream reconnected they
+are fetched again, see the live update contract below).
 
 Columns, left to right:
 
@@ -11790,6 +11791,11 @@ endpoint counts them, counts an `llm_error` and a failed `tool_call`
 in `errors`, and raises
 `latency_p95_ms` to a `post_call`'s latency above it, then ticks a
 per-agent counter so only that row's memoised cells invalidate.
+Events broadcast while the stream was down are patched into nothing, so
+when `resyncSeq` moves after a reconnect the hook fetches every cached
+summary again; each cell keeps its value until its fetch lands. When no
+mounted view shows a summary the cache is dropped instead, and the next
+view fetches.
 
 The agent drawer's open/closed state is URL-backed via the
 `?agent_drawer=<agent_id>` query param: a `/agents` row click
@@ -11861,7 +11867,10 @@ Modal layout:
   cache by event id (`mergeIntoEventsCache`). A run is fetched
   unless the cache holds its whole history (`fullHistoryLoaded`):
   the Fleet page caches only its own window's events of a run, which
-  the modal's wider ranges would otherwise miss. At most
+  the modal's wider ranges would otherwise miss. After the live stream
+  reconnected (`resyncSeq` moved) every run in scope is fetched again,
+  whole or not, since the cache lacks the events sent while the stream
+  was down. At most
   `SEED_FETCH_CONCURRENCY` (4) fetches run at once (a browser opens
   six connections to one origin; two stay free for the page's other
   requests), and closing the modal or changing its scope aborts those
@@ -12388,8 +12397,12 @@ Broadcasts sent while the stream is down are lost. After the stream
 reconnects, `useFleet` waits `RESYNC_DELAY_MS` (two seconds, twice the
 first reconnect step, so an API that opens and drops the socket while
 it restarts costs one refetch) and then `resync`s: it refetches the
-fleet as the first load does and bumps `resyncSeq`, which tells an open
-run drawer to refetch its run.
+fleet as the first load does and bumps `resyncSeq`, which tells every
+view on a page with the stream that holds a fetch of its own to refetch
+it: the Fleet page's window of events, an open run drawer, the per-agent
+summaries and the per-agent swimlane modal. The server closes the stream
+itself when it may have missed changes (see Real-time push), so this is
+also how a page catches up then.
 
 `sessionStateCounts` is computed via `useMemo` from the live `flavors`
 array on every render and passed down to `SessionStateBar` as a prop.

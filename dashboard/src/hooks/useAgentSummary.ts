@@ -39,11 +39,13 @@ function getCacheVersion(): number {
 
 /** Subscribes to cache changes. The first subscriber also starts the
  *  single fleet-store subscription that applies each WebSocket event
- *  to the cache exactly once, however many hooks show that agent. */
+ *  to the cache exactly once, however many hooks show that agent, and
+ *  that renews the cache after the live stream reconnected. */
 function subscribeToCache(listener: () => void): () => void {
   cacheListeners.add(listener);
   if (fleetUnsubscribe === null) {
     fleetUnsubscribe = useFleetStore.subscribe((state, prev) => {
+      if (state.resyncSeq !== prev.resyncSeq) renewCachedSummaries();
       const event = state.lastEvent;
       if (!event || event === prev.lastEvent) return;
       const agentId = agentIdOfLiveEvent(state, event);
@@ -105,20 +107,54 @@ function ensureAgentSummary(
   if (cached) return { cached, inflight: null };
   const existing = agentSummaryInflight.get(key);
   if (existing) return { cached: null, inflight: existing };
-  const promise = fetchAgentSummary(agentId, opts)
+  return { cached: null, inflight: startFetch(key, agentId, opts) };
+}
+
+/** Fetch a summary into the cache. A later fetch of the same key wins
+ *  over one still in flight, whichever lands first. */
+function startFetch(
+  key: string,
+  agentId: string,
+  opts: SummaryOpts,
+): Promise<AgentSummaryResponse> {
+  const isNewest = () => agentSummaryInflight.get(key) === promise;
+  const promise: Promise<AgentSummaryResponse> = fetchAgentSummary(agentId, opts)
     .then((resp) => {
-      agentSummaryCache.set(key, resp);
-      agentSummaryInflight.delete(key);
-      notifyCacheChanged();
+      if (isNewest()) {
+        agentSummaryCache.set(key, resp);
+        agentSummaryInflight.delete(key);
+        notifyCacheChanged();
+      }
       return resp;
     })
     .catch((err) => {
-      agentSummaryInflight.delete(key);
-      notifyCacheChanged();
+      if (isNewest()) {
+        agentSummaryInflight.delete(key);
+        notifyCacheChanged();
+      }
       throw err;
     });
   agentSummaryInflight.set(key, promise);
-  return { cached: null, inflight: promise };
+  return promise;
+}
+
+/**
+ * The events broadcast while the live stream was down were patched into
+ * no summary, so once it is back every summary is fetched again. Each
+ * keeps what it shows until its fetch lands, or fails. With nothing on
+ * screen that shows one, the cache is dropped instead and the next mount
+ * fetches.
+ */
+function renewCachedSummaries(): void {
+  if (cacheListeners.size === 0) {
+    agentSummaryCache.clear();
+    agentSummaryInflight.clear();
+    return;
+  }
+  for (const key of new Set([...agentSummaryCache.keys(), ...agentSummaryInflight.keys()])) {
+    const [agentId, period, bucket] = key.split("|") as [string, AgentSummaryPeriod, AgentSummaryBucket];
+    startFetch(key, agentId, { period, bucket }).catch(() => {});
+  }
 }
 
 /**
@@ -206,7 +242,8 @@ function patchAgentSummaryFromEvent(
  * module-level; subsequent mounts of the same tuple read straight
  * from the cache. The fleet store's `lastEvent` subscription
  * patches the cached totals in place when a WebSocket event lands
- * for a cached agent.
+ * for a cached agent, and fetches them again after the stream
+ * reconnected.
  *
  * Returns `{ summary, loading }` — `summary` is `null` while the
  * initial fetch is in flight. An empty `agentId` fetches nothing and

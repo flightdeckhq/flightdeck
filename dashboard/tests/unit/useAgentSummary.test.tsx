@@ -203,6 +203,60 @@ describe("useAgentSummary", () => {
     expect(modal.current.summary!.totals.tokens).toBe(150);
   });
 
+  it("fetches the summaries again after the live stream reconnected, keeping what it shows meanwhile", async () => {
+    const result = await loaded("agent-10");
+    // The server counted a call that was broadcast while the stream was
+    // down; the answer is held back.
+    let answer: (resp: AgentSummaryResponse) => void = () => {};
+    const stale = result.current.summary!;
+    fetchAgentSummaryMock.mockClear();
+    fetchAgentSummaryMock.mockImplementationOnce(
+      () => new Promise<AgentSummaryResponse>((resolve) => (answer = resolve)),
+    );
+    act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock.mock.calls).toEqual([["agent-10", { period: "7d", bucket: "day" }]]);
+    expect(result.current).toEqual({ summary: stale, loading: false });
+
+    await act(async () => answer({ ...stale, totals: { ...stale.totals, tokens: 640 } }));
+    expect(result.current.summary!.totals.tokens).toBe(640);
+
+    // A refetch that fails leaves the summary as it is.
+    fetchAgentSummaryMock.mockRejectedValueOnce(new Error("503"));
+    await act(async () => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock).toHaveBeenCalledTimes(2);
+    expect(result.current.summary!.totals.tokens).toBe(640);
+  });
+
+  it("drops the answer of a fetch the reconnect overtook", async () => {
+    const answers: Array<(tokens: number) => void> = [];
+    const base = (await loaded("agent-11")).current.summary!;
+    const held = (agentId: string) =>
+      new Promise<AgentSummaryResponse>((resolve) =>
+        answers.push((tokens) => resolve({ ...base, agent_id: agentId, totals: { ...base.totals, tokens } })),
+      );
+    fetchAgentSummaryMock.mockImplementationOnce(held).mockImplementationOnce(held);
+    __resetAgentSummaryCacheForTests();
+    const { result } = renderHook(() => useAgentSummary("agent-12", { period: "7d", bucket: "day" }));
+    act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(answers).toHaveLength(2);
+    await act(async () => answers[1]!(900));
+    await act(async () => answers[0]!(100));
+    expect(result.current.summary!.totals.tokens).toBe(900);
+  });
+
+  it("forgets the summaries nobody shows when the live stream reconnected", async () => {
+    const opts = { period: "7d" as const, bucket: "day" as const };
+    const first = renderHook(() => useAgentSummary("agent-13", opts));
+    await waitFor(() => expect(first.result.current.summary).not.toBeNull());
+    first.unmount();
+    fetchAgentSummaryMock.mockClear();
+    act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock).not.toHaveBeenCalled();
+    const { result } = renderHook(() => useAgentSummary("agent-13", opts));
+    await waitFor(() => expect(result.current.summary).not.toBeNull());
+    expect(fetchAgentSummaryMock).toHaveBeenCalledTimes(1);
+  });
+
   it("patches errors on llm_error events", async () => {
     const result = await loaded("agent-4");
     const beforeErrors = result.current.summary!.totals.errors;

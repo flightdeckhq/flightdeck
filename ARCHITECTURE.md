@@ -19360,8 +19360,14 @@ Each suite has a test that guards this:
   pytest config disables respx's plugin, which would import `httpx`
   first. An autouse fixture refuses every non-loopback connection, so a
   provider mock that stops matching fails the test instead of reaching
-  the real API. The repo-level integration suite does the same in
-  `tests/integration/conftest.py`; the Makefile targets pass
+  the real API. Another fails a test that leaves a callback registered
+  with litellm, which refuses new ones once a list holds 100: what tests
+  left behind would cost a later one its own, in whichever process enough
+  of it came together. A third fails a test that leaves a class or function
+  of an SDK that the sensor patches other than it found it, still patched or
+  with a fake on it: the tests after it in the process would run against it.
+  The repo-level integration suite refuses
+  connections off the machine too, in `tests/integration/conftest.py`; the Makefile targets pass
   `-p no:respx`, and a run without it stops with a message naming the
   flag when an installed SDK needs the alias.
 - **Go components (ingestion / workers / api):** Go testing package.

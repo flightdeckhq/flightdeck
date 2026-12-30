@@ -502,10 +502,8 @@ def test_a_client_session_spans_turns_and_ends_at_disconnect(
     async def fake_disconnect(self: Any) -> None:
         return None
 
-    # The originals the patch wraps stand in for the transport.
-    sdk_mod._originals["client.receive_messages"] = fake_receive
-    sdk_mod._originals["client.query"] = fake_send
-    sdk_mod._originals["client.disconnect"] = fake_disconnect
+    # The fakes stand in for the transport. They go on once the SDK has its
+    # own methods back, which are then what monkeypatch puts back.
     sdk_mod.unpatch_claude_agent_sdk()
     monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
     monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_messages", fake_receive)

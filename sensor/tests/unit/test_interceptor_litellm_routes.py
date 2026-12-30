@@ -1199,6 +1199,7 @@ def test_degrade_drops_only_the_parameters_a_provider_declares(session: Session)
     assert sent == {**request, "model": DEGRADE_MODEL}
 
 
+@pytest.mark.usefixtures("litellm_callbacks_restored")  # the Router registers some
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 def test_under_degrade_a_router_fallback_runs_the_degrade_target(
     session: Session, is_async: bool

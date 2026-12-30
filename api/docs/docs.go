@@ -2746,7 +2746,7 @@ const docTemplate = `{
         },
         "/v1/stream": {
             "get": {
-                "description": "WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR ` + "`" + `?token=` + "`" + ` query parameter (browsers cannot set headers on the WS upgrade).",
+                "description": "WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR ` + "`" + `?token=` + "`" + ` query parameter (browsers cannot set headers on the WS upgrade). When the server may have missed updates it closes the stream with code 1012; connect again, then load again what you show.",
                 "produces": [
                     "application/json",
                     "text/plain"
@@ -2795,7 +2795,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "The server is not receiving fleet notifications yet; try again",
+                        "description": "The server is not receiving fleet notifications, or is shutting down; try again",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }

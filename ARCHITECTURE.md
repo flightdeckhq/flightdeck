@@ -10446,11 +10446,25 @@ again with its usual backoff. When the server begins to shut down the
 handler answers `503` at once (`Hub.BeginShutdown`), so a client that
 waits does not hold the stop.
 
-When the subscription is lost (on Postgres, the `LISTEN` connection
-dropped), the streams already open stay open and miss what is announced
-until the hub has subscribed again, three seconds later or more; they are
-not told, and the page shows such a change at the session's next event or
-when it is loaded again.
+What is announced while the hub is not subscribed reaches no stream, so no
+stream stays open across a lost subscription (on Postgres, the `LISTEN`
+connection dropped; the in-process bus of SQLite loses none). The hub
+closes every stream it holds with the WebSocket close code 1012 and the
+reason `live updates were interrupted; reconnect and load again`. A client
+that comes back waits in `Hub.Register` like any other until the hub is
+subscribed again, three seconds later or more, and once its stream has
+reopened the dashboard loads again every view that the stream keeps
+current (see Fleet view), which brings in what was announced in between,
+and what was announced after the connection died and before the hub
+noticed. A client that the hub is
+taking in at the moment of the loss goes back to waiting for the next
+subscription. At a stop the streams end without a close code.
+
+`ws.WritePump` gives each message 10 seconds to be written
+(`ws.writeTimeout`), so a client that stops reading holds neither memory
+nor a goroutine for long: at most 64 messages wait for it, the hub drops a
+client whose queue is full, and the write that cannot finish closes the
+connection at its deadline, which ends the handler too.
 
 Per notification the hub makes three indexed reads, none of which scans a
 session's events or an agent's run history: the session by primary key
@@ -11364,9 +11378,9 @@ JSON.
 `{"error":"request timeout"}`) so a slow store query cannot hold an HTTP
 goroutine forever. The WebSocket route `/v1/stream` is registered WITHOUT
 this wrapper — the WebSocket pump runs for the lifetime of a client
-connection and applies its own per-message write deadline. Its wait for
-the hub before the upgrade has a limit of its own, 10 seconds (see
-Real-time push). The HTTP server's `WriteTimeout` is intentionally not
+connection and sets a write deadline of 10 seconds for each message. Its
+wait for the hub before the upgrade has a limit of its own, also 10
+seconds (see Real-time push for both). The HTTP server's `WriteTimeout` is intentionally not
 set so the long-lived WebSocket stream is not killed by a global write
 deadline.
 
@@ -11668,7 +11682,8 @@ once. Each row carries
 per-agent KPI sparklines fetched from
 `GET /v1/agents/:id/summary?period=7d&bucket=day` (one fetch per
 visible row on first mount, cached module-level so a re-render
-or modal-open does not refetch).
+or modal-open does not refetch; after the live stream reconnected they
+are fetched again, see the live update contract below).
 
 Columns, left to right:
 
@@ -11812,6 +11827,14 @@ endpoint counts them, counts an `llm_error` and a failed `tool_call`
 in `errors`, and raises
 `latency_p95_ms` to a `post_call`'s latency above it, then ticks a
 per-agent counter so only that row's memoised cells invalidate.
+Events broadcast while the stream was down are patched into nothing, so
+when `resyncSeq` moves after a reconnect the summaries that a mounted view
+shows are fetched again, each once; a cell keeps its value until its fetch
+lands. The others are dropped from the cache, and the next view that shows
+one fetches it: a visit to `/agents` leaves up to a roster page of
+summaries behind, which another page must not fetch again just when the
+server is back. The per-agent modal, mounted closed on every page with the
+agent drawer, shows none.
 
 The agent drawer's open/closed state is URL-backed via the
 `?agent_drawer=<agent_id>` query param: a `/agents` row click
@@ -11883,7 +11906,10 @@ Modal layout:
   cache by event id (`mergeIntoEventsCache`). A run is fetched
   unless the cache holds its whole history (`fullHistoryLoaded`):
   the Fleet page caches only its own window's events of a run, which
-  the modal's wider ranges would otherwise miss. At most
+  the modal's wider ranges would otherwise miss. After the live stream
+  reconnected (`resyncSeq` moved) every run in scope is fetched again,
+  whole or not, since the cache lacks the events sent while the stream
+  was down. At most
   `SEED_FETCH_CONCURRENCY` (4) fetches run at once (a browser opens
   six connections to one origin; two stay free for the page's other
   requests), and closing the modal or changing its scope aborts those
@@ -12410,8 +12436,16 @@ Broadcasts sent while the stream is down are lost. After the stream
 reconnects, `useFleet` waits `RESYNC_DELAY_MS` (two seconds, twice the
 first reconnect step, so an API that opens and drops the socket while
 it restarts costs one refetch) and then `resync`s: it refetches the
-fleet as the first load does and bumps `resyncSeq`, which tells an open
-run drawer to refetch its run.
+fleet as the first load does and then bumps `resyncSeq`, which tells the
+other views that the stream keeps current to refetch their own data: the
+Fleet page's window of events, an open run drawer, the per-agent summaries
+on screen and an open per-agent swimlane modal. The fleet is asked for
+first, so the roster does not wait behind the summaries, one request each.
+The agent drawer's Events and Runs tabs and its header panels do not follow
+the stream, so neither a broadcast nor a reconnect changes them. The server
+closes the stream
+itself when it may have missed changes (see Real-time push), so this is
+also how a page catches up then.
 
 `sessionStateCounts` is computed via `useMemo` from the live `flavors`
 array on every render and passed down to `SessionStateBar` as a prop.

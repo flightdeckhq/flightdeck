@@ -35,7 +35,7 @@ const (
 	ReadTimeout = 15 * time.Second
 	// WriteTimeout intentionally omitted -- WebSocket connections are
 	// long-lived and a global write timeout kills them after N seconds.
-	// The WebSocket write pump controls its own per-message deadline.
+	// The WebSocket write pump sets a deadline for each message.
 	// REST routes are protected by withRESTTimeout per-handler.
 	serverIdleTimeout = 120 * time.Second
 	restTimeout       = 30 * time.Second
@@ -213,8 +213,8 @@ func newServer(addr string, s store.Querier, hub *ws.Hub, validator *auth.Valida
 
 	// /v1/stream is intentionally NOT wrapped in withRESTTimeout --
 	// WebSocket connections are long-lived and the timeout would kill
-	// them after restTimeout. The WebSocket write pump owns its own
-	// per-message deadline. Auth is handled inside the handler
+	// them after restTimeout. The WebSocket write pump sets a write
+	// deadline for each message. Auth is handled inside the handler
 	// because the upgrade handshake needs to accept the token via
 	// either the Authorization header or a ?token= query parameter,
 	// and the generic auth.Middleware only checks the header path.

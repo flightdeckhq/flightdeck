@@ -41,7 +41,7 @@ const streamReadyTimeout = 10 * time.Second
 // NewForTesting.
 //
 // @Summary      Real-time fleet stream
-// @Description  WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR `?token=` query parameter (browsers cannot set headers on the WS upgrade).
+// @Description  WebSocket connection for real-time fleet state updates. Upgrades HTTP to WebSocket. Accepts bearer token via the Authorization header OR `?token=` query parameter (browsers cannot set headers on the WS upgrade). When the server may have missed updates it closes the stream with code 1012; connect again, then load again what you show.
 // @Tags         stream
 // @Param        token  query  string  false  "Bearer token, alternative to Authorization header"
 // @Produce      json,plain
@@ -50,7 +50,7 @@ const streamReadyTimeout = 10 * time.Second
 // @Failure      401  {object}  ErrorResponse  "No token, or not a valid one"
 // @Failure      426  {string}  string  "Connection: Upgrade without Upgrade: websocket (text)"
 // @Failure      500  {object}  ErrorResponse
-// @Failure      503  {object}  ErrorResponse  "The server is not receiving fleet notifications yet; try again"
+// @Failure      503  {object}  ErrorResponse  "The server is not receiving fleet notifications, or is shutting down; try again"
 // @Router       /v1/stream [get]
 func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +80,7 @@ func StreamHandler(hub *ws.Hub, validator *auth.Validator) http.HandlerFunc {
 		client, err := hub.Register(readyCtx)
 		cancel()
 		if err != nil {
-			slog.Warn("stream refused: the hub is not listening for fleet notifications", "err", err)
+			slog.Warn("stream refused: the hub is not listening for fleet notifications, or the server is stopping", "err", err)
 			http.Error(w, `{"error":"live updates are not ready"}`, http.StatusServiceUnavailable)
 			return
 		}

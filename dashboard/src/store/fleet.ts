@@ -902,8 +902,10 @@ export const useFleetStore = create<FleetState>((set, get) => ({
     }),
 
   resync: () => {
-    set({ resyncSeq: get().resyncSeq + 1 });
+    // The roster first: the Agents page answers the count with a request
+    // per summary, which the roster would otherwise wait behind.
     void get().load();
+    set({ resyncSeq: get().resyncSeq + 1 });
   },
 
   markShuttingDown: (sessionId) => {

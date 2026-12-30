@@ -26,6 +26,10 @@ const agentSummaryInflight = new Map<string, Promise<AgentSummaryResponse>>();
 
 let cacheVersion = 0;
 const cacheListeners = new Set<() => void>();
+/** The cache keys on screen, with how many mounted hooks show each. A
+ *  hook with an empty agent id (the closed per-agent modal, which every
+ *  page mounts) listens but shows none. */
+const shownKeys = new Map<string, number>();
 let fleetUnsubscribe: (() => void) | null = null;
 
 function notifyCacheChanged(): void {
@@ -39,11 +43,13 @@ function getCacheVersion(): number {
 
 /** Subscribes to cache changes. The first subscriber also starts the
  *  single fleet-store subscription that applies each WebSocket event
- *  to the cache exactly once, however many hooks show that agent. */
+ *  to the cache exactly once, however many hooks show that agent, and
+ *  that renews the shown summaries after the live stream reconnected. */
 function subscribeToCache(listener: () => void): () => void {
   cacheListeners.add(listener);
   if (fleetUnsubscribe === null) {
     fleetUnsubscribe = useFleetStore.subscribe((state, prev) => {
+      if (state.resyncSeq !== prev.resyncSeq) renewShownSummaries();
       const event = state.lastEvent;
       if (!event || event === prev.lastEvent) return;
       const agentId = agentIdOfLiveEvent(state, event);
@@ -52,6 +58,18 @@ function subscribeToCache(listener: () => void): () => void {
   }
   return () => {
     cacheListeners.delete(listener);
+  };
+}
+
+/** Count ``keys`` as shown until the returned function is called. */
+function showKeys(keys: string[]): () => void {
+  for (const key of keys) shownKeys.set(key, (shownKeys.get(key) ?? 0) + 1);
+  return () => {
+    for (const key of keys) {
+      const left = (shownKeys.get(key) ?? 0) - 1;
+      if (left > 0) shownKeys.set(key, left);
+      else shownKeys.delete(key);
+    }
   };
 }
 
@@ -105,20 +123,55 @@ function ensureAgentSummary(
   if (cached) return { cached, inflight: null };
   const existing = agentSummaryInflight.get(key);
   if (existing) return { cached: null, inflight: existing };
-  const promise = fetchAgentSummary(agentId, opts)
+  return { cached: null, inflight: startFetch(key, agentId, opts) };
+}
+
+/** Fetch a summary into the cache. A later fetch of the same key wins
+ *  over one still in flight, whichever lands first. */
+function startFetch(
+  key: string,
+  agentId: string,
+  opts: SummaryOpts,
+): Promise<AgentSummaryResponse> {
+  const isNewest = () => agentSummaryInflight.get(key) === promise;
+  const promise: Promise<AgentSummaryResponse> = fetchAgentSummary(agentId, opts)
     .then((resp) => {
-      agentSummaryCache.set(key, resp);
-      agentSummaryInflight.delete(key);
-      notifyCacheChanged();
+      if (isNewest()) {
+        agentSummaryCache.set(key, resp);
+        agentSummaryInflight.delete(key);
+        notifyCacheChanged();
+      }
       return resp;
     })
     .catch((err) => {
-      agentSummaryInflight.delete(key);
-      notifyCacheChanged();
+      if (isNewest()) {
+        agentSummaryInflight.delete(key);
+        notifyCacheChanged();
+      }
       throw err;
     });
   agentSummaryInflight.set(key, promise);
-  return { cached: null, inflight: promise };
+  return promise;
+}
+
+/**
+ * The events broadcast while the live stream was down were patched into
+ * no summary, so once it is back the ones on screen are fetched again.
+ * Each keeps what it shows until its fetch lands, or fails. The others
+ * are dropped, and the next mount that shows one fetches it: a visit to
+ * the Agents page leaves a summary per agent behind, and no other page
+ * should wait for those.
+ */
+function renewShownSummaries(): void {
+  for (const held of [agentSummaryCache, agentSummaryInflight]) {
+    for (const key of held.keys()) {
+      if (!shownKeys.has(key)) held.delete(key);
+    }
+  }
+  for (const key of shownKeys.keys()) {
+    const [agentId, period, bucket] = key.split("|") as [string, AgentSummaryPeriod, AgentSummaryBucket];
+    startFetch(key, agentId, { period, bucket }).catch(() => {});
+  }
 }
 
 /**
@@ -206,7 +259,8 @@ function patchAgentSummaryFromEvent(
  * module-level; subsequent mounts of the same tuple read straight
  * from the cache. The fleet store's `lastEvent` subscription
  * patches the cached totals in place when a WebSocket event lands
- * for a cached agent.
+ * for a cached agent, and fetches the shown ones again after the
+ * stream reconnected.
  *
  * Returns `{ summary, loading }` — `summary` is `null` while the
  * initial fetch is in flight. An empty `agentId` fetches nothing and
@@ -229,6 +283,7 @@ export function useAgentSummary(
     ensureAgentSummary(agentId, opts).inflight?.catch(() => {
       // A failed fetch leaves the entry uncached; the next mount retries.
     });
+    return showKeys([key]);
     // ESLint can't see that `opts.period` / `opts.bucket` are
     // stable per call (parents pass them as literals). The
     // composite `key` IS in deps and encodes agent_id + period +
@@ -280,6 +335,7 @@ export function useAgentSummaries(
         // A failed fetch leaves the entry uncached; a later mount retries.
       });
     }
+    return showKeys(agentIds.map((agentId) => cacheKey(agentId, period, bucket)));
   }, [agentIds, period, bucket]);
 
   // Rebuild the map only when the agent set, the period/bucket, or the

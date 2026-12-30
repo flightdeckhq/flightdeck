@@ -49,6 +49,7 @@ vi.mock("@/lib/api", async (orig) => {
 });
 
 import {
+  useAgentSummaries,
   useAgentSummary,
   __resetAgentSummaryCacheForTests,
 } from "@/hooks/useAgentSummary";
@@ -201,6 +202,73 @@ describe("useAgentSummary", () => {
       expect(row.current.summary!.totals.tokens).toBe(150);
     });
     expect(modal.current.summary!.totals.tokens).toBe(150);
+  });
+
+  it("fetches the summaries again after the live stream reconnected, keeping what it shows meanwhile", async () => {
+    const result = await loaded("agent-10");
+    // The server counted a call that was broadcast while the stream was
+    // down; the answer is held back.
+    let answer: (resp: AgentSummaryResponse) => void = () => {};
+    const stale = result.current.summary!;
+    fetchAgentSummaryMock.mockClear();
+    fetchAgentSummaryMock.mockImplementationOnce(
+      () => new Promise<AgentSummaryResponse>((resolve) => (answer = resolve)),
+    );
+    act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock.mock.calls).toEqual([["agent-10", { period: "7d", bucket: "day" }]]);
+    expect(result.current).toEqual({ summary: stale, loading: false });
+
+    await act(async () => answer({ ...stale, totals: { ...stale.totals, tokens: 640 } }));
+    expect(result.current.summary!.totals.tokens).toBe(640);
+
+    // A refetch that fails leaves the summary as it is.
+    fetchAgentSummaryMock.mockRejectedValueOnce(new Error("503"));
+    await act(async () => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock).toHaveBeenCalledTimes(2);
+    expect(result.current.summary!.totals.tokens).toBe(640);
+  });
+
+  it("drops the answer of a fetch the reconnect overtook", async () => {
+    const answers: Array<(tokens: number) => void> = [];
+    const base = await fetchAgentSummaryMock("agent-11");
+    const held = (agentId: string) =>
+      new Promise<AgentSummaryResponse>((resolve) =>
+        answers.push((tokens) => resolve({ ...base, agent_id: agentId, totals: { ...base.totals, tokens } })),
+      );
+    fetchAgentSummaryMock.mockImplementationOnce(held).mockImplementationOnce(held);
+    const { result } = renderHook(() => useAgentSummary("agent-12", { period: "7d", bucket: "day" }));
+    act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(answers).toHaveLength(2);
+    await act(async () => answers[1]!(900));
+    await act(async () => answers[0]!(100));
+    expect(result.current.summary!.totals.tokens).toBe(900);
+  });
+
+  it("fetches only the summaries on screen again, each once, and forgets the others", async () => {
+    const opts = { period: "7d" as const, bucket: "day" as const };
+    // The closed per-agent modal, which the application mounts on every page.
+    renderHook(() => useAgentSummary("", opts));
+    // An Agents page visited earlier.
+    const visited = ["agent-20", "agent-21", "agent-22"];
+    const earlier = renderHook(() => useAgentSummaries(visited, opts));
+    await waitFor(() => expect(earlier.result.current.size).toBe(3));
+    earlier.unmount();
+
+    // Nothing on screen: nothing is asked for.
+    fetchAgentSummaryMock.mockClear();
+    act(() => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock).not.toHaveBeenCalled();
+
+    // The table and one of its rows show an agent together. The table drops
+    // agent-22, which it no longer lists.
+    const table = renderHook(({ ids }) => useAgentSummaries(ids, opts), { initialProps: { ids: visited } });
+    renderHook(() => useAgentSummary("agent-20", opts));
+    await waitFor(() => expect(table.result.current.size).toBe(3));
+    expect(fetchAgentSummaryMock).toHaveBeenCalledTimes(3);
+    table.rerender({ ids: visited.slice(0, 2) });
+    fetchAgentSummaryMock.mockClear();
+    await act(async () => useFleetStore.setState((s) => ({ resyncSeq: s.resyncSeq + 1 })));
+    expect(fetchAgentSummaryMock.mock.calls.map(([agentId]) => agentId).sort()).toEqual(["agent-20", "agent-21"]);
   });
 
   it("patches errors on llm_error events", async () => {

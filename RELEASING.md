@@ -182,12 +182,15 @@ Pushing the tag triggers `.github/workflows/release.yml`:
   the bundle embedded, writes the archives and `checksums.txt`, signs
   `checksums.txt` keyless with cosign, creates the GitHub release with
   the tag's CHANGELOG section as its notes and uploads the assets, and
-  pushes the Homebrew formula to the tap (stable tags only). The
-  binaries are kept as a workflow artifact.
+  pushes the Homebrew formula to the tap (stable tags only). The job
+  then reads the published release's body back and fails when it is
+  shorter than that section, because goreleaser reports no error for a
+  release without its notes. The binaries are kept as a workflow
+  artifact.
 - **publish-cli** (after goreleaser): builds one `flightdeck-cli` wheel
   per platform from those binaries and publishes them to PyPI through
   OIDC trusted publishing (no API key stored).
-- **publish-sensor** (after verify, stable tags only): builds and
+- **publish-sensor** (after publish-cli, stable tags only): builds and
   publishes `flightdeck-sensor` the same way.
 - **publish-docker** (after goreleaser): builds the image for
   linux/amd64, scans it with Trivy (the release fails on a HIGH or
@@ -221,10 +224,10 @@ the leg in minutes.
 
 | Leg | Runner | Channel |
 |---|---|---|
-| linux-amd64 | ubuntu-24.04 | `install.sh` piped from the raw URL of the tag, after a check that `https://flightdeck-hq.com/install.sh` serves the same bytes; `pip install flightdeck-cli==<version>` and `uvx flightdeck-cli`; `docker run -p … -v <new volume>:/data flightdeckhq/flightdeck:<tag>` (token read from `docker logs`, no data-dir warning in them, clean `docker stop`, then a new container on the same volume serves the session); the `install.sh` binary once more with `--database-url` on a Postgres service container |
-| linux-arm64 | ubuntu-24.04-arm | `install.sh`, with the same check of the site's copy |
-| macos-arm64 | macos-14 | `brew install flightdeckhq/tap/flightdeck`, `brew test`, the checks on the installed binary, then `brew services start flightdeck`: the same checks against the service on `:4000` (start-up block read from its log), `~/.flightdeck/flightdeck.db` exists, and the session is served after `brew services stop` and `start` |
-| macos-amd64 | macos-15-intel | `install.sh` |
+| linux-amd64 | ubuntu-24.04 | `install.sh` piped from the raw URL of the tag, after a check that `https://flightdeck-hq.com/install.sh` serves the same bytes; `pip install flightdeck-cli==<version>` and `uvx flightdeck-cli`; `docker run -p … -v <new volume>:/data flightdeckhq/flightdeck:<tag>` (token read from `docker logs`, no data-dir warning in them, clean `docker stop`, then a new container on the same volume serves the session); the `install.sh` binary once more with `--database-url` on a Postgres service container; `flightdeck service` on the `install.sh` binary against the runner's systemd (`scripts/service-gate.sh`); `install.sh` with `FLIGHTDECK_CONNECT=claude-code` and a stand-in `claude` first on `PATH`, after which `flightdeck connect --detected` reports Claude Code connected |
+| linux-arm64 | ubuntu-24.04-arm | `install.sh`, with the same check of the site's copy; `flightdeck service` against systemd |
+| macos-arm64 | macos-15 | `brew install flightdeckhq/tap/flightdeck`, `brew test`, the checks on the installed binary, `flightdeck service install` refusing and naming `brew services`, then `brew services start flightdeck`: the same checks against the service on `:4000` (start-up block read from its log), `~/.flightdeck/flightdeck.db` exists, and the session is served after `brew services stop` and `start` |
+| macos-amd64 | macos-15-intel | `install.sh`; `flightdeck service` against launchd |
 | windows-amd64 | windows-2022 | `install.ps1` piped from the raw URL of the tag under Windows PowerShell 5.1 (the `.zip`), after a check under 5.1 and PowerShell 7 that `irm https://flightdeck-hq.com/install.ps1` returns the same script, then the checks under Git Bash |
 
 Every leg checks `flightdeck --version` prints `flightdeck <tag>`. No
@@ -239,8 +242,9 @@ the stop there ends the process outright, so that leg's restart also
 proves a start after a kill, and its exit status is not checked.
 
 On a pre-release tag the tap has no formula, so the macos-arm64 leg
-installs with `install.sh` and its `brew services` step does not run;
-that step runs on stable tags only.
+installs with `install.sh`, checks `flightdeck service` as macos-amd64
+does, and its `brew services` step does not run; that step runs on
+stable tags only.
 
 `scripts/install-gate.sh` is also run by CI on every pull request,
 against the binary it builds (SQLite, then Postgres) and against the

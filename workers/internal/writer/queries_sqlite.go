@@ -232,16 +232,12 @@ func (q queries) updateParent() string {
 		WHERE session_id = $1 AND state <> 'closed'`
 }
 
-// settleSessionEndSQLite is SettleSessionEnd on SQLite: the row's prior
-// state is read and the guarded UPDATE run in one write transaction, so
-// the state read is the one the UPDATE acts on. closedSeq is the end's
-// sequence (0 unknown) and endedAt the end's time (nil: the clock).
-func (w *Writer) settleSessionEndSQLite(ctx context.Context, sessionID string, closedSeq int64, endedAt any) (applied, closedNow bool, err error) {
-	tx, err := w.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, false, fmt.Errorf("settle session end %s: begin: %w", sessionID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
+// settleSessionEndSQLite is settleSessionEnd on SQLite: the row's prior
+// state is read, then the guarded UPDATE run. The caller's transaction
+// holds the write lock from BEGIN, so the state read is the one the
+// UPDATE acts on. closedSeq is the end's sequence (0 unknown) and
+// endedAt the end's time (nil: the clock).
+func (w *Writer) settleSessionEndSQLite(ctx context.Context, tx querier, sessionID string, closedSeq int64, endedAt any) (applied, closedNow bool, err error) {
 	var prior string
 	err = tx.QueryRowContext(ctx, `SELECT state FROM sessions WHERE session_id = $1`, sessionID).Scan(&prior)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -272,9 +268,6 @@ func (w *Writer) settleSessionEndSQLite(ctx context.Context, sessionID string, c
 	}
 	if rowsAffected(res) == 0 {
 		return false, false, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return false, false, fmt.Errorf("settle session end %s: commit: %w", sessionID, err)
 	}
 	return true, prior != "closed", nil
 }

@@ -594,30 +594,124 @@ func (w *Writer) InsertEventWithContent(ctx context.Context, row EventRow, conte
 	}
 	// A no-op once Commit has succeeded.
 	defer func() { _ = tx.Rollback() }()
-	eventID, inserted, err := insertEvent(ctx, tx, row)
+	eventID, contentStored, err := w.insertEventWithContent(ctx, tx, row, c)
 	if err != nil {
-		return "", err
-	}
-	if !inserted {
-		var hasContent bool
-		if err := tx.QueryRowContext(ctx, w.q.storedHasContent, eventID, row.OccurredAt).Scan(&hasContent); err != nil {
-			return "", fmt.Errorf("read the stored copy of event %s: %w", eventID, err)
-		}
-		if !hasContent {
-			return eventID, nil
-		}
-	}
-	if err := insertEventContent(ctx, tx, eventID, row.SessionID, c); err != nil {
-		if storage.IsDataError(err) {
-			return "", fmt.Errorf("%w: %w", ErrEventContent, err)
-		}
 		return "", err
 	}
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("commit event transaction: %w", err)
 	}
-	warnDroppedSystem(c, row.EventType, row.SessionID)
+	if contentStored {
+		warnDroppedSystem(c, row.EventType, row.SessionID)
+	}
 	return eventID, nil
+}
+
+// insertEventWithContent is InsertEventWithContent's writes on the
+// caller's transaction. contentStored is false when a copy of the event
+// was already stored without content, which leaves the copy as it is.
+func (w *Writer) insertEventWithContent(ctx context.Context, tx querier, row EventRow, c eventContent) (eventID string, contentStored bool, err error) {
+	eventID, inserted, err := insertEvent(ctx, tx, row)
+	if err != nil {
+		return "", false, err
+	}
+	if !inserted {
+		var hasContent bool
+		if err := tx.QueryRowContext(ctx, w.q.storedHasContent, eventID, row.OccurredAt).Scan(&hasContent); err != nil {
+			return "", false, fmt.Errorf("read the stored copy of event %s: %w", eventID, err)
+		}
+		if !hasContent {
+			return eventID, false, nil
+		}
+	}
+	if err := insertEventContent(ctx, tx, eventID, row.SessionID, c); err != nil {
+		if storage.IsDataError(err) {
+			return "", false, fmt.Errorf("%w: %w", ErrEventContent, err)
+		}
+		return "", false, err
+	}
+	return eventID, true, nil
+}
+
+// EndOutcome is what a session_end did to its session's row.
+type EndOutcome int
+
+const (
+	// EndClosed: the end closed the row.
+	EndClosed EndOutcome = iota
+	// EndDuplicate: the row was closed already, by this end or another.
+	EndDuplicate
+	// EndSuperseded: the row's current run began after the end was
+	// published, and stays open.
+	EndSuperseded
+)
+
+// InsertSessionEnd settles a session_end on its session's row
+// (settleSessionEnd) and stores its event in one transaction, so a
+// reader never finds a run closed without the end that closed it, and a
+// failure of either write leaves the run open for the redelivery to
+// close. The event is stored whatever the outcome.
+//
+// content is nil for an end without any; otherwise it is stored with the
+// event as InsertEventWithContent does, and content that can never be
+// stored returns an error wrapping ErrEventContent with nothing written.
+//
+// The row must exist: an end that finds none is an error, as its event
+// could not be stored either.
+func (w *Writer) InsertSessionEnd(
+	ctx context.Context, row EventRow, content json.RawMessage, closedSeq uint64, endedAt time.Time,
+) (eventID string, outcome EndOutcome, err error) {
+	var c eventContent
+	if content != nil {
+		if c, err = parseEventContent(content); err != nil {
+			return "", 0, fmt.Errorf("%w: %w", ErrEventContent, err)
+		}
+	}
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", 0, fmt.Errorf("begin session end transaction: %w", err)
+	}
+	// A no-op once Commit has succeeded.
+	defer func() { _ = tx.Rollback() }()
+
+	applied, closedNow, err := w.settleSessionEnd(ctx, tx, row.SessionID, closedSeq, endedAt)
+	if err != nil {
+		return "", 0, err
+	}
+	switch {
+	case closedNow:
+		outcome = EndClosed
+	case applied:
+		outcome = EndDuplicate
+	default:
+		var state string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT state FROM sessions WHERE session_id = $1`, canonicalUUID(row.SessionID),
+		).Scan(&state); err != nil {
+			return "", 0, fmt.Errorf("read the state of session %s: %w", row.SessionID, err)
+		}
+		outcome = EndSuperseded
+		if state == "closed" {
+			outcome = EndDuplicate
+		}
+	}
+
+	contentStored := false
+	if content != nil {
+		eventID, contentStored, err = w.insertEventWithContent(ctx, tx, row, c)
+	} else {
+		eventID, _, err = insertEvent(ctx, tx, row)
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", 0, fmt.Errorf("commit session end transaction: %w", err)
+	}
+	if contentStored {
+		warnDroppedSystem(c, row.EventType, row.SessionID)
+	}
+	return eventID, outcome, nil
 }
 
 // insertEvent inserts the row and returns its id. inserted is false when
@@ -1249,7 +1343,8 @@ func (w *Writer) BumpAgentSessionCount(ctx context.Context, agentID string) erro
 	return nil
 }
 
-// SettleSessionEnd applies a session_end to its row: an open row whose
+// settleSessionEnd applies a session_end to its row, on the transaction
+// that stores the end's event (InsertSessionEnd): an open row whose
 // current run began before the end was published (start_seq below the
 // end's sequence, or either unknown) is closed and records the end's
 // sequence; a row that is already closed keeps its close but takes a
@@ -1271,18 +1366,18 @@ func (w *Writer) BumpAgentSessionCount(ctx context.Context, agentID string) erro
 // no match means the row is missing, already closed by this or a later
 // end, or opened by a later start, which the caller tells apart with a
 // read. Whether this call closed the row is the row's state before the
-// write, read under the row lock (Postgres) or inside the write
-// transaction (SQLite), so it holds whatever date the close wrote: an
+// write, read under the row lock (Postgres) or under the transaction's
+// write lock (SQLite), so it holds whatever date the close wrote: an
 // event-dated ended_at can equal the one already stored (a
 // re-attachment's end is dated at the original end), so comparing it
 // with the clock or with the end's own time would not tell a close from
 // a duplicate.
-func (w *Writer) SettleSessionEnd(ctx context.Context, sessionID string, closedSeq uint64, endedAt time.Time) (applied, closedNow bool, err error) {
+func (w *Writer) settleSessionEnd(ctx context.Context, tx querier, sessionID string, closedSeq uint64, endedAt time.Time) (applied, closedNow bool, err error) {
 	sessionID = canonicalUUID(sessionID)
 	if w.db.Backend == storage.SQLite {
-		return w.settleSessionEndSQLite(ctx, sessionID, seqParam(closedSeq), timeParam(endedAt))
+		return w.settleSessionEndSQLite(ctx, tx, sessionID, seqParam(closedSeq), timeParam(endedAt))
 	}
-	err = w.db.QueryRowContext(ctx, w.q.settleSessionEnd, sessionID, seqParam(closedSeq), timeParam(endedAt)).Scan(&closedNow)
+	err = tx.QueryRowContext(ctx, w.q.settleSessionEnd, sessionID, seqParam(closedSeq), timeParam(endedAt)).Scan(&closedNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
@@ -1481,7 +1576,7 @@ type queries struct {
 	appendMCPServer       string
 	updateSessionFromCall string
 	// bumpParent and settleSessionEnd are the Postgres single-statement
-	// forms; SQLite runs the transaction forms in queries_sqlite.go.
+	// forms; SQLite runs the two-statement forms in queries_sqlite.go.
 	bumpParent       string
 	settleSessionEnd string
 	// reapOrphans is the Postgres single-statement form.

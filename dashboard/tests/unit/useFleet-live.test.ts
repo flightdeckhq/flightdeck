@@ -21,7 +21,7 @@ vi.mock("@/lib/api", () => ({
 }));
 
 import { fetchFleet } from "@/lib/api";
-import { RESYNC_DELAY_MS, useFleet } from "@/hooks/useFleet";
+import { RESYNC_DELAY_MS, STREAM_OPEN_WAIT_MS, useFleet } from "@/hooks/useFleet";
 import { INITIAL_BACKOFF_MS } from "@/hooks/useWebSocket";
 import { useFleetStore } from "@/store/fleet";
 import type { AgentEvent, FleetUpdate, Session } from "@/lib/types";
@@ -139,6 +139,7 @@ afterEach(() => {
     lastEvent: null,
     lastEventAgentId: null,
     lastSessionChange: null,
+    liveStream: "none",
     resyncSeq: 0,
   });
 });
@@ -251,5 +252,40 @@ describe("useFleet live stream", () => {
     await flush();
     expect(fetchFleetMock).toHaveBeenCalledTimes(1);
     expect(useFleetStore.getState().resyncSeq).toBe(0);
+  });
+
+  it("says where the page's stream stands, from the mount to the page's end", async () => {
+    const standing = () => useFleetStore.getState().liveStream;
+    const page = renderHook(() => useFleet());
+    expect(standing()).toBe("opening");
+    act(() => FakeSocket.instances[0]!.onopen?.());
+    expect(standing()).toBe("open");
+    // An open stream is not late, and its loss is the reconnect's matter.
+    act(() => {
+      vi.advanceTimersByTime(STREAM_OPEN_WAIT_MS);
+    });
+    act(() => FakeSocket.instances[0]!.close());
+    expect(standing()).toBe("open");
+    page.unmount();
+    expect(standing()).toBe("none");
+    await flush();
+  });
+
+  it("stops waiting for a stream that does not open in time, and notes when it does", async () => {
+    const standing = () => useFleetStore.getState().liveStream;
+    renderHook(() => useFleet());
+    // The first attempt is refused; the wait goes on through the next.
+    act(() => FakeSocket.instances[0]!.close());
+    act(() => {
+      vi.advanceTimersByTime(STREAM_OPEN_WAIT_MS - 1);
+    });
+    expect(standing()).toBe("opening");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(standing()).toBe("late");
+    act(() => FakeSocket.instances.at(-1)!.onopen?.());
+    expect(standing()).toBe("open");
+    await flush();
   });
 });

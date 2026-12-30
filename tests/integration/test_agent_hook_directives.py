@@ -102,8 +102,7 @@ class _Run:
 
     def ended(self, count: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """The session and its events once ``count`` are stored, without the
-        gate's heartbeats. The state alone does not say so: the worker closes
-        the row before it stores the end."""
+        gate's heartbeats."""
         events: list[dict[str, Any]] = []
 
         def stored() -> bool:

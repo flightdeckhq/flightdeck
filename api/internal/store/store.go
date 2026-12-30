@@ -901,6 +901,25 @@ func (s *Store) GetRecentSessionsByAgentIDs(
 	return out, nil
 }
 
+// pendingStopSQL reports whether an undelivered stop is addressed to the
+// session $1, or to its flavor $2 with no session. It runs for every
+// event the live updates announce, so each EXISTS searches the index on
+// session_id: joined by an OR, SQLite reads every undelivered directive.
+// The CAST, a no-op on Postgres, keeps SQLite from the index on flavor,
+// which leads to every directive pending in the flavor.
+const pendingStopSQL = `
+	SELECT EXISTS (
+		SELECT 1 FROM directives
+		WHERE session_id = $1
+		AND delivered_at IS NULL
+		AND action IN ('shutdown', 'shutdown_flavor')
+	) OR EXISTS (
+		SELECT 1 FROM directives
+		WHERE session_id IS NULL AND CAST(flavor AS TEXT) = $2
+		AND delivered_at IS NULL
+		AND action IN ('shutdown', 'shutdown_flavor')
+	)`
+
 // GetSession returns a single session by ID, including effective policy thresholds.
 // Policy lookup cascades: session scope > flavor scope > org scope.
 func (s *Store) GetSession(ctx context.Context, sessionID string) (*Session, error) {
@@ -965,14 +984,8 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (*Session, err
 	// budget stop stores the flavor on it too.
 	// Log but do not fail the request on error -- default to false
 	// so the kill switch button remains usable.
-	if pdErr := s.reader().QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM directives
-			WHERE (session_id = $1 OR (session_id IS NULL AND flavor = $2))
-			AND delivered_at IS NULL
-			AND action IN ('shutdown', 'shutdown_flavor')
-		)
-	`, uuidArg(sessionID), sess.Flavor).Scan(&sess.HasPendingDirective); pdErr != nil {
+	if pdErr := s.reader().QueryRowContext(ctx, pendingStopSQL,
+		uuidArg(sessionID), sess.Flavor).Scan(&sess.HasPendingDirective); pdErr != nil {
 		slog.Warn("has_pending_directive query error", "session_id", sessionID, "err", pdErr)
 	}
 

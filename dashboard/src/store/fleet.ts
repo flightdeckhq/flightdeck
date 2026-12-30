@@ -153,6 +153,10 @@ interface FleetState {
    */
   lastSessionChange: SessionChange | null;
   noteSessionChange: (session: Session) => void;
+  /** Where the live stream of the page on screen stands (see
+   *  ``LiveStream``). ``useFleet`` reports it. */
+  liveStream: LiveStream;
+  setLiveStream: (liveStream: LiveStream) => void;
   /**
    * Counts the catch-ups after the live stream reconnected. Views
    * that hold their own fetch (the run drawer) refetch when it moves.
@@ -167,6 +171,14 @@ interface FleetState {
   selectSession: (id: string | null) => void;
   markShuttingDown: (sessionId: string) => void;
 }
+
+/**
+ * Where a page's live stream stands. ``none``: the page holds none.
+ * ``opening``: it was asked for and has not opened. ``late``: it still
+ * has not after ``STREAM_OPEN_WAIT_MS``. ``open``: it has opened; losing
+ * it later does not change this, since ``resync`` follows the reopening.
+ */
+export type LiveStream = "none" | "opening" | "late" | "open";
 
 /** A session's state as one live update reported it. */
 export interface SessionChange {
@@ -505,6 +517,7 @@ export const useFleetStore = create<FleetState>((set, get) => ({
   lastEvent: null,
   lastEventAgentId: null,
   lastSessionChange: null,
+  liveStream: "none",
   resyncSeq: 0,
   enteredBucketAt: new Map<string, number>(),
 
@@ -900,6 +913,8 @@ export const useFleetStore = create<FleetState>((set, get) => ({
         ended_at: session.ended_at ?? null,
       },
     }),
+
+  setLiveStream: (liveStream) => set({ liveStream }),
 
   resync: () => {
     // The roster first: the Agents page answers the count with a request

@@ -56,9 +56,9 @@ func seedSession(t *testing.T, db *storage.DB, state string, endedAt time.Time, 
 }
 
 // The end of a closed session is its latest stored session_end, unless a
-// session_start is stored after it: the worker closes a row before it
-// stores the end's event, and in that moment the latest end is the
-// previous run's (or none), so the row's ended_at answers instead. The
+// session_start is stored after it: on a row an earlier release closed
+// without storing the end, the latest end is the previous run's (or
+// none), so the row's ended_at answers instead. The
 // dates are the live resumed child's of the review: run 1 ended at
 // 10:10:27.898, run 2 started at 10:10:32.144 and ended at 10:10:33.355.
 func TestOTLPSessionEndsReadsTheEndOfTheLatestRun(t *testing.T) {
@@ -84,8 +84,8 @@ func TestOTLPSessionEndsReadsTheEndOfTheLatestRun(t *testing.T) {
 			closed bool
 		}{
 			{"the resumed run's end is stored", "closed", []time.Time{run1Start, run2Start}, []time.Time{run1End, run2End}, run2End, true},
-			{"the resumed run is closed, its end not yet stored", "closed", []time.Time{run1Start, run2Start}, []time.Time{run1End}, endedAt, true},
-			{"the first run is closed, its end not yet stored", "closed", []time.Time{run1Start}, nil, endedAt, true},
+			{"the resumed run is closed, its end not stored", "closed", []time.Time{run1Start, run2Start}, []time.Time{run1End}, endedAt, true},
+			{"the first run is closed, its end not stored", "closed", []time.Time{run1Start}, nil, endedAt, true},
 			{"the first run's end is stored", "closed", []time.Time{run1Start}, []time.Time{run1End}, run1End, true},
 			{"the reaper's end after a resumed run", "closed", []time.Time{run1Start, run2Start}, []time.Time{run1End, reaped}, reaped, true},
 			{"no events", "closed", nil, nil, endedAt, true},

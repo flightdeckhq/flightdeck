@@ -1592,7 +1592,10 @@ def _report(
     defer: Defer | None,
 ) -> None:
     """Report an answered call now, and tell ``counted_on`` the child it was
-    counted on, unless ``defer`` takes it over."""
+    counted on, unless ``defer`` takes it over. The provider has answered,
+    so a fault of the sensor's own in here costs the report and is logged:
+    the caller gets the answer. Only what the sensor raises on purpose to
+    stop a call passes, and what is not an ``Exception``."""
     if defer is not None:
         try:
             settle = settle_later(
@@ -1607,18 +1610,24 @@ def _report(
                 return
         except Exception:
             _log.debug("Deferring a call's report failed; reporting it now", exc_info=True)
-    child = _post_call(
-        session,
-        provider,
-        response,
-        estimated,
-        latency_ms,
-        call_kwargs,
-        event_type=event_type,
-        estimated_via=estimated_via,
-    )
-    if counted_on is not None:
-        counted_on(child)
+    try:
+        child = _post_call(
+            session,
+            provider,
+            response,
+            estimated,
+            latency_ms,
+            call_kwargs,
+            event_type=event_type,
+            estimated_via=estimated_via,
+        )
+        if counted_on is not None:
+            counted_on(child)
+    except (BudgetExceededError, DirectiveError, MCPPolicyBlocked):
+        raise
+    except Exception as exc:
+        # No exc_info: the fault can echo prompt text; its class is enough.
+        _log.warning("Failed to post %s (%s)", event_type.value, type(exc).__name__)
 
 
 # ------------------------------------------------------------------
@@ -2356,14 +2365,17 @@ class _GuardCore(HandedToCaller):
             return None
         if not self._finalized:
             self._finalized = True
-            _post_call(
+            _report(
                 self._session,
                 self._provider,
                 result,
                 self._estimated,
                 int((time.monotonic() - self._t0) * 1000),
                 self._kwargs,
+                event_type=EventType.POST_CALL,
                 estimated_via=self._estimated_via,
+                counted_on=None,
+                defer=None,
             )
         return result
 
@@ -4258,6 +4270,21 @@ def _post_call(
     with contextlib.suppress(Exception):
         resp_model = getattr(response, "model", "") or resp_model
 
+    # Atomically count the tokens on the session the call is reported on
+    # and capture the post-increment totals in one critical section. The
+    # captured total is then passed explicitly into _build_payload as
+    # tokens_used_session so concurrent threads' contributions cannot
+    # leak into this thread's reported running total. Without this
+    # capture order, _build_payload would read the total after
+    # other threads' record_usage calls had already advanced it,
+    # producing duplicate or skipped values on the dashboard token
+    # curve. The call's events are built on the sub-agent the tokens were
+    # counted on, even if it ends meanwhile: session.send then moves them.
+    # Before the content is read, so that a fault there, which costs the
+    # event, leaves the call counted for the next call's policy check.
+    totals = session.record_usage(usage)
+    session.record_model(resp_model)
+
     # Extract content when capture_prompts is enabled
     content_dict: dict[str, Any] | None = None
     has_content = False
@@ -4290,19 +4317,6 @@ def _post_call(
                 # event_content.embedding_output.
                 "embedding_output": pc.embedding_output,
             }
-
-    # Atomically count the tokens on the session the call is reported on
-    # and capture the post-increment totals in one critical section. The
-    # captured total is then passed explicitly into _build_payload as
-    # tokens_used_session so concurrent threads' contributions cannot
-    # leak into this thread's reported running total. Without this
-    # capture order, _build_payload would read the total after
-    # other threads' record_usage calls had already advanced it,
-    # producing duplicate or skipped values on the dashboard token
-    # curve. The call's events are built on the sub-agent the tokens were
-    # counted on, even if it ends meanwhile: session.send then moves them.
-    totals = session.record_usage(usage)
-    session.record_model(resp_model)
 
     # Embeddings carry input tokens only -- the provider response shape
     # populates ``usage.prompt_tokens`` with ``completion_tokens`` absent or

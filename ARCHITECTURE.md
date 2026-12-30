@@ -378,6 +378,7 @@ flightdeck/
 │           ├── test_provider_enum.py
 │           ├── test_providers.py
 │           ├── test_raw_stream_capture.py
+│           ├── test_report_faults.py
 │           ├── test_session.py
 │           ├── test_session_lifecycle_enrichment.py
 │           ├── test_signal_shutdown.py
@@ -738,6 +739,18 @@ updates). The queues are decoupled so a slow directive handler cannot block
 event throughput. The drain thread also ends the session when the process
 receives SIGTERM or SIGINT (see "Shutdown and signals"), so a signal
 handler never does that work on the thread the signal interrupted.
+
+The sensor fails open on a fault of its own. When it fails while it
+builds or sends the report of a call (the `post_call`, `embeddings` or
+`llm_error` event), on every path a call can take (plain or streamed,
+sync or async, through a raw or a streaming view, a Gemini background
+run), it loses that report, logs one WARNING with the exception's class
+name alone (its text can quote the caller's content), and never changes
+the caller's result or raises into the caller's call. What reaches the
+caller, on purpose, is the provider call's own exception, the exceptions
+the sensor raises to stop a call (`BudgetExceededError`,
+`DirectiveError`, `MCPPolicyBlocked`), and anything that is not an
+`Exception` (`KeyboardInterrupt`, `SystemExit`, a cancellation).
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in
@@ -3689,6 +3702,10 @@ explicitly. This guarantees `tokens_used_session`
 reports the correct total of the session the event goes on under both
 single-threaded and concurrent use. The check after the call
 (`policy_decision_post`) uses `totals.process`: the budget is the run's.
+
+The call's content is read after step 1, so a fault in the rest of the
+report leaves the call's tokens counted, and the next call's policy
+check sees them.
 
 `PolicyCache._forced_degrade` is a boolean flag that arms a forced DEGRADE
 decision in `check`. Set by `set_degrade_model(model)` when the sensor

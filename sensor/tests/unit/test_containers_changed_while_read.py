@@ -295,17 +295,27 @@ class _HeldUntilRead(_OtherCode):
 
     def _run(self) -> None:
         reader = sys._getframe(2).f_globals.get("__name__", "")
-        if reader.startswith("flightdeck_sensor"):
+        if reader.startswith(("flightdeck_sensor", __name__)):
             super()._run()
 
 
+def _read_live(call_kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The arguments for content capture, with the caller's ``metadata``
+    walked as it stands: the read that fails when litellm writes into it."""
+    for item in call_kwargs["metadata"].values():
+        isinstance(item, dict)
+    return dict(call_kwargs)
+
+
+@pytest.mark.parametrize("read_live", [False, True], ids=["as read", "read live"])
 def test_litellms_logging_thread_writes_into_the_metadata_while_the_call_is_reported(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, read_live: bool
 ) -> None:
     """litellm's logging thread adds ``hidden_params`` to the caller's own
     ``metadata`` once ``completion`` has returned to the sensor. That thread
     is held here until the sensor reads the metadata, if it ever does, and
-    has written before the sensor goes on."""
+    has written before the sensor goes on. The sensor does not read it; put
+    back a read that fails there, and the caller still gets its answer."""
     litellm = pytest.importorskip("litellm")
     from litellm.litellm_core_utils.litellm_logging import Logging
 
@@ -325,6 +335,8 @@ def test_litellms_logging_thread_writes_into_the_metadata_while_the_call_is_repo
             written.set()
 
     monkeypatch.setattr(Logging, "success_handler", held_log_success)
+    if read_live:
+        monkeypatch.setattr(base, "_captured", _read_live)
 
     def litellms_turn() -> None:
         reading.set()
@@ -354,10 +366,18 @@ def test_litellms_logging_thread_writes_into_the_metadata_while_the_call_is_repo
     # The premise: litellm wrote into the dict the caller passed.
     assert "hidden_params" in metadata
     assert response.choices[0].message.content == "Hello"
-    (post_call,) = [e for e in _events(session) if e["event_type"] == "post_call"]
-    assert post_call["content"]["messages"] == [{"role": "user", "content": "hi"}]
+    post_calls = [e for e in _events(session) if e["event_type"] == "post_call"]
+    faults = [r.getMessage() for r in caplog.records if r.name == base._log.name]
+    if read_live:
+        assert other.turns
+        assert post_calls == []
+        assert faults == ["Failed to post post_call (RuntimeError)"]
+        return
     # Content capture stores no metadata, so the sensor does not read it.
     assert other.turns == 0
+    assert faults == []
+    (post_call,) = post_calls
+    assert post_call["content"]["messages"] == [{"role": "user", "content": "hi"}]
 
 
 def test_an_argument_content_capture_does_not_store_is_not_read() -> None:

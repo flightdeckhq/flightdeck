@@ -1657,6 +1657,30 @@ describe("a SubagentStop killed as it records that the subagent ended", () => {
       assert.deepEqual(events().slice(4), [postCallEventId(again), "session_end"]);
     });
   }
+
+  it("a resume that did not wait for the hook that took the end over is not closed by it, though its flush fails", async (t) => {
+    const { conv, box, child, call, events } = await killedStop(atTheFirst);
+    // That hook has left the marker and is about to send the call.
+    const flushing = runScript(
+      JSON.stringify(rootHook(conv, "Stop")),
+      signalledAt(box.env, { fn: "linkSync", part: "emitted-", signal: "SIGSTOP" }),
+    );
+    const flush = await stands(t, box.env);
+    append(conv.sub, [resumeRecord("count again")]);
+    await run(agentHook(conv, "SubagentStart"), box.env);
+    assert.deepEqual(events(), ["session_start", "session_start"], "the resume waited as long as it does, and went ahead");
+    capture.fail((b) => b.id === call);
+    process.kill(flush, "SIGCONT");
+    await flushing;
+    // The old end is dropped: the resume's start has re-attached the child.
+    await run(rootHook(conv, "Stop"), box.env);
+    assert.deepEqual(events(), ["session_start", "session_start", call]);
+    assert.equal(existsSync(join(box.stateDir, `subagent-ended-${child}.txt`)), false, "it runs on");
+    const again = msgId();
+    append(conv.sub, [assistantRecord(again)]);
+    await run(agentHook(conv, "SubagentStop", { agent_transcript_path: conv.sub, last_assistant_message: `turn ${again}` }), box.env);
+    assert.deepEqual(events().slice(3), [postCallEventId(again), "session_end"]);
+  });
 });
 
 describe("a SubagentStop with an empty agent_type", () => {

@@ -4957,7 +4957,7 @@ before its first POST, with the time it ran (the end's timestamp) and
 the process working on it. It does so before it leaves the ended marker, and
 notes the marker beside the end afterwards. Killed between the two, it
 leaves an end that is known to have no marker yet, and the hook that takes
-that end over leaves the marker and sends it. When a POST fails, the next hook of the
+that end over leaves the marker, notes it too, and sends the end. When a POST fails, the next hook of the
 session that flushes a transcript (`PostToolUse`, `PostToolUseFailure`,
 `Stop`, `StopFailure`, `Interrupt`, `PostCompact` or `SubagentStop`) sends
 the remaining turns and the end, and the `SessionEnd` worker does so last; as with a

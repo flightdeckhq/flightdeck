@@ -741,6 +741,18 @@ function isStopOfNoSubagent(hookEvent, childSessionId, subagentTranscript) {
   );
 }
 
+/**
+ * Leave the ended marker of the execution whose owed end is ``entry``, held
+ * by this process, and note beside the end that it is there: from then on an
+ * end without its marker is one whose subagent was resumed. Returns the entry
+ * as noted.
+ */
+function leaveEndedMarker(outerSessionId, childSessionId, entry) {
+  const marked = { ...entry, ended: markSubagentEnded(childSessionId, entry.at) };
+  oweSubagentEnd(outerSessionId, childSessionId, marked);
+  return marked;
+}
+
 async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, correlator, bounds }) {
   const childSessionId = childBase.session_id;
   // Prefer the explicit ``agent_transcript_path`` on the SubagentStop
@@ -757,7 +769,7 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
   // SubagentStart to re-attach it. It comes second: killed in between, a
   // hook leaves an end that says it has no marker yet (``ended``), while
   // nothing would send the end behind a marker alone.
-  const entry = {
+  const unmarked = {
     agent: correlator,
     role,
     transcript: subagentTranscript || null,
@@ -765,9 +777,8 @@ async function stopSubagent({ cfg, hookEvent, outerSessionId, childBase, role, c
     at: new Date().toISOString(),
     ended: false,
   };
-  oweSubagentEnd(outerSessionId, childSessionId, entry);
-  entry.ended = markSubagentEnded(childSessionId, entry.at);
-  oweSubagentEnd(outerSessionId, childSessionId, entry);
+  oweSubagentEnd(outerSessionId, childSessionId, unmarked);
+  const entry = leaveEndedMarker(outerSessionId, childSessionId, unmarked);
   const finalTurn = await waitForFinalTurn(entry.transcript, hookEvent.last_assistant_message);
   // A subagent resumed or woken right as it stopped has its next prompt
   // in the transcript already, and the resume's SubagentStart may have
@@ -1024,7 +1035,7 @@ export async function finishSubagentExecution({ cfg, childBase, entry, bounds = 
   const { notBefore = null, laterMint = null, deadline = defaultFlushDeadline() } = bounds;
   const childSessionId = childBase.session_id;
   // Its SubagentStop was killed before it left the marker, or could not.
-  if (entry.ended === false) entry = { ...entry, ended: markSubagentEnded(childSessionId, entry.at) };
+  if (entry.ended === false) entry = leaveEndedMarker(childBase.parent_session_id, childSessionId, entry);
   if (entry.transcript) {
     try {
       const { turns, notAfter } = readTurnsBounded(

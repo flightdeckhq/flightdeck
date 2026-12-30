@@ -543,6 +543,8 @@ const signalledFile = (env) => join(env.TMPDIR, "signalled.txt");
  * the call or, with ``done``, after it.
  */
 export function signalledAt(env, { fn, part, nth = 1, done = false, signal = "SIGKILL" }) {
+  // What an earlier hook of ``env`` left there is not this one's.
+  rmSync(signalledFile(env), { force: true });
   const preload = `
     import fs from "node:fs";
     import { syncBuiltinESMExports } from "node:module";

@@ -243,6 +243,8 @@ function checkLifecycle(posted, sessionId) {
 /** Replays a scenario and checks what holds for every one of them. */
 async function checkReplay(recs) {
   const { sessionId, posted } = await replay(recs);
+  // Recorded in the sandbox, which no Claude Code session started.
+  assert.ok(posted.every((b) => b.context.child_session === undefined), "no event says it is a child session's");
   checkLifecycle(posted, sessionId);
   checkCalls(posted, sessionId, recs[0].input.transcript_path);
   return { sessionId, posted };

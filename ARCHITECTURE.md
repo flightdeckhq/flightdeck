@@ -4511,7 +4511,11 @@ shell). `session_source` is the hook's `source` (known values include
 `CLAUDE_CODE_ENTRYPOINT` (known values include `cli` for an interactive
 terminal session and `sdk-cli` for `claude -p`; the SDKs set their own).
 `attended` says whether a human is at the terminal, `child_session`
-that Claude Code was launched from inside another Claude Code session,
+that a shell command of another Claude Code session started this one
+(Claude Code sets `CLAUDE_CODE_EXECPATH` for those commands but not for
+its own hooks, so a hook has it only when its session inherited it;
+`CLAUDE_CODE_CHILD_SESSION` is set for every hook of every session and
+tells nothing),
 `remote` / `remote_session_id` mark a cloud session and `ci` /
 `ci_provider` a CI run. `agent_type` stays `coding` for every plugin
 session because the ingestion vocabulary is `coding` / `production`;

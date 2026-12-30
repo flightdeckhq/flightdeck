@@ -2324,3 +2324,19 @@ each client reconnects, waits for the next subscription and loads again.
 client would have to know it); serving no HTTP until the services are up
 (events are accepted from the first moment on purpose); a test that posts again
 until a frame comes (it would hide a gap the dashboard has too).
+
+## D348 -- The credentials of a hosted MCP server are replaced before captured content is stored
+
+**Date:** 2026-12-30
+**Decision:** where a request or its response names an MCP server that the
+provider connects to, the sensor stores `<redacted>` for each header value and
+token, and the server's address in its shown form (ARCHITECTURE, "Credentials
+of a hosted MCP server"). It is the one exception to storing exactly what the
+provider received; the provider's shape and every other value stay.
+**Why:** a token opens a system outside the conversation, and with capture on
+everyone who may read prompts could read it. The values tell a reader nothing
+about the call; which server it named, and with which headers, still shows.
+**Rejected alternative:** storing the request as sent (a live credential at
+rest, in every backup); dropping the whole tool entry (nobody could see that
+the model was offered the server); replacing the values on the server (they
+would have left the process, and lie in the message bus's file for days).

@@ -57,7 +57,7 @@ from flightdeck_sensor.core.types import (
     PolicyDecisionSummary,
     TokenUsage,
 )
-from flightdeck_sensor.interceptor.mcp_credentials import without_mcp_credentials
+from flightdeck_sensor.interceptor.tool_credentials import without_tool_credentials
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once
 
 
@@ -4325,14 +4325,14 @@ def _post_call(
                 "embedding_output": pc.embedding_output,
             }
             try:
-                content_dict = without_mcp_credentials(content_dict)
+                content_dict = without_tool_credentials(content_dict)
                 has_content = True
             except Exception as exc:
                 # The content may still hold them, so it is not sent.
                 content_dict = None
                 log_fault(
                     _log,
-                    "take the credentials of MCP servers out of a call's content; "
+                    "take the credentials of hosted tools out of a call's content; "
                     "the call is reported without its content",
                     exc,
                 )

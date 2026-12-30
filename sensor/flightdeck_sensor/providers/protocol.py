@@ -291,9 +291,9 @@ class PromptContent:
     """Raw content extracted from a single LLM call.
 
     Provider terminology is preserved exactly -- no normalization. The
-    credentials of an MCP server the request names are still in it: they
+    credentials the request gives its hosted tools are still in it: they
     are taken out where the content is put on an event
-    (``interceptor/mcp_credentials.py``), so it must not leave the process
+    (``interceptor/tool_credentials.py``), so it must not leave the process
     another way.
     Anthropic uses 'system' as a separate field; OpenAI chat embeds it in
     messages. ``system`` holds what the provider received: text, or the

@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
+import { AgentDrawerEventsTab } from "@/components/agents/AgentDrawerEventsTab";
+import { AgentDrawerRunsTab } from "@/components/agents/AgentDrawerRunsTab";
+import { AgentTable } from "@/components/agents/AgentTable";
 import { FleetPanel } from "@/components/fleet/FleetPanel";
 import { LiveFeed } from "@/components/fleet/LiveFeed";
 import { CommandPalette } from "@/components/search/CommandPalette";
 import { Timeline } from "@/components/timeline/Timeline";
 import { logRenderError } from "@/components/ui/error-boundary";
-import type { FeedEvent, FlavorSummary, SearchResults } from "@/lib/types";
+import type { AgentSummary, FeedEvent, FlavorSummary, SearchResults } from "@/lib/types";
 
 // The lists that draw one client-sent record per row: a record that cannot
 // be drawn (an object where a text belongs, or, in the swimlane, a circle
@@ -23,6 +26,8 @@ const h = vi.hoisted(() => ({
   runEvents: {} as Record<string, unknown[]>,
   results: null as unknown,
   recent: [] as unknown[],
+  agentEvents: [] as unknown[],
+  agentRuns: [] as unknown[],
   /** The run whose event circles cannot be drawn. */
   brokenRun: null as string | null,
 }));
@@ -50,6 +55,15 @@ vi.mock("@/hooks/useSearch", () => ({
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/api")>()),
   fetchRecentAgents: vi.fn(async () => ({ agents: h.recent })),
+  fetchBulkEvents: vi.fn(async () => ({ events: h.agentEvents, total: h.agentEvents.length, limit: 50, offset: 0, has_more: false })),
+  fetchSessions: vi.fn(async () => ({ sessions: h.agentRuns, total: h.agentRuns.length, limit: 50, offset: 0, has_more: false })),
+  fetchAgentSummary: vi.fn(async (id: string) => ({
+    agent_id: id,
+    period: "7d",
+    bucket: "day",
+    totals: { tokens: 0, errors: 0, sessions: 0, cost_usd: 0, latency_p50_ms: 0, latency_p95_ms: 0 },
+    series: [],
+  })),
 }));
 
 vi.stubGlobal(
@@ -65,6 +79,8 @@ beforeEach(() => {
   h.runEvents = {};
   h.results = null;
   h.recent = [];
+  h.agentEvents = [];
+  h.agentRuns = [];
   h.brokenRun = null;
   localStorage.clear();
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -171,6 +187,86 @@ describe("the swimlane", () => {
     expect(screen.getByTestId("swimlane-all-pulse")).toHaveTextContent(NOTICE);
     fireEvent.click(screen.getByTestId("swimlane-all-toggle"));
     expect(screen.queryByTestId("swimlane-all-pulse")).toBeNull();
+  });
+});
+
+describe("the Agents page's table", () => {
+  const row = (id: string, over: Record<string, unknown> = {}) =>
+    ({
+      agent_id: id,
+      agent_name: `name of ${id}`,
+      agent_type: "coding",
+      client_type: "claude_code",
+      user: "u",
+      hostname: "h",
+      first_seen_at: SEEN,
+      last_seen_at: SEEN,
+      total_sessions: 1,
+      total_tokens: 0,
+      state: "active",
+      topology: "lone",
+      ...over,
+    }) as unknown as AgentSummary;
+  const table = (second: Record<string, unknown> = {}) => (
+    <MemoryRouter>
+      <AgentTable
+        agents={[row("one"), row("two", second), row("three")]}
+        summariesByAgentId={new Map()}
+        onOpenDrawer={() => {}}
+        onOpenSwimlaneModal={() => {}}
+      />
+    </MemoryRouter>
+  );
+
+  it("an agent that cannot be drawn costs its row, and Try again draws it once it can be", async () => {
+    const { rerender } = render(table({ agent_name: NOT_TEXT }), { onCaughtError: logRenderError });
+    const notice = await screen.findByText(NOTICE);
+    // Across the nine sortable columns and the actions.
+    expect(notice.closest("td")).toHaveAttribute("colspan", String(screen.getAllByRole("columnheader").length));
+    expect(screen.getByText("name of one")).toBeInTheDocument();
+    expect(screen.getByText("name of three")).toBeInTheDocument();
+    rerender(table());
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText("name of two")).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});
+
+describe("the agent drawer's lists", () => {
+  it("an event that cannot be drawn costs its row, and Try again draws it once it can be", async () => {
+    const second = feedEvent("2", { tool_name: NOT_TEXT }).event;
+    h.agentEvents = [feedEvent("1").event, second, feedEvent("3").event];
+    mount(<AgentDrawerEventsTab agentId="lists-events" onEventClick={() => {}} onRunClick={() => {}} />);
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getAllByTestId("agent-drawer-event-row")).toHaveLength(2);
+    second.tool_name = "search";
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getAllByTestId("agent-drawer-event-row")).toHaveLength(3);
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it("a run that cannot be drawn costs its row, and Try again draws it once it can be", async () => {
+    const run = (id: string, reason: string) => ({
+      session_id: id,
+      flavor: "f",
+      state: "closed",
+      started_at: SEEN,
+      ended_at: SEEN,
+      duration_s: 1,
+      tokens_used: 1,
+      close_reasons: [reason],
+    });
+    const second = run("two", NOT_TEXT);
+    h.agentRuns = [run("one", "normal_exit"), second, run("three", "normal_exit")];
+    mount(<AgentDrawerRunsTab agentId="lists-runs" onRunClick={() => {}} />);
+    const notice = await screen.findByText(NOTICE);
+    expect(notice.closest("td")).toHaveAttribute("colspan", String(screen.getAllByRole("columnheader").length));
+    expect(screen.getByTestId("agent-drawer-run-row-one")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-drawer-run-row-three")).toBeInTheDocument();
+    second.close_reasons = ["normal_exit"];
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByTestId("agent-drawer-run-row-two")).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });
 

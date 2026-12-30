@@ -4359,7 +4359,7 @@ Async hooks of a session can overlap with each other and with its
   alive, and that turn is then lost as it would have been without the
   takeover.
 - The events a directive owes stay in the session's control state until
-  the server has accepted the last of them, under the same kind of claim
+  the server has answered the last of them, under the same kind of claim
   (see Enforcement).
 - `SessionEnd` leaves an ended-session marker with the session id. A
   hook of the same Claude Code session that starts after it reports
@@ -6024,19 +6024,22 @@ policy event has the turn the directive arrived in, also when the next
 prompt's hook sends it (see Turns).
 
 They are owed from the moment the directive is recorded, in one write with
-the stop or the notice, until the server has accepted the last of them. A
+the stop or the notice, until the server has answered the last of them. A
 later hook of the session sends them (any but the gates, `SessionStart`,
 `SubagentStart` and `SubagentStop`), else the `SessionEnd` worker does. The
 sender holds the directive under its process id and notes each event as it
-is accepted, so a failed POST, or a kill at any point (Claude Code kills the
+is answered, so a failed POST, or a kill at any point (Claude Code kills the
 pending async hooks of a print-mode or SDK run at its end), leaves the rest
 to another hook or the worker, which takes them over once that process is
 gone. Each event's `id` is derived
 from a key the directive gets when it is first taken
 (`uuid5(NAMESPACE_FLIGHTDECK,
 "flightdeck://claude-code/directive_event/<key>/<event type>")`), and its
-time is that moment, so every send of it is the same event, which the worker
-stores once. The `SessionEnd` worker, which no hook follows, waits up to
+time is that moment, plus a millisecond for each event before it, since
+events of one time are listed in no set order. So every send of it is the
+same event, which the worker stores once. An event ingestion refuses as
+invalid is not sent again, and the ones after it still are (see Hook
+configuration); one refused for its time gets a new id and time. The `SessionEnd` worker, which no hook follows, waits up to
 three seconds for a live hook that holds a directive, and leaves the control
 state in place while something is still owed, for a hook that is still
 running. A stopped session is therefore closed with

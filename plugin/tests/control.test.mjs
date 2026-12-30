@@ -19,6 +19,7 @@ import {
   sendPendingControlEvents,
   stopMessage,
 } from "../hooks/scripts/claude_code/control.mjs";
+import { setLog } from "../hooks/scripts/core/log.mjs";
 import { setDirectiveSink } from "../hooks/scripts/core/poster.mjs";
 import { _subagentChildSessionId } from "../hooks/scripts/claude_code/subagent.mjs";
 import { readControlState, updateControlState } from "../hooks/scripts/core/state.mjs";
@@ -292,6 +293,85 @@ describe("events the server did not accept", () => {
       server.closeAllConnections();
       server.close();
     }
+  });
+});
+
+describe("the events of a directive, one by one", () => {
+  const STOP = { id: "b", action: "shutdown", reason: "token_budget_exceeded" };
+  const SKEW = '{"error":"timestamp out of allowed clock-skew window; check sensor host clock"}';
+
+  /** ``run(send, capture)`` with a server to fail; ``send()`` sends what s1 owes and returns the lines it logged. */
+  async function withServer(run) {
+    const capture = await startFaultyServer();
+    const cfg = { enforcement: true, server: `http://127.0.0.1:${capture.port}`, token: "t" };
+    const send = async () => {
+      const lines = [];
+      setLog((line) => lines.push(line));
+      try {
+        await sendPendingControlEvents({ cfg, sessionId: "s1", basePayload: base });
+      } finally {
+        setLog(null);
+      }
+      return lines;
+    };
+    try {
+      await run(send, capture);
+    } finally {
+      capture.server.closeAllConnections();
+      capture.server.close();
+    }
+  }
+  const types = (bodies) => bodies.map((b) => b.event_type);
+
+  it("one the server refuses as invalid is not sent again and does not hold back the end", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "directive_result", { status: 400, times: Infinity });
+      const lines = await send();
+      assert.deepEqual(types(capture.attempts()), ["directive_result", "policy_block", "session_end"]);
+      assert.deepEqual(types(capture.accepted()), ["policy_block", "session_end"]);
+      assert.deepEqual(readControlState("s1").pending, [], "nothing is owed any more");
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /refused a directive_result event \(HTTP 400\); it is not sent again/);
+      await send();
+      assert.equal(capture.attempts().length, 3);
+    });
+  });
+
+  it("one refused for its time stays owed, and goes out as a new event", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "directive_result", { status: 400, body: SKEW });
+      await send();
+      assert.deepEqual(types(capture.attempts()), ["directive_result"]);
+      await send();
+      assert.deepEqual(types(capture.accepted()), ["directive_result", "policy_block", "session_end"]);
+      assert.notEqual(capture.attempts()[0].id, capture.accepted()[0].id);
+    });
+  });
+
+  it("are dated a millisecond apart, in their order, in every send", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "policy_block", { times: 2 });
+      for (let i = 0; i < 3; i++) await send();
+      assert.deepEqual(types(capture.accepted()), ["directive_result", "policy_block", "session_end"]);
+      const start = Date.parse(capture.accepted()[0].timestamp);
+      assert.deepEqual(capture.accepted().map((b) => Date.parse(b.timestamp) - start), [0, 1, 2]);
+      const blocks = capture.attempts().filter((b) => b.event_type === "policy_block");
+      assert.equal(blocks.length, 3);
+      assert.equal(new Set(blocks.map((b) => `${b.id} ${b.timestamp}`)).size, 1, "the same event each time");
+    });
+  });
+
+  it("are said to be kept when a POST fails, not dropped", async () => {
+    await withServer(async (send, capture) => {
+      recordDirective(true, "s1", STOP);
+      capture.fail((b) => b.event_type === "directive_result", { status: 503 });
+      const lines = await send();
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /cannot reach http:\/\/127\.0\.0\.1:\d+: HTTP 503\. a directive's events are kept for a later hook\./);
+    });
   });
 });
 

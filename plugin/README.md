@@ -278,7 +278,7 @@ Expected: `200`. If you get `000`, `502`, or `504`, the ingestion endpoint isn't
 [flightdeck] cannot reach http://localhost:4000: ECONNREFUSED. events dropped for this session.
 ```
 
-The plugin logs one line per failed POST, a few at most per hook invocation: a hook stops sending transcript turns at the first one that fails, so a hook logs one line for the session-start check, one for that turn and one for its own event. Either the stack is not running, or the server (the `server` option or `FLIGHTDECK_SERVER`) points at the wrong host. Claude Code itself is unaffected: the plugin fails open and exits 0 so hooks remain healthy. The one exception is the `session_end`: its POST is made by the detached SessionEnd worker, whose failed-POST line goes to the worker log instead of the terminal (see below).
+The plugin logs one line per failed POST, a few at most per hook invocation: a hook stops sending transcript turns at the first one that fails, so a hook logs one line for the session-start check, one for that turn and one for its own event. A line about an event of a stop or a budget notice ends with `a directive's events are kept for a later hook.` instead. Either the stack is not running, or the server (the `server` option or `FLIGHTDECK_SERVER`) points at the wrong host. Claude Code itself is unaffected: the plugin fails open and exits 0 so hooks remain healthy. The one exception is the `session_end`: its POST is made by the detached SessionEnd worker, whose failed-POST line goes to the worker log instead of the terminal (see below).
 
 ### `session_end` never arrives, or the session stays open after exit
 

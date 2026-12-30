@@ -803,7 +803,7 @@ function updateJsonObject(path, update, { removeWhenEmpty = false } = {}) {
 //     from the record and the transcript after a failed POST;
 //   * the events of a directive (``pending`` in the session's control
 //     state, written with the stop or notice itself), until the server
-//     has every one of them.
+//     has answered every one of them.
 // One file per session and kind, absent when nothing is owed. Each record
 // names the process working on it (``pid``, null once released) and is
 // taken over like a turn's claim: only from a process that is gone.
@@ -976,7 +976,7 @@ export function takeOwedDirectives(sessionId) {
   return taken;
 }
 
-/** Keep ``entry`` in place of the owed directive ``key``, or forget it (null): the server has its events. */
+/** Keep ``entry`` in place of the owed directive ``key``, or forget it (null): the server has answered all its events. */
 export function settleOwedDirective(sessionId, key, entry) {
   updateControlState(sessionId, (state) => ({
     ...state,

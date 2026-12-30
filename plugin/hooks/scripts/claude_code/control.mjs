@@ -6,9 +6,10 @@
 // next regular hook sends the events the directive owes.
 
 import { NAMESPACE_FLIGHTDECK } from "../agent_id.mjs";
-import { boundedToken } from "../core/config.mjs";
+import { boundedToken, displayServerUrl } from "../core/config.mjs";
 import { eventsForDirective as eventsInWords, stopCause } from "../core/directives.mjs";
-import { postHeartbeat, sendEvent } from "../core/poster.mjs";
+import { log } from "../core/log.mjs";
+import { postHeartbeat, redactUserinfo, refusedForGood, sendEvent } from "../core/poster.mjs";
 import {
   clearControlState,
   readControlState,
@@ -125,14 +126,25 @@ function directiveEventId(key, type) {
   return uuid5(NAMESPACE_FLIGHTDECK, `flightdeck://claude-code/directive_event/${key}/${type}`);
 }
 
+/** Say what becomes of the ``type`` event of a directive the server did not accept. */
+function logUnaccepted(server, type, reason, refused) {
+  const where = displayServerUrl(server);
+  log(
+    refused
+      ? `[flightdeck] ${where} refused a ${type} event (${reason}); it is not sent again.`
+      : `[flightdeck] cannot reach ${where}: ${redactUserinfo(reason)}. a directive's events are kept for a later hook.`,
+  );
+}
+
 /**
  * Send the events the session's recorded directives owe. A directive stays
- * owed, held by this process, until the server has accepted its last
- * event, with the events already accepted noted beside it. So a failed
+ * owed, held by this process, until the server has answered its last
+ * event, with the events already done noted beside it. So a failed
  * POST, or a hook killed at any point, leaves the rest for a later hook,
- * in order. One a live process holds is left to it. The events have the
- * turn the directive arrived in, not that of the hook sending them.
- * Returns whether a POST failed.
+ * in order. One the server refuses as invalid is done too: it would be
+ * refused again, and hold back the stop's end. A directive a live process
+ * holds is left to it. The events have the turn the directive arrived in,
+ * not that of the hook sending them. Returns whether a POST failed.
  */
 export async function sendPendingControlEvents({ cfg, sessionId, basePayload }) {
   if (!cfg.enforcement || readOwedDirectives(sessionId).length === 0) return { failed: false };
@@ -140,13 +152,20 @@ export async function sendPendingControlEvents({ cfg, sessionId, basePayload }) 
   for (const directive of takeOwedDirectives(sessionId)) {
     const { key, at } = directive;
     const sent = new Set(Array.isArray(directive.sent) ? directive.sent : []);
-    const owed = eventsForDirective(directive, { ...basePayload, turn_id: directive.turnId }).filter(
-      (payload) => !sent.has(payload.event_type),
-    );
+    const owed = eventsForDirective(directive, { ...basePayload, turn_id: directive.turnId })
+      .map((payload, i) => ({
+        ...payload,
+        id: directiveEventId(key, payload.event_type),
+        // A millisecond apart: events of one time are listed in no set order.
+        timestamp: new Date(Date.parse(at) + i).toISOString(),
+      }))
+      .filter((payload) => !sent.has(payload.event_type));
     while (owed.length > 0) {
-      const payload = { ...owed[0], id: directiveEventId(key, owed[0].event_type), timestamp: at };
-      const result = await sendEvent(cfg.server, cfg.token, sessionId, payload);
-      if (!result.accepted) {
+      const [payload] = owed;
+      const result = await sendEvent(cfg.server, cfg.token, sessionId, payload, () => {});
+      const refused = !result.clockSkew && refusedForGood(result, payload.timestamp);
+      if (!result.accepted) logUnaccepted(cfg.server, payload.event_type, result.reason, refused);
+      if (!result.accepted && !refused) {
         // Refused for its time, the event can never be stored with it: the
         // next take gives the directive a new one.
         const fresh = result.clockSkew ? { key: undefined, at: undefined } : {};

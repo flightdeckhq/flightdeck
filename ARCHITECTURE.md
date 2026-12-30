@@ -13555,9 +13555,12 @@ a short notice with **Try again** in the part's place. It stands around:
 - each drawer (run, event, agent): its tab content and the run's or
   agent's details above the tabs, each on its own, and the whole drawer,
   whose notice keeps a Close button;
+- the per-agent swimlane modal where it is mounted
+  (`ContainedSwimlaneModal`), whose notice closes as the modal does;
 - each row that draws one client-sent record: the Fleet sidebar's agents,
-  the swimlane's rows, the Events table, the Live feed, the run drawer's
-  Timeline and the search palette's results.
+  the swimlane's rows, the Agents and Events tables, the Live feed, the
+  run drawer's Timeline, the agent drawer's Events and Runs lists and the
+  search palette's results.
 
 A boundary draws its part again when what the part shows changes (its
 `resetKey`: the route, a run's or an event's id). The React root logs the

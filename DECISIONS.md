@@ -2330,8 +2330,9 @@ until a frame comes (it would hide a gap the dashboard has too).
 **Date:** 2026-12-30
 **Decision:** a line the Python sensor logs about an exception it caught holds
 what it failed to do, the exception's class name and the innermost frame inside
-the package (file and line), at every level and whatever `capture_prompts` says.
-One helper writes them all, and a test reads the source for any other.
+the package (file and line), at every level and whatever `capture_prompts` says,
+except the transport's lines that say why the control plane cannot be reached,
+which quote the connection's own error. A test reads the source for any other.
 **Why:** the exception of a parser, a serializer or a provider SDK quotes what it
 was given, and a traceback shows the last line of that text, so both carry a
 prompt into the application's log with capture off. The file and line are enough

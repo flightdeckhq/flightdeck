@@ -14,6 +14,7 @@ import ast
 import json
 import logging
 import re
+import threading
 import types
 import urllib.error
 import urllib.request
@@ -24,7 +25,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import flightdeck_sensor
-from flightdeck_sensor.core import import_hook
+from flightdeck_sensor.core import faults, import_hook
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import (
     Directive,
@@ -43,6 +44,7 @@ from flightdeck_sensor.providers.litellm import (
     LitellmTextCompletionProvider,
 )
 from flightdeck_sensor.providers.openai import OpenAIProvider
+from flightdeck_sensor.transport import retry
 from flightdeck_sensor.transport.body_limit import serialize_event
 from flightdeck_sensor.transport.client import ControlPlaneClient, EventQueue
 from tests.unit.test_one_shot_iterables import _session
@@ -61,7 +63,9 @@ CONTENT = "SECRET-IN-THE-CONTENT-a90e"
 both_captures = pytest.mark.parametrize("capture", [False, True], ids=["capture off", "capture on"])
 
 # ``Failed to post post_call (RuntimeError at interceptor/base.py:1045)``
-_FAULT_LINE = re.compile(r"Failed to .+ \((?P<fault>\w+)(?P<place> at (?P<file>[\w/]+\.py):\d+)?\)")
+_FAULT_LINE = re.compile(
+    r"Failed to .+ \((?P<fault>\w+(?: \d{3})?)(?P<place> at (?P<file>[\w/]+\.py):\d+)?\)"
+)
 
 
 def without_place(line: str) -> str:
@@ -93,7 +97,10 @@ TAKES_THE_TEXT = {
     ("core/session.py", "_execute_custom_directive"): "the directive's own directive_result",
     ("interceptor/base.py", "_pickling_error"): "raised to the SDK as the iterator raises it",
     ("interceptor/mcp.py", "_classify_mcp_error"): "an MCP event's error, with capture on",
-    ("transport/client.py", "_handle_unavailable"): "the DirectiveError of the halt policy",
+    ("transport/client.py", "_handle_unavailable"): "the DirectiveError of the halt policy; its "
+    "line is in the list above",
+    ("transport/retry.py", "connection_error"): "the two lines in the list above",
+    ("transport/retry.py", "with_retry"): "its line is in the list above",
 }
 
 _LOG_METHODS = {
@@ -166,7 +173,10 @@ def _logging_calls(nodes: list[ast.AST]) -> Iterator[ast.Call]:
                 and func.attr in _LOG_METHODS
                 and "log" in ast.unparse(func.value).lower()
             )
-            or (isinstance(func, ast.Name) and func.id in aliases | {"print", "log_fault"})
+            or (
+                isinstance(func, ast.Name)
+                and func.id in aliases | {"print", "log_fault", "log_warning"}
+            )
             or ast.unparse(func) == "warnings.warn"
         ):
             yield node
@@ -263,6 +273,7 @@ def test_the_text_of_an_exception_is_taken_only_where_it_does_not_reach_a_log() 
         'say = _log.warning\n        say("x: %s", exc)',
         "warnings.warn(str(exc))",
         'log_fault(_log, f"read {exc}", exc)',
+        'log_warning(_log, f"x: {exc}")',
     ],
 )
 def test_the_scan_sees_a_logging_call_that_is_given_an_exception(line: str) -> None:
@@ -351,13 +362,212 @@ def test_a_fault_that_never_passed_through_the_sensor_has_no_place(
         log_fault(_log, "read it", exc)
     log_fault(_log, "read it", _Fault())
     assert _lines(caplog) == ["Failed to read it (_Fault)"] * 2
+    assert [r.levelname for r in caplog.records] == ["WARNING", "DEBUG"]
 
 
 def test_a_logger_that_fails_does_not_reach_the_code_that_is_failing_open() -> None:
     broken = MagicMock(spec=logging.Logger)
+    broken.name = "flightdeck_sensor.test"
     broken.log.side_effect = _Fault()
     log_fault(broken, "read it", ValueError("x"))
     assert broken.log.called
+
+
+# ----- a line that comes again ---------------------------------------------------------
+
+
+class _Clock:
+    """The clock the memory of lines reads, moved by hand."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 1_000.0
+        monkeypatch.setattr(faults, "time", types.SimpleNamespace(monotonic=lambda: self.now))
+
+
+def _raised(kind: type[Exception]) -> Exception:
+    """An exception raised here, outside the package: it has no place."""
+    try:
+        raise kind(FAULT_TEXT)
+    except Exception as exc:
+        return exc
+
+
+def _raised_in(function: Callable[[Any], Any]) -> Exception:
+    """An exception ``function``, of the package, meets in what it is given."""
+    try:
+        function(_Hostile())
+    except Exception as exc:
+        return exc
+    raise AssertionError
+
+
+def _levels(caplog: pytest.LogCaptureFixture) -> list[str]:
+    levels = [r.levelname for r in caplog.records]
+    _lines(caplog)
+    caplog.clear()
+    return levels
+
+
+def test_a_line_that_comes_again_is_a_warning_once_and_then_now_and_again_with_a_count(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fault that comes from a shape comes again on every call."""
+    clock = _Clock(monkeypatch)
+    for _ in range(51):
+        clock.now += 1
+        log_fault(_log, "read it", ValueError(FAULT_TEXT))
+    assert _levels(caplog) == ["WARNING", *["DEBUG"] * 50]
+    clock.now += faults._REMIND_AFTER_SECS
+    for _ in range(3):
+        log_fault(_log, "read it", ValueError(FAULT_TEXT))
+    line = "Failed to read it (ValueError)"
+    assert _lines(caplog) == [
+        f"{line} [and 50 more since the last warning, logged at debug level]",
+        line,
+        line,
+    ]
+    assert _levels(caplog) == ["WARNING", "DEBUG", "DEBUG"]
+    # The interval runs from the last warning, not from the first.
+    clock.now += faults._REMIND_AFTER_SECS - 1
+    log_fault(_log, "read it", ValueError(FAULT_TEXT))
+    assert _levels(caplog) == ["DEBUG"]
+    clock.now += 1
+    log_fault(_log, "read it", ValueError(FAULT_TEXT))
+    assert _lines(caplog) == [f"{line} [and 3 more since the last warning, logged at debug level]"]
+    # One that did not come in between has no count.
+    caplog.clear()
+    clock.now += faults._REMIND_AFTER_SECS
+    log_fault(_log, "read it", ValueError(FAULT_TEXT))
+    assert _lines(caplog) == [line]
+
+
+def test_faults_that_differ_do_not_hide_each_other(caplog: pytest.LogCaptureFixture) -> None:
+    """In the words, the class, the place or the logger."""
+    other = logging.getLogger("flightdeck_sensor.test.other")
+    for _ in range(2):
+        log_fault(_log, "read it", _raised(ValueError))
+        log_fault(_log, "read another", _raised(ValueError))
+        log_fault(_log, "read it", _raised(TypeError))
+        log_fault(_log, "read it", _raised_in(base.drain_deferred_settles))
+        log_fault(_log, "read it", _raised_in(base.settle_open_guards))
+        log_fault(other, "read it", _raised(ValueError))
+    assert _levels(caplog) == [*["WARNING"] * 6, *["DEBUG"] * 6]
+
+
+def test_a_debug_line_is_none_the_memory_keeps(caplog: pytest.LogCaptureFixture) -> None:
+    for _ in range(3):
+        log_fault(_log, "read it", ValueError(), level=logging.DEBUG)
+    assert faults._remembered == {}
+    assert _levels(caplog) == ["DEBUG"] * 3
+
+
+def test_the_memory_of_lines_is_bounded_and_forgets_the_oldest_warning(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _Clock(monkeypatch)
+    log_fault(_log, "read tool first", ValueError())
+    for n in range(faults._MAX_REMEMBERED - 1):
+        clock.now += 1
+        log_fault(_log, f"read tool {n}", ValueError())
+    # The first is a warning again, and so no longer the oldest.
+    clock.now += faults._REMIND_AFTER_SECS
+    log_fault(_log, "read tool first", ValueError())
+    for n in range(3 * faults._MAX_REMEMBERED):
+        clock.now += 1
+        if n == 1:
+            assert (_log.name, "Failed to read tool 0 (ValueError)") not in faults._remembered
+            assert (_log.name, "Failed to read tool first (ValueError)") in faults._remembered
+        log_fault(_log, f"read one more {n}", ValueError())
+        assert len(faults._remembered) <= faults._MAX_REMEMBERED
+    caplog.clear()
+    log_fault(_log, "read tool 0", ValueError())
+    assert _levels(caplog) == ["WARNING"]
+
+
+def test_threads_show_a_line_once_and_count_every_other(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _Clock(monkeypatch)
+    threads, each = 8, 200
+
+    def together() -> None:
+        ready = threading.Barrier(threads)
+
+        def log_them() -> None:
+            ready.wait()
+            for _ in range(each):
+                log_fault(_log, "read it", ValueError())
+
+        started = [threading.Thread(target=log_them) for _ in range(threads)]
+        for thread in started:
+            thread.start()
+        for thread in started:
+            thread.join()
+
+    together()
+    assert _levels(caplog).count("WARNING") == 1
+    clock.now += faults._REMIND_AFTER_SECS
+    together()
+    (warning,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert f"[and {threads * each - 1} more since" in warning
+
+
+def test_a_line_logged_in_the_middle_of_another_waits_for_nothing(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A signal can run the application's code, and with it the sensor, while
+    the same thread is in here."""
+    left = [2]
+
+    def interrupted() -> float:
+        if left[0]:
+            left[0] -= 1
+            log_fault(_log, "read it", ValueError())
+        return 1.0
+
+    monkeypatch.setattr(faults, "time", types.SimpleNamespace(monotonic=interrupted))
+    log_fault(_log, "read it", ValueError())
+    assert sorted(_levels(caplog)) == ["DEBUG", "DEBUG", "WARNING"]
+
+
+def test_a_memory_that_fails_costs_no_line(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(faults, "_times_not_shown", _raising)
+    log_fault(_log, "read it", ValueError())
+    assert _levels(caplog) == ["WARNING"]
+
+
+def test_an_http_answer_is_named_by_its_status_and_not_by_its_words(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    for status in (401, 500):
+        log_fault(_log, "ask", urllib.error.HTTPError("http://x", status, FAULT_TEXT, None, None))  # type: ignore[arg-type]
+    assert _lines(caplog) == ["Failed to ask (HTTPError 401)", "Failed to ask (HTTPError 500)"]
+    assert _levels(caplog) == ["WARNING", "WARNING"]
+
+
+@pytest.mark.parametrize("answer", ["none", "a 503"])
+def test_a_control_plane_that_stays_out_of_reach_warns_now_and_again(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        if answer == "none":
+            raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        raise urllib.error.HTTPError("http://127.0.0.1:9", 503, FAULT_TEXT, None, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(urllib.request, "urlopen", failing)
+    monkeypatch.setattr(retry.time, "sleep", lambda _secs: None)
+    client = ControlPlaneClient("http://127.0.0.1:9", "tok")
+    for _ in range(100):
+        client.post_event({"event_type": "post_call"})
+    said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    why = "<urlopen error [Errno 111] Connection refused>" if answer == "none" else "HTTP 503"
+    assert said == [
+        f"Transient failure (attempt 1/2), retrying in 0.2s: {why}",
+        f"Control plane unreachable (policy=continue): {why}",
+    ]
+    _lines(caplog)
 
 
 # ----- a place of every kind ---------------------------------------------------------
@@ -627,7 +837,7 @@ def test_no_line_holds_the_text_of_a_fault_or_the_callers_content(
 
 @pytest.mark.parametrize(
     ("status", "said"),
-    [(404, []), (401, ["Failed to fetch the token policy; none is in force yet"])],
+    [(404, []), (401, ["Failed to fetch the token policy; none is in force"])],
 )
 def test_a_missing_policy_is_no_fault_and_a_refused_one_is(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, status: int, said: list[str]

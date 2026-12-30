@@ -1329,8 +1329,9 @@ def test_an_accumulator_failure_logs_the_class_name_only(
         for _ in _anthropic_messages(False, session).create(stream=True, **_ANTHROPIC_KW):
             pass
     assert (
-        "the provider's stream_accumulator hook (ValueError at interceptor/base.py:" in caplog.text
-    )
+        "the provider's stream_accumulator hook; the call is reported without its response and "
+        "tool calls (ValueError at interceptor/base.py:"
+    ) in caplog.text
     assert TOOL_MARKER not in caplog.text
     assert all(r.exc_info is None for r in caplog.records if "stream_accumulator" in r.message)
 

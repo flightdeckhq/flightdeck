@@ -2025,11 +2025,13 @@ def _call_billing_mode(session: Session, provider: Provider) -> str:
 # instead.
 _MAX_DETAIL_BYTES = 256
 
-# Stream hooks nothing stands in for: without the first the call is
-# reported without its response and tool calls, without the second without
-# its cost. A failure of any other leaves the report whole, on what the
+# Stream hooks nothing stands in for, and what the call is reported without
+# when one fails. A failure of any other leaves the report whole, on what the
 # other hooks and the estimate give.
-_HOOKS_WITHOUT_FALLBACK = frozenset({"stream_accumulator", "cost_of_stream"})
+_HOOKS_WITHOUT_FALLBACK = {
+    "stream_accumulator": "its response and tool calls",
+    "cost_of_stream": "its cost",
+}
 
 # The cut applied to a tool_call's ``server_name``, in characters: the
 # same bound the Claude Code plugin applies to ``tool_name`` and
@@ -2411,13 +2413,12 @@ class _GuardCore(HandedToCaller):
         if exc is None or hook in self._hooks_failed:
             return
         self._hooks_failed.add(hook)
-        missing = hook in _HOOKS_WITHOUT_FALLBACK
-        log_fault(
-            _log,
-            f"read a stream through the provider's {hook} hook",
-            exc,
-            level=logging.WARNING if missing else logging.DEBUG,
-        )
+        what = f"read a stream through the provider's {hook} hook"
+        missing = _HOOKS_WITHOUT_FALLBACK.get(hook)
+        if missing is None:
+            log_fault(_log, what, exc, level=logging.DEBUG)
+        else:
+            log_fault(_log, f"{what}; the call is reported without {missing}", exc)
 
     def use_accumulator(self, accumulator: StreamAccumulator | None) -> None:
         """Replace the accumulator the provider gave the guard; an OpenAI

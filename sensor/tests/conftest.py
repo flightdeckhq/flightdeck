@@ -66,6 +66,7 @@ if _sdk_uses_httpx2():
     httpx2.alias_httpx()
 
 import flightdeck_sensor  # noqa: E402
+from flightdeck_sensor.core import faults  # noqa: E402
 from flightdeck_sensor.core.session import Session  # noqa: E402
 from flightdeck_sensor.core.types import SensorConfig  # noqa: E402
 from flightdeck_sensor.providers.anthropic import AnthropicProvider  # noqa: E402
@@ -92,6 +93,14 @@ def _litellm_logging_worker_retired() -> Iterator[None]:
     imported this is one dictionary lookup."""
     yield
     retire_litellm_logging_worker()
+
+
+@pytest.fixture(autouse=True)
+def _no_line_of_a_fault_remembered() -> None:
+    """The sensor logs a line about a fault as a WARNING the first time and at
+    DEBUG level when it comes again (``core/faults.py``), for the life of the
+    process: each test starts with none said, whatever ran before it."""
+    faults._remembered.clear()
 
 
 @pytest.fixture(autouse=True)

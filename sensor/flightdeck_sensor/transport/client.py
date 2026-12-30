@@ -21,7 +21,7 @@ from urllib.error import HTTPError, URLError
 from pydantic import BaseModel, ValidationError
 
 from flightdeck_sensor.core.exceptions import DirectiveError
-from flightdeck_sensor.core.faults import log_fault
+from flightdeck_sensor.core.faults import log_fault, log_warning
 
 # Imported with this module, not on first use: a signal's shutdown parses
 # responses on the drain thread, where nothing may load a module (see the
@@ -34,7 +34,7 @@ from flightdeck_sensor.core.schemas import (
 )
 from flightdeck_sensor.core.types import Directive, DirectiveAction, SubagentScope
 from flightdeck_sensor.transport.body_limit import serialize_event
-from flightdeck_sensor.transport.retry import with_retry
+from flightdeck_sensor.transport.retry import connection_error, with_retry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -335,9 +335,9 @@ class ControlPlaneClient:
         if self._unavailable_policy == "halt":
             raise DirectiveError(
                 action="halt",
-                reason=f"Control plane unreachable: {exc}",
+                reason=f"Control plane unreachable: {connection_error(exc)}",
             )
-        _log.warning("Control plane unreachable (policy=continue): %s", exc)
+        log_warning(_log, f"Control plane unreachable (policy=continue): {connection_error(exc)}")
         return None
 
     @staticmethod

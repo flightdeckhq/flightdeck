@@ -750,7 +750,7 @@ The sensor fails open on a fault of its own. When it fails while it
 builds or sends the report of a call (the `post_call`, `embeddings` or
 `llm_error` event), on every path a call can take (plain or streamed,
 sync or async, through a raw or a streaming view, a Gemini background
-run, a Claude Agent SDK run), it loses that report, logs one WARNING,
+run, a Claude Agent SDK run), it loses that report, logs a WARNING,
 and never changes the caller's result or raises into the caller's call.
 What reaches the caller, on purpose, is the provider call's own
 exception, the exceptions the sensor raises to stop a call
@@ -761,7 +761,7 @@ a cancellation).
 It fails open before the request too. When the sensor fails while it
 reads a call's arguments, estimates its tokens, copies the arguments for
 content or builds the events that precede the call, the call goes to the
-provider as the caller made it, one WARNING says what is missing, and the
+provider as the caller made it, a WARNING says what is missing, and the
 rest is reported:
 
 | What failed | Missing from the report |
@@ -792,7 +792,8 @@ check, applying a degrade) is raised, with nothing sent.
 What the sensor logs about a fault it caught says what it failed to do,
 the exception's class name, and where in the sensor's own code it was
 raised, the innermost frame inside the package: `Failed to post
-post_call (RuntimeError at interceptor/base.py:1045)`. The line never
+post_call (RuntimeError at interceptor/base.py:1045)`. An HTTP answer that
+refused the sensor adds its status (`HTTPError 401 at ...`). The line never
 holds the exception's text or a traceback, at any level and whatever the
 capture setting, because either can quote the caller's content.
 `core/faults.py` writes every such line, and a unit test reads the
@@ -806,6 +807,16 @@ event, a run, a child session, a call's content, tool calls, tokens or
 cost, a policy that could not be fetched (a 404 is not one: it means
 there is none), a directive that was not applied. It is a DEBUG line when
 the sensor goes on another way, such as a rougher estimate.
+
+Most faults come from a shape, such as an SDK newer than the sensor knows,
+and so come again on every call. The first time a line is logged (the same
+logger, words, class and place) it is a WARNING; each time after that it is
+a DEBUG line, and at most every ten minutes it is a WARNING again, with the
+number of times it was not. The transport's two lines about a control plane
+it cannot reach are kept the same way. The sensor remembers up to 256 such
+lines for the process, and forgets first the one whose WARNING is the
+oldest. It takes no lock for this: the code runs inside the caller's call,
+on any thread, and a signal can interrupt it.
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in
@@ -3839,7 +3850,7 @@ control plane envelopes. All use `model_validate` and fail open on
 
 A directive is checked where it arrives, in `ControlPlaneClient`, on the
 answer to an event and to a heartbeat alike. One with a field of the wrong
-type is refused as a whole, with one WARNING that names the action and
+type is refused as a whole, with a WARNING that names the action and
 nothing of the payload, and what was in force stays: the policy check
 compares these values before every model call, so one that cannot be
 compared would fail every call after it. The fields of a `warn` or

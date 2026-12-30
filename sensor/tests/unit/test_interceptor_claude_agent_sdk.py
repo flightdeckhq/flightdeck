@@ -412,7 +412,8 @@ def test_a_reporting_failure_is_logged_without_its_text(
     patched: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, fault: str
 ) -> None:
     """The text of a fault can quote the caller's content, which is never
-    logged: one WARNING for each names the exception's class."""
+    logged: a line for each names the exception's class, a WARNING the first
+    time and at debug level when it comes again."""
     owner, attr, line, times = _REPORT_FAULTS[fault]
     sdk, seen = patched
     session, _ = _session()
@@ -427,8 +428,9 @@ def test_a_reporting_failure_is_logged_without_its_text(
     with caplog.at_level("DEBUG", logger="flightdeck_sensor"):
         assert len(_run_query(sdk)) == 6
     logged = [r for r in caplog.records if r.name == sdk_mod._log.name]
-    said = [r.getMessage() for r in logged if r.levelname == "WARNING"]
-    assert [without_place(message) for message in said] == [line] * times
+    said = [(r.levelname, r.getMessage()) for r in logged if r.getMessage().startswith("Failed")]
+    assert [without_place(message) for _, message in said] == [line] * times
+    assert [level for level, _ in said] == ["WARNING", *["DEBUG"] * (times - 1)]
     assert all(r.exc_info is None for r in logged)
     assert secret not in caplog.text
 

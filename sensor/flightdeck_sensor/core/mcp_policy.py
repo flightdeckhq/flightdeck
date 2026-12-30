@@ -224,6 +224,7 @@ class MCPPolicyCache:
         scope_segment: str,
     ) -> dict[str, Any] | None:
         url = f"{api_url}/v1/mcp-policies/{scope_segment}"
+        failed = f"fetch the {scope_segment} MCP policy; MCP calls are not checked against it"
         req = urllib.request.Request(
             url,
             headers={"Authorization": f"Bearer {token}"},
@@ -237,10 +238,10 @@ class MCPPolicyCache:
             if exc.code == 404:
                 # Flavor not configured — legitimate empty result.
                 return None
-            log_fault(_log, f"fetch the {scope_segment} MCP policy", exc)
+            log_fault(_log, failed, exc)
             return None
         except Exception as fault:
-            log_fault(_log, f"fetch the {scope_segment} MCP policy", fault)
+            log_fault(_log, failed, fault)
             return None
 
     def _parse_policy(

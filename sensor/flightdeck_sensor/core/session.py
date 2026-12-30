@@ -2042,7 +2042,7 @@ class Session:
                 except ValidationError as exc:
                     log_fault(
                         _log,
-                        "read the token policy the control plane sent; none is in force yet",
+                        "read the token policy the control plane sent; none is in force",
                         exc,
                     )
                     return
@@ -2075,7 +2075,7 @@ class Session:
         except Exception as exc:
             if isinstance(exc, urllib.error.HTTPError) and exc.code == HTTPStatus.NOT_FOUND:
                 return
-            log_fault(_log, "fetch the token policy; none is in force yet", exc)
+            log_fault(_log, "fetch the token policy; none is in force", exc)
 
     def _preflight_mcp_policy(self) -> None:
         """Populate the MCP Protection Policy cache from the control
@@ -2091,7 +2091,7 @@ class Session:
                 flavor=self.config.agent_flavor,
             )
         except Exception as exc:
-            log_fault(_log, "fetch the MCP policy; none is in force yet", exc)
+            log_fault(_log, "fetch the MCP policy; MCP calls are not checked against one", exc)
 
     # ------------------------------------------------------------------
     # Custom directives

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
+from flightdeck_sensor.core import faults
 from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
 from flightdeck_sensor.core.policy import PolicyCache
 from flightdeck_sensor.core.session import Session
@@ -66,12 +67,14 @@ def _failing(*_args: Any, **_kwargs: Any) -> Any:
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     """What was logged as a warning since the last look, without the
-    places."""
+    places. The next look starts afresh: a line said before it is a WARNING
+    again."""
     assert SECRET not in caplog.text
     assert PROMPT not in caplog.text
     assert all(r.exc_info is None for r in caplog.records)
     said = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     caplog.clear()
+    faults._remembered.clear()
     return [without_place(line) for line in said]
 
 

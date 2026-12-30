@@ -308,7 +308,7 @@ flightdeck/
 │   │   │   ├── _litellm_requests.py # Tells litellm's own provider request from any other SDK call made during a litellm call
 │   │   │   ├── mcp.py          # mcp.client.session.ClientSession patch: every MCP operation, every transport
 │   │   │   ├── mcp_identity.py # MCP server identity: match and shown forms + SHA-256 fingerprint
-│   │   │   ├── mcp_credentials.py # Keeps the credentials of the MCP servers a request names out of captured content
+│   │   │   ├── tool_credentials.py # Keeps the credentials a request gives its hosted tools out of captured content
 │   │   │   ├── crewai.py       # CrewAI Agent.execute_task patch → one child session per agent turn
 │   │   │   ├── langgraph.py    # LangGraph StateGraph.add_node and Pregel.stream/astream patches → one child session per run of a hand-built graph's node and per graph run started inside another
 │   │   │   ├── llama_index.py  # LlamaIndex instrumentation span handler → one child session per agent of an agent workflow run
@@ -361,7 +361,6 @@ flightdeck/
 │           ├── test_llm_event_enrichment.py
 │           ├── test_mcp_2x_paths.py
 │           ├── test_mcp_availability.py
-│           ├── test_mcp_credentials.py
 │           ├── test_mcp_identity.py
 │           ├── test_mcp_interceptor.py
 │           ├── test_mcp_policy_emission_enriched.py
@@ -390,6 +389,7 @@ flightdeck/
 │           ├── test_token_cost_fields.py
 │           ├── test_subagent_calls.py
 │           ├── test_tool_capture_destination.py
+│           ├── test_tool_credentials.py
 │           └── test_transport.py
 │
 ├── ingestion/                  # Ingestion API (Go)
@@ -996,9 +996,10 @@ class Provider(Protocol):
         of token-id lists; a Gemini call's contents as its request sent
         them).
         Provider terminology is preserved exactly — no normalization between
-        the Anthropic, OpenAI and Gemini shapes. The credentials of an MCP
-        server the request names are still in it: the interceptor takes them
-        out before the content is put on the event (Content Capture).
+        the Anthropic, OpenAI and Gemini shapes. The credentials the
+        request gives its hosted tools are still in it: the interceptor
+        takes them out before the content is put on the event (Content
+        Capture).
         """
 
     def get_model(self, request_kwargs: dict) -> str:
@@ -1013,7 +1014,7 @@ class PromptContent:
     """Raw content extracted from a single LLM call or embeddings request."""
     system: str | list | None       # Anthropic system (text or content blocks); OpenAI Responses instructions; the parts of a Gemini request's systemInstruction
     messages: list[dict]            # Full messages array verbatim (empty for Responses and Gemini)
-    tools: list[dict] | None        # Tool definitions if provided, a hosted MCP server's credentials replaced
+    tools: list[dict] | None        # Tool definitions if provided, the credentials of hosted tools replaced
     response: dict                  # Full response as dict
     provider: str                   # "anthropic", "openai", "litellm" or "google"
     model: str
@@ -1142,8 +1143,8 @@ other thread runs before it returns, and on a free-threaded build it
 holds the container's own lock, which every write takes.
 
 The stored content is the JSON the provider received, with one exception,
-the credentials of an MCP server the request names (see Content Capture,
-Credentials of a hosted MCP server), and never an object's string form: a
+the credentials a request gives its hosted tools (see Content Capture,
+Credentials for hosted tools), and never an object's string form: a
 pydantic model in an argument the sensor reads (the
 model's reply passed back in a tool-use loop, such as an OpenAI
 `ChatCompletionMessage`, Responses output items or Anthropic content
@@ -2110,8 +2111,8 @@ pieces:
   `model` role included, which google-genai 1.64, 2.x and 3.x send as given)
   when the caller passes a Content.
 - `tools`: the body's `tools` (`functionDeclarations`, `googleSearch`,
-  `codeExecution`, `mcpServers`, ...), the credentials of an MCP server
-  among them replaced (see Content Capture).
+  `codeExecution`, `mcpServers`, ...), the credentials in them replaced
+  (see Content Capture).
 - `response`: a non-streamed call's response body as received, parsed:
   every field, the ones the SDK does not model included, bytes in the
   wire's own base64 alphabet. A stream has no one body: its stored
@@ -2324,8 +2325,7 @@ What the adapter reads:
 - *Content.* With capture on, the pieces of the request body as sent:
   `input` its `input` (a string, one content object, or a list of
   contents or steps), `system` its `system_instruction`, `tools` its
-  `tools`, the credentials of an `mcp_server` tool replaced (see Content
-  Capture); `messages` stays empty. `response` is the response body as
+  `tools`, the credentials in them replaced (see Content Capture); `messages` stays empty. `response` is the response body as
   received, or for a stream the interaction of its last lifecycle event
   with `steps` rebuilt from the step events: text joined, argument
   fragments joined and parsed, a thought's summary and signature kept,
@@ -9864,7 +9864,7 @@ would serve it or remove it.
 | `messages` | chat history (`[]` for Responses, Gemini and interactions) | `[]` | `[]` | `[]` | `[]` | `[]` |
 | `system_prompt` | a `system` given as text: Anthropic `system`, Responses `instructions`, an interaction's `system_instruction`, OpenTelemetry GenAI system instructions given as text, or as an object, number or boolean (its JSON text) | NULL | NULL | NULL | NULL | NULL |
 | `system_blocks` | a `system` given as a list: Anthropic `system` blocks, the parts of a Gemini request's `systemInstruction`, OpenTelemetry GenAI system instructions | NULL | NULL | NULL | NULL | NULL |
-| `tools` | tool definitions, a hosted MCP server's credentials replaced (see Content Capture) | NULL | NULL | NULL | NULL | NULL |
+| `tools` | tool definitions, the credentials of hosted tools replaced (see Content Capture) | NULL | NULL | NULL | NULL | NULL |
 | `response` | model response | `{}` | `{}` | `{}` | `{}` | resource body (overflow) |
 | `input` | Responses `input`, a Gemini request's `contents`, an interaction's `input` as sent: a string, one object or a list (NULL for chat) | embeddings input | NULL | NULL | NULL | NULL |
 | `tool_input` | NULL | NULL | tool args | prompt args | tool input | NULL |
@@ -15328,8 +15328,8 @@ verbatim in `input` (a string, or the list of input items, SDK objects
 among them dumped as the JSON the SDK sends); `messages` stays empty, as
 the Responses API has no messages parameter.
 
-No sanitiser applies, except that the credentials of an MCP server a
-request names are replaced (next section). Outputs can carry arbitrary prompt-like content
+No sanitiser applies, except that the credentials a request gives its
+hosted tools are replaced (next section). Outputs can carry arbitrary prompt-like content
 (model-generated text, tool-fetched web pages, search results) and a
 whitelist cannot express "keep the parts that are safe" without mangling
 the structure or leaking the content it was trying to protect. The knob
@@ -15413,60 +15413,83 @@ carry
 PII, proprietary prompts, and customer context; opt-in is the correct
 posture.
 
-### Credentials of a hosted MCP server
+### Credentials for hosted tools
 
-A request can name an MCP server that the provider connects to by itself,
-and hand the provider the credentials for it. They open something outside
-the conversation, and the content is read by everyone who may read
-prompts. So the sensor replaces each of them before the content is put on
-an event. Apart from the cuts that fit an event into its size limit, this
-is the one way in which stored content differs from what the provider
-received.
+A hosted tool is one the provider runs itself: it connects to an MCP
+server, searches with another company's API, or lets code in a container
+reach a domain. A request can hand the provider the credentials it needs
+for that. They open something outside the conversation, and the content is
+read by everyone who may read prompts. So the sensor replaces each of them
+before the content is put on an event. Apart from the cuts that fit an
+event into its size limit, this is the one way in which stored content
+differs from what the provider received.
 
-| Entry | Found in | Credentials | Address | Name |
-|---|---|---|---|---|
-| OpenAI's `mcp` tool | the `tools` of a Responses call, also through litellm and the OpenAI Agents SDK | `authorization`, every value of `headers` | `server_url` | `server_label` |
-| Gemini's `mcp_server` tool | the `tools` of an interaction | every value of `headers` | `url` | `name` |
-| Gemini's `mcpServers` of a tool | the `tools` of a `generateContent` call | every value of its HTTP transport's `headers` | the transport's `url` | `name` |
-| Anthropic's `url` server | the `tools` of a litellm call, which hands it to Anthropic as an MCP server | `authorization_token` | `url` | `name` |
+| Provider | Tool | Credentials | Address |
+|---|---|---|---|
+| OpenAI | `mcp` | `authorization`, every value of `headers` | `server_url` |
+| OpenAI | `code_interpreter` (`container`), `shell` (`environment`) | the `value` of each of the `network_policy`'s `domain_secrets` | |
+| Anthropic | the `url` MCP server litellm takes among its `tools` | `authorization_token` | `url` |
+| Gemini, `generateContent` | `mcpServers` | every value of the HTTP transport's `headers` | the transport's `url` |
+| Gemini, `generateContent` | `exaAiSearch`, `parallelAiSearch` | `apiKey` | |
+| Gemini, `generateContent` | `googleMaps` (`authConfig`) | `apiKey`, `apiKeyConfig.apiKeyString`, `oauthConfig.accessToken`, `oidcConfig.idToken` | |
+| Gemini, `generateContent` | `retrieval.externalApi` | the same four of its `authConfig`, `apiAuth.apiKeyConfig.apiKeyString` | `endpoint` |
+| Gemini, interactions | `mcp_server` | every value of `headers` | `url` |
+| Gemini, interactions | `retrieval` (`exa_ai_search_config`, `parallel_ai_search_config`) | `api_key` | |
+| Gemini, interactions | the `environment` an interaction ran in (in the response) | every value of `transform`, the headers added to requests to a domain of `network.allowlist` | |
 
-Anthropic's own `mcp_servers` argument is not among the arguments content
-capture stores.
+The same entries are covered when they reach the provider through litellm
+or the OpenAI Agents SDK, and Gemini's fields in either spelling, camel or
+snake case. Anthropic's server tools take no credentials, and its own
+`mcp_servers` argument is not among the arguments content capture stores.
 
 - A credential becomes `<redacted>`, the text that stands everywhere for
-  what was never stored. OpenAI writes the same in the tools it repeats in
-  its response. All values of a header map are replaced, not only
-  `Authorization`, since a server can take its key in any header; the
-  names of the headers stay. `headers` that are not a map are replaced
-  whole. A field that is null stays null.
+  what was never stored. OpenAI writes the same over an MCP server's token
+  and headers in the tools it repeats in its response. All values of a
+  header map are replaced, not only `Authorization`, since a server can
+  take its key in any header; the names of the headers stay. `headers`
+  that are not a map are replaced whole. A field that is null stays null.
 - An address is stored in its shown form (MCP Protection Policy, Identity
   model): the user-info, the query and the fragment are dropped, and an
-  address that cannot be read is `named://unreadable/<name>`. A key that is
-  part of the path cannot be told from the rest and is stored.
+  address that cannot be read is `named://unreadable/<name>`, with the name
+  of the MCP server or `unnamed`. A key that is part of the path cannot be
+  told from the rest and is stored.
 - Everything else stays as it was sent, in the provider's own fields and
-  order: the type, label and description, the allowed tools, the approval
-  setting, a connector's or tunnel's id, and every other tool.
+  order: the type, label and description, the allowed tools and domains,
+  the approval setting, a domain secret's name and domain, a search's own
+  settings, and every other tool.
 
-An entry is known by its `type`, or by standing in `mcpServers`, never by
-the names of its fields, so a function whose parameters include `headers`
-or `url` is stored as it is. It is looked for wherever a conversation lists
-tools: the request's `tools`; the items of its `input` that add some
-(OpenAI's `additional_tools` and `tool_search_output`, Gemini's
-`system_input`); and the same two places of the response. OpenAI repeats
-the request's tools there with the address as it was sent, and litellm,
-where it builds a Responses answer itself, can repeat all of an entry.
+What only names a credential is none, and stays: a connector's or tunnel's
+id, a secret's resource name in Google's Secret Manager (`apiKeySecret`,
+`apiKeySecretVersion`, `credentialSecret`), a service account's address, an
+interaction's `credential` id. So do an interaction environment's `env`
+values, which the API defines as plain text beside such an id for the
+secret ones, and the opaque tokens a provider returns to continue a call.
 
-`interceptor/mcp_credentials.py` does this in one place, on the copy of the
+A field counts only in its place in one of these tools, and an MCP server
+is known by its `type` or by standing in `mcpServers`, never by the names of
+its fields. So a function whose parameters include `headers`, `url` or
+`api_key` is stored as it is. The tools are looked for wherever a
+conversation lists them: the request's `tools`; the items of its `input`
+that add some (OpenAI's `additional_tools` and `tool_search_output`,
+Gemini's `system_input`); and the same places of the response. OpenAI
+repeats the request's tools there with an MCP server's address as it was
+sent, and litellm, where it builds a Responses answer itself, can repeat
+all of an entry.
+
+`interceptor/tool_credentials.py` does this in one place, on the copy of the
 arguments and the response that content capture stores, for every call an
 event is made of: plain, streamed, async, through a raw or streaming view,
 and litellm's. The provider call has received the caller's own objects, and
 neither they nor the response the caller gets are changed. Should it fail,
 the event is sent without its content and a warning is logged. An
 `llm_error` holds no request; with capture on it quotes the provider's
-error text as it came.
+error text as it came. A unit test reads the tool types of the installed
+SDKs and fails when one has a field that is named like a secret, or that
+the SDK marks as sensitive, and is neither replaced nor listed there as
+none.
 
-It covers these entries only. A key somebody wrote into a message is
-content, and so is one in another kind of tool.
+It covers these fields only. A key somebody wrote into a message or gave to
+a function as an argument is content.
 
 ### Why two knobs
 
@@ -15719,7 +15742,7 @@ the next `}`), and what they stand for can be a secret.
 
 For a text without references the three are equal. The match form can hold
 a secret, so it never leaves the process: every server address in an event,
-in captured content (Content Capture, Credentials of a hosted MCP server),
+in captured content (Content Capture, Credentials for hosted tools),
 in a session's context, in the plugin's approvals file, in an error message
 and in a hook's answer is the shown form, and so is the address an event's
 `fingerprint` is computed from. What an agent wrote into its own code is not
@@ -19750,7 +19773,7 @@ on any box.
 | `make playground-openai` | `playground/02_direct_openai.py` |
 | `make playground-google-genai` | `playground/43_google_genai.py` |
 | `make playground-google-interactions` | `playground/52_google_interactions.py` |
-| `make playground-mcp-server-credentials` | `playground/53_mcp_server_credentials.py` |
+| `make playground-tool-credentials` | `playground/53_tool_credentials.py` |
 | `make playground-langchain` | `playground/03_langchain.py` |
 | `make playground-langgraph` | `playground/04_langgraph.py` |
 | `make playground-llamaindex` | `playground/05_llamaindex.py` |

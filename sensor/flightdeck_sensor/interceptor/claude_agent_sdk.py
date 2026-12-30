@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from flightdeck_sensor.core.agent_id import derive_agent_id
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.context import framework_label
 from flightdeck_sensor.core.session import _sensor_version
 from flightdeck_sensor.core.tool_capture import REDACTED
@@ -428,7 +429,7 @@ def _resumes(options: Any) -> bool:
     return bool(
         getattr(options, "resume", None)
         or getattr(options, "continue_conversation", False)
-        or any(str(flag).partition("=")[0] in _RESUME_FLAGS for flag in extra)
+        or any(str(flag).partition("=")[0] in _RESUME_FLAGS for flag in list(extra))
     )
 
 
@@ -442,7 +443,7 @@ def run_env(options: Any) -> dict[str, str]:
     env = dict(os.environ)
     extra = getattr(options, "env", None)
     if isinstance(extra, dict):
-        env.update({str(k): str(v) for k, v in extra.items()})
+        env.update({str(k): str(v) for k, v in dict_copy(extra).items()})
     return env
 
 
@@ -500,7 +501,9 @@ class SdkRun:
         # The options' MCP servers by name; a file path (not a dict)
         # leaves this empty, and the CLI's config files are read instead.
         self._mcp_servers: dict[str, Any] = (
-            {str(k): v for k, v in mcp_servers.items()} if isinstance(mcp_servers, dict) else {}
+            {str(k): v for k, v in dict_copy(mcp_servers).items()}
+            if isinstance(mcp_servers, dict)
+            else {}
         )
         # Claude Code's config files, read once per working directory:
         # ~/.claude.json can be large, and a hook callback runs on the
@@ -1699,7 +1702,8 @@ def _with_hooks(options: Any, run: SdkRun, *, observe_results: bool) -> Any:
     the higher line cap they need; the caller's dict and lists are
     copied, never changed."""
     hooks: dict[str, list[Any]] = {
-        event: list(matchers) for event, matchers in (getattr(options, "hooks", None) or {}).items()
+        event: list(matchers)
+        for event, matchers in dict_copy(getattr(options, "hooks", None) or {}).items()
     }
     hooks.setdefault("PreToolUse", []).append(
         _sdk.HookMatcher(matcher=None, hooks=[run.pre_tool_use])

@@ -11,6 +11,7 @@ import logging
 from datetime import UTC
 from typing import Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.errors import REQUEST_ID_MAX_LEN
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import (
@@ -170,7 +171,7 @@ def _is_helper_request(request_kwargs: dict[str, Any]) -> bool:
     headers = request_kwargs.get("extra_headers")
     if not isinstance(headers, dict):
         return False
-    return any(isinstance(k, str) and k.lower() == _HELPER_METHOD_HEADER for k in headers)
+    return any(isinstance(k, str) and k.lower() == _HELPER_METHOD_HEADER for k in list(headers))
 
 
 class _ChatStreamAccumulator:
@@ -386,7 +387,7 @@ def _hosted_tool_input(item: Any, item_type: str) -> dict[str, Any]:
                 dumped = dump(exclude_none=True)
     if not isinstance(dumped, dict):
         return {}
-    return {key: item_value for key, item_value in dumped.items() if key in fields}
+    return {key: item_value for key, item_value in dict_copy(dumped).items() if key in fields}
 
 
 def _responses_input_as_messages(request_kwargs: dict[str, Any]) -> list[Any]:
@@ -426,7 +427,7 @@ def _without_binary_payloads(value: Any) -> tuple[Any, int]:
     if isinstance(value, dict):
         out: dict[Any, Any] = {}
         removed = 0
-        for key, item in value.items():
+        for key, item in dict_copy(value).items():
             if key in _BINARY_INPUT_KEYS and isinstance(item, str):
                 out[key] = ""
                 removed += 1

@@ -25,6 +25,7 @@ import logging
 from datetime import UTC
 from typing import Any
 
+from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers._access import stored_vector, vector_dimension
@@ -673,7 +674,8 @@ def _says_free(entry: Any) -> bool | None:
     leaves it open."""
     if not isinstance(entry, dict):
         return None
-    if any(v for k, v in entry.items() if "cost" in k and isinstance(v, int | float)):
+    # A copy: these are litellm's own dicts, which its other threads write into.
+    if any(v for k, v in dict_copy(entry).items() if "cost" in k and isinstance(v, int | float)):
         return False
     rates = (entry.get("input_cost_per_token"), entry.get("output_cost_per_token"))
     return None if None in rates else True

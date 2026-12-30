@@ -2376,3 +2376,19 @@ to find the fault in the sensor's own code.
 debug logging on has not asked for prompts in its log); the text when capture is
 on (capture says what goes to Flightdeck, not to a log file); a list of exception
 classes thought safe (it is wrong the day an SDK adds a message).
+
+## D352 -- A signal that lands as the main thread enters a blocking call waits for the call; no wakeup fd
+
+**Date:** 2026-12-30
+**Decision:** extends D295. The sensor does not close CPython's gap for the
+first delivery of a signal: a SIGTERM that arrives between Python's last look
+for signals and a blocking call's system call takes effect when the call
+returns. It is documented, and a test pins it.
+**Why:** the gap is microseconds wide, and every Python program with a signal
+handler has it: of signals aimed at it (sent as the process goes to sleep)
+about 1 in 10,000 landed there, on 3.11 and 3.15 alike, with no sensor.
+**Rejected alternative:** `signal.set_wakeup_fd`, the only thing that tells
+another thread that a signal has come. Its pipe is shared with every forked
+child: a SIGTERM sent to a child was read in the parent, so the sensor could
+end the application itself by mistake. It is also one per process, and asyncio
+and other event loops set it for themselves.

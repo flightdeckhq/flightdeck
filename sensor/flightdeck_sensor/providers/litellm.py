@@ -29,7 +29,7 @@ from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
-from flightdeck_sensor.providers._access import stored_vector, vector_dimension
+from flightdeck_sensor.providers._access import stored_vector, token_count, vector_dimension
 from flightdeck_sensor.providers.protocol import (
     PromptContent,
     StreamAccumulator,
@@ -212,8 +212,8 @@ class LitellmProvider:
 
             messages = request_kwargs.get("messages", [])
             model = request_kwargs.get("model", "")
-            count: int = _litellm.token_counter(model=model, messages=messages)
-            return count, "tiktoken"
+            count = _litellm.token_counter(model=model, messages=messages)
+            return token_count(count), "tiktoken"
         except Exception as exc:
             log_fault(
                 _log,

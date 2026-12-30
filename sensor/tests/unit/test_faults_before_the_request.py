@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 
 from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
@@ -17,8 +18,9 @@ from flightdeck_sensor.core.policy import PolicyCache
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.providers.anthropic import AnthropicProvider
+from flightdeck_sensor.providers.litellm import LitellmProvider
 from flightdeck_sensor.providers.openai import OpenAIProvider
-from tests.unit.test_fault_log_lines import without_place
+from tests.unit.test_fault_log_lines import ADAPTERS, without_place
 from tests.unit.test_one_shot_iterables import (
     CASES,
     OPENAI_MODEL,
@@ -28,6 +30,7 @@ from tests.unit.test_one_shot_iterables import (
     TOOL_OPENAI,
     _client,
     _events,
+    _finish,
     _generator,
     _llm_events,
     _Midway,
@@ -341,6 +344,98 @@ def test_a_fault_as_the_arguments_are_handed_over_leaves_the_sdk_the_callers(
     assert _warnings(caplog) == [HAND_OVER]
     (post_call,) = _reported(session)["post_call"]
     assert post_call["content"]["messages"] == _conversation(list)["messages"]
+
+
+# ----- an estimate that is no number of tokens -------------------------------------------
+
+# What a gateway, or a library, can give in place of a count.
+NO_COUNTS: dict[str, Any] = {
+    "null": None,
+    "text": "12",
+    "below zero": -1,
+    "a fraction": 1.5,
+    "a boolean": True,
+}
+
+
+@both_ways
+@pytest.mark.parametrize("answer", ["{}", "null", "text"])
+@pytest.mark.parametrize("policy", [False, True], ids=["no policy", "a policy"])
+def test_an_anthropic_count_that_is_no_number_is_estimated_from_the_characters(
+    provider: respx.MockRouter,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+    policy: bool,
+    is_async: bool,
+) -> None:
+    """The SDK hands on a 200 answer of ``count_tokens`` as it came. The
+    budget still sees the call."""
+    body = {} if answer == "{}" else {"input_tokens": NO_COUNTS[answer]}
+    provider.routes["count"].side_effect = None
+    provider.routes["count"].return_value = httpx.Response(200, json=body)
+    session, client = _sensored("patched", "anthropic", is_async, monkeypatch, capture=False)
+    if policy:
+        session.policy = PolicyCache(token_limit=1_000_000)
+    make = CASES["anthropic create messages"][3]
+    messages = {"messages": [{"role": "user", "content": PROMPT}]}
+    sent = _outcome(lambda: make(client, messages), is_async, provider.routes["anthropic"], "a")
+    assert sent[0] == "sent"
+    assert provider.routes["count"].called
+    (pre_call,) = _reported(session)["pre_call"]
+    assert pre_call["estimated_via"] == "heuristic"
+    assert pre_call["tokens_input"] > 0
+    session.policy = PolicyCache(token_limit=1, block_at_pct=100)
+    session._tokens_used = 0
+    with pytest.raises(BudgetExceededError):
+        _finish(make(client, messages), is_async)
+
+
+@pytest.mark.parametrize("count", NO_COUNTS.values(), ids=NO_COUNTS)
+def test_a_litellm_count_that_is_no_number_is_estimated_from_the_characters(
+    monkeypatch: pytest.MonkeyPatch, count: Any
+) -> None:
+    litellm = pytest.importorskip("litellm")
+    monkeypatch.setattr(litellm, "token_counter", lambda **_kwargs: count)
+    kwargs = {"model": "m", "messages": [{"role": "user", "content": PROMPT}]}
+    estimated, via = LitellmProvider().estimate_tokens(kwargs)
+    assert type(estimated) is int
+    assert (estimated > 0, via) == (True, "heuristic")
+
+
+@pytest.mark.parametrize("name", ADAPTERS)
+def test_every_adapters_own_estimate_is_a_number_of_tokens(name: str) -> None:
+    kwargs = {
+        "model": "m",
+        "messages": [{"role": "user", "content": PROMPT}],
+        "input": PROMPT,
+        "contents": PROMPT,
+        "prompt": PROMPT,
+    }
+    estimated, via = ADAPTERS[name](False).estimate_tokens(kwargs)
+    assert type(estimated) is int
+    assert estimated > 0
+    assert via in ("tiktoken", "heuristic")
+
+
+@both_ways
+@pytest.mark.parametrize(
+    "estimate", [*((n, "tiktoken") for n in NO_COUNTS.values()), None], ids=repr
+)
+def test_an_adapters_estimate_that_is_no_number_costs_the_estimate_alone(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    estimate: Any,
+    is_async: bool,
+) -> None:
+    monkeypatch.setattr(OpenAIProvider, "estimate_tokens", lambda *_args: estimate)
+    session = _session(capture=False)
+    session.policy = PolicyCache(token_limit=1_000_000)
+    answer = _answer()
+    assert _call(lambda **_kwargs: answer, session, is_async) is answer
+    assert _warnings(caplog) == ["Failed to estimate a call's tokens (TypeError)"]
+    (pre_call,) = _reported(session)["pre_call"]
+    assert (pre_call["tokens_input"], pre_call["estimated_via"]) == (0, "none")
+    assert session.tokens_used == 5
 
 
 # ----- what the sensor decides ---------------------------------------------------------

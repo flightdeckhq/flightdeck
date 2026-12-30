@@ -58,7 +58,7 @@ from flightdeck_sensor.core.types import (
     PolicyDecisionSummary,
     TokenUsage,
 )
-from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once
+from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once, token_count
 
 
 def _safe_pct(used: int, limit: int | None) -> int:
@@ -4041,11 +4041,13 @@ class _CostsOnly:
 
 def _estimate(provider: Provider, kwargs: dict[str, Any]) -> tuple[int, str]:
     """The provider's estimate of a call's input tokens and its source, or
-    ``(0, "none")`` when it fails, and for arguments the sensor failed to
+    ``(0, "none")`` when it fails or is no number of tokens (the policy check
+    adds it, outside every guard), and for arguments the sensor failed to
     read (see :class:`_ReadArguments`)."""
     if not getattr(kwargs, "unread", False):
         with _CostsOnly("estimate a call's tokens"):
-            return provider.estimate_tokens(kwargs)
+            count, source = provider.estimate_tokens(kwargs)
+            return token_count(count), source
     return 0, "none"
 
 

@@ -15,7 +15,12 @@ from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers._access import given as _given
-from flightdeck_sensor.providers._access import is_raw_stream, response_message, stored_response
+from flightdeck_sensor.providers._access import (
+    is_raw_stream,
+    response_message,
+    stored_response,
+    token_count,
+)
 from flightdeck_sensor.providers.protocol import (
     PromptContent,
     StreamAccumulator,
@@ -182,13 +187,13 @@ class AnthropicProvider:
 
             if AnthropicProvider._client is None:
                 AnthropicProvider._client = _anthropic.Anthropic()
-            count: int = AnthropicProvider._client.messages.count_tokens(
+            counted = AnthropicProvider._client.messages.count_tokens(
                 model=request_kwargs.get("model", DEFAULT_COUNT_TOKENS_MODEL),
                 messages=request_kwargs.get("messages", []),
                 system=request_kwargs.get("system", ""),
                 tools=request_kwargs.get("tools", []),
-            ).input_tokens
-            return count, "tiktoken"
+            )
+            return token_count(counted.input_tokens), "tiktoken"
         except Exception as exc:
             log_fault(
                 _log,

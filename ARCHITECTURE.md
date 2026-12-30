@@ -767,7 +767,7 @@ rest is reported:
 | What failed | Missing from the report |
 |---|---|
 | Reading the arguments (`materialise_iterators`) | the estimate and the content |
-| The estimate | the estimate |
+| The estimate, or one that is no number of tokens | the estimate |
 | The copy for content | the content |
 | Building or sending the `pre_call`, `policy_warn` or `policy_block` | that event |
 

@@ -53,6 +53,9 @@ if TYPE_CHECKING:
 
 litellm.suppress_debug_info = True
 
+# Its Routers register callbacks with litellm.
+pytestmark = pytest.mark.usefixtures("litellm_callbacks_restored")
+
 MESSAGES = [{"role": "user", "content": "hi"}]
 A_CHUNK_SHOWS_THE_COST = tuple(
     int(part) for part in importlib.metadata.version("litellm").split(".")[:2]

@@ -368,7 +368,8 @@ def test_a_failing_patch_on_import_does_not_break_the_import(
     _patch()
     module = importlib.import_module(fake_sdk.name)
     assert module.LOADED is True
-    assert f"patching {fake_sdk.name} failed" in caplog.text
+    assert f"Failed to patch {fake_sdk.name}; its calls are not metered" in caplog.text
+    assert "layout changed" not in caplog.text
 
 
 # An interceptor module for the on-disk stand-in SDK: it imports the SDK
@@ -475,7 +476,7 @@ def test_an_sdk_first_imported_by_its_interceptor_module_is_patched(
     # end of that module's import instead of failing on a half-built one.
     importlib.import_module(fake_sdk_on_disk.module)
     assert sys.modules[fake_sdk_on_disk.name].CALLS == [("patch", "True")]
-    assert "failed" not in caplog.text
+    assert "Failed" not in caplog.text
 
 
 def test_the_sensor_reaching_for_an_interceptor_first_finds_its_sdk_patched(
@@ -488,7 +489,7 @@ def test_the_sensor_reaching_for_an_interceptor_first_finds_its_sdk_patched(
     module = flightdeck_sensor._interceptor(fake_sdk_on_disk.interceptor)
     assert callable(module.patch_fake)
     assert sys.modules[fake_sdk_on_disk.name].CALLS == [("patch", "True")]
-    assert "failed" not in caplog.text
+    assert "Failed" not in caplog.text
 
 
 def test_an_interceptor_module_imported_without_its_sdk_patches_nothing(
@@ -510,7 +511,7 @@ def test_an_interceptor_module_is_patched_from_only_once_its_code_has_run(
     _patch()
     importlib.import_module(fake_sdk_on_disk.module)
     assert sys.modules[fake_sdk_on_disk.name].CALLS == [("patch", "whole")]
-    assert "failed" not in caplog.text
+    assert "Failed" not in caplog.text
 
 
 def test_patch_waits_for_an_interceptor_import_another_thread_started(

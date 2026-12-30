@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 import time
 from typing import TYPE_CHECKING, TypeVar
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+
+from flightdeck_sensor.core.faults import log_warning
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,6 +26,14 @@ _log = logging.getLogger("flightdeck_sensor.transport.retry")
 # events in steady-state failure conditions.
 _DEFAULT_MAX_ATTEMPTS = 2
 _DEFAULT_BACKOFF_BASE = 0.25
+
+
+def connection_error(exc: BaseException) -> str:
+    """Why the control plane cannot be reached, for a log line: the
+    connection's own error (refused, timed out, a name or a certificate that
+    does not hold), which is raised before any answer; of an HTTP answer its
+    status alone, since the words beside it are whatever answered's."""
+    return f"HTTP {exc.code}" if isinstance(exc, HTTPError) else str(exc)
 
 
 def with_retry(
@@ -60,12 +70,10 @@ def with_retry(
             if attempt == max_attempts - 1 or (should_retry is not None and not should_retry()):
                 break
             delay = backoff_base * (2**attempt)
-            _log.warning(
-                "Transient failure (attempt %d/%d), retrying in %.1fs: %s",
-                attempt + 1,
-                max_attempts,
-                delay,
-                exc,
+            log_warning(
+                _log,
+                f"Transient failure (attempt {attempt + 1}/{max_attempts}), retrying in "
+                f"{delay:.1f}s: {connection_error(exc)}",
             )
             time.sleep(delay)
             if should_retry is not None and not should_retry():

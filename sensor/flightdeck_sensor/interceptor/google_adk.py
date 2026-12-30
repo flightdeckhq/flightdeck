@@ -98,6 +98,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from flightdeck_sensor.core.exceptions import DirectiveError
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import (
     SUBAGENT_ERROR_TYPE_KEY,
     SUBAGENT_STATE_CLOSED,
@@ -209,8 +210,8 @@ def _start(child: _Child, incoming: Any) -> None:
             incoming_message=_message(incoming) if incoming is not None else None,
             **child.identity(),
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("Google ADK child session_start failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_start of a Google ADK agent", exc)
 
 
 def _end(child: _Child, error: dict[str, str] | None) -> None:
@@ -221,16 +222,16 @@ def _end(child: _Child, error: dict[str, str] | None) -> None:
             outgoing_message=_message(child.output) if child.has_output else None,
             **child.identity(),
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("Google ADK child session_end failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_end of a Google ADK agent", exc)
 
 
 def _handoff(session: Session, child: _Child | None, from_agent: str, to_agent: str) -> None:
     try:
         identity = child.identity() if child is not None else {}
         session.emit_agent_handoff(from_agent=from_agent, to_agent=to_agent, **identity)
-    except Exception:  # noqa: BLE001 - fail open: a halt policy's DirectiveError included
-        _log.debug("Google ADK agent_handoff failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open: a halt policy's DirectiveError included
+        log_fault(_log, "report a Google ADK agent_handoff", exc)
 
 
 # ----------------------------------------------------------------------
@@ -437,8 +438,8 @@ async def _agent_ended(agent: Any, error: BaseException | None) -> None:
     post = _queue(child, _end, child, _error_block(error) if error is not None else None)
     try:
         Session.enter_subagent_scope(child.outer_scope)
-    except Exception:  # noqa: BLE001 - fail open: the end is queued already
-        _log.debug("Google ADK scope not restored after an agent", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open: the end is queued already
+        log_fault(_log, "restore the scope after a Google ADK agent", exc, level=logging.DEBUG)
     await _wait(post)
 
 
@@ -480,8 +481,8 @@ class _Consumer:
             # An empty context: the callback would otherwise hold a copy of
             # the consumer's.
             task.add_done_callback(self._ended, context=contextvars.Context())
-        except Exception:  # noqa: BLE001 - fail open: the closing task alone decides
-            _log.debug("Google ADK run's consumer not noted", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fail open: the closing task alone decides
+            log_fault(_log, "note which task reads a Google ADK run", exc, level=logging.DEBUG)
 
     def _ended(self, task: asyncio.Task[Any]) -> None:
         self._cancelled = task.cancelling() > 0
@@ -558,29 +559,29 @@ def _sensor_plugin() -> Any:
         async def before_agent_callback(self, *, agent: Any, callback_context: Any) -> None:
             try:
                 await _agent_started(agent)
-            except Exception:  # noqa: BLE001 - fail open
-                _log.debug("Google ADK before_agent failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - fail open
+                log_fault(_log, "report the start of a Google ADK agent", exc)
 
         async def after_agent_callback(self, *, agent: Any, callback_context: Any) -> None:
             try:
                 cancelled = _agent_cancelled()
                 await _agent_ended(agent, asyncio.CancelledError() if cancelled else None)
-            except Exception:  # noqa: BLE001 - fail open
-                _log.debug("Google ADK after_agent failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - fail open
+                log_fault(_log, "report the end of a Google ADK agent", exc)
 
         async def on_agent_error_callback(
             self, *, agent: Any, callback_context: Any, error: Exception
         ) -> None:
             try:
                 await _agent_ended(agent, error)
-            except Exception:  # noqa: BLE001 - fail open
-                _log.debug("Google ADK on_agent_error failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - fail open
+                log_fault(_log, "report the end of a Google ADK agent that failed", exc)
 
         async def on_event_callback(self, *, invocation_context: Any, event: Any) -> None:
             try:
                 await _event_seen(event)
-            except Exception:  # noqa: BLE001 - fail open
-                _log.debug("Google ADK on_event failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - fail open
+                log_fault(_log, "read a Google ADK event", exc)
 
     _plugin = FlightdeckPlugin()
     return _plugin
@@ -614,8 +615,10 @@ def _wrap_init(original: Callable[..., None]) -> Callable[..., None]:
         original(self, *args, **kwargs)
         try:
             _install_plugin(self)
-        except Exception:  # noqa: BLE001 - fail open: the runner runs unobserved
-            _log.debug("Google ADK plugin not installed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fail open: the runner runs unobserved
+            log_fault(
+                _log, "install the Google ADK plugin; the runner's sub-agents go unreported", exc
+            )
 
     return init
 
@@ -643,16 +646,16 @@ def _check_shutdown(session: Session) -> None:
         session.raise_if_shutdown()
     except DirectiveError:
         raise
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("Google ADK shutdown check failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "check whether the session was stopped; the Google ADK run goes on", exc)
 
 
 def _scope_now(session: Session, fallback: SubagentScope | None) -> SubagentScope | None:
     """The child scope active here, or ``fallback`` when it cannot be read."""
     try:
         return session.active_subagent_scope()
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("Google ADK step scope not read", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "read the scope of a Google ADK step", exc, level=logging.DEBUG)
         return fallback
 
 
@@ -663,8 +666,8 @@ def _enter_step(run: _Run, scope: SubagentScope | None) -> tuple[Any, Any]:
     try:
         tokens[0] = _RUN.set(run)
         tokens[1] = Session.enter_subagent_scope(scope)
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("Google ADK step state not set", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "set the scope of a Google ADK step", exc, level=logging.DEBUG)
     return tokens[0], tokens[1]
 
 
@@ -675,20 +678,20 @@ def _exit_step(tokens: tuple[Any, Any]) -> None:
     if scope_token is not None:
         try:
             Session.exit_subagent_scope(scope_token)
-        except Exception:  # noqa: BLE001 - another context's token, or a failure: fail open
-            _log.debug("Google ADK step scope not reset", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - another context's token, or a failure: fail open
+            log_fault(_log, "reset the scope of a Google ADK step", exc, level=logging.DEBUG)
     if run_token is not None:
         try:
             _RUN.reset(run_token)
-        except Exception:  # noqa: BLE001 - another context's token, or a failure: fail open
-            _log.debug("Google ADK step run not reset", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - another context's token, or a failure: fail open
+            log_fault(_log, "reset the run of a Google ADK step", exc, level=logging.DEBUG)
 
 
 def _close_run(run: _Run, error: BaseException | None) -> None:
     try:
         run.close_all(error)
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("closing the Google ADK run's children failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the end of a Google ADK run's agents", exc)
 
 
 def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
@@ -707,8 +710,8 @@ def _wrap_run(original: Callable[..., Any]) -> Callable[..., Any]:
         if session is not None and _has_plugin(self):
             try:
                 watched = _new_run(session, self, kwargs)
-            except Exception:  # noqa: BLE001 - fail open: the run goes on unwatched
-                _log.debug("Google ADK run left unwatched", exc_info=True)
+            except Exception as fault:  # noqa: BLE001 - fail open: the run goes on unwatched
+                log_fault(_log, "watch a Google ADK run; its sub-agents go unreported", fault)
         if session is None or watched is None:
             try:
                 async for event in agen:
@@ -820,8 +823,13 @@ def _check_double_count(session: Session) -> None:
             _double_count.shown_endpoint(here[0]),
             _double_count.DOUBLE_COUNT_ISSUE,
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("double-count check failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(
+            _log,
+            "check whether Google ADK's traces are exported here too",
+            exc,
+            level=logging.DEBUG,
+        )
 
 
 # ----------------------------------------------------------------------

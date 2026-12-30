@@ -290,6 +290,7 @@ flightdeck/
 │   │   │   ├── errors.py       # Provider exception or non-success stop reason → structured llm_error taxonomy + payload wrapper
 │   │   │   ├── exceptions.py   # BudgetExceededError, DirectiveError, ConfigurationError
 │   │   │   ├── containers.py   # One-step copy of a dict other code may be writing into
+│   │   │   ├── faults.py       # The log line of a fault the sensor caught: class name and place, never its text
 │   │   │   ├── tool_capture.py # event_content envelope for a captured tool call (MCP, LLM-side, Agent SDK)
 │   │   │   └── import_hook.py  # sys.meta_path finder: runs patch() for an SDK as the application imports it
 │   │   ├── transport/
@@ -347,7 +348,10 @@ flightdeck/
 │           ├── test_custom_directives.py
 │           ├── test_deferred_stream_unread.py
 │           ├── test_egress_url_validation.py
+│           ├── test_directive_payloads.py
 │           ├── test_errors.py
+│           ├── test_fault_log_lines.py
+│           ├── test_faults_before_the_request.py
 │           ├── test_framework_attribution.py
 │           ├── test_identity_vectors.py
 │           ├── test_import_hook.py
@@ -748,16 +752,81 @@ The sensor fails open on a fault of its own. When it fails while it
 builds or sends the report of a call (the `post_call`, `embeddings` or
 `llm_error` event), on every path a call can take (plain or streamed,
 sync or async, through a raw or a streaming view, a Gemini background
-run, a Claude Agent SDK run), it loses that report, logs one WARNING
-with the exception's class name alone (its text can quote the caller's
-content), and never changes the caller's result or raises into the
-caller's call. What reaches the caller, on purpose, is the provider
-call's own exception, the exceptions the sensor raises to stop a call
+run, a Claude Agent SDK run), it loses that report, logs a WARNING,
+and never changes the caller's result or raises into the caller's call.
+What reaches the caller, on purpose, is the provider call's own
+exception, the exceptions the sensor raises to stop a call
 (`BudgetExceededError`, `DirectiveError`, `MCPPolicyBlocked`), and
 anything that is not an `Exception` (`KeyboardInterrupt`, `SystemExit`,
-a cancellation). Work before the request is not covered: a fault while
-the sensor walks the arguments, copies them for content or builds the
-`pre_call` is raised, with nothing sent.
+a cancellation).
+
+It fails open before the request too. When the sensor fails while it
+reads a call's arguments, estimates its tokens, copies the arguments for
+content or builds the events that precede the call, the call goes to the
+provider as the caller made it, a WARNING says what is missing, and the
+rest is reported:
+
+| What failed | Missing from the report |
+|---|---|
+| Reading the arguments (`materialise_iterators`) | the estimate and the content |
+| The estimate, or one that is no number of tokens | the estimate |
+| The copy for content | the content |
+| Building or sending the `pre_call`, `policy_warn` or `policy_block` | that event |
+
+Arguments the sensor failed to read can hold an iterator, which only the
+SDK may read now, so the sensor does not look at them again, also not
+for a report made later (a background run, an error of `parse()`) or for
+the copy of a stream that sends a request of its own; an iterator it had
+begun to read is handed over as one that yields the items it took, then
+the rest. A call without an estimate has `tokens_input` 0 and
+`estimated_via` `none` on its `pre_call`, and is checked against the
+policy on the tokens used so far: one that would itself have crossed a
+threshold passes, and the next one does not, because the `post_call`
+counts the tokens the provider reports as for any call. Without content
+the `post_call` has its tokens, cost, model, latency and tool calls and
+`has_content` false. A response that names no usage is counted on the
+estimate, so without one it counts nothing.
+
+The policy decision on a model call is not bookkeeping, and no guard
+stands around it. A stop and a block refuse the call and a degrade swaps
+its model whatever else failed, a block also when its own event cannot be
+sent. A fault in the decision itself (the shutdown check, the policy
+check, applying a degrade) is raised, with nothing sent.
+
+What the sensor logs about a fault it caught says what it failed to do,
+the exception's class name, and where in the sensor's own code it was
+raised, the innermost frame inside the package: `Failed to post
+post_call (RuntimeError at interceptor/base.py:1045)`. An HTTP answer that
+refused the sensor adds its status (`HTTPError 401 at ...`). The line never
+holds the exception's text or a traceback, at any level and whatever the
+capture setting, because either can quote the caller's content.
+`core/faults.py` writes every such line, and a unit test reads the
+package's source and fails when any other logging call is given an
+exception. Three lines of the transport are that test's only exceptions,
+because they quote the connection's own error or an HTTP status: a
+control plane that cannot be reached, an attempt that is tried again, and
+an event that was refused. The level says what the fault cost. It is a
+WARNING when something is missing in Flightdeck or was not enforced: an
+event, a run, a child session, a call's content, tool calls, tokens or
+cost, a policy that could not be fetched (a 404 is not one: it means
+there is none), a directive that was not applied. It is a DEBUG line when
+the sensor goes on another way, such as a rougher estimate.
+
+Most faults come from a shape, such as an SDK newer than the sensor knows,
+and so come again on every call. The first time a line is logged (the same
+logger, words, class and place) it is a WARNING; each time after that it is
+a DEBUG line, and at most every ten minutes it is a WARNING again, with the
+number of times it was not. The transport's three lines are kept the same
+way. A line can then stand for many lost events, so the one about a control
+plane that cannot be reached says that the event is lost and, unless the
+policy is `halt`, that calls go on unreported. The sensor remembers up to
+256 such lines for the process, until a session starts, so that an `init()`
+with another address says again that it reaches no server. When there are
+more, it forgets first the one whose WARNING is the oldest. It takes no lock
+for this: the code runs inside the caller's call, on any thread, and a
+signal can interrupt it. The line for an event that a full queue dropped is
+not limited: it is a WARNING for every one, so that the log shows how many
+were lost.
 
 Heartbeats, polling loops, and additional daemon threads do not belong in
 the sensor. Features that require independent background activity belong in
@@ -1059,8 +1128,9 @@ lists read) before the request method the sensor patches is called. An iterator 
 untouched. A request nests far less than 64 levels, and the limit also
 stops the walk on arguments that hold themselves, which reach the SDK as
 they are and are rejected there. Should the walk still run out of stack,
-the arguments go to the SDK unread and the sensor logs it at debug
-level. A file is an iterator too and is passed on as it is.
+the arguments go to the SDK as they are, as after any fault in reading
+them (see Design principles). A file is an iterator too and is passed on
+as it is.
 
 The SDK is handed, in place of each iterator, an iterator of the
 sensor's over the same items, inside copies of the containers on the
@@ -3599,6 +3669,15 @@ does not gate a server it cannot identify.
 Enforcement fails open: a callback that raises allows the call, and a
 stop already received stays in force until the run ends.
 
+A fault of the sensor's own costs what it was reporting and no more. A
+call that cannot be reported is lost with its tool calls, and a WARNING
+says so, while the message that made it complete, the turn's end and the
+run's end are reported. When the lost call's message could not be read, the
+turn's result still counts its output, and the turn's last call carries it,
+marked as an estimate. A run the sensor cannot set up runs
+with the caller's own options and goes unreported as a whole, which its
+WARNING says.
+
 ### Runtime context auto-collection
 
 `sensor/flightdeck_sensor/core/context.py` runs a pluggable collector chain
@@ -3732,7 +3811,7 @@ policy can un-stick the forced state if the server retracts the degrade.
 source="server")` regardless of token thresholds. Required because the
 worker's policy evaluator may issue a DEGRADE directive based on its own
 cumulative count without populating the sensor's local `degrade_at_pct`
-cache (preflight policy fetch can fail silently).
+cache (the preflight policy fetch can fail).
 
 A DEGRADE addressed to a child is kept on the child's scope and swaps the
 model of that child's calls and of the children running inside it only.
@@ -3777,8 +3856,23 @@ control plane envelopes. All use `model_validate` and fail open on
   ingestion response envelope. Fields: `action`, `reason`, `grace_period_ms`,
   `degrade_to`, `payload`, `session_id` (the session the directive is
   addressed to).
+- `PolicyUpdatePayloadSchema` and `DegradePayloadSchema`: what the sensor
+  acts on in the `payload` of a `policy_update` (`token_limit`,
+  `warn_at_pct`, `degrade_at_pct`, `block_at_pct`, `degrade_to`) and of a
+  `degrade` (`degrade_to`). They are strict, so a number given as text is
+  refused rather than read as one.
 - `SyncResponseSchema`: validates `POST /v1/directives/sync` response.
   Fields: `unknown_fingerprints: list[str]`.
+
+A directive is checked where it arrives, in `ControlPlaneClient`, on the
+answer to an event and to a heartbeat alike. One with a field of the wrong
+type is refused as a whole, with a WARNING that names the action and
+nothing of the payload, and what was in force stays: the policy check
+compares these values before every model call, so one that cannot be
+compared would fail every call after it. The fields of a `warn` or
+`degrade` that only name the policy it comes from (`policy_id`,
+`policy_scope`, `token_limit`, `threshold_pct`) are read one by one and
+left out of its events when they are of the wrong type.
 
 Pydantic v2 is sensor-only; Go API handlers keep manual validation.
 
@@ -15614,8 +15708,9 @@ of these also as JSON, Python and a URL escape them. A shorter value stays, sinc
 out of ordinary words. A piece of a value is found where an ellipsis marks the
 cut, as in the errors google-genai's own validation raises, which quote the
 arguments shortened; one cut in another way is not.
-Should this fail, the event has the exception's class name alone. The
-exception the caller gets is the provider's.
+Should this fail, or the sensor have failed to read the arguments, the event
+has the exception's class name alone. The exception the caller gets is the
+provider's.
 
 A unit test reads the tool types of the installed SDKs and fails when one
 has a field that is named like a secret, or that the SDK marks as
@@ -15750,7 +15845,7 @@ string, a list of content blocks, or null (see Database >
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
 | `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to` (on a child session, that child's calls only); subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
-| `policy_update` | No issuer today (the sensor keeps the handler) | Calls `PolicyCache.update(policy_dict)`; clears `_forced_degrade` |
+| `policy_update` | No issuer today (the sensor keeps the handler) | Calls `PolicyCache.update(policy_dict)`; clears `_forced_degrade`. A null `token_limit` takes the limit away, a null threshold keeps the one in force |
 | `custom` | Operator (with registered fingerprint) | Validates payload via `DirectivePayloadSchema`, looks up handler, runs with timeout, emits `directive_result` |
 
 `degrade` / `warn` / `policy_update` are NOT user-creatable via

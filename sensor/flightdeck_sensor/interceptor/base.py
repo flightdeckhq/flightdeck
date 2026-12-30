@@ -51,6 +51,7 @@ from flightdeck_sensor.core.exceptions import (
     DirectiveError,
     MCPPolicyBlocked,
 )
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import (
     CallDetails,
     EventType,
@@ -62,7 +63,7 @@ from flightdeck_sensor.interceptor.tool_credentials import (
     credentials_given,
     without_tool_credentials,
 )
-from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once
+from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once, token_count
 
 
 def _safe_pct(used: int, limit: int | None) -> int:
@@ -81,6 +82,7 @@ if TYPE_CHECKING:
     from types import EllipsisType, TracebackType
 
     from flightdeck_sensor.core.errors import ErrorClassification
+    from flightdeck_sensor.core.policy import PolicyResult
     from flightdeck_sensor.core.session import Session
     from flightdeck_sensor.core.types import SubagentScope
     from flightdeck_sensor.providers.protocol import Provider, StreamAccumulator
@@ -614,8 +616,10 @@ class SDKMethod:
             if instance._is_async and _is_coroutine_function(sdk_method):
                 return CoroutineFunctionLike(bound, sdk_method)
             return _function_like(bound, sdk_method)
-        except Exception:
-            _log.debug("SDK method %s not shaped", self._name, exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log, f"give the SDK method {self._name} its own shape", exc, level=logging.DEBUG
+            )
             return bound
 
 
@@ -634,8 +638,8 @@ def drain_deferred_settles(session: Session) -> None:
             return
         try:
             settle()
-        except Exception:
-            _log.debug("Deferred stream settle failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "settle a stream the caller dropped", exc)
 
 
 def settle_open_guards(session: Session, lock_wait: float | None = None) -> None:
@@ -667,14 +671,14 @@ def settle_open_guards(session: Session, lock_wait: float | None = None) -> None
     for call_ in pending:
         try:
             call_._settle_now()
-        except Exception:
-            _log.debug("Settling a pending call at session end failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "report a pending call at the session's end", exc)
     for guard in guards:
         try:
             if guard._session is session and guard._entered and not guard._finalized:
                 guard._settle_now()
-        except Exception:
-            _log.debug("Settling an open stream at session end failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "settle an open stream at the session's end", exc)
 
 
 # ------------------------------------------------------------------
@@ -882,8 +886,11 @@ class _ReadIterator(list):  # type: ignore[type-arg]
     the SDK gets a :class:`_Replay` of them in its place (see
     :func:`_as_sent`)."""
 
-    # The exception the iterator raised after these items, if any.
+    # Why these are not all its items, if they are not: the exception it raised
+    # after them, or the one an iterator inside the last of them raised.
     error: Exception | None = None
+    # Whether it raised ``error`` itself: the SDK then gets it from this one.
+    raised: bool = False
     # The name of the iterator's type, and the TypeError message copying
     # it raises (see _pickling_error).
     kind: str = "generator"
@@ -894,6 +901,15 @@ class _ReadIterator(list):  # type: ignore[type-arg]
     builtin: bool = True
     # The _Replay last handed to the SDK in its place.
     replay: _Replay | None = None
+
+    def __init__(self) -> None:
+        super().__init__()
+        # What the SDK is given of the iterator when the sensor fails to
+        # read the arguments (see _given_back): the caller's object, the
+        # items as it yielded them, and what is left to read, until it ends.
+        self.iterator: Any = None
+        self.taken: list[Any] = []
+        self.source: Iterator[Any] | None = None
 
 
 class _Replay:
@@ -967,6 +983,7 @@ def _materialised(
     failure: list[Exception],
     depth: int = 0,
     dump: Callable[[Any], Any] | None = None,
+    begun: dict[int, _ReadIterator] | None = None,
 ) -> Any:
     """``value`` with every iterator in it read into a :class:`_ReadIterator`
     of its items and every pydantic model read as ``dump`` writes it (a
@@ -976,7 +993,8 @@ def _materialised(
     neither; otherwise a copy along the path to each one only, so the
     caller's own containers are never changed. An iterator that raises
     keeps the items read before it did and the exception, which is also
-    put in ``failure``; nothing after it is read."""
+    put in ``failure``; nothing after it is read. Each iterator is put in
+    ``begun``, by its id, before anything is taken from it."""
     kind = type(value)
     if kind in _PLAIN_TYPES or failure:
         return value
@@ -988,7 +1006,7 @@ def _materialised(
         items = list(value)
         changed = False
         for index, item in enumerate(items):
-            read = _materialised(item, failure, depth + 1, dump)
+            read = _materialised(item, failure, depth + 1, dump, begun)
             if read is not item:
                 items[index] = read
                 changed = True
@@ -1001,7 +1019,7 @@ def _materialised(
         entries = dict_copy(value)
         changed = False
         for key, item in entries.items():
-            read = _materialised(item, failure, depth + 1, dump)
+            read = _materialised(item, failure, depth + 1, dump, begun)
             if read is not item:
                 entries[key] = read
                 changed = True
@@ -1018,14 +1036,32 @@ def _materialised(
         read_items = _ReadIterator()
         read_items.kind = type(value).__name__
         read_items.builtin = type(value).__module__ == _BUILTINS_MODULE
+        read_items.iterator = value
+        if begun is not None:
+            # The first reading of an iterator given in two places is the one
+            # that took its items.
+            begun.setdefault(id(value), read_items)
+        # Only what the iterator itself raises is the caller's exception; a
+        # fault in reading an item it gave is the sensor's.
         try:
-            for item in value:
-                read_items.append(_materialised(item, failure, depth + 1, dump))
-                if failure:
-                    break
+            read_items.source = iter(value)
         except Exception as exc:
-            read_items.error = exc
+            read_items.error, read_items.raised = exc, True
             failure.append(exc)
+        while read_items.source is not None and not failure:
+            try:
+                item = next(read_items.source)
+            except StopIteration:
+                read_items.source = None
+                break
+            except Exception as exc:
+                read_items.error, read_items.raised = exc, True
+                failure.append(exc)
+                break
+            read_items.taken.append(item)
+            read_items.append(_materialised(item, failure, depth + 1, dump, begun))
+            if failure:
+                read_items.error = failure[0]
         read_items.pickling_error = _pickling_error(value)
         return read_items
     return value
@@ -1065,6 +1101,38 @@ def _rebuilt(value: Any, convert: Callable[[Any, int], Any], depth: int) -> Any:
     return value
 
 
+def _given_back(arguments: dict[str, Any], begun: dict[int, _ReadIterator]) -> dict[str, Any]:
+    """Some of the caller's arguments as the SDK is given them when the
+    sensor failed to read them: the caller's own objects, with each iterator
+    the sensor had begun to read (``begun``) replaced by one that yields the
+    items it took and then the rest, inside new containers along the path to
+    it. An iterator given in two places is one iterator in both, as the
+    caller's is: whichever is read first gets the items."""
+    if not begun:
+        return arguments
+    again: dict[int, Iterator[Any]] = {}
+
+    def back(value: Any, depth: int) -> Any:
+        read = begun.get(id(value))
+        if read is not None and read.iterator is value:
+            if id(value) not in again:
+                taken = [back(item, 0) for item in read.taken]
+                again[id(value)] = _taken_then_rest(read, taken)
+            return again[id(value)]
+        return value if depth >= _MAX_ARGUMENT_DEPTH else _rebuilt(value, back, depth)
+
+    return {name: back(value, 1) for name, value in arguments.items()}
+
+
+def _taken_then_rest(read: _ReadIterator, taken: list[Any]) -> Iterator[Any]:
+    """See :func:`_given_back`."""
+    yield from taken
+    if read.raised and read.error is not None:
+        raise read.error
+    if read.source is not None:
+        yield from read.source
+
+
 def _over(replay: _Replay) -> Iterator[Any]:
     """A generator over ``replay``, which still records the SDK's pass and
     raises the caller's iterator's exception after its items."""
@@ -1085,7 +1153,7 @@ def _as_sent(value: Any, depth: int = 0, generators: bool = False) -> Any:
     if isinstance(value, _ReadIterator):
         replay = _replay_type(value.kind)(
             [_as_sent(item, depth + 1, generators) for item in value],
-            value.error,
+            value.error if value.raised else None,
             value.pickling_error,
         )
         value.replay = replay
@@ -1186,15 +1254,24 @@ def _sending(session: Session, call_kwargs: dict[str, Any]) -> dict[str, Any]:
     the event is written later, on the drain thread. The SDK gets the same
     objects either way; with capture off nothing is copied. Arguments
     copied already are kept: a raw view's stream is guarded only when the
-    caller parses it, long after its request went out."""
-    if not session.config.capture_prompts or getattr(call_kwargs, "captured", None) is not None:
+    caller parses it, long after its request went out. When the copy fails
+    the call is reported without its content."""
+    if (
+        not session.config.capture_prompts
+        or getattr(call_kwargs, "captured", None) is not None
+        or getattr(call_kwargs, "without_content", False)
+    ):
         return call_kwargs
     sending = _ReadArguments(call_kwargs)
-    sending.captured = {
-        name: _snapshot(value)
-        for name, value in call_kwargs.items()
-        if name in _READ_ARGUMENT_NAMES
-    }
+    try:
+        sending.captured = {
+            name: _snapshot(value)
+            for name, value in call_kwargs.items()
+            if name in _READ_ARGUMENT_NAMES
+        }
+    except Exception as exc:
+        log_fault(_log, "copy a call's arguments; it is reported without its content", exc)
+        sending.without_content = True
     return sending
 
 
@@ -1225,8 +1302,13 @@ def _entry_copy(
             copied[name] = _snapshot(
                 handed[1] if handed is not None and value is handed[0] else value, dump=dump
             )
-    except Exception:
-        _log.debug("Could not copy a stream's arguments on entry")
+    except Exception as exc:
+        log_fault(
+            _log,
+            "copy a stream's arguments on entry; the copy taken at the call stands",
+            exc,
+            level=logging.DEBUG,
+        )
         return None
     return copied
 
@@ -1289,8 +1371,10 @@ def _keep_the_copy_sent(
         sent = _sent_body(stream)
         if sent is not None and _holds_as_sent(call_kwargs, at_call, changed, sent):
             return
-    except Exception:
-        _log.debug("Could not tell which copy of a stream's arguments was sent")
+    except Exception as exc:
+        log_fault(
+            _log, "tell which copy of a stream's arguments was sent", exc, level=logging.DEBUG
+        )
     call_kwargs.captured = at_entry
 
 
@@ -1320,9 +1404,26 @@ class _ReadArguments(dict):  # type: ignore[type-arg]
     :func:`materialise_iterators`). Content capture resolves only
     arguments of this type (see :func:`as_received`), so an ordinary
     call's capture walks nothing more; the copy the policy check makes on
-    a degrade keeps the type. ``captured`` is set by :func:`_sending`."""
+    a degrade keeps the type. ``captured`` is set by :func:`_sending`.
+
+    ``without_content`` says that the sensor failed to read or to copy
+    them, so the call is reported without its content. ``unread`` says that
+    it failed to read them: one may hold an iterator, which only the SDK
+    may read now, so the sensor does not look at them again."""
 
     captured: dict[str, Any] | None = None
+    without_content: bool = False
+    unread: bool = False
+
+
+def kept_of(call_kwargs: dict[str, Any], kept: dict[str, Any]) -> dict[str, Any]:
+    """``kept``, what a later report of a call keeps of its arguments
+    ``call_kwargs``, with what the sensor could not do with those: a report
+    made from a plain dict would take them for arguments it had read."""
+    part = _ReadArguments(kept)
+    part.without_content = getattr(call_kwargs, "without_content", False)
+    part.unread = getattr(call_kwargs, "unread", False)
+    return part
 
 
 # No argument handed to the SDK as the caller gave it (see Arguments.given).
@@ -1367,7 +1468,16 @@ def materialise_iterators(
     raises the same exception. So the SDK raises it where it reads that
     argument, as without the sensor, and the call is reported as any call
     the SDK rejects (an ``llm_error`` after its ``pre_call``); an SDK that
-    never reads it sends the call, which is metered as any other."""
+    never reads it sends the call, which is metered as any other.
+
+    A fault of the sensor's own while it reads them leaves the SDK the
+    caller's arguments (see :func:`_given_back`), which the sensor then does
+    not look at again (``_ReadArguments.unread``), nor when they come here
+    once more, for the copy of a stream that sends a request of its own: the
+    SDK has read the iterator by then, which would pass for an empty one."""
+    if getattr(kwargs, "unread", False):
+        return Arguments(kwargs, real_fn, True)
+    begun: dict[int, _ReadIterator] = {}
     try:
         names = [
             name
@@ -1382,7 +1492,7 @@ def materialise_iterators(
         read: dict[str, Any] = _ReadArguments(kwargs)
         dump = _request_dump(receiver)
         for name in names:
-            read[name] = _materialised(kwargs[name], failure, 1, dump)
+            read[name] = _materialised(kwargs[name], failure, 1, dump, begun)
         # An argument with no iterator in it (a pydantic model, a collection
         # JSON cannot write) is read in another form for the sensor alone:
         # the SDK gets the caller's own object, containers included, so a
@@ -1394,27 +1504,39 @@ def materialise_iterators(
             for name in names
             if not _holds_read_iterator(read[name])
         }
-    except RecursionError:
-        # The caller's own stack is too deep for the walk: the SDK gets
-        # the arguments as they are. The log line needs stack too.
-        with contextlib.suppress(RecursionError):
-            _log.debug(
-                "A call's arguments could not be walked for iterators; passed on as they are"
-            )
-        return Arguments(kwargs, real_fn, True)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "read a call's arguments; they are passed on as they are, and the call is "
+            "reported without its estimate and content",
+            exc,
+        )
+        given_back = _ReadArguments(_given_back(kwargs, begun))
+        given_back.unread = given_back.without_content = True
+        return Arguments(given_back, real_fn, True)
 
     generators = receiver in _GENERATOR_RECEIVERS
 
     def send(**call_kwargs: Any) -> Any:
         handed_over: dict[str, Any] = {}
-        for name, value in call_kwargs.items():
-            handed = given.get(name)
-            if handed is not None and value is handed[0]:
-                handed_over[name] = handed[1]
-            elif type(value) in _PLAIN_TYPES:
-                handed_over[name] = value
-            else:
-                handed_over[name] = _as_sent(value, 1, generators)
+        try:
+            for name, value in call_kwargs.items():
+                handed = given.get(name)
+                if handed is not None and value is handed[0]:
+                    handed_over[name] = handed[1]
+                elif type(value) in _PLAIN_TYPES:
+                    handed_over[name] = value
+                else:
+                    handed_over[name] = _as_sent(value, 1, generators)
+        except Exception as exc:
+            log_fault(_log, "hand over a call's arguments; they are passed on as they were", exc)
+            # What the policy check changed (the model) stays changed.
+            callers = {
+                name: kwargs[name]
+                for name, value in call_kwargs.items()
+                if name in read and value is read[name]
+            }
+            handed_over = {**call_kwargs, **_given_back(callers, begun)}
         return real_fn(**handed_over)
 
     return Arguments(read, send, not failure, given)
@@ -1583,14 +1705,6 @@ def settle_later(
     return settle
 
 
-def log_fault(log: logging.Logger, what: str, exc: Exception) -> None:
-    """The one line a fault of the sensor's own leaves when it costs a
-    call's report, or a part of it: what the sensor failed to do, and the
-    exception's class name. Never its text or its traceback, which can
-    quote the caller's content."""
-    log.warning("Failed to %s (%s)", what, type(exc).__name__)
-
-
 def _report(
     session: Session,
     provider: Provider,
@@ -1621,8 +1735,8 @@ def _report(
             )
             if defer(call_kwargs, response, settle):
                 return
-        except Exception:
-            _log.debug("Deferring a call's report failed; reporting it now", exc_info=True)
+        except Exception as fault:
+            log_fault(_log, "defer a call's report; reporting it now", fault, level=logging.DEBUG)
     try:
         child = _post_call(
             session,
@@ -1681,7 +1795,7 @@ def call(
     """
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
-    estimated, estimated_via = provider.estimate_tokens(kwargs)
+    estimated, estimated_via = _estimate(provider, kwargs)
     call_kwargs = _sending(session, _pre_call(session, provider, kwargs, estimated, estimated_via))
 
     t0 = time.monotonic()
@@ -1732,7 +1846,7 @@ async def call_async(
     """Asynchronous call intercept -- same logic as :func:`call`, awaited."""
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
-    estimated, estimated_via = provider.estimate_tokens(kwargs)
+    estimated, estimated_via = _estimate(provider, kwargs)
     call_kwargs = _pre_call(session, provider, kwargs, estimated, estimated_via)
 
     call_kwargs = _sending(session, call_kwargs)
@@ -1805,7 +1919,7 @@ def call_stream(
     """
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
-    estimated, estimated_via = provider.estimate_tokens(kwargs)
+    estimated, estimated_via = _estimate(provider, kwargs)
     held: list[dict[str, Any]] | None = [] if sent_on_first_read is not None else None
     call_kwargs = _pre_call(session, provider, kwargs, estimated, estimated_via, deferred=held)
     if call_now or not arguments.readable:
@@ -1855,7 +1969,7 @@ def call_stream_async(
     """
     arguments = materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
-    estimated, estimated_via = provider.estimate_tokens(kwargs)
+    estimated, estimated_via = _estimate(provider, kwargs)
     held: list[dict[str, Any]] | None = [] if sent_on_first_read is not None else None
     call_kwargs = _pre_call(session, provider, kwargs, estimated, estimated_via, deferred=held)
     if call_now or not arguments.readable:
@@ -1935,11 +2049,13 @@ def _call_billing_mode(session: Session, provider: Provider) -> str:
 # instead.
 _MAX_DETAIL_BYTES = 256
 
-# Stream hooks that fold the response's own content (the SDK
-# accumulators build exception messages from raw tool-call arguments), so
-# a failure is logged by class name only, never with its message or
-# traceback, whatever the capture setting.
-_CONTENT_HOOKS = frozenset({"stream_accumulator", "cost_of_stream"})
+# Stream hooks nothing stands in for, and what the call is reported without
+# when one fails. A failure of any other leaves the report whole, on what the
+# other hooks and the estimate give.
+_HOOKS_WITHOUT_FALLBACK = {
+    "stream_accumulator": "its response and tool calls",
+    "cost_of_stream": "its cost",
+}
 
 # The cut applied to a tool_call's ``server_name``, in characters: the
 # same bound the Claude Code plugin applies to ``tool_name`` and
@@ -2021,8 +2137,13 @@ def _model_swappable(provider: Provider, kwargs: dict[str, Any]) -> bool:
         return True
     try:
         return hook(kwargs) is not False
-    except Exception:
-        _log.debug("model_swappable hook raised", exc_info=True)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "ask the provider whether the call's model can be swapped",
+            exc,
+            level=logging.DEBUG,
+        )
         return True
 
 
@@ -2312,17 +2433,16 @@ class _GuardCore(HandedToCaller):
         """A provider stream hook raised. The guard carries on without it
         (metering falls back to what the other hooks and the estimate
         give) and says so once per hook and stream rather than per chunk."""
-        if hook not in self._hooks_failed:
-            self._hooks_failed.add(hook)
-            if hook in _CONTENT_HOOKS:
-                # Class name only: the exception text can echo content.
-                _log.debug(
-                    "Provider %s hook raised (%s); stream metering degraded",
-                    hook,
-                    type(sys.exc_info()[1]).__name__,
-                )
-                return
-            _log.debug("Provider %s hook raised; stream metering degraded", hook, exc_info=True)
+        exc = sys.exc_info()[1]
+        if exc is None or hook in self._hooks_failed:
+            return
+        self._hooks_failed.add(hook)
+        what = f"read a stream through the provider's {hook} hook"
+        missing = _HOOKS_WITHOUT_FALLBACK.get(hook)
+        if missing is None:
+            log_fault(_log, what, exc, level=logging.DEBUG)
+        else:
+            log_fault(_log, f"{what}; the call is reported without {missing}", exc)
 
     def use_accumulator(self, accumulator: StreamAccumulator | None) -> None:
         """Replace the accumulator the provider gave the guard; an OpenAI
@@ -2492,11 +2612,7 @@ class _GuardCore(HandedToCaller):
                 },
             )
         except Exception as emit_exc:
-            # No exc_info: the provider exception is the active context and
-            # may echo prompt text; the failure class is enough.
-            _log.warning(
-                "Failed to emit llm_error for pre-stream exception (%s)", type(emit_exc).__name__
-            )
+            log_fault(_log, "emit llm_error for pre-stream exception", emit_exc)
 
     def _record_chunk(self, chunk: Any, *, visible: bool = True) -> None:
         """Meter one chunk. A hidden chunk (one the guard absorbs instead of
@@ -2629,10 +2745,7 @@ class _GuardCore(HandedToCaller):
                 child=child,
             )
         except Exception as emit_exc:
-            _log.warning(
-                "Failed to emit llm_error for a stream's error event (%s)",
-                type(emit_exc).__name__,
-            )
+            log_fault(_log, "emit llm_error for a stream's error event", emit_exc)
 
     @in_own_scope
     def _emit_stream_error(self, exc_val: BaseException) -> None:
@@ -2663,11 +2776,7 @@ class _GuardCore(HandedToCaller):
                 child=child,
             )
         except Exception as emit_exc:
-            # No exc_info: the provider exception is the active context and
-            # may echo prompt text; the failure class is enough.
-            _log.warning(
-                "Failed to emit llm_error for stream exception (%s)", type(emit_exc).__name__
-            )
+            log_fault(_log, "emit llm_error for stream exception", emit_exc)
 
     def _partial_block(
         self, abort_reason: str
@@ -2752,9 +2861,7 @@ class _GuardCore(HandedToCaller):
                 content_response=content_response,
             )
         except Exception as emit_exc:
-            # No exc_info: the provider exception is the active context and
-            # may echo prompt text; the failure class is enough.
-            _log.warning("Failed to post stream reconciliation event (%s)", type(emit_exc).__name__)
+            log_fault(_log, "post stream reconciliation event", emit_exc)
 
 
 class _GuardCopy:
@@ -2921,9 +3028,7 @@ class GuardedStream(_GuardCore):
             elif self._stream is not None and hasattr(self._stream, "close"):
                 self._stream.close()
         except Exception as exc:
-            # No exc_info: a provider error may be the active context and
-            # echo prompt text.
-            _log.debug("Exception closing underlying stream (%s)", type(exc).__name__)
+            log_fault(_log, "close the SDK's stream", exc, level=logging.DEBUG)
 
     def _finalize(self) -> None:
         if self._finalized or not self._entered:
@@ -3123,7 +3228,7 @@ class StreamHelperCall:
         if target is None:
             return None
         session, provider = target
-        estimated, estimated_via = provider.estimate_tokens(self._kwargs)
+        estimated, estimated_via = _estimate(provider, self._kwargs)
         guard_type: type[GuardedStream] | type[GuardedAsyncStream] = (
             GuardedAsyncStream if self._is_async else GuardedStream
         )
@@ -3166,6 +3271,12 @@ class StreamHelperCall:
             return sent, _returning(self.made)
         if self._is_async:
             _discard(self.made)
+        # A second request from the same arguments. An iterator the sensor
+        # read into a list is sent whole again. When the sensor failed to
+        # read the arguments, one of theirs was handed to the SDK as it is,
+        # and an SDK that read it at the call (anthropic 0.86; 2.x reads it
+        # on entry) finds it used up here: the API then refuses empty
+        # messages, and takes empty tools.
         return sent, _returning(self._send(**_sending(session, sent)))
 
 
@@ -3315,12 +3426,13 @@ def call_stream_helper(
     except BaseException as exc:
         if at_call is not None:
             session, provider = at_call
-            estimated, estimated_via = provider.estimate_tokens(call_kwargs)
+            estimated, estimated_via = _estimate(provider, call_kwargs)
             latency_ms = int((time.monotonic() - t0) * 1000)
             with session.pinned_scope(scope):
-                session.send(
-                    _pre_call_event(session, provider, call_kwargs, estimated, estimated_via)
-                )
+                with _CostsOnly("report pre_call"):
+                    session.send(
+                        _pre_call_event(session, provider, call_kwargs, estimated, estimated_via)
+                    )
                 _emit_error(session, provider, exc, latency_ms, call_kwargs)
         raise
     call = StreamHelperCall(
@@ -3519,9 +3631,9 @@ def _twin_async_sender(sdk_method: Callable[..., Any]) -> Callable[..., Any]:
 def _settle_closed(reader: StreamReader) -> None:
     try:
         reader.settle_closed()
-    except Exception:
+    except Exception as exc:
         # Fail open: the SDK stream is closed all the same.
-        _log.debug("could not settle a closed stream", exc_info=True)
+        log_fault(_log, "settle a stream its caller closed", exc)
 
 
 def _twin_closer(sdk_method: Callable[..., Any]) -> Callable[..., Any]:
@@ -3636,8 +3748,8 @@ def sdk_stream_twin(
         return None
     try:
         return _make_twin(twin_type, reader, stream)
-    except Exception:
-        _log.debug("could not hand over %s as itself", type(stream).__name__, exc_info=True)
+    except Exception as exc:
+        log_fault(_log, f"hand over {type(stream).__name__} as itself", exc, level=logging.DEBUG)
         return None
 
 
@@ -3802,7 +3914,7 @@ class GuardedAsyncStream(_GuardCore):
                 if inspect.isawaitable(result):
                     await result
         except Exception as exc:
-            _log.debug("Exception closing underlying async stream (%s)", type(exc).__name__)
+            log_fault(_log, "close the SDK's async stream", exc, level=logging.DEBUG)
 
     async def _finalize(self) -> None:
         if self._finalized or not self._entered:
@@ -3927,6 +4039,43 @@ def _percentile(sorted_values: list[float], pct: float) -> float:
 # ------------------------------------------------------------------
 
 
+class _CostsOnly:
+    """Run a piece of the sensor's own bookkeeping before a request: a fault
+    in it costs what it was to do, never the caller's call. Never put around
+    a policy decision or a provider call. What the sensor raises on purpose
+    to stop a call passes, and so does what is not an ``Exception``."""
+
+    __slots__ = ("_what",)
+
+    def __init__(self, what: str) -> None:
+        self._what = what
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(
+        self, kind: type[BaseException] | None, exc: BaseException | None, trace: object
+    ) -> bool:
+        if not isinstance(exc, Exception) or isinstance(
+            exc, (BudgetExceededError, DirectiveError, MCPPolicyBlocked)
+        ):
+            return False
+        log_fault(_log, self._what, exc)
+        return True
+
+
+def _estimate(provider: Provider, kwargs: dict[str, Any]) -> tuple[int, str]:
+    """The provider's estimate of a call's input tokens and its source, or
+    ``(0, "none")`` when it fails or is no number of tokens (the policy check
+    adds it, outside every guard), and for arguments the sensor failed to
+    read (see :class:`_ReadArguments`)."""
+    if not getattr(kwargs, "unread", False):
+        with _CostsOnly("estimate a call's tokens"):
+            count, source = provider.estimate_tokens(kwargs)
+            return token_count(count), source
+    return 0, "none"
+
+
 def _enqueue_or_defer(
     session: Session, payload: dict[str, Any], deferred: list[dict[str, Any]] | None
 ) -> None:
@@ -3941,7 +4090,8 @@ def _flush_deferred(session: Session, deferred: list[dict[str, Any]] | None) -> 
     if not deferred:
         return
     for payload in deferred:
-        session.send(payload)
+        with _CostsOnly(f"send a {payload.get('event_type')} event"):
+            session.send(payload)
     deferred.clear()
 
 
@@ -4007,127 +4157,41 @@ def _pre_call(
       ``init(limit=...)`` thresholds, ``"server"`` for server policy),
       log warning, return original kwargs.
     * ALLOW: returns original kwargs unchanged.
+
+    What the sensor decides here acts whatever becomes of its report: the
+    shutdown check, the policy check, a refusal and the swap of a model are
+    outside every guard, the events and the session's notes inside one
+    (:class:`_CostsOnly`).
     """
-    drain_deferred_settles(session)
+    with _CostsOnly("settle the streams that were left open"):
+        drain_deferred_settles(session)
     session.raise_if_shutdown()
-    asked_model = provider.get_model(kwargs)
-    if asked_model:
-        session.record_requested_model(asked_model)
+    with _CostsOnly("note the model a call asks for"):
+        asked_model = provider.get_model(kwargs)
+        if asked_model:
+            session.record_requested_model(asked_model)
 
     # The budget is the run's, so it is checked against the tokens of the
-    # whole process; a sub-agent's event says so, since the sub-agent's own
-    # total beside it can be far smaller.
+    # whole process.
     result = session.policy.check(session.tokens_used, estimated, session.child_degrade())
     decision = result.decision
     degrade_to = result.degrade_to
-    in_child = session.current_session_id() != session.config.session_id
-    projected_usage = "run token usage " if in_child else ""
-    usage = "Run token usage" if in_child else "Token usage"
     if decision == PolicyDecision.DEGRADE and not _model_swappable(provider, kwargs):
-        if session not in _UNSWAPPABLE_WARNED:
-            _UNSWAPPABLE_WARNED.add(session)
-            _log.warning(
-                "Policy DEGRADE to %s does not apply to %s: this call's model cannot be "
-                "swapped, so it runs as requested (session %s)",
-                degrade_to,
-                provider.get_model(kwargs),
-                session.config.session_id,
-            )
+        with _CostsOnly("say that a degrade does not apply to a call"):
+            _warn_unswappable(session, provider, kwargs, degrade_to)
         decision = PolicyDecision.ALLOW
 
-    # Build the pre_call decision summary so it can ride on the
-    # pre_call event. Omitted on the allow case (the vast majority).
-    pre_call_decision: PolicyDecisionSummary | None = None
-    if decision == PolicyDecision.BLOCK:
-        block_pct = session.policy.block_at_pct
-        pre_call_decision = PolicyDecisionSummary(
-            policy_id=result.policy_id or "",
-            scope=result.matched_policy_scope or "",
-            decision="block",
-            reason=(
-                f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
-                f"{session.policy.token_limit} would cross block "
-                f"threshold ({block_pct}%, server policy)"
-            ),
-        )
-    elif decision == PolicyDecision.WARN:
-        warn_source = result.source or "server"
-        local_warn = warn_source == "local"
-        if local_warn:
-            warn_threshold_pct = int(session.policy.local_warn_at * 100)
-            warn_token_limit = session.policy.local_limit
-        else:
-            warn_threshold_pct = session.policy.warn_at_pct or 0
-            warn_token_limit = session.policy.token_limit
-        pre_call_decision = PolicyDecisionSummary(
-            policy_id=result.policy_id or ("local" if local_warn else ""),
-            scope=result.matched_policy_scope or ("local_failsafe" if local_warn else ""),
-            decision="warn",
-            reason=(
-                f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
-                f"{warn_token_limit} would cross warn threshold "
-                f"({warn_threshold_pct}%, {warn_source} policy)"
-            ),
-        )
-    elif decision == PolicyDecision.DEGRADE:
-        pre_call_decision = PolicyDecisionSummary(
-            policy_id=result.policy_id or "",
-            scope=result.matched_policy_scope or "",
-            decision="degrade",
-            reason=(f"Pre-call check: degrade-to-{degrade_to} applied (per active directive)"),
-        )
-
-    # Emit a pre_call event carrying the agent's intent + estimator
-    # attribution + decision summary. Always emitted (including before
-    # BLOCK) so the agent's intent is recorded even when the call is
-    # rejected — matches the plugin's pre_call posture.
-    pre_call_payload = _pre_call_event(
-        session, provider, kwargs, estimated, estimated_via, pre_call_decision
-    )
-    _enqueue_or_defer(session, pre_call_payload, deferred)
+    # Always emitted (including before BLOCK) so the agent's intent is
+    # recorded even when the call is rejected — matches the plugin's
+    # pre_call posture.
+    with _CostsOnly("report pre_call"):
+        summary = _pre_call_decision(session, result, decision, estimated)
+        payload = _pre_call_event(session, provider, kwargs, estimated, estimated_via, summary)
+        _enqueue_or_defer(session, payload, deferred)
 
     if decision == PolicyDecision.BLOCK:
-        _flush_deferred(session, deferred)
-        # POLICY_BLOCK: source hardcoded ``"server"`` — local
-        # PolicyCache fires WARN only, never BLOCK. ``intended_model``
-        # captures the model the blocked call was going to use so the
-        # operator can answer "which call hit the limit?".
-        intended_model = provider.get_model(kwargs)
-        # Shared policy_decision block. Reason
-        # follows the locked pattern: <what happened> + <by what
-        # mechanism> + <relevant context>.
-        block_pct = session.policy.block_at_pct
-        block_decision = PolicyDecisionSummary(
-            policy_id=result.policy_id or "",
-            scope=result.matched_policy_scope or "",
-            decision="block",
-            reason=(
-                f"{usage} {session.tokens_used}/{session.policy.token_limit} "
-                f"({_safe_pct(session.tokens_used, session.policy.token_limit)}%) "
-                f"crossed block threshold ({block_pct}%, server policy)"
-            ),
-        )
-        block_payload = session._build_payload(
-            EventType.POLICY_BLOCK,
-            source="server",
-            threshold_pct=block_pct,
-            tokens_used=session.tokens_used,
-            token_limit=session.policy.token_limit,
-            intended_model=intended_model,
-            policy_decision=block_decision.as_payload_dict(),
-        )
-        session.send(block_payload)
-        # Synchronous flush: the BudgetExceededError below tears the
-        # call down immediately and the caller may exit the process
-        # without giving the drain thread a chance to ship the event.
-        # Failure to flush is logged but does not change the raise.
-        try:
-            session.event_queue.flush()
-        except Exception as exc:
-            _log.warning(
-                "[flightdeck] policy_block: failed to flush event queue: %s",
-                exc,
-            )
+        with _CostsOnly("report policy_block; the call is refused"):
+            _report_block(session, provider, kwargs, result, deferred)
         raise BudgetExceededError(
             session_id=session.config.session_id,
             tokens_used=session.tokens_used,
@@ -4155,54 +4219,185 @@ def _pre_call(
         return call_kwargs
 
     if decision == PolicyDecision.WARN:
-        # source comes from the PolicyResult — ``"local"`` for an
-        # init(limit=...) threshold, ``"server"`` for a server policy
-        # threshold. Local and server can both fire once each per
-        # session (PolicyCache tracks separately).
+        with _CostsOnly("report policy_warn"):
+            _report_warn(session, result, deferred)
+
+    return kwargs
+
+
+def _usage_words(session: Session) -> tuple[str, str]:
+    """How a reason names the tokens a budget is checked against, inside a
+    sentence and at its start. They are the whole process's; a sub-agent's
+    event says so, since the sub-agent's own total beside it can be far
+    smaller."""
+    if session.current_session_id() != session.config.session_id:
+        return "run token usage ", "Run token usage"
+    return "", "Token usage"
+
+
+def _warn_unswappable(
+    session: Session, provider: Provider, kwargs: dict[str, Any], degrade_to: str | None
+) -> None:
+    """Say once per session that a degrade does not reach a call."""
+    if session in _UNSWAPPABLE_WARNED:
+        return
+    _UNSWAPPABLE_WARNED.add(session)
+    _log.warning(
+        "Policy DEGRADE to %s does not apply to %s: this call's model cannot be "
+        "swapped, so it runs as requested (session %s)",
+        degrade_to,
+        provider.get_model(kwargs),
+        session.config.session_id,
+    )
+
+
+def _pre_call_decision(
+    session: Session, result: PolicyResult, decision: PolicyDecision, estimated: int
+) -> PolicyDecisionSummary | None:
+    """The decision summary that rides on the ``pre_call``; None on the
+    allow case (the vast majority)."""
+    degrade_to = result.degrade_to
+    projected_usage, _ = _usage_words(session)
+    if decision == PolicyDecision.BLOCK:
+        block_pct = session.policy.block_at_pct
+        return PolicyDecisionSummary(
+            policy_id=result.policy_id or "",
+            scope=result.matched_policy_scope or "",
+            decision="block",
+            reason=(
+                f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
+                f"{session.policy.token_limit} would cross block "
+                f"threshold ({block_pct}%, server policy)"
+            ),
+        )
+    if decision == PolicyDecision.WARN:
         warn_source = result.source or "server"
-        # Both branches must produce an int. ``warn_at_pct`` is Optional
-        # on PolicyResult; the ``or 0`` guard mirrors the pre_call_decision
-        # branch (line ~722) and prevents ``None`` from leaking into the
-        # event payload's ``threshold_pct`` field or the operator-visible
-        # f-string reason ("crossed warn threshold (None%, server policy)"
-        # would be silently misleading). With both branches typed int the
-        # mypy --strict no-redef error against the prior binding clears
-        # without an annotation.
-        if warn_source == "local":
+        local_warn = warn_source == "local"
+        if local_warn:
             warn_threshold_pct = int(session.policy.local_warn_at * 100)
             warn_token_limit = session.policy.local_limit
         else:
             warn_threshold_pct = session.policy.warn_at_pct or 0
             warn_token_limit = session.policy.token_limit
-        # Shared policy_decision block.
-        local_warn = warn_source == "local"
-        warn_decision = PolicyDecisionSummary(
+        return PolicyDecisionSummary(
             policy_id=result.policy_id or ("local" if local_warn else ""),
             scope=result.matched_policy_scope or ("local_failsafe" if local_warn else ""),
             decision="warn",
             reason=(
-                f"{usage} {session.tokens_used}/{warn_token_limit} "
-                f"({_safe_pct(session.tokens_used, warn_token_limit)}%) "
-                f"crossed warn threshold ({warn_threshold_pct}%, {warn_source} policy)"
+                f"Pre-call check: {projected_usage}{session.tokens_used + estimated}/"
+                f"{warn_token_limit} would cross warn threshold "
+                f"({warn_threshold_pct}%, {warn_source} policy)"
             ),
         )
-        warn_payload = session._build_payload(
-            EventType.POLICY_WARN,
-            source=warn_source,
-            threshold_pct=warn_threshold_pct,
-            tokens_used=session.tokens_used,
-            token_limit=warn_token_limit,
-            policy_decision=warn_decision.as_payload_dict(),
+    if decision == PolicyDecision.DEGRADE:
+        return PolicyDecisionSummary(
+            policy_id=result.policy_id or "",
+            scope=result.matched_policy_scope or "",
+            decision="degrade",
+            reason=(f"Pre-call check: degrade-to-{degrade_to} applied (per active directive)"),
         )
-        _enqueue_or_defer(session, warn_payload, deferred)
-        _log.warning(
-            "Token budget warning: %d tokens used of %s limit (session %s)",
-            session.tokens_used,
-            warn_token_limit,
-            session.config.session_id,
-        )
+    return None
 
-    return kwargs
+
+def _report_block(
+    session: Session,
+    provider: Provider,
+    kwargs: dict[str, Any],
+    result: PolicyResult,
+    deferred: list[dict[str, Any]] | None,
+) -> None:
+    """Send a ``policy_block``, after the events collected before it, and
+    wait for the queue to send it: the refusal that follows may end the
+    process."""
+    _flush_deferred(session, deferred)
+    _, usage = _usage_words(session)
+    # POLICY_BLOCK: source hardcoded ``"server"`` — local
+    # PolicyCache fires WARN only, never BLOCK. ``intended_model``
+    # captures the model the blocked call was going to use so the
+    # operator can answer "which call hit the limit?".
+    intended_model = provider.get_model(kwargs)
+    # Shared policy_decision block. Reason
+    # follows the locked pattern: <what happened> + <by what
+    # mechanism> + <relevant context>.
+    block_pct = session.policy.block_at_pct
+    block_decision = PolicyDecisionSummary(
+        policy_id=result.policy_id or "",
+        scope=result.matched_policy_scope or "",
+        decision="block",
+        reason=(
+            f"{usage} {session.tokens_used}/{session.policy.token_limit} "
+            f"({_safe_pct(session.tokens_used, session.policy.token_limit)}%) "
+            f"crossed block threshold ({block_pct}%, server policy)"
+        ),
+    )
+    block_payload = session._build_payload(
+        EventType.POLICY_BLOCK,
+        source="server",
+        threshold_pct=block_pct,
+        tokens_used=session.tokens_used,
+        token_limit=session.policy.token_limit,
+        intended_model=intended_model,
+        policy_decision=block_decision.as_payload_dict(),
+    )
+    session.send(block_payload)
+    # A failure to flush is logged and does not change the refusal.
+    try:
+        session.event_queue.flush()
+    except Exception as exc:
+        log_fault(_log, "send a policy_block event before the call is refused", exc)
+
+
+def _report_warn(
+    session: Session, result: PolicyResult, deferred: list[dict[str, Any]] | None
+) -> None:
+    """Send a WARN's ``policy_warn`` and log it."""
+    _, usage = _usage_words(session)
+    # source comes from the PolicyResult — ``"local"`` for an
+    # init(limit=...) threshold, ``"server"`` for a server policy
+    # threshold. Local and server can both fire once each per
+    # session (PolicyCache tracks separately).
+    warn_source = result.source or "server"
+    # Both branches must produce an int. ``warn_at_pct`` is Optional
+    # on PolicyResult; the ``or 0`` guard mirrors the pre_call_decision
+    # branch (line ~722) and prevents ``None`` from leaking into the
+    # event payload's ``threshold_pct`` field or the operator-visible
+    # f-string reason ("crossed warn threshold (None%, server policy)"
+    # would be silently misleading). With both branches typed int the
+    # mypy --strict no-redef error against the prior binding clears
+    # without an annotation.
+    if warn_source == "local":
+        warn_threshold_pct = int(session.policy.local_warn_at * 100)
+        warn_token_limit = session.policy.local_limit
+    else:
+        warn_threshold_pct = session.policy.warn_at_pct or 0
+        warn_token_limit = session.policy.token_limit
+    # Shared policy_decision block.
+    local_warn = warn_source == "local"
+    warn_decision = PolicyDecisionSummary(
+        policy_id=result.policy_id or ("local" if local_warn else ""),
+        scope=result.matched_policy_scope or ("local_failsafe" if local_warn else ""),
+        decision="warn",
+        reason=(
+            f"{usage} {session.tokens_used}/{warn_token_limit} "
+            f"({_safe_pct(session.tokens_used, warn_token_limit)}%) "
+            f"crossed warn threshold ({warn_threshold_pct}%, {warn_source} policy)"
+        ),
+    )
+    warn_payload = session._build_payload(
+        EventType.POLICY_WARN,
+        source=warn_source,
+        threshold_pct=warn_threshold_pct,
+        tokens_used=session.tokens_used,
+        token_limit=warn_token_limit,
+        policy_decision=warn_decision.as_payload_dict(),
+    )
+    _enqueue_or_defer(session, warn_payload, deferred)
+    _log.warning(
+        "Token budget warning: %d tokens used of %s limit (session %s)",
+        session.tokens_used,
+        warn_token_limit,
+        session.config.session_id,
+    )
 
 
 def _post_call(
@@ -4300,7 +4495,11 @@ def _post_call(
     # Extract content when capture_prompts is enabled
     content_dict: dict[str, Any] | None = None
     has_content = False
-    if session.config.capture_prompts and call_kwargs is not None:
+    if (
+        session.config.capture_prompts
+        and call_kwargs is not None
+        and not getattr(call_kwargs, "without_content", False)
+    ):
         arguments = _captured(call_kwargs)
         pc = provider.extract_content(
             arguments,
@@ -4412,8 +4611,8 @@ def _post_call(
                 ),
             )
             payload["policy_decision_post"] = post_decision.as_payload_dict()
-    except Exception:
-        _log.debug("policy_decision_post evaluation failed", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "check the policy after a call", exc, level=logging.DEBUG)
 
     # output_dimensions on embeddings: small + observable summary so
     # the dashboard renders the shape chip without fetching
@@ -4454,8 +4653,8 @@ def _post_call(
     # and must not destabilise the hot path.
     try:
         invocations = provider.extract_tool_invocations(response)
-    except Exception:
-        _log.debug("extract_tool_invocations raised; skipping tool events", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "read a response's tool calls; none is reported", exc)
         invocations = []
     for inv in invocations:
         try:
@@ -4504,8 +4703,8 @@ def _post_call(
             # A framework wrap that runs the tool itself checks this, so
             # the call is not reported a second time.
             session.note_reported_tool_call(inv.tool_id)
-        except Exception:
-            _log.debug("failed to enqueue tool_call event", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "report a tool call", exc)
     return totals.child
 
 
@@ -4531,12 +4730,17 @@ def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
     except Exception:
         return ""
     credentials = None
-    try:
-        credentials = credentials_given(_captured(call_kwargs))
-        text = credentials.taken_out_of(text)
-    except Exception as fault:
-        log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
+    if getattr(call_kwargs, "without_content", False):
+        # The sensor failed to read the arguments, and has said so: an
+        # iterator among them can give what it does not see.
         text = ""
+    else:
+        try:
+            credentials = credentials_given(_captured(call_kwargs))
+            text = credentials.taken_out_of(text)
+        except Exception as fault:
+            log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
+            text = ""
     if credentials is None or credentials:
         with contextlib.suppress(Exception):
             setattr(exc, QUOTABLE_CREDENTIALS_ATTR, credentials)
@@ -4596,9 +4800,7 @@ def _emit_error(
             child=child,
         )
     except Exception as emit_exc:
-        # No exc_info: the provider exception is the active context and
-        # may echo prompt text; the failure class is enough.
-        _log.warning("Failed to emit llm_error event (%s)", type(emit_exc).__name__)
+        log_fault(_log, "emit llm_error event", emit_exc)
 
 
 def _enqueue_error_event(
@@ -4744,8 +4946,7 @@ def _add_token_cost_fields(
                 value = _clip_utf8(value, _MAX_DETAIL_BYTES)
             payload[key] = value
     except Exception as exc:
-        # Class name only: the exception text can echo content.
-        _log.debug("token and cost fields failed (%s)", type(exc).__name__)
+        log_fault(_log, "read a call's token and cost fields", exc)
 
 
 def _clip_utf8(value: str, max_bytes: int) -> str:
@@ -4789,8 +4990,8 @@ def _emit_stop_reason_error(
         code = None
         try:
             code = _failure_code(provider, "failure_of", response)
-        except Exception:
-            _log.debug("failure_of hook raised", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "tell whether a response says that the call failed", exc)
         if code is not None:
             classification = classify_failure_code(code, provider=name, request_id=request_id)
         else:
@@ -4804,4 +5005,4 @@ def _emit_stop_reason_error(
             session, provider, classification.to_payload(), model, latency_ms, child=child
         )
     except Exception as emit_exc:
-        _log.warning("Failed to emit llm_error for stop reason (%s)", type(emit_exc).__name__)
+        log_fault(_log, "emit llm_error for stop reason", emit_exc)

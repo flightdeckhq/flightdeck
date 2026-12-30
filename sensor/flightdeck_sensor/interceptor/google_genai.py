@@ -59,6 +59,7 @@ import sys
 import types
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import EventType
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.interceptor.platform import (
@@ -226,8 +227,8 @@ def _recording(module: Any, session: Session) -> tuple[Any, SentRequest | None]:
     try:
         view = copy.copy(module)
         view._api_client = _RecordingClient(module._api_client, sent)
-    except Exception:
-        _log.debug("google-genai request recording unavailable", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "record a Gemini request; the call is stored without its content", exc)
         return module, sent
     return view, sent
 

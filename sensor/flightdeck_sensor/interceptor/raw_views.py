@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.exceptions import BudgetExceededError, DirectiveError
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import EventType
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.providers._access import UNREADABLE, ParsedRawResponse, response_message
@@ -268,7 +269,7 @@ class DeferredCall:
                 estimated_via=self._estimated_via,
             )
         except Exception as emit_exc:
-            _log.warning("Failed to post deferred post_call (%s)", type(emit_exc).__name__)
+            log_fault(_log, "post deferred post_call", emit_exc)
 
     @base.in_own_scope
     def guard_stream(self, stream: Any) -> Any:
@@ -497,7 +498,7 @@ def send_deferred(
     for the SDK's response, for an SDK whose own objects must reach it."""
     arguments = base.materialise_iterators(kwargs, real_fn, provider.name)
     kwargs, real_fn = arguments.kwargs, arguments.send
-    estimated, estimated_via = provider.estimate_tokens(kwargs)
+    estimated, estimated_via = base._estimate(provider, kwargs)
     call_kwargs = base._pre_call(session, provider, kwargs, estimated, estimated_via)
     t0 = time.monotonic()
 

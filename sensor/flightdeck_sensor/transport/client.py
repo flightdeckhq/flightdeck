@@ -18,17 +18,23 @@ import urllib.request
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError, URLError
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from flightdeck_sensor.core.exceptions import DirectiveError
+from flightdeck_sensor.core.faults import log_fault, log_warning
 
 # Imported with this module, not on first use: a signal's shutdown parses
 # responses on the drain thread, where nothing may load a module (see the
 # same note on the interceptor base in core/session.py).
-from flightdeck_sensor.core.schemas import DirectiveResponseSchema, SyncResponseSchema
+from flightdeck_sensor.core.schemas import (
+    DegradePayloadSchema,
+    DirectiveResponseSchema,
+    PolicyUpdatePayloadSchema,
+    SyncResponseSchema,
+)
 from flightdeck_sensor.core.types import Directive, DirectiveAction, SubagentScope
 from flightdeck_sensor.transport.body_limit import serialize_event
-from flightdeck_sensor.transport.retry import with_retry
+from flightdeck_sensor.transport.retry import connection_error, with_retry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +68,14 @@ def _listed_features(body: object) -> frozenset[str]:
     if not isinstance(listed, list):
         return frozenset()
     return frozenset(name for name in listed if isinstance(name, str))
+
+
+# What the sensor acts on in a directive's payload, by action. A custom
+# directive's is checked as it is run; no other action has one.
+_PAYLOAD_SCHEMAS: dict[DirectiveAction, type[BaseModel]] = {
+    DirectiveAction.POLICY_UPDATE: PolicyUpdatePayloadSchema,
+    DirectiveAction.DEGRADE: DegradePayloadSchema,
+}
 
 
 class ControlPlaneClient:
@@ -157,7 +171,9 @@ class ControlPlaneClient:
             with urllib.request.urlopen(req, timeout=_HEARTBEAT_TIMEOUT_SECS) as resp:
                 body = json.loads(resp.read().decode())
         except Exception as exc:
-            _log.debug("heartbeat for %s failed: %s", session_id, exc)
+            log_fault(
+                _log, f"poll for a directive of session {session_id}", exc, level=logging.DEBUG
+            )
             return None
         return self._parse_directive(body) if isinstance(body, dict) else None
 
@@ -189,11 +205,19 @@ class ControlPlaneClient:
                 try:
                     parsed = SyncResponseSchema.model_validate(data)
                     return parsed.unknown_fingerprints
-                except ValidationError:
-                    _log.warning("sync response validation failed, returning empty")
+                except ValidationError as exc:
+                    log_fault(
+                        _log,
+                        "read which custom directives the control plane knows; none is registered",
+                        exc,
+                    )
                     return []
-        except Exception:
-            _log.debug("directives sync failed, proceeding without sync", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log,
+                "ask the control plane which custom directives it knows; none is registered",
+                exc,
+            )
             return []
 
     def register_directives(
@@ -219,8 +243,8 @@ class ControlPlaneClient:
         try:
             with urllib.request.urlopen(req, timeout=_STARTUP_TIMEOUT_SECS) as resp:
                 resp.read()
-        except Exception:
-            _log.debug("directives register failed, ignoring", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "register the custom directives with the control plane", exc)
 
     def close(self) -> None:
         """No-op -- stdlib ``urllib`` has no persistent connection to close."""
@@ -303,25 +327,32 @@ class ControlPlaneClient:
             if ending is not None and ending():
                 raise
             # 4xx -- caller bug, not retryable
-            _log.warning("Control plane returned HTTP %d: %s", exc.code, exc.reason)
+            log_warning(_log, f"Control plane returned HTTP {exc.code}")
             return {"status": "ok", "directive": None}
 
     def _handle_unavailable(self, exc: BaseException) -> Directive | None:
-        """Apply the unavailability policy after exhausting retries."""
-        if self._unavailable_policy == "halt":
-            raise DirectiveError(
-                action="halt",
-                reason=f"Control plane unreachable: {exc}",
-            )
-        _log.warning("Control plane unreachable (policy=continue): %s", exc)
+        """Say that an event is lost, then apply the unavailability policy,
+        after exhausting retries. Under ``halt`` the line is said too: only
+        ``init()`` shows the application the exception. One raised later is
+        caught where the event was sent, for a call on the drain thread, and
+        is logged by its class name alone."""
+        why = connection_error(exc)
+        halt = self._unavailable_policy == "halt"
+        # Under ``halt`` an init() stops here, and no call goes on.
+        lost = "the event is lost" if halt else "the event is lost and calls go on unreported"
+        policy = "halt" if halt else "continue"
+        log_warning(_log, f"Control plane unreachable (policy={policy}); {lost}: {why}")
+        if halt:
+            raise DirectiveError(action="halt", reason=f"Control plane unreachable: {why}")
         return None
 
     @staticmethod
     def _parse_directive(body: dict[str, Any]) -> Directive | None:
         """Extract a :class:`Directive` from the response envelope, if present.
 
-        Uses Pydantic DirectiveResponseSchema for structured validation.
-        On ValidationError: log warning and return None (fail open).
+        Uses Pydantic DirectiveResponseSchema for structured validation, and
+        the action's own schema for the payload the sensor acts on. On
+        ValidationError: log warning and return None (fail open).
         """
         raw = body.get("directive")
         if raw is None:
@@ -330,22 +361,36 @@ class ControlPlaneClient:
             try:
                 parsed = DirectiveResponseSchema.model_validate(raw)
             except ValidationError as ve:
-                _log.warning("Directive validation failed: %s", ve)
+                log_fault(_log, "read a directive of the control plane; it is not applied", ve)
                 return None
 
             payload: dict[str, Any] = parsed.payload or {}
-            if parsed.degrade_to and "degrade_to" not in payload:
+            if parsed.degrade_to and payload.get("degrade_to") is None:
                 payload["degrade_to"] = parsed.degrade_to
 
+            action = DirectiveAction(parsed.action)
+            schema = _PAYLOAD_SCHEMAS.get(action)
+            if schema is not None:
+                try:
+                    schema.model_validate(payload)
+                except ValidationError as ve:
+                    log_fault(
+                        _log,
+                        f"read a {action.value} directive; it is refused, and what was in "
+                        f"force stays",
+                        ve,
+                    )
+                    return None
+
             return Directive(
-                action=DirectiveAction(parsed.action),
+                action=action,
                 reason=parsed.reason or "",
                 grace_period_ms=parsed.grace_period_ms,
                 payload=payload,
                 session_id=parsed.session_id,
             )
         except (KeyError, ValueError) as exc:
-            _log.warning("Malformed directive in response: %s (%s)", raw, exc)
+            log_fault(_log, "read a directive of the control plane; it is not applied", exc)
             return None
 
 
@@ -604,8 +649,8 @@ class DrainShutdown:
         if asked is not None:
             try:
                 _redeliver(asked[0])
-            except Exception:
-                _log.warning("shutdown: could not deliver signal %d again", asked[0], exc_info=True)
+            except Exception as exc:
+                log_fault(_log, f"deliver signal {asked[0]} again after the shutdown", exc)
 
     def keep_delivering(self) -> None:
         """Deliver the signal asked for again every
@@ -641,8 +686,13 @@ class DrainShutdown:
                 return
             try:
                 _redeliver(signum)
-            except Exception:
-                _log.debug("shutdown: could not deliver signal %d again", signum, exc_info=True)
+            except Exception as exc:
+                log_fault(
+                    _log,
+                    f"deliver signal {signum} again after the shutdown",
+                    exc,
+                    level=logging.DEBUG,
+                )
                 return
 
 
@@ -981,8 +1031,8 @@ class EventQueue:
         if self._directive_router is not None:
             try:
                 taken = self._directive_router(session_id, directive)
-            except Exception:
-                _log.debug("drain: routing a directive failed", exc_info=True)
+            except Exception as exc:
+                log_fault(_log, "hand a directive to the session it is for; it is not applied", exc)
         if not taken:
             _log.debug(
                 "drain: directive %s for another session ignored",
@@ -1067,11 +1117,7 @@ class EventQueue:
                 event_type = "unknown"
                 if isinstance(item, dict):
                     event_type = str(item.get("event_type", "unknown"))
-                _log.warning(
-                    "drain: failed to post %s event: %s",
-                    event_type,
-                    exc,
-                )
+                log_fault(_log, f"post a {event_type} event", exc)
         if directive is not None and self._shutdown is not None:
             return  # the session it would act on is ending
         if directive is None:
@@ -1121,7 +1167,7 @@ class EventQueue:
                     self._directive_queue.put_nowait(_SENTINEL)
             shutdown.finish()
         if failure is not None:
-            _log.warning("shutdown on the drain thread failed", exc_info=failure)
+            log_fault(_log, "shut down on the drain thread", failure)
         if self._dropped or self._failed_posts:
             _log.warning(
                 "shutdown: %d queued events were not sent within %.1fs, and %d posts failed",
@@ -1132,8 +1178,8 @@ class EventQueue:
         if shutdown.report is not None:
             try:
                 shutdown.report()
-            except Exception:
-                _log.debug("shutdown: the report failed", exc_info=True)
+            except Exception as fault:
+                log_fault(_log, "log the session's end", fault, level=logging.DEBUG)
         shutdown.keep_delivering()
 
     def _directive_loop(self) -> None:
@@ -1176,10 +1222,6 @@ class EventQueue:
                 try:
                     self._directive_handler(*item)  # type: ignore[misc]
                 except BaseException as exc:  # noqa: BLE001
-                    _log.warning(
-                        "directive handler raised %s, ignoring: %s",
-                        type(exc).__name__,
-                        exc,
-                    )
+                    log_fault(_log, "apply a directive", exc)
             finally:
                 self._directive_queue.task_done()

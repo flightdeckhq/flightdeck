@@ -26,6 +26,7 @@ from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import SensorConfig
 from flightdeck_sensor.interceptor import claude_agent_sdk as sdk_mod
 from flightdeck_sensor.transport.client import ControlPlaneClient
+from tests.unit.test_fault_log_lines import without_place
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -361,30 +362,47 @@ def test_a_reporting_failure_never_reaches_the_caller(
     assert len(_run_query(sdk)) == 6
 
 
-# What of the run's report is made to fail -> the one line the fault leaves.
-# The run of _messages() makes two calls; the first is reported, or counted,
-# as the second's message arrives, the second at the turn's result.
-_REPORT_FAULTS: dict[str, tuple[Any, str, str]] = {
+# What of the run's report is made to fail -> the line the fault leaves, and
+# how often. The run of _messages() makes two calls; the first is reported,
+# or counted, as the second's message arrives, the second at the turn's
+# result.
+_REPORT_FAULTS: dict[str, tuple[Any, str, str, int]] = {
     "a call's report": (
         sdk_mod.SdkRun,
         "_send_call",
+        "Failed to report a Claude Agent SDK call (RuntimeError)",
+        2,
+    ),
+    "a call's message": (
+        sdk_mod,
+        "_block_dict",
+        "Failed to report a Claude Agent SDK call (RuntimeError)",
+        2,
+    ),
+    "a turn's end": (
+        sdk_mod.SdkRun,
+        "_end_turn",
         "Failed to report a Claude Agent SDK message (RuntimeError)",
+        1,
     ),
     "the run's end": (
         sdk_mod.SdkRun,
         "_flush_all",
         "Failed to report the end of a Claude Agent SDK run (RuntimeError)",
+        1,
     ),
     "a call's count": (
         sdk_mod.usage.UsageLedger,
         "record",
         "Failed to count a Claude Agent SDK call; its output is an estimate (RuntimeError)",
+        1,
     ),
     "a turn's tokens": (
         sdk_mod.usage.UsageLedger,
         "close_turn",
         "Failed to settle a Claude Agent SDK turn's tokens; its last output is an estimate "
         "(RuntimeError)",
+        1,
     ),
 }
 
@@ -394,8 +412,9 @@ def test_a_reporting_failure_is_logged_without_its_text(
     patched: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, fault: str
 ) -> None:
     """The text of a fault can quote the caller's content, which is never
-    logged: one WARNING names the exception's class, at every log level."""
-    owner, attr, line = _REPORT_FAULTS[fault]
+    logged: a line for each names the exception's class, a WARNING the first
+    time and at debug level when it comes again."""
+    owner, attr, line, times = _REPORT_FAULTS[fault]
     sdk, seen = patched
     session, _ = _session()
     secret = "SECRET-CONTENT-8d2e"
@@ -409,9 +428,84 @@ def test_a_reporting_failure_is_logged_without_its_text(
     with caplog.at_level("DEBUG", logger="flightdeck_sensor"):
         assert len(_run_query(sdk)) == 6
     logged = [r for r in caplog.records if r.name == sdk_mod._log.name]
-    assert [r.getMessage() for r in logged if r.levelname == "WARNING"] == [line]
+    said = [(r.levelname, r.getMessage()) for r in logged if r.getMessage().startswith("Failed")]
+    assert [without_place(message) for _, message in said] == [line] * times
+    assert [level for level, _ in said] == ["WARNING", *["DEBUG"] * (times - 1)]
     assert all(r.exc_info is None for r in logged)
     assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("fault", ["reading", "sending"])
+@pytest.mark.parametrize("lost", ["Listing.", "Done."])
+def test_a_call_that_cannot_be_reported_is_lost_alone(
+    patched: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    lost: str,
+    fault: str,
+) -> None:
+    """The first call is reported as the second's message arrives, the second
+    at the turn's result: neither what arrived nor the run's end goes with
+    it, and the one WARNING is for the one call."""
+    sdk, seen = patched
+    session, queue = _session()
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+    seen["messages"] = _messages(sdk)
+    read, send = sdk_mod._block_dict, sdk_mod.SdkRun._send_call
+
+    def failing_read(block: Any) -> dict[str, Any]:
+        if getattr(block, "text", None) == lost:
+            raise RuntimeError("SECRET-CONTENT-8d2e")
+        return read(block)
+
+    def failing_send(self: Any, chain: Any, pending: dict[str, Any], *args: Any) -> None:
+        if pending["blocks"][0].get("text") == lost:
+            raise RuntimeError("SECRET-CONTENT-8d2e")
+        send(self, chain, pending, *args)
+
+    if fault == "reading":
+        monkeypatch.setattr(sdk_mod, "_block_dict", failing_read)
+    else:
+        monkeypatch.setattr(sdk_mod.SdkRun, "_send_call", failing_send)
+    assert len(_run_query(sdk)) == 6
+
+    reported = [
+        e["content"]["response"]["content"][0]["text"]
+        for e in queue.events
+        if e["event_type"] == "post_call" and e["has_content"]
+    ]
+    assert reported == [text for text in ("Listing.", "Done.") if text != lost]
+    signals = [e["signal"] for e in queue.events if e["event_type"] == "session_signal"]
+    assert signals == ["turn_ended"]
+    assert queue.events[-1]["event_type"] == "session_end"
+    (warning,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert without_place(warning) == "Failed to report a Claude Agent SDK call (RuntimeError)"
+
+
+def test_the_output_of_a_message_that_could_not_be_read_makes_the_turns_last_an_estimate(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turn's result counts both calls, so what it leaves for the last is
+    the last's and the lost one's. The next turn is counted as ever."""
+    sdk, run = play
+    read = sdk_mod._block_dict
+
+    def failing_read(block: Any) -> dict[str, Any]:
+        if getattr(block, "text", None) == "lost":
+            raise RuntimeError
+        return read(block)
+
+    monkeypatch.setattr(sdk_mod, "_block_dict", failing_read)
+    queue = run(
+        _says(sdk, "m1", "lost"),
+        _says(sdk, "m2", "kept"),
+        _turn_result(sdk, usage={"output_tokens": 300}, model_usage={MAIN: _totals(20, 300)}),
+        _says(sdk, "m3", "next"),
+        _turn_result(sdk, usage={"output_tokens": 40}, model_usage={MAIN: _totals(30, 340)}),
+    )
+    listed = [c for c in _model_calls(queue) if "query_source" not in c["provider_metadata"]]
+    assert [_output_and_source(call) for call in listed] == [(300, "estimated"), (40, None)]
+    assert sum(call["tokens_output"] for call in _model_calls(queue)) == 340
 
 
 def test_a_client_session_spans_turns_and_ends_at_disconnect(
@@ -721,6 +815,42 @@ def test_options_the_interceptor_cannot_copy_run_unobserved(
     assert asyncio.run(go()) == 6
     assert seen["options"] is options
     assert queue.events == []
+
+
+@pytest.mark.parametrize("entry", ["query", "client"])
+def test_a_run_that_cannot_be_set_up_runs_and_says_that_it_goes_unreported(
+    patched: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, entry: str
+) -> None:
+    sdk, seen = patched
+    session, queue = _session()
+    secret = "SECRET-CONTENT-8d2e"
+    monkeypatch.setattr(sdk_mod, "_current_session", lambda: session)
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(secret)
+
+    monkeypatch.setattr(sdk_mod, "run_env", broken)
+    options = sdk.ClaudeAgentOptions(env={"KEEP": secret})
+    if entry == "query":
+        seen["messages"] = _messages(sdk)
+        assert len(_run_query(sdk, options=options)) == 6
+        assert seen["options"] is options
+    else:
+
+        async def fake_connect(self: Any, prompt: Any = None) -> None:
+            seen["options"] = self.options
+
+        sdk_mod.unpatch_claude_agent_sdk()
+        monkeypatch.setattr(sdk.ClaudeSDKClient, "connect", fake_connect)
+        sdk_mod.patch_claude_agent_sdk(quiet=True)
+        asyncio.run(sdk.ClaudeSDKClient(options=options).connect())
+        assert seen["options"] is options
+    assert queue.events == []
+    (warning,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert without_place(warning) == (
+        "Failed to observe a Claude Agent SDK run; the whole run goes unreported (RuntimeError)"
+    )
+    assert secret not in caplog.text
 
 
 def test_a_tool_result_mid_message_does_not_cut_the_message(

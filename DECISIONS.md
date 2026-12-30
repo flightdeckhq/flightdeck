@@ -2359,3 +2359,20 @@ stops (for both reasons; its migration would first have to delete users'
 rows); locking the session's row before the check, which closes the gap
 between replicas (one more statement and a lock for every call past a limit,
 to save a second stop that does no harm).
+
+## D350 -- The sensor logs a fault's class and place, never its text or a traceback
+
+**Date:** 2026-12-30
+**Decision:** a line the Python sensor logs about an exception it caught holds
+what it failed to do, the exception's class name and the innermost frame inside
+the package (file and line), at every level and whatever `capture_prompts` says,
+except the transport's lines that say why the control plane cannot be reached,
+which quote the connection's own error. A test reads the source for any other.
+**Why:** the exception of a parser, a serializer or a provider SDK quotes what it
+was given, and a traceback shows the last line of that text, so both carry a
+prompt into the application's log with capture off. The file and line are enough
+to find the fault in the sensor's own code.
+**Rejected alternative:** a traceback at DEBUG level (an application that turns
+debug logging on has not asked for prompts in its log); the text when capture is
+on (capture says what goes to Flightdeck, not to a log file); a list of exception
+classes thought safe (it is wrong the day an SDK adds a message).

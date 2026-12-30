@@ -202,6 +202,8 @@ class UsageLedger:
         self._aliases: dict[str, str] = {}
         # The output reported for this turn's main-loop calls.
         self._turn: list[int] = []
+        # Whether a main-loop call of this turn is missing from ``_turn``.
+        self._missed = False
         # The running cost (USD) and API time (ms) at the last result that
         # stated them; None while the next one's share cannot be told.
         self._cost: float | None = None if resumed else 0
@@ -243,6 +245,11 @@ class UsageLedger:
             self._turn.append(output.tokens)
         return output
 
+    def missed(self) -> None:
+        """A main-loop call of this turn could not be read, so nothing is known
+        of its output, which the turn's result counts all the same."""
+        self._missed = True
+
     def close_turn(self, result: Any, last: Call | None) -> tuple[Output | None, list[Unlisted]]:
         """At a turn's result: the output to report for its last
         main-loop call, if there is one, and what each model used beyond
@@ -252,7 +259,7 @@ class UsageLedger:
         if last is not None:
             output = last.exact or self._settle(last, result, stated)
             self._add(last, output)
-        self._turn = []
+        self._turn, self._missed = [], False
         return output, self._unlisted(stated, one_hour_stated)
 
     def _key(self, model: Any) -> str:
@@ -314,8 +321,10 @@ class UsageLedger:
         ):
             target, exact, source = max(placeholder, last.estimate), None, ESTIMATED
         else:
-            target, source = turn.tokens - sum(self._turn), SPLIT
-            exact = None if self._turn else turn
+            # With a call missed, its output is in here too.
+            target = turn.tokens - sum(self._turn)
+            source = ESTIMATED if self._missed else SPLIT
+            exact = None if self._turn or self._missed else turn
         tokens = target
         key = self._key(last.model)
         if key in stated:

@@ -125,6 +125,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import (
     SUBAGENT_ERROR_TYPE_KEY,
     SUBAGENT_STATE_CLOSED,
@@ -434,8 +435,8 @@ def _mark_agent_steps(graph: Any) -> None:
     """Record that ``graph``'s nodes are an agent's own steps."""
     try:
         setattr(graph, _AGENT_STEPS_ATTR, True)
-    except Exception:  # noqa: BLE001 - fail open: such a run keeps the node's name
-        _log.debug("LangGraph agent graph left unmarked", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open: such a run keeps the node's name
+        log_fault(_log, "mark a LangGraph agent's own graph", exc, level=logging.DEBUG)
 
 
 def _wrap_node(graph: Any, node_name: Any, action: Any) -> Any | None:
@@ -505,8 +506,8 @@ def _open(role: str) -> _Child | None:
             child_agent_name=_agent_name(role, session),
             agent_role=role,
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("LangGraph child session for %r not opened", role, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "open the child session of a LangGraph node or graph run", exc)
         return None
     parent = enclosing.child_session_id if enclosing is not None else None
     return _Child(session=session, scope=scope, parent_session_id=parent)
@@ -534,8 +535,8 @@ def _start(child: _Child, body: Any) -> None:
         child.session.emit_subagent_session_start(
             incoming_message=_capture_message(body), **child.identity()
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("LangGraph child session_start failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_start of a LangGraph child", exc)
 
 
 def _end(child: _Child, result: Any = _NO_RESULT, error: BaseException | None = None) -> None:
@@ -548,8 +549,8 @@ def _end(child: _Child, result: Any = _NO_RESULT, error: BaseException | None = 
         child.session.emit_subagent_session_end(
             state=state, error=error_block, outgoing_message=outgoing, **child.identity()
         )
-    except Exception:  # noqa: BLE001 - fail open
-        _log.debug("LangGraph child session_end failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open
+        log_fault(_log, "report the session_end of a LangGraph child", exc)
 
 
 def _on_loop_thread() -> bool:
@@ -685,8 +686,8 @@ def _has_native_async(runnable: Any) -> bool:
     if _native_async_check is not None:
         try:
             return bool(_native_async_check(runnable))
-        except Exception:  # noqa: BLE001 - fall back to the attribute test
-            _log.debug("LangGraph's native-async test failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fall back to the attribute test
+            log_fault(_log, "ask LangGraph whether a node is async", exc, level=logging.DEBUG)
     if hasattr(runnable, "func") or hasattr(runnable, "afunc"):
         afunc = getattr(runnable, "afunc", None)
         return afunc is not None and not (
@@ -824,8 +825,8 @@ def _open_run(graph: Any, config: Any) -> _Child | None:
         if session.active_subagent_scope() is None and not _in_graph_task(config):
             return None
         role = _run_role(graph, config)
-    except Exception:  # noqa: BLE001 - fail open: the run goes on without a child
-        _log.debug("LangGraph graph run left without a child", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open: the run goes on without a child
+        log_fault(_log, "open the child session of a LangGraph graph run", exc)
         return None
     return _open(role)
 
@@ -867,8 +868,13 @@ class _RunOutput:
             depth = len(namespace) if namespace is not None else 0
             if self._state_depth is None or depth <= self._state_depth:
                 self._state, self._state_depth = state, depth
-        except Exception:  # noqa: BLE001 - fail open: keep the last chunk
-            _log.debug("LangGraph run chunk not read", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fail open: keep the last chunk
+            log_fault(
+                _log,
+                "read a chunk of a LangGraph run; its last chunk stands",
+                exc,
+                level=logging.DEBUG,
+            )
 
     def _values_in(self, chunk: Any) -> tuple[Any, Any] | None:
         """(namespace or None, state) when ``chunk`` is a values chunk."""
@@ -915,8 +921,10 @@ def _reset_running_graph(token: Token[Any]) -> None:
     that context's value ends with it."""
     try:
         _RUNNING_GRAPH.reset(token)
-    except (ValueError, RuntimeError):
-        _log.debug("LangGraph run ended in another context", exc_info=True)
+    except (ValueError, RuntimeError) as exc:
+        log_fault(
+            _log, "leave a LangGraph run entered in another context", exc, level=logging.DEBUG
+        )
 
 
 def _close_inner(child: _Child, graph: Any, inner: Any) -> None:
@@ -1021,8 +1029,8 @@ class _LoopTracking:
             live = _live_async_generators()
             if live is not None and inner in live:
                 self._live = live
-        except Exception:  # noqa: BLE001 - fail open: the stream counts as untracked
-            _log.debug("LangGraph stream's loop tracking not read", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fail open: the stream counts as untracked
+            log_fault(_log, "read which loop tracks a LangGraph stream", exc, level=logging.DEBUG)
 
     def taken_over(self, inner: Any, live: Any) -> bool:
         """Whether the loop that tracked ``inner`` has since taken its close
@@ -1050,8 +1058,10 @@ async def _aclose(inner: Any, tracking: _LoopTracking) -> None:
             return
         else:
             live.discard(inner)
-    except Exception:  # noqa: BLE001 - fail open: close it as unpatched code would
-        _log.debug("LangGraph stream close not checked against the loop", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open: close it as unpatched code would
+        log_fault(
+            _log, "check a LangGraph stream's close against its loop", exc, level=logging.DEBUG
+        )
     await inner.aclose()
 
 
@@ -1161,8 +1171,8 @@ def patch_langgraph_runs(*, quiet: bool = False) -> None:
         return
     try:
         _patch_runs()
-    except Exception:  # noqa: BLE001 - fail open: runs go on unwatched
-        _log.debug("LangGraph graph runs left unpatched", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open: runs go on unwatched
+        log_fault(_log, "patch LangGraph's graph runs; they open no child sessions", exc)
 
 
 def unpatch_langgraph_runs() -> None:
@@ -1191,8 +1201,8 @@ def patch_langgraph_classes(*, quiet: bool = False) -> None:
 
     try:
         _patch_runs()
-    except Exception:  # noqa: BLE001 - fail open: nodes are still wrapped
-        _log.debug("LangGraph graph runs left unpatched", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 - fail open: nodes are still wrapped
+        log_fault(_log, "patch LangGraph's graph runs; they open no child sessions", exc)
     if getattr(_StateGraph, _PATCHED_SENTINEL, False):
         return
 
@@ -1214,8 +1224,8 @@ def patch_langgraph_classes(*, quiet: bool = False) -> None:
             else:
                 node_name, node_action = _default_node_name(node), node
             wrapped = _wrap_node(self, node_name, node_action)
-        except Exception:  # noqa: BLE001 - fail open: register the node as given
-            _log.debug("LangGraph node left unwrapped", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - fail open: register the node as given
+            log_fault(_log, "wrap a LangGraph node; it opens no child session", exc)
             wrapped = None
         if wrapped is None:
             return original_add_node(self, node, action=action, **kwargs)

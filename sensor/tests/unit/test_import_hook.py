@@ -134,7 +134,8 @@ def test_a_failing_callback_never_breaks_the_import(
 
     import_hook.watch({name: broken})
     assert importlib.import_module(name).VALUE == 1
-    assert f"patching {name} as it was imported failed" in caplog.text
+    assert f"Failed to patch {name} as it was imported; its calls are not metered" in caplog.text
+    assert "patch failed" not in caplog.text
 
 
 def test_a_callback_can_import_another_watched_module(make_module: ModuleMaker) -> None:

@@ -187,8 +187,8 @@ def _holds_non_finite(value: Any) -> bool:
 def _encode(payload: dict[str, Any]) -> tuple[bytes | None, str]:
     """``payload`` as JSON, or (None, what could not be encoded): the type
     name of the first object json cannot write, :data:`NON_FINITE_FLOAT`
-    for a NaN or an infinity, else the error's text (a circular
-    reference). The body is always JSON: a non-finite float is refused
+    for a NaN or an infinity, else the error's class (a ``ValueError`` for a
+    circular reference). The body is always JSON: a non-finite float is refused
     rather than written as ``NaN`` / ``Infinity``, as the provider SDKs'
     own encoders refuse it."""
     unencodable: list[str] = []
@@ -202,7 +202,9 @@ def _encode(payload: dict[str, Any]) -> tuple[bytes | None, str]:
     except (TypeError, ValueError) as exc:
         if unencodable:
             return None, unencodable[0]
-        return None, NON_FINITE_FLOAT if _holds_non_finite(payload) else str(exc)
+        if _holds_non_finite(payload):
+            return None, NON_FINITE_FLOAT
+        return None, f"a value json refuses with a {type(exc).__name__}"
 
 
 def serialize_event(payload: dict[str, Any]) -> bytes:

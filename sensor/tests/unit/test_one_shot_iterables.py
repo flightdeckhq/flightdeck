@@ -1019,7 +1019,7 @@ def test_arguments_the_walk_runs_out_of_stack_on_are_passed_on_unread(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A caller whose own stack is nearly used up: the walk stops, the SDK
-    gets the arguments as they are, and the debug log names no value."""
+    gets the arguments as they are, and the warning names no value."""
     deep = iter([PROMPT])
     nested: Any = deep
     for _ in range(base._MAX_ARGUMENT_DEPTH - 4):

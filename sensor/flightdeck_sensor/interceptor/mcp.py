@@ -67,6 +67,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.tool_capture import REDACTED, build_tool_capture_content
 from flightdeck_sensor.core.types import EventType, MCPServerFingerprint
 from flightdeck_sensor.interceptor.mcp_identity import (
@@ -104,11 +105,11 @@ try:
     if _MCPError is None:
         raise ImportError("mcp.shared.exceptions defines neither MCPError nor McpError")
     _MCP_AVAILABLE = True
-    _MCP_IMPORT_ERROR: str | None = None
+    _MCP_IMPORT_ERROR: ImportError | None = None
 except ImportError as _import_exc:  # pragma: no cover - mcp not installed
     _MCPClientSession = None  # type: ignore[assignment,misc]
     _MCP_AVAILABLE = False
-    _MCP_IMPORT_ERROR = str(_import_exc)
+    _MCP_IMPORT_ERROR = _import_exc
 
 
 def _installed_mcp_version() -> str | None:
@@ -506,8 +507,8 @@ def _enforce_mcp_policy(
             kind=server_kind,
         )
         shown = shown_form(server_url, server_kind, server_name)
-    except Exception:
-        _log.exception("flightdeck_sensor: MCP policy evaluation failed; allowing call")
+    except Exception as exc:
+        log_fault(_log, "evaluate the MCP policy; the call is allowed", exc)
         return None
 
     if decision.decision == "allow":
@@ -527,8 +528,8 @@ def _enforce_mcp_policy(
             event_type = EventType.POLICY_MCP_WARN
             payload = sensor_session._build_payload(event_type, **payload_extras)
             sensor_session.send(payload)
-        except Exception:
-            _log.exception("flightdeck_sensor: failed to emit policy_mcp_warn event")
+        except Exception as exc:
+            log_fault(_log, "report policy_mcp_warn", exc)
         return None
 
     # block: emit + flush + return the typed exception for the
@@ -539,8 +540,8 @@ def _enforce_mcp_policy(
         payload = sensor_session._build_payload(event_type, **payload_extras)
         sensor_session.send(payload)
         sensor_session.event_queue.flush(timeout=_MCP_BLOCK_FLUSH_TIMEOUT_SECS)
-    except Exception:
-        _log.exception("flightdeck_sensor: failed to emit/flush policy_mcp_block event")
+    except Exception as exc:
+        log_fault(_log, "report policy_mcp_block before the call is refused", exc)
 
     message = None
     if decision.unreadable:
@@ -744,24 +745,23 @@ def _emit_mcp_server_attached(
                 matched_entry_label=getattr(decision, "matched_entry_label", None) or None,
             )
             extras["policy_decision_at_attach"] = summary.as_payload_dict()
-        except Exception:
+        except Exception as exc:
             # Cache miss / evaluator bug: skip the enrichment rather
             # than crash the attach emission. The dashboard renders
             # the row without policy chrome.
-            _log.debug(
-                "flightdeck_sensor: failed to evaluate policy at attach; "
-                "emitting mcp_server_attached without policy_decision_at_attach",
-                exc_info=True,
+            log_fault(
+                _log,
+                "evaluate the MCP policy for an attached server; it is reported without it",
+                exc,
+                level=logging.DEBUG,
             )
         payload = sensor_session._build_payload(
             EventType.MCP_SERVER_ATTACHED,
             **extras,
         )
         sensor_session.send(payload)
-    except Exception:
-        _log.exception(
-            "flightdeck_sensor: failed to emit mcp_server_attached event",
-        )
+    except Exception as exc:
+        log_fault(_log, "report mcp_server_attached", exc)
 
 
 def _emit_name_drift_if_any(
@@ -790,8 +790,8 @@ def _emit_name_drift_if_any(
     server_url, server_kind = _server_address(client_session, declared_name)
     try:
         policy_name = sensor_session.mcp_policy.lookup_known_name(server_url, server_kind)
-    except Exception:
-        _log.exception("flightdeck_sensor: name-drift lookup failed")
+    except Exception as exc:
+        log_fault(_log, "look up the name the MCP policy knows a server by", exc)
         return
     if policy_name is None or policy_name == declared_name:
         return
@@ -814,8 +814,8 @@ def _emit_name_drift_if_any(
     try:
         payload = sensor_session._build_payload(EventType.MCP_SERVER_NAME_CHANGED, **extras)
         sensor_session.send(payload)
-    except Exception:
-        _log.exception("flightdeck_sensor: failed to emit mcp_server_name_changed event")
+    except Exception as exc:
+        log_fault(_log, "report mcp_server_name_changed", exc)
 
 
 def _common_extras(
@@ -1253,12 +1253,8 @@ def _make_async_wrapper(
             )
             payload = sensor_session._build_payload(event_type, **extras)
             sensor_session.send(payload)
-        except Exception:
-            _log.exception(
-                "flightdeck_sensor: failed to emit %s event for ClientSession.%s",
-                event_type.value,
-                method_name,
-            )
+        except Exception as fault:
+            log_fault(_log, f"report {event_type.value}", fault)
 
         if error is not None:
             raise error
@@ -1553,11 +1549,12 @@ def _wrap_transport_client(orig_factory: Any, transport_label: str) -> Any:
                             setattr(read, _STREAM_URL_MARKER, server_url_marker)
                         with contextlib.suppress(Exception):
                             setattr(write, _STREAM_URL_MARKER, server_url_marker)
-            except Exception:  # pragma: no cover - defensive
-                _log.debug(
-                    "flightdeck_sensor: failed to mark %s streams",
-                    transport_label,
-                    exc_info=True,
+            except Exception as exc:  # pragma: no cover - defensive
+                log_fault(
+                    _log,
+                    f"mark the streams of an MCP {transport_label} transport",
+                    exc,
+                    level=logging.DEBUG,
                 )
             yield result
 
@@ -1731,13 +1728,12 @@ def patch_mcp_classes(quiet: bool = False) -> None:
     if not _MCP_AVAILABLE:
         installed = _installed_mcp_version()
         if installed is not None:
-            _log.warning(
-                "mcp %s is installed but flightdeck-sensor could not import the "
-                "client surface it patches (%s); MCP calls will not be observed. "
-                "Install a supported version (%s).",
-                installed,
-                _MCP_IMPORT_ERROR,
-                _MCP_SUPPORTED_RANGE,
+            log_fault(
+                _log,
+                f"import the client surface it patches from the installed mcp {installed}; MCP "
+                f"calls are not observed until a supported version ({_MCP_SUPPORTED_RANGE}) is "
+                f"installed",
+                _MCP_IMPORT_ERROR or ImportError(),
             )
         elif not quiet:
             _log.debug("mcp not installed, skipping patch")

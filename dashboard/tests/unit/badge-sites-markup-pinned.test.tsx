@@ -148,124 +148,148 @@ function chip(root: Element, label: string): Element {
   return found[0]!;
 }
 
-/** Every site's badges, keyed ``site:event type`` (``pill:<kind>`` for
- *  the decision pills), as outerHTML. */
-async function markups(): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
+type Markups = Record<string, string>;
 
-  for (const type of EVENT_TYPES) {
-    const { container } = render(<EventTypePill eventType={type} />);
-    out[`EventTypePill:${type}`] = container.firstElementChild!.outerHTML;
-    cleanup();
-  }
-
-  for (const [i, type] of EVENT_TYPES.entries()) {
-    const { container } = render(
-      <EventRow event={event(type, i)} isExpanded={false} onToggleExpand={() => {}} />,
-    );
-    out[`EventRow:${type}`] = container.querySelector('[data-testid="event-type-pill"]')!.outerHTML;
-    cleanup();
-  }
-  {
-    const { container } = render(
-      <EventRow event={event("session_start", 0)} isAttachment isExpanded={false} onToggleExpand={() => {}} />,
-    );
-    const pill = container.querySelector('[data-testid="event-type-pill"]')!;
-    expect(pill.textContent).toBe(attachBadge.label);
-    out["EventRow:attach"] = pill.outerHTML;
-    cleanup();
-  }
-  for (const outcome of ["completed", "aborted"] as const) {
-    const streamed = {
-      ...event("post_call", 0),
-      id: `ev-stream-${outcome}`,
-      payload: { streaming: { final_outcome: outcome, ttft_ms: 120, chunk_count: 12 } },
-    } as unknown as AgentEvent;
-    const { container } = render(<StreamingPill event={streamed} />);
-    out[`StreamingPill:${outcome}`] = container.firstElementChild!.outerHTML;
-    cleanup();
-  }
-
-  {
-    const feed: FeedEvent[] = EVENTS.map((e, i) => ({ arrivedAt: 1_700_000_000_000 + i, event: e }));
-    const { container } = render(<LiveFeed events={feed} onEventClick={() => {}} />);
-    Object.assign(out, byLabel(Array.from(container.querySelectorAll('[data-testid="feed-badge"]')), "LiveFeed"));
-    cleanup();
-  }
-
-  for (const e of EVENTS) {
-    render(<EventDetailDrawer event={e} onClose={() => {}} />);
-    out[`EventDetailDrawer:${e.event_type}`] = screen.getByTestId("detail-badge").outerHTML;
-    cleanup();
-  }
-
-  for (const e of EVENTS) {
-    fetchBulkEvents.mockResolvedValue({ events: [e], total: 1, has_more: false });
-    render(<SurroundingEventsList event={e} onSelect={() => {}} />);
-    const anchor = await screen.findByTestId("surrounding-anchor");
-    out[`SurroundingEventsList:${e.event_type}`] = anchor.querySelectorAll("span")[1]!.outerHTML;
-    cleanup();
-  }
-
-  {
-    const feed: FeedEvent[] = EVENTS.map((e, i) => ({ arrivedAt: 1_700_000_000_000 + i, event: e }));
-    const { container } = render(<FleetPanel flavors={[]} policyEvents={feed} />);
-    for (const row of Array.from(container.querySelectorAll('[data-testid^="policy-event-row-"]'))) {
-      const type = row.getAttribute("data-testid")!.slice("policy-event-row-".length);
-      const label = row.querySelector("span.font-semibold");
-      if (label) out[`FleetPanel:${type}`] = label.outerHTML;
+/** Each site's badges, keyed ``site:event type`` (``pill:<kind>`` for
+ *  the decision pills), as outerHTML: every site draws its own into
+ *  ``out``. */
+const SITES: Record<string, (out: Markups) => Promise<void> | void> = {
+  EventTypePill: (out) => {
+    for (const type of EVENT_TYPES) {
+      const { container } = render(<EventTypePill eventType={type} />);
+      out[`EventTypePill:${type}`] = container.firstElementChild!.outerHTML;
+      cleanup();
     }
-    cleanup();
-  }
-
-  for (const e of EVENTS) {
-    const { container } = render(
-      <SessionDrawer sessionId={RUN} onClose={() => {}} directEventDetail={e} onClearDirectEvent={() => {}} />,
-    );
-    await waitFor(() => expect(container.querySelector('[data-testid="back-to-session"]')).not.toBeNull());
-    out[`SessionDrawer.detail:${e.event_type}`] = chip(container, getBadge(e.event_type).label).outerHTML;
-    cleanup();
-  }
-
-  {
-    const listed = EVENTS.filter((e) => PROMPTS_LIST_TYPES.includes(e.event_type));
-    for (const focused of [null, listed[0]!.id]) {
+  },
+  EventRow: (out) => {
+    for (const [i, type] of EVENT_TYPES.entries()) {
       const { container } = render(
-        <PromptsTab
-          session={RUN_SESSION as unknown as Session}
-          events={listed}
-          selectedEventId={null}
-          focusedEventId={focused}
-          onSelectEvent={() => {}}
-        />,
+        <EventRow event={event(type, i)} isExpanded={false} onToggleExpand={() => {}} />,
       );
-      for (const row of Array.from(container.querySelectorAll('[data-testid^="prompts-row-"]'))) {
-        const type = row.getAttribute("data-testid")!.slice("prompts-row-ev-".length);
-        out[`SessionDrawer.prompts${focused ? ".focused" : ""}:${type}`] = row.querySelector("span")!.outerHTML;
+      out[`EventRow:${type}`] = container.querySelector('[data-testid="event-type-pill"]')!.outerHTML;
+      cleanup();
+    }
+    {
+      const { container } = render(
+        <EventRow event={event("session_start", 0)} isAttachment isExpanded={false} onToggleExpand={() => {}} />,
+      );
+      const pill = container.querySelector('[data-testid="event-type-pill"]')!;
+      expect(pill.textContent).toBe(attachBadge.label);
+      out["EventRow:attach"] = pill.outerHTML;
+      cleanup();
+    }
+  },
+  StreamingPill: (out) => {
+    for (const outcome of ["completed", "aborted"] as const) {
+      const streamed = {
+        ...event("post_call", 0),
+        id: `ev-stream-${outcome}`,
+        payload: { streaming: { final_outcome: outcome, ttft_ms: 120, chunk_count: 12 } },
+      } as unknown as AgentEvent;
+      const { container } = render(<StreamingPill event={streamed} />);
+      out[`StreamingPill:${outcome}`] = container.firstElementChild!.outerHTML;
+      cleanup();
+    }
+  },
+  LiveFeed: (out) => {
+    {
+      const feed: FeedEvent[] = EVENTS.map((e, i) => ({ arrivedAt: 1_700_000_000_000 + i, event: e }));
+      const { container } = render(<LiveFeed events={feed} onEventClick={() => {}} />);
+      Object.assign(out, byLabel(Array.from(container.querySelectorAll('[data-testid="feed-badge"]')), "LiveFeed"));
+      cleanup();
+    }
+  },
+  EventDetailDrawer: (out) => {
+    for (const e of EVENTS) {
+      render(<EventDetailDrawer event={e} onClose={() => {}} />);
+      out[`EventDetailDrawer:${e.event_type}`] = screen.getByTestId("detail-badge").outerHTML;
+      cleanup();
+    }
+  },
+  SurroundingEventsList: async (out) => {
+    for (const e of EVENTS) {
+      fetchBulkEvents.mockResolvedValue({ events: [e], total: 1, has_more: false });
+      render(<SurroundingEventsList event={e} onSelect={() => {}} />);
+      const anchor = await screen.findByTestId("surrounding-anchor");
+      out[`SurroundingEventsList:${e.event_type}`] = anchor.querySelectorAll("span")[1]!.outerHTML;
+      cleanup();
+    }
+  },
+  FleetPanel: (out) => {
+    {
+      const feed: FeedEvent[] = EVENTS.map((e, i) => ({ arrivedAt: 1_700_000_000_000 + i, event: e }));
+      const { container } = render(<FleetPanel flavors={[]} policyEvents={feed} />);
+      for (const row of Array.from(container.querySelectorAll('[data-testid^="policy-event-row-"]'))) {
+        const type = row.getAttribute("data-testid")!.slice("policy-event-row-".length);
+        const label = row.querySelector("span.font-semibold");
+        if (label) out[`FleetPanel:${type}`] = label.outerHTML;
       }
       cleanup();
     }
-  }
+  },
+  "SessionDrawer.detail": async (out) => {
+    for (const e of EVENTS) {
+      const { container } = render(
+        <SessionDrawer sessionId={RUN} onClose={() => {}} directEventDetail={e} onClearDirectEvent={() => {}} />,
+      );
+      await waitFor(() => expect(container.querySelector('[data-testid="back-to-session"]')).not.toBeNull());
+      out[`SessionDrawer.detail:${e.event_type}`] = chip(container, getBadge(e.event_type).label).outerHTML;
+      cleanup();
+    }
+  },
+  "SessionDrawer.prompts": (out) => {
+    {
+      const listed = EVENTS.filter((e) => PROMPTS_LIST_TYPES.includes(e.event_type));
+      for (const focused of [null, listed[0]!.id]) {
+        const { container } = render(
+          <PromptsTab
+            session={RUN_SESSION as unknown as Session}
+            events={listed}
+            selectedEventId={null}
+            focusedEventId={focused}
+            onSelectEvent={() => {}}
+          />,
+        );
+        for (const row of Array.from(container.querySelectorAll('[data-testid^="prompts-row-"]'))) {
+          const type = row.getAttribute("data-testid")!.slice("prompts-row-ev-".length);
+          out[`SessionDrawer.prompts${focused ? ".focused" : ""}:${type}`] = row.querySelector("span")!.outerHTML;
+        }
+        cleanup();
+      }
+    }
+  },
+  pill: (out) => {
+    {
+      render(
+        <MCPPolicyEntryTable
+          entries={PILL_ENTRIES}
+          mode="allowlist"
+          scopeKey="global"
+          flavor="global"
+          scope="flavor"
+          loading={false}
+          onAdd={() => {}}
+          onEdit={() => {}}
+          onDelete={async () => {}}
+          onApplied={async () => {}}
+        />,
+      );
+      for (const e of PILL_ENTRIES) out[`pill:${e.id}`] = screen.getByTestId(`mcp-policy-entry-pill-${e.id}`).outerHTML;
+      cleanup();
+    }
+  },
+};
 
-  {
-    render(
-      <MCPPolicyEntryTable
-        entries={PILL_ENTRIES}
-        mode="allowlist"
-        scopeKey="global"
-        flavor="global"
-        scope="flavor"
-        loading={false}
-        onAdd={() => {}}
-        onEdit={() => {}}
-        onDelete={async () => {}}
-        onApplied={async () => {}}
-      />,
-    );
-    for (const e of PILL_ENTRIES) out[`pill:${e.id}`] = screen.getByTestId(`mcp-policy-entry-pill-${e.id}`).outerHTML;
-    cleanup();
-  }
+async function markupsOf(site: string): Promise<Markups> {
+  const out: Markups = {};
+  await SITES[site]!(out);
   return out;
+}
+
+/** The site of SITES that draws a badge, from the badge's key: the
+ *  Prompts list draws its rows once more with one of them focused. */
+function siteOf(key: string): string {
+  return key.split(":")[0]!.replace(/\.focused$/, "");
 }
 
 /** Each pinned label's colour then and now. */
@@ -295,19 +319,18 @@ function escape(text: string): string {
 describe("every badge and decision pill: only the label's colour moved", () => {
   if (CAPTURE) {
     it("captures the markup", async () => {
-      writeFileSync(PINNED_FILE, `${JSON.stringify(await markups(), null, 2)}\n`);
+      const all: Markups = {};
+      for (const site of Object.keys(SITES)) Object.assign(all, await markupsOf(site));
+      writeFileSync(PINNED_FILE, `${JSON.stringify(all, null, 2)}\n`);
     });
     return;
   }
 
   const pinned = JSON.parse(readFileSync(PINNED_FILE, "utf8")) as Record<string, string>;
 
-  it("each badge at every site is its pinned markup with the label's colour, and only it, in the badge text shade", async () => {
-    const now = await markups();
-    // The same badges at every site as when it was pinned.
-    expect(Object.keys(now).sort()).toEqual(Object.keys(pinned).sort());
-    // Every site is covered: the decision pills, the streaming badge and
-    // the event-type badge sites.
+  // Every site is covered: the decision pills, the streaming badge and
+  // the event-type badge sites.
+  it("every pinned badge belongs to a site drawn here", () => {
     const sites = new Set(Object.keys(pinned).map((k) => k.split(":")[0]));
     expect([...sites].sort()).toEqual([
       "EventDetailDrawer",
@@ -322,9 +345,17 @@ describe("every badge and decision pill: only the label's colour moved", () => {
       "SurroundingEventsList",
       "pill",
     ]);
+    expect([...new Set(Object.keys(pinned).map(siteOf))].sort()).toEqual(Object.keys(SITES).sort());
+  });
+
+  it.each(Object.keys(SITES))("%s: each badge is its pinned markup with the label's colour, and only it, in the badge text shade", async (site) => {
+    const now = await markupsOf(site);
+    const pinnedHere = Object.entries(pinned).filter(([key]) => siteOf(key) === site);
+    // The same badges at the site as when it was pinned.
+    expect(Object.keys(now).sort()).toEqual(pinnedHere.map(([key]) => key).sort());
 
     const failures: string[] = [];
-    for (const [key, html] of Object.entries(pinned)) {
+    for (const [key, html] of pinnedHere) {
       const { was, now: shade } = colourSwap(key);
       const label = new RegExp(`(^|[\\s;"])color: ${escape(was)};`, "g");
       const matches = html.match(label) ?? [];

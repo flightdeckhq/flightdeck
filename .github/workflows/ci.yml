@@ -216,7 +216,7 @@ jobs:
         run: pip list | grep -iE "^(openai|httpx) "
 
       - name: OpenAI tests
-        run: pytest tests/unit/test_openai_constructed_resources.py -q
+        run: pytest tests/unit/test_openai_constructed_resources.py tests/unit/test_installed_files.py -q
 
   sensor-sdk-floors:
     name: Sensor (Python 3.11, SDK floors)
@@ -300,7 +300,7 @@ jobs:
         run: pip list | grep -iE "^(llama-index-core|llama-index-workflows|llama-index-llms-openai|openai) "
 
       - name: LlamaIndex wrap tests
-        run: pytest tests/unit/test_interceptor_llama_index.py -q
+        run: pytest tests/unit/test_interceptor_llama_index.py tests/unit/test_installed_files.py -q
 
   sensor-google-adk:
     name: Sensor (Python ${{ matrix.python-version }}, Google ADK)

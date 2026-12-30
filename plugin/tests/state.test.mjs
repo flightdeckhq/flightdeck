@@ -183,6 +183,8 @@ describe("touchSessionFiles", () => {
       `model-${sid}.txt`,
       `endpoint-${sid}.json`,
       `mcp-policy-${sid}.json`,
+      `control-${sid}.json`,
+      `directives-${sid}.jsonl`,
     ];
     for (const name of files) {
       if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), name.startsWith("session-") ? sid : "x");

@@ -4,7 +4,7 @@
 import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,6 +86,20 @@ describe("recordDirective", () => {
     const state = readControlState("s1");
     assert.equal(state.stopped?.reason, "manual stop");
     assert.ok(state.lastPollAt, "nor does it undo that update");
+  });
+
+  it("is read after a line that was cut short, which is skipped", () => {
+    recordDirective(true, "s1", { id: "w", action: "warn" });
+    // A full disk, or a hook killed as it wrote.
+    appendFileSync(join(stateDir(), "directives-s1.jsonl"), '{"key":"cut","owed":{"id":"g","act');
+    assert.deepEqual(readControlState("s1").pending.map((d) => d.id), ["w"]);
+    recordDirective(true, "s1", { id: "d", action: "shutdown", reason: "manual stop" });
+    const state = readControlState("s1");
+    assert.equal(state.stopped?.reason, "manual stop");
+    assert.deepEqual(state.pending.map((d) => d.id), ["w", "d"]);
+    recentPoll();
+    recordDirective(true, "s1", { id: "g2", action: "degrade" });
+    assert.deepEqual(readControlState("s1").pending.map((d) => d.id), ["w", "d", "g2"]);
   });
 
   it("applies each directive once, whatever is left of the ones before it", () => {

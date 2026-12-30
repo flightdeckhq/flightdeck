@@ -83,8 +83,9 @@ export const STATE_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Refresh every state file of a live session: its marker, start and
- * git markers, cached model and endpoint, and MCP policy cache, so a
- * session that stays open keeps them all however long it runs.
+ * git markers, cached model and endpoint, MCP policy cache and
+ * enforcement state, so a session that stays open keeps them all, and
+ * stays stopped, however long it runs.
  */
 export function touchSessionFiles(markerKey, sessionId, now = Date.now()) {
   const dir = stateDir();
@@ -100,6 +101,8 @@ export function touchSessionFiles(markerKey, sessionId, now = Date.now()) {
       `endpoint-${sessionId}.json`,
       `subagent-ends-${sessionId}.json`,
       `tool-calls-${sessionId}.json`,
+      `control-${sessionId}.json`,
+      `directives-${sessionId}.jsonl`,
       `${MCP_POLICY_CACHE_PREFIX}${sessionId}.json`,
     );
   }
@@ -229,8 +232,8 @@ export function readOrCreateSessionMarker(markerKey, { lookAtMint = null } = {})
   const minted = lookAtMint !== null && writeSessionMint(candidate, lookAtMint());
   let created = false;
   try {
-    // An empty marker names no session: releases up to 0.12.0 made the file
-    // before they wrote the id, and a hook killed in between left it.
+    // An empty marker names no session: an earlier plugin release made the
+    // file before it wrote the id, and a hook killed in between left it.
     created = createWhole(file, candidate, { overEmpty: true });
     if (created) return candidate;
     // Concurrent first-hook race: another process beat us to the file.
@@ -683,7 +686,9 @@ function controlPath(sessionId) {
 // The directives that arrived for a session, a JSON object on each line. The
 // server hands a directive out once and does not hear whether it was kept,
 // so a hook writes it down before it does anything else with the answer: one
-// append, which waits for no other hook. The control state takes it in from
+// append, which waits for no other hook. It begins with a line break too,
+// so that a line that was cut short (a full disk, a hook killed as it wrote)
+// is not continued by the next one. The control state takes it in from
 // here. Every read of the state applies the directives after the last one it
 // names (``lastArrived``), and every update writes that down, so an update
 // that began before a directive arrived cannot undo it.
@@ -698,7 +703,7 @@ function arrivedPath(sessionId) {
  */
 export function keepDirective(sessionId, { owed, stopped, notice }) {
   mkdirOwnerOnly(stateDir());
-  appendFileSync(arrivedPath(sessionId), `${JSON.stringify({ key: randomUUID(), owed, stopped, notice })}\n`);
+  appendFileSync(arrivedPath(sessionId), `\n${JSON.stringify({ key: randomUUID(), owed, stopped, notice })}\n`);
 }
 
 function arrivedDirectives(sessionId) {
@@ -713,7 +718,7 @@ function arrivedDirectives(sessionId) {
       const arrived = JSON.parse(line);
       return arrived?.key && arrived.owed ? [arrived] : [];
     } catch {
-      return []; // the end of the file, or a line that is not whole
+      return []; // an empty line, or one that was cut short
     }
   });
 }
@@ -1288,7 +1293,14 @@ export function reclaimOrphanedTurn(messageId) {
     if (!claim.startsWith(CLAIM_PREFIX)) return false;
     const pid = Number.parseInt(claim.slice(CLAIM_PREFIX.length), 10);
     if (!(Number.isInteger(pid) && pid > 0 && pid !== process.pid && !processAlive(pid))) return false;
-    replaceWhole(file, `${CLAIM_PREFIX}${process.pid}`);
+    const mine = `${CLAIM_PREFIX}${process.pid}`;
+    try {
+      replaceWhole(file, mine);
+    } catch {
+      // Windows can refuse to rename over a file another process has open.
+      // Left to the dead process, the call might never be sent.
+      writeFileSync(file, mine);
+    }
     return true;
   } catch {
     return false;
@@ -1318,8 +1330,8 @@ export function markEmittedTurn(messageId) {
     // releaseTurnClaim removes it when the POST failed. A claim whose
     // process died before either (a hook killed mid-flush) is taken over
     // by SubagentStop or the SessionEnd worker (reclaimOrphanedTurn).
-    // Releases up to 0.12.0 made the file before they named the process:
-    // the empty one their killed hook could leave reads as sent, since
+    // An earlier plugin release made the file before it named the process:
+    // the empty one its killed hook could leave reads as sent, since
     // nothing tells it from the many that were.
     return createWhole(join(dir, `emitted-${messageId}.txt`), `${CLAIM_PREFIX}${process.pid}`);
   } catch {

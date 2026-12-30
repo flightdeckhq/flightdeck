@@ -69,6 +69,20 @@ function conversation() {
   return { env, state, marker: join(state, `session-${markerKeyFor(native)}.txt`), hook, killed, accepted, call };
 }
 
+/** The NODE_OPTIONS under which node:fs's ``fn`` fails with ``code``, for the calls of which ``when`` (an expression of ``args``) holds. */
+function failing(fn, code, when = "true") {
+  const preload = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const real = fs.${fn};
+    fs.${fn} = (...args) => {
+      if (${when}) throw Object.assign(new Error("${code}, ${fn}"), { code: "${code}" });
+      return real(...args);
+    };
+    syncBuiltinESMExports();`;
+  return `--import=data:text/javascript,${encodeURIComponent(preload)}`;
+}
+
 /** The id every one of ``bodies`` was reported under. */
 function onlySession(bodies) {
   for (const body of bodies) assertIngestionContract(body);
@@ -105,14 +119,9 @@ describe("the marker that holds a session's id", () => {
 
   // Where a hard link cannot be made (FAT, some network and shared
   // folders), the marker is made under a lock.
-  const NO_LINKS = `--import=data:text/javascript,${encodeURIComponent(`
-    import fs from "node:fs";
-    import { syncBuiltinESMExports } from "node:module";
-    fs.linkSync = () => { throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" }); };
-    syncBuiltinESMExports();`)}`;
   for (const [where, extra] of [
     ["", {}],
-    [", on a file system without hard links too", { NODE_OPTIONS: NO_LINKS }],
+    [", on a file system without hard links too", { NODE_OPTIONS: failing("linkSync", "EPERM") }],
   ]) {
     it(`names one session to two hooks that make it at the same moment${where}`, async () => {
       const { env, state } = conversation();
@@ -164,6 +173,17 @@ describe("the claim on a model call", () => {
     const past = Date.now() / 1000 - 60;
     utimesSync(join(c.state, lock), past, past);
     await c.hook("SessionEnd", { reason: "other" });
+    assert.deepEqual(c.accepted().filter((b) => b.event_type === "post_call").map((b) => b.id), [call]);
+  });
+
+  // Windows can refuse to rename over a file another process has open.
+  it("is taken over although it cannot be renamed over", async () => {
+    const c = conversation();
+    await c.hook("SessionStart", { source: "startup" });
+    const call = c.call();
+    await c.killed(killedOnceMade(c.env, CLAIM), "Stop");
+    const refuses = failing("renameSync", "EPERM", 'String(args[1]).includes("emitted-")');
+    await c.hook("SessionEnd", { reason: "other" }, { ...c.env, NODE_OPTIONS: refuses });
     assert.deepEqual(c.accepted().filter((b) => b.event_type === "post_call").map((b) => b.id), [call]);
   });
 });

@@ -4053,7 +4053,8 @@ Code without it, a test harness), the directory is
 `$TMPDIR/flightdeck-plugin`. It is created 0700. Once a day the first
 `SessionStart` deletes every file in it that no hook has used for seven
 days. Every hook refreshes its own session's files (marker, start and
-git markers, cached model and endpoint, MCP policy cache), so a session
+git markers, cached model and endpoint, MCP policy cache, enforcement
+state), so a session
 loses them only when it has run no hook for seven days; resuming it
 then starts a new Flightdeck session and fetches its MCP policy again.
 The per-turn markers are empty files, one per model call. The git
@@ -4458,8 +4459,8 @@ leaves no marker or a whole one, and hooks that make it at the same moment
 all report under the id of the one that did. A turn's claim is made the same
 way. Where the file system has no hard links (FAT, some network and shared
 folders), the file is renamed into place under a lock directory instead. So
-is the id over an empty marker, which names no session: a hook of a plugin up
-to 0.12.0 could leave one when it was killed.
+is the id over an empty marker, which names no session: a killed hook of an
+earlier plugin release could leave one.
 
 A session that `SessionStart` mints also records when, and what of its
 conversation was on disk: for its transcript, its subagents' transcripts and
@@ -6076,7 +6077,8 @@ prompt's hook sends it (see Turns).
 The server hands a directive out once: it is marked delivered as the answer
 is built, and nothing tells the server whether the client kept it. So a hook
 writes a directive down before it does anything else with the answer, as one
-line appended to `directives-<sid>.jsonl`, for which it needs no lock. Every
+line appended to `directives-<sid>.jsonl`, for which it needs no lock. A
+line that was cut short is skipped, and the next one starts afresh. Every
 read of the control state applies the lines it does not have yet, and the
 next update takes them in, so neither a kill after the append nor another
 hook's update at the same moment loses a stop. The file is deleted with the

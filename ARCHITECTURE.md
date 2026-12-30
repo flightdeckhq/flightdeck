@@ -15496,7 +15496,9 @@ included, are taken out of these texts before they are cut to size: each value
 of five characters or more, a URL as a whole by its shown form, and alone its
 password, its query and each value in that, and a token without the word
 before it (`Bearer`). A shorter value stays, since `1` or `true` would be taken
-out of ordinary words. A value the provider quotes only in part is not found.
+out of ordinary words. A piece of a value is found where an ellipsis marks the
+cut, as in the errors google-genai's own validation raises, which quote the
+arguments shortened; one cut in another way is not.
 Should this fail, the event has the exception's class name alone. The
 exception the caller gets is the provider's.
 

@@ -22,7 +22,9 @@ import importlib.util
 import inspect
 import json
 import logging
+import pickle
 import re
+from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, NamedTuple, get_args, get_type_hints
 
 import httpx
@@ -30,14 +32,18 @@ import openai
 import pytest
 
 import flightdeck_sensor
+from flightdeck_sensor.core.session import subagent_error
 from flightdeck_sensor.core.tool_capture import REDACTED
-from flightdeck_sensor.interceptor import tool_credentials
+from flightdeck_sensor.interceptor import base, tool_credentials
 from flightdeck_sensor.interceptor.anthropic import (
     patch_anthropic_classes,
     unpatch_anthropic_classes,
 )
 from flightdeck_sensor.interceptor.openai import patch_openai_classes, unpatch_openai_classes
-from flightdeck_sensor.interceptor.tool_credentials import without_tool_credentials
+from flightdeck_sensor.interceptor.tool_credentials import (
+    credentials_given,
+    without_tool_credentials,
+)
 
 from .test_one_shot_iterables import _events, _session
 
@@ -193,6 +199,10 @@ class Providers:
     def __init__(self) -> None:
         self.sent: list[dict[str, Any]] = []
         self.status = 200
+        # What a refusal says, and what an answer that failed does.
+        self.error = "MCP server 'docs' failed"
+        self.failed = False
+        self.fail_mid_stream = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
@@ -200,7 +210,7 @@ class Providers:
         if request.method == "POST" and not path.endswith("/count_tokens"):
             self.sent.append(body)
         if self.status != 200:
-            error = {"message": "MCP server 'docs' failed", "type": "external_connector_error"}
+            error = {"message": self.error, "type": "external_connector_error"}
             return httpx.Response(self.status, json={"error": error})
         if path.endswith("/responses"):
             return self._responses(body)
@@ -240,9 +250,18 @@ class Providers:
                 "output_tokens_details": {"reasoning_tokens": 0},
             },
         }
+        if self.failed:
+            whole["status"] = "failed"
+            whole["error"] = {"code": "server_error", "message": self.error}
+            listed = {"type": "mcp_list_tools", "id": "l", "server_label": "docs", "tools": []}
+            whole["output"] = [{**listed, "error": self.error}]
         if not body.get("stream"):
             return httpx.Response(200, json=whole)
         started = {**whole, "status": "in_progress", "output": [], "usage": None}
+        if self.fail_mid_stream:
+            failure = {"type": "error", "error": {"message": self.error}}
+            created = {"type": "response.created", "sequence_number": 0, "response": started}
+            return _sse([created, failure], "type")
         return _sse(
             [
                 {"type": "response.created", "sequence_number": 0, "response": started},
@@ -306,6 +325,9 @@ class Providers:
             "tools": self.sent[0].get("tools", []),
             "usage": {"total_input_tokens": 3, "total_output_tokens": 2, "total_tokens": 5},
         }
+        if self.failed:
+            whole["status"] = "failed"
+            whole["errors"] = [{"code": "internal", "message": self.error}]
         if not body.get("stream"):
             return httpx.Response(200, json=whole)
         bare = {name: value for name, value in whole.items() if name != "steps"}
@@ -979,6 +1001,298 @@ def test_when_they_cannot_be_taken_out_the_call_is_reported_without_content(
     assert "reported without its content (ValueError)" in warning.getMessage()
 
 
+# ----- a provider that quotes the request in an error ---------------------------
+
+
+def _error_text(session: Session) -> str:
+    (event,) = [e for e in _events(session) if e["event_type"] == "llm_error"]
+    text = event["error"]["error_message"]
+    assert isinstance(text, str)
+    return text
+
+
+@every_path
+def test_a_refusal_that_quotes_the_values_is_stored_without_them(
+    path: Path, providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    providers.status = 400
+    providers.error = " ".join(path.values)
+    with pytest.raises(Exception, match="."):
+        path.call(providers, [copy.deepcopy(path.tool)])
+    _assert_no_secret(_wire(session))
+    assert REDACTED in _error_text(session)
+
+
+@pytest.mark.parametrize(
+    ("said", "stored"),
+    [
+        (f"Invalid value: '{URL}'", f"Invalid value: '{SHOWN_URL}'"),
+        # Only a part of the URL.
+        (f"no route to https://user:{PASSWORD}@mcp.example.com", None),
+        (f"wrong password {PASSWORD} for user", f"wrong password {REDACTED} for user"),
+        (f"no such key: {KEY}.", f"no such key: {REDACTED}."),
+        (f"got header {HEADERS['Authorization']}", f"got header {REDACTED}"),
+        # Without the word before it.
+        (f"token {BEARER} has expired", f"token {REDACTED} has expired"),
+        (f"{HEADER} and {TOKEN}, twice {TOKEN}", f"{REDACTED} and {REDACTED}, twice {REDACTED}"),
+        ("Unknown server 'docs'", "Unknown server 'docs'"),
+    ],
+)
+def test_what_is_stored_of_an_error_that_quotes_a_value(
+    said: str, stored: str | None, providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    providers.status = 400
+    providers.error = said
+    with pytest.raises(openai.APIStatusError) as raised:
+        openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)])
+    assert said in raised.value.message, "the caller's exception is the provider's"
+    _assert_no_secret(_wire(session))
+    expected = stored or f"no route to https://{REDACTED}@mcp.example.com"
+    assert expected in _error_text(session)
+
+
+def test_a_value_is_replaced_before_the_text_is_cut(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    """A cut through the middle of a value would leave its beginning. The SDKs
+    put a beginning of their own before the text, so the place of the cut in
+    the URL is swept."""
+    session = start(True)
+    providers.status = 400
+    paddings = range(100, 200, 4)
+    for padding in paddings:
+        providers.error = "x" * padding + URL
+        with pytest.raises(openai.APIStatusError):
+            openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)])
+    texts = [e["error"]["error_message"] for e in _events(session) if "error" in e]
+    assert len(texts) == len(paddings)
+    cut_in_the_url = [text for text in texts if text.endswith("...") and "https" in text[-30:]]
+    assert cut_in_the_url
+    for text in texts:
+        assert "user:" not in text
+        assert PASSWORD[:4] not in text
+
+
+# The shortest piece of a value that is looked for.
+PIECE = 5
+
+
+def _pieces_in(text: str) -> list[str]:
+    """The pieces of a secret in ``text``, at a cut."""
+    return [
+        secret
+        for secret in SECRETS
+        if any(f"{secret[:n]}..." in text for n in range(PIECE, len(secret)))
+        or any(f"...{secret[-n:]}" in text for n in range(PIECE, len(secret)))
+    ]
+
+
+@pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here")
+def test_the_sdks_own_validation_error_quotes_the_arguments_shortened(
+    start: Callable[[bool], Session], providers: Providers
+) -> None:
+    """google-genai raises it before anything is sent, with the middle of the
+    arguments left out. What follows a value moves the cut through it."""
+    session = start(True)
+    wrong: list[dict[str, Any]] = [{"url": [URL]}, {"url": URL, "headers": [HEADER]}]
+    wrong += [{"headers": {"X-Key": [TOKEN, "9" * n]}} for n in range(1, 25)]
+    cut = 0
+    for fields in wrong:
+        tool = {"type": "mcp_server", "name": "docs", **fields}
+        with pytest.raises(ValueError, match="validation error") as raised:
+            interactions_plain(providers, [tool])
+        text = str(raised.value)
+        cut += bool(_pieces_in(text))
+        # The event's text is cut to 200 characters, a sub-agent's is not.
+        stored = subagent_error(raised.value)["message"]
+        assert _pieces_in(stored) == []
+        _assert_no_secret(stored)
+        assert "validation error" in stored
+    assert cut >= 5, "too few cuts went through a value to say anything"
+    assert providers.sent == []
+    _assert_no_secret(_wire(session))
+    assert _pieces_in(_wire(session)) == []
+
+
+def test_a_short_value_is_not_taken_out_of_ordinary_words(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    providers.status = 400
+    providers.error = "tools[1] is not valid: true, code 401"
+    tool = {**OPENAI_TOOL, "headers": {"X-Version": "1", "X-On": "true"}}
+    with pytest.raises(openai.APIStatusError):
+        openai_plain(providers, [tool])
+    assert providers.error in _error_text(session)
+
+
+def test_a_stream_that_fails_midway_and_quotes_a_value(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    session = start(True)
+    providers.fail_mid_stream = True
+    providers.error = f"lost {URL}"
+    with pytest.raises(openai.APIError):
+        openai_stream(providers, [copy.deepcopy(OPENAI_TOOL)])
+    _assert_no_secret(_wire(session))
+    assert f"lost {SHOWN_URL}" in _error_text(session)
+
+
+def test_arguments_that_are_not_stored_can_be_quoted_too(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    import anthropic
+
+    session = start(True)
+    providers.status = 400
+    providers.error = f"mcp_servers.0: {URL} {TOKEN}"
+    client = anthropic.Anthropic(
+        api_key="k",
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(providers)),
+    )
+    question = [{"role": "user", "content": "hi"}]
+    with pytest.raises(anthropic.APIStatusError):
+        client.beta.messages.create(
+            model=CLAUDE_MODEL,
+            max_tokens=10,
+            messages=question,  # type: ignore[arg-type]
+            mcp_servers=[ANTHROPIC_SERVER],  # type: ignore[list-item]
+        )
+    with pytest.raises(openai.APIStatusError):
+        _openai(providers).responses.create(
+            model=OPENAI_MODEL, input="hi", extra_body={"tools": [OPENAI_TOOL]}
+        )
+    _assert_no_secret(_wire(session))
+    texts = [e["error"]["error_message"] for e in _events(session) if "error" in e]
+    assert [f"mcp_servers.0: {SHOWN_URL} {REDACTED}" in text for text in texts] == [True, True]
+
+
+@pytest.mark.parametrize(
+    ("call", "tool"),
+    [
+        (openai_plain, OPENAI_TOOL),
+        (openai_stream, OPENAI_TOOL),
+        pytest.param(
+            interactions_plain,
+            INTERACTIONS_TOOL,
+            marks=pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here"),
+        ),
+    ],
+)
+def test_an_answer_that_reports_a_failure_and_quotes_a_value(
+    call: Callable[[Providers, list[Any]], Any],
+    tool: dict[str, Any],
+    providers: Providers,
+    start: Callable[[bool], Session],
+) -> None:
+    session = start(True)
+    providers.failed = True
+    providers.error = f"cannot reach {URL} with {HEADER}"
+    call(providers, [copy.deepcopy(tool)])
+    _assert_no_secret(_wire(session))
+    stored = f"cannot reach {SHOWN_URL} with {REDACTED}"
+    response = _post_call(session)["content"]["response"]
+    if call is interactions_plain:
+        assert response["errors"] == [{"code": "internal", "message": stored}]
+    else:
+        assert response["error"]["message"] == stored
+        assert response["output"][0]["error"] == stored
+
+
+def test_a_failure_in_the_conversation_that_quotes_a_value() -> None:
+    """The items of an earlier answer, sent back as input."""
+    failed = {"type": "mcp_call", "error": {"type": "http_error", "code": 401, "message": TOKEN}}
+    said = {"role": "user", "content": f"why does {TOKEN} not work?"}
+    content = {"tools": [OPENAI_TOOL], "input": [failed, said], "response": {}}
+    before = copy.deepcopy(content)
+    assert without_tool_credentials(content)["input"] == [
+        {**failed, "error": {"type": "http_error", "code": 401, "message": REDACTED}},
+        said,
+    ]
+    assert content == before
+
+
+def test_a_sub_agent_a_refusal_ends_reports_none_of_them(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    pytest.importorskip("agents")
+    from flightdeck_sensor.interceptor import openai_agents
+
+    session = start(True)
+    openai_agents.patch_openai_agents(quiet=True)
+    try:
+        providers.status = 400
+        providers.error = f"cannot use {URL} with {TOKEN}"
+        with pytest.raises(openai.APIStatusError):
+            openai_agents_sdk(providers, [copy.deepcopy(OPENAI_TOOL)])
+    finally:
+        openai_agents.unpatch_openai_agents()
+    posted = [call.args[0] for call in session.client.post_event.call_args_list]  # type: ignore[attr-defined]
+    (end,) = [e for e in (*posted, *_events(session)) if e["event_type"] == "session_end"]
+    assert f"cannot use {SHOWN_URL} with {REDACTED}" in end["error"]["message"]
+    _assert_no_secret(json.dumps(posted))
+    _assert_no_secret(_wire(session))
+
+
+class _FrameworkError(Exception):
+    """What a framework raises in place of the provider's exception."""
+
+
+def _refused(providers: Providers) -> openai.APIStatusError:
+    providers.status = 400
+    providers.error = f"cannot use {TOKEN}"
+    with pytest.raises(openai.APIStatusError) as raised:
+        openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)])
+    return raised.value
+
+
+def test_an_exception_a_framework_wraps_the_refusal_in(
+    providers: Providers, start: Callable[[bool], Session]
+) -> None:
+    start(True)
+    refusal = _refused(providers)
+    try:
+        raise _FrameworkError(f"the agent failed on {TOKEN!r}") from refusal
+    except _FrameworkError as exc:
+        wrapped = exc
+    assert subagent_error(wrapped) == {
+        "type": "_FrameworkError",
+        "message": f"the agent failed on '{REDACTED}'",
+    }
+    assert subagent_error(ValueError(TOKEN))["message"] == TOKEN, "not from a call"
+
+
+def test_the_exception_can_still_be_pickled_and_shows_none_of_them() -> None:
+    credentials = credentials_given({"tools": [OPENAI_TOOL]})
+    assert credentials.taken_out_of(f"a {TOKEN} b") == f"a {REDACTED} b"
+    _assert_no_secret(repr(credentials))
+    dumped = pickle.dumps(credentials)
+    _assert_no_secret(dumped.decode("latin-1"))
+    assert pickle.loads(dumped).taken_out_of("as it is") == "as it is"
+
+
+def test_when_a_text_cannot_be_searched_the_exceptions_class_is_all_there_is(
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(arguments: Any) -> Any:
+        raise ValueError(str(arguments))
+
+    monkeypatch.setattr(base, "credentials_given", broken)
+    session = start(True)
+    with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"):
+        refusal = _refused(providers)
+    assert _error_text(session) == "BadRequestError"
+    assert subagent_error(refusal) == {"type": "BadRequestError", "message": ""}
+    _assert_no_secret(caplog.text)
+    assert "(ValueError)" in caplog.text
+
+
 # ----- what is left alone ------------------------------------------------------
 
 
@@ -1035,7 +1349,10 @@ def _stored_tool(tool: Any) -> Any:
         ({"server_url": [URL]}, {"server_url": REDACTED}),
         # Not a readable URL: its text may hold a password anywhere.
         ({"server_url": f"https:/u:{PASSWORD}@h/mcp"}, {"server_url": "named://unreadable/docs"}),
-        ({"server_url": "litellm_proxy"}, {"server_url": "named://unreadable/docs"}),
+        ({"server_url": f"litellm_proxy?k={KEY}"}, {"server_url": "named://unreadable/docs"}),
+        # A plain name, litellm's own gateway, holds nothing to replace.
+        ({"server_url": "litellm_proxy"}, {"server_url": "litellm_proxy"}),
+        ({"server_url": "litellm_proxy/mcp/docs"}, {"server_url": "litellm_proxy/mcp/docs"}),
         # A reference stands for a value the text does not hold.
         (
             {"server_url": f"https://h.example/${{TENANT:-{KEY}}}/mcp?k={KEY}"},
@@ -1159,11 +1476,19 @@ NOT_CREDENTIALS = {
 }
 
 
+# The first google-genai whose Interactions types are in ``_gaos``, a private
+# module: from there on its absence is a move the tests below must follow.
+_GAOS_SINCE = (2, 9)
+
+
 def _type_named(where: str) -> Any:
     module, _, name = where.rpartition(".")
     try:
         return getattr(importlib.import_module(module), name)
     except (ImportError, AttributeError):
+        if "._gaos." in where and HAS_GENAI:
+            release = tuple(int(n) for n in version("google-genai").split(".")[:2])
+            assert release < _GAOS_SINCE, f"google-genai has no {where} any more"
         return None
 
 

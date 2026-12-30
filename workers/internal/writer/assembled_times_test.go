@@ -52,12 +52,22 @@ func upsertStart(t *testing.T, w *Writer, sessionID string, id AgentIdentity, co
 	}
 }
 
-// settle runs SettleSessionEnd and fails the test on an error.
+// settle runs settleSessionEnd in a transaction of its own and fails the
+// test on an error.
 func settle(t *testing.T, w *Writer, sessionID string, seq uint64, ts time.Time) (applied, closedNow bool) {
 	t.Helper()
-	applied, closedNow, err := w.SettleSessionEnd(context.Background(), sessionID, seq, ts)
+	ctx := context.Background()
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	applied, closedNow, err = w.settleSessionEnd(ctx, tx, sessionID, seq, ts)
 	if err != nil {
 		t.Fatalf("settle session end %s: %v", sessionID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
 	}
 	return applied, closedNow
 }

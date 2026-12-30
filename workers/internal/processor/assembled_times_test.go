@@ -92,7 +92,7 @@ func process(t *testing.T, p *Processor, e consumer.EventPayload) {
 // session's policy state.
 func endSession(t *testing.T, p *Processor, e consumer.EventPayload) bool {
 	t.Helper()
-	closed, err := p.session.HandleSessionEnd(context.Background(), e)
+	closed, err := storeEnd(p.session, e)
 	if err != nil {
 		t.Fatalf("session end: %v", err)
 	}

@@ -1169,12 +1169,12 @@ def delete_flavor_data(flavor: str) -> None:
     whose agents would otherwise outlive the run, call this at the end
     so nothing they wrote accumulates on a shared stack.
 
-    The worker may still be storing the flavor's last event: a
-    ``session_end`` closes the session's row before its event is
-    inserted, so a test that waited for the closed row gets here in
-    between. An event that lands after this deleted the events makes the
-    database refuse the delete of its session, so the deletes run again
-    until no session of the flavor is left. Sessions still there after
+    The worker may still be storing the flavor's last event: a call changes
+    its session's row before its event is inserted, so a test that waited
+    for the row gets here in between. An event that lands after this
+    deleted the events makes the database refuse the delete of its session,
+    so the deletes run again until no session of the flavor is left.
+    Sessions still there after
     ``FLAVOR_CLEANUP_TIMEOUT_SECS`` are left behind with a warning.
     Anything else that stops the cleanup is a fault and raises: a
     database that cannot be reached or stays locked, a statement the

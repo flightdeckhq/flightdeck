@@ -1,10 +1,9 @@
 """``sessions_ended`` beside the worker that ends the sessions.
 
-A test that reads what a run stored last waits for ``sessions_ended``. The
-worker closes a session's row before it stores the ``session_end`` event
-that closed it, so the closed row alone is not yet an answer. The test puts
-a row in that state itself, whatever the worker's timing. Requires the dev
-stack.
+A test that reads what a run stored last waits for ``sessions_ended``,
+which asks for the closed row and for its stored ``session_end``. The
+worker writes the two together, so the test puts a row in the state
+between them itself. Requires the dev stack.
 """
 
 from __future__ import annotations

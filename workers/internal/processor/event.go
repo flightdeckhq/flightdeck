@@ -586,8 +586,8 @@ func WithOTLPContentOff() Option {
 	return func(p *Processor) { p.otlpContentOff = true }
 }
 
-// eventInserter is the writer's two event inserts: the seam storeEvent
-// is tested through.
+// eventInserter is the two event inserts storeEvent chooses between: the
+// writer's, or a session_end's (endInserter), which also close its run.
 type eventInserter interface {
 	InsertEvent(ctx context.Context, row writer.EventRow) (string, error)
 	InsertEventWithContent(ctx context.Context, row writer.EventRow, content json.RawMessage) (string, error)
@@ -779,8 +779,9 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 			return err
 		}
 	case "session_end":
-		closed, err := p.session.HandleSessionEnd(ctx, e)
-		if err != nil {
+		// The row is closed further down, by the transaction that stores
+		// the event.
+		if err := p.session.HandleSessionEnd(ctx, e); err != nil {
 			if errors.Is(err, ErrEventDropped) {
 				// The handler discarded the event (orphan
 				// session_end): nothing to insert, and the
@@ -791,7 +792,6 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 			// turns into a delayed redelivery.
 			return err
 		}
-		p.afterSessionEnd(e.SessionID, closed)
 	case "heartbeat":
 		if err := p.session.HandleHeartbeat(ctx, e); err != nil {
 			return err
@@ -948,8 +948,14 @@ func (p *Processor) Process(ctx context.Context, e consumer.EventPayload) error 
 	// must not advertise content the /content endpoint can never serve.
 	hasContent := e.HasContent && captureOn
 	row := eventRow(e, ts, extra)
-	eventID, err := storeEvent(ctx, p.w, e, row, hasContent)
-	if err != nil {
+	var eventID string
+	if e.EventType == "session_end" {
+		var closed bool
+		if eventID, closed, err = p.session.StoreSessionEnd(ctx, e, row, hasContent); err != nil {
+			return err
+		}
+		p.afterSessionEnd(e.SessionID, closed)
+	} else if eventID, err = storeEvent(ctx, p.w, e, row, hasContent); err != nil {
 		return err
 	}
 

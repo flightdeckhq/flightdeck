@@ -265,7 +265,7 @@ func TestBinary_AgentHookIsStopped(t *testing.T) {
 			}
 			var got detail
 			var stored []string
-			// Not only until the row is closed: the end is stored after that.
+			// Until every event is stored: they are what is checked below.
 			waitFor(t, "the stopped session's events", storeTimeout, func() bool {
 				got, stored = detail{}, nil
 				if c.get(t, "/api/v1/sessions/"+id, token, &got) != http.StatusOK {

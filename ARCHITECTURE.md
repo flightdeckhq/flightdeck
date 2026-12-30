@@ -7713,13 +7713,13 @@ else its `observed_time_unix_nano`, else the time the receiver maps it;
 one the receiver dated cannot be compared with an end on Claude Code's
 clock, so it never starts a closed sub-agent and is published as late.
 
-The worker closes a row a few database round trips before it stores the
-event of the end that closed it. A row read in that moment has its
-current run's `session_start` stored after its latest stored end (the
-previous run's, or none), so its `ended_at` stands in: a late record,
-dated before it, still reads as late, but a resumed run's record dated
-within a second of it reads as late too and starts nothing; the run's
-next record, read once the end event is stored, re-attaches the row.
+The worker closes a row in the transaction that stores the event of the
+end that closed it (see Session state machine), so a closed row has its
+run's end. One closed without it, by an earlier release, has its current
+run's `session_start` stored after its latest stored end (the previous
+run's, or none), so its `ended_at` stands in: a late record, dated before
+it, still reads as late, but a resumed run's record dated within a second
+of it reads as late too and starts nothing.
 
 Each record is judged by its own date against the latest end the
 request knows: the row's, or a `subagent_completed` earlier in the same
@@ -8452,16 +8452,15 @@ after two:
   falls back to the closed-session skip. The session guard already reads the row, so the check costs no
   extra query;
 - a token-bearing event of a `codex` or `gemini_cli` session that finds
-  its row closed while the end of that run is not stored as an event
-  yet, so the call's date has nothing to be compared with (see Session
-  state machine > Late calls by date).
+  its row closed while no end of that run is stored that the call's
+  date could be compared with (see Session state machine > Late calls by
+  date).
 
 Every other event on a closed row, and every other client's session, is
 skipped at once: a plugin's or sensor's straggler after its end is not
 delayed.
 
-A start published ahead of them on another replica, or the event row of
-an end being applied, lands in that time.
+A start published ahead of them on another replica lands in that time.
 The waiting spends deliveries, so the last delivery the budget allows
 always takes the fallback (lazy creation, or the skip with the event
 row stored) and never ends the message: a transient database error on
@@ -8483,7 +8482,9 @@ worker's connections set `lock_timeout` to eight seconds, under that
 deadline, so Postgres itself abandons the wait rather than keeping a
 backend blocked after the client has given up. A lock held through all
 three deliveries (about 35 seconds) ends the message as
-`max_retries_exhausted`.
+`max_retries_exhausted`. Each failed delivery is logged as an error with
+the event type and the session id. A `session_end` lost that way leaves
+its session open (see Session state machine > A close and its end).
 
 When the worker stops (SIGINT, SIGTERM, the `flightdeck` binary
 shutting down) each lane finishes the message it is processing and
@@ -8569,6 +8570,15 @@ a session. After its UPDATEs commit, the pass sends a
 `flightdeck_fleet` notification for every session it moved (see
 Notify), so an open dashboard sees a run go stale or lost without
 reloading; the dashboard never applies the thresholds itself.
+
+**A close and its end.** A session is closed in the transaction that
+stores the `session_end` event that closed it, and the reaper below
+stores its synthetic end with the close too, so a reader never finds a
+session closed without its end. When either write fails, neither is
+kept: the session stays open until a redelivery of the end succeeds.
+When every delivery fails the end is lost and the session is still open.
+It then goes `stale` and `lost` like any session that falls silent, and
+the reaper closes it with `close_reason=orphan_timeout`.
 
 **Assembled sessions.** A session assembled from an OpenTelemetry
 trace (its `session_start` `context` carries `otel_trace_id`; see OTLP
@@ -8669,10 +8679,10 @@ before the end is compared by date as well:
 
 The end is the session's latest stored `session_end` that the client
 sent, and it is this run's only when no stored `session_start` is dated
-after it. It is not stored when the worker has closed the row and not yet
-written the end's event, and when the reaper closed the run
+after it. It is not stored when the reaper closed the run
 (`close_reason=orphan_timeout`): the reaper dates its end by the server's
-clock, so that date is never compared. Call and end are dated on the
+clock, so that date is never compared. Nor is it on a row that an earlier
+release closed without its end. Call and end are dated on the
 user's machine by one clock; `ended_at` and the server's clock take no
 part, so a server whose clock is ahead or behind changes nothing. Dates
 compare at the database's precision (microseconds on Postgres,
@@ -8731,19 +8741,21 @@ every other client's is written once and kept whole:
   compaction call (`compact`). An event without a `query_source` counts
   as the conversation's. Filling an empty model means a session still has
   one should Claude Code rename its conversation's requests.
-- `HandleSessionEnd`: apply the end in one UPDATE guarded by the run's
-  start, which matches only when the row's current run began before the
-  end was published (or a sequence is unknown). An open row is closed
-  (state=closed, ended_at, the end's stream sequence); an already closed
-  row takes a greater `closed_seq` and is otherwise left alone, so a
-  duplicate end costs no write. When nothing matches, a missing row asks
-  for a delayed redelivery and is dropped as an orphan on the last
-  delivery, a closed row makes the end a duplicate, and an end that
-  predates the current run is recorded as an event without closing
-  anything. Once the end has settled on an existing row, a row that no
-  agent owns yet (a parent stub whose `session_start` never arrived) is
-  claimed for the end's agent and counted toward its `total_sessions`;
-  the claim, like the end, never creates a row.
+- `HandleSessionEnd`: find the end's row. A missing row asks for a
+  delayed redelivery and is dropped as an orphan on the last delivery. A
+  row that no agent owns yet (a parent stub whose `session_start` never
+  arrived) is claimed for the end's agent and counted toward its
+  `total_sessions`; the claim, like the end, never creates a row.
+- `StoreSessionEnd`: apply the end and store its event, with its content,
+  in one transaction (`InsertSessionEnd` in the writer). The end is one
+  UPDATE guarded by the run's start, which matches only when the row's
+  current run began before the end was published (or a sequence is
+  unknown). An open row is closed (state=closed, ended_at, the end's
+  stream sequence); an already closed row takes a greater `closed_seq`
+  and is otherwise left alone, so a duplicate end writes nothing to the
+  row. When nothing matches, a closed row makes the end a duplicate, and
+  an end that predates the current run closes nothing. The event is
+  stored in every case.
 - `HandleHeartbeat`: advance last_seen_at.
 - `HandleMCPServerAttached`: merge the server fingerprint into
   `sessions.context.mcp_servers` after the freshness update.
@@ -8912,7 +8924,7 @@ large batch never needs splitting.
 
 | Sender | When | `event_type` | `event_id` |
 |---|---|---|---|
-| `NotifyFleetChange`, after `InsertEvent` | each event write | the event's type | the stored event's id |
+| `NotifyFleetChange`, after the event is stored | each event write | the event's type | the stored event's id |
 | `ReconcileStaleSessions` | a session goes `stale` or `lost` | empty | empty |
 | `ReapOrphanedLostSessions` | a `lost` session is closed | `session_end` | the synthetic `session_end`'s id |
 | `BumpParentLastSeen` | a child's event revives a `stale` or `lost` parent | empty | empty |
@@ -8964,10 +8976,10 @@ statements that differ have a query set per backend
   same result (the dual-backend tests pin it);
 - the context upgrade and the MCP server append (jsonb operators vs.
   JSON functions);
-- `BumpParentLastSeen`, `SettleSessionEnd` and the orphan reaper, one
-  data-modifying CTE with `FOR UPDATE` on Postgres and one `IMMEDIATE`
-  transaction (read, then guarded UPDATE) on SQLite, where the single
-  writer connection gives the same atomicity;
+- `BumpParentLastSeen`, the close in `InsertSessionEnd` and the orphan
+  reaper, one data-modifying CTE with `FOR UPDATE` on Postgres and a read,
+  then a guarded UPDATE, in an `IMMEDIATE` transaction on SQLite, where
+  the single writer connection gives the same atomicity;
 - the model-id backfill, set-based through `unnest` on Postgres and
   row by row inside the batch's transaction on SQLite;
 - the guard's read of the session row in `processor/session.go`, which

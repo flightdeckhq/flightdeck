@@ -134,9 +134,9 @@ func (w *Writer) mergeSessionContextSQLite(ctx context.Context, sessionID string
 type CallTiming int
 
 const (
-	// EndNotStored: the run has no stored end to compare with. Its
-	// session_end's event is not written yet, or the reaper closed the
-	// run, whose end carries the server's clock.
+	// EndNotStored: the run has no stored end to compare with. The reaper
+	// closed it, and its end carries the server's clock, or a release
+	// that closed a row before it stored the end's event did.
 	EndNotStored CallTiming = iota
 	// BeforeEnd: the call is dated at or before the run's end.
 	BeforeEnd

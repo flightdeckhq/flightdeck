@@ -148,10 +148,9 @@ class _Run:
     def delete(self) -> None:
         """Delete the run once every event posted for it is stored.
 
-        The worker closes the row before it stores the ``session_end``
-        that closed it, so ``wait_closed`` can return with that insert
-        still to come. Deleting then lets the event land between the
-        deletes, where it keeps its session from being deleted."""
+        A test that fails half way leaves events the worker has yet to
+        store. Deleting then lets one land between the deletes, where it
+        keeps its session from being deleted."""
         try:
             wait_until(
                 lambda: self.stored() >= self.posted,

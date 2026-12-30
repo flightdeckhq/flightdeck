@@ -1416,6 +1416,16 @@ class _ReadArguments(dict):  # type: ignore[type-arg]
     unread: bool = False
 
 
+def kept_of(call_kwargs: dict[str, Any], kept: dict[str, Any]) -> dict[str, Any]:
+    """``kept``, what a later report of a call keeps of its arguments
+    ``call_kwargs``, with what the sensor could not do with those: a report
+    made from a plain dict would take them for arguments it had read."""
+    part = _ReadArguments(kept)
+    part.without_content = getattr(call_kwargs, "without_content", False)
+    part.unread = getattr(call_kwargs, "unread", False)
+    return part
+
+
 # No argument handed to the SDK as the caller gave it (see Arguments.given).
 _NONE_GIVEN: Mapping[str, tuple[Any, Any]] = types.MappingProxyType({})
 
@@ -1462,7 +1472,11 @@ def materialise_iterators(
 
     A fault of the sensor's own while it reads them leaves the SDK the
     caller's arguments (see :func:`_given_back`), which the sensor then does
-    not look at again (``_ReadArguments.unread``)."""
+    not look at again (``_ReadArguments.unread``), nor when they come here
+    once more, for the copy of a stream that sends a request of its own: the
+    SDK has read the iterator by then, which would pass for an empty one."""
+    if getattr(kwargs, "unread", False):
+        return Arguments(kwargs, real_fn, True)
     begun: dict[int, _ReadIterator] = {}
     try:
         names = [

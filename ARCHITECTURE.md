@@ -774,9 +774,11 @@ rest is reported:
 | Building or sending the `pre_call`, `policy_warn` or `policy_block` | that event |
 
 Arguments the sensor failed to read can hold an iterator, which only the
-SDK may read now, so the sensor does not look at them again; an iterator
-it had begun to read is handed over as one that yields the items it took,
-then the rest. A call without an estimate has `tokens_input` 0 and
+SDK may read now, so the sensor does not look at them again, also not
+for a report made later (a background run, an error of `parse()`) or for
+the copy of a stream that sends a request of its own; an iterator it had
+begun to read is handed over as one that yields the items it took, then
+the rest. A call without an estimate has `tokens_input` 0 and
 `estimated_via` `none` on its `pre_call`, and is checked against the
 policy on the tokens used so far: one that would itself have crossed a
 threshold passes, and the next one does not, because the `post_call`

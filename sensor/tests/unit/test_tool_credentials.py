@@ -30,6 +30,7 @@ from urllib.parse import quote
 
 import httpx
 import openai
+import pydantic
 import pytest
 
 import flightdeck_sensor
@@ -204,6 +205,8 @@ class Providers:
         self.error = "MCP server 'docs' failed"
         self.failed = False
         self.fail_mid_stream = False
+        # The text of an answer of the Responses API.
+        self.says = "hello"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content or b"{}")
@@ -224,7 +227,7 @@ class Providers:
         return self._gemini(streamed=path.endswith(":streamGenerateContent"))
 
     def _responses(self, body: dict[str, Any]) -> httpx.Response:
-        text = {"type": "output_text", "text": "hello", "annotations": []}
+        text = {"type": "output_text", "text": self.says, "annotations": []}
         whole = {
             "id": "resp_1",
             "object": "response",
@@ -1408,6 +1411,125 @@ def test_an_error_of_a_call_whose_arguments_the_sensor_could_not_read(
     raised_as = type(raised.value).__name__
     assert ended == {"type": raised_as, "message": ""}
     assert _error_text(session).partition(" [")[0] == raised_as
+
+
+def _failing_once(monkeypatch: pytest.MonkeyPatch, name: str, call: Callable[[], Any]) -> Any:
+    """What ``call`` returns, made while the sensor's ``base.<name>`` fails."""
+
+    def broken(*arguments: Any, **_: Any) -> Any:
+        raise ValueError(str(arguments))
+
+    with monkeypatch.context() as failing:
+        failing.setattr(base, name, broken)
+        return call()
+
+
+reading_fails = pytest.mark.parametrize("fails", ["_to_read", "_materialised"])
+
+
+@pytest.mark.skipif(not HAS_INTERACTIONS, reason="no Interactions API here")
+@reading_fails
+@pytest.mark.parametrize("view", [False, True], ids=["plain", "raw view"])
+def test_a_background_run_whose_arguments_the_sensor_could_not_read(
+    view: bool,
+    fails: str,
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run is reported by the ``get`` that finds it failed, long after the
+    SDK read the iterator the tools were given as."""
+    session = start(True)
+    client = _genai(providers)
+
+    def create() -> Any:
+        request = _interaction(iter([copy.deepcopy(INTERACTIONS_TOOL)]))  # type: ignore[arg-type]
+        if view:
+            return client.interactions.with_raw_response.create(**request, background=True).parse()
+        return client.interactions.create(**request, background=True)
+
+    run = _failing_once(monkeypatch, fails, create)
+    assert KEY in json.dumps(providers.sent[0]["tools"])
+    providers.failed = True
+    providers.error = f"cannot use {URL} with {' '.join(HEADERS.values())} {HEADER}"
+    client.interactions.get(run.id)
+
+    _assert_no_secret(_wire(session))
+    event = _post_call(session)
+    assert not event["has_content"]
+    assert event.get("content") is None
+    assert (event["tokens_input"], event["tokens_output"]) == (3, 2)
+
+
+@pytest.mark.skipif(litellm is None, reason="litellm is not installed")
+@reading_fails
+def test_the_copy_of_a_stream_whose_arguments_the_sensor_could_not_read(
+    fails: str,
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """litellm's Gemini stream sends its request at its first read, and a copy
+    sends one of its own: a call of its own, from the same arguments, whose
+    iterator litellm has read by then."""
+    session = start(True)
+    providers.status, providers.error = 400, f"cannot use {API_KEY}"
+    tools = iter([{"googleMaps": {"authConfig": {"apiKey": API_KEY}}}])
+    request = {**_litellm_chat(tools), "model": f"gemini/{GEMINI_MODEL}"}  # type: ignore[arg-type]
+    stream = _failing_once(
+        monkeypatch,
+        fails,
+        lambda: litellm.completion(**request, stream=True, client=_litellm_client(providers)),
+    )
+    copied = copy.copy(stream)
+    for read in (stream, copied):
+        with pytest.raises(litellm.BadRequestError, match=API_KEY):
+            list(read)
+
+    assert [API_KEY in json.dumps(sent) for sent in providers.sent] == [True, True]
+    assert API_KEY not in _wire(session)
+    errors = [e["error"]["error_message"] for e in _events(session) if "error" in e]
+    assert errors == ["BadRequestError"] * 2
+
+
+class _Refused(Exception):
+    """What the caller's own type raises for an answer it does not take."""
+
+
+class _Particular(pydantic.BaseModel):
+    @pydantic.model_validator(mode="wrap")
+    @classmethod
+    def _refuse(cls, value: Any, _handler: Any) -> Any:
+        raise _Refused(f"not for {TOKEN}")
+
+
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("fails", [None, "_to_read", "_materialised"])
+def test_an_answer_the_callers_type_refuses(
+    fails: str | None,
+    is_async: bool,
+    providers: Providers,
+    start: Callable[[bool], Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``parse()`` reports that error once the call has returned."""
+    session = start(True)
+    providers.says = "{}"
+    request = {**_request(iter([copy.deepcopy(OPENAI_TOOL)])), "text_format": _Particular}  # type: ignore[arg-type]
+
+    def parse() -> str:
+        with pytest.raises(_Refused) as raised:
+            if is_async:
+                asyncio.run(_async_openai(providers).responses.parse(**request))
+            else:
+                _openai(providers).responses.parse(**request)
+        return str(subagent_error(raised.value)["message"])
+
+    ended = parse() if fails is None else _failing_once(monkeypatch, fails, parse)
+    assert TOKEN in json.dumps(providers.sent[0]["tools"])
+    _assert_no_secret(_wire(session))
+    assert ended == ("" if fails else f"not for {REDACTED}")
+    assert _error_text(session) == ("_Refused" if fails else f"_Refused: not for {REDACTED}")
 
 
 # ----- what is left alone ------------------------------------------------------

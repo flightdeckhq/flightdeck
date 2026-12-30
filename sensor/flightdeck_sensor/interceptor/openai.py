@@ -299,9 +299,12 @@ class _ParseOutcome:
     could not be read at all; it raises through the intercept (which
     reports the ``llm_error`` alone) and the raw-response caller still
     gets ``raw``. ``child`` is the one the call was counted on, which the
-    ``llm_error`` is built on too (``...``: nothing was counted)."""
+    ``llm_error`` is built on too (``...``: nothing was counted), and
+    ``call_kwargs`` the arguments it was reported with: an iterator among
+    the caller's is used up by then."""
 
-    def __init__(self) -> None:
+    def __init__(self, kwargs: dict[str, Any]) -> None:
+        self.call_kwargs = kwargs
         self.exc: BaseException | None = None
         self.raw: Any | None = None
         self.unreadable: BaseException | None = None
@@ -309,6 +312,13 @@ class _ParseOutcome:
 
     def counted_on(self, child: SubagentScope | None) -> None:
         self.child = child
+
+    def note_arguments(
+        self, call_kwargs: dict[str, Any], _answer: Any, _settle: base.Settle
+    ) -> bool:
+        """A :data:`base.Defer` that takes no report over."""
+        self.call_kwargs = call_kwargs
+        return False
 
 
 def _call_parse(
@@ -349,7 +359,7 @@ def _call_parse(
     as it would without the sensor; otherwise the caller gets the parsed
     object, or the SDK's exception, as from the plain ``parse()``.
     """
-    outcome = _ParseOutcome()
+    outcome = _ParseOutcome(kwargs)
 
     def _answered(response: Any) -> Any:
         """What the intercept meters for a raw response: its parsed
@@ -391,7 +401,7 @@ def _call_parse(
         # is the same failure and is not reported a second time.
         if not _stop_reason_already_reported(provider, response):
             base._emit_error(
-                session, provider, outcome.exc, latency_ms, kwargs, child=outcome.child
+                session, provider, outcome.exc, latency_ms, outcome.call_kwargs, child=outcome.child
             )
         if return_raw:
             return outcome.raw
@@ -411,7 +421,12 @@ def _call_parse(
             with session.pinned_scope():
                 try:
                     response = await base.call_async(
-                        _wrapped_async, kwargs, session, provider, counted_on=outcome.counted_on
+                        _wrapped_async,
+                        kwargs,
+                        session,
+                        provider,
+                        counted_on=outcome.counted_on,
+                        defer=outcome.note_arguments,
                     )
                 except Exception as exc:
                     if outcome.unreadable is not None and exc is outcome.unreadable:
@@ -430,7 +445,14 @@ def _call_parse(
     t0 = time.monotonic()
     with session.pinned_scope():
         try:
-            response = base.call(_wrapped, kwargs, session, provider, counted_on=outcome.counted_on)
+            response = base.call(
+                _wrapped,
+                kwargs,
+                session,
+                provider,
+                counted_on=outcome.counted_on,
+                defer=outcome.note_arguments,
+            )
         except Exception as exc:
             if outcome.unreadable is not None and exc is outcome.unreadable:
                 return outcome.raw

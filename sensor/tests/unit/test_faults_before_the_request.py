@@ -298,6 +298,20 @@ def test_an_iterator_read_in_part_is_never_kept_as_if_it_were_whole(
     raise AssertionError("the walk never came to its end")
 
 
+def test_arguments_the_sensor_could_not_read_are_not_read_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A copy of a stream is a call of its own from the same arguments, whose
+    iterators the SDK has read by then: read again, they would look empty."""
+    with monkeypatch.context() as broken:
+        broken.setattr(base, "_to_read", _failing)
+        first = base.materialise_iterators(_conversation(_generator), lambda **sent: _listed(sent))
+    assert first.send(**first.kwargs) == _conversation(list)
+    later = base.materialise_iterators(first.kwargs, lambda **sent: sent)
+    assert later.kwargs is first.kwargs
+    assert later.kwargs.without_content  # type: ignore[attr-defined]
+
+
 def test_one_iterator_given_in_two_places_reaches_the_sdk_as_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -305,7 +305,9 @@ class _Pending:
         self.run_id = run_id
         self._session = session
         self._provider = provider
-        self._kwargs = {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS}
+        self._kwargs = base.kept_of(
+            kwargs, {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS}
+        )
         self._report = settle
         self._sent_at = sent_at
         self._created = _moment(_field(interaction, "created"))

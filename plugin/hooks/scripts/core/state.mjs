@@ -14,6 +14,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   linkSync,
@@ -673,23 +674,92 @@ function takeLockDir(lockPath) {
 // The session's enforcement state (claude_code/control.mjs): a stop or a
 // budget notice a directive set, the events still owed for it, and when
 // the gate last polled. Async hooks and the gate update it at once, so
-// every change happens under a lock directory.
+// every change happens under a lock directory; a directive arrives beside
+// it (keepDirective).
 function controlPath(sessionId) {
   return join(stateDir(), `control-${sessionId}.json`);
 }
 
+// The directives that arrived for a session, a JSON object on each line. The
+// server hands a directive out once and does not hear whether it was kept,
+// so a hook writes it down before it does anything else with the answer: one
+// append, which waits for no other hook. The control state takes it in from
+// here. Every read of the state applies the directives after the last one it
+// names (``lastArrived``), and every update writes that down, so an update
+// that began before a directive arrived cannot undo it.
+function arrivedPath(sessionId) {
+  return join(stateDir(), `directives-${sessionId}.jsonl`);
+}
+
+/**
+ * Keep a directive that arrived for ``sessionId``: ``owed``, what its events
+ * are made of, with the directive's ``id``; ``stopped``, the stop it sets;
+ * ``notice``, a text for the user. Throws when it cannot be written.
+ */
+export function keepDirective(sessionId, { owed, stopped, notice }) {
+  mkdirOwnerOnly(stateDir());
+  appendFileSync(arrivedPath(sessionId), `${JSON.stringify({ key: randomUUID(), owed, stopped, notice })}\n`);
+}
+
+function arrivedDirectives(sessionId) {
+  let lines;
+  try {
+    lines = readFileSync(arrivedPath(sessionId), "utf8").split("\n");
+  } catch {
+    return []; // none
+  }
+  return lines.flatMap((line) => {
+    try {
+      const arrived = JSON.parse(line);
+      return arrived?.key && arrived.owed ? [arrived] : [];
+    } catch {
+      return []; // the end of the file, or a line that is not whole
+    }
+  });
+}
+
+// Directive ids remembered per session so a directive seen twice is
+// applied once; the server delivers each once, so this only guards a
+// replayed response.
+const MAX_APPLIED_IDS = 50;
+
+const listOf = (value) => (Array.isArray(value) ? value : []);
+
+function applyArrived(state, { key, owed, stopped, notice }) {
+  const applied = listOf(state.applied);
+  if (owed.id && applied.includes(owed.id)) return { ...state, lastArrived: key };
+  return {
+    ...state,
+    lastArrived: key,
+    applied: owed.id ? [...applied, owed.id].slice(-MAX_APPLIED_IDS) : applied,
+    pending: [...listOf(state.pending), owed],
+    ...(stopped && !state.stopped && { stopped }),
+    ...(notice && { notices: [...listOf(state.notices), notice] }),
+  };
+}
+
+/** The control state ``state`` of ``sessionId`` with the directives that arrived since it was written. */
+function withArrived(sessionId, state) {
+  const arrived = arrivedDirectives(sessionId);
+  const last = arrived.findIndex(({ key }) => key === state.lastArrived);
+  return arrived.slice(last + 1).reduce(applyArrived, state);
+}
+
 /** Delete the session's control state, once its session has ended. */
 export function clearControlState(sessionId) {
-  try {
-    unlinkSync(controlPath(sessionId));
-  } catch {
-    /* none */
+  // The state last: without it the directives would count as new again.
+  for (const path of [arrivedPath(sessionId), controlPath(sessionId)]) {
+    try {
+      unlinkSync(path);
+    } catch {
+      /* none */
+    }
   }
 }
 
 /** The session's control state, or an empty object. */
 export function readControlState(sessionId) {
-  return readJsonObject(controlPath(sessionId));
+  return withArrived(sessionId, readJsonObject(controlPath(sessionId)));
 }
 
 /** The JSON object stored at ``path``, or an empty object. */
@@ -718,12 +788,13 @@ function sleepSync(ms) {
  * state read when the directory cannot be written (an update that
  * removes notices then removes nothing, so a notice can show again).
  * When the lock is still held after STATE_LOCK_WAIT_MS the update runs
- * unlocked, and a concurrent update can be lost. Taking over a stale
+ * unlocked, and a concurrent update can be lost (never a directive that
+ * arrived: see keepDirective). Taking over a stale
  * lock is not exclusive either: two hooks that both find it stale can
  * both take it; it needs a holder dead for LOCK_DIR_STALE_MS first.
  */
 export function updateControlState(sessionId, update) {
-  return updateJsonObject(controlPath(sessionId), update);
+  return updateJsonObject(controlPath(sessionId), (state) => update(withArrived(sessionId, state)));
 }
 
 /**
@@ -847,7 +918,7 @@ function createWhole(path, content, { overEmpty = false } = {}) {
 //     a tool_call or mcp_tool_call until the server has answered, rebuilt
 //     from the record and the transcript after a failed POST;
 //   * the events of a directive (``pending`` in the session's control
-//     state, written with the stop or notice itself), until the server
+//     state, there with the stop or notice itself), until the server
 //     has answered every one of them.
 // One file per session and kind, absent when nothing is owed. Each record
 // names the process working on it (``pid``, null once released) and is
@@ -997,11 +1068,7 @@ export function dropOwedToolCall(sessionId, toolUseId) {
 
 /** The directives of ``sessionId`` whose events are owed, in the order they arrived. */
 export function readOwedDirectives(sessionId) {
-  return pendingOf(readControlState(sessionId));
-}
-
-function pendingOf(controlState) {
-  return Array.isArray(controlState.pending) ? controlState.pending : [];
+  return listOf(readControlState(sessionId).pending);
 }
 
 /**
@@ -1012,7 +1079,7 @@ function pendingOf(controlState) {
 export function takeOwedDirectives(sessionId) {
   let taken = [];
   updateControlState(sessionId, (state) => {
-    const pending = pendingOf(state).map((entry) =>
+    const pending = listOf(state.pending).map((entry) =>
       heldByAnother(entry) ? entry : { key: randomUUID(), at: new Date().toISOString(), ...entry, pid: process.pid },
     );
     taken = pending.filter((entry) => entry.pid === process.pid);
@@ -1025,7 +1092,7 @@ export function takeOwedDirectives(sessionId) {
 export function settleOwedDirective(sessionId, key, entry) {
   updateControlState(sessionId, (state) => ({
     ...state,
-    pending: pendingOf(state).flatMap((owed) => (owed.key !== key ? [owed] : entry ? [entry] : [])),
+    pending: listOf(state.pending).flatMap((owed) => (owed.key !== key ? [owed] : entry ? [entry] : [])),
   }));
 }
 

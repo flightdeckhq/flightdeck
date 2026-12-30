@@ -1,6 +1,6 @@
 // Enforcement for Claude Code sessions (ARCHITECTURE.md, Plugin >
 // Enforcement). With the user's enforcement option on, a directive that
-// a response carries is recorded in the session's control state; the
+// a response carries is recorded for the session's control state; the
 // PreToolUse and UserPromptSubmit gates then deny tool calls and block
 // prompts of a stopped session and show the user budget notices, and the
 // next regular hook sends the events the directive owes.
@@ -12,6 +12,7 @@ import { log } from "../core/log.mjs";
 import { postHeartbeat, redactUserinfo, refusedForGood, sendEvent } from "../core/poster.mjs";
 import {
   clearControlState,
+  keepDirective,
   readControlState,
   readOwedDirectives,
   settleOwedDirective,
@@ -28,11 +29,6 @@ export const GATE_FLAG = "--gate";
 // session the poll rarely runs; in a quiet one, a stop reaches the next
 // tool call or prompt within this window.
 export const GATE_POLL_IDLE_MS = 5_000;
-
-// Directive ids remembered per session so a directive seen twice is
-// applied once; the server delivers each once, so this only guards a
-// replayed response.
-const MAX_APPLIED_IDS = 50;
 
 // A directive's reason and target model reach the user's terminal and the
 // event stream; anything longer than this, or with control characters
@@ -79,35 +75,27 @@ function noticeFor(directive) {
 }
 
 /**
- * Record ``directive``, delivered for ``sessionId``, in the session's
- * control state. A stop takes effect at once; the events it owes wait in
- * ``pending`` for a hook that can send them, with ``turnId``, the turn the
- * directive arrived in. Ignored with enforcement off.
+ * Record ``directive``, delivered for ``sessionId``: the server does not
+ * send it again, so this is the first thing done with it (state.mjs
+ * keepDirective). A stop takes effect at once; the events it owes wait in
+ * the control state's ``pending`` for a hook that can send them, with
+ * ``turnId``, the turn the directive arrived in. Ignored with enforcement
+ * off.
  */
 export function recordDirective(enforcement, sessionId, directive, turnId) {
   if (!enforcement || !sessionId || typeof directive?.action !== "string") return;
-  const id = directiveText(directive.id) ?? "";
-  updateControlState(sessionId, (state) => {
-    const applied = Array.isArray(state.applied) ? state.applied : [];
-    if (id && applied.includes(id)) return state;
-    const next = { ...state, applied: id ? [...applied, id].slice(-MAX_APPLIED_IDS) : applied };
-    next.pending = [
-      ...(Array.isArray(state.pending) ? state.pending : []),
-      {
-        id,
-        action: directive.action,
-        reason: directiveText(directive.reason) ?? "",
-        degrade_to: directiveText(directive.degrade_to),
-        turnId,
-      },
-    ];
-    if (STOP_ACTIONS.has(directive.action) && !state.stopped) {
-      next.stopped = { reason: next.pending.at(-1).reason, at: new Date().toISOString() };
-    }
-    if (directive.action === "warn" || directive.action === "degrade") {
-      next.notices = [...(Array.isArray(state.notices) ? state.notices : []), noticeFor(next.pending.at(-1))];
-    }
-    return next;
+  const { action } = directive;
+  const owed = {
+    id: directiveText(directive.id) ?? "",
+    action,
+    reason: directiveText(directive.reason) ?? "",
+    degrade_to: directiveText(directive.degrade_to),
+    turnId,
+  };
+  keepDirective(sessionId, {
+    owed,
+    stopped: STOP_ACTIONS.has(action) ? { reason: owed.reason, at: new Date().toISOString() } : undefined,
+    notice: action === "warn" || action === "degrade" ? noticeFor(owed) : undefined,
   });
 }
 

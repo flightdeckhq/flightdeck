@@ -4,13 +4,14 @@
 import "./clean_env.mjs";
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import {
+  GATE_FLAG,
   GATE_POLL_IDLE_MS,
   eventsForDirective,
   finishControl,
@@ -22,10 +23,11 @@ import {
 import { setLog } from "../hooks/scripts/core/log.mjs";
 import { setDirectiveSink } from "../hooks/scripts/core/poster.mjs";
 import { _subagentChildSessionId } from "../hooks/scripts/claude_code/subagent.mjs";
-import { readControlState, updateControlState } from "../hooks/scripts/core/state.mjs";
+import { readControlState, stateDir, updateControlState } from "../hooks/scripts/core/state.mjs";
 import {
   assertIngestionContract,
   hookEnv,
+  killedOnceMade,
   pollUntil,
   runScript,
   signalledAt,
@@ -74,6 +76,32 @@ describe("recordDirective", () => {
     assert.equal(state.stopped, undefined);
     assert.equal(state.notices.length, 2);
     assert.match(state.notices[1], /\/model \(claude-haiku-5-5\)/);
+  });
+
+  it("is not undone by another hook's update that began before the directive arrived", () => {
+    updateControlState("s1", (state) => {
+      recordDirective(true, "s1", { id: "d1", action: "shutdown", reason: "manual stop" });
+      return { ...state, lastPollAt: new Date().toISOString() };
+    });
+    const state = readControlState("s1");
+    assert.equal(state.stopped?.reason, "manual stop");
+    assert.ok(state.lastPollAt, "nor does it undo that update");
+  });
+
+  it("applies each directive once, whatever is left of the ones before it", () => {
+    recordDirective(true, "s1", { id: "w", action: "warn" });
+    recentPoll();
+    recentPoll();
+    recordDirective(true, "s1", { id: "g", action: "degrade" });
+    assert.deepEqual(readControlState("s1").pending.map((d) => d.id), ["w", "g"]);
+    recentPoll();
+    // The daily prune can take the directives' file and leave the state's.
+    rmSync(join(stateDir(), "directives-s1.jsonl"));
+    recordDirective(true, "s1", { id: "d", action: "shutdown" });
+    const state = readControlState("s1");
+    assert.deepEqual(state.pending.map((d) => d.id), ["w", "g", "d"]);
+    assert.equal(state.notices.length, 2);
+    assert.ok(state.stopped);
   });
 });
 
@@ -390,8 +418,8 @@ describe("a stopped session ends on the server whatever becomes of the hook send
 
   const SUBAGENT = { agent_id: "a1", agent_type: "Explore" };
 
-  /** A session a directive has stopped, whose events no hook has sent yet; with ``child``, its subagent is the one stopped. */
-  async function stoppedSession({ reason = "manual", child = false } = {}) {
+  /** A session a directive has stopped, whose events no hook has sent yet; with ``child``, its subagent is the one stopped. Not stopped yet without ``arrived``. */
+  async function stoppedSession({ reason = "manual", child = false, arrived = true } = {}) {
     const dir = mkdtempSync(join(root, "stopped-"));
     const native = randomUUID();
     const transcript = join(dir, `${native}.jsonl`);
@@ -408,15 +436,17 @@ describe("a stopped session ends on the server whatever becomes of the hook send
         TMPDIR: dir,
       },
     );
-    const hook = (name, extra = {}, hookEnvironment = env) =>
-      runScript(JSON.stringify({ hook_event_name: name, session_id: native, transcript_path: transcript, cwd: dir, ...extra }), hookEnvironment);
+    const hook = (name, extra = {}, hookEnvironment = env, args = []) =>
+      runScript(JSON.stringify({ hook_event_name: name, session_id: native, transcript_path: transcript, cwd: dir, ...extra }), hookEnvironment, args);
     const mine = () => capture.accepted().filter((b) => b.context?.claude_code_session_id === native);
     await hook("SessionStart", { source: "startup" });
     const sid = mine()[0].session_id;
     if (child) await hook("SubagentStart", SUBAGENT);
     const stopped = child ? _subagentChildSessionId(sid, SUBAGENT.agent_id) : sid;
     process.env.CLAUDE_PLUGIN_DATA = env.CLAUDE_PLUGIN_DATA;
-    recordDirective(true, stopped, { id: "d1", action: "shutdown", reason }, "prompt-1");
+    if (arrived) recordDirective(true, stopped, { id: "d1", action: "shutdown", reason }, "prompt-1");
+    /** The answer of the gate before the next tool call. */
+    const gate = async () => JSON.parse((await hook("PreToolUse", { tool_name: "Bash", tool_input: {} }, env, [GATE_FLAG])).stdout || "{}");
     const prompt = (hookEnvironment) => hook("UserPromptSubmit", { prompt: "go on", prompt_id: "prompt-2" }, hookEnvironment);
     /** What the server stores of the stopped session: a copy of an event it has is dropped. */
     const stored = () => {
@@ -430,7 +460,7 @@ describe("a stopped session ends on the server whatever becomes of the hook send
     const ends = () => stored().filter((b) => b.event_type === "session_end").map((b) => b.close_reason);
     /** The environment in which a hook gets ``signal`` at ``step`` of its work on that control state. */
     const signalled = (step, signal) => signalledAt(env, { part: `control-${stopped}`, ...step, signal });
-    return { hook, prompt, transcript, sid, stopped, stored, ends, signalled, standing: (t) => stands(t, env) };
+    return { env, hook, gate, prompt, transcript, sid, stopped, stored, ends, signalled, standing: (t) => stands(t, env) };
   }
 
   // Without the prompt's own pre_call, which a hook that goes on sends too.
@@ -482,6 +512,38 @@ describe("a stopped session ends on the server whatever becomes of the hook send
       assert.deepEqual(s.ends(), ["directive_shutdown"]);
     });
   }
+
+  // The server hands a directive out once. Whatever the hook writes first
+  // of all with the answer in hand, a lock included, is where it dies.
+  describe("although the hook the directive came to is killed at its first step", () => {
+    async function killedAsItArrives(directive) {
+      const s = await stoppedSession({ arrived: false });
+      const notify = { notification_type: "idle_prompt" };
+      capture.direct((b) => b.session_id === s.sid && b.event_type === "session_signal", { id: randomUUID(), ...directive });
+      const killed = await s.hook("Notification", notify, killedOnceMade(s.env, /\/(control|directives)-[^/]+$/));
+      assert.notEqual(killed.code, 0, "the hook was killed");
+      assert.deepEqual(typesOf(s.stored()), ["session_signal"]);
+      return s;
+    }
+
+    it("a stop refuses the next tool call and closes the session", async () => {
+      const s = await killedAsItArrives({ action: "shutdown", reason: "manual" });
+      assert.equal((await s.gate()).continue, false);
+      await s.hook("SessionEnd", { reason: "other" });
+      assert.deepEqual(typesOf(s.stored()), ["session_signal", "directive_result", "session_end"]);
+      assert.deepEqual(s.ends(), ["directive_shutdown"]);
+      const left = readdirSync(stateDir()).filter((name) => /^(control|directives)-.*\.jsonl?$/.test(name));
+      assert.deepEqual(left, [], "nothing is owed any more");
+    });
+
+    it("a budget's warning is shown, once, and reported", async () => {
+      const s = await killedAsItArrives({ action: "warn", reason: "token_budget_warning" });
+      assert.match((await s.gate()).systemMessage, /warning threshold/);
+      assert.deepEqual(await s.gate(), {});
+      await s.hook("SessionEnd", { reason: "other" });
+      assert.deepEqual(typesOf(s.stored()), ["session_signal", "policy_warn", "session_end"]);
+    });
+  });
 
   it("a stop whose end the server did not accept at SessionEnd stays owed, and a late hook sends it", async () => {
     const s = await stoppedSession();

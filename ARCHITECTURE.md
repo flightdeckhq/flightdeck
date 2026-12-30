@@ -6073,6 +6073,18 @@ Code's words, which `claude_code/control.mjs` holds (see Shared modules). The
 policy event has the turn the directive arrived in, also when the next
 prompt's hook sends it (see Turns).
 
+The server hands a directive out once: it is marked delivered as the answer
+is built, and nothing tells the server whether the client kept it. So a hook
+writes a directive down before it does anything else with the answer, as one
+line appended to `directives-<sid>.jsonl`, for which it needs no lock. Every
+read of the control state applies the lines it does not have yet, and the
+next update takes them in, so neither a kill after the append nor another
+hook's update at the same moment loses a stop. The file is deleted with the
+control state. A hook killed between the server's lookup and its own append
+does lose the directive, and so does one that has given up on the answer
+after its two seconds. An operator's stop then has to be sent again; a token
+budget's stop is issued again after the session's next model call.
+
 They are owed from the moment the directive is recorded, in one write with
 the stop or the notice, until the server has answered the last of them. A
 later hook of the session sends them (any but the gates, `SessionStart`,

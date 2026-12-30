@@ -151,7 +151,7 @@ func TestHandleSessionEnd_ClaimsAParentStubWhoseStartNeverArrived(t *testing.T) 
 		}
 		end := f.parentEvent("session_end")
 		end.StreamSeq = 50
-		closed, err := sp.HandleSessionEnd(ctx, end)
+		closed, err := storeEnd(sp, end)
 		if err != nil || !closed {
 			t.Fatalf("parent session_end: closed = %v, err = %v; want true, nil", closed, err)
 		}
@@ -165,7 +165,7 @@ func TestHandleSessionEnd_ClaimsAParentStubWhoseStartNeverArrived(t *testing.T) 
 			t.Errorf("parent agent total_sessions = %d, want 1", got)
 		}
 
-		if _, err := sp.HandleSessionEnd(ctx, end); err != nil {
+		if _, err := storeEnd(sp, end); err != nil {
 			t.Fatalf("duplicate parent session_end: %v", err)
 		}
 		if got := agentSessions(t, db, f.parentAgent); got != 1 {
@@ -186,7 +186,7 @@ func TestHandleSessionEnd_ForAMissingRowCreatesNothing(t *testing.T) {
 		sp := newTestSessionProcessor(db)
 		f := newStubFamily(t, db)
 
-		_, err := sp.HandleSessionEnd(ctx, f.parentEvent("session_end"))
+		_, err := storeEnd(sp, f.parentEvent("session_end"))
 		if !errors.Is(err, consumer.ErrRetryLater) {
 			t.Fatalf("session_end for a missing row: err = %v, want ErrRetryLater", err)
 		}

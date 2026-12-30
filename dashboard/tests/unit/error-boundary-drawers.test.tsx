@@ -87,6 +87,21 @@ function responsesCall(eventId: string, itemType: string): EventContent {
   };
 }
 
+/** What the error of a call that cannot be drawn quotes. */
+const CAPTURED = "a word of the captured content";
+
+/** A stored call whose response throws when it is read. The Prompts tab
+ *  draws a call whatever the shape of its values, so this stands for a fault
+ *  of the viewer's own. */
+function brokenCall(eventId: string): EventContent {
+  return Object.defineProperty(responsesCall(eventId, "some_item"), "response", {
+    enumerable: true,
+    get: () => {
+      throw new TypeError(CAPTURED);
+    },
+  });
+}
+
 function event(id: string, over: Record<string, unknown> = {}): AgentEvent {
   return {
     id,
@@ -126,8 +141,8 @@ const mount = (drawer: React.ReactElement) => render(ui(drawer), { onCaughtError
 describe("the event drawer", () => {
   const drawer = (shown: AgentEvent, onClose = () => {}) => <EventDetailDrawer event={shown} onClose={onClose} />;
 
-  it("a response item whose type is named like an object's member costs the Prompts tab's content", async () => {
-    h.contents = { bad: responsesCall("bad", "constructor"), good: responsesCall("good", "some_item") };
+  it("a call that cannot be drawn costs the Prompts tab's content", async () => {
+    h.contents = { bad: brokenCall("bad"), good: responsesCall("good", "some_item") };
     const onClose = vi.fn();
     const { rerender } = mount(drawer(event("bad"), onClose));
     fireEvent.click(screen.getByTestId("detail-tab-prompts"));
@@ -149,12 +164,13 @@ describe("the event drawer", () => {
   });
 
   it("logs the fault without a word of the captured content", async () => {
-    h.contents.bad = responsesCall("bad", "constructor");
+    h.contents.bad = brokenCall("bad");
     mount(drawer(event("bad")));
     fireEvent.click(screen.getByTestId("detail-tab-prompts"));
     await screen.findByText(PART);
     expect(logged).toHaveBeenCalledTimes(1);
     expect(logged.mock.calls[0]!.join(" ")).toMatch(/^A part of the page could not be shown \(TypeError\)\.\n\s+at /);
+    expect(logged.mock.calls[0]!.join(" ")).not.toContain(CAPTURED);
   });
 
   it("a fault in the drawer's own frame leaves a panel that closes, and the next event is drawn", () => {
@@ -173,7 +189,7 @@ describe("the run drawer", () => {
   const drawer = (id: string | null, onClose = () => {}) => <SessionDrawer sessionId={id} onClose={onClose} />;
 
   it("a call that cannot be drawn keeps the way back to the list, and another call opens", async () => {
-    h.contents = { bad: responsesCall("bad", "constructor"), good: responsesCall("good", "some_item") };
+    h.contents = { bad: brokenCall("bad"), good: responsesCall("good", "some_item") };
     h.events = [event("bad"), event("good")];
     mount(drawer("the-run"));
     fireEvent.click(screen.getByTestId("drawer-tab-prompts"));
@@ -186,7 +202,7 @@ describe("the run drawer", () => {
   });
 
   it("the full detail of such an event keeps its other tabs and the way back to the run", async () => {
-    h.contents.bad = responsesCall("bad", "constructor");
+    h.contents.bad = brokenCall("bad");
     h.events = [event("bad")];
     render(ui(<SessionDrawer sessionId="the-run" onClose={() => {}} directEventDetail={event("bad")} />), {
       onCaughtError: logRenderError,

@@ -23,6 +23,8 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any
 
+from flightdeck_sensor.core.faults import log_fault
+
 _log = logging.getLogger("flightdeck_sensor.interceptor.platform")
 
 PLATFORM_ANTHROPIC = "anthropic"
@@ -133,8 +135,8 @@ def endpoint_of(client: Any, default_platform: str) -> Endpoint:
         return _endpoint_of_host(
             getattr(getattr(client, "base_url", None), "host", None), default_platform
         )
-    except Exception:
-        _log.debug("platform attribution failed", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "tell which platform a client calls", exc, level=logging.DEBUG)
     return Endpoint(platform=default_platform)
 
 
@@ -145,6 +147,6 @@ def endpoint_of_url(base_url: Any, default_platform: str) -> Endpoint:
     try:
         if isinstance(base_url, str) and base_url:
             return _endpoint_of_host(urllib.parse.urlsplit(base_url).hostname, default_platform)
-    except Exception:
-        _log.debug("platform attribution failed", exc_info=True)
+    except Exception as exc:
+        log_fault(_log, "tell which platform a base URL names", exc, level=logging.DEBUG)
     return Endpoint(platform=default_platform)

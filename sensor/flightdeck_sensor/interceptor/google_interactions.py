@@ -57,6 +57,7 @@ import weakref
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.interceptor import base, raw_views
 from flightdeck_sensor.interceptor.google_genai import (
     _current_session,
@@ -203,8 +204,12 @@ def _recording(resource: Any, session: Session) -> tuple[Any, SentInteraction]:
             view.do_request_async = do_request_async
         else:
             view.do_request = do_request
-    except Exception:
-        _log.debug("interaction request recording unavailable", exc_info=True)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "record a Gemini interaction's request; the call is stored without its content",
+            exc,
+        )
         return resource, sent
     return view, sent
 
@@ -300,10 +305,12 @@ class _Pending:
         self.run_id = run_id
         self._session = session
         self._provider = provider
-        self._kwargs = {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS}
-        if session.config.capture_prompts:
-            # The run's error can quote the rest too, its environment for one.
-            self._kwargs = base.reported_later(self._kwargs, kwargs)
+        # The run's error can quote the rest too, its environment for one.
+        self._kwargs = base.kept_of(
+            kwargs,
+            {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS},
+            capturing=session.config.capture_prompts,
+        )
         self._report = settle
         self._sent_at = sent_at
         self._created = _moment(_field(interaction, "created"))
@@ -361,7 +368,7 @@ class _Pending:
             if _forget(self._session, self):
                 self._settle(interaction, sent, latency_ms)
         except Exception as exc:
-            _log.debug("reading a background interaction failed (%s)", type(exc).__name__)
+            log_fault(_log, "read a background interaction's answer", exc, level=logging.DEBUG)
 
     def _settle_now(self) -> None:
         """Report a run whose result was never read by its last answer,
@@ -376,7 +383,7 @@ class _Pending:
         try:
             self._report(self._kwargs, interaction, latency_ms)
         except Exception as exc:
-            _log.warning("Failed to post a background run's post_call (%s)", type(exc).__name__)
+            log_fault(_log, "post a background interaction's post_call", exc)
 
 
 def _hold(
@@ -588,9 +595,9 @@ def _events_of(answer: Any) -> Any:
         return None
     try:
         return _AsyncEvents(answer) if hasattr(answer, "__aiter__") else _Events(answer)
-    except AttributeError:
-        _log.warning(
-            "an interaction's stream could not be read: the call is reported on its token estimate"
+    except AttributeError as exc:
+        log_fault(
+            _log, "read an interaction's stream; the call is reported on its token estimate", exc
         )
         return None
 
@@ -730,8 +737,13 @@ class _ViewCall(raw_views.DeferredCall):
                 estimated_via=self._estimated_via,
             )
             return _hold(self._session, provider, self._call_kwargs, self._t0, answer, later)
-        except Exception:
-            _log.debug("holding a background run failed; reporting it now", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log,
+                "hold a background interaction's report; reporting it now",
+                exc,
+                level=logging.DEBUG,
+            )
             return False
 
 

@@ -841,7 +841,7 @@ def _found_at_first_read(
     named = _named_arguments(names, args, kwargs) if lazy else None
     if named is None or not named.get("stream"):
         return result
-    named = base.reported_later(named, named)
+    named = base.kept_of(named, named)
     return _handed_over(_SessionAtFirstRead(result, named, provider_cls, made_async))
 
 

@@ -676,10 +676,9 @@ def test_resumed_subagent_re_attaches_its_child_and_counts_its_tokens(
         )
     )
     replay.send(last=first_end + 1)
-    # The worker closes the row a moment before it stores the end's
-    # event, and until then the receiver judges records against the
-    # row's ended_at (the worker's clock), so the replay waits for the
-    # stored end, as Claude Code's own pacing would.
+    # Until the worker has processed the end, the receiver finds the row
+    # open and starts nothing for the resumed run's records, so the replay
+    # waits for the stored end, as Claude Code's own pacing would.
     _events_when(child_id, lambda ev: len(_of(ev, "session_end")) == 1)
     replay.send(first=first_end + 1)
     assert replay.rejected == replay.unmapped, replay.messages

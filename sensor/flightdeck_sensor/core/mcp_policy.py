@@ -35,6 +35,7 @@ import urllib.request
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.interceptor.mcp_identity import (
     entry_may_be_url,
     entry_texts,
@@ -188,7 +189,7 @@ class MCPPolicyCache:
     ) -> None:
         """Fetch the global + flavor policies from the control plane
         and rebuild the in-memory cache. Best-effort: any HTTP
-        failure logs at debug level and leaves the existing cache in
+        failure logs a warning and leaves the existing cache in
         place (so a transient network blip during a directive-
         triggered refresh doesn't wipe the policy that was already
         loaded successfully).
@@ -223,6 +224,7 @@ class MCPPolicyCache:
         scope_segment: str,
     ) -> dict[str, Any] | None:
         url = f"{api_url}/v1/mcp-policies/{scope_segment}"
+        failed = f"fetch the {scope_segment} MCP policy; MCP calls are not checked against it"
         req = urllib.request.Request(
             url,
             headers={"Authorization": f"Bearer {token}"},
@@ -236,10 +238,10 @@ class MCPPolicyCache:
             if exc.code == 404:
                 # Flavor not configured — legitimate empty result.
                 return None
-            _log.debug("preflight mcp policy fetch failed: %s %s", scope_segment, exc)
+            log_fault(_log, failed, exc)
             return None
-        except Exception:
-            _log.debug("preflight mcp policy fetch errored", exc_info=True)
+        except Exception as fault:
+            log_fault(_log, failed, fault)
             return None
 
     def _parse_policy(

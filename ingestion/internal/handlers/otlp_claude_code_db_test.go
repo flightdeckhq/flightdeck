@@ -27,8 +27,8 @@ func newClaudeCodeSessionID(t *testing.T) string {
 
 // seedClosedChild stores an open root and its sub-agent, closed at
 // endedAt, with the sub-agent's session_start and session_end events at
-// the given dates, as the worker leaves them in the moment between
-// closing the row and storing the end's event. The rows go when the test
+// the given dates, as an earlier release that closed the row before it
+// stored the end's event could leave them. The rows go when the test
 // ends.
 func seedClosedChild(t *testing.T, db *storage.DB, rootID, childID string, endedAt time.Time, starts, ends []time.Time) {
 	t.Helper()

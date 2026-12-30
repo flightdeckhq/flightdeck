@@ -22,7 +22,8 @@ def test_patch_warns_when_mcp_installed_but_unimportable(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(mcp_interceptor, "_MCP_AVAILABLE", False)
-    monkeypatch.setattr(mcp_interceptor, "_MCP_IMPORT_ERROR", "cannot import name 'McpError'")
+    failed = ImportError("cannot import name 'McpError'")
+    monkeypatch.setattr(mcp_interceptor, "_MCP_IMPORT_ERROR", failed)
     monkeypatch.setattr(mcp_interceptor, "_installed_mcp_version", lambda: "2.1.0")
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
         mcp_interceptor.patch_mcp_classes(quiet=True)
@@ -30,7 +31,7 @@ def test_patch_warns_when_mcp_installed_but_unimportable(
     assert len(warnings) == 1
     message = warnings[0].getMessage()
     assert "2.1.0" in message
-    assert "cannot import name 'McpError'" in message
+    assert "(ImportError)" in message
     assert mcp_interceptor._MCP_SUPPORTED_RANGE in message
 
 

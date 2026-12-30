@@ -66,6 +66,17 @@ func (r *clientRun) process(events ...consumer.EventPayload) {
 	}
 }
 
+// closeWithoutEnd closes the run with end and removes the stored end:
+// the row a release that closed it before it stored the event could
+// leave.
+func (r *clientRun) closeWithoutEnd(end consumer.EventPayload) {
+	r.t.Helper()
+	r.process(end)
+	if _, err := r.db.ExecContext(context.Background(), `DELETE FROM events WHERE id = $1`, end.ID); err != nil {
+		r.t.Fatalf("remove the stored end: %v", err)
+	}
+}
+
 func (r *clientRun) wantRow(what, state string, tokens int) {
 	r.t.Helper()
 	var gotState string
@@ -143,17 +154,15 @@ func TestProcess_LateCallCountsByItsDate(t *testing.T) {
 	}
 }
 
-// The worker closes a row before it stores the closing end's event. A
-// call that lands in between is redelivered and then counts.
+// A call that finds its run closed without a stored end is redelivered,
+// and counts once the end is there.
 func TestProcess_LateCallWaitsUntilItsEndIsStored(t *testing.T) {
 	eachClient(t, twoSourceClients, func(t *testing.T, r *clientRun) {
 		ctx := context.Background()
 		end := minutesAgo(1)
 		r.process(r.event("session_start", end.Add(-time.Minute), nil))
 		endEvent := r.event("session_end", end, nil)
-		if _, err := r.p.session.HandleSessionEnd(ctx, endEvent); err != nil {
-			t.Fatalf("close the row: %v", err)
-		}
+		r.closeWithoutEnd(endEvent)
 		skips := metrics.Snapshot()[metrics.ReasonClosedSessionSkip]
 		call := r.call(end.Add(-time.Second), 10)
 		if err := r.p.Process(ctx, call); !errors.Is(err, consumer.ErrRetryLater) {
@@ -174,9 +183,7 @@ func TestProcess_LateCallOnTheLastDeliverySaysItsTokensAreLeftOut(t *testing.T) 
 	eachClient(t, twoSourceClients, func(t *testing.T, r *clientRun) {
 		end := minutesAgo(1)
 		r.process(r.event("session_start", end.Add(-time.Minute), nil))
-		if _, err := r.p.session.HandleSessionEnd(context.Background(), r.event("session_end", end, nil)); err != nil {
-			t.Fatalf("close the row: %v", err)
-		}
+		r.closeWithoutEnd(r.event("session_end", end, nil))
 		var logged bytes.Buffer
 		previous := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
@@ -203,9 +210,7 @@ func TestProcess_LateCallOfAResumedRunIsComparedWithThatRunsEnd(t *testing.T) {
 		r.process(r.event("session_start", first.Add(-time.Minute), nil), r.event("session_end", first, nil),
 			r.event("session_start", second.Add(-time.Minute), nil))
 		endEvent := r.event("session_end", second, nil)
-		if _, err := r.p.session.HandleSessionEnd(ctx, endEvent); err != nil {
-			t.Fatalf("close the row: %v", err)
-		}
+		r.closeWithoutEnd(endEvent)
 		call := r.call(second.Add(-time.Second), 10)
 		if err := r.p.Process(ctx, call); !errors.Is(err, consumer.ErrRetryLater) {
 			t.Fatalf("before the second end is stored: err = %v, want ErrRetryLater", err)
@@ -291,9 +296,7 @@ func TestProcess_OtherClientsKeepTheirRules(t *testing.T) {
 		// Without a stored end the call is skipped at once too.
 		unstored := newClientRun(t, r.db, r.client)
 		unstored.process(unstored.event("session_start", end.Add(-time.Minute), nil))
-		if _, err := unstored.p.session.HandleSessionEnd(context.Background(), unstored.event("session_end", end, nil)); err != nil {
-			t.Fatal(err)
-		}
+		unstored.closeWithoutEnd(unstored.event("session_end", end, nil))
 		unstored.process(unstored.call(end.Add(-time.Second), 10))
 		unstored.wantRow("its end not stored", "closed", 0)
 	})

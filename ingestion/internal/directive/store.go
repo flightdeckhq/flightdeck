@@ -77,16 +77,19 @@ func queryTakePending(d storage.Dialect, n int) string {
 	for i := range params {
 		params[i] = "$" + strconv.Itoa(i+2)
 	}
+	return takeOldest(pendingFor(d, strings.Join(params, ", ")))
+}
+
+// takeOldest marks the oldest of the undelivered directives that pending
+// selects delivered and returns it.
+func takeOldest(pending string) string {
 	return `
 	UPDATE directives
 	SET delivered_at = $1
 	WHERE id = (
-		SELECT id FROM directives
-		WHERE (session_id IN (` + strings.Join(params, ", ") + `) OR (session_id IS NULL AND flavor = (
-			SELECT flavor FROM sessions WHERE session_id = $2
-		)))
-		AND delivered_at IS NULL
-		ORDER BY issued_at ASC, ` + d.InsertionOrder("", "id") + ` ASC
+		SELECT id FROM (` + pending + `
+		) AS pending
+		ORDER BY issued_at ASC, position ASC
 		LIMIT 1
 	)
 	AND delivered_at IS NULL
@@ -97,28 +100,45 @@ func queryTakePending(d storage.Dialect, n int) string {
 // scans it.
 const directiveColumns = `CAST(id AS TEXT), COALESCE(CAST(session_id AS TEXT), ''), action, COALESCE(reason, ''), degrade_to, grace_period_ms, payload`
 
+// orderColumns is what takeOldest orders the pending directives by.
+func orderColumns(d storage.Dialect) string {
+	return `id, issued_at, ` + d.InsertionOrder("", "id") + ` AS position`
+}
+
+// pendingFor selects the undelivered directives addressed to one of
+// sessions (a list of parameters), or to the flavor of the session $2
+// with no session. The two are branches of a UNION ALL, not terms of an
+// OR, for which SQLite reads every undelivered directive.
+//
+// Both branches search the index on session_id. The CAST keeps SQLite
+// from the one on flavor, which it prefers while it has no statistics on
+// the table: a directive for a session stores the flavor too, so that
+// index leads to every directive pending in the flavor. On Postgres the
+// CAST is a no-op.
+func pendingFor(d storage.Dialect, sessions string) string {
+	return `
+			SELECT ` + orderColumns(d) + ` FROM directives
+			WHERE session_id IN (` + sessions + `) AND delivered_at IS NULL
+			UNION ALL
+			SELECT ` + orderColumns(d) + ` FROM directives
+			WHERE session_id IS NULL AND CAST(flavor AS TEXT) = (
+				SELECT flavor FROM sessions WHERE session_id = $2
+			)
+			AND delivered_at IS NULL`
+}
+
 // queryTakePendingForRun is queryTakePending for the session $2 and every
 // session below it in the parent_session_id tree that is not closed. The
 // walk goes through closed sessions, which may have open ones under them,
 // and UNION, unlike UNION ALL, ends it should the parents form a cycle.
 //
-// The sub-agents' directives are a branch of their own, not one more OR
-// term: Postgres does not use the index on session_id for an OR with a
-// subquery in it and reads at least every pending directive instead.
+// The sub-agents' directives are a branch of their own too: Postgres does
+// not use the index on session_id for an OR with an IN (subquery) term
+// and reads at least every pending directive instead.
 func queryTakePendingForRun(d storage.Dialect) string {
-	columns := `id, issued_at, ` + d.InsertionOrder("", "id") + ` AS position`
-	return `
-	UPDATE directives
-	SET delivered_at = $1
-	WHERE id = (
-		SELECT id FROM (
-			SELECT ` + columns + ` FROM directives
-			WHERE (session_id = $2 OR (session_id IS NULL AND flavor = (
-				SELECT flavor FROM sessions WHERE session_id = $2
-			)))
-			AND delivered_at IS NULL
+	return takeOldest(pendingFor(d, "$2") + `
 			UNION ALL
-			SELECT ` + columns + ` FROM directives
+			SELECT ` + orderColumns(d) + ` FROM directives
 			WHERE session_id IN (
 				WITH RECURSIVE below(session_id, state) AS (
 					SELECT session_id, state FROM sessions WHERE parent_session_id = $2
@@ -128,13 +148,7 @@ func queryTakePendingForRun(d storage.Dialect) string {
 				)
 				SELECT session_id FROM below WHERE state <> 'closed'
 			)
-			AND delivered_at IS NULL
-		) AS pending
-		ORDER BY issued_at ASC, position ASC
-		LIMIT 1
-	)
-	AND delivered_at IS NULL
-	RETURNING ` + directiveColumns
+			AND delivered_at IS NULL`)
 }
 
 // LookupPending returns the oldest undelivered directive for the sessions

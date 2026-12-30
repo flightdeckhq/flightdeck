@@ -574,3 +574,65 @@ func TestLookupPendingForRunDeliversOnce(t *testing.T) {
 		}
 	})
 }
+
+// On SQLite both lookups search the index on session_id, with and
+// without statistics on the table: neither reads the directives pending
+// for other sessions, those of the session's own flavor included.
+func TestLookupsReadOnlyTheirOwnDirectivesOnSQLite(t *testing.T) {
+	ctx := context.Background()
+	db := storagetest.OpenSQLite(t)
+	s := NewStore(db)
+	session, listed := randomUUID(t), randomUUID(t)
+	flavor := "directive-plan"
+	seedSession(t, db, session, flavor)
+	for range 200 {
+		seedDirective(t, db, randomUUID(t), flavor, "shutdown", time.Now().UTC(), "")
+	}
+	now := time.Now().UTC()
+	lookups := []struct {
+		name, query string
+		args        []any
+		searches    int // of directives, the UPDATE's own by id aside
+	}{
+		{"one session", s.takePending[0], []any{now, session}, 2},
+		{"two sessions", s.takePending[1], []any{now, session, listed}, 2},
+		{"a run", s.takePendingForRun, []any{now, session}, 3},
+	}
+	for _, statistics := range []bool{false, true} {
+		if statistics {
+			if _, err := db.ExecContext(ctx, `ANALYZE directives`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, l := range lookups {
+			t.Run(fmt.Sprintf("%s, statistics %v", l.name, statistics), func(t *testing.T) {
+				rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+l.query, l.args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = rows.Close() }()
+				var plan []string
+				searches := 0
+				for rows.Next() {
+					var id, parent, unused int
+					var step string
+					if err := rows.Scan(&id, &parent, &unused, &step); err != nil {
+						t.Fatal(err)
+					}
+					plan = append(plan, step)
+					if strings.HasPrefix(step, "SEARCH directives USING INDEX directives_session_pending_idx (session_id=?)") {
+						searches++
+					} else if strings.Contains(step, " directives ") && !strings.HasSuffix(step, "(id=?)") || step == "SCAN directives" {
+						t.Errorf("reads directives by %q", step)
+					}
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatal(err)
+				}
+				if searches != l.searches {
+					t.Errorf("%d searches by session, want %d; plan:\n%s", searches, l.searches, strings.Join(plan, "\n"))
+				}
+			})
+		}
+	}
+}

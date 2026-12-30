@@ -685,13 +685,15 @@ def test_no_content_with_capture_off_and_none_made_up_with_it_on(
     sent.request = json.dumps(kwargs)
     assert InteractionsProvider(sent=sent).extract_content(kwargs, _interaction()) is None
     assert caplog.records == []
-    # Not recorded, or not JSON: no content, one warning without the value.
+    # Not recorded, or not JSON: no content, a warning without the value.
     for request in (None, SECRET):
         sent.request = request
         provider = InteractionsProvider(capture_prompts=True, sent=sent)
         with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"):
             assert provider.extract_content(kwargs, _interaction()) is None
-    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+    unrecorded, not_json = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "could not be read as the provider received it" in unrecorded
+    assert "reported without it (JSONDecodeError at providers/google_interactions.py:" in not_json
     assert SECRET not in caplog.text
 
 

@@ -100,8 +100,8 @@ def test_a_call_waits_for_an_end_that_is_not_stored_yet(client_type: str) -> Non
         timeout=PROCESSING_TIMEOUT_SECS,
         msg=f"{client_type} session {run.sid} started",
     )
-    # The state between the worker's two writes for an end: the row is
-    # closed, the end's event is not there.
+    # What a release that closed a row before it stored the end's event
+    # could leave: the row is closed, the event is not there.
     exec_sql(
         "UPDATE sessions SET state = 'closed' WHERE session_id = :'sid'::uuid",
         sid=run.sid,

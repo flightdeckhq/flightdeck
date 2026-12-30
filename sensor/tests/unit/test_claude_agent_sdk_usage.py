@@ -122,6 +122,18 @@ def test_a_split_or_estimated_call_states_no_thinking() -> None:
     assert (first.reasoning, last.reasoning, last.source) == (None, None, "split")
 
 
+def test_an_output_that_holds_a_call_that_was_missed_is_an_estimate() -> None:
+    run = _Run()
+    run.ledger.missed()
+    last, unlisted = run.result(
+        _result(300, {A: _entry(300, 10)}, thinking=120), _call(A, 3, 80, uncached=10)
+    )
+    assert (last, unlisted) == ((300, "estimated"), {})
+    # The next turn missed none.
+    last, _ = run.result(_result(50, {A: _entry(350, 20)}), _call(A, 3, 10, uncached=10))
+    assert last == (50, None)
+
+
 def test_a_turn_that_changed_model_does_not_count_the_first_models_output_twice() -> None:
     run = _Run()
     run.call(_call(A, 5, 200))

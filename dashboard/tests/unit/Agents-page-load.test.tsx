@@ -18,18 +18,23 @@ vi.mock("@/lib/api", () => ({
   wsAccessTokenQuery: () => "token=test",
 }));
 
-import { fetchFleet } from "@/lib/api";
+import { fetchAgentSummary, fetchFleet } from "@/lib/api";
+import { __resetAgentSummaryCacheForTests } from "@/hooks/useAgentSummary";
 import { Agents } from "@/pages/Agents";
 import { useFleetStore } from "@/store/fleet";
 import type { AgentSummary } from "@/lib/types";
 
-/** A live stream that never opens, so no update starts a load. */
+/** A live stream that brings no update, so none starts a load, and opens
+ *  only when a test says so. */
 class QuietSocket {
+  static last: QuietSocket;
   onopen: (() => void) | null = null;
   onmessage: ((e: MessageEvent) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  constructor(public url: string) {}
+  constructor(public url: string) {
+    QuietSocket.last = this;
+  }
   close() {}
 }
 
@@ -100,6 +105,7 @@ function renderAgents({ strict = false } = {}) {
 beforeEach(() => {
   vi.stubGlobal("WebSocket", QuietSocket);
   fetchFleetMock.mockReset();
+  __resetAgentSummaryCacheForTests();
   useFleetStore.setState({ agents: [], flavors: [], loading: false, error: null });
 });
 
@@ -145,5 +151,37 @@ describe("the Agents page loads the roster once per visit", () => {
     expect(screen.getByTestId("agent-row-agent-b")).toBeTruthy();
     await settle();
     expect(fetchFleetMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the Agents page asks for each agent's summary once per visit", () => {
+  it("when the page's stream has opened, after the roster, and again on the next visit", async () => {
+    const summaries = vi.mocked(fetchAgentSummary);
+    const figures = { tokens: 100, errors: 0, sessions: 1, cost_usd: 0, latency_p50_ms: 50, latency_p95_ms: 200 };
+    summaries.mockImplementation(async (agentId) => ({
+      agent_id: agentId,
+      period: "7d",
+      bucket: "day",
+      totals: { ...figures, partial_estimate: false, models_unpriced: [], billing_modes: [] },
+      series: [],
+    }));
+    answerLoads(async () => roster([agent("agent-a"), agent("agent-b")]));
+
+    for (const visit of [1, 2]) {
+      summaries.mockClear();
+      const page = renderAgents();
+      // The second visit draws its rows at once, from the roster it kept.
+      await settle();
+      expect(screen.getByTestId("agent-row-agent-a")).toBeTruthy();
+      expect(fetchFleetMock).toHaveBeenCalledTimes(visit);
+      expect(summaries).not.toHaveBeenCalled();
+
+      act(() => QuietSocket.last.onopen?.());
+      await settle();
+      expect(summaries.mock.calls.map(([agentId]) => agentId).sort()).toEqual(["agent-a", "agent-b"]);
+      page.unmount();
+      await settle();
+      expect(summaries).toHaveBeenCalledTimes(2);
+    }
   });
 });

@@ -34,6 +34,7 @@ from flightdeck_sensor.core.exceptions import (
     DirectiveError,
     MCPPolicyBlocked,
 )
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import (
     DirectiveParameter,
@@ -1407,12 +1408,8 @@ def _patch_pending() -> None:
                     continue
                 try:
                     _patch_sdk(target, quiet)
-                except Exception:
-                    _log.warning(
-                        "flightdeck_sensor: patching %s failed; its calls are not metered",
-                        target.module,
-                        exc_info=True,
-                    )
+                except Exception as exc:
+                    log_fault(_log, f"patch {target.module}; its calls are not metered", exc)
         finally:
             _patch_lock.release()
 

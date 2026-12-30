@@ -193,9 +193,8 @@ def test_run_rows_carry_the_newest_ends_reason() -> None:
         assert reasons() == {"sessions": reason, "fleet": reason}
 
     def wait_for_ends(count: int) -> None:
-        # The reason is read from the stored end, which the worker writes
-        # after it has closed the row: a closed row alone may still show
-        # the reason from before.
+        # The reason is read from the latest stored end: a row that was
+        # closed before may still show the reason from then.
         def stored() -> bool:
             events = get_session_detail(sid)["events"]
             return sum(e["event_type"] == "session_end" for e in events) == count

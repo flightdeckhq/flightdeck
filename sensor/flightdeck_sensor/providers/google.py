@@ -38,6 +38,7 @@ from datetime import UTC
 from typing import Any
 
 from flightdeck_sensor.core.containers import dict_copy
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
 from flightdeck_sensor.providers.protocol import (
@@ -286,8 +287,8 @@ def _dump_response(response: Any, *, by_alias: bool = False) -> dict[str, Any]:
                 exclude=set(_SDK_RESPONSE_FIELDS),
                 warnings=False,
             )
-        except Exception:
-            _log.debug("google response dump failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a Gemini response", exc)
             return {}
         return dumped if isinstance(dumped, dict) else {}
     return {}
@@ -542,8 +543,8 @@ class GoogleProvider:
                 len(text) // _CHARS_PER_TOKEN_ESTIMATE + payloads * _INLINE_DATA_TOKEN_ALLOWANCE,
                 "heuristic",
             )
-        except Exception:
-            _log.debug("google estimate failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "estimate a call's tokens", exc)
             return 0, "none"
 
     # -- response ------------------------------------------------------
@@ -676,8 +677,8 @@ class GoogleProvider:
                     )
                 )
             return invocations
-        except Exception:
-            _log.debug("extract_tool_invocations failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a response's tool calls; none is reported", exc)
             return []
 
     # -- content -------------------------------------------------------
@@ -764,6 +765,6 @@ class GoogleProvider:
                 captured_at=now,
                 input=sent.get(_CONTENTS),
             )
-        except Exception:
-            _log.debug("extract_content failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None

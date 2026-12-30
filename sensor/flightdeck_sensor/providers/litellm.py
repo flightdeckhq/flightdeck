@@ -26,9 +26,10 @@ from datetime import UTC
 from typing import Any
 
 from flightdeck_sensor.core.containers import dict_copy
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import field as _field
-from flightdeck_sensor.providers._access import stored_vector, vector_dimension
+from flightdeck_sensor.providers._access import stored_vector, token_count, vector_dimension
 from flightdeck_sensor.providers.protocol import (
     PromptContent,
     StreamAccumulator,
@@ -59,8 +60,13 @@ def _assembled_response(stream: Any) -> dict[str, Any] | None:
         if "usage" not in dumped and usage is not None and hasattr(usage, "model_dump"):
             dumped["usage"] = usage.model_dump()
         return dumped
-    except Exception:
-        _log.debug("stream_chunk_builder failed; storing the assembled text", exc_info=True)
+    except Exception as exc:
+        log_fault(
+            _log,
+            "assemble a litellm stream; storing the text of its chunks",
+            exc,
+            level=logging.DEBUG,
+        )
         return None
 
 
@@ -206,12 +212,14 @@ class LitellmProvider:
 
             messages = request_kwargs.get("messages", [])
             model = request_kwargs.get("model", "")
-            count: int = _litellm.token_counter(model=model, messages=messages)
-            return count, "tiktoken"
-        except Exception:
-            _log.debug(
-                "litellm.token_counter failed, falling back to char heuristic",
-                exc_info=True,
+            count = _litellm.token_counter(model=model, messages=messages)
+            return token_count(count), "tiktoken"
+        except Exception as exc:
+            log_fault(
+                _log,
+                "count a call's tokens with litellm; estimating them from its characters",
+                exc,
+                level=logging.DEBUG,
             )
 
         try:
@@ -354,8 +362,7 @@ class LitellmProvider:
                 return details.cost_reported
             return 0.0 if _call_is_free(chat) else None
         except Exception as exc:
-            # Class name only: the exception text can echo content.
-            _log.debug("reading a litellm stream's cost failed (%s)", type(exc).__name__)
+            log_fault(_log, "read the cost of a litellm stream", exc, level=logging.DEBUG)
             return None
 
     def usage_from_finished_stream(self, stream: Any) -> TokenUsage | None:
@@ -544,8 +551,8 @@ class LitellmProvider:
                 event_id="",
                 captured_at=now_iso,
             )
-        except Exception:
-            _log.debug("extract_content failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None
 
     def get_model(self, request_kwargs: dict[str, Any]) -> str:
@@ -629,8 +636,8 @@ class LitellmProvider:
                     )
                 )
             return invocations
-        except Exception:
-            _log.debug("extract_tool_invocations failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a response's tool calls; none is reported", exc)
             return []
 
 
@@ -923,8 +930,8 @@ class LitellmTextCompletionProvider(LitellmProvider):
                 captured_at=datetime.now(UTC).isoformat(),
                 input=request_kwargs.get("prompt"),
             )
-        except Exception:
-            _log.debug("extract_content failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None
 
 
@@ -1132,8 +1139,8 @@ class LitellmResponsesProvider(LitellmProvider):
                     )
                 )
             return invocations
-        except Exception:
-            _log.debug("extract_tool_invocations failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a response's tool calls; none is reported", exc)
             return []
 
     def extract_content(
@@ -1164,6 +1171,6 @@ class LitellmResponsesProvider(LitellmProvider):
                 captured_at=datetime.now(UTC).isoformat(),
                 input=request_kwargs.get("input"),
             )
-        except Exception:
-            _log.debug("extract_content failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None

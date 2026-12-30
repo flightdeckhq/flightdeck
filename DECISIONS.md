@@ -2343,3 +2343,36 @@ rest, in every backup); dropping the whole tool entry (nobody could see that the
 tool was offered); replacing the values on the server (they would have left the
 process, and lie in the message bus's file for days); any field named like a
 secret (a function's own parameters are content).
+
+## D349 -- One pending stop per session is checked by the statement that writes it, not by a unique index
+
+**Date:** 2026-12-30
+**Decision:** a call past a block limit writes a `shutdown` for its session
+only while none is pending for it, and the INSERT itself makes that check.
+The schema has no unique index for it. Two worker replicas that evaluate two
+calls of one session at the same moment can therefore write one stop each.
+**Why:** directives never expire, so a database in use can already hold two
+pending stops for a session, and creating the index would fail there. An
+operator's stop must also be accepted beside the limit's.
+**Rejected alternative:** a partial unique index on `session_id` for pending
+stops (for both reasons; its migration would first have to delete users'
+rows); locking the session's row before the check, which closes the gap
+between replicas (one more statement and a lock for every call past a limit,
+to save a second stop that does no harm).
+
+## D350 -- The sensor logs a fault's class and place, never its text or a traceback
+
+**Date:** 2026-12-30
+**Decision:** a line the Python sensor logs about an exception it caught holds
+what it failed to do, the exception's class name and the innermost frame inside
+the package (file and line), at every level and whatever `capture_prompts` says,
+except the transport's lines that say why the control plane cannot be reached,
+which quote the connection's own error. A test reads the source for any other.
+**Why:** the exception of a parser, a serializer or a provider SDK quotes what it
+was given, and a traceback shows the last line of that text, so both carry a
+prompt into the application's log with capture off. The file and line are enough
+to find the fault in the sensor's own code.
+**Rejected alternative:** a traceback at DEBUG level (an application that turns
+debug logging on has not asked for prompts in its log); the text when capture is
+on (capture says what goes to Flightdeck, not to a log file); a list of exception
+classes thought safe (it is wrong the day an SDK adds a message).

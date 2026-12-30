@@ -376,12 +376,12 @@ const queryOTLPSessionEnds = `
 // closed one whose end is unknown maps to the zero time. sessionIDs must
 // be canonical UUIDs.
 //
-// The worker closes a row before it stores the closing session_end's
-// event, so for that moment the latest stored end is the previous run's
-// (or there is none): a start stored after it, the current run's, says
-// so, and the row's ended_at, which the close just set, stands in. That
-// is on the worker's clock, later than the end, so a late record still
-// reads as late.
+// The worker closes a row and stores the closing session_end's event
+// together. On a row an earlier release closed without storing its end,
+// the latest stored end is the previous run's (or there is none): a start
+// stored after it, the current run's, says so, and the row's ended_at,
+// which the close set, stands in. That is on the worker's clock, later
+// than the end, so a late record still reads as late.
 func (s *Store) OTLPSessionEnds(ctx context.Context, sessionIDs []string) (map[string]time.Time, error) {
 	ids := make([]string, len(sessionIDs))
 	for i, id := range sessionIDs {

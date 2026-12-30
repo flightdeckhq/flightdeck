@@ -13,6 +13,7 @@ from typing import Any
 
 from flightdeck_sensor.core.containers import dict_copy
 from flightdeck_sensor.core.errors import REQUEST_ID_MAX_LEN
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.types import CallDetails, TokenUsage
 from flightdeck_sensor.providers._access import (
     UNREADABLE,
@@ -226,8 +227,12 @@ class _ResponsesStreamAccumulator:
             try:
                 self._state.handle_event(event)
             except Exception as exc:
-                # Class name only: the exception text can echo the event.
-                _log.debug("responses partial snapshot dropped (%s)", type(exc).__name__)
+                log_fault(
+                    _log,
+                    "follow a Responses stream; its last event still carries the response",
+                    exc,
+                    level=logging.DEBUG,
+                )
                 self._state = None
 
     def message(self) -> Any | None:
@@ -775,8 +780,12 @@ class OpenAIProvider:
                     return None
                 return _ChatStreamAccumulator()
             return _ResponsesStreamAccumulator(partial=self._capture_prompts)
-        except Exception:
-            _log.debug("stream accumulator unavailable", exc_info=True)
+        except Exception as exc:
+            log_fault(
+                _log,
+                "assemble a stream; the call is reported without its response and tool calls",
+                exc,
+            )
             return None
 
     def text_from_stream_chunk(self, chunk: Any) -> str | None:
@@ -909,8 +918,8 @@ class OpenAIProvider:
                 event_id="",  # Filled by caller
                 captured_at=now_iso,
             )
-        except Exception:
-            _log.debug("extract_content failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a call's content; it is reported without it", exc)
             return None
 
     def get_model(self, request_kwargs: dict[str, Any]) -> str:
@@ -1009,8 +1018,8 @@ class OpenAIProvider:
                     )
                 )
             return invocations
-        except Exception:
-            _log.debug("extract_tool_invocations failed", exc_info=True)
+        except Exception as exc:
+            log_fault(_log, "read a response's tool calls; none is reported", exc)
             return []
 
     def _responses_tool_invocations(self, output: Any) -> list[ToolInvocation]:
@@ -1056,6 +1065,7 @@ class OpenAIProvider:
                     )
                 )
             except Exception as exc:
-                # Class name only: the exception text can echo the item.
-                _log.debug("responses output item skipped (%s)", type(exc).__name__)
+                log_fault(
+                    _log, "read an item of a response; a tool call in it is not reported", exc
+                )
         return invocations

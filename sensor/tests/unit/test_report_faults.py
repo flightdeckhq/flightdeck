@@ -1,8 +1,8 @@
 """A fault of the sensor's own while it builds or sends a call's report
 costs that report: the caller gets what the call returned or raised, and
-one WARNING names the fault's class. What the sensor raises on purpose to
-stop a call passes, and so does what is not an ``Exception``
-(ARCHITECTURE.md, the sensor's design principles).
+one WARNING names the fault's class and its place in the sensor. What the
+sensor raises on purpose to stop a call passes, and so does what is not an
+``Exception`` (ARCHITECTURE.md, the sensor's design principles).
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from flightdeck_sensor.core.exceptions import (
 from flightdeck_sensor.core.policy import PolicyCache
 from flightdeck_sensor.interceptor import base
 from flightdeck_sensor.providers.openai import OpenAIProvider
+from tests.unit.test_fault_log_lines import without_place
 from tests.unit.test_one_shot_iterables import (
     OPENAI_MODEL,
     PROMPT,
@@ -90,7 +91,8 @@ def _raising(exc: BaseException) -> Callable[..., Any]:
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     assert SECRET not in caplog.text
-    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    lines = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    return [without_place(line) for line in lines]
 
 
 # ----- the caller's result -----------------------------------------------------

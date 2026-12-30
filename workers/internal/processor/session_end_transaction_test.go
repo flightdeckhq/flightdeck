@@ -81,6 +81,24 @@ func wantEndRow(t *testing.T, db *storage.DB, what, sessionID string, want endRo
 	}
 }
 
+// endCounts is how many ends were counted as closing nothing: on a row
+// closed already, and on one opened by a later start.
+type endCounts struct{ duplicate, superseded uint64 }
+
+func readEndCounts() endCounts {
+	s := metrics.Snapshot()
+	return endCounts{s[metrics.ReasonClosedSessionSkip], s[metrics.ReasonSupersededSessionEnd]}
+}
+
+// wantCountedSince compares what was counted since before with want.
+func wantCountedSince(t *testing.T, what string, before, want endCounts) {
+	t.Helper()
+	now := readEndCounts()
+	if got := (endCounts{now.duplicate - before.duplicate, now.superseded - before.superseded}); got != want {
+		t.Errorf("%s: counted %+v, want %+v", what, got, want)
+	}
+}
+
 // startedRun processes the session_start (stream sequence 1) of a new
 // capture-on run and returns the run's session_end at sequence 5.
 func startedRun(t *testing.T, db *storage.DB, p *Processor) (end consumer.EventPayload) {
@@ -121,15 +139,13 @@ func TestProcess_ASessionEndThatCannotBeStoredLeavesTheRunOpen(t *testing.T) {
 		}
 
 		lift()
-		skips := metrics.Snapshot()[metrics.ReasonClosedSessionSkip]
+		before := readEndCounts()
 		process(t, p, end)
 		wantEndRow(t, db, "redelivered", end.SessionID, endRow{state: "closed", ended: true, closedSeq: 5, storedEnds: 1})
 		if p.policy.HasFired(end.SessionID, "warn") {
 			t.Error("the closed run kept its policy state")
 		}
-		if got := metrics.Snapshot()[metrics.ReasonClosedSessionSkip] - skips; got != 0 {
-			t.Errorf("the end that closed the run was counted as a duplicate %d times", got)
-		}
+		wantCountedSince(t, "the end that closed the run", before, endCounts{})
 	})
 }
 
@@ -166,33 +182,91 @@ func TestProcess_ASessionEndAndItsContentAreOneWrite(t *testing.T) {
 }
 
 // An end that closes nothing is stored all the same: a duplicate of the
-// end that closed the run, and one published before the row's current
-// run began.
+// end that closed the run, whether it was published after that end or
+// before it, and one published before the row's current run began. Only
+// the last is counted as superseded.
 func TestProcess_AnEndThatClosesNothingIsStored(t *testing.T) {
 	each(t, func(t *testing.T, db *storage.DB) {
 		p := newTestProcessor(db)
 		end := startedRun(t, db, p)
 		process(t, p, end)
 
+		before := readEndCounts()
 		later := end
 		later.ID, later.StreamSeq = randomID(t), 7
 		process(t, p, later)
 		wantEndRow(t, db, "a later end", end.SessionID, endRow{state: "closed", ended: true, closedSeq: 7, storedEnds: 2})
+		wantCountedSince(t, "a later end", before, endCounts{duplicate: 1})
 		earlier := end
 		earlier.ID, earlier.StreamSeq = randomID(t), 3
 		process(t, p, earlier)
 		wantEndRow(t, db, "an earlier end", end.SessionID, endRow{state: "closed", ended: true, closedSeq: 7, storedEnds: 3})
+		wantCountedSince(t, "an earlier end", before, endCounts{duplicate: 2})
 
 		resumed := end
 		resumed.ID, resumed.EventType, resumed.StreamSeq = randomID(t), "session_start", 9
 		process(t, p, resumed)
 		superseded := end
 		superseded.ID, superseded.StreamSeq = randomID(t), 8
-		before := metrics.Snapshot()[metrics.ReasonSupersededSessionEnd]
 		process(t, p, superseded)
 		wantEndRow(t, db, "an end of the run before", end.SessionID, endRow{state: "active", storedEnds: 4})
-		if got := metrics.Snapshot()[metrics.ReasonSupersededSessionEnd] - before; got != 1 {
-			t.Errorf("superseded_session_end counted %d times, want 1", got)
+		wantCountedSince(t, "an end of the run before", before, endCounts{duplicate: 2, superseded: 1})
+	})
+}
+
+// An end that reaches the worker before its session has a row waits for
+// it, and closes the run once the start has written the row.
+func TestProcess_AnEndAheadOfItsStartClosesTheRunWhenRedelivered(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		p := newTestProcessor(db)
+		sessionID := randomID(t)
+		agentID := seedAgent(t, db, "coding", "flightdeck_sensor", "session-end-test")
+		cleanupSession(t, db, sessionID)
+		start := startEvent(sessionID, agentID, true)
+		start.StreamSeq = 1
+		end := start
+		end.ID, end.EventType, end.StreamSeq = randomID(t), "session_end", 5
+
+		before := readEndCounts()
+		if err := p.Process(context.Background(), end); !errors.Is(err, consumer.ErrRetryLater) {
+			t.Fatalf("an end without a row: err = %v, want ErrRetryLater", err)
 		}
+		process(t, p, start)
+		wantEndRow(t, db, "started", sessionID, endRow{state: "active"})
+		process(t, p, end)
+		wantEndRow(t, db, "the end redelivered", sessionID, endRow{state: "closed", ended: true, closedSeq: 5, storedEnds: 1})
+		wantCountedSince(t, "the end redelivered", before, endCounts{})
+	})
+}
+
+// A row that no agent owns is claimed before its end is stored, so an end
+// the database refuses leaves the run open and owned, and its redelivery
+// closes the run without counting it for the agent again.
+func TestProcess_AStubWhoseEndIsRefusedIsClaimedOnce(t *testing.T) {
+	each(t, func(t *testing.T, db *storage.DB) {
+		p := newTestProcessor(db)
+		f := newStubFamily(t, db)
+		process(t, p, f.childStart())
+		end := f.parentEvent("session_end")
+		end.ID, end.StreamSeq = randomID(t), 5
+
+		lift := refuseInserts(t, db, "events", f.parentSID, isSessionEnd)
+		want := func(what string, row endRow) {
+			t.Helper()
+			wantEndRow(t, db, what, f.parentSID, row)
+			if owner := sessionOwner(t, db, f.parentSID); owner != f.parentAgent {
+				t.Errorf("%s: owner = %q, want %s", what, owner, f.parentAgent)
+			}
+			if n := agentSessions(t, db, f.parentAgent); n != 1 {
+				t.Errorf("%s: total_sessions = %d, want 1", what, n)
+			}
+		}
+		if err := p.Process(context.Background(), end); err == nil {
+			t.Fatal("the database's refusal was not returned")
+		}
+		want("refused", endRow{state: "active"})
+		lift()
+		process(t, p, end)
+		want("redelivered", endRow{state: "closed", ended: true, closedSeq: 5, storedEnds: 1})
 	})
 }

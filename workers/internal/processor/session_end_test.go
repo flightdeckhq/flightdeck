@@ -17,13 +17,15 @@ const testEndSeq uint64 = 101
 
 // scriptedSession stands in for the database: lookup answers with the
 // scripted state, insert records the sequence it was given and answers
-// with the scripted outcome. Either can fail. owner reports the row as
-// owned by an agent, so no claim runs, and records each read.
+// with the scripted outcome. Either can fail. lookups counts the reads of
+// the row's state. owner reports the row as owned by an agent, so no
+// claim runs, and records each read.
 type scriptedSession struct {
 	state      sessionLookup
 	outcome    writer.EndOutcome
 	lookupErr  error
 	insertErr  error
+	lookups    int
 	inserted   []uint64
 	ownerReads []string
 }
@@ -37,6 +39,7 @@ func (s *scriptedSession) insert(_ context.Context, _ writer.EventRow, _ json.Ra
 }
 
 func (s *scriptedSession) lookup(context.Context, string) (sessionLookup, error) {
+	s.lookups++
 	if s.lookupErr != nil {
 		return sessionLookupMissing, s.lookupErr
 	}
@@ -64,9 +67,9 @@ func sessionEndEvent(finalDelivery bool) consumer.EventPayload {
 }
 
 // A session_end as clients send it carries the agent identity. The end
-// path reads the row's owner once it has found the row (to claim a
-// parent stub no agent owns), and never for an end that found none or
-// could not look.
+// path looks for the row once, reads its owner once it has found it (to
+// claim a parent stub no agent owns), and never for an end that found
+// none or could not look. It stores nothing itself.
 func TestHandleSessionEnd_ReadsTheOwnerOnlyOnceTheRowExists(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -101,6 +104,9 @@ func TestHandleSessionEnd_ReadsTheOwnerOnlyOnceTheRowExists(t *testing.T) {
 			case !errors.Is(err, tc.wantErr):
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
+			if tc.session.lookups != 1 || len(tc.session.inserted) != 0 {
+				t.Errorf("%d lookups and %d stores, want one lookup and no store", tc.session.lookups, len(tc.session.inserted))
+			}
 			if len(tc.session.ownerReads) != tc.wantReads {
 				t.Fatalf("owner read %d times, want %d", len(tc.session.ownerReads), tc.wantReads)
 			}
@@ -134,6 +140,9 @@ func TestStoreSessionEnd_ReportsWhatTheEndDid(t *testing.T) {
 			}
 			if len(s.inserted) != 1 || s.inserted[0] != testEndSeq {
 				t.Errorf("stored with sequences %v, want one store with %d", s.inserted, testEndSeq)
+			}
+			if s.lookups != 0 {
+				t.Errorf("storing the end looked the row up %d times more", s.lookups)
 			}
 			got := metrics.Snapshot()
 			if got[metrics.ReasonClosedSessionSkip] != tc.duplicate || got[metrics.ReasonSupersededSessionEnd] != tc.superseded {
@@ -215,6 +224,9 @@ func TestProcess_AcksADroppedSessionEndWithoutInsertingIt(t *testing.T) {
 	if got := metrics.Snapshot()[metrics.ReasonOrphanSessionEnd]; got != 1 {
 		t.Fatalf("expected one orphan_session_end drop, got %d", got)
 	}
+	if len(s.inserted) != 0 {
+		t.Fatalf("a dropped end was stored %d times", len(s.inserted))
+	}
 }
 
 func TestProcess_PassesARetryRequestToTheConsumer(t *testing.T) {
@@ -225,5 +237,8 @@ func TestProcess_PassesARetryRequestToTheConsumer(t *testing.T) {
 	err := p.Process(context.Background(), sessionEndEvent(false))
 	if !errors.Is(err, consumer.ErrRetryLater) {
 		t.Fatalf("expected ErrRetryLater to reach the consumer unchanged, got %v", err)
+	}
+	if len(s.inserted) != 0 {
+		t.Fatalf("an end waiting for its row was stored %d times", len(s.inserted))
 	}
 }

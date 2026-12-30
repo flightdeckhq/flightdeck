@@ -2392,3 +2392,21 @@ nothing there marks this field as content that has to be removed.
 captured content in one mode and not in the other, and capture is about model
 calls, which the handler's author does not think of); cutting the text short (the
 beginning quotes as well as the rest).
+
+## D352 -- A signal that lands as the main thread enters a blocking call waits for the call; no wakeup fd
+
+**Date:** 2026-12-30
+**Decision:** extends D295. The sensor does not close CPython's gap for the
+first delivery of a signal: a SIGTERM that arrives between Python's last look
+for signals and a blocking call's system call takes effect when the call
+returns. It is documented, and a test pins it.
+**Why:** the gap is microseconds wide, and every Python program with a signal
+handler has it: of signals aimed at it (sent as the process goes to sleep)
+about 1 in 10,000 landed there, on 3.11 and 3.15 alike, with no sensor.
+**Rejected alternative:** `signal.set_wakeup_fd`, read by another thread: a
+process has one, which asyncio takes for its own signal handlers and leaves
+unset after them, and a forked child has the same one until a fork hook clears
+it, so a SIGTERM the child gets before that is read in the parent as its own.
+Blocking the signal in every thread and waiting for it in one
+(`signal.sigwait`): child processes inherit the block, so a program the
+application starts no longer stops on SIGTERM.

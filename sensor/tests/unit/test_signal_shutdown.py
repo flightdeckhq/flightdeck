@@ -10,9 +10,11 @@ session_end is out, and again until it takes effect: one that lands as
 the main thread enters a blocking call is acted on only when the call
 returns). The drain thread waits for a lock the interrupted
 code may hold only briefly, and does without it: on Python 3.13 that code
-may never release it. The subprocess tests send real signals to a child;
-the in-process ones pin the hand-off and the handler's decisions without
-a signal.
+may never release it. The one lock it cannot do without is a log
+handler's: it logs nothing before session_end is out, and when it was
+already waiting for that lock the directive thread ends the process. The
+subprocess tests send real signals to a child; the in-process ones pin the
+hand-off and the handler's decisions without a signal.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from flightdeck_sensor.core import faults
 from flightdeck_sensor.core import session as session_module
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import Directive, DirectiveAction, SensorConfig
@@ -38,13 +41,25 @@ from flightdeck_sensor.transport import client as client_module
 from flightdeck_sensor.transport.client import (
     SHUTDOWN_LIMIT_SECS,
     SHUTDOWN_TIMEOUT_SECS,
+    SIGNAL_EXIT_LIMIT_SECS,
     ControlPlaneClient,
     DrainShutdown,
     EventQueue,
     _EventStore,
 )
 from tests.unit._child_process import CaptureServer, child_env, finish, read_until, start_child
-from tests.unit._signal_child import BUSY, INFLIGHT_EVENT_TYPE, SIGINT_DEFAULT
+from tests.unit._signal_child import (
+    BOTH_BY_A_DIRECTIVE,
+    BOTH_BY_A_LINE,
+    BUSY,
+    INFLIGHT_EVENT_TYPE,
+    NO_EFFECT,
+    SETTLE,
+    SIGINT_DEFAULT,
+    STILL_HELD,
+    WAITING,
+    WAITING_BRIEFLY,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,6 +71,8 @@ posix_only = pytest.mark.skipif(os.name == "nt", reason="sends POSIX signals to 
 # holds a lock for at most a second. Before the fix it never exited
 # (SIGTERM was swallowed, or the handler deadlocked), so the bound only
 # has to separate seconds from forever, with room for a slow CI runner.
+# It measures the sensor alone: no child is in a long call as its signal is
+# sent, which could hold the signal back for as long (see the ``gap`` test).
 EXIT_BOUND_SECS = 15.0
 
 # Room on top of SHUTDOWN_TIMEOUT_SECS for a child's exit to be noticed
@@ -375,6 +392,87 @@ def test_a_signal_shutdown_loads_no_module(option: str) -> None:
     assert code == 0, (code, out, err)
     assert loaded == [[]], (loaded, err)
     assert events[-1] == "session_end", events
+
+
+@posix_only
+def test_a_signal_that_lands_as_the_main_thread_enters_a_call_waits_for_the_call() -> None:
+    # Python's own behaviour with any handler written in Python, which the
+    # sensor cannot change: nothing of it has run yet. ARCHITECTURE.md
+    # (Shutdown and signals) says so; should this fail, a Python closes the
+    # gap, and the text and this test can go.
+    with CaptureServer() as capture:
+        proc, _session_id = _start(capture, "gap")
+        code, out, err = finish(proc)
+        events = capture.event_types()
+    assert events == ["session_start", NO_EFFECT, "session_end"], (events, err)
+    # As the call returned: the session's end, and the default action.
+    assert code == -signal.SIGTERM, (code, out, err)
+    assert "ALIVE" not in out
+
+
+@posix_only
+def test_a_log_handler_that_does_not_return_holds_up_neither_session_end_nor_the_exit() -> None:
+    # The signal landed inside a log handler of the application's, which
+    # holds its lock for as long as it takes; and the shutdown has a line to
+    # log, about a stream it could not settle. Logged at once, it waited for
+    # that lock: no session_end, and nothing to deliver the signal again.
+    with CaptureServer() as capture:
+        proc, session_id = _start(capture, "log", SETTLE)
+        sent = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        code, out, err = finish(proc)
+        elapsed = time.monotonic() - sent
+        events = capture.event_types(session_id)
+    assert code == -signal.SIGTERM, (code, out, err)
+    assert elapsed < EXIT_BOUND_SECS, elapsed
+    assert events == ["session_start", "session_end"], events
+
+
+@posix_only
+def test_the_exit_is_bounded_when_the_drain_thread_was_already_waiting_for_a_log_handler() -> None:
+    # It cannot be made to give up that wait, so there is no session_end,
+    # but the process ends by the signal all the same.
+    with CaptureServer() as capture:
+        proc, session_id = _start(capture, "log", WAITING)
+        sent = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        code, out, err = finish(proc)
+        elapsed = time.monotonic() - sent
+        events = capture.event_types(session_id)
+    assert code == -signal.SIGTERM, (code, out, err)
+    assert elapsed < SIGNAL_EXIT_LIMIT_SECS + SHUTDOWN_SLACK_SECS, elapsed
+    assert events == ["session_start"], events
+
+
+@posix_only
+@pytest.mark.parametrize("held", [BOTH_BY_A_DIRECTIVE, BOTH_BY_A_LINE])
+def test_the_exit_is_not_bounded_while_the_directive_thread_is_held_as_well(held: str) -> None:
+    # The limit of the bound, which ARCHITECTURE.md states (Shutdown and
+    # signals): nothing is left to deliver the signal again. The process
+    # still ends by it, once that thread is free.
+    with CaptureServer() as capture:
+        proc, _session_id = _start(capture, "log", held)
+        proc.send_signal(signal.SIGTERM)
+        code, out, err = finish(proc)
+        events = capture.event_types()
+    assert events[:2] == ["session_start", STILL_HELD], (events, err)
+    assert code == -signal.SIGTERM, (code, out, err)
+
+
+@posix_only
+def test_session_end_is_sent_once_the_log_handler_the_drain_thread_waited_for_returns() -> None:
+    # The usual log handler: held up only by the signal's own handler, which
+    # stops waiting for the drain thread after a moment.
+    with CaptureServer() as capture:
+        proc, session_id = _start(capture, "log", WAITING_BRIEFLY)
+        sent = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        code, out, err = finish(proc)
+        elapsed = time.monotonic() - sent
+        events = capture.event_types(session_id)
+    assert code == -signal.SIGTERM, (code, out, err)
+    assert elapsed < SHUTDOWN_LIMIT_SECS, elapsed
+    assert events == ["session_start", "session_end"], events
 
 
 @posix_only
@@ -731,6 +829,104 @@ def test_a_signal_the_handler_defers_is_delivered_until_the_session_lets_its_han
         session.event_queue._drain_thread.join(DRAIN_WAIT_SECS)
     assert {signum for signum, _at in made} == {signal.SIGTERM}
     assert _event_types(client) == ["session_end"]
+
+
+def test_a_shutdown_logs_nothing_until_it_is_over(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="flightdeck_sensor")
+    logged_meanwhile: list[list[str]] = []
+
+    def said() -> list[str]:
+        return [record.getMessage() for record in caplog.records]
+
+    def other_thread() -> None:
+        logging.getLogger("flightdeck_sensor.core.session").warning("another thread's")
+
+    def final_step(_deadline: float) -> None:
+        # Through any of the package's loggers, by the fault helper or not.
+        faults.log_fault(logging.getLogger("flightdeck_sensor.interceptor.base"), "a", ValueError())
+        logging.getLogger("flightdeck_sensor.transport.body_limit").debug("b %d", 1)
+        logging.getLogger("flightdeck_sensor").warning("c")
+        other = threading.Thread(target=other_thread)
+        other.start()
+        other.join(DRAIN_WAIT_SECS)
+        logged_meanwhile.append(said())
+
+    queue = EventQueue(_client())
+    shutdown = queue.shutdown_on_drain_thread(final_step, lambda: logged_meanwhile.append(said()))
+    assert shutdown is not None
+    queue._drain_thread.join(DRAIN_WAIT_SECS)
+    held = ["Failed to a (ValueError)", "b 1", "c"]
+    # Only this thread's lines wait; they are written, in their order and
+    # with their own level, before the caller's report.
+    assert logged_meanwhile == [["another thread's"], ["another thread's", *held]]
+    assert [record.levelno for record in caplog.records[1:]] == [
+        logging.WARNING,
+        logging.DEBUG,
+        logging.WARNING,
+    ]
+    # Nothing is left behind on the loggers.
+    logging.getLogger("flightdeck_sensor").warning("later")
+    assert said()[-1] == "later"
+    for name in ("flightdeck_sensor", "flightdeck_sensor.interceptor.base"):
+        assert logging.getLogger(name).filters == []
+
+
+def test_held_lines_are_written_when_the_shutdown_fails(caplog: pytest.LogCaptureFixture) -> None:
+    def final_step(_deadline: float) -> None:
+        logging.getLogger("flightdeck_sensor").warning("held")
+        raise ValueError
+
+    queue = EventQueue(_client())
+    assert queue.shutdown_on_drain_thread(final_step) is not None
+    queue._drain_thread.join(DRAIN_WAIT_SECS)
+    said = [record.getMessage() for record in caplog.records]
+    assert said[0] == "held"
+    assert said[1].startswith("Failed to shut down on the drain thread (ValueError")
+
+
+# How a deferred signal is with the shutdown it waits for: whether one was
+# asked for, how long ago the shutdown was requested, whether it has finished
+# and whether the handler that asked is still installed -> whether the
+# directive thread delivers it.
+_LATE = SHUTDOWN_LIMIT_SECS + SHUTDOWN_FINISH_SLACK_SECS + 1.0
+
+
+@pytest.mark.parametrize(
+    ("asked", "ago", "finished", "installed", "delivered"),
+    [
+        pytest.param(True, _LATE, False, True, True, id="the drain thread is stuck"),
+        pytest.param(True, SHUTDOWN_LIMIT_SECS, False, True, False, id="it still has time"),
+        pytest.param(True, _LATE, True, True, False, id="it delivers the signal itself"),
+        pytest.param(True, _LATE, False, False, False, id="another handler is installed"),
+        pytest.param(False, _LATE, False, True, False, id="no signal was deferred"),
+    ],
+)
+def test_a_signal_is_delivered_for_a_drain_thread_that_is_stuck(
+    asked: bool,
+    ago: float,
+    finished: bool,
+    installed: bool,
+    delivered: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = _record_deliveries(monkeypatch)
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def asking(_signum: int, _frame: Any) -> None:
+        pass
+
+    shutdown = DrainShutdown(lambda _deadline: None, lambda: True, threading.Thread())
+    if finished:
+        shutdown.finish()
+    if asked:
+        shutdown.redeliver_when_finished(signal.SIGTERM, asking)
+    shutdown.requested_at = time.monotonic() - ago
+    signal.signal(signal.SIGTERM, asking if installed else signal.SIG_DFL)
+    try:
+        shutdown.deliver_overdue()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert [signum for signum, _at in made] == ([signal.SIGTERM] if delivered else [])
 
 
 def test_no_drain_thread_no_hand_off() -> None:

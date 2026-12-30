@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { render } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { SyntaxJson, findJsonKeys } from "@/components/ui/syntax-json";
 
 describe("SyntaxJson", () => {
@@ -115,13 +116,35 @@ describe("findJsonKeys", () => {
     }
   });
 
-  it("a megabyte of text that holds JSON is drawn whole", () => {
-    // A search that reads a text more than once fails here, on a short one:
-    // on the megabyte it would hold the test run up for minutes.
-    const short = escapedJson(document(1_000));
-    expect(findJsonKeys(short).read).toBeLessThanOrEqual(short.length);
-    const text = document(MEGABYTE);
-    const { container } = render(<SyntaxJson data={text} wrap />);
-    expect(container.textContent === JSON.stringify(text)).toBe(true);
+  /** What ``draw`` returns, and how many characters of ``text`` it asked for
+   *  one by one on the way, which is how findJsonKeys reads. */
+  function reading<T>(text: string, draw: () => T): { drawn: T; read: number } {
+    const charCodeAt = String.prototype.charCodeAt;
+    let read = 0;
+    String.prototype.charCodeAt = function (this: string, index: number) {
+      if (this.length === text.length) read++;
+      return charCodeAt.call(this, index);
+    };
+    try {
+      return { drawn: draw(), read };
+    } finally {
+      String.prototype.charCodeAt = charCodeAt;
+    }
+  }
+
+  it("SyntaxJson draws a megabyte of text that holds JSON whole, and searches it once", () => {
+    // The short text first: a component that searches in another way, or
+    // over and over, fails on it at once, not after minutes on the megabyte.
+    // Nothing in the texts has a colour of its own, so that what is left to
+    // measure is the search.
+    for (const length of [1_000, MEGABYTE]) {
+      const text = JSON.stringify(Array.from({ length: Math.ceil(length / 32) }, () => ({ name: "row", tags: ["a", "b"] })));
+      expect(text.length).toBeGreaterThan(length);
+      const escaped = escapedJson(text);
+      const { drawn, read } = reading(escaped, () => renderToStaticMarkup(<SyntaxJson data={text} wrap />));
+      expect(drawn.endsWith(`>${escaped}</pre>`)).toBe(true);
+      expect(read).toBeGreaterThan(escaped.length / 2);
+      expect(read).toBeLessThanOrEqual(escaped.length);
+    }
   });
 });

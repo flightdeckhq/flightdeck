@@ -2,7 +2,7 @@
 its provider a credential for a tool the provider runs, against the real APIs
 and the dev stack.
 
-Four calls, each with invented credentials:
+Five calls, each with invented credentials:
 
 * OpenAI Responses with an ``mcp`` tool, and Gemini Interactions with an
   ``mcp_server`` tool. Both name a public MCP server that asks for no
@@ -11,16 +11,19 @@ Four calls, each with invented credentials:
 * OpenAI Responses with a code interpreter whose container may call one
   domain, with a secret for it.
 * Gemini Interactions with a search through Exa, with an API key.
+* Gemini Interactions with an ``mcp_server`` tool whose headers are written
+  wrong. google-genai refuses the arguments itself, sends nothing, and quotes
+  them in its error, the key included.
 
 Checked through the API with capture on: neither the event nor its content
 holds one of them, wherever it is looked for, the tools the provider repeats
 in its response included; ``<redacted>`` stands for each; the URL has lost
 its user-info and query; and the rest of the tool is stored as it was sent.
 
-An account can be refused the last two (OpenAI's containers need an
-organization that allows them network access, and Google has Exa on Vertex AI
-only). A refused call has no content to check: its ``llm_error`` is looked
-through instead, and the line says REFUSED.
+An account can be refused the container and the search (OpenAI's containers
+need an organization that allows them network access, and Google has Exa on
+Vertex AI only). A refused call has no content to check: its ``llm_error`` is
+looked through instead, and the line says REFUSED, and what the error quoted.
 
 A section without its key (``OPENAI_API_KEY``; ``GEMINI_API_KEY`` or
 ``GOOGLE_API_KEY``) or its SDK (``openai``; ``google-genai`` 2.9 or later) is
@@ -62,7 +65,7 @@ OPENAI_TIMEOUT_S = 40
 # The smallest limit the Responses API takes; one word needs no more.
 MAX_TOKENS = 16
 # The HTTP status of a request the account may not make.
-REFUSED = 400
+REFUSED_STATUS = 400
 
 SERVER = "mcp.deepwiki.com/mcp"
 # Invented, and unlike anything else in a call, so that a search finds them.
@@ -145,6 +148,13 @@ OPENAI_CALLS = [
 GEMINI_CALLS = [
     Call("Gemini mcp_server", _gemini_mcp(URL, HEADERS), _gemini_mcp(STORED_URL, STORED_HEADERS)),
     Call("Gemini Exa search", _exa(SEARCH_KEY), _exa(STORED), may_be_refused=True),
+    # A list where a text belongs.
+    Call(
+        "Gemini headers written wrong",
+        _gemini_mcp(URL, {"X-Api-Key": [FIRST_HEADER]}),  # type: ignore[dict-item]
+        {},
+        may_be_refused=True,
+    ),
 ]
 
 
@@ -191,10 +201,13 @@ def _run(call: Call, ask: Any) -> None:
     try:
         detail = ask(call.tool)
     except Exception as exc:
-        if not call.may_be_refused or getattr(exc, "status_code", None) != REFUSED:
+        # The SDK's own refusal is a ValueError (pydantic's).
+        is_refusal = getattr(exc, "status_code", None) == REFUSED_STATUS
+        if not call.may_be_refused or not (is_refusal or isinstance(exc, ValueError)):
             raise
         refused = True
-        detail = f"REFUSED by the provider, so no content is stored: {str(exc)[:160]}"
+        quoted = [value for value in CREDENTIALS if value in str(exc)]
+        detail = f"REFUSED, so no content is stored; the error quotes {quoted}: {str(exc)[:120]!r}"
     finally:
         flightdeck_sensor.teardown()
     print_result(f"{call.name}: call", True, int((time.monotonic() - t0) * MS_PER_S), detail)

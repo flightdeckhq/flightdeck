@@ -110,10 +110,15 @@ class Providers:
 
     def __init__(self) -> None:
         self.sent: list[dict[str, Any]] = []
+        # What the provider says in refusing the request, if it does.
+        self.refusal: str | None = None
 
     def openai(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         self.sent.append(body)
+        if self.refusal is not None:
+            error = {"message": self.refusal, "type": "invalid_request_error"}
+            return httpx.Response(400, json={"error": error})
         text = {"type": "output_text", "text": "hello", "annotations": []}
         message = {
             "type": "message",
@@ -277,3 +282,37 @@ def test_no_credential_of_a_hosted_tool_is_stored(
     assert content is not None
     assert content["tools"] == stored
     assert _without_nulls(content["response"]["tools"]) == stored
+
+
+@pytest.mark.parametrize("capture", [True, False], ids=["capture-on", "capture-off"])
+def test_a_refusal_that_quotes_the_request_is_stored_without_them(
+    providers: Providers, flavor: str, capture: bool
+) -> None:
+    """The error's text is on the event's row, not in its content."""
+    providers.refusal = f"Invalid 'tools[0]': {URL} {HEADER} {DOMAIN_SECRET}"
+    flightdeck_sensor.init(
+        server=INGESTION_URL, token=TOKEN, capture_prompts=capture, agent_type="coding"
+    )
+    flightdeck_sensor.patch(quiet=True)
+    with pytest.raises(openai.BadRequestError) as raised:
+        _ask_openai()
+    assert providers.refusal in raised.value.message
+
+    found: list[dict[str, Any]] = []
+
+    def _landed() -> bool:
+        nonlocal found
+        found = query_rows(
+            "SELECT * FROM events WHERE flavor = :'flavor' AND event_type = 'llm_error'",
+            flavor=flavor,
+        )
+        return bool(found)
+
+    wait_until(_landed, timeout=LANDED_S, msg=f"no llm_error for {flavor}")
+    everything = json.dumps(found, default=str)
+    assert [value for value in SECRETS if value in everything] == []
+    text = found[0]["payload"]["error"]["error_message"]
+    if capture:
+        assert f"Invalid 'tools[0]': {SHOWN_URL} <redacted> <redacted>" in text
+    else:
+        assert text == "BadRequestError"

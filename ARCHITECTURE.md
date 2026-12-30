@@ -15644,9 +15644,11 @@ differs from what the provider received.
 | Gemini, interactions | the `environment` an interaction ran in (in the response) | every value of `transform`, the headers added to requests to a domain of `network.allowlist` | |
 
 The same entries are covered when they reach the provider through litellm
-or the OpenAI Agents SDK, and Gemini's fields in either spelling, camel or
-snake case. Anthropic's server tools take no credentials, and its own
-`mcp_servers` argument is not among the arguments content capture stores.
+or the OpenAI Agents SDK. The names of the fields, and the `type`, are
+compared without capitals, `_` and `-`: Gemini takes `apiKey` and `api_key`,
+and a server can let an `Authorization` pass. Anthropic's server tools take no
+credentials, and its own `mcp_servers` argument is not among the arguments
+content capture stores.
 
 - A credential becomes `<redacted>`, the text that stands everywhere for
   what was never stored. OpenAI writes the same over an MCP server's token
@@ -15708,9 +15710,37 @@ of these also as JSON, Python and a URL escape them. A shorter value stays, sinc
 out of ordinary words. A piece of a value is found where an ellipsis marks the
 cut, as in the errors google-genai's own validation raises, which quote the
 arguments shortened; one cut in another way is not.
-Should this fail, or the sensor have failed to read the arguments, the event
-has the exception's class name alone. The exception the caller gets is the
-provider's.
+
+Whatever shape the caller gave a credential in, either it is found or the
+text of the error that could quote it is not stored. Looked into are lists,
+tuples and every other collection, dicts and every other mapping, the SDKs'
+models, and as the value itself text, bytes and numbers. They are looked into
+as they are when the call fails, and lists, tuples and plain dicts also as
+they were when it was made, since the caller can change its own meanwhile
+(what it takes out of another collection, an `OrderedDict` or a `deque`, while
+a stream is open is not found). A call that is reported later than it is made
+keeps what was found when it was made: a background run of the Interactions
+API, a litellm stream whose request leaves at its first read, and an Anthropic
+stream manager made with no session active. Not looked into are:
+
+- an iterator the sensor does not read for itself, such as one given as
+  `mcp_servers` or inside an `extra_body`: it is the SDK's to read, and reaches
+  it untouched;
+- an iterator that failed while the sensor read it;
+- an object of any other type;
+- JSON given as text where a tool belongs.
+
+With one of these where a credential can stand, or should the search fail,
+the event has the exception's class name alone, and `<redacted>` stands for
+the error of an answer that reports a failure. Where the sensor failed to
+read or to copy the arguments nothing is searched, whatever could be found:
+the event has the class name alone, and the call is reported without content.
+The exception the caller gets is the provider's.
+
+This is the rule for errors. In the stored content of a call the tools are
+what JSON holds, and only what is a tool there is looked into, also in a list
+within a list: a tool given as text or as pairs of names and values, which no
+SDK's types allow, is stored as it was given.
 
 A unit test reads the tool types of the installed SDKs and fails when one
 has a field that is named like a secret, or that the SDK marks as

@@ -305,8 +305,11 @@ class _Pending:
         self.run_id = run_id
         self._session = session
         self._provider = provider
+        # The run's error can quote the rest too, its environment for one.
         self._kwargs = base.kept_of(
-            kwargs, {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS}
+            kwargs,
+            {name: _argument(kwargs, name) for name in _KEPT_ARGUMENTS},
+            capturing=session.config.capture_prompts,
         )
         self._report = settle
         self._sent_at = sent_at

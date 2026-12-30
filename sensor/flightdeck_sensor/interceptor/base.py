@@ -60,7 +60,10 @@ from flightdeck_sensor.core.types import (
     TokenUsage,
 )
 from flightdeck_sensor.interceptor.tool_credentials import (
+    Credentials,
+    can_be_quoted,
     credentials_given,
+    credentials_to_keep,
     without_tool_credentials,
 )
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once, token_count
@@ -1269,10 +1272,24 @@ def _sending(session: Session, call_kwargs: dict[str, Any]) -> dict[str, Any]:
             for name, value in call_kwargs.items()
             if name in _READ_ARGUMENT_NAMES
         }
+        sending.quotable = {
+            name: _snapshot(value)
+            for name, value in call_kwargs.items()
+            if name not in _READ_ARGUMENT_NAMES and can_be_quoted(name)
+        }
     except Exception as exc:
         log_fault(_log, "copy a call's arguments; it is reported without its content", exc)
         sending.without_content = True
     return sending
+
+
+def _states_of(call_kwargs: dict[str, Any]) -> tuple[dict[str, Any] | Credentials, ...]:
+    """A call's arguments as they are now and as they were when the call was
+    handed to the SDK, for what an error can quote of them: the caller can
+    change its own meanwhile. As the caller gave them, not as content capture
+    stores them (:func:`as_received`), which has another form for some."""
+    copies = (getattr(call_kwargs, name, None) for name in ("captured", "quotable", "given"))
+    return (call_kwargs, *(copy for copy in copies if copy))
 
 
 def _entry_copy(
@@ -1412,17 +1429,32 @@ class _ReadArguments(dict):  # type: ignore[type-arg]
     may read now, so the sensor does not look at them again."""
 
     captured: dict[str, Any] | None = None
-    without_content: bool = False
-    unread: bool = False
+    # A copy of the arguments that are not stored but that an error can quote a
+    # credential from, set with it.
+    quotable: dict[str, Any] | None = None
+
+    def __init__(self, arguments: dict[str, Any], marked_as: dict[str, Any] | None = None) -> None:
+        """With what is known of ``marked_as``, by default ``arguments``."""
+        super().__init__(arguments)
+        marked = arguments if marked_as is None else marked_as
+        self.without_content: bool = getattr(marked, "without_content", False)
+        self.unread: bool = getattr(marked, "unread", False)
+        # The credentials found among them before (see kept_of).
+        self.given: Credentials | None = getattr(marked, "given", None)
 
 
-def kept_of(call_kwargs: dict[str, Any], kept: dict[str, Any]) -> dict[str, Any]:
+def kept_of(
+    call_kwargs: dict[str, Any], kept: dict[str, Any], *, capturing: bool = True
+) -> dict[str, Any]:
     """``kept``, what a later report of a call keeps of its arguments
     ``call_kwargs``, with what the sensor could not do with those: a report
-    made from a plain dict would take them for arguments it had read."""
-    part = _ReadArguments(kept)
-    part.without_content = getattr(call_kwargs, "without_content", False)
-    part.unread = getattr(call_kwargs, "unread", False)
+    made from a plain dict would take them for arguments it had read. Also,
+    unless no content is captured, with the credentials they give now: an
+    error can quote them then, and the caller can have changed its arguments,
+    and an SDK used up an iterator among them."""
+    part = _ReadArguments(kept, marked_as=call_kwargs)
+    if capturing and not part.without_content:
+        part.given = credentials_to_keep(*_states_of(call_kwargs))
     return part
 
 
@@ -3415,7 +3447,8 @@ def call_stream_helper(
     caller gets the SDK's exception, as without the sensor."""
     arguments = materialise_iterators(kwargs, real_fn, receiver)
     kwargs, send = arguments.kwargs, arguments.send
-    call_kwargs = kwargs if at_call is None else _sending(at_call[0], kwargs)
+    # With no session now, the entry that finds one reports what is sent of these.
+    call_kwargs = kept_of(kwargs, kwargs) if at_call is None else _sending(at_call[0], kwargs)
     # Imported on use: the session module imports this one.
     from flightdeck_sensor.core.session import Session as _Session
 
@@ -4500,9 +4533,8 @@ def _post_call(
         and call_kwargs is not None
         and not getattr(call_kwargs, "without_content", False)
     ):
-        arguments = _captured(call_kwargs)
         pc = provider.extract_content(
-            arguments,
+            _captured(call_kwargs),
             content_response if content_response is not None else response,
             event_type=event_type,
         )
@@ -4529,7 +4561,7 @@ def _post_call(
                 "embedding_output": pc.embedding_output,
             }
             try:
-                content_dict = without_tool_credentials(content_dict, arguments)
+                content_dict = without_tool_credentials(content_dict, *_states_of(call_kwargs))
                 has_content = True
             except Exception as exc:
                 # The content may still hold them, so it is not sent.
@@ -4736,7 +4768,7 @@ def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
         text = ""
     else:
         try:
-            credentials = credentials_given(_captured(call_kwargs))
+            credentials = credentials_given(*_states_of(call_kwargs))
             text = credentials.taken_out_of(text)
         except Exception as fault:
             log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)

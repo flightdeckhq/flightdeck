@@ -18,7 +18,7 @@ import urllib.request
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError, URLError
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from flightdeck_sensor.core.exceptions import DirectiveError
 from flightdeck_sensor.core.faults import log_fault
@@ -26,7 +26,12 @@ from flightdeck_sensor.core.faults import log_fault
 # Imported with this module, not on first use: a signal's shutdown parses
 # responses on the drain thread, where nothing may load a module (see the
 # same note on the interceptor base in core/session.py).
-from flightdeck_sensor.core.schemas import DirectiveResponseSchema, SyncResponseSchema
+from flightdeck_sensor.core.schemas import (
+    DegradePayloadSchema,
+    DirectiveResponseSchema,
+    PolicyUpdatePayloadSchema,
+    SyncResponseSchema,
+)
 from flightdeck_sensor.core.types import Directive, DirectiveAction, SubagentScope
 from flightdeck_sensor.transport.body_limit import serialize_event
 from flightdeck_sensor.transport.retry import with_retry
@@ -63,6 +68,14 @@ def _listed_features(body: object) -> frozenset[str]:
     if not isinstance(listed, list):
         return frozenset()
     return frozenset(name for name in listed if isinstance(name, str))
+
+
+# What the sensor acts on in a directive's payload, by action. A custom
+# directive's is checked as it is run; no other action has one.
+_PAYLOAD_SCHEMAS: dict[DirectiveAction, type[BaseModel]] = {
+    DirectiveAction.POLICY_UPDATE: PolicyUpdatePayloadSchema,
+    DirectiveAction.DEGRADE: DegradePayloadSchema,
+}
 
 
 class ControlPlaneClient:
@@ -331,8 +344,9 @@ class ControlPlaneClient:
     def _parse_directive(body: dict[str, Any]) -> Directive | None:
         """Extract a :class:`Directive` from the response envelope, if present.
 
-        Uses Pydantic DirectiveResponseSchema for structured validation.
-        On ValidationError: log warning and return None (fail open).
+        Uses Pydantic DirectiveResponseSchema for structured validation, and
+        the action's own schema for the payload the sensor acts on. On
+        ValidationError: log warning and return None (fail open).
         """
         raw = body.get("directive")
         if raw is None:
@@ -345,11 +359,25 @@ class ControlPlaneClient:
                 return None
 
             payload: dict[str, Any] = parsed.payload or {}
-            if parsed.degrade_to and "degrade_to" not in payload:
+            if parsed.degrade_to and payload.get("degrade_to") is None:
                 payload["degrade_to"] = parsed.degrade_to
 
+            action = DirectiveAction(parsed.action)
+            schema = _PAYLOAD_SCHEMAS.get(action)
+            if schema is not None:
+                try:
+                    schema.model_validate(payload)
+                except ValidationError as ve:
+                    log_fault(
+                        _log,
+                        f"read a {action.value} directive; it is refused, and what was in "
+                        f"force stays",
+                        ve,
+                    )
+                    return None
+
             return Directive(
-                action=DirectiveAction(parsed.action),
+                action=action,
                 reason=parsed.reason or "",
                 grace_period_ms=parsed.grace_period_ms,
                 payload=payload,

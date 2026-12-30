@@ -2773,8 +2773,9 @@ class Session:
             return _DirectivePolicy(
                 policy_id,
                 scope if isinstance(scope, str) and scope else POLICY_FROM_SERVER,
-                limit if isinstance(limit, int) else None,
-                pct if isinstance(pct, int) else None,
+                # Not isinstance: a JSON true is an int to Python.
+                limit if type(limit) is int else None,
+                pct if type(pct) is int else None,
             )
         policy_id, limit = self.policy.policy_id, self.policy.token_limit
         if child is not None or (policy_id is None and limit is None):

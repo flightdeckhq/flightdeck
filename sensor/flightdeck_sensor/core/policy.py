@@ -197,9 +197,12 @@ class PolicyCache:
         """
         with self._lock:
             self.token_limit = policy_dict.get("token_limit", self.token_limit)
-            self.warn_at_pct = policy_dict.get("warn_at_pct", self.warn_at_pct)
-            self.degrade_at_pct = policy_dict.get("degrade_at_pct", self.degrade_at_pct)
-            self.block_at_pct = policy_dict.get("block_at_pct", self.block_at_pct)
+            # A null threshold is one the policy does not set: ``check``
+            # compares with each of them, so the one in force stays.
+            for name in ("warn_at_pct", "degrade_at_pct", "block_at_pct"):
+                threshold = policy_dict.get(name)
+                if threshold is not None:
+                    setattr(self, name, threshold)
             self.degrade_to = policy_dict.get("degrade_to", self.degrade_to)
             if "policy_id" in policy_dict:
                 self.policy_id = policy_dict["policy_id"]

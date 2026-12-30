@@ -347,6 +347,7 @@ flightdeck/
 │           ├── test_custom_directives.py
 │           ├── test_deferred_stream_unread.py
 │           ├── test_egress_url_validation.py
+│           ├── test_directive_payloads.py
 │           ├── test_errors.py
 │           ├── test_fault_log_lines.py
 │           ├── test_faults_before_the_request.py
@@ -3826,8 +3827,23 @@ control plane envelopes. All use `model_validate` and fail open on
   ingestion response envelope. Fields: `action`, `reason`, `grace_period_ms`,
   `degrade_to`, `payload`, `session_id` (the session the directive is
   addressed to).
+- `PolicyUpdatePayloadSchema` and `DegradePayloadSchema`: what the sensor
+  acts on in the `payload` of a `policy_update` (`token_limit`,
+  `warn_at_pct`, `degrade_at_pct`, `block_at_pct`, `degrade_to`) and of a
+  `degrade` (`degrade_to`). They are strict, so a number given as text is
+  refused rather than read as one.
 - `SyncResponseSchema`: validates `POST /v1/directives/sync` response.
   Fields: `unknown_fingerprints: list[str]`.
+
+A directive is checked where it arrives, in `ControlPlaneClient`, on the
+answer to an event and to a heartbeat alike. One with a field of the wrong
+type is refused as a whole, with one WARNING that names the action and
+nothing of the payload, and what was in force stays: the policy check
+compares these values before every model call, so one that cannot be
+compared would fail every call after it. The fields of a `warn` or
+`degrade` that only name the policy it comes from (`policy_id`,
+`policy_scope`, `token_limit`, `threshold_pct`) are read one by one and
+left out of its events when they are of the wrong type.
 
 Pydantic v2 is sensor-only; Go API handlers keep manual validation.
 
@@ -15587,7 +15603,7 @@ string, a list of content blocks, or null (see Database >
 | `shutdown_flavor` | Operator (`POST /v1/directives` with `flavor`, fans out via `GetActiveSessionIDsByFlavor`) | Same as `shutdown` per session |
 | `degrade` | Worker policy evaluator | Sets `_forced_degrade` + `degrade_to` (on a child session, that child's calls only); subsequent `check` returns `DEGRADE` |
 | `warn` | Worker policy evaluator | Fires `WARN` callback once per session at `warn_at_pct` (fire-once rule) |
-| `policy_update` | No issuer today (the sensor keeps the handler) | Calls `PolicyCache.update(policy_dict)`; clears `_forced_degrade` |
+| `policy_update` | No issuer today (the sensor keeps the handler) | Calls `PolicyCache.update(policy_dict)`; clears `_forced_degrade`. A null `token_limit` takes the limit away, a null threshold keeps the one in force |
 | `custom` | Operator (with registered fingerprint) | Validates payload via `DirectivePayloadSchema`, looks up handler, runs with timeout, emits `directive_result` |
 
 `degrade` / `warn` / `policy_update` are NOT user-creatable via

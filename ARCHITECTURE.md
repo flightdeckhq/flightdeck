@@ -16393,10 +16393,14 @@ preserved in the audit log.
 **Sensor (Python).** The control-plane client fetches the active
 policy at `init` synchronously, alongside the existing token policy
 preflight. Result is cached on the `Session` object for the session's
-lifetime. A `policy_update` directive received in a response envelope
-refreshes the cache in place; the new policy applies at the next
-`session_start` (in-flight sessions keep the policy that was active at
-their start). Fail-open: if the control plane is unreachable AND
+lifetime: nothing fetches it again while the session runs (a
+`policy_update` directive carries token-budget thresholds only), so a
+change applies to the sessions that start after it. A fetch that fails (the
+control plane cannot be reached, answers with an error, or with something
+that is no policy) never takes away a policy that is loaded: each scope,
+global and flavor, keeps the one it has until a fetch succeeds, and only a
+404 says that a scope has none. Fail-open: if the control plane is
+unreachable AND
 `FLIGHTDECK_UNAVAILABLE_POLICY=continue`, the agent proceeds with no
 MCP enforcement, unless it was started with
 `init(mcp_block_on_uncertainty=True)`. A flavor's `block_on_uncertainty`

@@ -185,7 +185,7 @@ no single point of failure introduced into the agent's execution path.
     WRITE agents, sessions, events, event_content, directives
     READ  sessions        (terminal check, token count)
     READ  token_policies  (policy evaluation)
-    READ  directives      (shutdown dedup check)
+    READ  directives      (is a shutdown already pending)
     NOTIFY flightdeck_fleet (after every event write and every
                             session state change)
 
@@ -8906,9 +8906,21 @@ policy instead could stop a run its own policy allows. A session's entry
 goes when the session closes, and expired entries are swept as new ones
 are added, so the cache stays bounded.
 
-Bias: dedup on `(action, scope_value)` before writing so a single
-threshold crossing in a flavor with N sessions does not write N
-directives.
+Each session is measured and addressed on its own, so a flavor policy
+that N sessions cross writes a directive to each of them. How often one
+session gets the same directive depends on the action:
+
+- `warn` and `degrade` are written once per session. The worker keeps
+  what it has written in memory and forgets a session when it closes, so
+  a restarted worker, another replica, or a session resumed after its end
+  can write them once more.
+- `shutdown` is written by every call past the block threshold unless one
+  is pending for the session, whoever issued it. One statement checks and
+  writes. A session that never asks for its directives (an OpenTelemetry
+  exporter, a client that has gone) therefore keeps one pending stop
+  however many calls it makes, and a session that goes on calling after
+  a stop was delivered gets another. Two worker replicas that evaluate
+  two calls of one session at the same moment can write one each.
 
 ### Notify
 

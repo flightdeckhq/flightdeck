@@ -101,7 +101,11 @@ snapshot:
 changelog:
   # The notes come from CHANGELOG.md: release.yml extracts the tag's
   # section with scripts/release_notes.py and passes --release-notes.
-  disable: true
+  # This step is what reads that file, and with a file given it adds no
+  # commit list of its own. Disabled, it skips the file too: the release
+  # is published with an empty body and no error. CI compares the body
+  # with the file (scripts/check_release_body.py).
+  disable: false
 
 release:
   github:

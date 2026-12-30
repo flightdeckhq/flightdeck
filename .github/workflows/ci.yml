@@ -1604,8 +1604,10 @@ jobs:
         run: |
           pip install --quiet ruff==0.17.7 twine==7.0.0
           ruff check --config sensor/pyproject.toml packaging/pypi scripts/release_notes.py scripts/test_release_notes.py \
+            scripts/check_release_body.py scripts/test_check_release_body.py \
             scripts/e2e_retried_tests.py scripts/test_e2e_retried_tests.py scripts/demo_seed.py scripts/test_demo_seed.py
           ruff format --check --config sensor/pyproject.toml packaging/pypi scripts/release_notes.py scripts/test_release_notes.py \
+            scripts/check_release_body.py scripts/test_check_release_body.py \
             scripts/e2e_retried_tests.py scripts/test_e2e_retried_tests.py scripts/demo_seed.py scripts/test_demo_seed.py
           printf '#!/bin/sh\necho stub\n' > "$RUNNER_TEMP/flightdeck"
           for n in 1 2; do
@@ -1880,9 +1882,10 @@ jobs:
   # goreleaser cross-compiles the six binaries (.goreleaser.yaml) and
   # the all-in-one Docker image is built from the root Dockerfile, so a
   # platform or an image that stops building fails here and not on the
-  # tag. The binaries are not run: the `flightdeck` job above smokes the
-  # native build on SQLite and against Postgres. The image is run, the
-  # way its header documents: a port, a volume and no database.
+  # tag, and so do release notes that would not reach the release. The
+  # binaries are not run: the `flightdeck` job above smokes the native
+  # build on SQLite and against Postgres. The image is run, the way its
+  # header documents: a port, a volume and no database.
   release-snapshot:
     name: Release snapshot (six binaries, Docker image)
     runs-on: ubuntu-24.04
@@ -1913,13 +1916,26 @@ jobs:
         working-directory: dashboard
         run: npm ci
 
-      - name: Cross-build the six binaries
+      - name: Install goreleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de  # v7.3.0
         with:
           distribution: goreleaser
           # Pinned: the release workflow must run the same goreleaser.
           version: v2.20.0
-          args: build --snapshot --clean
+          install-only: true
+
+      # goreleaser reports no error when it drops the notes, and a
+      # snapshot never reads them, so the build below cannot show it.
+      # The notes file is made as the release workflow makes it, and
+      # goreleaser runs on it without publishing and without a token.
+      - name: The release body is the CHANGELOG section
+        run: |
+          python3 -m unittest scripts/test_check_release_body.py
+          python3 scripts/release_notes.py "v$(cat VERSION)" -o "$RUNNER_TEMP/release-notes.md"
+          python3 scripts/check_release_body.py "v$(cat VERSION)" "$RUNNER_TEMP/release-notes.md"
+
+      - name: Cross-build the six binaries
+        run: goreleaser build --snapshot --clean
 
       - name: Every target is present and the native one runs
         run: |

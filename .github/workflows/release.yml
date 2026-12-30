@@ -190,6 +190,27 @@ jobs:
           # on a pre-release (the formula is skipped).
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
 
+      # goreleaser reports success whatever it published as the body, so
+      # the body is read back from the release. $(...) drops the newlines
+      # at the end of both texts; goreleaser adds one of its own. The
+      # request is retried because a release can take a moment to be
+      # served by its tag after it is published.
+      - name: The published release carries its notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          notes="$(cat "$RUNNER_TEMP/release-notes.md")"
+          for i in $(seq 1 5); do
+            if body="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '.body // ""')"; then break; fi
+            [ "$i" -lt 5 ] || { echo "::error::the release $GITHUB_REF_NAME could not be read back"; exit 1; }
+            sleep 5
+          done
+          echo "release body: ${#body} characters, release notes: ${#notes}"
+          if [ "${#body}" -lt "${#notes}" ]; then
+            echo "::error::the release $GITHUB_REF_NAME was published without its notes, or with a part of them"
+            exit 1
+          fi
+
       - name: Keep the binaries for the PyPI wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

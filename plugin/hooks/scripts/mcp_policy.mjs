@@ -77,7 +77,7 @@ function sessionPolicyCachePath(sessionId) {
 export async function fetchPolicies(apiUrl, token, flavor, readKnown = () => null) {
   const [global, own] = await Promise.all([
     fetchOne(apiUrl, token, "global", "global"),
-    flavor ? fetchOne(apiUrl, token, "flavor", encodeURIComponent(flavor)) : { policy: null },
+    flavor ? fetchOne(apiUrl, token, "flavor", flavor) : { policy: null },
   ]);
   const failed = ({ policy }) => policy === undefined;
   const known = failed(global) || failed(own) ? readKnown() : null;
@@ -108,13 +108,13 @@ const NO_POLICY = "the answer is no policy";
  * One scope's ``{policy}`` as the control plane answered it, null for a
  * flavor's 404, or ``{failure}``, a short text, when it did not: it cannot
  * be reached, or sent an error or something else. The global policy always
- * exists, so a 404 for it is an error.
+ * exists, so a 404 for it is an error. ``name`` is "global" or the flavor.
  */
-async function fetchOne(apiUrl, token, scope, scopeSegment) {
+async function fetchOne(apiUrl, token, scope, name) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const resp = await fetch(`${apiUrl}/v1/mcp-policies/${scopeSegment}`, {
+    const resp = await fetch(`${apiUrl}/v1/mcp-policies/${encodeURIComponent(name)}`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
@@ -124,7 +124,7 @@ async function fetchOne(apiUrl, token, scope, scopeSegment) {
       return { failure: `HTTP ${resp.status}` };
     }
     const policy = await resp.json();
-    return isPolicy(policy, scope) ? { policy } : { failure: NO_POLICY };
+    return isPolicy(policy, scope, name) ? { policy } : { failure: NO_POLICY };
   } catch (err) {
     return { failure: err instanceof SyntaxError ? NO_POLICY : shortErrorFrom(err) };
   } finally {
@@ -132,13 +132,17 @@ async function fetchOne(apiUrl, token, scope, scopeSegment) {
   }
 }
 
-/** Whether ``doc`` is the scope's policy as the API sends it: with an id and its scope, and the global one with its mode. */
-function isPolicy(doc, scope) {
+/**
+ * Whether ``doc`` is the policy that was asked for as the API sends it: with
+ * an id and its scope, the global one with its mode and a flavor's with the
+ * flavor.
+ */
+function isPolicy(doc, scope, name) {
   return (
     typeof doc?.id === "string"
     && doc.id !== ""
     && doc.scope === scope
-    && (scope !== "global" || typeof doc.mode === "string")
+    && (scope === "global" ? typeof doc.mode === "string" : doc.scope_value === name)
     && (doc.entries == null || Array.isArray(doc.entries))
   );
 }

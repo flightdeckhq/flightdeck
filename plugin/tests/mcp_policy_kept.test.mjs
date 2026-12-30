@@ -12,7 +12,16 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSy
 import { createServer } from "node:http";
 import { join } from "node:path";
 
+import { TIMEOUT_MS } from "../hooks/scripts/core/poster.mjs";
+import { FETCH_TIMEOUT_MS } from "../hooks/scripts/mcp_policy.mjs";
 import { hookEnv, isIngestPost, pollUntil, privateTmp, runScript, signalledAt } from "./contract_harness.mjs";
+
+// A hook waits for an answer 1.5 seconds, or two. Whether the server of this
+// file answers in time would be up to the speed of the machine, so the hooks
+// run here without these two limits, but for the test of the limit itself.
+const WITHOUT_LIMITS = `--import=data:text/javascript,${encodeURIComponent(`
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => real(fn, ${JSON.stringify([FETCH_TIMEOUT_MS, TIMEOUT_MS])}.includes(ms) ? 2 ** 31 - 1 : ms, ...args);`)}`;
 
 const TOKEN = "ftd_planted-token-7c1d";
 const FLAVOR = "claude-code";
@@ -77,6 +86,7 @@ function session() {
       FLIGHTDECK_TOKEN: token,
       FLIGHTDECK_BILLING_MODE: "subscription",
       FLIGHTDECK_SESSION_END_GRACE_MS: "10000",
+      NODE_OPTIONS: WITHOUT_LIMITS,
       CLAUDE_PLUGIN_DATA: join(root, "data"),
       TMPDIR: root,
       HOME: root,
@@ -126,7 +136,7 @@ const REFUSED = {
 const policiesOf = (mode) => [globalPolicy(mode, deny(SERVERS.globally)), flavorPolicy(deny(SERVERS.flavored))];
 
 const both = (answer) => [answer, answer];
-/** Every way a fetch can fail: what the API answers, or null when nothing does. */
+/** Every way a fetch can fail: what the API answers, or null when nothing listens. */
 const FAILURES = [
   ["nothing listens at the address", null, /ECONNREFUSED/],
   ["the server never answers", both("never"), /timeout/],
@@ -161,7 +171,8 @@ describe("a session whose policy cannot be fetched again keeps the one it has", 
 
         if (failing) s.answer(...failing);
         for (const source of ["compact", "resume"]) {
-          const lines = await s.start(source, failing ? {} : refused);
+          const limits = failing?.includes("never") ? { NODE_OPTIONS: "" } : {};
+          const lines = await s.start(source, failing ? limits : refused);
           assert.deepEqual(await s.gate(), REFUSED[mode], `after a ${source}`);
           assert.equal(lines.length, 2, "one line for each policy");
           for (const line of lines) {
@@ -189,6 +200,17 @@ describe("a session whose policy cannot be fetched again keeps the one it has", 
     assert.match(lines[0], /global MCP policy/);
     // The flavor's entry is new; the allowlist asks about the server it named before.
     assert.deepEqual(await s.gate(), { globally: "deny", flavored: "ask", unnamed: "deny" });
+  });
+
+  it("an answer for another flavor does not replace the policy of this one", async () => {
+    const s = session();
+    s.answer(...policiesOf("allowlist"));
+    await s.start("startup");
+    s.answer(policiesOf("allowlist")[0], { ...flavorPolicy(deny(SERVERS.unnamed)), scope_value: "production" });
+    const lines = await s.start("compact");
+    assert.deepEqual(await s.gate(), REFUSED.allowlist);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /flavor MCP policy.*no policy.*fetched before stays in force/);
   });
 
   for (const [kind, body] of FOREIGN_404) {
@@ -223,7 +245,8 @@ describe("a session whose policy cannot be fetched again keeps the one it has", 
     assert.deepEqual(await s.gate(), REFUSED.blocklist);
   });
 
-  // The same conversation resumed in two terminals, say.
+  // The same conversation resumed in two terminals, say. The first hook has no
+  // answer until the second has exited, however long that takes.
   it("also what another SessionStart fetched while this one was waiting for an answer that failed", async () => {
     const s = session();
     let fail;
@@ -234,22 +257,28 @@ describe("a session whose policy cannot be fetched again keeps the one it has", 
     s.answer(...policiesOf("allowlist"));
     assert.deepEqual(await s.start("resume"), []);
     fail({ status: 500, body: '{"error":"internal server error"}' });
-    for (const line of await first) assert.match(line, /fetched before stays in force/);
+    const lines = await first;
+    assert.equal(lines.length, 2);
+    for (const line of lines) assert.match(line, /HTTP 500.*fetched before stays in force/);
     assert.deepEqual(await s.gate(), REFUSED.allowlist);
   });
 
-  for (const [kind, credentials] of [
-    ["a password", "someone:planted-secret"],
-    ["a space in it", "someone:planted secret"],
-    ["a tab in it", "some\tone:planted\tsecret"],
-    ["an @ in it", "someone:planted@secret"],
+  const withCredentials = (credentials) => (address) => address.replace("//", `//${credentials}@`);
+  for (const [kind, written] of [
+    ["a password", withCredentials("someone:planted-secret")],
+    ["a password with a space", withCredentials("someone:planted secret")],
+    ["a password with a tab", withCredentials("some\tone:planted\tsecret")],
+    ["a password with an @", withCredentials("someone:planted@secret")],
+    ["a key in the query", (address) => `${address}?key=planted-secret`],
+    ["a key in the fragment", (address) => `${address}#planted-secret`],
+    ["one of each", (address) => `${withCredentials("someone:planted")(address)}?key=secret#planted`],
   ]) {
-    it(`credentials in the API's own address, ${kind}: they are dropped, and never logged`, async () => {
+    it(`${kind} in the API's own address is dropped, and never logged`, async () => {
       const s = session();
       s.answer(...policiesOf("blocklist"));
       await s.start("startup");
-      const at = (address) => ({ FLIGHTDECK_API_URL: `${address.replace("//", `//${credentials}@`)}/api` });
-      const lines = await s.start("compact", at(refused.FLIGHTDECK_SERVER));
+      const at = ({ FLIGHTDECK_SERVER: address }) => ({ FLIGHTDECK_API_URL: written(`${address}/api`) });
+      const lines = await s.start("compact", at(refused));
       assert.equal(lines.length, 2);
       for (const line of lines) {
         assert.match(line, /from http:\/\/127\.0\.0\.1:\d+\/api: ECONNREFUSED/);
@@ -257,7 +286,7 @@ describe("a session whose policy cannot be fetched again keeps the one it has", 
       }
       assert.deepEqual(await s.gate(), REFUSED.blocklist);
       s.answer(globalPolicy("blocklist", deny(SERVERS.unnamed)), API_ERROR("flavor policy not found"));
-      assert.deepEqual(await s.start("compact", at(s.env.FLIGHTDECK_SERVER)), []);
+      assert.deepEqual(await s.start("compact", at(s.env)), []);
       assert.deepEqual(await s.gate(), { globally: null, flavored: null, unnamed: "deny" });
     });
   }
@@ -310,7 +339,9 @@ describe("a SessionStart killed as it writes the policy", () => {
       s.answer(...policiesOf("allowlist"));
       await s.start("startup");
       s.answer(globalPolicy("blocklist", deny(SERVERS.unnamed)), API_ERROR("flavor policy not found"));
-      const killed = await s.hook("SessionStart", { source: "compact" }, signalledAt(s.env, { part: "mcp-policy-", ...step }));
+      const signalled = signalledAt(s.env, { part: "mcp-policy-", ...step });
+      signalled.NODE_OPTIONS += ` ${WITHOUT_LIMITS}`;
+      const killed = await s.hook("SessionStart", { source: "compact" }, signalled);
       assert.notEqual(killed.code, 0, "the hook was killed");
       assert.deepEqual(await s.gate(), taken ? { globally: null, flavored: null, unnamed: "deny" } : REFUSED.allowlist);
       const cache = readdirSync(s.state).find((name) => /^mcp-policy-[\w-]+\.json$/.test(name));

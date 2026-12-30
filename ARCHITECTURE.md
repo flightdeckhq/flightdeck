@@ -15452,7 +15452,8 @@ snake case. Anthropic's server tools take no credentials, and its own
   model): the user-info, the query and the fragment are dropped, and an
   address that cannot be read is `named://unreadable/<name>`, with the name
   of the MCP server or `unnamed`. A key that is part of the path cannot be
-  told from the rest and is stored.
+  told from the rest and is stored. A text that is a plain name, such as
+  litellm's `litellm_proxy`, is no URL and stays.
 - Everything else stays as it was sent, in the provider's own fields and
   order: the type, label and description, the allowed tools and domains,
   the approval setting, a domain secret's name and domain, a search's own
@@ -15461,9 +15462,11 @@ snake case. Anthropic's server tools take no credentials, and its own
 What only names a credential is none, and stays: a connector's or tunnel's
 id, a secret's resource name in Google's Secret Manager (`apiKeySecret`,
 `apiKeySecretVersion`, `credentialSecret`), a service account's address, an
-interaction's `credential` id. So do an interaction environment's `env`
-values, which the API defines as plain text beside such an id for the
-secret ones, and the opaque tokens a provider returns to continue a call.
+interaction's `credential` id. So do the opaque tokens a provider returns to
+continue a call, and three settings an interaction's answer can repeat: its
+environment's `env` values, which the API defines as plain text beside such
+an id for the secret ones, the addresses of its `sources`, and the `uris` of
+its `webhook_config`.
 
 A field counts only in its place in one of these tools, and an MCP server
 is known by its `type` or by standing in `mcpServers`, never by the names of
@@ -15481,12 +15484,25 @@ arguments and the response that content capture stores, for every call an
 event is made of: plain, streamed, async, through a raw or streaming view,
 and litellm's. The provider call has received the caller's own objects, and
 neither they nor the response the caller gets are changed. Should it fail,
-the event is sent without its content and a warning is logged. An
-`llm_error` holds no request; with capture on it quotes the provider's
-error text as it came. A unit test reads the tool types of the installed
-SDKs and fails when one has a field that is named like a secret, or that
-the SDK marks as sensitive, and is neither replaced nor listed there as
-none.
+the event is sent without its content and a warning is logged.
+
+A provider can quote the request in the text of an error: "Invalid value at
+'tools[0].server_url'", and then the value. With capture on that text is on
+the `llm_error`, on the `session_end` of a sub-agent the error ended, and,
+for an answer that reports a failure, in the response's `error` or `errors`
+and in the `error` of its items. So the credentials the call's arguments give
+hosted tools, Anthropic's `mcp_servers` and what is in an `extra_body`
+included, are taken out of these texts before they are cut to size: each value
+of five characters or more, a URL as a whole by its shown form, and alone its
+password, its query and each value in that, and a token without the word
+before it (`Bearer`). A shorter value stays, since `1` or `true` would be taken
+out of ordinary words. A value the provider quotes only in part is not found.
+Should this fail, the event has the exception's class name alone. The
+exception the caller gets is the provider's.
+
+A unit test reads the tool types of the installed SDKs and fails when one
+has a field that is named like a secret, or that the SDK marks as
+sensitive, and is neither replaced nor listed there as none.
 
 It covers these fields only. A key somebody wrote into a message or gave to
 a function as an argument is content.

@@ -189,6 +189,12 @@ dev = [
     # below). The cap says so to Dependabot too: without it, its monthly
     # job tries the newest release, cannot resolve it and fails.
     "llama-index-tools-mcp>=0.1,<0.5",
+    # Not imported by the tests. banks (through llama-index-core) needs
+    # griffe and openai-agents needs griffelib, and griffe 1.x and griffelib
+    # install the same files: which one's end up on disk is chance, and a
+    # mix of the two does not import. From 2.0 on griffe depends on
+    # griffelib instead (tests/unit/test_installed_files.py).
+    "griffe>=2",
     "mcpadapt>=0.0.6",
     # CrewAI 1.14+ ships native provider classes that use the official
     # openai/anthropic SDKs directly (NOT litellm). The default
@@ -266,6 +272,9 @@ llama-index-floor = [
     "llama-index-core==0.14.0",
     "llama-index-workflows==2.0.0",
     "llama-index-llms-openai==0.5.6",
+    # Without openai-agents, griffe 1.x is alone here (see the dev extra,
+    # whose newer one uv would otherwise take on some Python versions).
+    "griffe<2",
 ]
 # Google ADK, for the ADK wrap's tests and playground 38. A lane of its
 # own: every google-adk 2.x release holds websockets below 16 and 2.16

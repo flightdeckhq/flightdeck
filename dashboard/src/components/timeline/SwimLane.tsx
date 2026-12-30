@@ -55,6 +55,7 @@ import {
 } from "@/lib/run-lane-layout";
 import { useShowDiscoveryEvents } from "@/lib/discoveryEventsPref";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { useFleetStore } from "@/store/fleet";
 import { getProvider, type Provider } from "@/lib/models";
 
@@ -1100,19 +1101,24 @@ function AllSwimLaneComponent({
 							left: 0,
 						}}
 					>
-						{flavors.flatMap((f) =>
-							f.sessions.map((session) => (
-								<AggregatedSessionEvents
-									key={`${f.flavor}:${session.session_id}`}
-									session={session}
-									scale={scale}
-									onSessionClick={onSessionClick}
-									flavor={f.flavor}
-									activeFilter={activeFilter}
-									version={sessionVersions?.[session.session_id] ?? 0}
-								/>
-							)),
-						)}
+						<ErrorBoundary
+							resetKey={activeFilter ?? null}
+							fallback={(error) => <ErrorNotice kind="row" className="h-full px-3" {...error} />}
+						>
+							{flavors.flatMap((f) =>
+								f.sessions.map((session) => (
+									<AggregatedSessionEvents
+										key={`${f.flavor}:${session.session_id}`}
+										session={session}
+										scale={scale}
+										onSessionClick={onSessionClick}
+										flavor={f.flavor}
+										activeFilter={activeFilter}
+										version={sessionVersions?.[session.session_id] ?? 0}
+									/>
+								)),
+							)}
+						</ErrorBoundary>
 					</div>
 				</div>
 			)}

@@ -6,6 +6,7 @@ import { getProvider } from "@/lib/models";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 import { TruncatedText } from "@/components/ui/TruncatedText";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { useRunLit, type RunLink } from "@/lib/run-link";
 import {
   FEED_MAX_EVENTS,
@@ -323,13 +324,23 @@ export function LiveFeed({ events, onEventClick, activeFilter, onFilterChange, i
               {emptyText ?? "Waiting for events..."}
             </div>
           )}
-          {displayEvents.map((fe) =>
-            runLink ? (
-              <LinkedFeedRow key={`${fe.arrivedAt}-${fe.event.id}`} fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} runLink={runLink} />
-            ) : (
-              <FeedRow key={`${fe.arrivedAt}-${fe.event.id}`} fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} />
-            ),
-          )}
+          {displayEvents.map((fe) => (
+            <ErrorBoundary
+              key={`${fe.arrivedAt}-${fe.event.id}`}
+              resetKey={fe.event.id}
+              fallback={(error) => (
+                <div className="flex h-[30px] items-center border-b border-border-subtle px-3">
+                  <ErrorNotice kind="row" {...error} />
+                </div>
+              )}
+            >
+              {runLink ? (
+                <LinkedFeedRow fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} runLink={runLink} />
+              ) : (
+                <FeedRow fe={fe} colWidths={colWidths} onClick={() => onEventClick(fe.event)} />
+              )}
+            </ErrorBoundary>
+          ))}
         </div>
       </div>
     </div>

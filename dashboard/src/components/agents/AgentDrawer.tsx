@@ -10,6 +10,7 @@ import { TelemetrySourcePill } from "@/components/facets/TelemetrySourcePill";
 import { ClientType } from "@/lib/agent-identity";
 import { ClaudeCodeLogo } from "@/components/ui/claude-code-logo";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { DrawerErrorBoundary, ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { OSIcon } from "@/components/ui/OSIcon";
 import { OrchestrationIcon } from "@/components/ui/OrchestrationIcon";
 import { getProvider } from "@/lib/models";
@@ -25,7 +26,7 @@ import { RUNS_CHIP_BORDER, RUNS_CHIP_TINT, segmentsFor } from "@/components/time
 import { TIMELINE_SCALE_INSET_PX } from "@/components/timeline/Timeline";
 import { AgentDrawerEventsTab } from "./AgentDrawerEventsTab";
 import { AgentDrawerRunsTab } from "./AgentDrawerRunsTab";
-import { PerAgentSwimlaneModal } from "./PerAgentSwimlaneModal";
+import { ContainedSwimlaneModal } from "./ContainedSwimlaneModal";
 import type { AgentEvent, Session } from "@/lib/types";
 
 // Mirrors SessionDrawer's slide width. The agent drawer sits at
@@ -65,7 +66,15 @@ interface AgentDrawerProps {
  * tabs. A Runs row opens the run drawer stacked above; an Events
  * row opens the event detail drawer.
  */
-export function AgentDrawer({
+export function AgentDrawer(props: AgentDrawerProps) {
+  return (
+    <DrawerErrorBoundary resetKey={props.agentId} onClose={props.onClose} className="z-30">
+      <AgentPanel {...props} />
+    </DrawerErrorBoundary>
+  );
+}
+
+function AgentPanel({
   agentId,
   onClose,
   onSelectAgent,
@@ -409,44 +418,49 @@ export function AgentDrawer({
               style={{ borderBottom: "1px solid var(--border-subtle)" }}
               data-testid="agent-drawer-panels"
             >
-              <CollapsiblePanel
-                title="MCP servers"
-                testId="agent-drawer-panel-mcp"
-                open={openPanels.mcp}
-                onToggle={() =>
-                  setOpenPanels((p) => ({ ...p, mcp: !p.mcp }))
-                }
+              <ErrorBoundary
+                resetKey={agent.agent_id}
+                fallback={(error) => <ErrorNotice kind="part" {...error} />}
               >
-                {mcpServers.length === 0 ? (
-                  <PanelEmpty>No MCP servers connected.</PanelEmpty>
-                ) : (
-                  <ChipRow items={mcpServers} />
-                )}
-              </CollapsiblePanel>
-              <CollapsiblePanel
-                title="Latest run context"
-                testId="agent-drawer-panel-context"
-                open={openPanels.context}
-                onToggle={() =>
-                  setOpenPanels((p) => ({ ...p, context: !p.context }))
-                }
-              >
-                <ContextPanel context={latestContext} />
-              </CollapsiblePanel>
-              <CollapsiblePanel
-                title="Recent policy events"
-                testId="agent-drawer-panel-policy"
-                open={openPanels.policy}
-                onToggle={() =>
-                  setOpenPanels((p) => ({ ...p, policy: !p.policy }))
-                }
-              >
-                {policyEventTypes.length === 0 ? (
-                  <PanelEmpty>No recent policy events.</PanelEmpty>
-                ) : (
-                  <ChipRow items={policyEventTypes} />
-                )}
-              </CollapsiblePanel>
+                <CollapsiblePanel
+                  title="MCP servers"
+                  testId="agent-drawer-panel-mcp"
+                  open={openPanels.mcp}
+                  onToggle={() =>
+                    setOpenPanels((p) => ({ ...p, mcp: !p.mcp }))
+                  }
+                >
+                  {mcpServers.length === 0 ? (
+                    <PanelEmpty>No MCP servers connected.</PanelEmpty>
+                  ) : (
+                    <ChipRow items={mcpServers} />
+                  )}
+                </CollapsiblePanel>
+                <CollapsiblePanel
+                  title="Latest run context"
+                  testId="agent-drawer-panel-context"
+                  open={openPanels.context}
+                  onToggle={() =>
+                    setOpenPanels((p) => ({ ...p, context: !p.context }))
+                  }
+                >
+                  <ContextPanel context={latestContext} />
+                </CollapsiblePanel>
+                <CollapsiblePanel
+                  title="Recent policy events"
+                  testId="agent-drawer-panel-policy"
+                  open={openPanels.policy}
+                  onToggle={() =>
+                    setOpenPanels((p) => ({ ...p, policy: !p.policy }))
+                  }
+                >
+                  {policyEventTypes.length === 0 ? (
+                    <PanelEmpty>No recent policy events.</PanelEmpty>
+                  ) : (
+                    <ChipRow items={policyEventTypes} />
+                  )}
+                </CollapsiblePanel>
+              </ErrorBoundary>
             </div>
 
             {/* Tab bar */}
@@ -473,18 +487,23 @@ export function AgentDrawer({
 
             {/* Tab content */}
             <div style={{ flex: 1, minHeight: 0 }}>
-              {tab === "events" ? (
-                <AgentDrawerEventsTab
-                  agentId={agent.agent_id}
-                  onEventClick={setSelectedEvent}
-                  onRunClick={setSelectedRunId}
-                />
-              ) : (
-                <AgentDrawerRunsTab
-                  agentId={agent.agent_id}
-                  onRunClick={setSelectedRunId}
-                />
-              )}
+              <ErrorBoundary
+                resetKey={`${agent.agent_id}|${tab}`}
+                fallback={(error) => <ErrorNotice kind="part" {...error} />}
+              >
+                {tab === "events" ? (
+                  <AgentDrawerEventsTab
+                    agentId={agent.agent_id}
+                    onEventClick={setSelectedEvent}
+                    onRunClick={setSelectedRunId}
+                  />
+                ) : (
+                  <AgentDrawerRunsTab
+                    agentId={agent.agent_id}
+                    onRunClick={setSelectedRunId}
+                  />
+                )}
+              </ErrorBoundary>
             </div>
           </motion.div>
         )}
@@ -514,7 +533,7 @@ export function AgentDrawer({
           "Open in swimlane" button, scoped to this agent. The modal
           is a Radix Dialog that portals to <body>, so it stacks
           above the agent drawer without z-index coordination. */}
-      <PerAgentSwimlaneModal
+      <ContainedSwimlaneModal
         agent={swimlaneOpen ? agent : null}
         onClose={() => setSwimlaneOpen(false)}
       />

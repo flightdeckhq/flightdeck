@@ -5,6 +5,7 @@ import {
   Routes,
   Route,
   NavLink,
+  useLocation,
   useNavigate,
   useSearchParams,
 } from "react-router";
@@ -20,6 +21,7 @@ import { Analytics } from "@/pages/Analytics";
 import { Investigate } from "@/pages/Investigate";
 import { Settings } from "@/pages/Settings";
 import { CommandPalette } from "@/components/search/CommandPalette";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { findSessionEvent, parseEventInstant } from "@/hooks/findSessionEvent";
 import type {
   AgentEvent,
@@ -332,6 +334,7 @@ export function EventDetailDrawerHost() {
 function CommandPaletteHost() {
   const [searchOpen, setSearchOpen] = useState(false);
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   const [, setSearchParams] = useSearchParams();
 
   const handleSearchClick = useCallback(() => {
@@ -380,16 +383,21 @@ function CommandPaletteHost() {
     <>
       <Nav onSearchClick={handleSearchClick} />
       <div className="flex-1 overflow-hidden">
-        <Routes>
-          <Route path="/" element={<Fleet />} />
-          <Route path="/agents" element={<Agents />} />
-          <Route path="/events" element={<Investigate />} />
-          <Route path="/policies" element={<Policies />} />
-          <Route path="/directives" element={<Directives />} />
-          <Route path="/analytics" element={<Analytics />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        <ErrorBoundary
+          resetKey={pathname + search}
+          fallback={(error) => <ErrorNotice kind="page" className="h-full" {...error} />}
+        >
+          <Routes>
+            <Route path="/" element={<Fleet />} />
+            <Route path="/agents" element={<Agents />} />
+            <Route path="/events" element={<Investigate />} />
+            <Route path="/policies" element={<Policies />} />
+            <Route path="/directives" element={<Directives />} />
+            <Route path="/analytics" element={<Analytics />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </ErrorBoundary>
       </div>
       <CommandPalette
         open={searchOpen}

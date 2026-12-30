@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AgentEvent } from "@/lib/types";
 import { getEventDetail, truncateSessionId } from "@/lib/events";
 import { EventTypePill } from "@/components/facets/EventTypePill";
+import { ErrorBoundary, ErrorNotice } from "@/components/ui/error-boundary";
 import { relativeTime } from "@/lib/agents-format";
 import { useAgentEvents } from "@/hooks/useAgentEvents";
 
@@ -63,92 +64,19 @@ export function AgentDrawerEventsTab({
             No events recorded for this agent.
           </div>
         )}
-        {events.map((event) => {
-          return (
-            <div
-              key={event.id}
-              data-testid="agent-drawer-event-row"
-              role="button"
-              tabIndex={0}
-              onClick={() => onEventClick(event)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onEventClick(event);
-                }
-              }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "8px 12px",
-                borderBottom: "1px solid var(--border-subtle)",
-                cursor: "pointer",
-                fontSize: 12,
-              }}
-            >
-              <EventTypePill eventType={event.event_type} />
-              <span
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                  color: "var(--text)",
-                }}
-                title={getEventDetail(event)}
-              >
-                {getEventDetail(event)}
-              </span>
-              {(event.model || event.payload?.from_model) && (
-                <span
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 10,
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  {event.model ?? ""}
-                </span>
-              )}
-              <button
-                type="button"
-                data-testid="agent-drawer-event-run-badge"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRunClick(event.session_id);
-                }}
-                title={`Open run ${event.session_id}`}
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 10,
-                  padding: "1px 5px",
-                  borderRadius: 3,
-                  border: "1px solid var(--border)",
-                  background: "transparent",
-                  color: "var(--text-secondary)",
-                  cursor: "pointer",
-                  flexShrink: 0,
-                }}
-              >
-                {truncateSessionId(event.session_id)}
-              </button>
-              <span
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 10,
-                  color: "var(--text-muted)",
-                  minWidth: 56,
-                  textAlign: "right",
-                }}
-                title={new Date(event.occurred_at).toLocaleString()}
-              >
-                {relativeTime(event.occurred_at)}
-              </span>
-            </div>
-          );
-        })}
+        {events.map((event) => (
+          <ErrorBoundary
+            key={event.id}
+            resetKey={event.id}
+            fallback={(error) => (
+              <div className="border-b border-border-subtle px-3 py-2">
+                <ErrorNotice kind="row" {...error} />
+              </div>
+            )}
+          >
+            <EventRow event={event} onEventClick={onEventClick} onRunClick={onRunClick} />
+          </ErrorBoundary>
+        ))}
       </div>
       {total > PAGE_SIZE && (
         <div
@@ -190,6 +118,96 @@ export function AgentDrawerEventsTab({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function EventRow({
+  event,
+  onEventClick,
+  onRunClick,
+}: Omit<AgentDrawerEventsTabProps, "agentId"> & { event: AgentEvent }) {
+  return (
+    <div
+      data-testid="agent-drawer-event-row"
+      role="button"
+      tabIndex={0}
+      onClick={() => onEventClick(event)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onEventClick(event);
+        }
+      }}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        padding: "8px 12px",
+        borderBottom: "1px solid var(--border-subtle)",
+        cursor: "pointer",
+        fontSize: 12,
+      }}
+    >
+      <EventTypePill eventType={event.event_type} />
+      <span
+        style={{
+          flex: 1,
+          minWidth: 0,
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+          color: "var(--text)",
+        }}
+        title={getEventDetail(event)}
+      >
+        {getEventDetail(event)}
+      </span>
+      {(event.model || event.payload?.from_model) && (
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: 10,
+            color: "var(--text-muted)",
+          }}
+        >
+          {event.model ?? ""}
+        </span>
+      )}
+      <button
+        type="button"
+        data-testid="agent-drawer-event-run-badge"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRunClick(event.session_id);
+        }}
+        title={`Open run ${event.session_id}`}
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 10,
+          padding: "1px 5px",
+          borderRadius: 3,
+          border: "1px solid var(--border)",
+          background: "transparent",
+          color: "var(--text-secondary)",
+          cursor: "pointer",
+          flexShrink: 0,
+        }}
+      >
+        {truncateSessionId(event.session_id)}
+      </button>
+      <span
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 10,
+          color: "var(--text-muted)",
+          minWidth: 56,
+          textAlign: "right",
+        }}
+        title={new Date(event.occurred_at).toLocaleString()}
+      >
+        {relativeTime(event.occurred_at)}
+      </span>
     </div>
   );
 }

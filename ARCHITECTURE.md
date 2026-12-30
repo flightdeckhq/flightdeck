@@ -568,7 +568,8 @@ flightdeck/
 │   │   │   │                   # MCPPolicyAuditPanel, MCPQuickStartTemplates, MCPServerDecisionText
 │   │   │   ├── directives/     # DirectiveCard
 │   │   │   └── ui/             # shadcn/ui primitives (owned, copied into project) plus DateRangePicker,
-│   │   │                       # Pagination, TruncatedText, OSIcon, OrchestrationIcon, provider icons / logos
+│   │   │                       # Pagination, TruncatedText, OSIcon, OrchestrationIcon, provider icons / logos,
+│   │   │                       # error-boundary (see Render errors)
 │   │   ├── hooks/              # useFleet, useFleetWindow, useSession, useSessionEvents, useAnalytics, useSearch,
 │   │   │                       # useWebSocket, useHistoricalEvents, useAgentSummary, useAgentEvents, useAgentRuns,
 │   │   │                       # useDebouncedValue, useTheme
@@ -13539,6 +13540,33 @@ List, create, revoke, rename. Plaintext is shown once at creation and
 never recoverable afterwards. Token name badge renders on sessions in
 Fleet, Events, and the session drawer so operators can trace
 which access token opened each session.
+
+### Render errors
+
+An error thrown while the dashboard draws costs the part it was thrown
+in, not the page: much of what the dashboard draws was sent by a client,
+and React removes everything above an error that nothing catches.
+`ErrorBoundary` (`dashboard/src/components/ui/error-boundary.tsx`) draws
+a short notice with **Try again** in the part's place. It stands around:
+
+- the routed page (`App.tsx`; the navigation stays, and this notice also
+  offers **Reload**), and, on the pages with a time-range picker (Fleet,
+  Events, Analytics), what is below the picker;
+- each drawer (run, event, agent): its tab content and the run's or
+  agent's details above the tabs, each on its own, and the whole drawer,
+  whose notice keeps a Close button;
+- the per-agent swimlane modal where it is mounted
+  (`ContainedSwimlaneModal`), whose notice closes as the modal does;
+- each row that draws one client-sent record: the Fleet sidebar's agents,
+  the swimlane's rows, the Agents and Events tables, the Live feed, the
+  run drawer's Timeline, the agent drawer's Events and Runs lists and the
+  search palette's results.
+
+A boundary draws its part again when what the part shows changes (its
+`resetKey`: the route, a run's or an event's id). The React root logs the
+error's name and component stack to the browser console, once, in place
+of React's own log line, which would print the message: a message can
+quote the value it failed on. Nothing else is reported.
 
 ### Theme system
 

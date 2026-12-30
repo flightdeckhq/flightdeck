@@ -36,6 +36,7 @@ from flightdeck_sensor.core.policy import PolicyCache
 from flightdeck_sensor.core.session import Session
 from flightdeck_sensor.core.types import SensorConfig
 from flightdeck_sensor.transport.client import ControlPlaneClient
+from tests import litellm_callbacks
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -266,17 +267,9 @@ def litellm_callback(callback: Any) -> Iterator[None]:
     every one is put back as it was afterwards, or the callback would run
     in later tests."""
     litellm = sys.modules["litellm"]
-    lists = {
-        name: list(value)
-        for name, value in vars(litellm).items()
-        if name.endswith(("callback", "callbacks")) and isinstance(value, list)
-    }
-    litellm.callbacks = [*litellm.callbacks, callback]
-    try:
+    with litellm_callbacks.restored():
+        litellm.callbacks = [*litellm.callbacks, callback]
         yield
-    finally:
-        for name, value in lists.items():
-            getattr(litellm, name)[:] = value
 
 
 def _pool_worker(thread: threading.Thread) -> bool:

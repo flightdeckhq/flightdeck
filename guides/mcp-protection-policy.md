@@ -47,7 +47,7 @@ They keep applying to the servers they name, also those for a `ws://` or `wss://
 
 ## Configuration
 
-Operators create a flavor policy in the dashboard under **Policies → MCP Protection**. The Python sensor fetches the active policy at `init()` (synchronous, alongside the existing token-policy preflight). The Claude Code plugin fetches at every `SessionStart` with a one-hour disk cache.
+Operators create a flavor policy in the dashboard under **Policies → MCP Protection**. The Python sensor fetches the active policy at `init()` (synchronous, alongside the existing token-policy preflight). The Claude Code plugin fetches it at every `SessionStart`, which Claude Code also runs after a compaction and on a resume. When a later fetch fails, the session keeps the policy it has; a session that could not fetch one yet refuses nothing.
 
 Per-call enforcement:
 

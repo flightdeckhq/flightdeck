@@ -22,8 +22,9 @@ import { getSessionId } from "./session.mjs";
 // Three entry points exposed for the dispatch loop (dispatch.mjs):
 //
 //   * dispatchMcpPolicySessionStart — fetches policies, caches per-
-//     session, emits policy_mcp_warn / policy_mcp_block for each
-//     declared MCP server's non-allow decision.
+//     session (one that cannot be fetched keeps its cached one), emits
+//     policy_mcp_warn / policy_mcp_block for each declared MCP server's
+//     non-allow decision.
 //   * dispatchMcpPolicyPreToolUse — reads the per-session cache +
 //     remembered-decisions file fresh, writes a Claude Code hook
 //     decision on stdout as ``hookSpecificOutput.permissionDecision``
@@ -73,7 +74,9 @@ export async function dispatchMcpPolicySessionStart({
   // overrides for prod deployments where the API is on a separate
   // hostname.
   const apiUrl = process.env.FLIGHTDECK_API_URL || `${cfg.server}/api`;
-  const policies = await fetchPolicies(apiUrl, cfg.token, flavor);
+  // Claude Code runs SessionStart again in a running session (after a
+  // compaction, on a resume): what cannot be fetched then stays as it is.
+  const policies = await fetchPolicies(apiUrl, cfg.token, flavor, readSessionPolicyCache(sessionId));
   writeSessionPolicyCache(sessionId, policies);
 
   // Emit policy_mcp_warn / policy_mcp_block for non-allow

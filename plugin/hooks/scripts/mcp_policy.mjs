@@ -2,15 +2,16 @@
 //
 // Imported by the Claude Code binding (claude_code/) from three hook branches:
 //
-//   * SessionStart — fetchPolicies + writeSessionPolicyCache, then
+//   * SessionStart — readSessionPolicyCache + fetchPolicies +
+//     writeSessionPolicyCache, then
 //     classifyServer per declared MCP server to emit
 //     policy_mcp_warn / policy_mcp_block events for non-allow
 //     decisions at session boot.
 //   * PreToolUse — readSessionPolicyCache + classifyServer to
 //     decide allow / deny / ask for each mcp__<server>__<tool>
 //     invocation.
-//   * Stop — clearSessionPolicyCache to clean up the per-session
-//     marker file.
+//   * SessionEnd — clearSessionPolicyCache to clean up the
+//     per-session marker file.
 //
 // Imports the mcp_identity primitive so the identity of a server
 // stays the same here, in the sensor and in the API.
@@ -22,6 +23,9 @@
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { displayServerUrl } from "./core/config.mjs";
+import { log } from "./core/log.mjs";
+import { redactUserinfo, shortErrorFrom } from "./core/poster.mjs";
 import { MCP_POLICY_CACHE_PREFIX, mkdirOwnerOnly, stateDir, touchStateFile } from "./core/state.mjs";
 import { entryMayBeUrl, entryTexts, fingerprintShort, matchForm, shownForm } from "./mcp_identity.mjs";
 
@@ -54,31 +58,48 @@ function sessionPolicyCachePath(sessionId) {
 }
 
 /**
- * Fetch the global + flavor policies from the control plane in
- * parallel. Returns `{global, flavor}` shape (each value is the
- * API's policy doc or null on miss / error). Fail-open per Rule 28
- * — any HTTP error or network failure produces null for that
- * scope; the caller's classifyServer falls through to local-
- * failsafe (the plugin doesn't carry the sensor's
- * mcp_block_on_uncertainty kwarg, so cache-miss = allow).
+ * The global and flavor policies that apply from now on, fetched from the
+ * control plane in parallel. ``known`` holds the ones the session already
+ * has (readSessionPolicyCache). Each scope is on its own: a fetch that fails
+ * keeps the known policy, however old it is, since without one nothing is
+ * refused, and the next SessionStart fetches again. Null for a scope that
+ * has no policy, or whose fetch failed with none known: the plugin fails
+ * open then (it doesn't carry the sensor's mcp_block_on_uncertainty kwarg).
  *
  * @param {string} apiUrl - control-plane base URL (e.g. http://localhost:4000/api)
  * @param {string} token - bearer token
  * @param {string|null} flavor - flavor name; when null, only global is fetched
+ * @param {{global: object|null, flavor: object|null}|null} known
  * @returns {Promise<{global: object|null, flavor: object|null}>}
  */
-export async function fetchPolicies(apiUrl, token, flavor) {
-  const requests = [fetchOne(apiUrl, token, "global")];
-  if (flavor) {
-    requests.push(fetchOne(apiUrl, token, encodeURIComponent(flavor)));
-  } else {
-    requests.push(Promise.resolve(null));
-  }
-  const [global, flavorDoc] = await Promise.all(requests);
+export async function fetchPolicies(apiUrl, token, flavor, known = null) {
+  const inForce = async (scope, segment) => {
+    const { policy, failure } = await fetchOne(apiUrl, token, scope, segment);
+    if (failure === undefined) return policy;
+    const kept = known?.[scope] ?? null;
+    log(
+      `[flightdeck] WARN: cannot fetch the ${scope} MCP policy from ${displayServerUrl(apiUrl)}: ${redactUserinfo(failure)}. `
+        + (kept ? "the one fetched before stays in force." : "no MCP call is checked against it."),
+    );
+    return kept;
+  };
+  const [global, flavorDoc] = await Promise.all([
+    inForce("global", "global"),
+    flavor ? inForce("flavor", encodeURIComponent(flavor)) : null,
+  ]);
   return { global, flavor: flavorDoc };
 }
 
-async function fetchOne(apiUrl, token, scopeSegment) {
+// What a failure is called when the answer cannot be used. Never the
+// parser's own message, which quotes the answer.
+const NO_POLICY = "the answer is no policy";
+
+/**
+ * One scope's ``{policy}`` as the control plane answered it, null when it
+ * says that there is none, or ``{failure}``, a short text, when it did not
+ * answer that: it cannot be reached, or sent an error or something else.
+ */
+async function fetchOne(apiUrl, token, scope, scopeSegment) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -88,17 +109,37 @@ async function fetchOne(apiUrl, token, scopeSegment) {
       signal: controller.signal,
     });
     if (!resp.ok) {
-      // 404 = scope absent (legitimate empty result for flavor
-      // policies); other statuses = transient or auth issue.
-      // Both bucket as null per Rule 28 fail-open.
-      return null;
+      if (scope === "flavor" && resp.status === 404 && (await isApiError(resp))) return { policy: null };
+      return { failure: `HTTP ${resp.status}` };
     }
-    return await resp.json();
-  } catch {
-    return null;
+    const policy = await resp.json();
+    return isPolicy(policy, scope) ? { policy } : { failure: NO_POLICY };
+  } catch (err) {
+    return { failure: err instanceof SyntaxError ? NO_POLICY : shortErrorFrom(err) };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Whether an error answer is the API's own (``{"error": "..."}``). Its 404
+ * says that a flavor has no policy; a proxy's, or that of a wrong address,
+ * says nothing about it. The global policy always exists, so no 404 says
+ * that there is none.
+ */
+async function isApiError(resp) {
+  const body = await resp.json().catch(() => null);
+  return typeof body?.error === "string";
+}
+
+/** Whether ``doc`` is a policy as the API sends one: with an id, and the global one with its mode. */
+function isPolicy(doc, scope) {
+  return (
+    typeof doc?.id === "string"
+    && doc.id !== ""
+    && (scope !== "global" || typeof doc.mode === "string")
+    && (doc.entries == null || Array.isArray(doc.entries))
+  );
 }
 
 /**
@@ -341,7 +382,8 @@ function mechanism(decision) {
 /**
  * Persist the SessionStart-fetched policy snapshot for later
  * PreToolUse reads. Atomic write via temp + rename so a concurrent
- * read can't observe a half-written file.
+ * read can't observe a half-written file, and a hook killed while it
+ * writes leaves the snapshot before this one.
  *
  * @param {string} sessionId
  * @param {{global: object|null, flavor: object|null}} policies
@@ -353,8 +395,8 @@ export function writeSessionPolicyCache(sessionId, policies) {
     writeFileSync(tmp, JSON.stringify({ version: 1, ...policies }));
     renameSync(tmp, target);
   } catch {
-    // Cache write failure isn't fatal — the next PreToolUse
-    // sees a missing cache and falls through to fail-open allow.
+    // Cache write failure isn't fatal — the next PreToolUse sees the
+    // cache as it was, and with none falls through to fail-open allow.
     try { unlinkSync(tmp); } catch { /* ignore */ }
   }
 }

@@ -32,6 +32,7 @@ from flightdeck_sensor.providers import litellm as litellm_provider
 from flightdeck_sensor.providers import openai as openai_provider
 from flightdeck_sensor.providers.openai import OpenAIProvider
 from flightdeck_sensor.transport import body_limit
+from tests.unit.test_fault_log_lines import without_place
 from tests.unit.test_one_shot_iterables import COMPLETION, OPENAI_MODEL, _events, _session
 
 if TYPE_CHECKING:
@@ -371,7 +372,8 @@ def test_litellms_logging_thread_writes_into_the_metadata_while_the_call_is_repo
     if read_live:
         assert other.turns
         assert post_calls == []
-        assert faults == ["Failed to post post_call (RuntimeError)"]
+        (fault,) = faults
+        assert without_place(fault) == "Failed to post post_call (RuntimeError)"
         return
     # Content capture stores no metadata, so the sensor does not read it.
     assert other.turns == 0

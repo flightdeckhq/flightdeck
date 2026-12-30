@@ -2,7 +2,7 @@
 // SessionStart fetches and caches the policy, PreToolUse answers with a
 // permission decision, PostToolUse records a de-facto approval.
 
-import { MAX_SIGNAL_BYTES, boundedToken } from "../core/config.mjs";
+import { MAX_SIGNAL_BYTES, boundedToken, redactServerUrl } from "../core/config.mjs";
 import { postEvent } from "../core/poster.mjs";
 import {
   UNREADABLE_URL_FIX,
@@ -22,8 +22,9 @@ import { getSessionId } from "./session.mjs";
 // Three entry points exposed for the dispatch loop (dispatch.mjs):
 //
 //   * dispatchMcpPolicySessionStart — fetches policies, caches per-
-//     session, emits policy_mcp_warn / policy_mcp_block for each
-//     declared MCP server's non-allow decision.
+//     session (one that cannot be fetched keeps its cached one), emits
+//     policy_mcp_warn / policy_mcp_block for each declared MCP server's
+//     non-allow decision.
 //   * dispatchMcpPolicyPreToolUse — reads the per-session cache +
 //     remembered-decisions file fresh, writes a Claude Code hook
 //     decision on stdout as ``hookSpecificOutput.permissionDecision``
@@ -71,9 +72,14 @@ export async function dispatchMcpPolicySessionStart({
   // http://localhost:4000), whichever form was configured; the API
   // endpoints live under ``/api``. process.env.FLIGHTDECK_API_URL
   // overrides for prod deployments where the API is on a separate
-  // hostname.
-  const apiUrl = process.env.FLIGHTDECK_API_URL || `${cfg.server}/api`;
-  const policies = await fetchPolicies(apiUrl, cfg.token, flavor);
+  // hostname. Credentials, a query and a fragment in it are dropped, as they
+  // are from the server's address: fetch refuses an address with
+  // credentials, the path is added at its end, and it is logged.
+  const configured = process.env.FLIGHTDECK_API_URL || `${cfg.server}/api`;
+  const apiUrl = redactServerUrl(configured).replace(/[?#].*$/s, "");
+  // Claude Code runs SessionStart again in a running session (after a
+  // compaction, on a resume): what cannot be fetched then stays as it is.
+  const policies = await fetchPolicies(apiUrl, cfg.token, flavor, () => readSessionPolicyCache(sessionId));
   writeSessionPolicyCache(sessionId, policies);
 
   // Emit policy_mcp_warn / policy_mcp_block for non-allow

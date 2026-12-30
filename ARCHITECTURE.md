@@ -4251,7 +4251,7 @@ string, a fragment and the scheme's default port are dropped, since
 the plugin appends its own paths; the scheme and the host are
 lower-cased. The plugin posts events to `<base>/ingest/v1/events` and
 reads MCP policies from `<base>/api` (`FLIGHTDECK_API_URL` overrides the
-latter). The sensor and the playground resolve every value to the same
+latter; credentials, a query and a fragment in it are dropped too). The sensor and the playground resolve every value to the same
 two endpoints by the same rule (see Sensor, Public API).
 `contracts/server_urls.json` holds the cases all three must agree on;
 `plugin/tests/server_url.test.mjs` runs them through the plugin, and
@@ -16431,13 +16431,43 @@ policy is fetched, and each block is a `policy_mcp_block` event with
 `decision_path="mode_default"`, which lands when ingestion can be
 reached (the API can be down on its own in the split deployment).
 
-**Plugin (Claude Code).** The `SessionStart` hook fetches the policy
-applicable to the active flavor. Cached on disk at
-`~/.claude/flightdeck/mcp_policy_cache.json`, keyed by token. TTL
-defaults to one hour; subsequent `SessionStart` invocations reuse the
-cache until the TTL expires, at which point the next start re-fetches.
-Cache miss + control plane unreachable produces the same fail-open
-behaviour as the sensor.
+**Plugin (Claude Code).** In a project that declares MCP servers, every
+`SessionStart` hook fetches the global policy and that of the active flavor
+and caches them on disk for its Flightdeck session
+(`mcp-policy-<session_id>.json` in the state directory). Claude Code runs the
+hook again in a running session, after a compaction and on a resume, so a
+policy change reaches the session then; no other hook fetches. Two sessions
+never share a cache.
+
+A fetch that fails never takes away the policy the session has. Each scope,
+global and flavor, keeps the one that was fetched last until a fetch
+succeeds, and the hook logs which one could not be fetched and why. A fetch
+fails when nothing answers in 1.5 seconds, on every HTTP error but one, and
+when the answer is not the policy that was asked for (a proxy's page, a
+document without an id, of another scope or flavor or, for the global policy,
+without a mode). The one exception is a 404 for a flavor when the global
+policy was fetched in the same go: it says that the flavor has no policy, or
+none any more. A wrong address or a proxy answers a 404 to both requests.
+Without the global policy the flavor's 404 therefore says nothing, and the
+flavor's policy stays too. The hook then logs one line, about the global
+policy. The global policy always exists, so a 404 for it is a failure.
+
+A kept policy is what was last known, and it goes stale: while the control
+plane cannot be reached, a deny entry an operator adds does not reach the
+session, and one that was removed still refuses the server. That is the price
+of not letting an outage switch enforcement off. The next `SessionStart` whose
+fetch succeeds brings the current policy; a session that is not compacted or
+resumed keeps the one it started with, reachable control plane or not.
+
+With nothing cached, a failed fetch fails open: no MCP call is refused until a
+later `SessionStart` of the session fetches the policy. The plugin has no
+counterpart of the sensor's `mcp_block_on_uncertainty`. That is so for the
+first `SessionStart` of every session, and `SessionEnd` deletes the cache, so
+it is so for a conversation resumed after its session ended and after
+`/clear`. A run that stopped without `SessionEnd` (a crash) goes on as the
+same session when it is resumed (see Plugin > Session identity), with its
+cached policy, for as long as the state directory keeps it: seven days
+without a hook.
 
 **Dashboard.** Direct REST against the policy endpoints (see
 Enforcement contracts below). No client-side cache: the MCP Protection
@@ -16478,8 +16508,10 @@ dispatcher in `claude_code/dispatch.mjs`; it branches on
   enforced, and `SessionEnd` deletes it. SessionStart additionally emits
   `policy_mcp_warn` / `policy_mcp_block` events for any
   non-`allow` decision so operators see fleet-level enforcement
-  activity at session boot. Fail-open: any HTTP error produces an
-  empty cache and per-call evaluation falls through to mode-default.
+  activity at session boot. A policy that cannot be fetched keeps the
+  one the session has; with none, no call is refused (see Fetch and
+  cache lifecycle). The cache is written beside its file and renamed over
+  it, so a hook killed while it writes leaves the one before.
 - **`PreToolUse`** — the per-call gate. When `tool_name` matches
   the `mcp__<server>__<tool>` shape: resolve the server (the hook's
   `mcp_server.name` when Claude Code sent it, else the parsed server

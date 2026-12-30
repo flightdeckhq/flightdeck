@@ -424,7 +424,7 @@ describe("fetchPolicies — HTTP path", () => {
           json: async () => globalDoc({ mode: "blocklist" }),
         };
       }
-      return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: false, status: 404, json: async () => ({ error: "flavor policy not found" }) };
     });
     const result = await fetchPolicies(
       "http://localhost:4000/api", "tok", "missing",

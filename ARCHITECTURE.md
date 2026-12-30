@@ -10117,7 +10117,13 @@ it is not re-delivered on subsequent POSTs. A row for any other session of
 the same flavor is never returned, so a stop for one session cannot reach
 another (a `shutdown_flavor` fans out into one row per session). It is one
 statement whatever the number of ids, because on SQLite each UPDATE takes
-the write lock.
+the write lock. It reads the rows addressed to a session and those
+addressed to a flavor separately, both through
+`directives_session_pending_idx`, so its cost does not grow with the
+directives pending for other sessions.
+
+A directive does not expire. One whose session never asks for it stays
+pending, and is delivered should the session send an event again.
 
 `LookupPendingForRun(sessionID)` is the same statement for a heartbeat
 with `include_sub_agents`: it takes the oldest pending directive of the

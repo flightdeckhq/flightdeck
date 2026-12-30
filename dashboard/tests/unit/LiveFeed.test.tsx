@@ -38,6 +38,11 @@ const mockFeedEvents: FeedEvent[] = [
   makeFeedEvent({ id: "e3", event_type: "tool_call", tool_name: "web_search", model: null, tokens_total: null }, 3000),
 ];
 
+/** What the drawn rows say in their Detail column, top to bottom. */
+function drawnDetails(): (string | null)[] {
+  return screen.getAllByTestId("feed-detail").map((detail) => detail.textContent);
+}
+
 describe("LiveFeed", () => {
   it("renders event rows with correct badge text", () => {
     render(<LiveFeed events={mockFeedEvents} onEventClick={() => {}} />);
@@ -131,12 +136,29 @@ describe("LiveFeed", () => {
     expect(screen.getByTestId("feed-timestamp")).toBeInTheDocument();
   });
 
-  it("caps at 500 events", () => {
-    const manyEvents = Array.from({ length: 501 }, (_, i) =>
-      makeFeedEvent({ id: `e${i}` }, i)
+  it("counts the events it holds", () => {
+    render(<LiveFeed events={mockFeedEvents} onEventClick={() => {}} />);
+    expect(screen.getByTestId("feed-count").textContent).toBe("3 events");
+  });
+
+  it("caps at 500 events: the newest 500, the newest first", () => {
+    // The cap comes before the type filter, so with a filter on the feed
+    // holds 500 events, says so, and draws only the tool calls among them.
+    // Drawing all 500 rows takes seconds on a slow machine.
+    const toolCalls: Record<number, string> = {
+      0: "the oldest",
+      19: "the last one dropped",
+      20: "the first one kept",
+      21: "the second one kept",
+      270: "one in the middle",
+      519: "the newest",
+    };
+    const events = Array.from({ length: 520 }, (_, i) =>
+      makeFeedEvent(i in toolCalls ? { id: `e${i}`, event_type: "tool_call", tool_name: toolCalls[i]! } : { id: `e${i}` }, i),
     );
-    render(<LiveFeed events={manyEvents} onEventClick={() => {}} />);
-    expect(screen.getByTestId("feed-count").textContent).toContain("500 events");
+    render(<LiveFeed events={events} onEventClick={() => {}} activeFilter="Tools" />);
+    expect(screen.getByTestId("feed-count").textContent).toBe("4 of 500 events");
+    expect(drawnDetails()).toEqual(["the newest", "one in the middle", "the second one kept", "the first one kept"]);
   });
 
   it("row click calls onEventClick with AgentEvent", () => {
@@ -349,26 +371,24 @@ describe("LiveFeed — discovery hide", () => {
   });
 
   it("discovery filter applies BEFORE the FEED_MAX_EVENTS cap", () => {
-    // 600 events: 300 discovery (mcp_tool_list) + 300 usage
-    // (mcp_tool_call). Discovery hidden → 300 usage events stay
-    // within the 500 cap, so all 300 should render.
+    // 600 events: 300 discovery (mcp_tool_list) + 300 usage. Discovery
+    // hidden → the 300 usage events stay within the 500 cap, so all 300
+    // are held, the oldest included; a cap taken first would leave 250 of
+    // them. The MCP filter, whose group discovery events are in, draws only
+    // the two usage events of that group, the oldest and the newest.
+    const mcpCalls: Record<number, string> = { 1: "the oldest usage", 599: "the newest usage" };
     const burst: FeedEvent[] = Array.from({ length: 600 }, (_, i) => {
-      const isDiscovery = i % 2 === 0;
-      return makeFeedEvent(
-        {
-          id: `e${i}`,
-          event_type: isDiscovery ? "mcp_tool_list" : "mcp_tool_call",
-          model: null,
-          tokens_total: null,
-          latency_ms: null,
-          tool_name: isDiscovery ? null : "echo",
-        },
-        1000 + i,
-      );
+      const event =
+        i % 2 === 0
+          ? { event_type: "mcp_tool_list" as const, model: null }
+          : i in mcpCalls
+            ? { event_type: "mcp_tool_call" as const, model: null, tool_name: mcpCalls[i]! }
+            : {};
+      return makeFeedEvent({ id: `e${i}`, ...event }, 1000 + i);
     });
-    render(<LiveFeed events={burst} onEventClick={() => {}} />);
-    // 300 visible after discovery hide; cap is 500 so all 300 show.
-    expect(screen.getByTestId("feed-count").textContent).toContain("300 events");
+    render(<LiveFeed events={burst} onEventClick={() => {}} activeFilter="MCP" />);
+    expect(screen.getByTestId("feed-count").textContent).toBe("2 of 300 events");
+    expect(drawnDetails()).toEqual(["the newest usage", "the oldest usage"]);
     // No discovery rows.
     expect(screen.queryByText("MCP TOOLS DISCOVERED")).not.toBeInTheDocument();
   });

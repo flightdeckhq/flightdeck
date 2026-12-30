@@ -15469,9 +15469,11 @@ differs from what the provider received.
 | Gemini, interactions | the `environment` an interaction ran in (in the response) | every value of `transform`, the headers added to requests to a domain of `network.allowlist` | |
 
 The same entries are covered when they reach the provider through litellm
-or the OpenAI Agents SDK, and Gemini's fields in either spelling, camel or
-snake case. Anthropic's server tools take no credentials, and its own
-`mcp_servers` argument is not among the arguments content capture stores.
+or the OpenAI Agents SDK. The names of the fields, and the `type`, are
+compared without capitals, `_` and `-`: Gemini takes `apiKey` and `api_key`,
+and a server can let an `Authorization` pass. Anthropic's server tools take no
+credentials, and its own `mcp_servers` argument is not among the arguments
+content capture stores.
 
 - A credential becomes `<redacted>`, the text that stands everywhere for
   what was never stored. OpenAI writes the same over an MCP server's token
@@ -15535,7 +15537,7 @@ cut, as in the errors google-genai's own validation raises, which quote the
 arguments shortened; one cut in another way is not.
 
 Whatever shape the caller gave a credential in, either it is found or the
-text that could quote it is not stored. Looked into are lists, tuples and
+text of the error that could quote it is not stored. Looked into are lists, tuples and
 every other collection, dicts and every other mapping, the SDKs' models, and
 as the value itself text, bytes and numbers. They are looked into as they are
 when the call fails, and lists, tuples and dicts also as they were when it was
@@ -15552,6 +15554,11 @@ With one of these where a credential can stand, or should the search fail,
 the event has the exception's class name alone, and `<redacted>` stands for
 the error of an answer that reports a failure. The exception the caller gets
 is the provider's.
+
+This is the rule for errors. In the stored content of a call the tools are
+what JSON holds, and only what is a tool there is looked into, also in a list
+within a list: a tool given as text or as pairs of names and values, which no
+SDK's types allow, is stored as it was given.
 
 A unit test reads the tool types of the installed SDKs and fails when one
 has a field that is named like a secret, or that the SDK marks as

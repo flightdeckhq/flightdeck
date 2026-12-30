@@ -9,8 +9,8 @@ import { PROMPT_RECORDS, type PromptRecord } from "./fixtures/prompt-records";
 // is, in the place the ordinary value would have been, and every box still
 // opens on its JSON view. The records are the well-formed ones that
 // PromptViewer-well-formed-pinned.test.tsx pins, each with one value put in.
-// One group is about values that never made it throw: they keep what they
-// read.
+// Two groups are about values that never made it throw: those it drew keep
+// what they read, and those it left out are shown.
 
 let stored: unknown = null;
 
@@ -211,6 +211,66 @@ describe("PromptViewer: a value it drew without throwing reads as it did", () =>
     const generic = screen.getByTestId("prompt-viewer-otel-genai-generic");
     expect(within(generic).getByTestId("prompt-box-stored")).toHaveTextContent(`${field}{ "a": 1 }`);
     expect(screen.queryByTestId(`prompt-box-${field}`)).toBeNull();
+  });
+});
+
+describe("PromptViewer: messages and tools that are no list, of which it drew nothing before, are shown as sent", () => {
+  const VIEWS: [string, PromptRecord, "messages" | "tools"][] = [
+    ["an Anthropic call's messages", anthropic, "messages"],
+    ["an Anthropic call's tools", anthropic, "tools"],
+    ["an OpenAI call's messages", chat, "messages"],
+    ["an OpenAI call's tools", chat, "tools"],
+    ["a Responses call's messages", responses, "messages"],
+    ["a Responses call's tools", responses, "tools"],
+    ["a plugin's tool call's tools", toolCall, "tools"],
+    ["a Gemini call's tools", PROMPT_RECORDS.gemini, "tools"],
+    ["an OpenTelemetry call's messages", otel, "messages"],
+    ["an OpenTelemetry call's tools", otel, "tools"],
+  ];
+
+  it.each(VIEWS)("%s: an object, in the list's place and in both views", async (_, record, field) => {
+    const value = { "0": { role: "user" }, note: "kept" };
+    // An OpenTelemetry call's tools are folded, as their list is.
+    const unfold = () => screen.queryAllByRole("button", { expanded: false }).forEach((b) => fireEvent.click(b));
+    const container = await open(record, put(record.content, [field], value));
+    unfold();
+    const box = screen.getByTestId(`prompt-box-${field}`);
+    expect(within(box).getByTestId("pretty-json").textContent).toBe(JSON.stringify(value, null, 2));
+    openJsonViews(container);
+    expect(screen.getByTestId(`prompt-box-${field}-json-view`).textContent).toBe(JSON.stringify(value, null, 2));
+
+    // Where the list is drawn: the sections keep their order.
+    const titles = () => screen.getAllByRole("button", { expanded: true }).map((b) => b.textContent!.replace(/\(\d+\)$/, ""));
+    const shown = titles();
+    cleanup();
+    const list = field === "messages" ? [{ role: "user", content: "x" }] : [{ name: "t" }];
+    await open(record, put(record.content, [field], list));
+    unfold();
+    expect(shown).toContain(field === "messages" ? "Messages" : "Tools");
+    expect(shown).toEqual(titles());
+  });
+
+  it.each([
+    ["a text", "one long prompt", "one long prompt", '"one long prompt"'],
+    ["a number", 7, "7", "7"],
+  ])("%s", async (_, value, rendered, json) => {
+    const container = await open(anthropic, put(anthropic.content, ["messages"], value));
+    expect(screen.getByTestId("prompt-box-messages").children[1]!.textContent).toBe(rendered);
+    openJsonViews(container);
+    expect(screen.getByTestId("prompt-box-messages-json-view").textContent).toBe(json);
+  });
+
+  it.each([
+    ["null", null],
+    ["an empty object", {}],
+    ["an empty text", ""],
+  ])("guard: %s holds nothing, and shows no section, as an empty list does", async (_, value) => {
+    for (const record of [anthropic, otel]) {
+      const container = await open(record, { ...record.content, messages: value, tools: value });
+      expect(screen.queryByRole("button", { name: /^(Messages|Tools)/ })).toBeNull();
+      expect(container.querySelector('[data-testid="prompt-box-messages"], [data-testid="prompt-box-tools"]')).toBeNull();
+      cleanup();
+    }
   });
 });
 

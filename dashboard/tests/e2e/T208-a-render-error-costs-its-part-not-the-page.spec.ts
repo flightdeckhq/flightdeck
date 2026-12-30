@@ -9,8 +9,10 @@
  *   its values, so the fault is the browser's: its number formatting fails
  *   for the one token count that only this call's response holds. The notice
  *   stands in the call's place; the list, the Timeline and Close stay.
- * - An output item whose type is ``constructor``, posted through ingestion as
- *   a client could send it, is no fault: the Prompts tab shows it as its JSON.
+ * - A call posted through ingestion with values a client could send but no
+ *   provider does, an output item whose type is ``constructor`` and
+ *   ``messages`` that are an object, is no fault: the Prompts tab shows each
+ *   as its JSON.
  * - A row and a page: ingestion refuses the values that would break these,
  *   so the API's answer is changed on its way to the browser: one event's
  *   tool name becomes an object, and the facets lose their event types. The
@@ -43,13 +45,14 @@ const EVENTS_API = /\/v1\/events\?/;
  *  page is this one. */
 const FAILING_COUNT = 208_208;
 
-/** A captured Responses call with ``output`` and ``inputTokens``. */
-function responsesCall(output: Record<string, unknown>[], inputTokens: number) {
+/** A captured Responses call with ``output``, ``inputTokens`` and ``messages``
+ *  (none, as such a call has). */
+function responsesCall(output: Record<string, unknown>[], inputTokens: number, messages: unknown = []) {
   return {
     provider: "openai",
     model: "gpt-5-mini",
     system: null,
-    messages: [],
+    messages,
     input: "What is in the box? T208-USER",
     tools: null,
     response: {
@@ -128,12 +131,12 @@ test.describe("T208 — a render error costs its part, not the page", () => {
     await expect(page.getByTestId("events-table")).toBeVisible();
   });
 
-  test("a call with an output item of a type named constructor is drawn, the item as its JSON", async ({ page }) => {
+  test("a call with values of unexpected shapes is drawn, each as its JSON", async ({ page }) => {
     agent = createPrivateAgent("t208-render-error", 1);
     await startPrivateAgent(page, agent);
     const run = agent.sessionIds[0]!;
     const item = { type: "constructor", id: "item_t208" };
-    const call = await postPrivatePostCall(page, agent, run, responsesCall([item], 9), OPENAI_CALL);
+    const call = await postPrivatePostCall(page, agent, run, responsesCall([item], 9, { note: "T208-MESSAGES" }), OPENAI_CALL);
     const errors = consoleErrors(page);
 
     await page.goto(`/events?run=${run}`);
@@ -144,6 +147,7 @@ test.describe("T208 — a render error costs its part, not the page", () => {
     await expect(shown.getByTestId("pretty-json")).toContainText('"type": "constructor"');
     await expect(shown.getByTestId("pretty-json")).toContainText('"id": "item_t208"');
     await expect(drawer.getByTestId("prompt-box-response")).toContainText("Tokens in: 9");
+    await expect(drawer.getByTestId("prompt-box-messages").getByTestId("pretty-json")).toContainText('"note": "T208-MESSAGES"');
     await expect(drawer.getByRole("alert")).toHaveCount(0);
     expect(errors).toEqual([]);
   });

@@ -763,6 +763,8 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
         </Section>
       )}
 
+      <NotAList value={content.messages} title="Messages" eventId={eventId} />
+
       {/* Tools */}
       {content.tools != null && Array.isArray(content.tools) && content.tools.length > 0 && (
         <Section title="Tools" count={content.tools.length}>
@@ -835,6 +837,8 @@ export function PromptViewer({ eventId, clientType, eventType, outputDimensions 
           </div>
         </Section>
       )}
+
+      <NotAList value={content.tools} title="Tools" eventId={eventId} />
 
       {/* Response */}
       {content.response != null && !responseIsToolPlaceholder && (
@@ -1041,6 +1045,32 @@ export function isTextCompletionContent(content: EventContent): boolean {
 function StoredValue({ value }: { value: unknown }) {
   if (typeof value !== "string") return <JsonBox data={value} />;
   return value.length > 0 ? <TextOrJson text={value} /> : <Muted>(empty)</Muted>;
+}
+
+/** A call's messages or tools stored as something other than a list: one
+ *  box in the list's place, with the value as sent. A list is the caller's
+ *  to draw, and a value that holds nothing shows nothing, as an empty list
+ *  does. */
+function NotAList({
+  value,
+  title,
+  eventId,
+  defaultOpen,
+}: {
+  value: unknown;
+  title: "Messages" | "Tools";
+  eventId: string;
+  defaultOpen?: boolean;
+}) {
+  if (Array.isArray(value) || !hasStoredValue(value)) return null;
+  const field = title.toLowerCase();
+  return (
+    <Section title={title} defaultOpen={defaultOpen}>
+      <ViewBox key={`${eventId}-${field}`} raw={value} name={`the ${field}`} testId={`prompt-box-${field}`}>
+        <StoredValue value={value} />
+      </ViewBox>
+    </Section>
+  );
 }
 
 /** A legacy completion's ``prompt`` as sent: a string, a list of
@@ -1872,6 +1902,7 @@ function OtelGenaiContent({ content, eventId }: { content: EventContent; eventId
     system !== undefined || messages.length > 0 || response.length > 0 || hasArgs || hasResult;
   // Content with none of the above (tool definitions alone, or a field
   // this renderer does not know) shows every stored field as it is.
+  const shownAsStored = !recognised && tools.length === 0;
   const stored = Object.fromEntries(
     Object.entries(content).filter(([k, v]) => !OTEL_GENAI_ID_FIELDS.has(k) && hasStoredValue(v)),
   );
@@ -1913,6 +1944,7 @@ function OtelGenaiContent({ content, eventId }: { content: EventContent; eventId
           </div>
         </Section>
       )}
+      {!shownAsStored && <NotAList value={content.messages} title="Messages" eventId={eventId} />}
 
       {response.length > 0 && (
         <Section title="Response" count={response.length}>
@@ -1950,7 +1982,9 @@ function OtelGenaiContent({ content, eventId }: { content: EventContent; eventId
         </Section>
       )}
 
-      {!recognised && tools.length === 0 && (
+      {!shownAsStored && <NotAList value={content.tools} title="Tools" eventId={eventId} defaultOpen={!recognised} />}
+
+      {shownAsStored && (
         <Section title="Content">
           <div data-testid="prompt-viewer-otel-genai-generic" className="space-y-2">
             <Muted>This content carries no messages, response or tool input; it is shown as stored.</Muted>
@@ -2526,6 +2560,8 @@ function GeminiContent({ content, eventId }: { content: EventContent; eventId: s
           </div>
         </Section>
       )}
+
+      <NotAList value={content.tools} title="Tools" eventId={eventId} />
 
       {hasResponse && (
         <Section title="Response">

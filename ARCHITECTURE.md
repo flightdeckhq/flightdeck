@@ -12998,6 +12998,11 @@ its JSON. Those two views read such a field as absent: a role reads
 parameter's type reads `any`, a Gemini token count is left out; and in
 every view the box of a call to a tool whose name is no text reads `tool`
 (`function` in a Responses call). The box's JSON view has the value.
+`messages` or `tools` stored as something other than a list are shown in
+the list's place, in one box, as sent; in an OpenTelemetry call with
+nothing else to show they are among its stored fields. When they hold
+nothing (null, `{}`, an empty text) they show no section, as an empty
+list does.
 
 Depth is bounded, because indentation grows with it and a page nested
 thousands of boxes deep ends the browser's tab: a value whose indentation

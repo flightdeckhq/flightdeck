@@ -14,8 +14,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-# Stands for the text of a failed tool call or MCP request on a run whose
-# capture is off: it can quote what the tool was given or what it returned.
+# Stands for what is never stored: the text of a failed tool call or MCP
+# request on a run whose capture is off, which can quote what the tool was
+# given or what it returned, and the credentials of an MCP server that a
+# captured request names.
 REDACTED = "<redacted>"
 
 

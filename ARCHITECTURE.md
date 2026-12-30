@@ -15426,7 +15426,7 @@ provider received.
 |---|---|---|---|---|
 | OpenAI's `mcp` tool | the `tools` of a Responses call, also through litellm and the OpenAI Agents SDK | `authorization`, every value of `headers` | `server_url` | `server_label` |
 | Gemini's `mcp_server` tool | the `tools` of an interaction | every value of `headers` | `url` | `name` |
-| Gemini's `mcpServers` of a tool | the `tools` of a `generateContent` call | every value of the `streamableHttpTransport`'s `headers` | its `url` | `name` |
+| Gemini's `mcpServers` of a tool | the `tools` of a `generateContent` call | every value of its HTTP transport's `headers` | the transport's `url` | `name` |
 | Anthropic's `url` server | the `tools` of a litellm call, which hands it to Anthropic as an MCP server | `authorization_token` | `url` | `name` |
 
 Anthropic's own `mcp_servers` argument is not among the arguments content
@@ -15451,9 +15451,9 @@ the names of its fields, so a function whose parameters include `headers`
 or `url` is stored as it is. It is looked for wherever a conversation lists
 tools: the request's `tools`; the items of its `input` that add some
 (OpenAI's `additional_tools` and `tool_search_output`, Gemini's
-`system_input`); and the same two places of the response, because OpenAI
-repeats the request's tools there, with the address as it was sent, and so
-does litellm, with everything as it was sent.
+`system_input`); and the same two places of the response. OpenAI repeats
+the request's tools there with the address as it was sent, and litellm,
+where it builds a Responses answer itself, can repeat all of an entry.
 
 `interceptor/mcp_credentials.py` does this in one place, on the copy of the
 arguments and the response that content capture stores, for every call an

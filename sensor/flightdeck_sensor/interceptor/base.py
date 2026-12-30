@@ -57,6 +57,7 @@ from flightdeck_sensor.core.types import (
     PolicyDecisionSummary,
     TokenUsage,
 )
+from flightdeck_sensor.interceptor.mcp_credentials import without_mcp_credentials
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once
 
 
@@ -4303,7 +4304,6 @@ def _post_call(
         )
         if pc is not None:
             pc.session_id = session.current_session_id()
-            has_content = True
             content_dict = {
                 "system": pc.system,
                 "messages": pc.messages,
@@ -4324,6 +4324,18 @@ def _post_call(
                 # event_content.embedding_output.
                 "embedding_output": pc.embedding_output,
             }
+            try:
+                content_dict = without_mcp_credentials(content_dict)
+                has_content = True
+            except Exception as exc:
+                # The content may still hold them, so it is not sent.
+                content_dict = None
+                log_fault(
+                    _log,
+                    "take the credentials of MCP servers out of a call's content; "
+                    "the call is reported without its content",
+                    exc,
+                )
 
     # Embeddings carry input tokens only -- the provider response shape
     # populates ``usage.prompt_tokens`` with ``completion_tokens`` absent or

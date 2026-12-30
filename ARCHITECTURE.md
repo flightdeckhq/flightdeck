@@ -3643,9 +3643,11 @@ Enforcement fails open: a callback that raises allows the call, and a
 stop already received stays in force until the run ends.
 
 A fault of the sensor's own costs what it was reporting and no more. A
-call that cannot be reported is lost with its tool calls, under one
-WARNING of its own, while the message that made it complete, the turn's
-end and the run's end are reported. A run the sensor cannot set up runs
+call that cannot be reported is lost with its tool calls, and a WARNING
+says so, while the message that made it complete, the turn's end and the
+run's end are reported. When the lost call's message could not be read, the
+turn's result still counts its output, and the turn's last call carries it,
+marked as an estimate. A run the sensor cannot set up runs
 with the caller's own options and goes unreported as a whole, which its
 WARNING says.
 

@@ -480,6 +480,32 @@ def test_a_call_that_cannot_be_reported_is_lost_alone(
     assert without_place(warning) == "Failed to report a Claude Agent SDK call (RuntimeError)"
 
 
+def test_the_output_of_a_message_that_could_not_be_read_makes_the_turns_last_an_estimate(
+    play: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turn's result counts both calls, so what it leaves for the last is
+    the last's and the lost one's. The next turn is counted as ever."""
+    sdk, run = play
+    read = sdk_mod._block_dict
+
+    def failing_read(block: Any) -> dict[str, Any]:
+        if getattr(block, "text", None) == "lost":
+            raise RuntimeError
+        return read(block)
+
+    monkeypatch.setattr(sdk_mod, "_block_dict", failing_read)
+    queue = run(
+        _says(sdk, "m1", "lost"),
+        _says(sdk, "m2", "kept"),
+        _turn_result(sdk, usage={"output_tokens": 300}, model_usage={MAIN: _totals(20, 300)}),
+        _says(sdk, "m3", "next"),
+        _turn_result(sdk, usage={"output_tokens": 40}, model_usage={MAIN: _totals(30, 340)}),
+    )
+    listed = [c for c in _model_calls(queue) if "query_source" not in c["provider_metadata"]]
+    assert [_output_and_source(call) for call in listed] == [(300, "estimated"), (40, None)]
+    assert sum(call["tokens_output"] for call in _model_calls(queue)) == 340
+
+
 def test_a_client_session_spans_turns_and_ends_at_disconnect(
     patched: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -861,6 +861,8 @@ class SdkRun:
             return self._take(chain)
         except Exception as exc:
             log_fault(_log, _REPORT_A_CALL, exc)
+            if chain is None:
+                self._ledger.missed()
             return None
 
     def _send_or_lose(

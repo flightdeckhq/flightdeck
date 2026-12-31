@@ -2817,6 +2817,15 @@ def test_the_cases_shared_with_the_receiver(case: dict[str, Any]) -> None:
     assert not [secret for secret in CONTRACT["secrets"] if secret in json.dumps(stored)]
 
 
+def test_the_tools_an_entry_lists_are_looked_into_for_an_error() -> None:
+    named = {"type": "mcp_toolset", "tools": ["search"]}
+    given = credentials_given({"tools": [{"tools": [OPENAI_TOOL]}, named]})
+    quoted = f"search failed: {TOKEN}, {HEADER}, {URL}"
+    assert given.taken_out_of(quoted) == f"search failed: {REDACTED}, {REDACTED}, {SHOWN_URL}"
+    with pytest.raises(tool_credentials.NotLookedIntoError):
+        credentials_given({"tools": [{"tools": [json.dumps(OPENAI_TOOL)]}]})
+
+
 @pytest.mark.parametrize("where", KNOWN_FIELDS)
 def test_a_type_that_holds_a_credential_has_no_field_nobody_has_looked_at(where: str) -> None:
     found = _type_named(where)

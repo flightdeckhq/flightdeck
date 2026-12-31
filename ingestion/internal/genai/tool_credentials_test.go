@@ -75,11 +75,33 @@ func asValue(v any) *commonpb.AnyValue {
 	case map[string]any:
 		list := &commonpb.KeyValueList{}
 		for k, item := range x {
-			list.Values = append(list.Values, &commonpb.KeyValue{Key: k, Value: asValue(item)})
+			if item != nil {
+				list.Values = append(list.Values, &commonpb.KeyValue{Key: k, Value: asValue(item)})
+			}
 		}
 		return &commonpb.AnyValue{Value: &commonpb.AnyValue_KvlistValue{KvlistValue: list}}
 	}
 	return &commonpb.AnyValue{}
+}
+
+func withoutNulls(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := []any{}
+		for _, item := range x {
+			out = append(out, withoutNulls(item))
+		}
+		return out
+	case map[string]any:
+		out := map[string]any{}
+		for k, item := range x {
+			if item != nil {
+				out[k] = withoutNulls(item)
+			}
+		}
+		return out
+	}
+	return v
 }
 
 // A model call's tool definitions are stored as the sensor stores a
@@ -89,18 +111,19 @@ func asValue(v any) *commonpb.AnyValue {
 func TestToolDefinitionsAreStoredWithoutCredentials(t *testing.T) {
 	vectors := loadCredentialVectors(t)
 	for _, c := range vectors.Cases {
-		want := canonicalJSON(t, c.Stored)
-		var tools []any
-		if err := json.Unmarshal(c.Sent, &tools); err != nil {
-			t.Fatal(err)
+		var tools, stored any
+		if json.Unmarshal(c.Sent, &tools) != nil || json.Unmarshal(c.Stored, &stored) != nil {
+			t.Fatalf("%s: no JSON", c.ID)
 		}
-		var texts []any
-		for _, tool := range tools {
-			texts = append(texts, asJSON(t, tool))
+		forms := map[string]*commonpb.AnyValue{"a text": str(string(c.Sent)), "values": asValue(tools)}
+		if list, isList := tools.([]any); isList {
+			var texts []any
+			for _, tool := range list {
+				texts = append(texts, asJSON(t, tool))
+			}
+			forms["a list of texts"] = asValue(texts)
 		}
-		for form, value := range map[string]*commonpb.AnyValue{
-			"a text": str(string(c.Sent)), "values": asValue(tools), "a list of texts": asValue(texts),
-		} {
+		for form, value := range forms {
 			attrs := []*commonpb.KeyValue{{Key: contentTools, Value: value}}
 			f, sp := contentSpan(t, "pydantic-ai", opChat, "", attrs)
 			for record, content := range map[string]json.RawMessage{
@@ -117,8 +140,9 @@ func TestToolDefinitionsAreStoredWithoutCredentials(t *testing.T) {
 						}
 					}
 				}
-				if form == "values" && c.ID == "openai-mcp-connector" {
-					continue // OTLP has no null: the field is left out
+				want := asJSON(t, stored)
+				if form == "values" {
+					want = asJSON(t, withoutNulls(stored)) // OTLP has none
 				}
 				if asJSON(t, got) != want {
 					t.Errorf("%s, %s of a %s:\n got %s\nwant %s", c.ID, form, record, asJSON(t, got), want)
@@ -134,9 +158,9 @@ func TestToolsListedInMessagesAreStoredWithoutCredentials(t *testing.T) {
 	sent := string(vectors.Cases[0].Sent)
 	stored := canonicalJSON(t, vectors.Cases[0].Stored)
 	question := `{"parts":[{"content":"what is in \"headers\"?","headers":{"X":"stays"},"type":"text","url":"https://example.com/?q=1"}],"role":"user"}`
-	messages := `[` + question + `,{"type":"additional_tools","tools":` + sent + `},{"role":"user","parts":[{"type":"system_input","added_tools":` + sent + `}]}]`
+	messages := `[` + question + `,{"type":"additional_tools","tools":` + sent + `},{"role":"user","parts":[{"type":"system_input","added_tools":` + sent + `,"removed_tools":["look up"]}]}]`
 	f, sp := contentSpan(t, "pydantic-ai", opChat, "", kvs(contentInput, messages))
-	want := `[` + question + `,{"tools":` + stored + `,"type":"additional_tools"},{"parts":[{"added_tools":` + stored + `,"type":"system_input"}],"role":"user"}]`
+	want := `[` + question + `,{"tools":` + stored + `,"type":"additional_tools"},{"parts":[{"added_tools":` + stored + `,"removed_tools":["look up"],"type":"system_input"}],"role":"user"}]`
 	if got := asJSON(t, decodeContent(t, SpanContent(f, sp))[contentInput]); got != want {
 		t.Errorf("messages:\n got %s\nwant %s", got, want)
 	}

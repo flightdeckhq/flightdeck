@@ -132,8 +132,9 @@ var (
 			"endpoint":   address,
 		})}),
 	}
-	// anyTool is an entry that says it is an MCP server; another key can
-	// say that it is another tool, so its fields stay.
+	// anyTool is an entry that says it is an MCP server, or has no type to
+	// say what it is; another key can say that it is another tool, so its
+	// fields stay.
 	anyTool = func() fields {
 		all := maps.Clone(hostedTool)
 		maps.Copy(all, mcpServer)
@@ -209,15 +210,49 @@ func jsonText(v any) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// hideInTool replaces the credentials in one tool's definition.
+// hideInTool replaces the credentials in one tool's definition, and in
+// those it lists: definitions can come wrapped as {"tools": [...]}.
 func hideInTool(tool map[string]any) {
-	known := hostedTool
+	known := anyTool
 	for name, v := range tool {
-		if kind, isText := v.(string); isText && bareName(name) == "type" && mcpServerTypes[bareName(kind)] {
-			known = anyTool
+		if bareName(name) != "type" || v == nil {
+			continue
 		}
+		if kind, _ := v.(string); mcpServerTypes[bareName(kind)] {
+			known = anyTool
+			break
+		}
+		known = hostedTool
 	}
 	hideFields(tool, known, "")
+	hideInToolLists(tool, func(name string) bool { return name == "tools" })
+}
+
+// hideInToolLists replaces the credentials in the tools an object lists
+// under the names isList takes. A text there is looked into when it is
+// JSON, or was; any other is a tool's name.
+func hideInToolLists(object map[string]any, isList func(bareName string) bool) {
+	for name, v := range object {
+		if isList(bareName(name)) {
+			object[name] = listedTools(v)
+		}
+	}
+}
+
+func listedTools(value any) any {
+	switch x := value.(type) {
+	case []any:
+		for i := range x {
+			x[i] = listedTools(x[i])
+		}
+	case map[string]any:
+		hideInTool(x)
+	case string:
+		if t := strings.TrimSpace(x); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+			return storedTools(x)
+		}
+	}
+	return value
 }
 
 // hideFields replaces known fields in an object. server is the name of
@@ -268,13 +303,9 @@ func hideInListedTools(value any) {
 			hideInListedTools(item)
 		}
 	case map[string]any:
+		hideInToolLists(x, func(name string) bool { return toolLists[name] })
 		for name, v := range x {
-			switch bare := bareName(name); {
-			case toolLists[bare]:
-				if _, isText := v.(string); !isText {
-					x[name] = storedTools(v)
-				}
-			case messageParts[bare]:
+			if messageParts[bareName(name)] {
 				hideInListedTools(v)
 			}
 		}

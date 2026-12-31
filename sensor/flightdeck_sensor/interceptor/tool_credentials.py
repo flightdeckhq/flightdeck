@@ -183,8 +183,9 @@ _ARGUMENTS: Fields = _by_bare_name(
     }
 )
 
-# An entry of ``tools`` as an error can quote it: one whose ``type`` is wrong or
-# missing is refused, and can name an MCP server all the same.
+# An entry of ``tools`` that can be an MCP server: one that says so, or that has
+# no ``type``, which some server can let pass; and, as an error can quote it,
+# one whose ``type`` is wrong, which is refused.
 _ANY_TOOL: Fields = _by_bare_name({**_TOOL, **_MCP_SERVER})
 # Where a text can stand that holds no credential: a prompt, the id of a
 # container or an environment, and ``disabled`` for a network.
@@ -262,11 +263,15 @@ def _begins_with_a_number(value: Any) -> bool:
 def _with_fields_replaced(value: dict[Any, Any], fields: Fields, name: str) -> dict[Any, Any]:
     copy = dict_copy(value)
     name = _name_in(copy, name)
-    if fields is _TOOL and any(_bare(kind) in _MCP_SERVER_TYPES for kind in _all(copy, "type")):
-        # Another key can say that it is another tool, so its fields stay.
-        fields = _ANY_TOOL
+    lists_tools = fields is _TOOL
+    if fields is _TOOL:
+        kinds = [kind for kind in _all(copy, "type") if kind is not None]
+        if not kinds or any(_bare(kind) in _MCP_SERVER_TYPES for kind in kinds):
+            # Another key can say that it is another tool, so its fields stay.
+            fields = _ANY_TOOL
     for key, item in copy.items():
-        field = fields.get(_bare(key))
+        # Definitions can come wrapped, as ``{"tools": [...]}``.
+        field = _TOOL if lists_tools and _bare(key) == "tools" else fields.get(_bare(key))
         if field is not None:
             # A key that is there already: the dict keeps its size.
             copy[key] = (
@@ -412,11 +417,14 @@ def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> N
         return
     if isinstance(inside, dict):
         name = _name_in(inside, name)
+        lists_tools = fields is _TOOL
         if fields is _TOOL:
             fields = _ANY_TOOL
         for key, item in inside.items():
             field = fields.get(_bare(key))
-            if isinstance(field, dict):
+            if lists_tools and _bare(key) == "tools":
+                _collect_listed(item, name, stored)
+            elif isinstance(field, dict):
                 _collect(item, field, name, stored)
             elif field is not None:
                 kept = field(item, name)
@@ -430,6 +438,15 @@ def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> N
         if inside.lstrip()[:1] in ("{", "["):
             raise NotLookedIntoError("JSON given as text")
         _note(inside, REDACTED, stored)
+
+
+def _collect_listed(value: Any, name: str, stored: dict[str, str]) -> None:
+    """:func:`_collect` for the tools an entry of ``tools`` lists itself, where
+    a text is a tool's name."""
+    inside = _look_into(value)
+    for item in inside if isinstance(inside, list) else [inside]:
+        if not isinstance(item, str) or item.lstrip()[:1] in ("{", "["):
+            _collect(item, _TOOL, name, stored)
 
 
 def _look_into(value: Any) -> dict[Any, Any] | list[Any] | str | None:

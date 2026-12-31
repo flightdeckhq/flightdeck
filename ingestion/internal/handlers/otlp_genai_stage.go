@@ -70,6 +70,7 @@ func (g *genaiRequest) add(trace [16]byte, res genaiResource, f otlpstage.Fact, 
 			Source:        res.source.Label,
 			SourceVersion: res.source.Version(res.scope.GetVersion(), res.attrs),
 			Resource:      genai.IdentityResource(res.attrs),
+			ContentRule:   genai.WithoutProviderAnswers,
 		}
 		g.batches[trace] = b
 		g.order = append(g.order, trace)

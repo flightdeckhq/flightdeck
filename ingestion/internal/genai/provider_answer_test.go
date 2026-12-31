@@ -1,0 +1,290 @@
+package genai
+
+import (
+	"cmp"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/flightdeckhq/flightdeck/ingestion/internal/otlpstage"
+	collogs "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
+	coltrace "go.opentelemetry.io/proto/slim/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/slim/otlp/common/v1"
+	tracepb "go.opentelemetry.io/proto/slim/otlp/trace/v1"
+)
+
+// refusedCalls are runs of the four instrumentations whose model call a
+// provider refused with a text that quotes the request's hosted tool, the
+// credentials it was given included.
+type refusedCalls struct {
+	Secrets []string `json:"secrets"`
+	Cases   []struct {
+		Framework  string            `json:"framework"`
+		Case       string            `json:"case"`
+		ScopeSpans []json.RawMessage `json:"scopeSpans"`
+		LogRecords []json.RawMessage `json:"logRecords"`
+	} `json:"cases"`
+}
+
+func loadRefusedCalls(t *testing.T) refusedCalls {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(fixtureRoot, "genai_refused_calls.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out refusedCalls
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// refusedTrace is a case's records, each with the content its resource's
+// capture would give the store, before the store's rule is applied.
+func refusedTrace(t *testing.T, scopeSpans, logRecords []json.RawMessage) Input {
+	t.Helper()
+	body := asJSON(t, map[string]any{"resourceSpans": []any{map[string]any{"scopeSpans": scopeSpans}}})
+	var req coltrace.ExportTraceServiceRequest
+	decodeFixture(t, "spans.json", []byte(body), &req)
+	in := Input{Reason: otlpstage.ReasonComplete}
+	in.Trace.Capture = true
+	in.Trace.Key.TokenKey = fixtureToken
+	in.Trace.FirstReceivedAt = fixtureReceived
+	for _, ss := range req.GetResourceSpans()[0].GetScopeSpans() {
+		if src, ok := SourceForScope(ss.GetScope().GetName()); ok {
+			in.Trace.Source = src.Label
+		}
+		for _, sp := range ss.GetSpans() {
+			trace, f, err := SpanFact(ss.GetScope(), sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Trace.Key.TraceID = trace
+			in.Facts = append(in.Facts, otlpstage.StagedFact{Fact: f, Content: SpanContent(f, sp)})
+		}
+	}
+	if len(logRecords) == 0 {
+		return in
+	}
+	body = asJSON(t, map[string]any{"resourceLogs": []any{map[string]any{"scopeLogs": []any{map[string]any{"logRecords": logRecords}}}}})
+	var logs collogs.ExportLogsServiceRequest
+	decodeFixture(t, "logs.json", []byte(body), &logs)
+	for _, lr := range logs.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords() {
+		_, f, err := LogFact(&commonpb.InstrumentationScope{Name: "gcp.vertex.agent"}, lr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Facts = append(in.Facts, otlpstage.StagedFact{Fact: f, Content: LogContent(lr)})
+	}
+	return in
+}
+
+// The provider's answer to a refused model call is nowhere in what is
+// staged of a run, nor in any event of it: not in the error of a failed
+// agent or tool, a failed tool's result, a sub-agent's messages, or the
+// messages of a later call that answer the failed tool's call. The class
+// of the error stays, and so does the rest of the conversation.
+func TestAProvidersAnswerIsNotStored(t *testing.T) {
+	fixture := loadRefusedCalls(t)
+	if len(fixture.Cases) == 0 || len(fixture.Secrets) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, c := range fixture.Cases {
+		t.Run(c.Framework+"/"+c.Case, func(t *testing.T) {
+			in := refusedTrace(t, c.ScopeSpans, c.LogRecords)
+			var facts []otlpstage.Fact
+			sent := ""
+			for _, f := range in.Facts {
+				sent += string(f.Content)
+				if f.Kind == otlpstage.KindSpan {
+					facts = append(facts, f.Fact)
+				}
+				if s := holdsOne(string(f.Meta)+f.Name, fixture.Secrets); s != "" {
+					t.Errorf("the fact of %s holds %s", f.Name, s)
+				}
+			}
+			failedAgents := 0
+			for _, f := range facts {
+				if IsAgentSpan(f) && f.Status == statusError {
+					failedAgents++
+				}
+			}
+			if failedAgents > 0 && holdsOne(sent, fixture.Secrets) == "" {
+				t.Error("no content of the run holds a credential: it proves nothing")
+			}
+
+			rule := WithoutProviderAnswers(facts)
+			for _, f := range in.Facts {
+				if f.Content == nil {
+					continue
+				}
+				if s := holdsOne(string(rule.Rewrite(f.SpanID, f.Content)), fixture.Secrets); s != "" {
+					t.Errorf("%s would be staged with %s", f.Name, s)
+				}
+			}
+
+			// Assembled from content the store's rule did not see, as when a
+			// model call's span is the last to arrive.
+			ended := 0
+			for _, ev := range Resolve(in) {
+				if s := holdsOne(asJSON(t, ev.Payload), fixture.Secrets); s != "" {
+					t.Errorf("a %s holds %s", ev.EventType, s)
+				}
+				block, _ := ev.Payload["error"].(map[string]any)
+				if ev.EventType != "session_end" || block == nil {
+					continue
+				}
+				ended++
+				if block["message"] != redactedMessage {
+					t.Errorf("a failed agent's message is %q", block["message"])
+				}
+				// The OpenAI Agents instrumentation names no class.
+				if class, _ := block["error_class"].(string); class == "" && in.Trace.Source != LabelOpenAIAgents {
+					t.Error("a failed agent has no error_class")
+				}
+			}
+			if ended != failedAgents {
+				t.Errorf("%d failed agents, %d of them with an error", failedAgents, ended)
+			}
+		})
+	}
+}
+
+// What a later call's messages say of the failed tool's call is replaced;
+// the call itself, and every other message, stays as it was sent.
+func TestTheConversationAroundAnAnswerStays(t *testing.T) {
+	calls := providerAnswers{calls: map[string]bool{"call_1": true}}
+	byName := providerAnswers{names: map[string]bool{"ask": true}}
+	for name, tc := range map[string]struct {
+		found      providerAnswers
+		sent, want string
+	}{
+		"Strands": {calls,
+			`[{"role":"user","content":[{"text":"hi"}]},{"role":"assistant","content":[{"toolUse":{"name":"ask","input":{"q":"x"},"toolUseId":"call_1"}},{"toolUse":{"name":"ask","input":{"q":"y"},"toolUseId":"call_2"}}]},{"role":"tool","content":[{"toolResult":{"status":"error","content":[{"text":"quoted"}],"toolUseId":"call_1"}},{"toolResult":{"status":"success","content":[{"text":"fine"}],"toolUseId":"call_2"}}]}]`,
+			`[{"content":[{"text":"hi"}],"role":"user"},{"content":[{"toolUse":{"input":{"q":"x"},"name":"ask","toolUseId":"call_1"}},{"toolUse":{"input":{"q":"y"},"name":"ask","toolUseId":"call_2"}}],"role":"assistant"},{"content":[{"toolResult":{"content":"<redacted>","status":"error","toolUseId":"call_1"}},{"toolResult":{"content":[{"text":"fine"}],"status":"success","toolUseId":"call_2"}}],"role":"tool"}]`},
+		"the conventions' parts": {calls,
+			`[{"role":"assistant","parts":[{"type":"tool_call","id":"call_1","name":"ask","arguments":{"q":"x"}}]},{"role":"user","parts":[{"type":"tool_call_response","id":"call_1","response":[{"text":"quoted"}]},{"type":"text","content":"go on"}]}]`,
+			`[{"parts":[{"arguments":{"q":"x"},"id":"call_1","name":"ask","type":"tool_call"}],"role":"assistant"},{"parts":[{"id":"call_1","response":"<redacted>","type":"tool_call_response"},{"content":"go on","type":"text"}],"role":"user"}]`},
+		"OpenAI Agents, whose tool span gives no call id": {byName,
+			`[{"role":"assistant","parts":[{"type":"tool_call","id":"call_1","name":"ask","arguments":"{}"}]},{"role":"tool","parts":[{"type":"text","content":"quoted"},{"type":"tool_call_response","id":"call_1","result":"quoted"}]},{"role":"tool","parts":[{"type":"text","content":"fine"},{"type":"tool_call_response","id":"call_2","result":"fine"}]}]`,
+			`[{"parts":[{"arguments":"{}","id":"call_1","name":"ask","type":"tool_call"}],"role":"assistant"},{"parts":[{"content":"<redacted>","type":"text"},{"id":"call_1","result":"<redacted>","type":"tool_call_response"}],"role":"tool"},{"parts":[{"content":"fine","type":"text"},{"id":"call_2","result":"fine","type":"tool_call_response"}],"role":"tool"}]`},
+		"calls without an id": {byName,
+			`[{"role":"model","parts":[{"type":"tool_call","name":"ask","arguments":{}}]},{"role":"user","parts":[{"type":"tool_call_response","response":{"error":"quoted"}}]}]`,
+			`[{"parts":[{"arguments":{},"name":"ask","type":"tool_call"}],"role":"model"},{"parts":[{"response":"<redacted>","type":"tool_call_response"}],"role":"user"}]`},
+	} {
+		content := map[string]any{contentInput: textValue(tc.sent)}
+		if !tc.found.hideIn([8]byte{1}, content) {
+			t.Errorf("%s: nothing changed", name)
+		}
+		if got := asJSON(t, content[contentInput]); got != canonicalJSON(t, []byte(tc.want)) {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, tc.want)
+		}
+	}
+}
+
+// Without a failed model call below it, a failed span's error counts as a
+// provider's answer by its class, its HTTP status or the SDKs' sentence,
+// and when it names no class, unless the OpenAI Agents SDK worded it. Any
+// other failure is the tool's or the agent's own, and its text is stored.
+func TestWhichErrorsCanBeAProvidersAnswer(t *testing.T) {
+	const openAI = "opentelemetry.instrumentation.openai_agents"
+	for _, tc := range []struct {
+		name, errorType, exceptionType, status, message string
+		want                                            bool
+		scope                                           string
+	}{
+		{"openai", "", "openai.BadRequestError", "", "Invalid value", true, ""},
+		{"openai, from a stream", "", "openai.APIError", "Invalid value", "", true, ""},
+		{"google-genai", "", "google.genai.errors.ClientError", "", "400 INVALID_ARGUMENT. {}", true, ""},
+		{"litellm", "", "litellm.exceptions.APIConnectionError", "", "OpenAIException - Invalid value", true, ""},
+		{"ADK's class alone", "BadRequestError", "", "", "", true, ""},
+		{"an HTTP status", "400", "", "", "", true, ""},
+		{"an SDK's sentence in another error", "", "RuntimeError", "", "it said: Error code: 401 - {'error': {}}", true, ""},
+		{"Google's sentence", "", "app.Failed", "ClientError: 400 INVALID_ARGUMENT. {'error': {}}", "", true, ""},
+		{"Pydantic AI's sentence", "", "", "ModelHTTPError: status_code: 400, model_name: m, body: {}", "", true, ""},
+		{"a text without a class", "", "", "Invalid value: https://mcp.example.com", "", true, ""},
+		{"a text formed like the SDK's, of another framework", "", "", "Error: {'message': 'Invalid value'}", "", true, ""},
+		{"an exception the SDK repeats", "", "", "Error running tool: {'tool_name': 't', 'error': 'Invalid value'}", "", true, openAI},
+
+		{"a tool's own error", "", "ValueError", "ValueError: order 42 not found", "order 42 not found", false, ""},
+		{"Python's own errors", "", "PermissionError", "", "[Errno 13] Permission denied: '/data'", false, ""},
+		{"a file", "", "FileNotFoundError", "", "[Errno 2] No such file: '/data'", false, ""},
+		{"a timeout", "", "TimeoutError", "", "the tool took 5 s", false, ""},
+		{"a number that is no status", "", "ValueError", "", "order 400 is closed. Status code: 7", false, ""},
+		{"no class and the SDK's own sentence", "", "", "Max turns exceeded: {'max_turns': 10}", "", false, openAI},
+		{"a text the SDK held back", "", "", "Error running tool (non-fatal): {'tool_name': 't', 'error': 'Tool execution failed. Error details are redacted.'}", "", false, openAI},
+		{"the SDK's own sentence without details", "", "", "Function span cancelled: None", "", false, openAI},
+		{"nothing", "", "", "", "", false, ""},
+	} {
+		for op, agent := range map[string]string{opExecuteTool: "", opInvokeAgent: "a"} {
+			var attrs []*commonpb.KeyValue
+			if tc.errorType != "" {
+				attrs = kvs(attrErrorType, tc.errorType)
+			}
+			var events []*tracepb.Span_Event
+			if tc.exceptionType != "" {
+				events = append(events, event(exceptionEvent, "exception.type", tc.exceptionType, "exception.message", tc.message))
+			}
+			scope := cmp.Or(tc.scope, "pydantic-ai")
+			_, sp := contentSpan(t, scope, op, agent, attrs, events...)
+			sp.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR, Message: tc.status}
+			_, f, err := SpanFact(&commonpb.InstrumentationScope{Name: scope}, sp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rule := WithoutProviderAnswers([]otlpstage.Fact{f})
+			if rule.Spans[f.SpanID] != tc.want {
+				t.Errorf("%s (%s): withheld = %v, want %v", tc.name, op, rule.Spans[f.SpanID], tc.want)
+			}
+			if content := SpanContent(f, sp); content != nil && !tc.want {
+				if got := rule.Rewrite(f.SpanID, content); string(got) != string(content) {
+					t.Errorf("%s (%s): %s staged as %s", tc.name, op, content, got)
+				}
+			}
+		}
+	}
+}
+
+// The recorded runs whose tool raised an error of its own keep its text.
+func TestAToolsOwnErrorIsStored(t *testing.T) {
+	for _, fw := range []string{fxPydantic, fxStrands, fxADK} {
+		evs := Resolve(fixtureInput(t, fw, "tool-error-protobuf", true))
+		block, _ := ofType(evs, "tool_call")[0]["error"].(map[string]any)
+		if msg, _ := block["message"].(string); !strings.Contains(msg, "order 42 not found") {
+			t.Errorf("%s: the failed tool's message is %q", fw, msg)
+		}
+	}
+}
+
+// A failure above or beside a failed model call: the text of every span
+// above it goes, whatever scope the call was recorded under; a tool that
+// failed beside it keeps its own.
+func TestOnlyWhatLiesAboveAFailedCallIsHidden(t *testing.T) {
+	for _, scope := range []string{"pydantic-ai", "com.anthropic.sdk.python"} {
+		s := newSynth(t, "pydantic-ai")
+		root := s.span(nil, "invoke_agent a", opInvokeAgent, "a", 100, nil)
+		above := s.span(&root, "execute_tool ask", opExecuteTool, "", 50, map[string]any{attrToolName: "ask"})
+		call := s.span(&above, "chat", opChat, "", 20, nil)
+		beside := s.span(&root, "execute_tool own", opExecuteTool, "", 10, map[string]any{attrToolName: "own"})
+		s.fact(call).ScopeName = scope
+		for _, id := range [][8]byte{root, above, call, beside} {
+			s.fact(id).Status = statusError
+		}
+		for _, id := range [][8]byte{root, above, beside} {
+			s.fact(id).Content = json.RawMessage(`{"error.message":"some text"}`)
+		}
+		in := s.input(LabelPydanticAI, nil)
+		in.Trace.Capture = true
+		evs := Resolve(in)
+		got := map[any]any{}
+		for _, p := range ofType(evs, "tool_call") {
+			got[p["tool_name"]] = p["error"].(map[string]any)["message"]
+		}
+		got["session"] = ofType(evs, "session_end")[0]["error"].(map[string]any)["message"]
+		if got["session"] != redactedMessage || got["ask"] != redactedMessage || got["own"] != "some text" {
+			t.Errorf("a failed call of %s: %v", scope, got)
+		}
+	}
+}

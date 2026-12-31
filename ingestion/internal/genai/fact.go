@@ -40,6 +40,10 @@ const (
 	attrResponseID       = "gen_ai.response.id"
 	attrConversationID   = "gen_ai.conversation.id"
 	attrADKEventID       = "gcp.vertex.agent.event_id"
+	// attrProviderError is the one key a span's fact adds: that a failed
+	// tool or agent span says by itself that its error is a provider's
+	// answer (see holdsProviderError), which is not itself content.
+	attrProviderError = "provider_error"
 	// attrHasMessages is the one key an ADK log record's fact adds:
 	// whether the record carried messages, which is not itself content.
 	attrHasMessages = "has_messages"
@@ -130,6 +134,11 @@ func SpanFact(scope *commonpb.InstrumentationScope, span *tracepb.Span) ([16]byt
 	}
 	f.Op, _ = meta[attrOperation].(string)
 	f.AgentName, _ = meta[attrAgentName].(string)
+	if kind := kindOf(f); f.Status == statusError && (kind == kindTool || kind == kindAgent) {
+		if source, _ := SourceForScope(f.ScopeName); holdsProviderError(source, span) {
+			meta[attrProviderError] = true
+		}
+	}
 	f.Meta = encodeMeta(meta)
 	return trace, f, nil
 }

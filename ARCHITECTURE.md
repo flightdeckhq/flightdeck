@@ -16282,7 +16282,9 @@ Server identity for policy is the canonical URL (or stdio command).
 Entries match on it alone: two servers with the same URL but different
 declared names are the same enforcement target, and a server that
 reports another name, or none (an mcp 2.x server may omit its
-`server_info`), still meets the entries for its URL. The name is the
+`server_info`), still meets the entries for its URL. The one thing a
+reported name can add is a refusal or a warning (see Servers known by a
+name alone). The name is the
 display label and the tamper-evidence axis: when an agent declares a
 server with a known URL under a new name, the sensor emits a
 `mcp_server_name_changed` event so operators can see drift. The sensor,
@@ -16499,12 +16501,32 @@ no URL or command to read, by a name its platform gives it:
 | Any other server with no URL or command | `named://unidentified/<reported name>` |
 
 A name is weaker than a URL, because another server can take it: it never
-stands in for a URL that is known. An entry for one can be saved and
-resolved. The sensor gives a server in the agent's own process, and one
+allows a server whose URL or command is known. An entry for one can be saved
+and resolved. The sensor gives a server in the agent's own process, and one
 whose transport shows no address, its `named://unidentified/` address, and
 holds it to the policy under it. The other addresses are not produced: a
 Claude Code server without a definition the plugin or the Agent SDK
 interceptor can read has no address there and is not gated.
+
+**Entries for a reported name.** Whether the sensor knows a server's address
+depends on how the application connects to it, and an operator who denies a
+name does not see that. So a deny entry for `named://unidentified/<name>`
+applies in the sensor to every MCP session whose server reports that name, also
+to one it knows by a URL or a command. There the sensor decides twice, by the
+address (see Per-server resolution, the mode default included) and by the deny
+entries for the name (the flavor's, or else the global ones), and takes the
+stricter: a block over a warning over an allow, and of two equal ones the
+address's. It is one decision and one event, which shows the server's URL or
+command and names the entry that decided. An allow entry for a name counts for
+nothing when the address is known, not in allowlist mode and not as a flavor's
+exception to a global deny entry: a server chooses the name it reports.
+
+The name is the one of the handshake, its whitespace collapsed and its case
+kept. A server that reports none, or has not answered the handshake yet, is
+`unnamed`, as in its events, and a deny entry for `named://unidentified/unnamed`
+applies to it. The rule is for names that servers report: the plugin and the
+Agent SDK interceptor know a server by its name in Claude Code's configuration,
+never as `unidentified`, and do not apply it.
 
 **Matching.** `/resolve` compares the shown form of the query with the
 shown form of each entry, so an entry with a reference matches a query with
@@ -16515,6 +16537,11 @@ a shown form has lost the defaults that can tell a URL from a command:
 as a command. So both shown forms are read once more, as an `entry`, before
 they are compared. An entry then always matches its own shown form, and a
 command `${API_BASE_URL}/mcp` matches that URL entry too.
+
+`/resolve` compares addresses only. For a server with a URL or a command it does
+not find a deny entry for the name the server reports, which applies in the
+sensor, so a preview, and the policy shown beside a server in a session's
+details, can say allow where the sensor refuses.
 
 The sensor and the plugin compare match forms: the server's, read as the
 `url` or the `command` it is, with each entry's, read as an `entry`. So a
@@ -16587,6 +16614,9 @@ A server whose URL cannot be read skips these steps and takes the strictest
 of the mode default and every deny entry for a URL, of either scope (see
 Identity model); of equally strict ones the flavor's entry decides, then the
 global one.
+
+In the sensor a deny entry for the name a server reports can make the result
+stricter, and nothing can make it less strict (see Entries for a reported name).
 
 Worked example. Global is `allowlist` mode with entries
 `[https://maps.example.com, https://search.example.com]`. Flavor

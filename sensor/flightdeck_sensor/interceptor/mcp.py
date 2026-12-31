@@ -533,6 +533,7 @@ def _enforce_mcp_policy(
             server_url=server_url,
             server_name=server_name,
             kind=server_kind,
+            reported=True,
         )
         shown = shown_form(server_url, server_kind, server_name)
     except Exception as exc:
@@ -786,6 +787,7 @@ def _emit_mcp_server_attached(
                 server_url=server_url,
                 server_name=fingerprint.name,
                 kind=server_kind,
+                reported=True,
             )
             summary = PolicyDecisionSummary(
                 policy_id=decision.policy_id or "",

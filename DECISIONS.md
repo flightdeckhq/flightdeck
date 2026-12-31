@@ -2461,3 +2461,20 @@ release, and a request built by hand is in no list); refusing the handshake (the
 refusal and its event could not name the server, which only the handshake tells);
 the nearest of the seven values for the others (an operator who filters by
 `read_resource` would find a log level).
+
+## D356 -- A deny entry for a reported name applies to every server that reports it, an allow entry to none with an address
+
+**Date:** 2026-12-31
+**Decision:** in the sensor a deny entry for `named://unidentified/<name>` also
+applies to a server known by its URL or command. The stricter of the decision by
+address and the decision by name holds, and the event names its entry. An allow
+entry for a name counts only where there is no address.
+**Why:** operators write such an entry for the address the sensor shows. When a
+later sensor learns the server's URL, the entry matched nothing, and an update let
+calls through to a server that was blocked. A name can refuse, since it takes
+nothing from anyone else, and cannot allow, since any server can report it.
+**Rejected alternative:** matching on the address alone and telling operators to
+rewrite their entries first (who misses the note has an open server and no event);
+letting an allow entry for the name count as well (a server gets past an allowlist by
+its name); the rule in `/resolve` and the plugin too (the name they are given is a
+label or a configuration's key, not what a server reported).

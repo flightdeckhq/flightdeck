@@ -138,6 +138,7 @@ class Server:
     def __init__(self, folder: Path) -> None:
         self._calls = 0
         self.methods: list[str] = []
+        self.name = "docs"  # as it reports itself, over a network
         self._counted = folder / "calls"
         self._script = folder / "server.py"
         self._script.write_text(f"from __future__ import annotations\n{_STDIO_SERVER}")
@@ -211,7 +212,10 @@ class Server:
         self.methods.append(message["method"])
         if message["method"] == "tools/call":
             self._calls += 1
-        return _answer(message)
+        said = _answer(message)
+        if said is not None and message["method"] == "initialize":
+            said["result"]["serverInfo"]["name"] = self.name
+        return said
 
     def _speak(self, connection: Any) -> None:
         for text in connection:
@@ -421,7 +425,12 @@ def start(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Session]]:
     """Starts a session that holds MCP calls to a policy, given as the API
     answers it."""
 
-    def begin(policy: dict[str, Any] | None = None, *, uncertain: bool = False) -> Session:
+    def begin(
+        policy: dict[str, Any] | None = None,
+        *,
+        uncertain: bool = False,
+        flavor: dict[str, Any] | None = None,
+    ) -> Session:
         config = SensorConfig(
             server="http://localhost:9999",
             token="tok",
@@ -436,6 +445,10 @@ def start(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Session]]:
         if policy is not None:
             cache = session.mcp_policy
             cache._global, cache._global_entries = cache._parse_policy(policy, "global")  # type: ignore[misc]
+            cache._populated = True
+        if flavor is not None:
+            cache = session.mcp_policy
+            cache._flavor, cache._flavor_entries = cache._parse_policy(flavor, "flavor")  # type: ignore[misc]
             cache._populated = True
         monkeypatch.setattr(flightdeck_sensor, "_session", session)
         mcp_interceptor.patch_mcp_classes(quiet=True)
@@ -756,6 +769,231 @@ async def test_a_server_on_the_allowlist_is_allowed(
     assert await _call(way, url, server) is None
     assert server.calls == 1
     assert _sent(session, "policy_mcp_block", "policy_mcp_warn") == []
+
+
+# ----- an entry for the name a server reports ----------------------------------------------
+#
+# The sensor shows a server it knows no address of as
+# named://unidentified/<name>, and an operator writes an entry for what is shown.
+
+BY_NAME = "named://unidentified/docs"
+
+
+def _entry(entry_id: str, server_url: str, says: str) -> dict[str, Any]:
+    return {
+        "id": entry_id,
+        "fingerprint": entry_id,
+        "server_url": server_url,
+        "server_name": "docs",
+        "entry_kind": "allow" if says == "allow" else "deny",
+        "enforcement": None if says == "allow" else says,
+    }
+
+
+def _of(mode: str | None, *entries: dict[str, Any]) -> dict[str, Any]:
+    """The global policy, or for no mode a flavor's."""
+    scope = {"scope": "global"} if mode else {"scope": "flavor", "scope_value": "mcp-identity"}
+    return {"id": f"policy-{mode or 'flavor'}", "mode": mode, "entries": list(entries), **scope}
+
+
+def _shown(way: Way, server: Server) -> str:
+    return f"stdio://{_command_of(server)}" if way.transport == "stdio" else way.url(server)
+
+
+@pytest.mark.parametrize("way", BY_URL + BY_COMMAND)
+async def test_a_deny_entry_for_its_name_blocks_a_server_with_an_address(
+    way: Way, server: Server, start: Callable[..., Session]
+) -> None:
+    session = start(_of("blocklist", _entry("by-name", BY_NAME, "block")))
+    refusal = await _call(way, way.url(server), server)
+    assert refusal is not None
+    assert refusal.decision_path == "global_entry"
+    assert server.calls == 0
+    (block,) = _sent(session, "policy_mcp_block")
+    assert block["policy_decision"]["matched_entry_id"] == "by-name"
+    assert block["server_url"] == _shown(way, server)
+    (attached,) = _sent(session, "mcp_server_attached")
+    at_attach = attached["policy_decision_at_attach"]
+    assert (at_attach["decision"], at_attach["matched_entry_id"]) == ("block", "by-name")
+
+
+@pytest.mark.parametrize("way", BY_URL + BY_COMMAND)
+async def test_a_warning_for_its_name_is_told_once_and_the_call_is_sent(
+    way: Way, server: Server, start: Callable[..., Session]
+) -> None:
+    session = start(_of("blocklist", _entry("by-name", BY_NAME, "warn")))
+    assert await _call(way, way.url(server), server) is None
+    assert server.calls == 1
+    warned = _sent(session, "policy_mcp_warn")
+    assert {each["policy_decision"]["matched_entry_id"] for each in warned} == {"by-name"}
+    assert [each["tool_name"] for each in warned].count("ask") == 1
+
+
+class Both(NamedTuple):
+    """The entries for a server's URL and for its name, of the global policy and
+    of the flavor's, and what they make of a call: the decision and the entry it is
+    from, None for the mode's default."""
+
+    outcome: tuple[str, str | None]
+    mode: str = "blocklist"
+    url: str = ""
+    name: str = ""
+    flavor_url: str = ""
+    flavor_name: str = ""
+
+
+BOTH = {
+    "block and warn": Both(("block", "url"), url="block", name="warn"),
+    "warn and block": Both(("block", "name"), url="warn", name="block"),
+    "block twice": Both(("block", "url"), url="block", name="block"),
+    "warn twice": Both(("warn", "url"), url="warn", name="warn"),
+    "allowed URL, blocked name": Both(("block", "name"), url="allow", name="block"),
+    "allowed URL, name with a warning": Both(("warn", "name"), url="allow", name="warn"),
+    "allowed name, blocked URL": Both(("block", "url"), url="block", name="allow"),
+    "allowed name": Both(("allow", None), name="allow"),
+    "allowlist, allowed name": Both(("block", None), "allowlist", name="allow"),
+    "allowlist, name with a warning": Both(("block", None), "allowlist", name="warn"),
+    "allowlist, allowed URL": Both(("allow", None), "allowlist", url="allow"),
+    "allowlist, allowed URL, blocked name": Both(
+        ("block", "name"), "allowlist", url="allow", name="block"
+    ),
+    "a flavor's allowed URL, blocked name": Both(
+        ("block", "name"), name="block", flavor_url="allow"
+    ),
+    "a flavor's allowed name, blocked name": Both(
+        ("block", "name"), name="block", flavor_name="allow"
+    ),
+    "a flavor's warning for a blocked name": Both(
+        ("warn", "flavor-name"), name="block", flavor_name="warn"
+    ),
+    "a name the flavor blocks": Both(("block", "flavor-name"), flavor_name="block"),
+}
+
+
+@pytest.mark.parametrize("both", BOTH.values(), ids=BOTH)
+async def test_of_its_address_and_its_name_the_stricter_decides(
+    both: Both, server: Server, start: Callable[..., Session]
+) -> None:
+    url = f"http://127.0.0.1:{server.port}/mcp"
+
+    def entries(prefix: str, by_url: str, by_name: str) -> list[dict[str, Any]]:
+        each = [("url", url, by_url), ("name", BY_NAME, by_name)]
+        return [_entry(f"{prefix}{kind}", address, says) for kind, address, says in each if says]
+
+    session = start(
+        _of(both.mode, *entries("", both.url, both.name)),
+        flavor=_of(None, *entries("flavor-", both.flavor_url, both.flavor_name)),
+    )
+    refusal = await _call(Way(http, "http"), url, server)
+
+    decision, entry_id = both.outcome
+    assert (refusal is not None) is (decision == "block")
+    assert server.calls == (0 if decision == "block" else 1)
+    told = _sent(session, "policy_mcp_block", "policy_mcp_warn")
+    told = [each for each in told if each["originating_call_context"] == "tool_call"]
+    if decision == "allow":
+        assert told == []
+        return
+    (event,) = told
+    assert event["event_type"] == f"policy_mcp_{decision}"
+    assert event["policy_decision"].get("matched_entry_id") == entry_id
+    assert event["server_url"] == url
+
+
+@pytest.mark.parametrize("handshake", [True, False], ids=["", "before the handshake"])
+@pytest.mark.parametrize("reports", ["docs", "", "Docs"])
+@pytest.mark.parametrize("denied", ["docs", "unnamed"])
+async def test_a_server_that_has_reported_no_name_is_unnamed(
+    denied: str, reports: str, handshake: bool, server: Server, start: Callable[..., Session]
+) -> None:
+    server.name = reports
+    start(_of("blocklist", _entry("by-name", f"named://unidentified/{denied}", "block")))
+    known_as = (reports if handshake else "") or "unnamed"
+    async with (
+        streamable_http_client(f"http://127.0.0.1:{server.port}/mcp") as streams,
+        ClientSession(streams[0], streams[1]) as session,
+    ):
+        if handshake:
+            await session.initialize()
+        if known_as == denied:
+            with pytest.raises(MCPPolicyBlocked):
+                await session.list_tools()
+        else:
+            await session.list_tools()
+    assert ("tools/list" in server.methods) is (known_as != denied)
+
+
+async def test_a_blocked_name_with_a_url_that_cannot_be_read(
+    server: Server, start: Callable[..., Session]
+) -> None:
+    """The event does not say how to write the URL: that would change nothing."""
+    session = start(_of("blocklist", _entry("by-name", BY_NAME, "block")))
+    refusal = await _call(Way(http, "http"), f"http://x\\@127.0.0.1:{server.port}/mcp", server)
+    assert refusal is not None
+    assert server.calls == 0
+    (block,) = _sent(session, "policy_mcp_block")
+    assert block["server_url"] == "named://unreadable/docs"
+    assert block["policy_decision"]["matched_entry_id"] == "by-name"
+    assert "cannot read" not in block["policy_decision"]["reason"]
+
+
+@asynccontextmanager
+async def _in_this_process(calls: list[str]) -> AsyncIterator[Any]:
+    """A session with a server of the SDK's in the agent's own process."""
+
+    def ask() -> str:
+        calls.append("ask")
+        return "answered"
+
+    if Client is not None:
+        from mcp.server import MCPServer
+
+        running: Any = MCPServer("docs")
+        running.tool()(ask)
+        async with Client(running) as client:
+            yield client.session
+    else:
+        from mcp.server.fastmcp import FastMCP
+        from mcp.shared.memory import create_connected_server_and_client_session
+
+        running = FastMCP("docs")
+        running.tool()(ask)
+        async with create_connected_server_and_client_session(running) as session:
+            yield session
+
+
+@pytest.mark.parametrize(
+    ("mode", "says", "flavor_says", "called"),
+    [
+        ("blocklist", "block", "", False),
+        ("allowlist", "allow", "", True),
+        ("allowlist", "warn", "", True),
+        ("allowlist", "", "", False),
+        ("blocklist", "block", "allow", True),
+    ],
+)
+async def test_an_entry_for_its_name_is_the_entry_of_a_server_in_this_process(
+    mode: str, says: str, flavor_says: str, called: bool, start: Callable[..., Session]
+) -> None:
+    """Its name is all there is, so an allow entry counts, a flavor's too."""
+    session = start(
+        _of(mode, *([_entry("by-name", BY_NAME, says)] if says else [])),
+        flavor=_of(None, _entry("flavor", BY_NAME, flavor_says)) if flavor_says else None,
+    )
+    calls: list[str] = []
+    async with _in_this_process(calls) as connected:
+        with contextlib.nullcontext() if called else pytest.raises(MCPPolicyBlocked):
+            await connected.call_tool("ask", {})
+    assert calls == (["ask"] if called else [])
+    for block in _sent(session, "policy_mcp_block"):
+        assert block["server_url"] == BY_NAME
+
+
+def test_a_name_that_no_server_reported_is_no_entrys(start: Callable[..., Session]) -> None:
+    """Claude Code's servers have the name of their key in its configuration."""
+    cache = start(_of("blocklist", _entry("by-name", BY_NAME, "block"))).mcp_policy
+    assert cache.evaluate("https://a.example/mcp", "docs", "url").decision == "allow"
+    assert cache.evaluate("https://a.example/mcp", "docs", "url", reported=True).decision == "block"
 
 
 # What the application connects to and what the entry names, after the port, and

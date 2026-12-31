@@ -42,6 +42,7 @@ from flightdeck_sensor.interceptor.mcp_identity import (
     fingerprint_short,
     match_form,
     shown_form,
+    unidentified,
 )
 
 if TYPE_CHECKING:
@@ -307,6 +308,8 @@ class MCPPolicyCache:
         server_name: str,
         kind: Kind = "entry",
         env: Mapping[str, str] | None = None,
+        *,
+        reported: bool = False,
     ) -> MCPPolicyDecision:
         """Apply the resolution algorithm (flavor entry → global entry
         → global-mode default) to the cached policy.
@@ -323,10 +326,22 @@ class MCPPolicyCache:
         around an entry for its URL. When a scope holds several entries
         for one URL the most restrictive wins.
 
+        ``reported`` says that ``server_name`` is what the server itself
+        reports (:data:`UNNAMED_SERVER` for one that reports nothing), and not
+        the key it has in a configuration. A deny entry for that name,
+        ``named://unidentified/<name>``, then applies whatever the address is:
+        whether the sensor knows one depends on how the application connects.
+        It can only make the decision stricter. An allow entry for the name
+        applies to a server that has no other address, since any server can
+        report any name.
+
         Returns the canonical decision the emit path acts on directly —
         the sensor enforces as configured, with no soft-launch override.
         """
         address = _server_address(server_url, kind, env)
+        name = match_form(unidentified(server_name), "entry", None) if reported else None
+        if name == address:
+            name = None  # then its entries, an allow too, are found by the address
         fp = fingerprint_short(shown_form(server_url, kind, server_name, env), server_name)
 
         def applies(entry: _PolicyEntry) -> bool:
@@ -338,18 +353,27 @@ class MCPPolicyCache:
                 entry.server_url, os.environ if env is None else env
             )
 
+        def denies_the_name(entry: _PolicyEntry) -> bool:
+            return entry.entry_kind != "allow" and name in entry.addresses
+
         with self._lock:
-            found: list[MCPPolicyDecision] = []
-            if entry := _strictest_entry(self._flavor_entries, applies):
-                found.append(_decision_from_entry(entry, "flavor_entry", fp))
-            if entry := _strictest_entry(self._global_entries, applies):
-                found.append(_decision_from_entry(entry, "global_entry", fp))
+            found = self._entry_decisions(applies, fp)
             found.append(self._mode_default_decision(fp))
-        if address is not None:
-            return found[0]
-        # max() keeps the first of equals, so an entry comes before the mode.
-        strictest = max(found, key=lambda decision: _DECISION_RANK[decision.decision])
-        return replace(strictest, unreadable=True)
+            by_name = self._entry_decisions(denies_the_name, fp) if name is not None else []
+        decision = found[0] if address is not None else replace(_strictest(found), unreadable=True)
+        return _strictest([decision, *by_name[:1]])
+
+    def _entry_decisions(
+        self, applies: Callable[[_PolicyEntry], bool], fp: str
+    ) -> list[MCPPolicyDecision]:
+        """What the entries that apply decide, the flavor's before the global
+        policy's. The caller holds the lock."""
+        found: list[MCPPolicyDecision] = []
+        if entry := _strictest_entry(self._flavor_entries, applies):
+            found.append(_decision_from_entry(entry, "flavor_entry", fp))
+        if entry := _strictest_entry(self._global_entries, applies):
+            found.append(_decision_from_entry(entry, "global_entry", fp))
+        return found
 
     def _mode_default_decision(self, fp: str) -> MCPPolicyDecision:
         """Mode-default fall-through (no entry matched). Three sub-cases:
@@ -478,6 +502,12 @@ def _entry_addresses(server_url: str, env: Mapping[str, str]) -> frozenset[str]:
     for a URL that cannot be read there."""
     forms = (match_form(text, "entry", env) for text in entry_texts(server_url))
     return frozenset(form for form in forms if form is not None)
+
+
+def _strictest(decisions: list[MCPPolicyDecision]) -> MCPPolicyDecision:
+    """The most restrictive one; of equals the first, so an entry comes before
+    the mode's default, and a server's address before its name."""
+    return max(decisions, key=lambda decision: _DECISION_RANK[decision.decision])
 
 
 def _strictest_entry(

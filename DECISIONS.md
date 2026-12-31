@@ -2478,14 +2478,16 @@ misses it has an open server and no event); a global deny entry whatever the fla
 by name (a way past an allowlist); the rule in `/resolve` and the plugin (the name they
 get is a label or a configuration's key, not what a server reported).
 
-## D357 -- A credential given to a hosted tool or an MCP server is taken out of all later content
+## D357 -- A credential given to a hosted tool or an MCP server is taken out of later content too
 
 **Date:** 2026-12-31
 **Decision:** extends D348. With capture on, the sensor remembers, in memory
-only, the credentials calls gave hosted tools and those the application gave MCP
-servers, which it connects to itself or names in a Claude Agent SDK run's
-options, and replaces them in all captured content it sends afterwards, of any
-session of the process.
+only, the credentials that calls give hosted tools and those an application gives
+an MCP server, which it connects to itself or names in a Claude Agent SDK run's
+options, and replaces them in what it captures afterwards, in any session of the
+process. At least the latest 256 sets are remembered. When the sensor fails to
+note them or to search an event, the call or the event goes without its content.
+ARCHITECTURE, "Credentials for hosted tools", lists what it cannot see.
 **Why:** a refusal can quote the request, and its text travels. The OpenAI
 Agents SDK 0.20 writes a sub-agent's exception into its parent's next request;
 httpx names an MCP server's whole URL in an error. The later call names no tool

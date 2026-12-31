@@ -25,8 +25,9 @@ request that gives it and, for OpenTelemetry runs, of a provider's error
 that the server recognises; the result of a custom directive whose handler
 raised an exception names the exception's class only; an MCP policy event of
 the sensor can have the new `originating_call_context` value
-`other_request`; and the query API answers 400 for an id that is not a UUID
-in the form with hyphens.
+`other_request`; the sensor matches a policy entry for
+`named://unidentified/<name>` differently (see the upgrade notes); and the
+query API answers 400 for an id that is not a UUID in the form with hyphens.
 
 **Upgrade notes**
 
@@ -44,11 +45,34 @@ in the form with hyphens.
 - **If a policy blocks or allowlists MCP servers for agents that use the
   sensor, expect it to apply in more places.** The new sensor recognises
   servers, and checks requests, that the policy missed before: an agent that
-  got by on a blocked server now gets `MCPPolicyBlocked`, and an allowlisted
-  server is no longer refused because the sensor did not know it. Look at
-  past sessions too: the first entry under Security says how to find those
-  whose server went unrecognised. Requests that were not checked left no
-  trace.
+  got by on a blocked server now gets `MCPPolicyBlocked`, and a server
+  allowlisted by its URL or command is no longer refused because the sensor
+  did not know it. Look at past sessions too: the first entry under Security
+  says how to find those whose server went unrecognised. Requests that were
+  not checked left no trace.
+
+  **Entries for `named://unidentified/<name>`: check them before you update
+  the sensor.** Versions 0.12.0 and 0.12.1 showed servers under such an
+  address that the sensor now knows by their URL or command.
+  - *Deny entries keep blocking* and there is nothing you have to do first.
+    They now apply to every server that reports the name, so if you run
+    another server under the same name that agents may use, replace the
+    entry with one for the URL or command of the server you mean, once all
+    agents are updated. A flavor's allow entry for the name stays its
+    exception to a global deny entry for the same name.
+  - *Allow entries no longer let a server past an allowlist* when its URL or
+    command is known, nor past a deny entry for that URL or command. In
+    allowlist mode add an allow entry for the server's URL
+    (`https://host/path`) or command first; it takes nothing away from
+    agents that run an older sensor. Otherwise the server is refused after
+    the update, with a `policy_mcp_block` event that shows the URL or
+    command to allow. In allowlist mode the same goes for a deny entry set
+    to warn: add one, also set to warn, for the URL or command.
+  - *Afterwards,* when all agents run the new sensor, remove the allow
+    entries for names, except those of servers in the agent's own process,
+    and replace deny entries for names by the URL or command: a server can
+    change the name it reports. Replace a global deny entry for a name
+    before you remove a flavor's allow entry for it.
 - **Update each part you use.** The sensor's fixes come with `pip install -U
   flightdeck-sensor`, and the plugin's with `claude plugin update
   flightdeck@flightdeck-plugins` and a restart of Claude Code (marketplace
@@ -95,9 +119,9 @@ in the form with hyphens.
   level, and send a request it built itself with `send_request`. All of
   these are now refused, or reported with a warning, as the policy says.
   Their policy events have the new `originating_call_context` value
-  `other_request` where none of the others fits. The handshake and `ping`
-  are not held to the policy, so a session to a blocked server opens, and is
-  refused at its first request.
+  `other_request` where none of the others fits. The handshake, `ping` and
+  notifications are not held to the policy, so a session to a blocked server
+  opens, and is refused at its first request.
 
   Where the sensor should know a server's address and does not, it logs a
   warning: one for each server; for sessions opened before `patch()`, one
@@ -118,8 +142,11 @@ in the form with hyphens.
   SERVERS panel an affected server has a dash for its transport (so has a
   server in the agent's own process), and from v0.12.0 the API gives its
   `server_url` as `named://unidentified/<name>`. After the upgrade such a
-  server appears under its URL, and your entries for it start to apply. The
-  second gap left no trace in the events.
+  server appears under its URL or command, and your entries for that start
+  to apply. An entry you wrote for `named://unidentified/<name>` keeps
+  blocking or warning, now for every server that reports the name, and no
+  longer allows a server whose URL or command is known: see the upgrade
+  notes. The second gap left no trace in the events.
 - **The credentials a request gives to the tools its provider runs are no
   longer stored with that request.** With `capture_prompts` on, the sensor
   stored a request's tools as sent, and with them the credentials some tools

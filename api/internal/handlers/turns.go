@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -92,6 +93,9 @@ func SessionTurnsHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get session turns error", "id", id, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	apidocs "github.com/flightdeckhq/flightdeck/api/docs"
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
@@ -135,10 +136,10 @@ func TestStreamRefusalsAreInTheSpec(t *testing.T) {
 		})
 	}
 
-	// The request has ended already, so the wait for the hub is over at
-	// once.
-	ended, cancel := context.WithCancel(t.Context())
-	cancel()
+	// The request has run out of time already, so the wait for the hub is
+	// over at once. One the client cancelled would get no answer.
+	ended, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer cancel()
 	w := httptest.NewRecorder()
 	NewForTesting(":0", nil, ws.NewHub(nil), "*", nil).Handler.ServeHTTP(w,
 		httptest.NewRequestWithContext(ended, http.MethodGet, "/api/v1/stream", nil))

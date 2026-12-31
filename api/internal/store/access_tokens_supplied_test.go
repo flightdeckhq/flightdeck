@@ -20,6 +20,22 @@ const suppliedTestTimeout = 60 * time.Second
 // than the instances of any deployment start together.
 const racers = 8
 
+// withoutSuppliedRows removes the tokens stored under name, now and when
+// the test ends, whether it passed or not. On Postgres the tests share one
+// database, so a row left behind is found by the next run.
+func withoutSuppliedRows(t *testing.T, db *storage.DB, name string) {
+	t.Helper()
+	remove := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), suppliedTestTimeout)
+		defer cancel()
+		if _, err := db.ExecContext(ctx, "DELETE FROM access_tokens WHERE name = $1", name); err != nil {
+			t.Errorf("remove the tokens named %q: %v", name, err)
+		}
+	}
+	remove()
+	t.Cleanup(remove)
+}
+
 func suppliedRows(t *testing.T, ctx context.Context, db *storage.DB, name string) int {
 	t.Helper()
 	var n int
@@ -47,6 +63,7 @@ func TestEnsureSuppliedAccessToken_IsIdempotentAndValidates(t *testing.T) {
 		const name = "Supplied dashboard token (idempotent test)"
 		const first = "ftd_3f9c1e7a5b2d4c6e8f0a1b3c5d7e9f1a"
 		const second = "ftd_a1b3c5d7e9f13f9c1e7a5b2d4c6e8f0a"
+		withoutSuppliedRows(t, db, name)
 
 		if tokenValid(t, ctx, db, first) {
 			t.Fatal("the token resolves before it was stored")
@@ -103,6 +120,7 @@ func TestEnsureSuppliedAccessToken_RacingStoresLeaveOneRow(t *testing.T) {
 		defer cancel()
 		const name = "Supplied dashboard token (race test)"
 		const raw = "ftd_5d7e9f1a3f9c1e7a5b2d4c6e8f0a1b3c"
+		withoutSuppliedRows(t, db, name)
 
 		handles := make([]*storage.DB, racers)
 		for i := range handles {

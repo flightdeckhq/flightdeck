@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/flightdeckhq/flightdeck/api/internal/auth"
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 	"github.com/flightdeckhq/flightdeck/api/mcpidentity"
 )
@@ -204,6 +205,9 @@ func GetGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		policy, err := s.GetGlobalMCPPolicy(r.Context())
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get global mcp policy", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -242,6 +246,9 @@ func GetMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 		}
 		policy, err := s.GetMCPPolicy(r.Context(), flavor)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get mcp policy", "err", err, "flavor", flavor)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -297,6 +304,9 @@ func CreateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("create mcp policy", "err", err, "flavor", flavor)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -333,6 +343,9 @@ func UpdateGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 		}
 		current, err := s.GetGlobalMCPPolicy(r.Context())
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("read global mcp policy for an update", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -349,6 +362,9 @@ func UpdateGlobalMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("update global mcp policy", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -390,6 +406,9 @@ func UpdateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 		}
 		current, err := s.GetMCPPolicy(r.Context(), flavor)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("read mcp policy for an update", "err", err, "flavor", flavor)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -406,6 +425,9 @@ func UpdateMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("update mcp policy", "err", err, "flavor", flavor)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -445,6 +467,9 @@ func DeleteMCPPolicyHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("delete mcp policy", "err", err, "flavor", flavor)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

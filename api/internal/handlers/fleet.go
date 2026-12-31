@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -54,6 +55,9 @@ func FleetHandler(s store.Querier) http.HandlerFunc {
 
 		agents, totalCount, err := s.GetAgentFleet(r.Context(), perPage, offset, agentType)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get fleet error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -65,6 +69,9 @@ func FleetHandler(s store.Querier) http.HandlerFunc {
 		// sidebar instead of breaking the whole page.
 		facets, facetsErr := s.GetContextFacets(r.Context())
 		if facetsErr != nil {
+			if request.Cancelled(r, facetsErr) {
+				return
+			}
 			slog.Warn("get context facets error", "err", facetsErr)
 			facets = map[string][]store.ContextFacetValue{}
 		}

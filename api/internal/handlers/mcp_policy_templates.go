@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 	"gopkg.in/yaml.v3"
 )
@@ -175,6 +176,9 @@ func ApplyMCPPolicyTemplateHandler(s store.Querier) http.HandlerFunc {
 			return
 		}
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("apply template", "err", err, "flavor", flavor, "template", cfg.Name)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

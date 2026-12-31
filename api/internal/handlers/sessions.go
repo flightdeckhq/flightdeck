@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -41,9 +42,9 @@ type SessionResponse struct {
 // @Param        id            path      string  true   "Session UUID"
 // @Param        events_limit  query     int     false  "Return at most N newest events (1-1000). Omit for the full history."
 // @Success      200  {object}  SessionResponse
-// @Failure      400  {object}  ErrorResponse
+// @Failure      400  {object}  ErrorResponse  "id is not a UUID, or events_limit is out of range"
 // @Failure      401  {object}  ErrorResponse
-// @Failure      404  {object}  ErrorResponse
+// @Failure      404  {object}  ErrorResponse  "Session not found"
 // @Failure      500  {object}  ErrorResponse
 // @Router       /v1/sessions/{id} [get]
 func SessionsHandler(s store.Querier) http.HandlerFunc {
@@ -51,6 +52,10 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 		id := strings.TrimPrefix(r.URL.Path, "/v1/sessions/")
 		if id == "" {
 			writeError(w, http.StatusBadRequest, "session id is required")
+			return
+		}
+		if !uuidRE.MatchString(id) {
+			writeError(w, http.StatusBadRequest, "session id must be a UUID")
 			return
 		}
 
@@ -75,6 +80,9 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 
 		session, err := s.GetSession(r.Context(), id)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get session error", "id", id, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -86,6 +94,9 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 
 		events, err := s.GetSessionEvents(r.Context(), id, eventsLimit)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get session events error", "id", id, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -106,6 +117,9 @@ func SessionsHandler(s store.Querier) http.HandlerFunc {
 		// whole drawer.
 		attachments, attErr := s.GetSessionAttachments(r.Context(), id)
 		if attErr != nil {
+			if request.Cancelled(r, attErr) {
+				return
+			}
 			slog.Warn("get session attachments error", "id", id, "err", attErr)
 			attachments = nil
 		}

@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/storage"
 )
 
@@ -355,6 +356,9 @@ func Middleware(v *Validator, next http.Handler) http.Handler {
 		}
 		result, err := v.Validate(r.Context(), raw)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("token lookup error", "err", err)
 			writeJSONError(w, http.StatusInternalServerError, "auth lookup error")
 			return

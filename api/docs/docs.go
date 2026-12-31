@@ -133,7 +133,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Token ID",
+                        "description": "Token UUID",
                         "name": "id",
                         "in": "path",
                         "required": true
@@ -142,6 +142,12 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    },
+                    "400": {
+                        "description": "id is not a UUID",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
                     },
                     "401": {
                         "description": "Unauthorized",
@@ -156,7 +162,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Not Found",
+                        "description": "Token not found",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -184,7 +190,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Token ID",
+                        "description": "Token UUID",
                         "name": "id",
                         "in": "path",
                         "required": true
@@ -207,7 +213,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "id is not a UUID, the body is not valid JSON, or name is empty",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -225,7 +231,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Not Found",
+                        "description": "Token not found",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -643,7 +649,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "A parameter is malformed or outside its vocabulary, for example a filter_agent_id or a filter_parent_session_id that is not a UUID",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -701,7 +707,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "The body is not valid JSON, its targets do not fit the action, or its session_id or agent_id is not a UUID",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -978,7 +984,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by session ID",
+                        "description": "Filter by session (UUID)",
                         "name": "session_id",
                         "in": "query"
                     },
@@ -1215,7 +1221,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "from is missing, or a parameter is malformed, for example a session_id, an agent_id or a before_id that is not a UUID",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -1262,7 +1268,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "id is not a UUID",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -1274,7 +1280,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Not Found",
+                        "description": "No such event, or its content was not captured",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2115,7 +2121,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Policy ID",
+                        "description": "Policy UUID",
                         "name": "id",
                         "in": "path",
                         "required": true
@@ -2138,7 +2144,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "id is not a UUID, or the body, the thresholds or a changed degrade_to is not valid",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2150,7 +2156,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Not Found",
+                        "description": "Policy not found",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2172,7 +2178,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Policy ID",
+                        "description": "Policy UUID",
                         "name": "id",
                         "in": "path",
                         "required": true
@@ -2182,6 +2188,12 @@ const docTemplate = `{
                     "204": {
                         "description": "No Content"
                     },
+                    "400": {
+                        "description": "id is not a UUID",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.ErrorResponse"
+                        }
+                    },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
@@ -2189,7 +2201,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Not Found",
+                        "description": "Policy not found",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2591,7 +2603,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "A parameter is malformed or outside its vocabulary, for example an agent_id or a parent_session_id that is not a UUID",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2644,7 +2656,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "id is not a UUID, or events_limit is out of range",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2656,7 +2668,7 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Not Found",
+                        "description": "Session not found",
                         "schema": {
                             "$ref": "#/definitions/handlers.ErrorResponse"
                         }
@@ -2864,8 +2876,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "session_id": {
-                    "description": "One session to direct (shutdown, custom). Exclusive with agent_id.",
-                    "type": "string"
+                    "description": "One session (UUID) to direct (shutdown, custom). Exclusive with\nagent_id.",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },

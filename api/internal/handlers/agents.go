@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -237,6 +238,9 @@ func AgentsListHandler(s store.Querier) http.HandlerFunc {
 			Offset:        offset,
 		})
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("list agents error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -332,6 +336,9 @@ func AgentSummaryHandler(s store.Querier) http.HandlerFunc {
 		// keeps the 404 contract identical to /v1/agents/{id}.
 		agent, err := s.GetAgentByID(r.Context(), path)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("agent summary lookup error", "id", path, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -347,6 +354,9 @@ func AgentSummaryHandler(s store.Querier) http.HandlerFunc {
 			Bucket:  bucket,
 		})
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("agent summary query error", "id", path, "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -403,6 +413,9 @@ func AgentSummariesHandler(s store.Querier) http.HandlerFunc {
 
 		resp, err := s.AgentSummaries(r.Context(), ids, period, bucket)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("agent summaries query error", "agents", len(ids), "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

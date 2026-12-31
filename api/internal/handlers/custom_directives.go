@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -85,6 +86,9 @@ func SyncDirectivesHandler(s store.Querier) http.HandlerFunc {
 
 		unknown, err := s.SyncDirectives(r.Context(), req.Flavor, fingerprints)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("sync directives error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -147,6 +151,9 @@ func RegisterDirectivesHandler(s store.Querier) http.HandlerFunc {
 		}
 
 		if err := s.RegisterDirectives(r.Context(), req.Directives); err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("register directives error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -188,6 +195,9 @@ func DeleteCustomDirectivesHandler(s store.Querier) http.HandlerFunc {
 
 		deleted, err := s.DeleteCustomDirectivesByNamePrefix(r.Context(), prefix)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("delete custom directives error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -215,6 +225,9 @@ func GetCustomDirectivesHandler(s store.Querier) http.HandlerFunc {
 
 		directives, err := s.GetCustomDirectives(r.Context(), flavor)
 		if err != nil {
+			if request.Cancelled(r, err) {
+				return
+			}
 			slog.Error("get custom directives error", "err", err)
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return

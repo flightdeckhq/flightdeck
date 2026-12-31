@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/flightdeckhq/flightdeck/api/internal/request"
 	"github.com/flightdeckhq/flightdeck/api/internal/store"
 )
 
@@ -48,6 +49,9 @@ func GetMCPPolicyMetricsHandler(s store.Querier) http.HandlerFunc {
 			// string-compare.
 			if errors.Is(err, store.ErrMCPPolicyInvalidPeriod) {
 				writeError(w, http.StatusBadRequest, "period must be one of: 24h, 7d, 30d")
+				return
+			}
+			if request.Cancelled(r, err) {
 				return
 			}
 			slog.Error("mcp policy metrics", "err", err)

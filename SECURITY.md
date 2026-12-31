@@ -35,17 +35,19 @@ please allow up to 90 days for a fix to ship before disclosing publicly.
 Flightdeck's capture posture is privacy-sensitive: when `capture_prompts` is
 disabled the system stores only metadata (token counts, model names, latency,
 tool names) and never message content. When it is enabled, requests and responses
-are stored whole, except for the credentials a request gives to the tools its
+are stored whole, except for the credentials an application gives to the tools its
 provider runs, such as an MCP server's token, a search API's key or a container's
-secret for a domain: the sensor replaces their values, and drops the user-info and
-query of the URL such a tool connects to. The following are especially in scope:
+secret for a domain, and to the MCP servers it connects to itself: the sensor
+replaces their values, also where later content repeats them, and drops the
+user-info and query of the URL such a tool or server is reached at. The following
+are especially in scope:
 
 - Prompt or message content being stored or logged while capture is disabled,
   or content from an OpenTelemetry source on a server that runs with
   `--otlp-content off`.
 - Authentication or authorization bypass on the ingestion or query API.
 - SQL injection, secret exposure, or credential leakage, the credentials of such
-  a tool in stored content included.
+  a tool or server in what is stored included.
 - Sensor behavior that could exfiltrate captured content to an unintended
   destination.
 
@@ -58,16 +60,30 @@ flightdeck@flightdeck-plugins`, then restart Claude Code); updating the server
 alone does not stop it.
 
 The sensor of v0.12.1 and earlier stores the credentials a request gives to the
-tools its provider runs, when capture is enabled. Updating the sensor stops it,
-except in cases such as a key in the path of the URL such a tool connects to,
-one among the plain `env` values of a Gemini interaction's environment, and a
-credential that later content repeats, for example when the text of a provider's
-error that quotes it is put into a later call; what was stored stays in the
-database and its backups, readable by everyone who may read prompts. Runs of
-agent frameworks that a server of v0.9.0 to v0.12.1 received over OpenTelemetry,
-with their content captured, can hold them too, in the text of a provider's
-error that quoted the request; updating the server stops that for the errors it
-recognises. If your requests held such credentials, replace them.
+tools its provider runs, when capture is enabled. v0.12.2 takes them out of the
+stored request and of the error of a call the provider refused. v0.12.3 also takes
+them out of later content that repeats them, for example when the text of such an
+error is put into a later call, and does the same for what an application connects
+to an MCP server with: the password and query of its URL, and the headers, cookies
+and token of its HTTP client. Some are still stored, such as a key in the path of
+the URL, one among the plain `env` values of a Gemini interaction's environment,
+and those of an MCP session opened before `patch()`; the sensor's README lists them
+under Known limitations.
+
+With capture disabled too, the sensor of v0.5.0 to v0.12.2 stores what an
+application connects to an MCP server with where that server repeats it in the
+addresses of its resources or in its instructions: in the events about the server
+and in the session's list of MCP servers. v0.12.3 takes it out of both.
+
+Runs of agent frameworks that a server of v0.9.0 to v0.12.1 received over
+OpenTelemetry, with their content captured, can hold the credentials of a
+provider's tools too, in the text of a provider's error that quoted the request;
+updating the server stops that for the errors it recognises.
+
+An update does not change what is stored already. It stays in the database and its
+backups, readable by everyone who may read prompts, and what was stored with
+capture disabled by everyone who may read sessions. If your requests held such
+credentials, or an MCP server repeated one, replace them.
 
 ## Content from OpenTelemetry sources
 

@@ -671,6 +671,14 @@ def test_a_password_and_a_key_as_an_http_client_writes_them(password: str) -> No
     assert left == []
 
 
+def test_a_key_in_a_fragment_as_an_http_client_writes_it() -> None:
+    url = "https://mcp.example.com/mcp#key`one!two"
+    _give(server_url=url)
+    assert str(httpx.URL(url)).endswith("#key%60one!two")
+    assert _sent(f"see {httpx.URL(url)}") == f"see {SHOWN_URL}"
+    assert _sent("no key%60one!two") == f"no {REDACTED}"
+
+
 def test_escapes_in_small_letters() -> None:
     _give(authorization="abc/def+ghi==")
     assert _sent("abc%2fdef%2bghi%3d%3d") == REDACTED

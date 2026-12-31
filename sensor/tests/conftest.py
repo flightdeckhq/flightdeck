@@ -69,6 +69,7 @@ import flightdeck_sensor  # noqa: E402
 from flightdeck_sensor.core import faults  # noqa: E402
 from flightdeck_sensor.core.session import Session  # noqa: E402
 from flightdeck_sensor.core.types import SensorConfig  # noqa: E402
+from flightdeck_sensor.interceptor import tool_credentials  # noqa: E402
 from flightdeck_sensor.providers.anthropic import AnthropicProvider  # noqa: E402
 from flightdeck_sensor.transport.client import ControlPlaneClient  # noqa: E402
 from tests import litellm_callbacks, network_guard, sdk_classes  # noqa: E402
@@ -101,6 +102,13 @@ def _no_line_of_a_fault_remembered() -> None:
     DEBUG level when it comes again (``core/faults.py``), until a session
     starts: each test starts with none said, whatever ran before it."""
     faults.forget_lines()
+
+
+@pytest.fixture(autouse=True)
+def _no_credential_remembered() -> None:
+    """The sensor takes the credentials that earlier calls of the process gave
+    hosted tools out of every event it sends: each test starts with none given."""
+    tool_credentials._latest = tool_credentials._Generation({})
 
 
 @pytest.fixture(autouse=True)

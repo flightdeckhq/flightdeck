@@ -15,6 +15,11 @@ A provider can quote a request in the text of an error, which is stored too.
 :func:`credentials_given` collects what a call's arguments give, and
 :meth:`Credentials.taken_out_of` takes it out of such a text.
 
+That text can come back in a later call, as the result of a tool or in what a
+user says, and nothing in that call's arguments names the credential then. So
+what is found here is remembered in this process, and
+:func:`without_earlier_credentials` takes it out of every event that is sent.
+
 Where they stand is written down below as the shape of the JSON that leads
 to them. A field counts only there, whatever it is called elsewhere: a
 function's parameters can have any name.
@@ -22,8 +27,10 @@ function's parameters can have any name.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
+import logging
 import numbers
 import re
 from collections.abc import Collection, Mapping
@@ -31,11 +38,14 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 from urllib.parse import quote, unquote
 
 from flightdeck_sensor.core.containers import dict_copy
+from flightdeck_sensor.core.faults import log_fault
 from flightdeck_sensor.core.tool_capture import REDACTED
 from flightdeck_sensor.interceptor.mcp_identity import shown_form
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+_log = logging.getLogger("flightdeck_sensor.interceptor.tool_credentials")
 
 # ----- what is stored in a field's place ------------------------------------
 
@@ -205,8 +215,15 @@ def without_tool_credentials(
     call's own, in each state they were in, which can give more than the
     content holds."""
     stored = dict(content)
+    replaced: dict[str, str] = {}
     for part, fields in (("tools", _TOOL), ("input", _ITEM), ("response", _RESPONSE)):
-        stored[part] = _replaced(content[part], fields)
+        stored[part] = _replaced(content[part], fields, replaced)
+    _remember(replaced)
+    for state in arguments:
+        if not isinstance(state, Credentials):
+            # Remembered too: what is given beside the content, which is where
+            # Anthropic's own servers and an ``extra_body`` are.
+            credentials_to_keep({name: state[name] for name in state if name not in content})
     failed = [holder for holder in _that_can_fail(stored) if any(map(holder.get, _ERRORS))]
     if failed:
         try:
@@ -235,15 +252,16 @@ def _that_can_fail(stored: dict[str, Any]) -> Iterator[dict[Any, Any]]:
         yield from (item for item in items if isinstance(item, dict))
 
 
-def _replaced(value: Any, fields: Fields, name: str = "") -> Any:
+def _replaced(value: Any, fields: Fields, replaced: dict[str, str], name: str = "") -> Any:
     """``value`` with ``fields`` replaced in it, when it is a dict, or in each
     dict in it, when it is a list, also of lists. A subclass counts, and so does
-    a tuple: JSON writes them alike. ``name`` is that of what holds it."""
+    a tuple: JSON writes them alike. ``name`` is that of what holds it. What was
+    there is added to ``replaced``, as :func:`_collect` adds it."""
     if isinstance(value, dict):
-        return _with_fields_replaced(value, fields, name)
+        return _with_fields_replaced(value, fields, replaced, name)
     if isinstance(value, (list, tuple)):
         return [
-            _replaced(item, fields, name)
+            _replaced(item, fields, replaced, name)
             if isinstance(item, (dict, list, tuple))
             and not (fields is _ITEM and _begins_with_a_number(item))
             else item
@@ -259,7 +277,9 @@ def _begins_with_a_number(value: Any) -> bool:
     return isinstance(value, (list, tuple)) and bool(value) and type(value[0]) is int
 
 
-def _with_fields_replaced(value: dict[Any, Any], fields: Fields, name: str) -> dict[Any, Any]:
+def _with_fields_replaced(
+    value: dict[Any, Any], fields: Fields, replaced: dict[str, str], name: str
+) -> dict[Any, Any]:
     copy = dict_copy(value)
     name = _name_in(copy, name)
     if fields is _TOOL and any(_bare(kind) in _MCP_SERVER_TYPES for kind in _all(copy, "type")):
@@ -267,11 +287,14 @@ def _with_fields_replaced(value: dict[Any, Any], fields: Fields, name: str) -> d
         fields = _ANY_TOOL
     for key, item in copy.items():
         field = fields.get(_bare(key))
-        if field is not None:
-            # A key that is there already: the dict keeps its size.
-            copy[key] = (
-                _replaced(item, field, name) if isinstance(field, dict) else field(item, name)
-            )
+        # A key that is there already: the dict keeps its size.
+        if isinstance(field, dict):
+            copy[key] = _replaced(item, field, replaced, name)
+        elif field is not None:
+            copy[key] = field(item, name)
+            # One of a shape that is not looked into is not remembered.
+            with contextlib.suppress(Exception):
+                _note_all(item, copy[key], replaced)
     return copy
 
 
@@ -329,25 +352,41 @@ class Credentials:
         stored = self.known()
         if not stored:
             return text
-        # The longest first, so that a URL is found before its password.
-        quoted = sorted(stored, key=len, reverse=True)
-        text = re.sub("|".join(map(re.escape, quoted)), lambda m: stored[m[0]], text)
+        text = self._whole_ones_taken_out_of(text)
         # A text that quotes the arguments shortened can cut a value in two.
         parts = _ELLIPSIS_RE.split(text)
+        pieces: dict[str, str] = {}
         for at in range(0, len(parts) - 1, 2):
-            before, after = parts[at], parts[at + 2]
-            if length := max(_beginning_at_the_end_of(before, value) for value in quoted):
+            before, cut, after = parts[at : at + 3]
+            quoted, kept = cut, cut
+            if length := max(_beginning_at_the_end_of(before, value) for value in stored):
                 parts[at] = before[:-length] + REDACTED
-            if length := max(_end_at_the_beginning_of(after, value) for value in quoted):
+                quoted, kept = before[-length:] + quoted, REDACTED + kept
+            if length := max(_end_at_the_beginning_of(after, value) for value in stored):
                 parts[at + 2] = REDACTED + after[length:]
+                quoted, kept = quoted + after[:length], kept + REDACTED
+            if quoted != cut:
+                pieces |= dict.fromkeys(_forms(quoted), kept)
+        _remember(pieces)
         return "".join(parts)
+
+    def _whole_ones_taken_out_of(self, text: str) -> str:
+        stored = self.known()
+        # The longest first, so that a URL is found before its password.
+        quoted = sorted((value for value in stored if value in text), key=len, reverse=True)
+        if not quoted:
+            return text
+        return re.sub("|".join(map(re.escape, quoted)), lambda m: stored[m[0]], text)
 
     def taken_out_of_all(self, value: Any) -> Any:
         """``value`` with every text in it as it may be stored."""
         if isinstance(value, str):
             return self.taken_out_of(value)
         if isinstance(value, dict):
-            return {key: self.taken_out_of_all(item) for key, item in dict_copy(value).items()}
+            return {
+                self.taken_out_of(key) if isinstance(key, str) else key: self.taken_out_of_all(item)
+                for key, item in dict_copy(value).items()
+            }
         if isinstance(value, (list, tuple)):
             return [self.taken_out_of_all(item) for item in value]
         return value
@@ -377,14 +416,17 @@ def credentials_given(*states: dict[str, Any] | Credentials) -> Credentials:
     Whatever shape the caller gave, either what is in it is found or this
     raises, and a text that could quote it is not stored. So nothing on the
     way to a credential is passed over because it is not known: see
-    :func:`_look_into`."""
+    :func:`_look_into`. What is found is remembered, also when it raises."""
     stored: dict[str, str] = {}
-    for arguments in states:
-        if isinstance(arguments, Credentials):
-            stored |= arguments.known()
-            continue
-        given = {name: value for name, value in arguments.items() if can_be_quoted(name)}
-        _collect(given, _ARGUMENTS, "", stored)
+    try:
+        for arguments in states:
+            if isinstance(arguments, Credentials):
+                stored |= arguments.known()
+                continue
+            given = {name: value for name, value in arguments.items() if can_be_quoted(name)}
+            _collect(given, _ARGUMENTS, "", stored)
+    finally:
+        _remember(stored)
     return Credentials(stored)
 
 
@@ -419,9 +461,7 @@ def _collect(value: Any, fields: Fields, name: str, stored: dict[str, str]) -> N
             if isinstance(field, dict):
                 _collect(item, field, name, stored)
             elif field is not None:
-                kept = field(item, name)
-                for text in _texts_in(item):
-                    _note(text, kept if text is item else REDACTED, stored)
+                _note_all(item, field(item, name), stored)
     elif isinstance(inside, list):
         for item in inside:
             _collect(item, fields, name, stored)
@@ -484,6 +524,13 @@ def _texts_in(value: Any) -> Iterator[str]:
             yield from _texts_in(item)
 
 
+def _note_all(value: Any, kept: Any, stored: dict[str, str]) -> None:
+    """Add every text in the ``value`` of a credential's field, which is stored
+    as ``kept``."""
+    for text in _texts_in(value):
+        _note(text, kept if text is value else REDACTED, stored)
+
+
 def _note(text: str, kept: Any, stored: dict[str, str]) -> None:
     if text == kept:
         return
@@ -528,3 +575,150 @@ def _secret_parts(text: str) -> Iterator[str]:
         value = setting.partition("=")[2]
         # A key can stand there without a name, and end in ``=`` itself.
         yield value if value.strip("=") else setting
+
+
+# ----- the credentials of earlier calls -----------------------------------------
+
+# How many calls' credentials are remembered at least; calls that gave the same
+# count once, and what an event quotes counts as given again. An application
+# whose servers are always the same holds a few for as long as it runs. This is
+# for one that hands on a token of each of its users: 256 conversations with
+# different tokens can take turns before one is forgotten. Up to twice as many
+# are held, about 1 MB, and each event is searched for every one, where it is
+# sent: 0.1 ms for one token in the largest event, 6 ms for 512 in one of 75 KB.
+_CALLS_REMEMBERED = 256
+
+
+class _Generation:
+    """The credentials of the latest calls that gave any, by their texts, and
+    those of the generation ``before``. ``following`` holds the one that takes
+    its place when it is full, put there by whichever thread is first; from any
+    generation it leads to the newest."""
+
+    __slots__ = ("before", "following", "given")
+
+    def __init__(self, before: dict[frozenset[str], _Earlier]) -> None:
+        self.given: dict[frozenset[str], _Earlier] = {}
+        self.before = before
+        self.following: dict[str, _Generation] = {}
+
+
+class _Earlier(Credentials):
+    """What a text can quote of an earlier call. Only a whole value is one here,
+    and a piece as an error showed it: in a conversation ``https://...`` is
+    ordinary text, whatever the URL of a server begins with."""
+
+    __slots__ = ("_looked_for",)
+
+    def __init__(self, stored: dict[str, str]) -> None:
+        super().__init__(stored)
+        self._looked_for: tuple[bytes, ...] | None = None
+
+    def taken_out_of(self, text: str) -> str:
+        return self._whole_ones_taken_out_of(text)
+
+    def quoted_in(self, body: bytes) -> bool:
+        """Whether a text in ``body``, which is JSON, holds one."""
+        if self._looked_for is None:
+            # Without those that hold another: a header holds its token.
+            shortest: list[str] = []
+            for text in sorted(self.known(), key=len):
+                if not any(each in text for each in shortest):
+                    shortest.append(text)
+            self._looked_for = tuple(json.dumps(text)[1:-1].encode() for text in shortest)
+        return any(text in body for text in self._looked_for)
+
+
+_latest = _Generation({})
+
+
+def _newest() -> _Generation:
+    """``_latest``, unless a thread that was held up has put an older one there."""
+    latest = _latest
+    while latest.following:
+        latest = latest.following[""]
+    return latest
+
+
+def _remember(stored: dict[str, str]) -> None:
+    """Keep what a call gave, in this process's memory alone, for the events
+    that come after it, of any session.
+
+    It runs inside the caller's call, on any thread, and a signal can interrupt
+    it and run code that calls the sensor again. So there is no lock to wait
+    for: each step that changes something is one call into the interpreter."""
+    global _latest
+    texts = frozenset(stored)
+    # Until it is found there: others can have filled this generation and the
+    # next while the thread was held up.
+    while texts and texts not in (newest := _newest()).given:
+        if len(newest.given) >= _CALLS_REMEMBERED:
+            newest = _latest = newest.following.setdefault("", _Generation(newest.given))
+        newest.given[texts] = _Earlier(dict(stored))
+
+
+def _earlier_ones_in(body: bytes) -> _Earlier:
+    """The credentials of earlier calls that a text in ``body``, which is JSON,
+    quotes."""
+    newest = _newest()
+    found: dict[str, str] = {}
+    for given in (newest.before, newest.given):
+        for each in list(given.values()):
+            if each.quoted_in(body):
+                found |= each.known()
+                _remember(each.known())
+    return _Earlier(found)
+
+
+def earlier_ones_taken_out_of(text: str) -> str:
+    """``text`` without the credentials of earlier calls, before it is cut, which
+    can leave a part of one; empty when it cannot be searched."""
+    try:
+        return _earlier_ones_in(json.dumps(text).encode()).taken_out_of(text)
+    except Exception as exc:
+        log_fault(_log, "take the credentials of earlier calls out of an error's text", exc)
+        return ""
+
+
+# Beside the captured parts of an event's ``content``: what says which call it
+# is, and vectors, which are numbers.
+_NOT_SEARCHED = frozenset(
+    {"provider", "model", "session_id", "event_id", "captured_at", "embedding_output"}
+)
+# The texts in an event's ``error``, beside codes and class names.
+_ERROR_TEXTS = frozenset({"error_message", "message", "data"})
+# The fields of an event that hold what was captured, and which keys of each do.
+_CAPTURED: dict[str, Callable[[str], bool]] = {
+    "content": lambda key: key not in _NOT_SEARCHED,
+    "error": lambda key: key in _ERROR_TEXTS,
+    "incoming_message": lambda key: key == "body",
+    "outgoing_message": lambda key: key == "body",
+    "result": lambda key: True,
+}
+
+
+def without_earlier_credentials(event: dict[str, Any], body: bytes) -> dict[str, Any]:
+    """``event``, whose JSON is ``body``, with the credentials of earlier calls
+    taken out of what was captured; the same object when it quotes none. What
+    says whose event it is stays: a header can have an agent's name as value."""
+    earlier = _earlier_ones_in(body)
+    return _with_captured(event, earlier.taken_out_of_all) if earlier else event
+
+
+def with_nothing_captured(event: dict[str, Any]) -> dict[str, Any]:
+    """``event`` with every captured text replaced."""
+    return _with_captured(event, _hidden)
+
+
+def _with_captured(event: dict[str, Any], change: Callable[[Any], Any]) -> dict[str, Any]:
+    changed = dict_copy(event)
+    for name, is_captured in _CAPTURED.items():
+        value = changed.get(name)
+        if isinstance(value, dict):
+            changed[name] = {
+                key: change(item) if is_captured(key) else item
+                for key, item in dict_copy(value).items()
+            }
+        elif value is not None:
+            changed[name] = change(value)
+    return changed

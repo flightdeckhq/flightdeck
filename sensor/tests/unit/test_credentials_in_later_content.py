@@ -1,0 +1,621 @@
+"""A hosted tool's credential that comes back in the content of a later call.
+
+A provider can refuse a call and quote the request in its error, the
+credentials a hosted tool was given included. That text then travels: a
+framework hands a sub-agent's refusal to its parent as a tool's result, an
+application adds it to the conversation and asks again. The later call gives
+no hosted tool, so nothing in its own arguments names the credential
+(ARCHITECTURE.md, Content Capture > Credentials for hosted tools).
+
+Each test makes real SDK calls to a provider mocked at the HTTP boundary, with
+the sensor's own queue and client posting to a server on this machine, and
+looks through the bodies that server received.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import logging
+import threading
+import types
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+
+import flightdeck_sensor
+from flightdeck_sensor.core.session import Session
+from flightdeck_sensor.core.tool_capture import REDACTED
+from flightdeck_sensor.core.types import SensorConfig, SubagentMessage
+from flightdeck_sensor.interceptor import tool_credentials
+from flightdeck_sensor.interceptor.tool_credentials import credentials_given
+from flightdeck_sensor.transport.body_limit import MAX_EVENT_BODY_BYTES, serialize_event
+from flightdeck_sensor.transport.client import ControlPlaneClient
+
+from . import test_tool_credentials as credentials
+from .test_tool_credentials import (
+    ANTHROPIC_SERVER,
+    BEARER,
+    CLAUDE_MODEL,
+    GEMINI_MODEL,
+    OPENAI_MODEL,
+    OPENAI_TOOL,
+    SHOWN_URL,
+    TOKEN,
+    URL,
+    Path,
+    Providers,
+    every_path,
+    litellm,
+    openai_plain,
+    providers,  # noqa: F401
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+start = credentials.start
+
+
+class ControlPlane:
+    """What a session sent, read at the server that received it."""
+
+    def __init__(self, session: Session, requests: list[dict[str, Any]]) -> None:
+        self.session = session
+        self._requests = requests
+
+    def events(self, event_type: str | None = None) -> list[dict[str, Any]]:
+        self.session.event_queue.flush()
+        sent = [r["body"] for r in self._requests if r["path"] == "/v1/events"]
+        return [e for e in sent if event_type in (None, e["event_type"])]
+
+    def text(self) -> str:
+        return json.dumps(self.events())
+
+
+@pytest.fixture
+def sending(
+    start: Callable[[bool], Session],  # noqa: F811
+    mock_control_plane: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[Callable[..., ControlPlane]]:
+    """Starts a session with every SDK used here patched, whose events go
+    over HTTP to a server on this machine."""
+    begun: list[Session] = []
+
+    def begin(*, capture: bool = True) -> ControlPlane:
+        start(capture)
+        config = SensorConfig(
+            server=mock_control_plane["url"],
+            token="tok",
+            agent_flavor="later-content",
+            agent_type="production",
+            quiet=True,
+            capture_prompts=capture,
+        )
+        session = Session(config, ControlPlaneClient(mock_control_plane["url"], "tok"))
+        monkeypatch.setattr(flightdeck_sensor, "_session", session)
+        begun.append(session)
+        return ControlPlane(session, mock_control_plane["requests"])
+
+    yield begin
+    for session in begun:
+        session.event_queue.close()
+
+
+def _refusal(providers: Providers, call: Callable[[], Any], quoting: str) -> str:  # noqa: F811
+    """The text of the exception a refused call raises, for a provider whose
+    error says ``quoting``."""
+    providers.status, providers.error = 400, quoting
+    with pytest.raises(Exception, match=".") as raised:
+        call()
+    providers.status, providers.error = 200, "MCP server 'docs' failed"
+    return str(raised.value)
+
+
+# ----- the later call -----------------------------------------------------------
+#
+# Each gives no hosted tool, and carries a text as the system prompt, as what the
+# user said and as what a tool returned.
+
+
+def _with_openai_responses(providers: Providers, text: str) -> None:  # noqa: F811
+    call = {"type": "function_call", "call_id": "c", "name": "ask", "arguments": "{}"}
+    result = {"type": "function_call_output", "call_id": "c", "output": text}
+    credentials._openai(providers).responses.create(
+        model=OPENAI_MODEL,
+        instructions=text,
+        input=[{"role": "user", "content": text}, call, result],  # type: ignore[list-item]
+    )
+
+
+def _chat_messages(text: str) -> list[dict[str, Any]]:
+    function = {"name": "ask", "arguments": "{}"}
+    return [
+        {"role": "system", "content": text},
+        {"role": "user", "content": text},
+        {
+            "role": "assistant",
+            "tool_calls": [{"id": "c", "type": "function", "function": function}],
+        },
+        {"role": "tool", "tool_call_id": "c", "content": text},
+    ]
+
+
+def _with_openai_chat(providers: Providers, text: str) -> None:  # noqa: F811
+    credentials._openai(providers).chat.completions.create(
+        model=OPENAI_MODEL,
+        messages=_chat_messages(text),  # type: ignore[arg-type]
+    )
+
+
+def _with_anthropic(providers: Providers, text: str) -> None:  # noqa: F811
+    import anthropic
+
+    http = httpx.Client(transport=httpx.MockTransport(providers))
+    client = anthropic.Anthropic(api_key="k", max_retries=0, http_client=http)
+    result = {"type": "tool_result", "tool_use_id": "c", "is_error": True, "content": text}
+    client.messages.create(
+        model=CLAUDE_MODEL,
+        max_tokens=10,
+        system=text,
+        messages=[
+            {"role": "user", "content": text},
+            {
+                "role": "assistant",
+                "content": [{"type": "tool_use", "id": "c", "name": "ask", "input": {}}],
+            },
+            {"role": "user", "content": [result]},  # type: ignore[list-item]
+        ],
+    )
+
+
+def _with_litellm(providers: Providers, text: str) -> None:  # noqa: F811
+    litellm.completion(
+        model=f"anthropic/{CLAUDE_MODEL}",
+        messages=_chat_messages(text),
+        api_key="k",
+        client=credentials._litellm_client(providers),
+    )
+
+
+def _with_gemini(providers: Providers, text: str) -> None:  # noqa: F811
+    part = {"function_response": {"name": "ask", "response": {"error": text}}}
+    credentials._genai(providers).models.generate_content(
+        model=GEMINI_MODEL,
+        contents=[
+            {"role": "user", "parts": [{"text": text}]},
+            {"role": "user", "parts": [part]},
+        ],
+        config={"system_instruction": text},
+    )
+
+
+def _with_interactions(providers: Providers, text: str) -> None:  # noqa: F811
+    result = {"type": "function_result", "call_id": "c", "name": "ask", "result": text}
+    said = {"type": "user_input", "content": [{"type": "text", "text": text}]}
+    credentials._genai(providers).interactions.create(
+        model=GEMINI_MODEL, input=[said, result], system_instruction=text
+    )
+
+
+# How a later call of the same SDK is made, by the start of the first one's name.
+LATER = {
+    "openai_chat": _with_openai_chat,
+    "openai": _with_openai_responses,
+    "litellm": _with_litellm,
+    "interactions": _with_interactions,
+    "gemini": _with_gemini,
+    "vertex": _with_gemini,
+}
+
+
+@every_path
+def test_a_refusal_that_quotes_them_is_carried_by_a_later_call(
+    path: Path,
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    name = path.call.__name__
+    later = next(call for start_of_name, call in LATER.items() if name.startswith(start_of_name))
+    control_plane = sending()
+    quoted = " and ".join(path.values)
+    text = _refusal(
+        providers, lambda: path.call(providers, [copy.deepcopy(path.tool)]), f"bad: {quoted}"
+    )
+    assert [value for value in path.values if value not in text] == []
+
+    later(providers, text)
+
+    received = json.dumps(providers.sent[-1])
+    assert [value for value in path.values if value not in received] == [], "it is the caller's"
+    credentials._assert_no_secret(control_plane.text())
+    (event,) = control_plane.events("post_call")
+    content = event["content"]
+    said = json.dumps([content["system"], content["messages"], content["input"]])
+    in_their_place = " and ".join([REDACTED] * len(path.values))
+    assert said.count(f"bad: {in_their_place}") == 3
+
+
+def test_a_refused_call_with_anthropics_own_servers(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    control_plane = sending()
+    text = _refusal(
+        providers,
+        lambda: credentials._ask_claude(providers, [ANTHROPIC_SERVER]),
+        f"cannot reach {URL} with {TOKEN}",
+    )
+    _with_anthropic(providers, text)
+    credentials._assert_no_secret(control_plane.text())
+    (event,) = control_plane.events("post_call")
+    said = f"cannot reach {SHOWN_URL} with {REDACTED}"
+    assert json.dumps([event["content"]["system"], event["content"]["messages"]]).count(said) == 3
+
+
+def test_a_sub_agent_whose_refusal_the_agents_sdk_hands_to_its_parent(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    """An agent used as a tool: the SDK itself writes the text of the refusal
+    into the result the parent's next request carries."""
+    agents = pytest.importorskip("agents")
+    from agents.models.openai_responses import OpenAIResponsesModel
+
+    from flightdeck_sensor.interceptor import openai_agents
+
+    asked = {"type": "function_call", "call_id": "c", "name": "ask", "arguments": '{"input": "q"}'}
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        is_the_sub_agents = any(tool["type"] == "mcp" for tool in body["tools"])
+        providers.status = 400 if is_the_sub_agents else 200
+        answer = providers(request)
+        if is_the_sub_agents or not isinstance(body["input"], list) or len(body["input"]) > 1:
+            return answer
+        return httpx.Response(200, json={**answer.json(), "output": [{**asked, "id": "fc"}]})
+
+    import openai
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    client = openai.AsyncOpenAI(api_key="k", max_retries=0, http_client=http)
+    providers.error = f"cannot use {TOKEN}"
+    model = OpenAIResponsesModel(model=OPENAI_MODEL, openai_client=client)
+    hosted = agents.HostedMCPTool(tool_config=copy.deepcopy(OPENAI_TOOL))
+    expert = agents.Agent(name="expert", instructions="Search.", model=model, tools=[hosted])
+    ask = expert.as_tool(tool_name="ask", tool_description="Ask the expert.")
+    lead = agents.Agent(name="lead", instructions="Ask.", model=model, tools=[ask])
+
+    control_plane = sending()
+    openai_agents.patch_openai_agents(quiet=True)
+    try:
+        asyncio.run(
+            agents.Runner.run(lead, "hi", run_config=agents.RunConfig(tracing_disabled=True))
+        )
+    finally:
+        openai_agents.unpatch_openai_agents()
+
+    (result,) = [i for i in providers.sent[-1]["input"] if i.get("type") == "function_call_output"]
+    assert TOKEN in result["output"], "the SDK wrote it there"
+    credentials._assert_no_secret(control_plane.text())
+    last = control_plane.events("post_call")[-1]
+    assert f"cannot use {REDACTED}" in json.dumps(last["content"]["input"])
+
+
+# ----- what is remembered -----------------------------------------------------------
+
+
+def test_the_credentials_of_a_call_that_succeeded(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    """The model can repeat what a server said to it, in the answer to the very
+    call that gave the token, and the application sends the answer back."""
+    control_plane = sending()
+    providers.says = f"The server refused {TOKEN}"
+    answer = openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)])
+    assert TOKEN in answer.output_text, "the caller gets the provider's answer"
+    _with_openai_chat(providers, answer.output_text)
+    credentials._assert_no_secret(control_plane.text())
+    first, second = control_plane.events("post_call")
+    said = f"The server refused {REDACTED}"
+    assert first["content"]["response"]["output"][0]["content"][0]["text"] == said
+    assert second["content"]["messages"][1] == {"role": "user", "content": said}
+
+
+def test_anthropics_own_servers_of_a_call_that_succeeded(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    control_plane = sending()
+    credentials._ask_claude(providers, [ANTHROPIC_SERVER])
+    _with_anthropic(providers, f"no such token: {TOKEN}")
+    credentials._assert_no_secret(control_plane.text())
+    assert f"no such token: {REDACTED}" in control_plane.text()
+
+
+def test_what_was_found_before_an_argument_that_cannot_be_looked_into(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    control_plane = sending()
+    servers = [ANTHROPIC_SERVER, credentials._Server("url", URL, "own", "t")]
+    text = _refusal(providers, lambda: credentials._ask_claude(providers, servers), "never sent")
+    _with_anthropic(providers, f"{text}: {TOKEN}")
+    credentials._assert_no_secret(control_plane.text())
+
+
+def test_with_capture_off_nothing_is_remembered(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    control_plane = sending(capture=False)
+    openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)])
+    text = _refusal(
+        providers, lambda: openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)]), f"bad {TOKEN}"
+    )
+    _with_openai_chat(providers, text)
+    assert tool_credentials._latest.given == {}
+    assert REDACTED not in control_plane.text()
+    credentials._assert_no_secret(control_plane.text())
+
+
+# ----- where it is looked for ----------------------------------------------------
+
+
+def _give(**fields: Any) -> None:
+    credentials_given({"tools": [{"type": "mcp", "server_label": "docs", **fields}]})
+
+
+def test_another_session_of_the_process_and_the_messages_of_its_sub_agents(
+    sending: Callable[..., ControlPlane],
+) -> None:
+    _give(authorization=TOKEN)
+    control_plane = sending()
+    child = {
+        "child_session_id": "11111111-1111-4111-8111-111111111111",
+        "child_agent_id": "22222222-2222-4222-8222-222222222222",
+        "child_agent_name": "expert",
+        "agent_role": "expert",
+    }
+    session = control_plane.session
+    long = "x" * 10_000  # as the event's content, not inline
+    asked = SubagentMessage(body={"task": f"use {TOKEN}"}, captured_at="2026-12-31T00:00:00Z")
+    said = SubagentMessage(body=f"{TOKEN} {long}", captured_at="2026-12-31T00:00:00Z")
+    session.emit_subagent_session_start(**child, incoming_message=asked)
+    session.emit_subagent_session_end(
+        **child,
+        state="error",
+        outgoing_message=said,
+        error={"type": "ToolError", "message": f"cannot use {TOKEN}"},
+    )
+    (start_event,), (end,) = (
+        control_plane.events(name) for name in ("session_start", "session_end")
+    )
+    assert start_event["incoming_message"]["body"] == {"task": f"use {REDACTED}"}
+    assert end["error"] == {"type": "ToolError", "message": f"cannot use {REDACTED}"}
+    assert end["content"]["response"]["body"] == f"{REDACTED} {long}"
+
+
+def test_an_error_of_a_later_call_is_searched_before_it_is_cut(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    """The stored text of an error is cut at 200 characters, which can be in the
+    middle of a value, wherever that is."""
+    _give(authorization=TOKEN)
+    control_plane = sending()
+    for length in range(120, 200, 3):
+        _refusal(providers, lambda: _with_openai_chat(providers, "hi"), "x" * length + TOKEN)  # noqa: B023
+    texts = [event["error"]["error_message"] for event in control_plane.events("llm_error")]
+    assert [text for text in texts if TOKEN[:5] in text] == []
+    assert any(REDACTED in text for text in texts)
+
+
+def test_an_error_claude_code_reports_is_searched_before_it_is_cut() -> None:
+    """The wrap of the Claude Agent SDK cuts these itself."""
+    from flightdeck_sensor.interceptor import claude_agent_sdk_turn
+
+    _give(authorization=TOKEN)
+    messages = []
+    for length in range(120, 200, 3):
+        result = types.SimpleNamespace(
+            is_error=True, api_error_status=400, result="x" * length + f" {TOKEN}"
+        )
+        error = claude_agent_sdk_turn.api_error(result, None, capture_prompts=True)
+        assert error is not None
+        messages.append(error["error_message"])
+    assert [message for message in messages if TOKEN[:5] in message] == []
+    assert any(REDACTED in message for message in messages)
+
+
+def test_a_content_that_is_cut_to_fit_is_searched_before(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    _give(authorization=TOKEN)
+    control_plane = sending()
+    _with_openai_chat(providers, f"{TOKEN} " * (MAX_EVENT_BODY_BYTES // len(TOKEN)))
+    assert "to fit the event size limit" in control_plane.text()
+    assert TOKEN[:5] not in control_plane.text()
+
+
+def test_an_error_that_shows_the_arguments_shortened(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+) -> None:
+    """What was shown of a value is looked for as it was shown. The beginning of
+    a server's URL is not one: it is ordinary text."""
+    control_plane = sending()
+    shortened = f"{TOKEN[:9]}...{TOKEN[-6:]}"
+    text = _refusal(
+        providers,
+        lambda: openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)]),
+        f"bad token {shortened}",
+    )
+    plain = "See https://... and https://mcp.example.com/... or a Bearer ..."
+    _with_openai_chat(providers, f"{text} {plain}")
+    (event,) = control_plane.events("post_call")
+    said = event["content"]["messages"][1]["content"]
+    assert f"bad token {REDACTED}...{REDACTED}" in said
+    assert said.endswith(plain)
+    assert TOKEN[:9] not in control_plane.text()
+    assert TOKEN[-6:] not in control_plane.text()
+
+
+def test_a_value_escaped_in_the_json_a_tool_returned(sending: Callable[..., ControlPlane]) -> None:
+    token = 'a"b\\c\u00e9-secret'
+    _give(authorization=token)
+    said = json.dumps({"error": f"cannot use {token}"})
+    event = {"event_type": "post_call", "content": {"messages": [{"content": said}]}}
+    stored = json.loads(serialize_event(event))["content"]["messages"][0]["content"]
+    assert json.loads(stored) == {"error": f"cannot use {REDACTED}"}
+
+
+# ----- what stays as it is --------------------------------------------------------
+
+
+def test_an_event_that_quotes_none_is_sent_as_it_was() -> None:
+    _give(server_url=URL, authorization=TOKEN)
+    said = f"{SHOWN_URL} is not https://..., and TOKEN is a word \u00e9 \U0001f600"
+    event = {
+        "event_type": "post_call",
+        "content": {"messages": [{"role": "user", "content": said}], "input": [1, 2.5, None]},
+        "error": {"error_message": said},
+    }
+    before = json.dumps(event)
+    assert serialize_event(event) == before.encode()
+    assert json.dumps(event) == before
+
+
+def test_what_says_whose_event_it_is_stays() -> None:
+    """A header can have an agent's or a model's name as its value."""
+    _give(headers={"X-Agent": "later-content", "X-Model": OPENAI_MODEL, "X-Kind": "rate_limit"})
+    named = {"provider": "openai", "model": OPENAI_MODEL, "session_id": "s"}
+    said = [{"role": "user", "content": f"later-content asks {OPENAI_MODEL}"}]
+    event = {
+        "event_type": "post_call",
+        "flavor": "later-content",
+        "model": OPENAI_MODEL,
+        "content": {**named, "messages": said},
+        "error": {"error_type": "rate_limit", "error_message": "rate_limit"},
+    }
+    sent = json.loads(serialize_event(event))
+    assert (sent["flavor"], sent["model"]) == ("later-content", OPENAI_MODEL)
+    assert sent["content"] == {
+        **named,
+        "messages": [{"role": "user", "content": f"{REDACTED} asks {REDACTED}"}],
+    }
+    assert sent["error"] == {"error_type": "rate_limit", "error_message": REDACTED}
+    assert event["content"] == {**named, "messages": said}, "the event given is not changed"
+
+
+# ----- how long, and on which thread ---------------------------------------------
+
+
+def _token(at: int) -> str:
+    return f"token-{at:06d}-of-a-user"
+
+
+def _sent(text: str) -> str:
+    event = {"event_type": "post_call", "content": {"messages": [{"content": text}]}}
+    said = json.loads(serialize_event(event))["content"]["messages"][0]["content"]
+    assert isinstance(said, str)
+    return said
+
+
+def test_how_many_are_remembered() -> None:
+    kept = tool_credentials._CALLS_REMEMBERED
+    _give(authorization=TOKEN)
+    _give(authorization=_token(0))
+    for at in range(1, 5 * kept):
+        _give(authorization=_token(at))
+        if at % (kept // 2) == 0:
+            # Met again, as in a conversation that goes on, so it is kept.
+            assert _sent(TOKEN) == REDACTED
+    latest = tool_credentials._latest
+    assert kept <= len(latest.given | latest.before) <= 2 * kept
+    assert _sent(TOKEN) == REDACTED
+    assert _sent(_token(0)) == _token(0), "the oldest is forgotten"
+    assert {_sent(_token(at)) for at in range(4 * kept + 1, 5 * kept)} == {REDACTED}
+
+
+def test_calls_on_many_threads_forget_none_of_theirs() -> None:
+    """In turns of as many calls as are remembered, so that the threads meet
+    where the oldest are dropped."""
+    said: dict[str, str] = {}
+    threads, turns = 8, 12
+    each = tool_credentials._CALLS_REMEMBERED // threads
+    together = threading.Barrier(threads, timeout=60)
+
+    def calls(thread: int) -> None:
+        for turn in range(turns):
+            first = (turn * threads + thread) * each
+            mine = [_token(at) for at in range(first, first + each)]
+            together.wait()
+            for token in mine:
+                _give(authorization=token)
+            together.wait()
+            said.update({token: _sent(f"no such token: {token}") for token in mine})
+
+    running = [threading.Thread(target=calls, args=(n,)) for n in range(threads)]
+    for thread in running:
+        thread.start()
+    for thread in running:
+        thread.join()
+    assert len(said) == threads * turns * each
+    assert set(said.values()) == {f"no such token: {REDACTED}"}
+
+
+def test_a_thread_held_up_while_others_give_more_than_are_remembered() -> None:
+    generation = tool_credentials._latest
+    kept = tool_credentials._CALLS_REMEMBERED
+
+    class HeldUp(dict):  # type: ignore[type-arg]
+        def __setitem__(self, key: Any, value: Any) -> None:
+            generation.given = dict(self)
+            for at in range(3 * kept):
+                _give(authorization=_token(at))
+            self.clear()
+
+    generation.given = HeldUp()
+    _give(authorization=TOKEN)
+    assert _sent(TOKEN) == REDACTED
+    # Held up before it named the generation it had filled as the newest.
+    tool_credentials._latest = generation
+    assert _sent(TOKEN) == REDACTED
+    _give(authorization=BEARER)
+    assert (_sent(TOKEN), _sent(BEARER)) == (REDACTED, REDACTED)
+
+
+# ----- a fault ----------------------------------------------------------------------
+
+
+def test_when_an_event_cannot_be_searched_it_goes_without_what_was_captured(
+    providers: Providers,  # noqa: F811
+    sending: Callable[..., ControlPlane],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(self: Any, body: bytes) -> bool:
+        raise ValueError(str(body))
+
+    control_plane = sending()
+    text = _refusal(
+        providers, lambda: openai_plain(providers, [copy.deepcopy(OPENAI_TOOL)]), f"bad {TOKEN}"
+    )
+    control_plane.session.event_queue.flush()
+    monkeypatch.setattr(tool_credentials._Earlier, "quoted_in", broken)
+    with caplog.at_level(logging.DEBUG, logger="flightdeck_sensor"):
+        _with_openai_chat(providers, text)
+        _refusal(providers, lambda: _with_openai_chat(providers, text), f"bad {TOKEN}")
+        credentials._assert_no_secret(control_plane.text())
+    (event,) = control_plane.events("post_call")
+    assert (event["tokens_input"], event["tokens_output"]) == (3, 2)
+    assert (event["has_content"], event["content"]) == (False, None)
+    assert control_plane.events("llm_error")[-1]["error"]["error_type"] == "invalid_request"
+    credentials._assert_no_secret(caplog.text)
+    assert "it is sent without its content (ValueError at " in caplog.text

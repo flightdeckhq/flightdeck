@@ -67,6 +67,7 @@ from flightdeck_sensor.interceptor.platform import (
     is_loopback_host,
     platform_for_host,
 )
+from flightdeck_sensor.interceptor.tool_credentials import earlier_ones_taken_out_of
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Mapping
@@ -689,7 +690,7 @@ class SdkRun:
             text = ", ".join(map(str, errors)) if errors else ""
             if not text and status is not None:
                 text = str(getattr(result, "result", None) or "")
-            if text:
+            if text := earlier_ones_taken_out_of(text):
                 error["message"] = text[:_MAX_ERROR_CHARS]
         return error
 
@@ -1226,6 +1227,7 @@ class SdkRun:
         message = REDACTED
         if self._session.config.capture_prompts:
             message = tool.error_text or _result_text(tool.output) or _NO_ERROR_DETAIL
+            message = earlier_ones_taken_out_of(message) or REDACTED
             if len(message) > _MAX_ERROR_CHARS:
                 message = f"{message[:_MAX_ERROR_CHARS]}…"
         error: dict[str, Any] = {

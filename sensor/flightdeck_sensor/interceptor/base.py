@@ -65,6 +65,7 @@ from flightdeck_sensor.interceptor.tool_credentials import (
     can_be_quoted,
     credentials_given,
     credentials_to_keep,
+    earlier_ones_taken_out_of,
     without_tool_credentials,
 )
 from flightdeck_sensor.providers._access import DROPPED_STREAM, read_once, token_count
@@ -4774,7 +4775,7 @@ def _storable_text(exc: BaseException, call_kwargs: dict[str, Any]) -> str:
     else:
         try:
             credentials = credentials_given(*_states_of(call_kwargs))
-            text = credentials.taken_out_of(text)
+            text = earlier_ones_taken_out_of(credentials.taken_out_of(text))
         except Exception as fault:
             log_fault(_log, "take the credentials of hosted tools out of an error's text", fault)
             text = ""

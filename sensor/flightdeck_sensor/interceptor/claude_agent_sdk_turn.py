@@ -19,6 +19,7 @@ from flightdeck_sensor.core.errors import (
     _override_from_status_and_code,
 )
 from flightdeck_sensor.interceptor.claude_agent_sdk_usage import ABORTED_REASONS
+from flightdeck_sensor.interceptor.tool_credentials import earlier_ones_taken_out_of
 
 # ``outcome`` of a turn someone stopped, whatever the source of the signal.
 _INTERRUPTED = "interrupted"
@@ -144,8 +145,8 @@ def api_error(result: Any, code: str | None, *, capture_prompts: bool) -> dict[s
     text = getattr(result, "result", None)
     text = text if isinstance(text, str) else ""
     message = f"Claude Code API error: {code or (f'HTTP {status}' if status else 'unknown')}"
-    line = " ".join(text.split())
-    if capture_prompts and line:
+    line = " ".join(earlier_ones_taken_out_of(text).split()) if capture_prompts else ""
+    if line:
         if len(line) > _ERROR_MESSAGE_MAX_LEN:
             line = f"{line[: _ERROR_MESSAGE_MAX_LEN - 3]}..."
         message = f"{message}: {line}"

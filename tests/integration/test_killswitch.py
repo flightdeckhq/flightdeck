@@ -264,9 +264,20 @@ def test_a_sub_agents_budget_stop_arrives_on_the_runs_heartbeat() -> None:
     with include_sub_agents does, once and naming the sub-agent."""
     flavor = f"killswitch-run-{uuid.uuid4().hex[:6]}"
     root, _, grandchild = _tree(flavor)
+    # Ingestion looks for a directive after it has published the event, so a
+    # worker that is done by then has its stop delivered in the answer to
+    # the very call that used the budget up. An answer carries one directive,
+    # the oldest: this older one is what the call's answer takes, and the
+    # stop stays pending however quick the worker is.
+    exec_sql(
+        "INSERT INTO directives (session_id, flavor, action, reason, issued_by) "
+        "VALUES (:'sid'::uuid, :'flavor', 'warn', 'older', 'policy_evaluator')",
+        sid=grandchild,
+        flavor=flavor,
+    )
     policy = create_policy("session", grandchild, 100, block_at_pct=100)
     try:
-        post_event(
+        answer = post_event(
             make_event(
                 grandchild,
                 flavor,
@@ -275,10 +286,11 @@ def test_a_sub_agents_budget_stop_arrives_on_the_runs_heartbeat() -> None:
                 agent_role="reader",
             )
         )
+        assert answer["directive"]["reason"] == "older"
         wait_until(
             lambda: _has_pending_stop(grandchild),
             timeout=10,
-            msg=f"no budget stop was written for {grandchild}",
+            msg=f"no budget stop is pending for {grandchild}",
         )
     finally:
         delete_policy(policy["id"])

@@ -22,6 +22,7 @@ import pytest
 from .conftest import (
     create_policy,
     delete_policy,
+    exec_sql,
     get_session_detail,
     make_event,
     post_directive,
@@ -88,8 +89,8 @@ class _Run:
         )
         return answer["directive"]  # type: ignore[no-any-return]
 
-    def call(self) -> None:
-        self.post("post_call", model="gpt-5.5", tokens_total=CALL_TOKENS)
+    def call(self) -> dict[str, Any] | None:
+        return self.post("post_call", model="gpt-5.5", tokens_total=CALL_TOKENS)
 
     def stop(self, reason: str) -> None:
         """The hook's part once it learned of the stop: acknowledge it, let
@@ -160,9 +161,21 @@ def test_a_budgets_stop_reaches_a_quiet_session(client_type: str) -> None:
     policy = create_policy("session", run.sid, CALL_TOKENS, block_at_pct=100)
     try:
         run.post("session_start")
-        run.call()
-        # The worker issues the stop after the call was answered, so the
-        # gate's heartbeat brings it.
+        wait_for_state(run.sid, "active", PROCESSING_TIMEOUT_SECS)
+        # The answer to the call that uses the budget up carries its stop
+        # when the worker is done before ingestion looks for a directive. An
+        # answer carries one, the oldest: this older one is what the call's
+        # answer takes, so the stop comes after the session's last event and
+        # only the gate's heartbeat can bring it.
+        exec_sql(
+            "INSERT INTO directives (session_id, flavor, action, reason, issued_by) "
+            "VALUES (:'sid'::uuid, :'flavor', 'warn', 'older', 'policy_evaluator')",
+            sid=run.sid,
+            flavor=run.flavor,
+        )
+        answered = run.call()
+        assert answered is not None
+        assert answered["reason"] == "older"
         found: list[dict[str, Any]] = []
 
         def asked() -> bool:

@@ -8362,12 +8362,12 @@ as a provider's refusal of a model request is replaced by `<redacted>`.
 Such a text can quote the request, with those credentials, and it travels.
 Every framework writes it, as the text of the exception, on the failed
 model call's span and on the agent and tool spans that ended with it; only
-the OpenAI Agents SDK holds it back from a function tool's span, unless
-the tool has an error handler of its own (`Error details are redacted.`).
-Strands also writes it into the failed tool's result. In any framework, a
-tool that catches its sub-agent's failure can return it. And a tool's
-result comes back in the messages of the next model call and of later
-turns of the conversation, each of which is a trace of its own. The
+the OpenAI Agents SDK holds it back from a function tool's span (`Error
+details are redacted.`), unless the tool has an error handler of its own,
+or none. Strands also writes it into the failed tool's result. In any
+framework, a tool that catches its sub-agent's failure can return it. And
+a tool's result comes back in the messages of the next model call and of
+later turns of the conversation, each of which is a trace of its own. The
 receiver gets the text and never the request, so it cannot know which part
 of it is a credential, and replaces the text whole. It recognises one in
 two ways.

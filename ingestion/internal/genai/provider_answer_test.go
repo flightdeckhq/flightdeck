@@ -342,6 +342,22 @@ func TestAQuotedRefusalInAToolsResultIsNotStored(t *testing.T) {
 		"an answer whose status says it": {opChat, "", contentInput,
 			`[{"role":"tool","tool_call_id":"c1","name":"ask","status":` + q + `,"content":"it failed"}]`,
 			`[{"role":"tool","tool_call_id":"c1","name":"ask","status":"<redacted>","content":"<redacted>"}]`},
+		// A tool's own object: a step that looks like a call holds what the
+		// tool says of it, the refusal included, and another step an answer.
+		"a sub-agent's steps, with a function's": {opChat, "", contentInput,
+			`[{"role":"user","parts":[{"type":"tool_call_response","id":"1","response":{"steps":[{"role":"function","content":"3"},{"tool":"ask","args":{"q":1},"error":` + q + `}]}}]}]`,
+			`[{"role":"user","parts":[{"type":"tool_call_response","id":"1","response":{"steps":[{"role":"function","content":"3"},"<redacted>"]}}]}]`},
+		"a sub-agent's steps, with a tool's": {opChat, "", contentInput,
+			`[{"role":"user","parts":[{"type":"tool_call_response","id":"1","response":{"steps":[{"role":"tool","content":"3"},{"tool":"ask","args":{"q":1},"error":` + q + `},{"tool":"add","args":{"q":2}}]}}]}]`,
+			`[{"role":"user","parts":[{"type":"tool_call_response","id":"1","response":{"steps":[{"role":"tool","content":"3"},"<redacted>",{"tool":"add","args":{"q":2}}]}}]}]`},
+		"a sub-agent's errors, counted by text": {opChat, "", contentInput,
+			`[{"role":"tool","tool_call_id":"c1","content":{"last":{"role":"tool","content":"3"},"errors":{` + q + `:2}}}]`,
+			`[{"role":"tool","tool_call_id":"c1","content":{"last":{"role":"tool","content":"3"},"errors":"<redacted>"}}]`},
+		// Outside an answer a call's arguments are what the model asked for,
+		// in its own words, and no provider's answer.
+		"a call beside an answer": {opChat, "", contentInput,
+			`[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"log","arguments":` + q + `}}]},{"role":"tool","tool_call_id":"c1","content":` + q + `}]`,
+			`[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"log","arguments":` + q + `}}]},{"role":"tool","tool_call_id":"c1","content":"<redacted>"}]`},
 	} {
 		attrs := kvs(tc.key, tc.sent)
 		f, sp := contentSpan(t, "pydantic-ai", tc.op, tc.agent, attrs)

@@ -182,7 +182,10 @@ func withoutQuotedRefusals(kind spanKind, content map[string]any) {
 // quote a refusal replaced: every field of the innermost object that is an
 // answer. inAnswer is whether the value belongs to an answer around it: a
 // text beside the answers of such a message repeats one (OpenAI Agents),
-// and goes alone, so that the others stay.
+// and goes alone, so that the others stay. So does an object in an answer
+// that looks like a call or has a sentence for a key: its fields are the
+// tool's own, a refusal it met among them. A call outside an answer stays:
+// its arguments are the model's words.
 //
 // It also reports what the object around the value has to know: whether an
 // answer is in it, and whether an answer's text in it held a sentence. So
@@ -201,13 +204,19 @@ func hideRefusals(value any, inAnswer bool, isAnswer func(map[string]any) bool) 
 		}
 	case map[string]any:
 		if isCall(x) {
-			return x, false, inAnswer && holdsSentence(x)
+			if inAnswer && holdsSentence(x) {
+				return redactedMessage, false, true
+			}
+			return x, false, false
 		}
 		answer := isAnswer(x)
 		inAnswer = inAnswer || answer
 		for key, v := range x {
+			if inAnswer && providerSentence.MatchString(key) {
+				return redactedMessage, false, true
+			}
 			field, a, q := hideRefusals(v, inAnswer, isAnswer)
-			x[key], answers, quotes = field, answers || a, quotes || q || (inAnswer && providerSentence.MatchString(key))
+			x[key], answers, quotes = field, answers || a, quotes || q
 		}
 		if answer && quotes && !answers {
 			hideFieldsOfAnswer(x)

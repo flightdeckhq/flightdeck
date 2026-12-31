@@ -33,14 +33,15 @@ please allow up to 90 days for a fix to ship before disclosing publicly.
 ## Scope
 
 Flightdeck's capture posture is privacy-sensitive: when `capture_prompts` is
-disabled the system stores only metadata (token counts, model names, latency,
-tool names) and never message content. When it is enabled, requests and responses
-are stored whole, except for the credentials an application gives to the tools its
-provider runs, such as an MCP server's token, a search API's key or a container's
-secret for a domain, and to the MCP servers it connects to itself: the sensor
-replaces their values, also where later content repeats them, and drops the
-user-info and query of the URL such a tool or server is reached at. The following
-are especially in scope:
+disabled the system stores only metadata (such as token counts, model names,
+latency and tool names, and for MCP the server's name, its instructions, and the
+names and addresses of what it offers) and never message content. When it is
+enabled, requests and responses are stored whole, except for the credentials an
+application gives to the tools its provider runs, such as an MCP server's token, a
+search API's key or a container's secret for a domain, and to the MCP servers it
+connects to itself: the sensor replaces their values, also where later content
+repeats them, and drops the user-info and query of the URL such a tool or server
+is reached at. The following are especially in scope:
 
 - Prompt or message content being stored or logged while capture is disabled,
   or content from an OpenTelemetry source on a server that runs with

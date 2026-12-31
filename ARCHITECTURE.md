@@ -950,7 +950,9 @@ def init(
                                          to a non-local control plane
 
     When capture_prompts=False (default):
-        Event payloads contain token counts, model, latency, tool names only.
+        Event payloads contain metadata such as token counts, model, latency
+        and tool names, and for MCP the server's name, its instructions, and
+        the names and addresses of what it offers.
         No message content, no system prompts, no tool inputs/outputs.
 
     When capture_prompts=True:

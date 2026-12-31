@@ -3196,15 +3196,15 @@ describe("subagent helpers", () => {
 
   it("_subagentTranscriptPath derives Claude Code's per-subagent JSONL path", () => {
     // Real path shape captured from
-    //   ~/.claude/projects/-mnt-c-Users-omria-dev-flightdeck/47a0eaef-…-9130fcdca5df/subagents/agent-a3017….jsonl
+    //   ~/.claude/projects/-mnt-c-Users-alice-dev-flightdeck/47a0eaef-…-9130fcdca5df/subagents/agent-a3017….jsonl
     const parent =
-      "/home/omria/.claude/projects/-mnt-c-Users-omria-dev-flightdeck/" +
+      "/home/alice/.claude/projects/-mnt-c-Users-alice-dev-flightdeck/" +
       "47a0eaef-ed28-4459-bf02-9130fcdca5df.jsonl";
     const agentId = "a3017b22f63bf2583";
     const got = _subagentTranscriptPath(parent, agentId);
     assert.equal(
       got,
-      "/home/omria/.claude/projects/-mnt-c-Users-omria-dev-flightdeck/" +
+      "/home/alice/.claude/projects/-mnt-c-Users-alice-dev-flightdeck/" +
         "47a0eaef-ed28-4459-bf02-9130fcdca5df/subagents/" +
         "agent-a3017b22f63bf2583.jsonl",
     );

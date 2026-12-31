@@ -172,8 +172,9 @@ class PolicyDecision(enum.Enum):
 # originating_call_context enum. Identifies the agent operation
 # that triggered an MCP-policy emission. Plugin populates ``tool_call``
 # (the only stage Claude Code's hook surface exposes); sensor populates
-# any of the seven values depending on which ClientSession method
-# tripped the policy cache. Recorded once in ARCHITECTURE.md so the
+# any of the eight values depending on which ClientSession request
+# tripped the policy cache: ``other_request`` is one with no value of its
+# own, and the event's ``tool_name`` its JSON-RPC method. Recorded once in ARCHITECTURE.md so the
 # enum boundary is explicit for future contributors.
 OriginatingCallContext = Literal[
     "tool_call",
@@ -183,6 +184,7 @@ OriginatingCallContext = Literal[
     "list_resources",
     "list_prompts",
     "session_boot",
+    "other_request",
 ]
 
 

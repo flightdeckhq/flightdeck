@@ -25,6 +25,7 @@ import importlib.util
 import inspect
 import json
 import logging
+import pathlib
 import pickle
 import re
 import types
@@ -2797,6 +2798,32 @@ KNOWN_FIELDS = {
     "google.genai.types.AuthConfigOidcConfig": {"id_token", "service_account"},
     "google.genai.types.AuthConfigGoogleServiceAccountConfig": {"service_account"},
 }
+
+
+# The OTLP receiver replaces the same fields in what it is sent
+# (ingestion/internal/genai/tool_credentials.go) and passes the same cases.
+CONTRACT = json.loads(
+    (
+        pathlib.Path(__file__).resolve().parents[3] / "contracts" / "tool_credentials_vectors.json"
+    ).read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("case", CONTRACT["cases"], ids=lambda case: case["id"])
+def test_the_cases_shared_with_the_receiver(case: dict[str, Any]) -> None:
+    content = {"tools": case["sent"], "input": None, "response": None}
+    stored = without_tool_credentials(content)["tools"]
+    assert stored == case["stored"]
+    assert not [secret for secret in CONTRACT["secrets"] if secret in json.dumps(stored)]
+
+
+def test_the_tools_an_entry_lists_are_looked_into_for_an_error() -> None:
+    named = {"type": "mcp_toolset", "tools": ["search"]}
+    given = credentials_given({"tools": [{"tools": [OPENAI_TOOL]}, named]})
+    quoted = f"search failed: {TOKEN}, {HEADER}, {URL}"
+    assert given.taken_out_of(quoted) == f"search failed: {REDACTED}, {REDACTED}, {SHOWN_URL}"
+    with pytest.raises(tool_credentials.NotLookedIntoError):
+        credentials_given({"tools": [{"tools": [json.dumps(OPENAI_TOOL)]}]})
 
 
 @pytest.mark.parametrize("where", KNOWN_FIELDS)

@@ -104,7 +104,7 @@ export const DISABLE_KEEPALIVE_WS_STORAGE_KEY = "flightdeck-disable-keepalive-ws
  *
  * MAX_WIDTH (640): long names + full chrome are draggable.
  * The cap is generous so an operator with a verbose sub-agent
- * role string (``omria@Omri-PC/general-purpose-with-context``)
+ * role string (``alice@Build-01/general-purpose-with-context``)
  * can drag wide enough to read the whole label strip without
  * truncation.
  *

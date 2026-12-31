@@ -78,12 +78,20 @@ Call `patch()` before any framework or user code constructs a client. In practic
 | `FLIGHTDECK_CAPTURE_PROMPTS`    | `true` to enable full payload capture, `false` to turn it off. Wins over the `capture_prompts=` kwarg. |
 | `FLIGHTDECK_BILLING_MODE`       | `metered`, `subscription` or `local`. Wins over the `billing_mode=` kwarg. |
 | `FLIGHTDECK_ALLOW_INSECURE_TRANSPORT` | `true` to allow plain `http://` to a control plane that is not local. Wins over the `allow_insecure_transport=` kwarg. |
-| `FLIGHTDECK_UNAVAILABLE_POLICY` | `continue` (default) or `halt` when the control plane is down.  |
+| `FLIGHTDECK_UNAVAILABLE_POLICY` | What `init()` does when it cannot reach the control plane: `continue` (default) starts the agent all the same, `halt` raises `DirectiveError`. Neither refuses a model call once `init()` has returned (see [When the control plane cannot be reached](#when-the-control-plane-cannot-be-reached)). |
 | `AGENT_FLAVOR` / `FLIGHTDECK_AGENT_NAME` | Persistent agent label. Default: `{user}@{hostname}`. The `agent_name=` kwarg wins over both, and `FLIGHTDECK_AGENT_NAME` over `AGENT_FLAVOR`. `AGENT_FLAVOR`, when set, is also the session's `flavor`, whatever the label. |
 | `AGENT_TYPE` / `FLIGHTDECK_AGENT_TYPE`   | `coding` or `production`. Default: `production`. The `agent_type=` kwarg wins over both, and `FLIGHTDECK_AGENT_TYPE` over `AGENT_TYPE`. Any other value raises `ConfigurationError`. |
 | `FLIGHTDECK_HOSTNAME`           | Override `socket.gethostname()` (useful for k8s pod grouping).  |
 
 A variable that wins over its kwarg does so even when the kwarg is passed, so an exported value redirects an agent that hard-codes its configuration. `init()` logs a WARNING naming both values when `FLIGHTDECK_SERVER` or `FLIGHTDECK_API_URL` overrides a kwarg with a different value (compared as written, so a server's base URL and its ingestion URL count as different); the other overrides are silent. A blank `FLIGHTDECK_SERVER` or `FLIGHTDECK_TOKEN` is an error, not an absent value. A blank `FLIGHTDECK_API_URL`, `FLIGHTDECK_SESSION_ID` or `FLIGHTDECK_BILLING_MODE` falls through to the kwarg, and `FLIGHTDECK_CAPTURE_PROMPTS` and `FLIGHTDECK_ALLOW_INSECURE_TRANSPORT` take effect only as `true`, `1`, `yes`, `false`, `0` or `no`, in any case.
+
+### When the control plane cannot be reached
+
+`FLIGHTDECK_UNAVAILABLE_POLICY` decides whether an agent may start without the control plane. It does not stop an agent that is already running: under `halt` too, a control plane that goes away later leaves the agent running unreported.
+
+- **At `init()`.** With `continue`, `init()` logs a warning and returns; calls go to the provider with no policy in force. With `halt`, `init()` raises `DirectiveError` and no session starts. That happens when the session's first event cannot be delivered: the connection fails or times out, or the answer is a 5xx status. A 4xx answer (a refused token, for example) and a policy that could not be fetched are warnings under both values, and the agent starts.
+- **After `init()`.** Under both values model calls still go to the provider: none is refused because the control plane cannot be reached. The events of the calls made meanwhile are lost, and a Stop or another directive you send to the session does not arrive until the control plane answers again: it then comes with the answer to one of the agent's next events. What the sensor already has stays in force: the token budget and the MCP policy fetched at `init()`, and a Stop that has arrived.
+- **What else raises under `halt`.** `teardown()` raises `DirectiveError` when the session's end cannot be sent. With the OpenAI Agents SDK, a run raises it when a hand-off, or a guardrail that fired, cannot be reported.
 
 ### Threading model
 
@@ -93,7 +101,7 @@ A variable that wins over its kwarg does so even when the kwarg is passed, so an
 | Multithreaded agent             | One `init()`, many threads sharing patched clients         | Supported             |
 | Multi-agent in one process      | Multiple `init()` calls, one per logical agent             | One `init()` per process; a second `init()` is a no-op with a warning |
 
-The sensor reports over HTTP on background daemon threads. Control plane downtime is handled by the configured policy; it does not block agent code.
+The sensor reports over HTTP on background daemon threads. An unreachable control plane never refuses a model call; where it raises into agent code is under [When the control plane cannot be reached](#when-the-control-plane-cannot-be-reached).
 
 ### Known limitations
 
@@ -314,13 +322,40 @@ llama-index, claude-agent-sdk, openai-agents or google-adk, and litellm download
 is imported) only if your application imports it. `unpatch()` (and
 `teardown()`) stops patching SDKs as they are imported.
 
+The order does not matter for MCP either: the sensor knows the server of a
+connection by its URL or command also where your application, or a framework,
+imported the transport function (`from mcp.client.streamable_http import
+streamable_http_client`) before `patch()`. What has to come after `patch()` is
+the connection: call the transport function, or open the session, after it.
+Where the sensor does not know which server a session talks to, its calls are
+reported, but no MCP policy entry for the server's URL or command applies to
+them. That is so for:
+
+- a session opened before `patch()`. The sensor logs one warning for all such
+  sessions, at the first call one of them makes. It names no server.
+- an `sse_client(...)`, `stdio_client(...)` or `websocket_client(...)` object
+  made before `patch()`, at the top of a module for example, and entered after
+  it with `async with`. **Nothing is logged.** A `streamable_http_client(...)`
+  object, and one of any transport given to `mcp.Client`, is recognised.
+- a session given an object that hides both of the transport's streams, or
+  streams of the application's own that it copies the messages into. The sensor
+  logs a warning, once for each server (not when those are the SDK's in-process
+  pair, `create_client_server_memory_streams`). The proxies of OpenInference and
+  OpenLLMetry are recognised.
+- a connection through a transport that is not the SDK's. **Nothing is logged.**
+
+The policy holds every request of a session: tool calls, also those made as
+tasks, lists, resources, prompts, completions, subscriptions. The handshake,
+`ping` and notifications are not held to it, so a session to a blocked server
+opens, and is refused at its first request.
+
 | Framework | Interceptor | Entry points |
 | --- | --- | --- |
 | Anthropic SDK — every client class (`Anthropic`, `AnthropicBedrock`, `AnthropicVertex`, `AnthropicFoundry`, `AnthropicAWS`, `AnthropicBedrockMantle`, `AnthropicGoogleCloud` and their async forms), direct or via a framework that constructs one internally (LangChain, LlamaIndex, CrewAI native) | `patch_anthropic_classes` | `messages.create` (including `stream=True`), `.stream`, `.parse`, async + sync, beta resources, the raw view (`with_raw_response`) and the streaming view (`with_streaming_response`, metered at `parse()`); streamed calls are metered from the in-stream usage events, and a raw stream (`create(stream=True)`) is assembled with the SDK's own accumulator, so it stores its response under `capture_prompts` and emits its `tool_call` events like a non-streamed call; every `post_call` carries `provider_metadata.platform` (`anthropic`, `bedrock`, `bedrock-mantle`, `aws`, `vertex`, `google-cloud`, `foundry`, or a gateway's host) |
 | OpenAI SDK (direct or via a framework that constructs `OpenAI()` internally — LangChain, LlamaIndex, CrewAI native) | `patch_openai_classes` | `OpenAI.chat.completions.create` / `.parse` / `.stream` (and `OpenAI.beta.chat.completions.parse` / `.stream`), `.responses.create` / `.parse` / `.stream`, `.embeddings.create`, async + sync, and the raw and streaming views of each (`with_raw_response` / `with_streaming_response`, on the resource or the client; a streamed view call is metered when its response is parsed, and one whose stream is never read is reported as an aborted stream with no chunks); streamed calls are metered from the chat usage chunk and `response.completed` and assembled with the SDK's own stream state, so they store their response under `capture_prompts` and emit their `tool_call` events; a Responses call stores its `instructions` and `input`, and an `mcp_call` names its server as `server_name` |
 | Gemini through the google-genai SDK (`google-genai>=1.64`; the Gemini API and Vertex AI, direct or via a framework that builds a `genai.Client`: Google ADK's default model, LangChain's `ChatGoogleGenerativeAI`, CrewAI's Gemini provider) | `patch_google_genai` | The request methods behind `client.models` / `client.aio.models` `generate_content`, `generate_content_stream` and `embed_content` (`Models._generate_content`, `_generate_content_stream`, `_embed_content` and their `AsyncModels` twins), which chats use too — one `post_call` (`embeddings`) per request Google bills, so each automatic-function-calling round is its own call, with `provider=google`, the `gemini-api` or `vertex` platform, thinking tokens as reasoning inside the output, and the content (with capture on) as the request and response bodies the provider received and returned. The Interactions API too, on google-genai 2.9 and later (`client.interactions.create`, sync, async and streamed, applied by `patch()` as `patch_google_interactions`): each request Google bills is one `post_call`, and a `background=True` run is reported when your code reads its finished result, or on the estimate when the session ends first. Not `count_tokens`, image or video generation, `client.agents` (it manages agent definitions; a run goes through `interactions.create`) or the Live API |
 | litellm (router that aggregates many providers behind one function surface) | `patch_litellm_functions` | `litellm.completion`, `litellm.acompletion`, `litellm.text_completion`, `litellm.atext_completion`, `litellm.responses`, `litellm.aresponses` (each with `stream=True`), `litellm.embedding`, `litellm.aembedding` |
-| MCP (official Python `mcp` SDK, reached transitively by `langchain-mcp-adapters`, `llama-index-tools-mcp` and `mcpadapt`) | `patch_mcp_classes` | `mcp.client.session.ClientSession.initialize` on mcp 1.x / `.adopt` on mcp 2.x (server fingerprint capture, every 2.x handshake path), `.list_tools`, `.call_tool`, `.list_resources`, `.read_resource`, `.list_prompts`, `.get_prompt` (one `mcp_*` event type each), plus the stdio / SSE / streamable-HTTP / websocket transport client factories and mcp 2.x's `Client._build_session` for transport attribution. `call_tool` also enforces the MCP Protection Policy. Supported SDK range: `mcp>=1.30,<3`. |
+| MCP (official Python `mcp` SDK, reached transitively by `langchain-mcp-adapters`, `llama-index-tools-mcp` and `mcpadapt`) | `patch_mcp_classes` | `mcp.client.session.ClientSession.initialize` on mcp 1.x / `.adopt` on mcp 2.x (server fingerprint capture, every 2.x handshake path), `.list_tools`, `.call_tool`, `.list_resources`, `.read_resource`, `.list_prompts`, `.get_prompt` (one `mcp_*` event type each), `.send_request` and mcp 2.x's `subscriptions.listen` (the MCP Protection Policy on every other request), plus the stdio / SSE / streamable-HTTP / websocket transport client factories, `StreamableHTTPTransport.post_writer` and mcp 2.x's `Client._build_session` for transport attribution. Every request is held to the MCP Protection Policy. Supported SDK range: `mcp>=1.30,<3`. |
 | CrewAI (sub-agent sessions) | `patch_crewai_classes` | `crewai.Agent.execute_task` / `.aexecute_task` — each Crew member's turn lands as a child session (`session_start` / `session_end`) with `parent_session_id`, `agent_role` taken from `Agent.role`, and incoming / outgoing message capture gated on `capture_prompts` |
 | LangGraph and Deep Agents (sub-agent sessions) | `patch_langgraph_classes` (`patch_langgraph_runs` patches the graph runs alone; `patch()` applies it on the import of `langgraph.pregel`, so a functional-API application is covered) | `langgraph.graph.StateGraph.add_node` — each node of a graph you build, a function or a Runnable (`RunnableLambda`, `RunnableCallable`, an LCEL pipe, your own `ToolNode`), lands as a child session per run with `agent_role` taken from the node name; every such node is treated as agent-bearing unless narrowed with `init(langgraph_agent_node_pattern=...)`. The nodes `create_agent` and `create_react_agent` register (model, tools, middleware and model hooks) and generator nodes are not wrapped. `langgraph.pregel.Pregel.stream` / `astream` — a graph run started inside another graph run or a child (a compiled graph used as a node, a graph or an agent invoked from a node or a tool, each Deep Agents `task` sub-agent) lands as one child session, `agent_role` the run's name (`create_agent(name=...)`, the Deep Agents sub-agent's name), else the node it runs in (unless that node is one of `create_agent`'s own steps), else `subgraph`; a top-level run opens none. Each child nests under the child it runs in. An interrupt closes the child normally; async runs post their child's start and end off the event loop |
 | LlamaIndex agent workflows (sub-agent sessions, `llama-index-core>=0.14`) | `patch_llama_index` | A span handler on LlamaIndex's root instrumentation dispatcher (no LlamaIndex method is replaced): each agent of a `FunctionAgent`, `ReActAgent`, `CodeActAgent` or `AgentWorkflow` run lands as a child session with `agent_role` the agent's name (the agent's model, tool and MCP calls stay on the sensor's session, as for CrewAI and LangGraph); an `AgentWorkflow` hand-off ends one child, records an `agent_handoff` signal on it and opens the next; a tool call the model wrote as text (ReAct, CodeAct) is reported once as a `tool_call`, its arguments and output under `capture_prompts` |

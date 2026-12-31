@@ -86,10 +86,10 @@ AGENTS = [
     # The locked vector ARCHITECTURE.md (Agent identity) quotes.
     {
         "agent_type": "coding",
-        "user": "omria",
-        "hostname": "Omri-PC",
+        "user": "alice",
+        "hostname": "Build-01",
         "client_type": "claude_code",
-        "agent_name": "omria@Omri-PC",
+        "agent_name": "alice@Build-01",
         "agent_role": None,
     },
     {

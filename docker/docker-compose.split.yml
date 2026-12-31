@@ -80,9 +80,10 @@ services:
     command: ["go", "run", "./cmd/"]
     volumes:
       - ../ingestion:/app
-      # ingestion/go.mod replaces the storage module with ../storage,
-      # which from /app is /storage.
+      # ingestion/go.mod replaces the storage and api modules with
+      # ../storage and ../api, which from /app are /storage and /api.
       - ../storage:/storage:ro
+      - ../api:/api:ro
     environment:
       GOFLAGS: ${GOFLAGS:-}
       FLIGHTDECK_PORT: "8080"

@@ -41,6 +41,12 @@ func postgresQueries(d storage.Dialect) queries {
 		deleteContent: `
 			DELETE FROM otlp_span_content
 			WHERE token_key = $1 AND trace_id = $2 AND ` + keyList,
+		contentOf: `
+			SELECT span_id, content FROM otlp_span_content
+			WHERE token_key = $1 AND trace_id = $2 AND ` + keyList,
+		replaceContent: `
+			UPDATE otlp_span_content SET content = CAST($5 AS jsonb)
+			WHERE token_key = $1 AND trace_id = $2 AND span_id = $3 AND kind = $4`,
 		sweepTraces: `
 			DELETE FROM otlp_traces t
 			USING (SELECT token_key, trace_id FROM otlp_traces

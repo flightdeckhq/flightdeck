@@ -40,6 +40,7 @@ CLASSES: dict[str, tuple[str, ...]] = {
     "langgraph.pregel.main": ("Pregel",),
     "mcp.client.client": ("Client",),
     "mcp.client.session": ("ClientSession",),
+    "mcp.client.streamable_http": ("StreamableHTTPTransport",),
     "openai": ("OpenAI", "AsyncOpenAI"),
     "openai._base_client": ("SyncAPIClient", "AsyncAPIClient"),
     "openai.resources.beta.beta": ("Beta", "AsyncBeta"),
@@ -62,7 +63,9 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "mcp.client.sse": ("sse_client",),
     "mcp.client.stdio": ("stdio_client",),
     "mcp.client.streamable_http": ("streamable_http_client", "streamablehttp_client"),
+    "mcp.client.subscriptions": ("listen",),
     "mcp.client.websocket": ("websocket_client",),
+    "mcp.shared.memory": ("create_client_server_memory_streams",),
 }
 
 # What the sensor keeps on what it patches: the mark that it did, and the

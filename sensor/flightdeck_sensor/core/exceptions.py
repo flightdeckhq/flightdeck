@@ -21,7 +21,11 @@ class BudgetExceededError(Exception):
 
 
 class DirectiveError(Exception):
-    """Raised when a directive requires halting and halt policy is active."""
+    """Raised by the next model call after a Stop (``action="shutdown"``),
+    and under ``FLIGHTDECK_UNAVAILABLE_POLICY=halt`` where an event the
+    caller waits for, such as the ``session_start`` of ``init()``, cannot be
+    posted (``action="halt"``). An unreachable control plane never makes a
+    model call raise it."""
 
     def __init__(self, action: str, reason: str) -> None:
         self.action = action

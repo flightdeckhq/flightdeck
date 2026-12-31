@@ -290,9 +290,9 @@ func TestSQLiteURL_RoundTripsEveryPath(t *testing.T) {
 		"relative/flightdeck.db",
 		"/home/o m/My Documents/flightdeck.db",
 		"/data/a#b/x?y/50%/%41/flightdeck.db",
-		`C:\Users\omria\AppData\Local\flightdeck\flightdeck.db`,
+		`C:\Users\alice\AppData\Local\flightdeck\flightdeck.db`,
 		`C:\Users\O'Neil & Sons #1\AppData\Local\flightdeck\flightdeck.db`,
-		"C:/Users/omria/AppData/Local/flightdeck/flightdeck.db",
+		"C:/Users/alice/AppData/Local/flightdeck/flightdeck.db",
 		"/tmp/ünïcödé/flightdeck.db",
 	} {
 		url := storage.SQLiteURL(path)

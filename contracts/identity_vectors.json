@@ -116,12 +116,12 @@
   "agent_id": [
     {
       "agent_type": "coding",
-      "user": "omria",
-      "hostname": "Omri-PC",
+      "user": "alice",
+      "hostname": "Build-01",
       "client_type": "claude_code",
-      "agent_name": "omria@Omri-PC",
+      "agent_name": "alice@Build-01",
       "agent_role": null,
-      "agent_id": "ee76931b-06fa-5da6-a019-5a8237efd496"
+      "agent_id": "122dbfc5-631a-596d-b5f9-f7a416059d32"
     },
     {
       "agent_type": "coding",

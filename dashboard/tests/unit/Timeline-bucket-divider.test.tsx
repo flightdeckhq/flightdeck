@@ -135,7 +135,7 @@ describe("Timeline bucket dividers — parent-child cluster integrity", () => {
   });
 
   it("renders no bucket-divider between a LIVE parent and FIVE RECENT-bucket sub-agents", () => {
-    // Mirrors the supervisor's reported scenario: omria@Omri-PC with
+    // Mirrors the supervisor's reported scenario: a parent with
     // 5 named sub-agents (qa-engineer, architect, python-principal,
     // go-principal, ts-principal) where the parent is active and
     // every child closed. The guarded regression rendered five spurious

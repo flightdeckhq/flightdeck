@@ -2428,7 +2428,57 @@ SQLite keeps ids as text and has no UUID parser, so the stores, which only
 lower-case an id, would need a copy of Postgres' own, and one id would appear
 in more spellings in URLs, logs and the answers that repeat the id asked for.
 
-## D355 -- A credential given to a hosted tool or an MCP server is taken out of all later content
+## D354 -- The OTLP receiver replaces hosted tools' credentials in tool definitions, and what it recognises as a provider's refusal
+
+**Date:** 2026-12-31
+**Decision:** extends D348 to what agent frameworks export over OpenTelemetry. As
+a record is read, credentials in tool definitions are replaced by the sensor's rule,
+and a tool's result that holds an SDK's error sentence by `<redacted>`. A failed agent
+or tool span's error is, by the staging store and again at assembly, when a failed model
+call lies below it, its class or text is a provider SDK's, or it names no class (but for
+sentences the OpenAI Agents SDK words itself).
+**Why:** a refusal can quote the request. With one that did, runs of all four mapped
+frameworks left invented credentials in an agent's error, a tool's result or messages.
+**Not caught:** a refusal without such a sentence that a tool returns, one a model
+repeats, and an unknown class that wraps one; ARCHITECTURE (GenAI dialect > Capture).
+**Rejected alternative:** searching for the credentials, as the sensor does: the
+receiver never gets the call's arguments. Dropping every error text and tool result:
+a tool's own error says what went wrong.
+
+## D355 -- The MCP policy holds every request of a session, at the one method they all go through
+
+**Date:** 2026-12-31
+**Decision:** the sensor holds each request a `ClientSession` sends to the MCP
+policy, in `send_request`, and in `listen` for the one request that goes past it.
+The handshake, `ping` and notifications are exempt. A request with no
+`originating_call_context` of its own gets the new value `other_request`, and its
+JSON-RPC method as `tool_name`.
+**Why:** six methods were held, and a tool called as a task, a completion, a
+subscription or a request the application built itself reached a blocked server.
+An operator who blocks a server means all of it.
+**Rejected alternative:** a longer list of methods (the SDK adds some with each
+release, and a request built by hand is in no list); refusing the handshake (the
+refusal and its event could not name the server, which only the handshake tells);
+the nearest of the seven values for the others (an operator who filters by
+`read_resource` would find a log level).
+
+## D356 -- A deny entry for a reported name applies to every server that reports it; an allow entry allows none with an address
+
+**Date:** 2026-12-31
+**Decision:** in the sensor `named://unidentified/<name>` entries also apply to a
+server known by its URL or command. The name resolves like any address, flavor before
+global, and counts when a deny entry decides; the stricter of that and the decision by
+address holds, and the event names its entry.
+**Why:** operators write such an entry for the address the sensor shows. Once a sensor
+knew the server's URL the entry matched nothing, and an update reached a server that was
+blocked. A name can refuse, but not allow: any server can report any name.
+**Rejected alternative:** the address alone, with a note to rewrite entries first (who
+misses it has an open server and no event); a global deny entry whatever the flavor says
+(no form of the flavor's exception would hold for old and new sensors at once); allowing
+by name (a way past an allowlist); the rule in `/resolve` and the plugin (the name they
+get is a label or a configuration's key, not what a server reported).
+
+## D357 -- A credential given to a hosted tool or an MCP server is taken out of all later content
 
 **Date:** 2026-12-31
 **Decision:** extends D348. With capture on, the sensor remembers, in memory

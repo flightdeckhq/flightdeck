@@ -55,7 +55,7 @@ describe("parseEventsUrlState", () => {
     sp.append("arch", "x86_64");
     sp.append("host", "ctx-host-a");
     sp.append("host", "ctx-host-b");
-    sp.append("user", "omria");
+    sp.append("user", "alice");
     sp.append("git_branch", "feat/d160");
     sp.append("git_repo", "flightdeck");
     sp.append("orchestration", "k8s");
@@ -65,7 +65,7 @@ describe("parseEventsUrlState", () => {
     expect(s.osValues).toEqual(["Linux", "Darwin"]);
     expect(s.archs).toEqual(["x86_64"]);
     expect(s.hosts).toEqual(["ctx-host-a", "ctx-host-b"]);
-    expect(s.users).toEqual(["omria"]);
+    expect(s.users).toEqual(["alice"]);
     expect(s.gitBranches).toEqual(["feat/d160"]);
     expect(s.gitRepos).toEqual(["flightdeck"]);
     expect(s.orchestrations).toEqual(["k8s"]);
@@ -131,7 +131,7 @@ describe("buildEventsUrlParams round-trip", () => {
     sp.append("os", "Darwin");
     sp.append("arch", "x86_64");
     sp.append("host", "ctx-host-a");
-    sp.append("user", "omria");
+    sp.append("user", "alice");
     sp.append("git_branch", "main");
     sp.append("git_repo", "flightdeck");
     sp.append("orchestration", "docker-compose");

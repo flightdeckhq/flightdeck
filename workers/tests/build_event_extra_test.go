@@ -273,7 +273,7 @@ func buildExtra(t *testing.T, e consumer.EventPayload) map[string]interface{} {
 func TestBuildEventExtra_PluginWire_RoundTrip(t *testing.T) {
 	const identity = `"session_id":"e1391fde-a91d-49b8-89b8-d404c85f341a",` +
 		`"flavor":"claude-code","agent_type":"coding",` +
-		`"agent_id":"ee76931b-06fa-5da6-a019-5a8237efd496",` +
+		`"agent_id":"670d2e32-cc19-5018-a587-404b054173f7",` +
 		`"agent_name":"user@host","client_type":"claude_code",` +
 		`"user":"user","hostname":"host","host":"host",` +
 		`"framework":"claude-code","model":null,"tokens_input":0,` +

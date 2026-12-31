@@ -91,9 +91,9 @@ func TestHandleSessionEnd_ReadsTheOwnerOnlyOnceTheRowExists(t *testing.T) {
 			e.AgentID = "0a1f6f0e-31b7-5e7a-9e1c-2b6d6c3c9d10"
 			e.AgentType = "coding"
 			e.ClientType = "claude_code"
-			e.AgentName = "omria@Omri-PC"
-			e.User = "omria"
-			e.Hostname = "Omri-PC"
+			e.AgentName = "alice@Build-01"
+			e.User = "alice"
+			e.Hostname = "Build-01"
 
 			err := tc.session.processor().HandleSessionEnd(context.Background(), e)
 			switch {

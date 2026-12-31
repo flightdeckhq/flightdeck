@@ -149,6 +149,7 @@ func Resolve(in Input) []Event {
 		sessions: map[*node]*session{},
 		content:  traceContent(in),
 	}
+	r.hideProviderAnswers()
 	for _, n := range r.ix.order {
 		if n.kind == kindAgent {
 			r.agentSession(n)

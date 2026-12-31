@@ -854,10 +854,11 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 // set with no compatibility fallback: sensor + plugin + ingestion +
 // workers ship together.
 func validateMCPPolicyDecisionPayload(payload map[string]any, eventType string) string {
-	// Enforcement covers all six MCP server-access paths.
-	// ``tool_name`` is method-specific (only call_tool /
-	// read_resource / get_prompt populate it; the list_* methods
-	// have no per-item identifier). Validation drops it from the
+	// The sensor holds every request of an MCP session to the policy
+	// but the handshake and ping. ``tool_name`` depends on the
+	// request: the tool, the resource's URI, the prompt, or the
+	// JSON-RPC method of a request of another kind; a list of tools,
+	// resources or prompts has none. Validation drops it from the
 	// required-field set; the sensor stamps it when applicable.
 	for _, field := range []string{
 		"server_url", "server_name", "fingerprint",

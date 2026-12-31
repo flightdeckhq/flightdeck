@@ -49,7 +49,7 @@ func TestMaskURL(t *testing.T) {
 		"host=h user=u dbname=x": "host=h user=u dbname=x",
 		// A SQLite URL holds no secret and its path is not a URL path.
 		"sqlite:///home/o m/a#b/x?password=y/50%/flightdeck.db":  "sqlite:///home/o m/a#b/x?password=y/50%/flightdeck.db",
-		`sqlite://C:\Users\omria\AppData\Local\flightdeck\fd.db`: `sqlite://C:\Users\omria\AppData\Local\flightdeck\fd.db`,
+		`sqlite://C:\Users\alice\AppData\Local\flightdeck\fd.db`: `sqlite://C:\Users\alice\AppData\Local\flightdeck\fd.db`,
 		// A URL that does not parse is shown without anything that
 		// could be its secret.
 		"postgres://flightdeck:pa ss@localhost:5432/db%zz": "postgres://…",

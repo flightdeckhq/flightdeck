@@ -130,14 +130,14 @@ function seedParentOnly(): void {
     agents: [
       mkAgent({
         agent_id: PARENT_AGENT_ID,
-        agent_name: "omria@Omri-PC",
+        agent_name: "alice@Build-01",
         client_type: "claude_code",
         topology: "lone",
         recent_sessions: [
           mkRecentSession({
             session_id: PARENT_SESSION_ID,
             agent_id: PARENT_AGENT_ID,
-            agent_name: "omria@Omri-PC",
+            agent_name: "alice@Build-01",
             client_type: "claude_code",
           }),
         ],
@@ -156,7 +156,7 @@ function childSessionStart(): FleetUpdate {
       session_id: CHILD_SESSION_ID,
       flavor: "claude-code",
       agent_id: CHILD_AGENT_ID,
-      agent_name: "omria@Omri-PC/general-purpose",
+      agent_name: "alice@Build-01/general-purpose",
       client_type: "claude_code",
       parent_session_id: PARENT_SESSION_ID,
       agent_role: "general-purpose",
@@ -191,7 +191,7 @@ describe("fleet store applyUpdate — live sub-agent indent (regression guard)",
     expect(agents).toHaveLength(2);
     const child = agents.find((a) => a.agent_id === CHILD_AGENT_ID);
     expect(child).toBeDefined();
-    expect(child?.agent_name).toBe("omria@Omri-PC/general-purpose");
+    expect(child?.agent_name).toBe("alice@Build-01/general-purpose");
     expect(child?.client_type).toBe("claude_code");
     expect(child?.topology).toBe("child");
     expect(child?.recent_sessions).toHaveLength(1);
@@ -244,7 +244,7 @@ describe("fleet store applyUpdate — live sub-agent indent (regression guard)",
         ...useFleetStore.getState().agents,
         mkAgent({
           agent_id: CHILD_AGENT_ID,
-          agent_name: "omria@Omri-PC/general-purpose",
+          agent_name: "alice@Build-01/general-purpose",
           client_type: "claude_code",
           topology: "child",
           recent_sessions: [
@@ -289,7 +289,7 @@ describe("fleet store applyUpdate — live sub-agent indent (regression guard)",
         session_id: CHILD_SESSION_ID,
         flavor: "claude-code",
         agent_id: CHILD_AGENT_ID,
-        agent_name: "omria@Omri-PC/general-purpose",
+        agent_name: "alice@Build-01/general-purpose",
         client_type: "claude_code",
         parent_session_id: PARENT_SESSION_ID,
         agent_role: "general-purpose",
@@ -311,7 +311,7 @@ describe("fleet store applyUpdate — live sub-agent indent (regression guard)",
         ...useFleetStore.getState().agents,
         mkAgent({
           agent_id: CHILD_AGENT_ID,
-          agent_name: "omria@Omri-PC/general-purpose",
+          agent_name: "alice@Build-01/general-purpose",
           client_type: "claude_code",
           topology: "child",
           recent_sessions: Array.from({ length: 5 }, (_, i) =>

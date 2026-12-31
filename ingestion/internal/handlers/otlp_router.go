@@ -260,6 +260,7 @@ func (r *OTLPRouter) MapTraces(ctx context.Context, req *coltrace.ExportTraceSer
 				// leaves the request.
 				var content json.RawMessage
 				if res.capture {
+					f = genai.MarkProviderError(f, sp)
 					content = genai.SpanContent(f, sp)
 				}
 				g.add(trace, res, f, content)

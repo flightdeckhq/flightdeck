@@ -197,16 +197,16 @@ describe("RelationshipPill rendering", () => {
 
   it("child pill carries a 'Spawned from <parent>' tooltip", () => {
     const { getByTestId } = render(
-      <RelationshipPill mode="child" parentName="omria@Omri-PC" />,
+      <RelationshipPill mode="child" parentName="alice@Build-01" />,
     );
     expect(getByTestId("relationship-pill").getAttribute("title")).toBe(
-      "Spawned from omria@Omri-PC",
+      "Spawned from alice@Build-01",
     );
   });
 
   it("a shrinkable pill gives way first: shrink weight 100, a 1.75rem floor, clipped", () => {
     const { getByTestId } = render(
-      <RelationshipPill mode="child" parentName="omria@Omri-PC" shrinkable />,
+      <RelationshipPill mode="child" parentName="alice@Build-01" shrinkable />,
     );
     const pill = getByTestId("relationship-pill");
     expect(pill.style.flexShrink).toBe(String(CHILD_PILL_SHRINK_WEIGHT));
@@ -215,13 +215,13 @@ describe("RelationshipPill rendering", () => {
     expect(CHILD_PILL_MIN_WIDTH).toBe("1.75rem");
     expect(pill.style.overflow).toBe("hidden");
     // The label still ellipsis-truncates inside the clipped pill.
-    expect(pill.textContent).toContain("omria@Omri-PC");
+    expect(pill.textContent).toContain("alice@Build-01");
   });
 
   it("keeps every other pill at its natural width (flexShrink 0, no floor)", () => {
     const { getAllByTestId } = render(
       <>
-        <RelationshipPill mode="child" parentName="omria@Omri-PC" />
+        <RelationshipPill mode="child" parentName="alice@Build-01" />
         <RelationshipPill mode="parent" childCount={2} />
       </>,
     );

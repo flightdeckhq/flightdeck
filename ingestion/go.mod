@@ -2,11 +2,16 @@ module github.com/flightdeckhq/flightdeck/ingestion
 
 go 1.27.5
 
-// The storage module lives in this repository; the services build
-// against the checkout, not a published version.
-replace github.com/flightdeckhq/flightdeck/storage => ../storage
+// The storage and api modules live in this repository; the services build
+// against the checkout, not a published version. Of the api module only
+// mcpidentity is used, which needs nothing but the standard library.
+replace (
+	github.com/flightdeckhq/flightdeck/api => ../api
+	github.com/flightdeckhq/flightdeck/storage => ../storage
+)
 
 require (
+	github.com/flightdeckhq/flightdeck/api v0.0.0
 	github.com/flightdeckhq/flightdeck/storage v0.0.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
@@ -44,7 +49,6 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/rogpeppe/go-internal v1.14.1 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
 	github.com/sv-tools/openapi v0.4.0 // indirect
 	github.com/swaggo/files/v2 v2.0.0 // indirect
